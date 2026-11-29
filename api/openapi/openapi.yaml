@@ -5260,6 +5260,46 @@ components:
         - sampled_at
         - targets
       type: object
+    TCPProbeSummary:
+      additionalProperties: false
+      properties:
+        expires_at:
+          format: date-time
+          type: string
+        sampled_at:
+          format: date-time
+          type: string
+        targets:
+          items:
+            $ref: "#/components/schemas/TCPProbeTargetView"
+          maxItems: 3
+          minItems: 1
+          type: array
+      required:
+        - sampled_at
+        - expires_at
+        - targets
+      type: object
+    TCPProbeTargetView:
+      additionalProperties: false
+      properties:
+        loss:
+          format: int64
+          minimum: 0
+          type: integer
+        name:
+          type: string
+        ping:
+          format: double
+          type: number
+        target:
+          type: string
+      required:
+        - name
+        - target
+        - loss
+        - ping
+      type: object
     TaskInfo:
       additionalProperties: false
       properties:
@@ -5915,6 +5955,8 @@ components:
           type: integer
         settings:
           $ref: "#/components/schemas/TelemetrySettings"
+        tcp_probes:
+          $ref: "#/components/schemas/TCPProbeSummary"
       required:
         - daily_traffic
         - sequence
@@ -8925,7 +8967,7 @@ paths:
       summary: Subscribe to server events
   /api/v1/metrics/events:
     get:
-      description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through scope each item is a compact monitoring Summary (received_at, expires_at, nullable cpu and memory percentages, daily_traffic, traffic_billing_mode and traffic_expires_at); for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
+      description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through scope each item is a compact monitoring Summary (received_at, expires_at, nullable cpu and memory percentages, daily_traffic, traffic_billing_mode, traffic_expires_at and nullable tcp_probes); for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
       operationId: metricEvents
       parameters:
         - description: "Only with node: overview (CPU, memory, filesystem), live (all groups and every new point), history (all current groups without points), settings (applied settings and billing traffic). Initial/reset frames replace state; subsequent frames omit unchanged fast/full/public_ip/settings groups, which clients retain. Non-sliding merge windows are two seconds for live and five seconds for other views. Omitting view preserves the full legacy stream."
@@ -8943,7 +8985,7 @@ paths:
           name: node
           schema:
             type: string
-        - description: Inclusive ascending node ID range from the start of the list, at most 1024 nodes. Sends MetricSummaryFrame with received_at, expires_at, nullable cpu and memory percentages, daily_traffic decimal-string counters, traffic_billing_mode and traffic_expires_at. Initial snapshot is immediate; subsequent changes are coalesced over non-sliding five-second windows. Timestamps use UTC.
+        - description: Inclusive ascending node ID range from the start of the list, at most 1024 nodes. Sends MetricSummaryFrame with received_at, expires_at, nullable cpu and memory percentages, daily_traffic decimal-string counters, traffic_billing_mode, traffic_expires_at and nullable tcp_probes with sampled_at and expires_at. Initial snapshot is immediate; subsequent changes are coalesced over non-sliding five-second windows. Timestamps use UTC.
           in: query
           name: through
           schema:

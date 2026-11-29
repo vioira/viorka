@@ -1,6 +1,12 @@
-import { type DailyTraffic, isDailyTraffic } from './telemetry';
+import {
+  type DailyTraffic,
+  isDailyTraffic,
+  isTCPProbeSummary,
+  type TCPProbeSummary,
+} from './telemetry';
 export type MetricSummary = {
   daily_traffic?: DailyTraffic | null;
+  tcp_probes?: TCPProbeSummary | null;
   traffic_billing_mode?: '' | 'both' | 'inbound' | 'outbound';
   traffic_expires_at?: string | null;
   received_at: string;
@@ -35,6 +41,7 @@ export function parseMetricSummaryFrame(raw: string): MetricSummaryFrame {
         percent(s.cpu) &&
         percent(s.memory) &&
         (s.daily_traffic == null || isDailyTraffic(s.daily_traffic)) &&
+        (s.tcp_probes == null || isTCPProbeSummary(s.tcp_probes)) &&
         (s.traffic_billing_mode === undefined ||
           ['', 'both', 'inbound', 'outbound'].includes(s.traffic_billing_mode)) &&
         (s.traffic_expires_at == null || date(s.traffic_expires_at)),

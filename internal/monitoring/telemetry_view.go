@@ -231,9 +231,12 @@ type TelemetrySnapshot struct {
 	PublicIPStale      bool                   `json:"public_ip_stale"`
 }
 
+func fullTTL(settings v1.TelemetrySettings) time.Duration {
+	return time.Duration(max(uint64(90), 3*settings.HttpReportSeconds)) * time.Second
+}
+
 func (s TelemetrySnapshot) freshness(now time.Time, settings v1.TelemetrySettings, realtime bool) TelemetrySnapshot {
 	fastTTL := fastTTL(settings, realtime)
-	fullTTL := time.Duration(max(uint64(90), 3*settings.HttpReportSeconds)) * time.Second
 	stale := func(sampled, received time.Time, ttl time.Duration) bool {
 		return sampled.IsZero() || received.IsZero() || !now.Before(sampled.Add(ttl)) || !now.Before(received.Add(ttl))
 	}
@@ -247,7 +250,7 @@ func (s TelemetrySnapshot) freshness(now time.Time, settings v1.TelemetrySetting
 		if s.FullReceivedAt.Before(observed) {
 			observed = s.FullReceivedAt
 		}
-		s.FullExpiresAt = observed.Add(fullTTL)
+		s.FullExpiresAt = observed.Add(fullTTL(settings))
 		s.FullStale = observed.IsZero() || !now.Before(s.FullExpiresAt)
 	}
 	s.PublicIPStale = s.PublicIP == nil

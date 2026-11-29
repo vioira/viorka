@@ -231,7 +231,7 @@ export default function NodeInventory({
           diskUsedLabel:
             diskAvailable && full?.disk_used ? decimalBytes(full.disk_used) : undefined,
           diskTotalLabel: full?.disk_total ? decimalBytes(full.disk_total) : undefined,
-          tcpProbes: nodeTCPProbes(node, fullFresh),
+          tcpProbes: nodeTCPProbes(node, now, fullFresh),
           ...nodeDailyTraffic(node, now, snapshotFastFresh),
         };
       })}
@@ -240,9 +240,21 @@ export default function NodeInventory({
   );
 }
 
-function nodeTCPProbes(node: ListedNode, fullFresh: boolean): SummaryNodeProbe[] | undefined {
-  if (!fullFresh) return undefined;
+function nodeTCPProbes(
+  node: ListedNode,
+  now: number,
+  fullFresh: boolean,
+): SummaryNodeProbe[] | undefined {
+  if (node.state !== 'online') return undefined;
   const telemetry = node.monitoring?.telemetry;
+  const live = node.metricSummary?.tcp_probes;
+  const probesSummary = live === undefined ? telemetry?.tcp_probes : live;
+  if (probesSummary !== undefined) {
+    return probesSummary && now < Date.parse(probesSummary.expires_at)
+      ? probesSummary.targets
+      : undefined;
+  }
+  if (!fullFresh) return undefined;
   const probes = telemetry?.full?.tcp_probes?.targets;
   if (!probes?.length) return undefined;
   const configuredTargets = telemetry?.settings?.tcp_probe?.targets ?? [];

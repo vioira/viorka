@@ -89,7 +89,7 @@ export default function NodeOverview({
     ['系统', <NodeOSLabel key="os" os={node?.inventory?.os_name || node?.os || ''} />],
     ['系统运行时长', nodeUptime(node, now)],
     ['架构', node?.arch || '尚未上报'],
-    ['Agent 版本', node?.agent_version || '尚未上报'],
+    ['Agent 版本', `v${node?.agent_version}` || '尚未上报'],
     ...(node?.origin_migration
       ? [['面板地址迁移', originMigrationLabels[node.origin_migration]] as [string, string]]
       : []),

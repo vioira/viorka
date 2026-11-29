@@ -93,6 +93,64 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 		t.Fatal("cache budget leaked on delete")
 	}
 }
+
+func TestListTCPProbeSnapshotHasIndependentFreshness(t *testing.T) {
+	batch, now := ingressFixture(t)
+	cache := newTelemetryLiveCache()
+	settings := v1.DefaultTelemetrySettings()
+	settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"example.com:443"}, Names: []string{"线路 A"}}
+	sampled := now.Add(-10 * time.Second)
+	probe := &v1.TelemetryTCPProbeBatch{SampledAt: sampled, Targets: []*v1.TelemetryTCPProbe{{Target: "example.com:443", Ping: 42}}}
+	batch.Full[0].TcpProbes = probe
+	receive := func(at time.Time) {
+		t.Helper()
+		entry, err := cache.prepare(batch, at, settings, [3]uint64{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache.commit(batch.NodeID, entry)
+	}
+	read := func(at time.Time) TelemetryLiveSnapshot {
+		t.Helper()
+		live, err := cache.get(batch.NodeID, at, Cursor{}, false, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return live
+	}
+	receive(now)
+	first := read(now)
+	if first.TCPProbes == nil || !first.TCPProbes.ExpiresAt.Equal(sampled.Add(3*time.Minute)) || first.TCPProbes.Targets[0].Name != "线路 A" {
+		t.Fatal("unexpected initial probes", first.TCPProbes)
+	}
+	first.TCPProbes.Targets[0].Ping = 99
+	full := batch.Full[0]
+	batch.RunID = "22222222-2222-4222-8222-222222222222"
+	batch.Full = nil
+	restartedAt := now.Add(10 * time.Second)
+	receive(restartedAt)
+	restarted := read(restartedAt)
+	if restarted.Full != nil || restarted.TCPProbes == nil || restarted.TCPProbes.Targets[0].Ping != 42 || !restarted.TCPProbes.SampledAt.Equal(sampled) {
+		t.Fatal("new run lost recent probes or restored unrelated slow metrics", restarted)
+	}
+	// A later full sample can carry the same round again. Its expiry must stay
+	// anchored to the original probe even though the full sample is fresh.
+	full.SampledAt = now.Add(time.Minute)
+	batch.Full = []*v1.TelemetryFull{full}
+	batch.Fast = nil
+	receive(full.SampledAt)
+	expired := read(first.TCPProbes.ExpiresAt)
+	if expired.FullStale || expired.TCPProbes != nil {
+		t.Fatal("full observation extended the probe expiry", expired)
+	}
+	settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"example.com:8443"}}
+	full.Sequence++
+	full.TcpProbes = nil
+	receive(full.SampledAt)
+	if removed := read(full.SampledAt); removed.TCPProbes != nil {
+		t.Fatal("retired target was projected", removed.TCPProbes)
+	}
+}
 func TestTelemetryIngressLiveAdmissionAndNotification(t *testing.T) {
 	batch, now := ingressFixture(t)
 	ctx := context.Background()

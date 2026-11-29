@@ -55,6 +55,11 @@ export type TelemetryDisk = {
 };
 export type TCPProbe = { target: string; loss: number; ping: number };
 export type TCPProbeBatch = { sampled_at: string; targets: TCPProbe[] };
+export type TCPProbeSummary = {
+  sampled_at: string;
+  expires_at: string;
+  targets: (TCPProbe & { name: string })[];
+};
 export type TelemetryFull = Observation & {
   tcp_probes?: TCPProbeBatch;
   elapsed_seconds: number;
@@ -83,6 +88,7 @@ export type DailyTraffic = {
 };
 export type TelemetrySnapshot = {
   daily_traffic?: DailyTraffic | null;
+  tcp_probes?: TCPProbeSummary | null;
   settings?: TelemetrySettings;
   run_id: string;
   metrics_received_at: string;
@@ -242,6 +248,14 @@ export function isTCPProbeBatch(v: unknown): v is TCPProbeBatch {
     new Set(v.targets.map((p) => p.target)).size === v.targets.length
   );
 }
+export function isTCPProbeSummary(v: unknown): v is TCPProbeSummary {
+  return (
+    record(v) &&
+    date(v.expires_at) &&
+    isTCPProbeBatch(v) &&
+    v.targets.every((target) => 'name' in target && text(target.name, 259))
+  );
+}
 function full(v: unknown) {
   return (
     observation(v) &&
@@ -290,6 +304,7 @@ export function isTelemetrySnapshot(v: unknown): v is TelemetrySnapshot {
     (v.daily_traffic !== undefined &&
       v.daily_traffic !== null &&
       !isDailyTraffic(v.daily_traffic)) ||
+    (v.tcp_probes != null && !isTCPProbeSummary(v.tcp_probes)) ||
     (v.settings !== undefined && !isTelemetrySettings(v.settings)) ||
     (v.fast !== undefined && !fast(v.fast)) ||
     (v.full !== undefined && !full(v.full)) ||

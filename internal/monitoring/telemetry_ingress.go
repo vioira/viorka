@@ -282,6 +282,12 @@ func (s *TelemetryIngress) Live(node string, now time.Time, cursor Cursor, realt
 	if binding := s.bindings[node]; binding != nil {
 		applied := binding.settings
 		out.Settings = &applied
+		if !binding.tcpProbe {
+			out.TCPProbes = nil
+			if summary && out.Full != nil {
+				out.Full.TcpProbes = nil
+			}
+		}
 	}
 	s.mu.Unlock()
 	if err == nil && s.dailyTraffic != nil {

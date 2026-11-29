@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
@@ -143,13 +144,106 @@ func TestTelemetryOfflinePOSTFeedsRESTAndSSE(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &rawFrame); err != nil {
 		t.Fatal(err)
 	}
-	if len(rawFrame.Items[node]) != 7 || summary.DailyTraffic != nil || summary.TrafficBillingMode != "both" || summary.TrafficExpiresAt != nil {
+	if len(rawFrame.Items[node]) != 8 || summary.TCPProbes != nil || summary.DailyTraffic != nil || summary.TrafficBillingMode != "both" || summary.TrafficExpiresAt != nil {
 		t.Fatal("list summary leaked fields", data)
 	}
 
 	current, err := f.store.Node(ctx, node)
 	if err != nil || current.State == "online" {
 		t.Fatal("POST fabricated management presence", err)
+	}
+}
+
+func TestNodeListTCPProbesAcrossAgentRestart(t *testing.T) {
+	f := setupConfigured(t, "admin", true)
+	node, _ := f.enroll()
+	ctx := context.Background()
+	firstAt := time.Now().UTC()
+	settings := v1.DefaultTelemetrySettings()
+	settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"example.com:443"}, Names: []string{"线路 A"}}
+	setTCPHistoryTargets(t, f, node, "example.com:443")
+	ingress := monitoring.NewTelemetryIngress(f.recorder)
+	f.gate.ConfigureTelemetry(ingress)
+	activate := func(session string, at time.Time) {
+		t.Helper()
+		if err := ingress.Activate(node, session, session, at.Add(time.Hour), settings, at, monitoring.TelemetryCapabilities{TCPProbe: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstRun, secondRun := "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
+	firstSession, secondSession := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	send := func(run, session string, sequence uint64, at time.Time, probes *v1.TelemetryTCPProbeBatch) {
+		t.Helper()
+		full := &v1.TelemetryFull{
+			Sequence: sequence, SampledAt: at, TcpProbes: probes,
+			Errors: []string{"disk_unavailable", "disk_io_unavailable", "load_unavailable", "processes_unavailable", "os_unavailable"},
+		}
+		batch := v1.TelemetryBatch{NodeID: node, RunID: run, BatchID: "batch", Fast: []*v1.TelemetryFast{}, Full: []*v1.TelemetryFull{full}, PublicIp: []*v1.TelemetryPublicIP{}}
+		raw, err := json.Marshal(batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if receipt, err := ingress.Receive(ctx, node, session, session, raw, false, at); err != nil || receipt.AcceptedCount != 1 {
+			t.Fatal(receipt, err)
+		}
+	}
+	probes := func(at time.Time, ping float64) *v1.TelemetryTCPProbeBatch {
+		return &v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: "example.com:443", Ping: ping}}}
+	}
+	activate(firstSession, firstAt)
+	send(firstRun, firstSession, 1, firstAt, probes(firstAt, 42))
+	restartedAt := firstAt.Add(time.Second)
+	activate(secondSession, restartedAt)
+	send(secondRun, secondSession, 1, restartedAt, nil)
+	assertProbe := func(summary *monitoring.TCPProbeSummary, ping float64, sampledAt time.Time) {
+		t.Helper()
+		if summary == nil || !summary.SampledAt.Equal(sampledAt) || len(summary.Targets) != 1 || summary.Targets[0].Ping != ping || summary.Targets[0].Name != "线路 A" {
+			t.Fatalf("unexpected probe summary: %+v", summary)
+		}
+	}
+	list := decodeResponse[NodesResponse](t, f.request("GET", "/api/v1/nodes", nil, true), 200)
+	live := list.Items[0].Monitoring.Telemetry
+	if live.RunID != secondRun || live.Full == nil || live.Full.TcpProbes != nil {
+		t.Fatal("test did not reach the first full sample after restart", live)
+	}
+	assertProbe(live.TCPProbes, 42, firstAt)
+	c := browserTestSocket(t, f)
+	browserSend(t, c, browserMessage{Type: "subscribe", Enabled: true, Scope: "through=" + node, Generation: 1})
+	initial := browserReceive(t, c, "metrics", "")
+	decodeFrame := func(data any) MetricSummaryFrame {
+		t.Helper()
+		raw, err := json.Marshal(data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f MetricSummaryFrame
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatal(err)
+		}
+		return f
+	}
+	assertProbe(decodeFrame(initial.Data).Items[node].TCPProbes, 42, firstAt)
+	updatedAt := restartedAt.Add(time.Second)
+	send(secondRun, secondSession, 2, updatedAt, probes(updatedAt, 64))
+	readCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
+	defer cancel()
+	for {
+		kind, raw, err := c.Read(readCtx)
+		if err != nil || kind != websocket.MessageText {
+			t.Fatalf("waiting for live probe update: %v", err)
+		}
+		var frame browserFrame
+		if err := json.Unmarshal(raw, &frame); err != nil {
+			t.Fatal(err)
+		}
+		if frame.Event == "metrics" {
+			updated := decodeFrame(frame.Data)
+			if updated.Reset {
+				t.Fatal("probe update unexpectedly reset the subscription")
+			}
+			assertProbe(updated.Items[node].TCPProbes, 64, updatedAt)
+			break
+		}
 	}
 }
 

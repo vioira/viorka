@@ -11,7 +11,8 @@ import (
 )
 
 const telemetryLiveBudget = 32 << 20
-const telemetryPointBudget = 1024 // conservative map/point overhead, in addition to encoded snapshot
+const telemetryPointBudget = 1024   // conservative map/point overhead, in addition to encoded snapshot
+const tcpProbeSnapshotBudget = 2048 // at most three bounded targets and their results
 
 type TelemetryLivePoint struct {
 	Group           string             `json:"group" enum:"fast,full"`
@@ -25,6 +26,7 @@ type TelemetryLivePoint struct {
 type TelemetryLiveSnapshot struct {
 	DailyTraffic *v1.TelemetryDailyTraffic `json:"daily_traffic"`
 	Settings     *v1.TelemetrySettings     `json:"settings,omitempty"`
+	TCPProbes    *TCPProbeSummary          `json:"tcp_probes,omitempty"`
 	TelemetrySnapshot
 	Generation uint64               `json:"-"`
 	Sequence   uint64               `json:"sequence"`
@@ -39,6 +41,8 @@ type telemetryLiveEntry struct {
 	generation, sequence uint64
 	bytes                int
 	settings             v1.TelemetrySettings
+	tcpProbes            *v1.TelemetryTCPProbeBatch
+	tcpProbesExpireAt    time.Time
 }
 
 // Owned exclusively by TelemetryIngress.mu. prepare does not mutate the cache;
@@ -64,7 +68,7 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 		if c.generation == math.MaxInt64 {
 			return telemetryLiveEntry{}, ErrTelemetryOverloaded
 		}
-		next = telemetryLiveEntry{run: batch.RunID, generation: c.generation + 1}
+		next = telemetryLiveEntry{run: batch.RunID, generation: c.generation + 1, tcpProbes: old.tcpProbes, tcpProbesExpireAt: old.tcpProbesExpireAt}
 	} else if err := json.Unmarshal(old.snapshot, &snapshot); err != nil {
 		return telemetryLiveEntry{}, err
 	}
@@ -117,6 +121,16 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 			next.groupSequence[1] = sample.Sequence
 			snapshot.Full = telemetryFullView(sample)
 			snapshot.FullReceivedAt = now
+			// Probe rounds have their own observation time. The first full sample of
+			// a new Agent run can arrive before the probe worker has a result.
+			if probes := snapshot.Full.TcpProbes; probes != nil && (next.tcpProbes == nil || probes.SampledAt.After(next.tcpProbes.SampledAt)) {
+				next.tcpProbes = probes
+				observed := probes.SampledAt
+				if now.Before(observed) {
+					observed = now
+				}
+				next.tcpProbesExpireAt = observed.Add(fullTTL(settings))
+			}
 			if sample.Sequence <= floor[1] {
 				continue
 			}
@@ -144,6 +158,9 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 	}
 	next.snapshot = raw
 	next.bytes = len(raw) + len(next.points)*telemetryPointBudget
+	if next.tcpProbes != nil {
+		next.bytes += tcpProbeSnapshotBudget
+	}
 	if c.bytes-old.bytes+next.bytes > telemetryLiveBudget {
 		return telemetryLiveEntry{}, ErrTelemetryOverloaded
 	}
@@ -175,11 +192,17 @@ func (c *telemetryLiveCache) get(node string, now time.Time, cursor Cursor, real
 	out.Sequence = entry.sequence
 	out.Reset = summary || cursor.Generation != entry.generation || cursor.Sequence == 0 || cursor.Sequence > entry.sequence || (len(entry.points) > 0 && cursor.Sequence < entry.points[0].Sequence-1)
 	if summary {
+		if entry.tcpProbes != nil && now.Before(entry.tcpProbesExpireAt) {
+			out.TCPProbes = summarizeTCPProbes(entry.tcpProbes, entry.tcpProbesExpireAt, applied.TcpProbe)
+		}
 		if out.Fast != nil {
 			out.Fast.Interfaces = []*TelemetryInterfaceView{}
 		}
 		if out.Full != nil {
 			out.Full.DiskIo = nil
+			if out.TCPProbes == nil {
+				out.Full.TcpProbes = nil
+			}
 		}
 	}
 	if !summary {

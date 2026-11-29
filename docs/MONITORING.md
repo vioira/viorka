@@ -39,6 +39,7 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 
 - 管理员在全局设置或节点设置中配置最多 **3 个**公网 `host:port` 探测目标及展示名称（`ValidateTCPProbeTargets` 严格拒绝私网与特殊保留段 IP）。
 - Agent 随 `full` 分组上报延迟与失败率，Panel 聚合成 1 分钟 `tcp_probe_history` 桶（保留 7–14 天），通过 `GET /api/v1/nodes/{id}/tcp-probes/history` 按 `60` / `300` / `900` / `3600` 秒粒度查询（最多 240 桶）。
+- 控制台节点卡片通过实时指标摘要更新探针。Agent 重启后，Panel 仍可展示当前目标最近一轮有效实测，直到更新结果送达或该轮过期。过期时间按探测时间和首次接收时间中较早者起算，为上报间隔的三倍，至少 90 秒。
 
 ## 主机运行时长与在线状态
 

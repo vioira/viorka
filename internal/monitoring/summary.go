@@ -1,21 +1,58 @@
 package monitoring
 
 import (
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 // MetricSummary is the list wire projection; nil values mean unavailable, never zero.
 type MetricSummary struct {
 	DailyTraffic       *v1.TelemetryDailyTraffic `json:"daily_traffic"`
+	TCPProbes          *TCPProbeSummary          `json:"tcp_probes"`
 	TrafficBillingMode string                    `json:"traffic_billing_mode"`
 	TrafficExpiresAt   *time.Time                `json:"traffic_expires_at"`
 	ReceivedAt         time.Time                 `json:"received_at"`
 	ExpiresAt          time.Time                 `json:"expires_at"`
 	CPU                *float64                  `json:"cpu"`
 	Memory             *float64                  `json:"memory"`
+}
+
+type TCPProbeSummary struct {
+	SampledAt time.Time            `json:"sampled_at"`
+	ExpiresAt time.Time            `json:"expires_at"`
+	Targets   []TCPProbeTargetView `json:"targets" nullable:"false" minItems:"1" maxItems:"3"`
+}
+
+type TCPProbeTargetView struct {
+	v1.TelemetryTCPProbe
+	Name string `json:"name"`
+}
+
+func summarizeTCPProbes(batch *v1.TelemetryTCPProbeBatch, expiresAt time.Time, settings *v1.TelemetryTCPProbeSettings) *TCPProbeSummary {
+	out := TCPProbeSummary{SampledAt: batch.SampledAt, ExpiresAt: expiresAt}
+	for _, probe := range batch.Targets {
+		name := probe.Target
+		if settings != nil {
+			index := slices.Index(settings.Targets, probe.Target)
+			if index < 0 {
+				continue
+			}
+			if index < len(settings.Names) {
+				if configuredName := strings.TrimSpace(settings.Names[index]); configuredName != "" {
+					name = configuredName
+				}
+			}
+		}
+		out.Targets = append(out.Targets, TCPProbeTargetView{TelemetryTCPProbe: *probe, Name: name})
+	}
+	if len(out.Targets) == 0 {
+		return nil
+	}
+	return &out
 }
 
 func fastTTL(settings v1.TelemetrySettings, realtime bool) time.Duration {
@@ -38,6 +75,7 @@ func Summarize(s Snapshot) MetricSummary {
 		settings = *t.Settings
 	}
 	out.DailyTraffic = t.DailyTraffic
+	out.TCPProbes = t.TCPProbes
 	if t.Settings != nil {
 		out.TrafficBillingMode = "both"
 		if t.Settings.Traffic != nil {

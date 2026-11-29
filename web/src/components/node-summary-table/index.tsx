@@ -446,9 +446,9 @@ function NodeCard({
               {node.agentVersion && (
                 <span
                   className="shrink-0 text-text-muted tabular-nums"
-                  title={`Agent 版本 ${node.agentVersion}`}
+                  title={`Agent 版本 v${node.agentVersion}`}
                 >
-                  Agent {node.agentVersion}
+                  v{node.agentVersion}
                 </span>
               )}
             </div>
