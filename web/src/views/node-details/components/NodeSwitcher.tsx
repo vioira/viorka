@@ -112,10 +112,10 @@ export default function NodeSwitcher({
         <PopoverTrigger asChild>
           <Button
             variant="secondary"
-            className="max-w-full"
+            className="max-w-full max-lg:@container max-lg:w-full"
             aria-label={`切换节点，当前${name}，${node ? nodeState(node.state) : '状态未知'}，${region}`}
           >
-            <span className="flex w-40 min-w-0 items-center gap-2 sm:w-72">
+            <span className="flex w-[100cqw] min-w-0 items-center gap-2 lg:w-72">
               <StatusDot state={node?.state} />
               <span className="min-w-0 truncate font-medium" title={name}>
                 {name}
@@ -134,7 +134,7 @@ export default function NodeSwitcher({
         <PopoverContent
           align="start"
           aria-label="切换节点"
-          className="w-80"
+          className="w-[min(20rem,calc(100vw-2rem))]"
           style={{ padding: 8, borderRadius: 'calc(var(--radius-control) + 8px)' }}
         >
           <div className="max-h-80 overflow-y-auto" aria-busy={loading}>

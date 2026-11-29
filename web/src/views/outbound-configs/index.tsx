@@ -150,9 +150,9 @@ export default function OutboundConfigsPage() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
-          <div className="min-w-44 flex-1 sm:max-w-72">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex w-full min-w-0 flex-col items-start gap-3 sm:w-auto sm:flex-auto sm:basis-max sm:flex-row sm:flex-wrap sm:items-center">
+          <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
             <SearchField
               hideLabel
               label="搜索出口配置"
@@ -161,7 +161,7 @@ export default function OutboundConfigsPage() {
               onValueChange={setQuery}
             />
           </div>
-          <div className="w-36">
+          <div className="w-full sm:w-36">
             <Select
               hideLabel
               label="按协议筛选"
@@ -177,7 +177,7 @@ export default function OutboundConfigsPage() {
             />
           </div>
         </div>
-        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
           <Button loading={loading} variant="secondary" disabled={loading} onClick={() => load()}>
             <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
             刷新列表
@@ -274,7 +274,7 @@ export default function OutboundConfigsPage() {
                 </div>
 
                 <div
-                  className="flex items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5"
+                  className="flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5"
                   onFocusCapture={(event) => {
                     const button =
                       event.target instanceof HTMLElement ? event.target.closest('button') : null;

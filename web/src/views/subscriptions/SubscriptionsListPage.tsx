@@ -258,8 +258,8 @@ export default function SubscriptionsListPage() {
         </div>
       </div>
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-wrap items-center gap-3">
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
+        <div className="flex w-full min-w-0 flex-col items-start gap-3 sm:w-auto sm:flex-auto sm:basis-max sm:flex-row sm:flex-wrap sm:items-center">
           <SegmentedControl
             label="订阅筛选"
             value={filter}
@@ -270,7 +270,7 @@ export default function SubscriptionsListPage() {
               { value: 'revoked', label: '已吊销' },
             ]}
           />
-          <div className="min-w-40 max-w-xs flex-1 basis-52">
+          <div className="w-full min-w-0 sm:max-w-xs sm:flex-[1_1_13rem]">
             <SearchField
               label="搜索订阅"
               hideLabel
@@ -477,7 +477,7 @@ export default function SubscriptionsListPage() {
                   </div>
 
                   {/* Contextual Footer */}
-                  <div className="flex items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5">
                     {canManage ? (
                       item.revoked ? (
                         <Button

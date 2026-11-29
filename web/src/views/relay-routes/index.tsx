@@ -552,7 +552,7 @@ export default function RelayRoutesPage() {
                   </div>
 
                   {/* Footer */}
-                  <div className="flex items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5">
                     <div>
                       {showQuickPublish ? (
                         <Button

@@ -1,0 +1,116 @@
+/* Adapted from Bencho's macOS Magnifying Dock (MIT), using Viorka's shared tokens. */
+.gdock {
+  position: relative;
+  isolation: isolate;
+  display: inline-flex;
+  align-items: flex-end;
+  gap: clamp(2px, 2.5vw, 10px);
+  max-width: 100%;
+  padding: 10px clamp(6px, 3.5vw, 14px);
+  border: 1px solid var(--border);
+  border-radius: 28px;
+  background: var(--surface-raised);
+  color: var(--foreground);
+  box-shadow: var(--shadow-floating);
+  touch-action: pan-y;
+}
+
+@supports (backdrop-filter: blur(16px)) or (-webkit-backdrop-filter: blur(16px)) {
+  .gdock {
+    background: color-mix(in srgb, var(--surface-raised) 80%, transparent);
+    -webkit-backdrop-filter: blur(16px) saturate(160%);
+    backdrop-filter: blur(16px) saturate(160%);
+  }
+}
+
+.gdock-item {
+  position: relative;
+  display: flex;
+  flex: 0 0 44px;
+  height: 44px;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  border-radius: 12px;
+  color: var(--text-secondary);
+  background: none;
+}
+
+.gdock-item[data-near="0"] {
+  color: var(--foreground);
+}
+.gdock-item[data-active="true"] {
+  color: var(--nav-selected-text);
+}
+
+.gdock-label {
+  font-size: var(--text-xs);
+  line-height: 14px;
+  white-space: nowrap;
+}
+
+.gdock-glyph {
+  display: grid;
+  place-items: center;
+  transform-origin: center bottom;
+  transition: transform 250ms ease-out;
+}
+
+.gdock-dot {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  width: 4px;
+  height: 4px;
+  margin-left: -2px;
+  border-radius: 50%;
+  background: currentColor;
+  visibility: hidden;
+}
+
+.gdock-dot[data-on="true"] {
+  visibility: visible;
+}
+
+.gdock-tip {
+  position: absolute;
+  z-index: 2;
+  bottom: calc(100% + 8px);
+  left: 0;
+  display: inline-flex;
+  height: 32px;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border: 1px solid var(--tooltip-border);
+  border-radius: 999px;
+  background: var(--tooltip-background);
+  color: var(--tooltip-foreground);
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition:
+    transform 160ms ease-out,
+    width 160ms ease-out,
+    opacity 160ms ease-out;
+}
+
+.gdock-tip > span {
+  flex: none;
+}
+.gdock-tip:not([data-ready]) {
+  transition: opacity 160ms ease-out;
+}
+.gdock-tip[data-on="true"] {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gdock .gdock-glyph,
+  .gdock .gdock-tip {
+    transition: none;
+  }
+}

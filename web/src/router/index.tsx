@@ -31,6 +31,22 @@ import UsersPage from '@/views/users';
 import { loginLoader, requireSession, revalidateSession } from './auth-loaders';
 import { RouteError, RoutePending } from './RouteFeedback';
 
+export interface PanelRouteHandle {
+  headerBreadcrumb?: boolean;
+  hideMobileDock?: boolean;
+  backTo?: string;
+  backLabel?: string;
+}
+
+function editorHandle(backTo: string, backLabel: string): PanelRouteHandle {
+  return { headerBreadcrumb: true, hideMobileDock: true, backTo, backLabel };
+}
+
+const presetEditor = editorHandle('/proxy/protocol-presets', '协议配置');
+const outboundEditor = editorHandle('/proxy/outbounds', '出口配置');
+const subscriptionEditor = editorHandle('/subscriptions', '订阅列表');
+const templateEditor = editorHandle('/subscriptions/templates', '配置模板');
+
 const legacyRoutes: Record<string, string> = {
   'proxy-services': '/proxy/services',
   'protocol-presets': '/proxy/protocol-presets',
@@ -62,7 +78,15 @@ export const router = createBrowserRouter([
         children: [
           { index: true, Component: HomePage },
           { path: 'nodes', Component: NodesPage },
-          { path: 'nodes/:nodeId', Component: NodeDetailsPage, handle: { headerBreadcrumb: true } },
+          {
+            path: 'nodes/:nodeId',
+            Component: NodeDetailsPage,
+            handle: {
+              headerBreadcrumb: true,
+              backTo: '/nodes',
+              backLabel: '节点',
+            } satisfies PanelRouteHandle,
+          },
           {
             path: 'proxy',
             Component: ProxyLayout,
@@ -74,23 +98,23 @@ export const router = createBrowserRouter([
               {
                 path: 'protocol-presets/new',
                 Component: NewProtocolPresetPage,
-                handle: { headerBreadcrumb: true },
+                handle: presetEditor,
               },
               {
                 path: 'protocol-presets/:presetId/edit',
                 Component: NewProtocolPresetPage,
-                handle: { headerBreadcrumb: true },
+                handle: presetEditor,
               },
               { path: 'outbounds', Component: OutboundConfigsPage },
               {
                 path: 'outbounds/new',
                 Component: OutboundEditPage,
-                handle: { headerBreadcrumb: true },
+                handle: outboundEditor,
               },
               {
                 path: 'outbounds/:outboundId/edit',
                 Component: OutboundEditPage,
-                handle: { headerBreadcrumb: true },
+                handle: outboundEditor,
               },
             ],
           },
@@ -116,24 +140,24 @@ export const router = createBrowserRouter([
               {
                 path: 'new',
                 Component: SubscriptionEditPage,
-                handle: { headerBreadcrumb: true },
+                handle: subscriptionEditor,
               },
               {
                 path: ':subscriptionId/edit',
                 Component: SubscriptionEditPage,
-                handle: { headerBreadcrumb: true },
+                handle: subscriptionEditor,
               },
               { path: 'rules', Component: SubscriptionRulesPage },
               { path: 'templates', Component: SubscriptionTemplatesPage },
               {
                 path: 'templates/new',
                 Component: TemplateWorkbenchPage,
-                handle: { headerBreadcrumb: true },
+                handle: templateEditor,
               },
               {
                 path: 'templates/:templateId/edit',
                 Component: TemplateWorkbenchPage,
-                handle: { headerBreadcrumb: true },
+                handle: templateEditor,
               },
               { path: 'recovery', Component: SubscriptionRecoveryPage },
             ],

@@ -12,7 +12,10 @@ ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <ToastStackProvider>
       <App />
-      <ToastStack label="消息提示" />
+      <ToastStack
+        label="消息提示"
+        className="max-lg:bottom-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+var(--space-4))]!"
+      />
     </ToastStackProvider>
   </React.StrictMode>,
 );

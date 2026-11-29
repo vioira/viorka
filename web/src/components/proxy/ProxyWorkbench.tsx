@@ -64,7 +64,13 @@ export default function ProxyWorkbench({
   return (
     <section className="min-w-0 space-y-6" aria-label={title}>
       <Teleport to="#panel-header">
-        <span className="inline-flex min-w-0 max-w-full items-center gap-3 text-(length:--text-lg) font-medium">
+        <span
+          className="block truncate text-(length:--text-lg) font-medium lg:hidden"
+          title={breadcrumbLabel}
+        >
+          {breadcrumbLabel}
+        </span>
+        <span className="hidden min-w-0 max-w-full items-center gap-3 text-(length:--text-lg) font-medium lg:inline-flex">
           <Link to={parentPath} className="shrink-0 text-text-secondary hover:text-foreground">
             {parentLabel}
           </Link>
