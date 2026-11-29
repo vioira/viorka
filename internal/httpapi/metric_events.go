@@ -81,14 +81,9 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 			if states[id] != "online" && value.Telemetry == nil {
 				value.Stale = true
 			}
-			if q.node == "" {
-				// List rows currently show CPU and memory; omit all device arrays.
-				value.Points = []monitoring.LivePoint{}
-			}
 			cursors[id] = monitoring.Cursor{Sequence: value.Sequence, Generation: value.Generation}
 			if q.node == "" {
-				projectListProbes(value.Telemetry, selected)
-				summary.Items[id] = monitoring.Summarize(value.Snapshot)
+				summary.Items[id] = listMetricSummary(value.Snapshot, selected)
 			} else {
 				if q.view == "live" {
 					value, err = a.metricTrends(r.Context(), id, value, &trends, reset)

@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/monitoring"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -48,8 +49,13 @@ type EnrollResponse struct {
 	NodeID          string `json:"node_id"`
 	ProtocolVersion string `json:"protocol_version"`
 }
+type NodeListItem struct {
+	inventory.NodeMetadata
+	Metrics *monitoring.MetricSummary `json:"metrics,omitempty"`
+}
+
 type NodesResponse struct {
-	Items []inventory.Node `json:"items"`
+	Items []NodeListItem `json:"items"`
 }
 type ErrorResponse struct {
 	Code    string `json:"code"`

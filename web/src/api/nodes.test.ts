@@ -42,9 +42,19 @@ it.each([
   { items: [{ ...node, id: '' }] },
   { items: [{ ...node, cpu_cores: 0 }] },
   { items: [{ ...node, last_seen_at: 'invalid' }] },
+  { items: [{ ...node, metrics: { received_at: 'invalid' } }] },
 ])('rejects malformed responses rather than reporting an empty inventory', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listNodes()).rejects.toMatchObject({ kind: 'invalid-response' });
+});
+it('can read inventory without requesting monitoring data on any page', async () => {
+  const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: String(i) }));
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const params = new URL(request.url).searchParams;
+    expect(params.get('metrics')).toBe('false');
+    return Response.json({ items: params.get('after') ? [] : page });
+  });
+  expect(await listAllNodes(undefined, false)).toEqual(page);
 });
 it('distinguishes an empty inventory from an unauthorized request', async () => {
   vi.stubGlobal('fetch', async () => Response.json({ items: [] }));

@@ -82,7 +82,7 @@ export default function StatusSettings() {
     const controller = new AbortController();
     setLoading(true);
     setLoadError('');
-    Promise.all([readPublication(controller.signal), listAllNodes(controller.signal)])
+    Promise.all([readPublication(controller.signal), listAllNodes(controller.signal, false)])
       .then(([publication, nodeList]) => {
         if (controller.signal.aborted) return;
         setSaved(publication);

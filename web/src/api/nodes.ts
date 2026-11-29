@@ -1,6 +1,7 @@
 import { formatIPRegion } from '@/utils/ip-region';
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
+import { isMetricSummary, type MetricSummary } from './metric-summary';
 import { isMonitoringSnapshot, type MonitoringSnapshot } from './monitoring';
 import { isNodeBilling, type NodeBilling } from './node-billing';
 
@@ -85,28 +86,39 @@ export function defaultPublicHost(node: Pick<NodeRecord, 'domain' | 'inventory'>
   return node.domain || node.inventory?.public_ipv4 || node.inventory?.public_ipv6 || '';
 }
 
+export type NodeListItem = Omit<NodeRecord, 'monitoring'> & { metrics?: MetricSummary };
+
 export const NODE_PAGE_SIZE = 50;
 export async function listNodes(
   after = '',
   signal?: AbortSignal,
   limit = NODE_PAGE_SIZE,
-): Promise<NodeRecord[]> {
+  includeMetrics = true,
+): Promise<NodeListItem[]> {
   const response = await apiRequest<{ items?: unknown } | null>('/nodes', {
-    query: { limit, after },
+    query: { limit, after, ...(includeMetrics ? {} : { metrics: false }) },
     signal,
   });
   if (!response || !Array.isArray(response.items))
     throw new ApiError('节点数据格式无效，请刷新重试。', 'invalid-response');
-  return response.items.map(parseNode);
+  return response.items.map((value: unknown) => {
+    const node = parseNode(value) as NodeListItem;
+    if (node.metrics !== undefined && !isMetricSummary(node.metrics))
+      throw new ApiError('节点指标摘要格式无效，请刷新重试。', 'invalid-response');
+    return node;
+  });
 }
 
 /** Read all cursor pages; reject a stalled cursor instead of looping indefinitely. */
-export async function listAllNodes(signal?: AbortSignal): Promise<NodeRecord[]> {
-  const items = new Map<string, NodeRecord>();
+export async function listAllNodes(
+  signal?: AbortSignal,
+  includeMetrics = true,
+): Promise<NodeListItem[]> {
+  const items = new Map<string, NodeListItem>();
   const cursors = new Set<string>();
   let after = '';
   while (!signal?.aborted) {
-    const page = await listNodes(after, signal);
+    const page = await listNodes(after, signal, NODE_PAGE_SIZE, includeMetrics);
     for (const node of page) items.set(node.id, node);
     if (page.length < NODE_PAGE_SIZE) return [...items.values()];
     const next = page.at(-1)?.id ?? '';

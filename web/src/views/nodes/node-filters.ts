@@ -1,7 +1,5 @@
-import { isStale } from '@/api/monitoring';
 import { nodeKind, nodeRegion } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
-import { decimalPercent } from '@/api/telemetry';
 import type { ListedNode } from '@/hooks/use-nodes';
 
 export type NodeViewMode = 'cards' | 'grouped';
@@ -158,33 +156,15 @@ export function clearNodeFilters(filters: NodeFilterState): NodeFilterState {
   return { ...defaultNodeFilters, view: filters.view };
 }
 
-function liveCpu(node: ListedNode, now: number): number | null {
-  const summary = node.metricSummary;
-  const fast = node.monitoring?.telemetry?.fast;
-  const stale =
-    node.state !== 'online' ||
-    (summary ? now >= Date.parse(summary.expires_at) : isStale(node.monitoring, now));
-  if (stale) return null;
-  if (summary) return summary.cpu;
-  if (fast?.errors.includes('cpu_unavailable')) return null;
-  return fast?.cpu_percent ?? null;
-}
-
-function liveMemory(node: ListedNode, now: number): number | null {
-  const summary = node.metricSummary;
-  const fast = node.monitoring?.telemetry?.fast;
-  const stale =
-    node.state !== 'online' ||
-    (summary ? now >= Date.parse(summary.expires_at) : isStale(node.monitoring, now));
-  if (stale || (!summary && fast?.errors.includes('memory_unavailable'))) return null;
-  if (summary) return summary.memory;
-  return decimalPercent(fast?.ram_used, fast?.ram_total);
+function livePercent(node: ListedNode, metric: 'cpu' | 'memory', now: number): number | null {
+  const summary = node.metrics;
+  return node.state === 'online' && summary && now < Date.parse(summary.expires_at)
+    ? summary[metric]
+    : null;
 }
 
 function liveTrafficGb(node: ListedNode, now: number): number | null {
-  const record = node.metricSummary
-    ? node.metricSummary.daily_traffic
-    : node.monitoring?.telemetry?.daily_traffic;
+  const record = node.metrics?.daily_traffic;
   if (!record) return null;
   if (now < Date.parse(record.day_start) || now >= Date.parse(record.day_end)) return null;
   return Number(BigInt(record.rx_bytes) + BigInt(record.tx_bytes)) / 1e9;
@@ -217,11 +197,10 @@ export function sortNodes(nodes: ListedNode[], sort: NodeSortKey, now: number): 
       return expiryMs(a) - expiryMs(b);
     });
   }
-  if (sort === 'cpu') {
-    return list.sort((a, b) => (liveCpu(b, now) ?? -1) - (liveCpu(a, now) ?? -1));
-  }
-  if (sort === 'memory') {
-    return list.sort((a, b) => (liveMemory(b, now) ?? -1) - (liveMemory(a, now) ?? -1));
+  if (sort === 'cpu' || sort === 'memory') {
+    return list.sort(
+      (a, b) => (livePercent(b, sort, now) ?? -1) - (livePercent(a, sort, now) ?? -1),
+    );
   }
   if (sort === 'traffic') {
     return list.sort((a, b) => (liveTrafficGb(b, now) ?? -1) - (liveTrafficGb(a, now) ?? -1));

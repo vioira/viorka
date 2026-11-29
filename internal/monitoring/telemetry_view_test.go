@@ -93,6 +93,38 @@ func TestListSummaryExpiryAndUnknownValues(t *testing.T) {
 	}
 }
 
+func TestListSummaryKeepsDisplayCountersAndGroupExpiries(t *testing.T) {
+	now := time.Now().UTC()
+	used, total, zero := "9007199254740993", "18014398509481986", "0"
+	load := 0.5
+	settings := v1.DefaultTelemetrySettings()
+	settings.Traffic = &v1.TelemetryTrafficSettings{BillingMode: "inbound", QuotaBytes: total}
+	groups := TelemetrySnapshot{
+		Fast:           &TelemetryFastView{SampledAt: now, Traffic: &TelemetryTrafficView{RXBytes: &used, TXBytes: &zero}},
+		Full:           &TelemetryFullView{SampledAt: now, Load1: &load, DiskUsed: &used, DiskTotal: &total, DiskAvailable: &zero},
+		PublicIP:       &TelemetryPublicIPView{SampledAt: now, Ipv4: "8.8.8.8"},
+		FastReceivedAt: now, FullReceivedAt: now, PublicIPReceivedAt: now.Add(-time.Minute),
+	}
+	snapshot := Snapshot{Telemetry: &TelemetryLiveSnapshot{Settings: &settings, TelemetrySnapshot: groups.freshness(now, settings, false)}}
+	summary := Summarize(snapshot)
+	sameCounter := func(got *string, want string) bool { return got != nil && *got == want }
+	if summary.Load1 == nil || *summary.Load1 != load ||
+		!sameCounter(summary.DiskUsed, used) || !sameCounter(summary.DiskTotal, total) || !sameCounter(summary.DiskAvailable, zero) ||
+		!sameCounter(summary.PeriodRXBytes, used) || !sameCounter(summary.PeriodTXBytes, zero) || summary.QuotaBytes != total || summary.TrafficBillingMode != "inbound" {
+		t.Fatal("missing list display counters", summary)
+	}
+	if summary.FullExpiresAt == nil || !summary.FullExpiresAt.Equal(now.Add(fullTTL(settings))) ||
+		summary.IPExpiresAt == nil || !summary.IPExpiresAt.Equal(now.Add(29*time.Minute)) || summary.IPv4 != "8.8.8.8" {
+		t.Fatal("wrong group expiry or address", summary)
+	}
+	snapshot.Telemetry.Full.Errors = []string{"disk_unavailable", "load_unavailable"}
+	snapshot.Telemetry.Fast.Errors = []string{"traffic_unavailable"}
+	summary = Summarize(snapshot)
+	if summary.DiskUsed != nil || summary.Load1 != nil || summary.FullExpiresAt != nil || summary.PeriodRXBytes != nil {
+		t.Fatal("unavailable list metrics escaped projection", summary)
+	}
+}
+
 func TestListSummaryDailyTrafficWithoutFastSample(t *testing.T) {
 	now := time.Now().UTC()
 	settings := v1.DefaultTelemetrySettings()

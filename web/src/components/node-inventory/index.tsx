@@ -1,19 +1,15 @@
 import { Terminal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
-import { isStale } from '@/api/monitoring';
+import { useOutletContext } from 'react-router';
 import { nodeKind, nodeRegion, originMigrationLabels } from '@/api/nodes';
-import {
-  decimalBytes,
-  decimalPercent,
-  filesystemUsagePercent,
-  telemetryStale,
-} from '@/api/telemetry';
+import { decimalBytes, filesystemUsagePercent } from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import type { EmptyStatesProps } from '@/components/empty-states';
-import NodeSummaryTable, { type SummaryNodeProbe } from '@/components/node-summary-table';
+import NodeSummaryTable from '@/components/node-summary-table';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import type { ListedNode } from '@/hooks/use-nodes';
+import type { PanelContext } from '@/layouts/PanelContext';
 import {
   nodeCost,
   nodeExpiry,
@@ -73,6 +69,8 @@ export default function NodeInventory({
   renderCategoryEditor?: (node: ListedNode) => ReactNode;
   headerAction?: ReactNode;
 }) {
+  const panel = useOutletContext<PanelContext | null>();
+  const showTCPProbes = panel?.panelSettings?.settings.tcp_probe_display_targets?.length !== 0;
   const [now, setNow] = useState(0);
   useEffect(() => {
     setNow(Date.now());
@@ -113,40 +111,23 @@ export default function NodeInventory({
       }
       nodes={nodes.map((node) => {
         const uptime = nodeUptimeParts(node, now);
-        const telemetry = node.monitoring?.telemetry;
-        const control = node.monitoring?.telemetry_control;
-        const fast = telemetry?.fast;
-        const full = telemetry?.full;
-        const summary = node.metricSummary;
-        const stale =
-          node.state !== 'online' ||
-          (summary ? now >= Date.parse(summary.expires_at) : isStale(node.monitoring, now));
-        const snapshotFastFresh =
-          node.state === 'online' &&
-          Boolean(telemetry && !telemetryStale(telemetry, 'fast', now, control));
+        const metrics = node.metrics;
+        const online = node.state === 'online';
+        const fastFresh = online && !!metrics && now < Date.parse(metrics.expires_at);
         const fullFresh =
-          node.state === 'online' &&
-          Boolean(telemetry && !telemetryStale(telemetry, 'full', now, control));
-        const publicIPFresh =
-          node.state === 'online' &&
-          Boolean(telemetry && !telemetryStale(telemetry, 'public_ip', now, control));
-        const ipv4 =
-          (publicIPFresh ? telemetry?.public_ip?.ipv4 : undefined) ||
-          node.inventory?.public_ipv4 ||
-          undefined;
-        const ipv6 =
-          (publicIPFresh ? telemetry?.public_ip?.ipv6 : undefined) ||
-          node.inventory?.public_ipv6 ||
-          undefined;
+          online && !!metrics?.full_expires_at && now < Date.parse(metrics.full_expires_at);
+        const ipFresh =
+          online && !!metrics?.ip_expires_at && now < Date.parse(metrics.ip_expires_at);
+        const ipv4 = (ipFresh && metrics.ipv4) || node.inventory?.public_ipv4 || undefined;
+        const ipv6 = (ipFresh && metrics.ipv6) || node.inventory?.public_ipv6 || undefined;
         const domain = node.domain || undefined;
         const publicHost = domain || ipv4 || ipv6 || undefined;
-        const loadAvailable =
-          fullFresh && Boolean(full && !full.errors.includes('load_unavailable'));
-        const diskAvailable =
-          fullFresh && Boolean(full && !full.errors.includes('disk_unavailable'));
-        const loadValues = loadAvailable
-          ? [full?.load_1, full?.load_5, full?.load_15].filter((v): v is number => v !== undefined)
+        const loads = fullFresh
+          ? [metrics.load_1, metrics.load_5, metrics.load_15].filter((v) => v !== undefined)
           : [];
+        const probes = metrics?.tcp_probes;
+        const freshProbes =
+          probes && now > 0 && now < Date.parse(probes.expires_at) ? probes : null;
         return {
           id: node.id,
           name: node.name,
@@ -198,41 +179,22 @@ export default function NodeInventory({
             label: `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.version ? ` ${engine.version}` : ''}`,
             verificationPending: engine.verification_pending,
           })),
-          cpu: stale
-            ? null
-            : summary
-              ? summary.cpu
-              : fast?.errors.includes('cpu_unavailable')
-                ? null
-                : (fast?.cpu_percent ?? null),
+          cpu: fastFresh ? metrics.cpu : null,
           cpuCores: node.cpu_cores,
-          load1: loadAvailable ? (full?.load_1 ?? null) : null,
-          loadSummary: loadValues.length
-            ? loadValues.map((v) => v.toFixed(2)).join(' / ')
-            : undefined,
-          memory:
-            stale || (!summary && fast?.errors.includes('memory_unavailable'))
-              ? null
-              : summary
-                ? summary.memory
-                : decimalPercent(fast?.ram_used, fast?.ram_total),
-          ramUsedLabel:
-            !stale &&
-            snapshotFastFresh &&
-            !summary &&
-            !fast?.errors.includes('memory_unavailable') &&
-            fast?.ram_used
-              ? decimalBytes(fast.ram_used)
-              : undefined,
-          ramTotalLabel: fast?.ram_total ? decimalBytes(fast.ram_total) : undefined,
-          disk: diskAvailable
-            ? filesystemUsagePercent(full?.disk_used, full?.disk_available)
+          load1: fullFresh ? (metrics.load_1 ?? null) : null,
+          loadSummary: loads.length ? loads.map((v) => v.toFixed(2)).join(' / ') : undefined,
+          memory: fastFresh ? metrics.memory : null,
+          ramUsedLabel: fastFresh && metrics.ram_used ? decimalBytes(metrics.ram_used) : undefined,
+          ramTotalLabel: metrics?.ram_total ? decimalBytes(metrics.ram_total) : undefined,
+          disk: fullFresh
+            ? filesystemUsagePercent(metrics.disk_used, metrics.disk_available)
             : null,
           diskUsedLabel:
-            diskAvailable && full?.disk_used ? decimalBytes(full.disk_used) : undefined,
-          diskTotalLabel: full?.disk_total ? decimalBytes(full.disk_total) : undefined,
-          tcpProbes: nodeTCPProbes(node, now, fullFresh),
-          ...nodeDailyTraffic(node, now, snapshotFastFresh),
+            fullFresh && metrics.disk_used ? decimalBytes(metrics.disk_used) : undefined,
+          diskTotalLabel: metrics?.disk_total ? decimalBytes(metrics.disk_total) : undefined,
+          tcpProbes:
+            showTCPProbes && (online || node.state === 'offline') ? freshProbes : undefined,
+          ...nodeDailyTraffic(node, now),
         };
       })}
       emptyMessage={emptyMessage ?? '暂无节点'}
@@ -240,62 +202,21 @@ export default function NodeInventory({
   );
 }
 
-function nodeTCPProbes(
-  node: ListedNode,
-  now: number,
-  fullFresh: boolean,
-): SummaryNodeProbe[] | undefined {
-  if (node.state !== 'online') return undefined;
-  const telemetry = node.monitoring?.telemetry;
-  const live = node.metricSummary?.tcp_probes;
-  const probesSummary = live === undefined ? telemetry?.tcp_probes : live;
-  if (probesSummary !== undefined) {
-    return probesSummary && now < Date.parse(probesSummary.expires_at)
-      ? probesSummary.targets
-      : undefined;
-  }
-  if (!fullFresh) return undefined;
-  const probes = telemetry?.full?.tcp_probes?.targets;
-  if (!probes?.length) return undefined;
-  const configuredTargets = telemetry?.settings?.tcp_probe?.targets ?? [];
-  const configuredNames = telemetry?.settings?.tcp_probe?.names ?? [];
-  const nameByTarget = new Map(
-    configuredTargets.map((target, index) => [target, configuredNames[index]?.trim() || '']),
-  );
-  return probes.map((probe) => ({
-    name: nameByTarget.get(probe.target) || probe.target,
-    target: probe.target,
-    ping: probe.ping,
-    loss: probe.loss,
-  }));
-}
-
-export function nodeDailyTraffic(node: ListedNode, now: number, snapshotFastFresh = false) {
-  const summary = node.metricSummary;
-  const telemetry = node.monitoring?.telemetry;
-  const record = summary ? summary.daily_traffic : telemetry?.daily_traffic;
+export function nodeDailyTraffic(node: ListedNode, now: number) {
+  const metrics = node.metrics;
+  const record = metrics?.daily_traffic;
   const daily =
     record && now >= Date.parse(record.day_start) && now < Date.parse(record.day_end)
       ? record
       : undefined;
-  const settings = telemetry?.settings?.traffic;
-  const mode =
-    summary?.traffic_billing_mode ||
-    settings?.billing_mode ||
-    (telemetry?.settings ? 'both' : undefined);
+  const mode = metrics?.traffic_billing_mode;
   const dailyUsed =
     daily && mode ? billableTraffic(daily.rx_bytes, daily.tx_bytes, mode) : undefined;
-  const fastTraffic =
-    snapshotFastFresh && !telemetry?.fast?.errors.includes('traffic_unavailable')
-      ? telemetry?.fast?.traffic
-      : undefined;
   const monthlyUsed =
-    mode &&
-    fastTraffic &&
-    (fastTraffic.rx_bytes !== undefined || fastTraffic.tx_bytes !== undefined)
-      ? billableTraffic(fastTraffic.rx_bytes, fastTraffic.tx_bytes, mode)
+    node.state === 'online' && mode && now < Date.parse(metrics.expires_at)
+      ? billableTraffic(metrics.period_rx_bytes, metrics.period_tx_bytes, mode)
       : undefined;
-  const quota = BigInt(settings?.quota_bytes ?? '0');
+  const quota = BigInt(metrics?.quota_bytes ?? '0');
   const quotaBasis = monthlyUsed ?? dailyUsed;
   const quotaScopeLabel = monthlyUsed !== undefined ? '本月' : '今日';
   const quotaPercent =
@@ -308,7 +229,7 @@ export function nodeDailyTraffic(node: ListedNode, now: number, snapshotFastFres
       : undefined) ?? '双向计费';
   return {
     traffic: daily ? Number(BigInt(daily.rx_bytes) + BigInt(daily.tx_bytes)) / 1e9 : null,
-    trafficUnlimited: telemetry?.settings !== undefined && quota === 0n,
+    trafficUnlimited: metrics?.quota_bytes === '0',
     trafficQuotaPercent: quotaPercent,
     trafficQuotaSummary:
       quotaPercent !== null && quotaBasis !== undefined && quota > 0n

@@ -108,8 +108,7 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 		}
 		m.cursors[node.ID] = monitoring.Cursor{Sequence: value.Sequence, Generation: value.Generation}
 		if m.q.node == "" {
-			projectListProbes(value.Telemetry, selected)
-			summary.Items[node.ID] = monitoring.Summarize(value.Snapshot)
+			summary.Items[node.ID] = listMetricSummary(value.Snapshot, selected)
 		} else {
 			if m.q.view == "live" {
 				value, err = m.a.metricTrends(ctx, node.ID, value, &m.trends, m.reset)

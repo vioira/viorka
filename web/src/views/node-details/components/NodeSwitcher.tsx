@@ -79,7 +79,7 @@ export default function NodeSwitcher({
     if (!request.open) return;
     const controller = new AbortController();
     setLoading(true);
-    listAllNodes(controller.signal)
+    listAllNodes(controller.signal, false)
       .then((items) => {
         if (!controller.signal.aborted) setNodes(items);
       })

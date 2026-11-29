@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { NodeRecord } from '@/api/nodes';
+import type { NodeListItem, NodeRecord } from '@/api/nodes';
 import type { ServerEvent } from '@/hooks/realtime';
 
 // Stateful hook harness: re-render explicitly after effects/events settle.
@@ -87,6 +87,7 @@ async function settle() {
 }
 beforeEach(() => {
   vi.useFakeTimers();
+  h.live.items = {};
   h.slots = [];
   h.effects = [];
   h.connection = { enabled: true, initialized: false, generation: 0, connected: false };
@@ -117,10 +118,10 @@ it('loads once after settings and first ready, then resynchronizes on reconnect'
 });
 it('coalesces manual refreshes and preserves engine updates arriving during a read', async () => {
   h.connection = { enabled: false, initialized: true, generation: 0, connected: false };
-  let resolve!: (items: NodeRecord[]) => void;
+  let resolve!: (items: NodeListItem[]) => void;
   h.list.mockImplementationOnce(
     () =>
-      new Promise<NodeRecord[]>((done) => {
+      new Promise<NodeListItem[]>((done) => {
         resolve = done;
       }),
   );
@@ -130,12 +131,22 @@ it('coalesces manual refreshes and preserves engine updates arriving during a re
   expect(first).toBe(second);
   const updated = { ...node, engines: [{ name: 'realm', version: '2.9.6' }] };
   h.listener({ type: 'change', change: { kind: 'node', node_id: 'n', node: updated } });
-  resolve([node]);
+  const metrics = {
+    received_at: '2026-11-29T12:00:00Z',
+    expires_at: '2026-11-29T12:02:00Z',
+    cpu: 0,
+    memory: null,
+  };
+  resolve([{ ...node, metrics }]);
   await first;
   expect(render().nodes[0].engines).toEqual(updated.engines);
   expect(h.list).toHaveBeenCalledTimes(1);
   h.listener({ type: 'change', change: { kind: 'node', node_id: 'n', node } });
-  expect(render().nodes[0].engines).toEqual([]);
+  expect(render().nodes[0]).toMatchObject({ engines: [], metrics });
+  h.live.items = { n: { ...metrics, received_at: '2026-11-29T11:59:00Z', cpu: 50 } };
+  expect(render().nodes[0].metrics?.cpu).toBe(0);
+  h.live.items = { n: { ...metrics, received_at: '2026-11-29T12:01:00Z', cpu: null } };
+  expect(render().nodes[0].metrics?.cpu).toBeNull();
   expect(h.list).toHaveBeenCalledTimes(1);
 });
 it('coalesces collection invalidations into one trailing read without cancelling pagination', async () => {

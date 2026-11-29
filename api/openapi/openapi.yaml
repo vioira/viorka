@@ -1971,6 +1971,85 @@ components:
         - enabled
         - listen_port
       type: object
+    MetricSummary:
+      additionalProperties: false
+      properties:
+        cpu:
+          format: double
+          type:
+            - number
+            - "null"
+        daily_traffic:
+          anyOf:
+            - $ref: "#/components/schemas/TelemetryDailyTraffic"
+            - type: "null"
+        disk_available:
+          type: string
+        disk_total:
+          type: string
+        disk_used:
+          type: string
+        expires_at:
+          format: date-time
+          type: string
+        full_expires_at:
+          format: date-time
+          type: string
+        ip_expires_at:
+          format: date-time
+          type: string
+        ipv4:
+          type: string
+        ipv6:
+          type: string
+        load_1:
+          format: double
+          type: number
+        load_15:
+          format: double
+          type: number
+        load_5:
+          format: double
+          type: number
+        memory:
+          format: double
+          type:
+            - number
+            - "null"
+        period_rx_bytes:
+          type: string
+        period_tx_bytes:
+          type: string
+        quota_bytes:
+          type: string
+        ram_total:
+          type: string
+        ram_used:
+          type: string
+        received_at:
+          format: date-time
+          type: string
+        tcp_probes:
+          anyOf:
+            - $ref: "#/components/schemas/TCPProbeSummary"
+            - type: "null"
+        traffic_billing_mode:
+          type: string
+        traffic_expires_at:
+          format: date-time
+          type:
+            - string
+            - "null"
+      required:
+        - daily_traffic
+        - tcp_probes
+        - traffic_billing_mode
+        - traffic_expires_at
+        - received_at
+        - expires_at
+        - cpu
+        - memory
+      type: object
     MetricTrendDelta:
       additionalProperties: false
       properties:
@@ -2173,6 +2252,75 @@ components:
         - public_ipv6
         - errors
       type: object
+    NodeListItem:
+      additionalProperties: false
+      properties:
+        agent_version:
+          type: string
+        arch:
+          type: string
+        billing:
+          $ref: "#/components/schemas/Billing"
+        categories:
+          items:
+            $ref: "#/components/schemas/NodeCategory"
+          type:
+            - array
+            - "null"
+        cpu_cores:
+          format: int64
+          maximum: 65536
+          minimum: 1
+          type: integer
+        domain:
+          maxLength: 253
+          type: string
+        engines:
+          items:
+            $ref: "#/components/schemas/EngineSummary"
+          type: array
+        id:
+          type: string
+        inventory:
+          $ref: "#/components/schemas/NodeInventory"
+        kind:
+          type: string
+        last_seen_at:
+          type: string
+        location:
+          $ref: "#/components/schemas/Location"
+        metrics:
+          $ref: "#/components/schemas/MetricSummary"
+        name:
+          type: string
+        origin_migration:
+          enum:
+            - pending
+            - confirmed
+            - upgrade_required
+          type: string
+        os:
+          type: string
+        state:
+          type: string
+        uptime_sampled_at:
+          format: date-time
+          type: string
+        uptime_seconds:
+          format: double
+          type: number
+      required:
+        - billing
+        - location
+        - id
+        - name
+        - kind
+        - state
+        - last_seen_at
+        - os
+        - arch
+        - agent_version
+      type: object
     NodeSettingsRequest:
       additionalProperties: false
       properties:
@@ -2217,7 +2365,7 @@ components:
       properties:
         items:
           items:
-            $ref: "#/components/schemas/Node"
+            $ref: "#/components/schemas/NodeListItem"
           type:
             - array
             - "null"
@@ -9029,7 +9177,7 @@ paths:
       summary: Subscribe to server events
   /api/v1/metrics/events:
     get:
-      description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through scope each item is a compact monitoring Summary (received_at, expires_at, nullable cpu and memory percentages, daily_traffic, traffic_billing_mode, traffic_expires_at and nullable tcp_probes); for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
+      description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through scope each item is the MetricSummary used by the node list; for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
       operationId: metricEvents
       parameters:
         - description: "Only with node: overview (CPU, memory, filesystem), live (all groups and every new point), history (all current groups without points), settings (applied settings and billing traffic). Initial/reset frames replace state; subsequent frames omit unchanged fast/full/public_ip/settings groups, which clients retain. Non-sliding merge windows are two seconds for live and five seconds for other views. Omitting view preserves the full legacy stream."
@@ -9584,9 +9732,15 @@ paths:
         - cookieAuth: []
   /api/v1/nodes:
     get:
-      description: "Minimum role: viewer. Includes installed engine name/version summaries in one batch; engines is omitted without node engine access, and is an empty array when authorized but none are installed."
+      description: "Minimum role: viewer. The optional metrics object is the same summary used by list subscriptions. Read /nodes/{id}/metrics for the monitoring snapshot. Includes installed engine name/version summaries in one batch; engines is omitted without node engine access, and is an empty array when authorized but none are installed."
       operationId: listNodes
       parameters:
+        - description: Include compact list metrics when available. Set false for inventory-only reads.
+          in: query
+          name: metrics
+          schema:
+            default: true
+            type: boolean
         - in: query
           name: limit
           schema:

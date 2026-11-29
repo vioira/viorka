@@ -3,6 +3,7 @@ import { type ReactNode, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { nodeTime } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
+import type { TCPProbe, TCPProbeSummary } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
@@ -16,13 +17,6 @@ import { usageColor } from '@/utils/usage-tone';
 export type SummaryNodeEngine = {
   label: string;
   verificationPending?: boolean;
-};
-
-export type SummaryNodeProbe = {
-  name: string;
-  target: string;
-  ping: number;
-  loss: number;
 };
 
 export type SummaryNode = {
@@ -72,7 +66,7 @@ export type SummaryNode = {
   trafficUploadLabel?: string;
   trafficDownloadLabel?: string;
   monthlyTrafficLabel?: string;
-  tcpProbes?: SummaryNodeProbe[];
+  tcpProbes?: TCPProbeSummary | null;
 };
 
 const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
@@ -86,11 +80,70 @@ const NODE_STATUS_META: Record<string, { label: string; tone: BadgeTone }> = {
 const INNER_PANEL_RADIUS =
   'rounded-[max(8px,calc(var(--radius-surface)-0.875rem))] sm:rounded-[max(8px,calc(var(--radius-surface)-1rem))]';
 
-function probeDotColor(probe: SummaryNodeProbe): string {
+function probeDotColor(probe: TCPProbe): string {
   if (probe.ping === -1 || probe.loss >= 50 || probe.ping >= 300) return 'var(--probe-critical)';
   if (probe.loss >= 20 || probe.ping >= 200) return 'var(--probe-elevated)';
   if (probe.loss >= 10 || probe.ping >= 100) return 'var(--probe-moderate)';
   return probe.ping > 50 ? 'var(--probe-good)' : 'var(--probe-excellent)';
+}
+
+function ProbeStrip({ summary, rows }: { summary: TCPProbeSummary | null; rows: number }) {
+  const probes = summary?.targets ?? [];
+  const sampledAt = summary && nodeTime(summary.sampled_at);
+  return (
+    <div
+      role="group"
+      aria-label="TCP 探测"
+      className={`grid items-start gap-2 border-t-[1px] border-border-subtle px-2.5 py-2 text-(length:--text-xs) leading-4 tabular-nums sm:gap-3 sm:px-3 ${
+        probes.length > 2 ? 'grid-cols-3' : probes.length === 2 ? 'grid-cols-2' : 'grid-cols-1'
+      } ${rows === 3 ? 'md:grid-rows-3' : rows === 2 ? 'md:grid-rows-2' : ''}`}
+    >
+      {summary ? (
+        probes.map((probe) => {
+          const unreachable = probe.ping === -1;
+          const lossText = `${Number(probe.loss.toFixed(1))}%`;
+          const tooltip = `${probe.name}（${probe.target}），${unreachable ? '不可达' : `${probe.ping.toFixed(1)} ms`}，丢包 ${lossText}，上次采样 ${sampledAt}`;
+          return (
+            <Tooltip key={probe.target} content={tooltip} openOnClick>
+              <button
+                type="button"
+                data-card-interactive="1"
+                onClick={(event) => event.stopPropagation()}
+                className="flex w-full min-w-0 cursor-help flex-col items-start gap-0.5 border-0 bg-transparent p-0 text-left"
+              >
+                <span className="flex w-full min-w-0 items-center gap-1.5">
+                  <span
+                    className="size-1.5 shrink-0 rounded-full"
+                    style={{ backgroundColor: probeDotColor(probe) }}
+                    aria-hidden="true"
+                  />
+                  <span className="min-w-0 truncate text-text-secondary">{probe.name}</span>
+                </span>
+                <span className="flex flex-wrap items-baseline gap-x-1.5 pl-3">
+                  <span
+                    className={`font-medium ${unreachable ? 'text-danger' : 'text-foreground'}`}
+                  >
+                    {unreachable ? '超时' : `${Math.round(probe.ping)} ms`}
+                  </span>
+                  {!unreachable && probe.loss > 0 && (
+                    <span className={probe.loss >= 20 ? 'text-danger' : 'text-warning'}>
+                      <span className="sr-only">丢包 </span>
+                      {lossText}
+                    </span>
+                  )}
+                </span>
+              </button>
+            </Tooltip>
+          );
+        })
+      ) : (
+        <div className="flex flex-col gap-0.5">
+          <span className="text-text-secondary">TCP 探测</span>
+          <span className="text-text-muted">暂无数据</span>
+        </div>
+      )}
+    </div>
+  );
 }
 
 function ResourceMetric({
@@ -199,6 +252,7 @@ function CategoryPill({
 
 function NodeCard({
   node,
+  probeRows,
   selectable,
   batchActive,
   selected,
@@ -209,6 +263,7 @@ function NodeCard({
   renderCategoryEditor,
 }: {
   node: SummaryNode;
+  probeRows: number;
   selectable: boolean;
   batchActive: boolean;
   selected: boolean;
@@ -301,8 +356,6 @@ function NodeCard({
       {statusInfo.label}
     </Badge>
   );
-
-  const probes = node.state === 'online' ? (node.tcpProbes ?? []) : [];
 
   return (
     <article
@@ -586,105 +639,9 @@ function NodeCard({
               </div>
             </div>
 
-            {/* Optional TCP probe quality strip */}
-            {probes.length === 1 ? (
-              <div
-                role="group"
-                aria-label="TCP 探测"
-                className="border-t-[1px] border-border-subtle px-2.5 py-2 text-(length:--text-xs) tabular-nums sm:px-3"
-              >
-                {(() => {
-                  const probe = probes[0];
-                  const unreachable = probe.ping === -1;
-                  const hasLoss = !unreachable && probe.loss > 0;
-                  const lossText = `${Number(probe.loss.toFixed(1))}%`;
-                  const tooltip = `${probe.name}（${probe.target}）：${
-                    unreachable ? '不可达' : `${probe.ping.toFixed(1)} ms`
-                  }，丢包 ${lossText}`;
-                  return (
-                    <Tooltip content={tooltip} openOnClick>
-                      <button
-                        type="button"
-                        data-card-interactive="1"
-                        onClick={(event) => event.stopPropagation()}
-                        className="flex w-full min-w-0 cursor-help items-center justify-between gap-2 border-0 bg-transparent p-0 text-left text-(length:--text-xs)"
-                      >
-                        <span className="flex min-w-0 items-center gap-1.5">
-                          <span className="shrink-0 text-text-muted">探测</span>
-                          <span
-                            className="size-1.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: probeDotColor(probe) }}
-                            aria-hidden="true"
-                          />
-                          <span className="truncate text-text-secondary">{probe.name}</span>
-                        </span>
-                        <span className="flex shrink-0 items-baseline gap-1.5">
-                          <span
-                            className={`font-medium ${unreachable ? 'text-danger' : 'text-foreground'}`}
-                          >
-                            {unreachable ? '超时' : `${Math.round(probe.ping)} ms`}
-                          </span>
-                          {hasLoss && (
-                            <span className={probe.loss >= 20 ? 'text-danger' : 'text-warning'}>
-                              丢包 {lossText}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    </Tooltip>
-                  );
-                })()}
-              </div>
-            ) : probes.length > 1 ? (
-              <div
-                role="group"
-                aria-label="TCP 探测"
-                className={`grid border-t-[1px] border-border-subtle px-2.5 py-2 text-(length:--text-xs) tabular-nums sm:px-3 ${
-                  probes.length === 2 ? 'grid-cols-2 gap-2 sm:gap-3' : 'grid-cols-3 gap-2 sm:gap-3'
-                }`}
-              >
-                {probes.map((probe) => {
-                  const unreachable = probe.ping === -1;
-                  const hasLoss = !unreachable && probe.loss > 0;
-                  const lossText = `${Number(probe.loss.toFixed(1))}%`;
-                  const tooltip = `${probe.name}（${probe.target}）：${
-                    unreachable ? '不可达' : `${probe.ping.toFixed(1)} ms`
-                  }，丢包 ${lossText}`;
-                  return (
-                    <Tooltip key={probe.target} content={tooltip} openOnClick>
-                      <button
-                        type="button"
-                        data-card-interactive="1"
-                        onClick={(event) => event.stopPropagation()}
-                        className="flex w-full min-w-0 cursor-help flex-col items-start gap-0.5 border-0 bg-transparent p-0 text-left text-(length:--text-xs)"
-                      >
-                        <span className="flex w-full min-w-0 items-center gap-1.5">
-                          <span
-                            className="size-1.5 shrink-0 rounded-full"
-                            style={{ backgroundColor: probeDotColor(probe) }}
-                            aria-hidden="true"
-                          />
-                          <span className="min-w-0 truncate text-text-secondary">{probe.name}</span>
-                        </span>
-                        <span className="flex flex-wrap items-baseline gap-x-1.5 pl-3">
-                          <span
-                            className={`font-medium ${unreachable ? 'text-danger' : 'text-foreground'}`}
-                          >
-                            {unreachable ? '超时' : `${Math.round(probe.ping)} ms`}
-                          </span>
-                          {hasLoss && (
-                            <span className={probe.loss >= 20 ? 'text-danger' : 'text-warning'}>
-                              <span className="sr-only">丢包 </span>
-                              {lossText}
-                            </span>
-                          )}
-                        </span>
-                      </button>
-                    </Tooltip>
-                  );
-                })}
-              </div>
-            ) : null}
+            {node.tcpProbes !== undefined && (
+              <ProbeStrip summary={node.tcpProbes} rows={probeRows} />
+            )}
           </div>
         )}
 
@@ -887,6 +844,10 @@ export default function NodeSummaryTable({
   const id = useId();
   const [expanded, setExpanded] = useState(false);
   const visibleNodes = showAll || expanded ? nodes : nodes.slice(0, 5);
+  const probeRows = visibleNodes.reduce(
+    (rows, node) => Math.max(rows, Math.ceil((node.tcpProbes?.targets.length ?? 0) / 3)),
+    1,
+  );
   const selectedSet = new Set(selectedKeys ?? []);
   const batchActive = batchMode || selectedSet.size > 0;
 
@@ -920,6 +881,7 @@ export default function NodeSummaryTable({
           <NodeCard
             key={node.id}
             node={node}
+            probeRows={probeRows}
             selectable={selectable}
             batchActive={batchActive}
             selected={selectedSet.has(node.id)}

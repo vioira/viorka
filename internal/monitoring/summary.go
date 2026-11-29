@@ -11,6 +11,21 @@ import (
 
 // MetricSummary is the list wire projection; nil values mean unavailable, never zero.
 type MetricSummary struct {
+	RAMUsed            *string                   `json:"ram_used,omitempty"`
+	RAMTotal           *string                   `json:"ram_total,omitempty"`
+	Load1              *float64                  `json:"load_1,omitempty"`
+	Load5              *float64                  `json:"load_5,omitempty"`
+	Load15             *float64                  `json:"load_15,omitempty"`
+	DiskUsed           *string                   `json:"disk_used,omitempty"`
+	DiskAvailable      *string                   `json:"disk_available,omitempty"`
+	DiskTotal          *string                   `json:"disk_total,omitempty"`
+	FullExpiresAt      *time.Time                `json:"full_expires_at,omitempty"`
+	IPv4               string                    `json:"ipv4,omitempty"`
+	IPv6               string                    `json:"ipv6,omitempty"`
+	IPExpiresAt        *time.Time                `json:"ip_expires_at,omitempty"`
+	QuotaBytes         string                    `json:"quota_bytes,omitempty"`
+	PeriodRXBytes      *string                   `json:"period_rx_bytes,omitempty"`
+	PeriodTXBytes      *string                   `json:"period_tx_bytes,omitempty"`
 	DailyTraffic       *v1.TelemetryDailyTraffic `json:"daily_traffic"`
 	TCPProbes          *TCPProbeSummary          `json:"tcp_probes"`
 	TrafficBillingMode string                    `json:"traffic_billing_mode"`
@@ -78,26 +93,45 @@ func Summarize(s Snapshot) MetricSummary {
 	out.TCPProbes = t.TCPProbes
 	if t.Settings != nil {
 		out.TrafficBillingMode = "both"
+		out.QuotaBytes = "0"
 		if t.Settings.Traffic != nil {
 			out.TrafficBillingMode = t.Settings.Traffic.BillingMode
+			out.QuotaBytes = t.Settings.Traffic.QuotaBytes
 		}
 		if t.DailyTraffic != nil {
 			expires := t.DailyTraffic.SampledAt.Add(time.Duration(settings.HttpReportSeconds+settings.CollectionSeconds+15) * time.Second).UTC()
 			out.TrafficExpiresAt = &expires
 		}
 	}
+	if f := t.Full; f != nil {
+		if !slices.Contains(f.Errors, "load_unavailable") {
+			out.Load1, out.Load5, out.Load15 = f.Load1, f.Load5, f.Load15
+		}
+		if !slices.Contains(f.Errors, "disk_unavailable") {
+			out.DiskUsed, out.DiskAvailable, out.DiskTotal = f.DiskUsed, f.DiskAvailable, f.DiskTotal
+		}
+		if out.Load1 != nil || out.DiskUsed != nil {
+			out.FullExpiresAt = &t.FullExpiresAt
+		}
+	}
+	if ip := t.PublicIP; ip != nil && (ip.Ipv4 != "" || ip.Ipv6 != "") {
+		out.IPv4, out.IPv6 = ip.Ipv4, ip.Ipv6
+		expires := sampleExpiry(ip.SampledAt, t.PublicIPReceivedAt, publicIPTTL)
+		out.IPExpiresAt = &expires
+	}
 	if t.Fast == nil {
 		return out
 	}
 	ttl := fastTTL(settings, s.TelemetryControl != nil && s.TelemetryControl.Mode == "realtime")
-	out.ExpiresAt = t.FastReceivedAt.Add(ttl).UTC()
-	if sampled := t.Fast.SampledAt.Add(ttl); sampled.Before(out.ExpiresAt) {
-		out.ExpiresAt = sampled.UTC()
+	out.ExpiresAt = sampleExpiry(t.Fast.SampledAt, t.FastReceivedAt, ttl)
+	if tr := t.Fast.Traffic; tr != nil && !slices.Contains(t.Fast.Errors, "traffic_unavailable") {
+		out.PeriodRXBytes, out.PeriodTXBytes = tr.RXBytes, tr.TXBytes
 	}
 	if !slices.Contains(t.Fast.Errors, "cpu_unavailable") {
 		out.CPU = t.Fast.CPUPercent
 	}
 	if !slices.Contains(t.Fast.Errors, "memory_unavailable") && t.Fast.RamUsed != nil && t.Fast.RamTotal != nil {
+		out.RAMUsed, out.RAMTotal = t.Fast.RamUsed, t.Fast.RamTotal
 		used, err := strconv.ParseUint(*t.Fast.RamUsed, 10, 64)
 		total, totalErr := strconv.ParseUint(*t.Fast.RamTotal, 10, 64)
 		if err == nil && totalErr == nil && total > 0 {

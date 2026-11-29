@@ -48,7 +48,16 @@ it('retains stale values and clears them at the next day boundary', () => {
 });
 
 it('shows list upload and download regardless of billing mode, keeps stale values and clears yesterday', () => {
-  const node = { state: 'online', monitoring: { telemetry } } as ListedNode;
+  const metrics = {
+    received_at: '2026-11-13T12:00:00Z',
+    expires_at: '2026-11-13T12:02:00Z',
+    cpu: null,
+    memory: null,
+    daily_traffic: telemetry.daily_traffic,
+    traffic_billing_mode: 'both' as const,
+    quota_bytes: '5000000000',
+  };
+  const node = { state: 'online', metrics } as ListedNode;
   expect(nodeDailyTraffic(node, now)).toMatchObject({
     traffic: 10,
     trafficQuotaPercent: 200,
@@ -57,11 +66,8 @@ it('shows list upload and download regardless of billing mode, keeps stale value
   });
   const live = {
     ...node,
-    metricSummary: {
-      received_at: '',
-      expires_at: '',
-      cpu: null,
-      memory: null,
+    metrics: {
+      ...metrics,
       daily_traffic: { ...(telemetry.daily_traffic as DailyTraffic), tx_bytes: '0', quality: 0 },
       traffic_billing_mode: 'outbound' as const,
       traffic_expires_at: '2026-11-13T12:02:00Z',
@@ -80,19 +86,15 @@ it('shows list upload and download regardless of billing mode, keeps stale value
     trafficDownloadLabel: '8.0 GB',
   });
   expect(
-    nodeDailyTraffic({ ...node, monitoring: undefined, metricSummary: live.metricSummary }, now)
+    nodeDailyTraffic({ ...node, metrics: { ...live.metrics, quota_bytes: undefined } }, now)
       .trafficQuotaPercent,
   ).toBeNull();
   expect(nodeDailyTraffic(node, Date.parse('2026-11-14T00:00:00Z')).traffic).toBeNull();
 });
 
 it('recognizes unlimited traffic with a default or explicitly zero quota, even before sampling', () => {
-  for (const traffic of [undefined, { ...telemetry.settings?.traffic, quota_bytes: '0' }]) {
-    const node = {
-      monitoring: { telemetry: { settings: { ...telemetry.settings, traffic } } },
-    } as ListedNode;
-    expect(nodeDailyTraffic(node, now)).toMatchObject({ trafficUnlimited: true, traffic: null });
-  }
+  const node = { metrics: { quota_bytes: '0' } } as ListedNode;
+  expect(nodeDailyTraffic(node, now)).toMatchObject({ trafficUnlimited: true, traffic: null });
   expect(nodeDailyTraffic({} as ListedNode, now).trafficUnlimited).toBe(false);
 });
 

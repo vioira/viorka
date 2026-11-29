@@ -36,19 +36,20 @@ func (a *api) listProbeSelection(ctx context.Context) ([]string, error) {
 	return v.TCPProbeDisplayTargets, err
 }
 
-func projectListProbes(snapshot *monitoring.TelemetryLiveSnapshot, selected []string) {
-	if snapshot == nil || snapshot.TCPProbes == nil {
-		return
+func listMetricSummary(snapshot monitoring.Snapshot, selected []string) monitoring.MetricSummary {
+	metrics := monitoring.Summarize(snapshot)
+	if metrics.TCPProbes == nil {
+		return metrics
 	}
-	summary := *snapshot.TCPProbes
+	summary := *metrics.TCPProbes
 	configured := make([]string, 0, len(summary.Targets))
 	byTarget := make(map[string]monitoring.TCPProbeTargetView, len(summary.Targets))
 	for _, probe := range summary.Targets {
 		byTarget[probe.Target] = probe
 		configured = append(configured, probe.Target)
 	}
-	if snapshot.Settings != nil && snapshot.Settings.TcpProbe != nil {
-		configured = snapshot.Settings.TcpProbe.Targets
+	if settings := snapshot.Telemetry.Settings; settings != nil && settings.TcpProbe != nil {
+		configured = settings.TcpProbe.Targets
 	}
 	visible := listProbeTargets(configured, selected)
 	summary.Targets = nil
@@ -57,13 +58,11 @@ func projectListProbes(snapshot *monitoring.TelemetryLiveSnapshot, selected []st
 			summary.Targets = append(summary.Targets, probe)
 		}
 	}
-	snapshot.TCPProbes = nil
+	metrics.TCPProbes = nil
 	if len(summary.Targets) > 0 {
-		snapshot.TCPProbes = &summary
+		metrics.TCPProbes = &summary
 	}
-	if snapshot.Full != nil {
-		snapshot.Full.TcpProbes = currentTCPProbes(snapshot.Full.TcpProbes, visible)
-	}
+	return metrics
 }
 
 func configuredTCPProbeTargets(config *v1.TelemetryTCPProbeSettings) []string {

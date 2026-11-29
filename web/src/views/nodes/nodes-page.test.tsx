@@ -131,11 +131,15 @@ describe('nodes refactored views', () => {
                 traffic: 0.013,
                 trafficUploadLabel: '7.8 MB',
                 trafficDownloadLabel: '5.5 MB',
-                tcpProbes: [
-                  { name: '浙江电信', target: '202.96.128.86:443', ping: 347.2, loss: 0 },
-                  { name: '浙江联通', target: '112.17.0.1:443', ping: 452.1, loss: 10 },
-                  { name: '浙江移动', target: '211.140.13.188:443', ping: 69.4, loss: 0 },
-                ],
+                tcpProbes: {
+                  sampled_at: '2026-11-29T10:00:00Z',
+                  expires_at: '2026-11-29T10:02:00Z',
+                  targets: [
+                    { name: '浙江电信', target: '202.96.128.86:443', ping: 347.2, loss: 0 },
+                    { name: '浙江联通', target: '112.17.0.1:443', ping: 452.1, loss: 10 },
+                    { name: '浙江移动', target: '211.140.13.188:443', ping: 69.4, loss: 0 },
+                  ],
+                },
               },
             ]}
           />
@@ -158,6 +162,45 @@ describe('nodes refactored views', () => {
     expect(html).toContain('浙江移动');
     expect(html).toContain('69 ms');
     expect(html).not.toContain('>无<');
+  });
+
+  it('keeps the TCP row on offline cards with or without a sample', () => {
+    const offline = {
+      id: 'offline',
+      region: '日本',
+      os: 'Debian',
+      kind: '公网 VPS',
+      state: 'offline',
+      uptime: '暂无数据',
+      cost: '免费',
+      expiry: '永不过期',
+      expiryDate: '永不过期',
+      cpu: null,
+      memory: null,
+      traffic: null,
+    };
+    const sample = {
+      sampled_at: '2026-11-29T10:00:00Z',
+      expires_at: '2026-11-29T10:02:00Z',
+      targets: [{ name: '自定义线路', target: 'example.test:443', ping: 23, loss: 5 }],
+    };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <NodeSummaryTable
+          nodes={[
+            { ...offline, tcpProbes: sample },
+            { ...offline, id: 'no-sample', tcpProbes: null },
+          ]}
+        />
+      </MemoryRouter>,
+    );
+    expect(html.match(/aria-label="TCP 探测"/g)).toHaveLength(2);
+    expect(html).toContain('自定义线路');
+    expect(html).toContain('23 ms');
+    expect(html).toContain('5%');
+    const emptyProbe = html.slice(html.lastIndexOf('aria-label="TCP 探测"')).split('</article>')[0];
+    expect(emptyProbe).toContain('暂无数据');
+    expect(emptyProbe).not.toMatch(/超时|丢包|\d ms/);
   });
 
   it('renders active filter chips and matched count in NodeFilterBar', () => {

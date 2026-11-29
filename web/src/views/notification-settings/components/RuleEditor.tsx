@@ -62,7 +62,7 @@ export default function RuleEditor({
     request.current = ctl;
     setLoadingNodes(true);
     try {
-      const next = await listAllNodes(ctl.signal);
+      const next = await listAllNodes(ctl.signal, false);
       if (!ctl.signal.aborted) setNodes(next);
     } catch (e) {
       if (!ctl.signal.aborted) report((e as Error).message);

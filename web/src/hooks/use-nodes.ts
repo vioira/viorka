@@ -1,14 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { MetricSummary } from '@/api/metric-summary';
-import { listAllNodes, listNodes, type NodeRecord } from '@/api/nodes';
+import { listAllNodes, listNodes, type NodeListItem, type NodeRecord } from '@/api/nodes';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useListMetrics } from '@/hooks/use-live-metrics';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
-export type ListedNode = NodeRecord & { metricSummary?: MetricSummary };
+export type ListedNode = NodeListItem;
 
 export function useNodes(limit?: number, notificationId?: string) {
-  const [nodes, setNodes] = useState<NodeRecord[]>([]);
+  const [nodes, setNodes] = useState<NodeListItem[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
   const [error, report] = useToastFeedback('error', notificationId);
@@ -42,7 +41,7 @@ export function useNodes(limit?: number, notificationId?: string) {
             setNodes(
               items.map((node) => {
                 const patch = patches.current.get(node.id);
-                return patch ? { ...patch, monitoring: node.monitoring } : node;
+                return patch ? { ...patch, metrics: node.metrics } : node;
               }),
             );
             setLoaded(true);
@@ -92,7 +91,7 @@ export function useNodes(limit?: number, notificationId?: string) {
         if (request.current && patches.current.size < 1024) patches.current.set(patch.id, patch);
         setNodes((previous) =>
           previous.map((node) =>
-            node.id === patch.id ? { ...patch, monitoring: node.monitoring } : node,
+            node.id === patch.id ? { ...patch, metrics: node.metrics } : node,
           ),
         );
       }
@@ -107,12 +106,11 @@ export function useNodes(limit?: number, notificationId?: string) {
       const summary = live.items[node.id];
       return {
         ...node,
-        metricSummary:
+        metrics:
           summary &&
-          (!node.monitoring ||
-            Date.parse(summary.received_at) >= Date.parse(node.monitoring.received_at))
+          (!node.metrics || Date.parse(summary.received_at) >= Date.parse(node.metrics.received_at))
             ? summary
-            : undefined,
+            : node.metrics,
       };
     }),
     loaded,

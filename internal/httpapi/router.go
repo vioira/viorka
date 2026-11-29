@@ -426,10 +426,16 @@ func (a *api) agentSession(w http.ResponseWriter, r *http.Request) {
 func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 	limit := 50
 	var err error
-	if r.URL.Query().Get("limit") != "" {
-		limit, err = strconv.Atoi(r.URL.Query().Get("limit"))
+	q := r.URL.Query()
+	if q.Get("limit") != "" {
+		limit, err = strconv.Atoi(q.Get("limit"))
 	}
-	after := r.URL.Query().Get("after")
+	after := q.Get("after")
+	metrics := q.Get("metrics")
+	if q.Has("metrics") && (len(q["metrics"]) != 1 || (metrics != "true" && metrics != "false")) {
+		problem(w, auth.ErrInvalid)
+		return
+	}
 	if err != nil || limit < 1 || limit > 100 || len(after) > 128 {
 		problem(w, auth.ErrInvalid)
 		return
@@ -443,26 +449,29 @@ func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		problem(w, err)
 		return
 	}
-	selected, err := a.listProbeSelection(r.Context())
-	if err != nil {
-		problem(w, err)
-		return
+	rows := make([]NodeListItem, len(items))
+	for i, node := range items {
+		rows[i].NodeMetadata = node.NodeMetadata
 	}
-	for i := range items {
-		value, err := a.Gateway.ReadMetrics(items[i].ID, monitoring.Cursor{}, true)
+	if metrics != "false" && len(rows) > 0 {
+		selected, err := a.listProbeSelection(r.Context())
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		snapshot := value.Snapshot
-		projectListProbes(snapshot.Telemetry, selected)
-		snapshot.ManagementOnline = items[i].State == "online"
-		if items[i].State != "online" && snapshot.Telemetry == nil {
-			snapshot.Stale = true
+		for i := range rows {
+			value, err := a.Gateway.ReadMetrics(rows[i].ID, monitoring.Cursor{}, true)
+			if err != nil {
+				problem(w, err)
+				return
+			}
+			if value.Telemetry != nil {
+				summary := listMetricSummary(value.Snapshot, selected)
+				rows[i].Metrics = &summary
+			}
 		}
-		items[i].Monitoring = &snapshot
 	}
-	writeJSON(w, 200, NodesResponse{Items: items})
+	writeJSON(w, 200, NodesResponse{Items: rows})
 }
 func (a *api) createTask(w http.ResponseWriter, r *http.Request, s auth.Session) {
 	var v TaskRequest

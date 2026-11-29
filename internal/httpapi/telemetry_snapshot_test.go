@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/danielgtaylor/huma/v2"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
@@ -97,6 +98,58 @@ func TestTelemetryOfflinePOSTFeedsRESTAndSSE(t *testing.T) {
 	if detail.Monitoring.Telemetry == nil || len(detail.Monitoring.Telemetry.Points) != 0 {
 		t.Fatal("node REST repeated live curve")
 	}
+	// The same enrolled node and sample used to be serialized with its monitoring snapshot.
+	listPath := "/api/v1/nodes?limit=50&after="
+	list := decodeResponse[struct{ Items []map[string]json.RawMessage }](t, f.request("GET", listPath, nil, true), 200)
+	if len(list.Items) != 1 {
+		t.Fatal("missing node in inventory")
+	}
+	row := list.Items[0]
+	var compact monitoring.MetricSummary
+	if err := json.Unmarshal(row["metrics"], &compact); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := row["monitoring"]; ok || compact.CPU == nil || *compact.CPU != 12.5 || compact.Memory == nil || *compact.Memory != 50 {
+		t.Fatal("unexpected list projection", compact)
+	}
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(row["metrics"], &fields); err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"telemetry", "settings", "telemetry_control", "history", "fast", "full", "points"} {
+		if _, ok := fields[key]; ok {
+			t.Fatalf("unexpected detail field %q", key)
+		}
+	}
+	compactJSON, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var item any
+	if err := json.Unmarshal(compactJSON, &item); err != nil {
+		t.Fatal(err)
+	}
+	doc := OpenAPIDocument()
+	result := &huma.ValidateResult{}
+	huma.Validate(doc.Components.Schemas, doc.Components.Schemas.Map()["NodeListItem"], &huma.PathBuffer{}, huma.ModeReadFromServer, item, result)
+	if len(result.Errors) > 0 {
+		t.Fatalf("node with metrics violates OpenAPI: %v", result.Errors)
+	}
+	delete(row, "metrics")
+	row["monitoring"], err = json.Marshal(detail.Monitoring)
+	if err != nil {
+		t.Fatal(err)
+	}
+	previousJSON, err := json.Marshal(row)
+	if err != nil || len(compactJSON) >= len(previousJSON) {
+		t.Fatal("list projection did not reduce the row", err)
+	}
+	t.Logf("node JSON before %d bytes, after %d bytes", len(previousJSON), len(compactJSON))
+	metadata := decodeResponse[NodesResponse](t, f.request("GET", listPath+"&metrics=false", nil, true), 200)
+	if len(metadata.Items) != 1 || metadata.Items[0].ID != node || metadata.Items[0].Metrics != nil {
+		t.Fatal("inventory-only node list", metadata)
+	}
+	expectStatus(t, f.request("GET", listPath+"&metrics=invalid", nil, true), 400)
 	originalGroupReceived := live.Telemetry.FastReceivedAt
 	snapshot := decodeResponse[monitoring.Snapshot](t, f.request("GET", "/api/v1/nodes/"+node+"/metrics", nil, true), 200)
 	if snapshot.ManagementOnline || snapshot.Stale || snapshot.Telemetry == nil {
@@ -144,7 +197,7 @@ func TestTelemetryOfflinePOSTFeedsRESTAndSSE(t *testing.T) {
 	if err := json.Unmarshal([]byte(data), &rawFrame); err != nil {
 		t.Fatal(err)
 	}
-	if len(rawFrame.Items[node]) != 8 || summary.TCPProbes != nil || summary.DailyTraffic != nil || summary.TrafficBillingMode != "both" || summary.TrafficExpiresAt != nil {
+	if rawFrame.Items[node]["telemetry"] != nil || summary.RAMTotal == nil || summary.RAMUsed == nil || summary.TCPProbes != nil || summary.DailyTraffic != nil || summary.TrafficBillingMode != "both" || summary.TrafficExpiresAt != nil {
 		t.Fatal("list summary leaked fields", data)
 	}
 
@@ -202,11 +255,12 @@ func TestNodeListTCPProbesAcrossAgentRestart(t *testing.T) {
 		}
 	}
 	list := decodeResponse[NodesResponse](t, f.request("GET", "/api/v1/nodes", nil, true), 200)
-	live := list.Items[0].Monitoring.Telemetry
+	detail := decodeResponse[inventory.Node](t, f.request("GET", "/api/v1/nodes/"+node, nil, true), 200)
+	live := detail.Monitoring.Telemetry
 	if live.RunID != secondRun || live.Full == nil || live.Full.TcpProbes != nil {
 		t.Fatal("test did not reach the first full sample after restart", live)
 	}
-	assertProbe(live.TCPProbes, 42, firstAt)
+	assertProbe(list.Items[0].Metrics.TCPProbes, 42, firstAt)
 	c := browserTestSocket(t, f)
 	browserSend(t, c, browserMessage{Type: "subscribe", Enabled: true, Scope: "through=" + node, Generation: 1})
 	initial := browserReceive(t, c, "metrics", "")
@@ -269,10 +323,10 @@ func TestListAndPublicProbeSelectionFollowNodeOrder(t *testing.T) {
 			probes.Targets = append(probes.Targets, monitoring.TCPProbeTargetView{TelemetryTCPProbe: v1.TelemetryTCPProbe{Target: targets[i]}})
 		}
 		live := monitoring.TelemetryLiveSnapshot{TCPProbes: probes, Settings: &cfg}
-		projectListProbes(&live, tc.selection)
+		metrics := listMetricSummary(monitoring.Snapshot{Telemetry: &live}, tc.selection)
 		var got []string
-		if live.TCPProbes != nil {
-			for _, p := range live.TCPProbes.Targets {
+		if metrics.TCPProbes != nil {
+			for _, p := range metrics.TCPProbes.Targets {
 				got = append(got, p.Target)
 			}
 		}

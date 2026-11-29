@@ -231,31 +231,36 @@ type TelemetrySnapshot struct {
 	PublicIPStale      bool                   `json:"public_ip_stale"`
 }
 
+const publicIPTTL = 30 * time.Minute
+
+func sampleExpiry(sampled, received time.Time, ttl time.Duration) time.Time {
+	if sampled.IsZero() || received.IsZero() {
+		return time.Time{}
+	}
+	if received.Before(sampled) {
+		sampled = received
+	}
+	return sampled.Add(ttl).UTC()
+}
+
 func fullTTL(settings v1.TelemetrySettings) time.Duration {
 	return time.Duration(max(uint64(90), 3*settings.HttpReportSeconds)) * time.Second
 }
 
 func (s TelemetrySnapshot) freshness(now time.Time, settings v1.TelemetrySettings, realtime bool) TelemetrySnapshot {
 	fastTTL := fastTTL(settings, realtime)
-	stale := func(sampled, received time.Time, ttl time.Duration) bool {
-		return sampled.IsZero() || received.IsZero() || !now.Before(sampled.Add(ttl)) || !now.Before(received.Add(ttl))
-	}
 	s.FastStale = s.Fast == nil
 	if s.Fast != nil {
-		s.FastStale = stale(s.Fast.SampledAt, s.FastReceivedAt, fastTTL)
+		s.FastStale = !now.Before(sampleExpiry(s.Fast.SampledAt, s.FastReceivedAt, fastTTL))
 	}
 	s.FullStale = s.Full == nil
 	if s.Full != nil {
-		observed := s.Full.SampledAt
-		if s.FullReceivedAt.Before(observed) {
-			observed = s.FullReceivedAt
-		}
-		s.FullExpiresAt = observed.Add(fullTTL(settings))
-		s.FullStale = observed.IsZero() || !now.Before(s.FullExpiresAt)
+		s.FullExpiresAt = sampleExpiry(s.Full.SampledAt, s.FullReceivedAt, fullTTL(settings))
+		s.FullStale = !now.Before(s.FullExpiresAt)
 	}
 	s.PublicIPStale = s.PublicIP == nil
 	if s.PublicIP != nil {
-		s.PublicIPStale = stale(s.PublicIP.SampledAt, s.PublicIPReceivedAt, 1800*time.Second)
+		s.PublicIPStale = !now.Before(sampleExpiry(s.PublicIP.SampledAt, s.PublicIPReceivedAt, publicIPTTL))
 	}
 	return s
 }

@@ -17,6 +17,7 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 ### 监控设置下发与激活
 
 - 节点建连且协商 `node.telemetry.v3` 后，Panel 立即下发 `node.telemetry.ready`（携带 `session_generation`、监控设置、TCP 探测目标、日流量配置、激活确认与慢速运行时长标志），等待最多 30 秒接收 `node.settings.v3_result`；协商 `node.telemetry.activation.v1` 时回复 `node.telemetry.activated`。
+- `GET /api/v1/nodes` 的每个节点通过可选的 `metrics` 返回列表指标摘要，列表订阅使用相同结构。摘要包含资源用量、账期流量和选中的 TCP 探测结果。只需节点资料时可传 `metrics=false`，服务端会跳过指标读取。遥测设置、设备明细及完整监控快照可通过 `GET /api/v1/nodes/{id}/metrics` 获取。
 - 管理员通过 `PUT /api/v1/nodes/{id}/telemetry-settings` 调整上报周期、WSS 间隔、网卡过滤及账期流量配置；状态通过 `GET /api/v1/nodes/{id}/telemetry-settings/status` 观测。
 
 ## 实时缓存、趋势与历史留存
