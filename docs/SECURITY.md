@@ -1,83 +1,59 @@
-# Viorka 控制平面安全设计
+# 安全设计
 
-> 本文为整体安全要求。M0 已实现用户登录、Cookie/CSRF、实例级角色、Agent 签名身份与吊销，具体已验证范围和未完成项见 [GETTING_STARTED.md](GETTING_STARTED.md)。引擎权限、配置 Secret 加密和供应链仍是后续发布门槛。
+本文件说明 Viorka 控制平面在认证、权限、输入校验、静态加密、Agent 信任边界及外部探测方面已落地的安全控制。
 
-## 1. 威胁边界
+## 信任边界
 
-```text
-Browser (Untrusted) --HTTPS--> Web/API [Auth + RBAC]
-Agent (Untrusted network) --TLS WSS--> Agent Gateway [Node identity + task policy]
-Agent privileged runtime --local, restricted--> proxy engine / service manager
-User proxy traffic ---------------------------> proxy engine (not Panel)
-```
+- **浏览器只与 Panel 通信**：浏览器永不直连 Agent，也不接触 Agent 私钥或引擎底层秘密文件。
+- **Agent 仅主动出站**。Agent 经 HTTPS/WSS 连接 Panel，无须在节点暴露管理端口。Agent 接口不启用 CORS。管理 WSS 和指标上传均拒绝 `Origin` 与查询串，指标上传另拒绝 Cookie。注册与会话签发分别校验注册令牌和挑战签名。
+- **无通用远程 Shell**：Panel 与 Agent 之间只允许白名单类型化任务，禁止命令字符串、脚本或任意路径。
+- **隔离第三方代理服务**：Agent 检测到非 Viorka 标记的同类二进制或系统服务时拒绝操作，不停止或接管第三方服务。
 
-主要风险：假冒 Agent 接入、注册令牌泄漏、管理账号盗用、敏感代理配置外泄、任务重放、任意 shell 执行、供应链更新被替换、接管现有服务导致宕机、服务商端口映射误操作。
+## Web 认证、会话与 CSRF
 
-## 2. 用户身份与 API
+实现位于 `internal/auth/` 与 `internal/httpapi/`：
 
-- 密码哈希采用成熟现代方案（Argon2id 等），不要自实现密码算法；已支持 WebAuthn 通行密钥，OIDC 为后续规划。
-- Session 使用 `HttpOnly` + `Secure` + 合理的 `SameSite` Cookie；涉及 Cookie 身份的可变更请求须额外防 CSRF。
-- API 默认拒绝跨域来源；CORS allowlist 精准限定为当前公开 Origin 与 `VIORKA_ALLOWED_ORIGINS` 的额外来源，不使用带凭证的 `*`。登录、邀请接受和 CSRF 来源校验共用白名单；配置不会跳过用户授权、CSRF Token 或放宽 Cookie SameSite。
-- 基础 RBAC：viewer 只读、operator 限定节点操作、admin 管身份和密钥。以后再引入细粒度作用域。
-- 敏感操作（删除节点、批量发布、证书/密钥轮换）审计 + 二次确认/重认证。
+- **密码策略**：bcrypt 默认代价哈希，通过 4 槽并发信号量限流，未知用户名执行恒定时间虚拟校验以缓解用户枚举；新设密码长度要求 `12–72` 字节。
+- **会话 Cookie**：`viorka_session` 为 64 位十六进制随机令牌，数据库仅存 SHA-256 哈希，TTL 12 小时；设置 `HttpOnly`、`SameSite=Strict`，HTTPS 公开地址启用 `Secure`。支持多端并发会话、单会话注销与全部注销，记录每个会话最多 100 个来源 IP。
+- **CSRF 与 Origin 校验**：所有非 `GET`/`HEAD` 已认证请求必须匹配精确 Origin（`active_origin` 或 `VIORKA_ALLOWED_ORIGINS`）并通过恒定时间 `X-CSRF-Token` 校验（失败返回 `403 csrf_rejected`）。
+- **通行密钥（WebAuthn / Passkey）**：要求安全上下文（`https://` 或 `http://localhost`），RP ID 为 `active_origin` 主机名（不包含 `VIORKA_ALLOWED_ORIGINS`），强制 `UserVerification=required` 与 `ResidentKey=required`，单用户上限 20 枚。注册须先验证当前密码并绑定当前会话，仪式 Cookie（`viorka_webauthn_{register,login}`）5 分钟单次有效；登录检查 `CloneWarning`。
+- **邀请机制**：仅管理员可签发邀请，64 位十六进制单次令牌存 SHA-256 哈希，有效期 24 小时。
 
-## 3. Agent 身份
+## 角色与节点级授权
 
-- 批量注册令牌授权创建新节点并在首次注册时恢复随请求提交的托管引擎；不能转移仍属于其他节点的引擎。同一令牌和公钥重试不覆盖已恢复的配置。管理员签发时须指定有效期和配额，可随时撤销。Panel 保存认证哈希及使用 `.engine-key` 加密的令牌。明文仅通过管理员专用接口读取，响应禁止缓存，过期或撤销后不可读取；列表不返回秘密。持有者无需逐节点审批；应按部署批次签发，弹层复制的安装命令内含共享令牌，可能留在剪贴板和终端历史中；安装器通过标准输入读取令牌，自动部署也可使用受限凭证文件，不能进入 URL、日志、Toast 或 Agent 命令参数。撤销不影响已建立的独立节点身份；快照恢复撤销所有批量令牌。
-- 一次性 Enrollment Token：短期有效、单次消费、可撤销、日志绝不记录明文。
-- Agent 自生成 Ed25519 私钥，权限 0600 或系统 keyring；`agent_credentials` 保存公钥和吊销状态。
-- 会话通过 challenge-response 验证私钥持有，并建立短期访问凭证；不能只使用 `node_id` 字符串鉴权。
-- WSS 必须使用有效 TLS、主机名校验；反向代理需保护认证头，不允许在日志写 Bearer Token。
-- 密钥被吊销的 Agent 必须立即拒绝新会话，已有会话需断开或在短期内过期。
+Viorka 当前为**单实例角色体系**，无多租户/组织隔离：
 
-## 4. Agent 最小权限
+| 角色 | 实例权限范围 |
+| --- | --- |
+| `viewer` | 只读查看节点、指标、任务、总览、自己创建的订阅、应用规则/模板列表、站内通知；被授予 `can_export` 的节点可导出连接信息 |
+| `operator` | 继承 `viewer`，可执行 `node.inspect`、管理协议预设与共享出口、管理自己的订阅与订阅恢复；对被授予 `can_manage` 的节点可编辑/发布引擎与中转 |
+| `admin` | 全实例管理：用户/邀请、节点增删/改名/计费/监控设置/流量校准/吊销/重注册、批量令牌、Agent 更新、节点引擎授权、订阅规则/模板、公开状态页、告警设置、备份恢复、审计日志 |
 
-- 按任务类型（安装/更新引擎、写指定配置目录、启动服务、检查状态）分离执行能力。
-- 优先采用 root 守护程序的窄范围内部 API 或最小权限 helper，而不是直接拼接 `sh -c`。
-- 文件路径必须在允许的根目录，防 symlink 逃逸；对目标文件采用原子写入、权限设置、所有者校验。
-- 禁止服务器端将任意字符拼为 `systemctl ...` / `curl ... | sh` 命令；若确需执行外部进程，使用明确 argv 和绝对路径，超时限流。
-- 已有 3x-ui/Xray/sing-box 等服务一律先观察，明确用户授权后才能转换为 managed。
-- Agent 不能因 Panel 失联而自动停止现有代理或清空最后成功配置。
+- **节点引擎授权（`engine_node_grants`）**：`admin` 默认拥有所有节点权限；`operator` 与 `viewer` 必须按节点显式授予 `can_manage`（仅 `operator` 生效）或 `can_export`，越权返回 `403 engine_forbidden`。
+- **中转与订阅双侧复核**：托管中转分别校验入口管理权与落地导出权；每次订阅拉取重新核验订阅所有者的账户状态、角色与所有已选节点的实时导出权。
 
-## 5. 密钥/代理配置
+## HTTP 防护与输入校验
 
-- 配置历史可能包含 Reality 私钥、UUID、Shadowsocks 密码和证书，必须在数据库字段层加密并设置读取权限。
-- 仅向负责该资源的目标 Agent 分发必要 secret；不要在所有节点/订阅中泄漏不相关密钥。
-- 对外订阅 URL 使用独立访问凭证，支持轮换/撤销、限制缓存和访问日志脱敏。
-- 订阅下载是路径中含 bearer 凭证的例外：对外须 HTTPS，反向代理须关闭或脱敏该路径的请求日志；链接可由订阅所有者（操作员）或管理员按需读取，响应禁止缓存。吊销链接不会使已下载的节点凭证失效。恢复备份后需重新核对节点并签发链接，见 [客户端订阅](SUBSCRIPTIONS.md)。
-- 密钥不出现在指标、审计摘要、HTTP query string、Git 或 UI 的非授权视图里。
+- **安全响应头**：全站响应设置 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
+- **请求时限与体积上限**：普通请求超时 10 秒（备份操作 3 分钟，流式/WS 独立控制）；HTTP 服务器设置 `ReadHeaderTimeout=5s`、`IdleTimeout=60s`、`MaxHeaderBytes=16 KiB`、`TLS MinVersion=1.2`。JSON 解码强制 `application/json`、`DisallowUnknownFields()` 并拒绝尾随内容；请求体默认上限 `16 KiB`（模板 `1 MiB`、Agent 注册 `3 MiB`、引擎草稿 `8 MiB`）。
+- **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅公开拉取全局限流 `600 req/min`。
+- **公开与匿名入口**：仅健康检查、OpenAPI 文档、登录/邀请/Passkey 登录、Agent 引导、公开状态页（默认关闭）与带 Bearer 令牌的订阅拉取接口无须会话 Cookie；其余 `/api/v1/*` 默认拒绝未认证访问。
 
-## 6. 更新/供应链
+## Agent 身份、会话与吊销
 
-- Agent 更新过程检查下载 URL、包哈希、制品签名和目标 CPU 架构，失败恢复旧版本。
-- CI 产出 SBOM、依赖漏洞扫描报告和签名；避免将 Agent 装载成任意远端执行器。
-- 所有安装脚本都应可审计、固定版本、幂等；禁止默认跳过 TLS 校验。
+- **注册令牌**：单节点令牌有效期 15 分钟、原子消费（仅保留同令牌同公钥的丢响应恢复语义）；批量令牌支持 1–720 小时与 1–10000 配额，随时可撤销。
+- **短期会话**：`POST /api/v1/agents/challenge` 签发 1 分钟一次性 Challenge，绑定精确 `origin`、`node_id`、`challenge_id` 与过期时间；Agent 用 Ed25519 私钥签名换取 15 分钟 Bearer 会话令牌，每次颁发自动取代该节点旧会话。
+- **即时吊销**：吊销节点同时作废凭据、删除会话/挑战、取消活动任务并立即断开活跃 WSS；认证拒绝优先区分永久吊销/禁用与普通过期，阻止静默续期。
+- **任务与回报隔离**：`task.result` 必须匹配已认证节点 ID、资源 ID、任务 ID 与 `attempt`；Agent 引擎配置校验与任务日志脱敏，不向通知、审计或普通任务响应泄露明文密钥。
 
-## 7. 测试清单
+## 静态加密与敏感数据边界
 
-- 假冒/撤销 Agent 身份不可连接；nonce 不可重放。
-- 旧任务重复投递不会重启/覆盖多次；未知任务操作被拒绝。
-- 非管理员不能分发跨节点的任务；用户操作有审计记录。
-- 路径穿越/符号链接不能写到指定配置目录之外。
-- 代理私钥不会出现在任务日志、SSE 事件、metrics 或错误堆栈中。
-- Panel 故障、Agent 断网时已有代理进程不被停止。
+- **业务密钥（`<db>.engine-key`）**：32 字节 AES-256-GCM 密钥（`0600`），配合资源 ID 绑定的 AAD（`engine-v1:<id>`）静态加密引擎目标/操作/凭据、共享出口、托管恢复快照、批量注册令牌、订阅令牌、外部告警渠道凭据与 S3 Secret Access Key。
+- **备份加密（`<db>.backups/encryption.key`）**：独立 32 字节 AES-256-GCM 密钥加密 `.backup` 快照，S3 远端仅存储密文，不上传任何密钥。
+- **审计与脱敏**：63 类管理操作写入 `audit_logs` 并记录解析后的来源 IP；订阅访问日志最多保留 20 条并对 User-Agent 中的 URL、令牌、64 位十六进制串与 UUID 脱敏，不记录访客 IP。
 
-当前已完成本地 M0 认证与通信边界测试；真实节点、生产部署和后续引擎安全验收仍未完成。
+## 沙箱与防 SSRF 边界
 
-## 系统设置与账户操作
-
-管理员管理系统设置、备份与用户；每个登录用户只能修改自己的密码、吊销自己的会话。所有变更验证 Origin/CSRF 并审计，密码、邀请令牌和备份密钥不进入审计。邀请 token 仅保存 SHA-256，24 小时单次消费；邀请链接不走 query。备份使用 AES-256-GCM（随机 nonce，以备份 ID 为认证数据），独立 0600 密钥文件位于 0700 私有目录，自动保留期只清理该目录内受管备份。密钥遗失会使备份无法解密，迁移主机时必须单独保管密钥。
-
-恢复计划需要管理员重新验证密码；仅在下一次启动且尚无应用连接时执行。恢复前副本为 0600 私有文件，保留用于故障恢复，不包含在 14 天自动清理范围内。恢复期间必须独占数据库，不能让多个 Panel 进程同时使用它。
-
-## 通行密钥与登录会话
-
-通行密钥使用 go-webauthn 验证 WebAuthn 签名、RP ID、Origin、challenge 和用户验证（UV required）。登录先输入用户名，再调用设备通行密钥；密码登录仍保留。注册要求当前会话、CSRF 和当前密码；每用户最多 20 个凭证。数据库仅保存公钥凭证，不保存设备私钥。挑战保存哈希索引，五分钟过期、原子单次消费，注册绑定当前会话；重启后仍可验证未过期挑战。完成失败或用户取消后重新发起。非零签名计数器回退被拒绝，支持同步通行密钥的零计数器。密钥管理仅限本人，创建和删除进入审计。
-
-会话允许多个设备并行，仍为 12 小时固定有效期。登录历史与有效 Cookie 表分离；退出、退出全部、撤销、改密、角色变更、账号禁用保留结束时间和原因；过期记录按 expires_at 显示结束时间。成功登录记录登录方式、Origin、首次/最新 IP、原始 User-Agent（最多 2048 字节）。User-Agent 是客户端自报信息，不构成可信设备身份。历史仅记录成功建立的会话，不记录失败密码或完整 WebAuthn 响应。
-
-认证 API 请求更新活动时间及 IP（包括前端后台刷新；不是用户键鼠操作时间）。同一会话内相同 IP 合并首次和最近使用时间。个人历史分页默认 20、最大 100；每条返回最近 100 个 IP，其他 IP 记录仍在数据库。历史记录当前不自动清理。SSE 心跳的鉴权检查不会自行刷新活动时间。历史仅能由本人读取和撤销，响应不包含会话 token 哈希或 CSRF。
-
-默认只记录 TCP 对端 IP，不信任请求携带的代理头。显式配置 `VIORKA_TRUSTED_PROXIES` 后，才对受信代理发送的 `X-Forwarded-For` 从右向左剥离受信代理，取第一个非受信地址。地址无效时退回 TCP 对端；该配置影响登录来源与审计来源 IP 记录，不改变认证和 TLS 策略。登录来源的本地 GeoIP 查询不向外部服务发送用户 IP；内网/非公网单独标注，无数据库或无法查询时显示未知。节点地区可通过 `VIORKA_IPINFO_FALLBACK=true` 单独启用 IPinfo 在线兜底，此时会向 IPinfo 提交本地未命中的节点公网 IP；可选 Token 仅通过 Authorization 请求头发送。
-
-鉴权请求按路由与来源 IP 分别限流，来源解析遵循可信代理配置。普通入口每分钟 60 次，Agent 入口每分钟 600 次；失败请求仍计数。每个入口最多记录 4096 个活跃来源，过期记录清理后复用容量，额度耗尽返回 429。
+- **订阅模板 JavaScript（Goja）**：严格模式执行，无文件系统/网络/进程/宿主对象绑定，强制 100 ms 超时、128 层调用栈上限、16 KiB 脚本上限与 2 MiB 输出上限。
+- **中转公网探测**：仅允许探测经 `relay_public_bindings` 与 `port_allocations`/节点上报公网 IP 授权的目标；拒绝私网、保留段、本地网段及内部域名后缀；外部 HTTPS CONNECT 代理仅接收 Panel 核准后的数字 IP 与端口。
+- **外部 HTTP 客户端**：IPinfo、Frankfurter 汇率、GitHub Releases、Telegram/Bark 投递与 S3 上传均配置明确超时与响应体上限，且在关键路径禁用 HTTP 重定向。

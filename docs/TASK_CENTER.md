@@ -1,43 +1,44 @@
-# 任务中心
+# 任务中心与 Agent 更新
 
-任务中心 `/tasks` 已接入持久化任务，按 `docs/design.html` 组合统计、状态筛选、任务列表和详情抽屉，使用 Arc MetricCard、SegmentedControl、SortableDataTable、Drawer、Button 与应用全局 Toast stack。
+控制台「运维 → 任务中心」（`/operations/tasks`）集中展示所有持久化节点任务与近 24 小时统计，并通过浏览器统一 WebSocket 实时增量更新。
 
-## 接口与统计口径
+## 任务创建入口与权限边界
 
-- `GET /api/v1/tasks`：viewer/operator/admin 均可读取实例范围任务，沿用当前实例级角色模型。`limit` 默认 50、最大 100；`state` 为 `all` 或数据库任务状态白名单；`after` 为上一页的 `next_cursor`。按创建时间、ID 降序排序，游标独占，未知游标返回 400。未知或重复查询参数也返回 400。
-- `GET /api/v1/tasks/summary`：返回 UTC 的 `since`、`until` 及其 24 小时窗口内创建的任务数、成功数、失败数。自动重投仍算同一任务。成功率为 `succeeded / (succeeded + failed) * 100`；没有成功/失败结果时返回 `null`，页面默认显示 `0.0%`。`active` 是全部时间范围内处于 queued/dispatched/accepted/running 的当前任务数。
-- `GET /api/v1/tasks/{id}` 与节点任务列表/创建响应：在既有字段上增加节点名称、创建/更新时间、最大尝试次数与安全错误码。没有增加 Agent 协议字段，也不返回数据库中的任意错误文本或任务配置载荷。
-- 现有任务提交接口仍只允许 `node.inspect`。operator/admin 可从失败详情“重新检查节点”，创建新任务及审计记录，保留原失败任务。请求结果不明确时复用新任务的幂等键；viewer 无提交权限。节点禁用、CSRF、Origin 和操作类型限制仍由服务端检查。
+所有远程任务均在提交时持久化到 `tasks` 表（`UNIQUE(node_id, idempotency_key)`，同键不同载荷返回 `409`），接口返回 `202` 仅表示任务已入队，不代表已执行成功：
 
-任务中心通过共享浏览器 WS 订阅当前分页和统计，分别按 1 秒和 5 秒窗口合并变化。翻页及筛选只替换分页订阅。详情按任务 ID 接收脱敏记录，重连时重新同步，关闭自动更新时可手动读取。任务创建、派发、回执和超时在持久化成功后发布事件。见[浏览器 WebSocket](BROWSER_WS.md)。
+| 任务操作 | 创建入口 | 最低角色 / 授权 | 默认超时与最大尝试 |
+| --- | --- | --- | --- |
+| `node.inspect` | `POST /api/v1/nodes/{id}/tasks`（通用入口仅接受此操作） | `operator` | 5 分钟 / 3 次 |
+| `traffic.calibrate` | `POST /api/v1/nodes/{id}/traffic-calibrations` | `admin` | 5 分钟 / 3 次 |
+| `engine.{install,upgrade,uninstall}` | `POST /api/v1/nodes/{id}/engines`（安装）、`POST /api/v1/engines/{id}/actions` | `admin` | 5 分钟 / 10 次 |
+| `engine.{start,stop,apply,inspect}` | `POST /api/v1/engines/{id}/actions`、中转发布/撤除/探测 | `operator` + 节点 `can_manage`，中转另按操作校验落地权限 | 5 分钟 / 10 次 |
+| `engine.recover`（只读） | `POST /api/v1/nodes/{id}/engine-recovery` | `admin` | 5 分钟 / 3 次 |
+| `agent.update` | `POST /api/v1/nodes/{id}/agent-update` 或后台自动更新调度 | `admin` | 10 分钟 / 1 次 |
 
-筛选和翻页读取成功后才切换当前视图。请求失败通过全局 Toast 提示，保留原数据、列表和抽屉结构；顶部统计在尚无数据时默认显示 `0`（成功率为 `0.0%`），读取成功后更新。列表和详情首次读取失败仍保留未知状态。详情读取失败后禁用依赖最新状态的重新检查，使用已有刷新入口恢复。
+查询接口（`viewer+`）：`GET /api/v1/tasks`（游标分页 + 状态筛选）、`GET /api/v1/tasks/summary`、`GET /api/v1/tasks/{id}`、`GET /api/v1/nodes/{id}/tasks`。前端通过 `/api/v1/ws` 订阅 `task_page`（每秒最多合并一次）与 `task_summary`（每 5 秒最多计算一次）。
 
-## 真实能力边界
+具有节点 `can_manage` 权限的 `operator` 可通过 `POST /api/v1/engines/{id}/sync` 请求重试目标调和，接口返回 `204`。
 
-详情区分持久化、是否派发以及最终状态。`attempt > 0` 只能证明发生过派发，不能证明 Agent 已确认或成功。没有逐阶段历史时间戳，不生成模拟执行日志。耗时使用终态的 `updated_at - created_at`，明确包含排队和重投等待，不等于 Agent 实际执行时长。
+## 任务状态机、租约与过期恢复
 
-尚未提供引擎操作、配置发布、取消任务或原任务手动重新排队接口。原型中的这些能力没有用演示按钮代替。读取结果只来自 Panel；浏览器不连接 Agent。
+- **状态流转**：`queued` → `dispatched` → `accepted` → `running` → 终态（`succeeded` / `failed` / `rolled_back` / `cancelled`）。
+- **单节点串行执行**：同一节点任意时刻仅允许 1 个活跃任务在途；引擎任务优先于普通节点任务派发，任意在途 `agent.update` 会阻塞后续引擎派发。
+- **租约与回报校验**：节点任务租约 30 秒，引擎任务租约 45 秒；Agent 回报 `task.result` 必须精确匹配 `node_id`、`resource_id`、`task_id` 与 `attempt`，避免迟到消息回退状态。
+- **后台过期处理（`Store.Expire`，每秒运行）**：
+  - 超时普通任务标为 `failed`（`deadline_exceeded`），关联执行中非探测引擎状态置为 `unknown`；
+  - 已派发但失联的 `agent.update` 在截止时间后 24 小时仍无结果时标为 `update_result_unknown`；
+  - 延迟中转撤除任务（`deferredRelayRemoval`）不因节点离线提前过期；
+  - 过期托管恢复记录自动擦除 `managed_engine_recoveries.snapshot_encrypted`。
+- **启动恢复（`Store.Recover`）**：Panel 重启时重置 `agent_management_connected=0` 并执行离线检查，保留未终结任务供节点重连后继续或按截止时间收敛。
 
-## 验证
+## Agent 版本轮询与签名自更新（`agent.update.v1`）
 
-- `go test ./...`、`go vet ./...`、`./scripts/validate.sh`、`go test -race ./...`。
-- 新增真实临时 SQLite 测试覆盖排序、跨节点汇总、筛选、分页、统计窗口、错误码和存储故障；HTTP 测试覆盖身份/角色、无效参数、未知任务与依赖失败，生成的 OpenAPI 响应契约也参与验证。
-- `python3 scripts/e2e_agent_connection.py` 使用独立临时数据库和真实 Agent，包含完成检查后查询全局列表、元数据和统计的断言。
-- `pnpm --dir web run typecheck`、`pnpm --dir web run test`、`pnpm --dir web run build`，并对改动文件执行 Biome 检查。API 测试覆盖无效响应、跨任务响应、取消和权限失败。
+实现位于 `internal/agentupdate/releases.go`、`internal/storage/agent_updates.go` 与 `internal/httpapi/agent_updates.go`：
 
-这些命令是验收入口；具体执行结果以当次交付记录为准。开发预览使用独立临时数据库，不修改已有节点或部署配置。
-
-## 引擎失败诊断
-
-engine.manage.v4 的失败回执携带阶段和脱敏原因。任务详情显示失败/中断阶段、具体原因及可选 HTTP 状态/退出码；任务中心与节点任务列表的失败提示同步显示原因。diagnostic 保存于现有 result_json，沿用任务授权和实时 tasks 更新。字段长度、阶段和数值在服务端接收边界校验，成功结果不能附带错误诊断。旧结果无诊断时仍显示原有错误码说明。
-
-Agent 将阶段持久化到 Journal，异常中断后在任务重投时补报最后阶段；没有系统证据不将 SIGKILL 直接标记为 OOM。配套协议见 api/agent/v1/README.md。
-
-### 更新节点 Agent
-
-管理员可在「节点详情 → 设置 → Agent 更新」查看该架构的稳定版、切换自动更新或确认立即更新。新节点及重新签发身份的节点默认关闭自动更新，恢复 Panel 备份也会关闭此开关。手动更新可独立使用。旧 Agent、前台进程和自定义服务需要通过原安装方式升级。
-
-Panel 每小时检查一次官方稳定发布，查询失败五分钟后重试，超过两小时的缓存暂停新任务。调度器每十五秒检查一个候选节点。节点需要在线、支持更新且没有其它未完成任务。相同版本的自动任务失败后，可在排查原因后手动重试。关闭策略会取消尚未派发的自动任务。任务中心保留提交、接受及终态；Agent 重连前可显示已接受，等待结果超过期限后再保留一天，随后标记结果未知。管理员可根据实际运行版本和节点日志核对。
-
-`GET /api/v1/nodes/{id}/agent-update` 读取状态，`PUT` 保存 `auto_update`，`POST` 提交确认过的 `version` 和 `sha256` 并返回 HTTP 202 与持久任务。查看使用 viewer 权限，修改和提交需要 admin。自动和手动任务分别写入系统和用户审计。
+- **Release 轮询**：后台每 1 小时拉取 `https://api.github.com/repos/vioira/viorka-agent/releases/latest`（失败 5 分钟重试，20 秒超时、禁止重定向、响应上限 2 MiB），拒绝草稿与预发布版本，仅入库同时具备 `sha256:` 摘要与配套 `.sig` Ed25519 签名文件的 `linux/amd64`、`linux/arm64` 资产至 `agent_release_assets`。
+- **资格校验**：目标节点须运行于 Linux `amd64`/`arm64` 并在 `system.hello` 中宣告 `agent.update.v1`；目标版本须为严格更新的正式 SemVer 且最近一次检查在 2 小时内。
+- **自动与手动更新**：
+  - `GET /api/v1/nodes/{id}/agent-update`（viewer+）查看当前版本、目标版本与在途更新任务。
+  - `PUT /api/v1/nodes/{id}/agent-update`（admin）开关单节点自动更新（关闭时取消尚未启动的 `auto-*` 队列任务）；后台每 15 秒通过 `ScheduleAgentUpdate` 为已启用且在线的节点排入更新（每个目标版本自动触发一次）。
+  - `POST /api/v1/nodes/{id}/agent-update`（admin，返回 `202`）立即手动排入更新（若节点有其他在途任务则拒绝）。
+- **结果核验**：回报 `succeeded` 时要求上报的 `agent_version` 与目标版本一致；失败错误码限定为 `update_failed`、`update_rolled_back`、`update_rollback_failed`、`deadline_exceeded`。
