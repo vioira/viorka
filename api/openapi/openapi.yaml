@@ -127,11 +127,10 @@ components:
       additionalProperties: false
       properties:
         auto_update:
-          type:
-            - boolean
-            - "null"
-      required:
-        - auto_update
+          type: boolean
+        proxy:
+          maxLength: 512
+          type: string
       type: object
     AgentSession:
       additionalProperties: false
@@ -183,11 +182,19 @@ components:
           type: string
         current_version:
           type: string
+        delivery_capable:
+          type: boolean
         online:
           type: boolean
+        proxy:
+          type: string
+        recent:
+          $ref: "#/components/schemas/RecentUpdate"
         target:
           $ref: "#/components/schemas/AgentUpdate"
       required:
+        - proxy
+        - delivery_capable
         - auto_update
         - capable
         - online
@@ -2994,6 +3001,28 @@ components:
         - status
         - scope
       type: object
+    RecentUpdate:
+      additionalProperties: false
+      properties:
+        error_code:
+          type: string
+        id:
+          type: string
+        state:
+          type: string
+        update_diagnostic:
+          $ref: "#/components/schemas/UpdateDiagnostic"
+        updated_at:
+          type: string
+        version:
+          type: string
+      required:
+        - id
+        - version
+        - state
+        - updated_at
+        - error_code
+      type: object
     RegisterRequest:
       additionalProperties: false
       properties:
@@ -5303,6 +5332,8 @@ components:
     TaskInfo:
       additionalProperties: false
       properties:
+        delivery:
+          $ref: "#/components/schemas/UpdateDelivery"
         from:
           type: string
         source:
@@ -6607,6 +6638,29 @@ components:
         - rx
         - tx
         - partial
+      type: object
+    UpdateDelivery:
+      additionalProperties: false
+      properties:
+        proxy:
+          type: string
+      required:
+        - proxy
+      type: object
+    UpdateDiagnostic:
+      additionalProperties: false
+      properties:
+        http_status:
+          format: int64
+          minimum: 0
+          type: integer
+        reason:
+          type: string
+        stage:
+          type: string
+      required:
+        - stage
+        - reason
       type: object
     User:
       additionalProperties: false

@@ -17,20 +17,32 @@ import (
 
 // TaskInfo is the immutable, public target recorded when the task is submitted.
 type TaskInfo struct {
-	Target v1.AgentUpdate `json:"target"`
-	From   string         `json:"from"`
-	Source string         `json:"source" enum:"manual,auto"`
+	Delivery *v1.UpdateDelivery `json:"delivery,omitempty"`
+	Target   v1.AgentUpdate     `json:"target"`
+	From     string             `json:"from"`
+	Source   string             `json:"source" enum:"manual,auto"`
 }
 
+type RecentUpdate struct {
+	ID         string               `json:"id"`
+	Version    string               `json:"version"`
+	State      string               `json:"state"`
+	UpdatedAt  string               `json:"updated_at"`
+	ErrorCode  string               `json:"error_code"`
+	Diagnostic *v1.UpdateDiagnostic `json:"update_diagnostic,omitempty"`
+}
 type AgentUpdateStatus struct {
-	Auto       bool            `json:"auto_update"`
-	Capable    bool            `json:"capable"`
-	Online     bool            `json:"online"`
-	Current    string          `json:"current_version"`
-	Target     *v1.AgentUpdate `json:"target,omitempty"`
-	CheckedAt  string          `json:"checked_at,omitempty"`
-	Available  bool            `json:"available"`
-	ActiveTask string          `json:"active_task,omitempty"`
+	Proxy           string          `json:"proxy"`
+	DeliveryCapable bool            `json:"delivery_capable"`
+	Recent          *RecentUpdate   `json:"recent,omitempty"`
+	Auto            bool            `json:"auto_update"`
+	Capable         bool            `json:"capable"`
+	Online          bool            `json:"online"`
+	Current         string          `json:"current_version"`
+	Target          *v1.AgentUpdate `json:"target,omitempty"`
+	CheckedAt       string          `json:"checked_at,omitempty"`
+	Available       bool            `json:"available"`
+	ActiveTask      string          `json:"active_task,omitempty"`
 }
 
 type repository interface {

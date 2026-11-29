@@ -1,8 +1,14 @@
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
-import { type EngineDiagnostic, parseEngineDiagnostic } from './task-diagnostics';
+import {
+  type EngineDiagnostic,
+  parseEngineDiagnostic,
+  type UpdateDiagnostic,
+  updateDiagnosticFromResult,
+} from './task-diagnostics';
 
 export type NodeTask = {
+  node_name?: string;
   id: string;
   created_at: string;
   node_id: string;
@@ -11,6 +17,7 @@ export type NodeTask = {
   state: string;
   error_code: string;
   diagnostic?: EngineDiagnostic;
+  update_diagnostic?: UpdateDiagnostic;
   result?: unknown;
   attempt: number;
   deadline_at: string;
@@ -41,7 +48,11 @@ export function parseTask(value: unknown, nodeId: string): NodeTask {
     !Number.isFinite(Date.parse(task.deadline_at))
   )
     throw new ApiError('任务数据格式无效，请刷新重试。', 'invalid-response');
-  return { ...task, diagnostic: parseEngineDiagnostic(task.result) };
+  return {
+    ...task,
+    update_diagnostic: updateDiagnosticFromResult(task.result),
+    diagnostic: parseEngineDiagnostic(task.result),
+  };
 }
 export async function getNodeTask(node: string, id: string, signal?: AbortSignal) {
   return parseTask(await apiRequest(`/tasks/${encodeURIComponent(id)}`, { signal }), node);

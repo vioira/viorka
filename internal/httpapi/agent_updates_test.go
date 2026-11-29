@@ -2,6 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
+	"time"
+
+	"github.com/coder/websocket"
 	"strings"
 	"testing"
 
@@ -65,10 +69,10 @@ func TestAgentUpdatePolicyDispatchAndConfirmation(t *testing.T) {
 	if again.ID != task.ID {
 		t.Fatal("duplicate task")
 	}
-	if d, err := f.store.ClaimNodeOperations(ctx, node, true, false, false); err != nil || d != nil {
+	if d, err := f.store.ClaimNodeOperations(ctx, node, true, false, false, false); err != nil || d != nil {
 		t.Fatal("legacy delivery", d, err)
 	}
-	d, err := f.store.ClaimNodeOperations(ctx, node, false, false, true)
+	d, err := f.store.ClaimNodeOperations(ctx, node, false, false, true, false)
 	if err != nil || d == nil || d.AgentUpdate == nil || *d.AgentUpdate != u {
 		t.Fatal(d, err)
 	}
@@ -111,5 +115,74 @@ func TestAgentUpdateRestrictedToAdmin(t *testing.T) {
 				expectStatus(t, f.request(method, path, map[string]any{}, true), 403)
 			}
 		})
+	}
+}
+
+func TestUpdateFailureFromReconnectedAgentToBrowser(t *testing.T) {
+	f := setup(t, "admin")
+	node, key := f.enroll()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	path := "/api/v1/nodes/" + node + "/agent-update"
+	connect := func() (*websocket.Conn, v1.HelloAck) {
+		c, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(f.server.URL, "https")+"/api/v1/agents/ws", &websocket.DialOptions{HTTPClient: f.server.Client(), HTTPHeader: http.Header{"Authorization": {"Bearer " + f.token(node, key)}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.CloseNow() })
+		send(tWriter{t, c}, v1.Message("system.hello", node, "hello", v1.Hello{AgentVersion: "1.0.0", ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.AgentUpdateCapability, v1.UpdateDeliveryCapability}, OS: "linux", Arch: "amd64"}))
+		msg := receive(t, c)
+		var ack v1.HelloAck
+		if msg.Type != "system.hello_ack" || v1.Decode(msg.Payload, &ack) != nil {
+			t.Fatal(msg)
+		}
+		return c, ack
+	}
+	agent, _ := connect()
+	browser := browserTestSocket(t, f)
+	browserSend(t, browser, browserMessage{Type: "subscribe", Enabled: true, Changes: []browserChangeSubscription{{Kind: "agent_update_result", All: true}}})
+	browserSend(t, browser, browserMessage{Type: "request", ID: "ready", Method: "getAgentUpdate", Params: browserParams{ID: node}})
+	if frame := browserReceive(t, browser, "", "ready"); frame.Status != 200 {
+		t.Fatal(frame)
+	}
+	target := v1.AgentUpdate{Version: "v2.0.0", SHA256: strings.Repeat("b", 64)}
+	if err := f.store.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{"amd64": target}); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, f.request("PUT", path, map[string]string{"proxy": "https://mirror.example.com/github"}, true), 200)
+	task := decodeResponse[TaskResponse](t, f.request("POST", path, target, true), 202)
+	msg := receive(t, agent)
+	var dispatch v1.TaskDispatch
+	if msg.Type != "task.dispatch" || v1.Decode(msg.Payload, &dispatch) != nil || dispatch.TaskID != task.ID || dispatch.UpdateDelivery == nil || dispatch.UpdateDelivery.Proxy != "https://mirror.example.com/github" {
+		t.Fatal(dispatch)
+	}
+	agent.CloseNow()
+	for {
+		status, err := f.store.AgentUpdateStatus(ctx, node)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !status.Online {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	agent, ack := connect()
+	if ack.UpdateReceiptTask != task.ID {
+		t.Fatal("missing receipt request", ack)
+	}
+	code := uint64(502)
+	reply := v1.Message("task.result", node, "result", v1.TaskReply{State: "failed", Attempt: *dispatch.Attempt, TaskID: task.ID, ResourceID: node, ErrorCode: "update_failed", AgentUpdate: &target, UpdateDiagnostic: &v1.UpdateDiagnostic{Stage: "download_binary", Reason: "http", HttpStatus: &code}})
+	reply.CorrelationID = task.ID
+	send(tWriter{t, agent}, reply)
+	frame := browserReceive(t, browser, "change", "")
+	change := frame.Data.(map[string]any)
+	result := change["task"].(map[string]any)["result"].(map[string]any)
+	if change["task_id"] != task.ID || result["update_diagnostic"].(map[string]any)["http_status"] != float64(502) {
+		t.Fatal(frame)
+	}
+	status := decodeResponse[agentupdate.AgentUpdateStatus](t, f.request("GET", path, nil, true), 200)
+	if status.ActiveTask != "" || status.Recent == nil || status.Recent.ID != task.ID || status.Recent.Diagnostic.Stage != "download_binary" {
+		t.Fatal(status)
 	}
 }

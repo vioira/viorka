@@ -1,4 +1,4 @@
-import { engineStages } from '@/api/task-diagnostics';
+import { engineStages, updateFailureNote } from '@/api/task-diagnostics';
 import type { TaskRecord } from '@/api/tasks';
 
 export function taskFinished(task: TaskRecord) {
@@ -11,8 +11,11 @@ export function taskDuration(task: TaskRecord) {
   if (seconds < 3600) return `${Math.floor(seconds / 60)} 分 ${Math.floor(seconds % 60)} 秒`;
   return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
 }
-export function taskNote(task: Pick<TaskRecord, 'state' | 'error_code' | 'diagnostic'>) {
+export function taskNote(
+  task: Pick<TaskRecord, 'state' | 'error_code' | 'diagnostic' | 'update_diagnostic'>,
+) {
   if (task.state === 'failed') {
+    if (task.update_diagnostic) return updateFailureNote(task.update_diagnostic, task.error_code);
     if (task.diagnostic) {
       const d = task.diagnostic;
       const details = [

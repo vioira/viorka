@@ -36,7 +36,7 @@ type updateQuery interface {
 func agentStatus(ctx context.Context, q updateQuery, node string) (agentupdate.AgentUpdateStatus, error) {
 	var s agentupdate.AgentUpdateStatus
 	var u v1.AgentUpdate
-	err := q.QueryRowContext(ctx, `SELECT n.agent_auto_update,n.agent_update_capable,n.agent_management_connected,coalesce(n.agent_version,''),coalesce(a.version,''),coalesce(a.sha256,''),coalesce(a.checked_at,''),coalesce((SELECT id FROM tasks WHERE node_id=n.id AND task_type='agent.update' AND state IN ('queued','dispatched','accepted','running')),'') FROM nodes n LEFT JOIN agent_release_assets a ON a.arch=n.arch WHERE n.id=?`, node).Scan(&s.Auto, &s.Capable, &s.Online, &s.Current, &u.Version, &u.SHA256, &s.CheckedAt, &s.ActiveTask)
+	err := q.QueryRowContext(ctx, `SELECT n.agent_update_proxy,n.agent_update_delivery,n.agent_auto_update,n.agent_update_capable,n.agent_management_connected,coalesce(n.agent_version,''),coalesce(a.version,''),coalesce(a.sha256,''),coalesce(a.checked_at,''),coalesce((SELECT id FROM tasks WHERE node_id=n.id AND task_type='agent.update' AND state IN ('queued','dispatched','accepted','running')),'') FROM nodes n LEFT JOIN agent_release_assets a ON a.arch=n.arch WHERE n.id=?`, node).Scan(&s.Proxy, &s.DeliveryCapable, &s.Auto, &s.Capable, &s.Online, &s.Current, &u.Version, &u.SHA256, &s.CheckedAt, &s.ActiveTask)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
@@ -47,16 +47,46 @@ func agentStatus(ctx context.Context, q updateQuery, node string) (agentupdate.A
 	return s, err
 }
 func (s *Store) AgentUpdateStatus(ctx context.Context, node string) (agentupdate.AgentUpdateStatus, error) {
-	return agentStatus(ctx, s.db, node)
+	status, err := agentStatus(ctx, s.db, node)
+	if err != nil {
+		return status, err
+	}
+	task, err := scanTask(s.db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND t.task_type='agent.update' AND t.state IN ('failed','succeeded','cancelled') ORDER BY t.created_at DESC,t.id DESC LIMIT 1`, node))
+	if errors.Is(err, sql.ErrNoRows) {
+		return status, nil
+	}
+	if err != nil {
+		return status, err
+	}
+	if task.AgentUpdate == nil {
+		return status, errors.New("missing update task target")
+	}
+	recent := agentupdate.RecentUpdate{ID: task.ID, Version: task.AgentUpdate.Target.Version, State: task.State, UpdatedAt: task.UpdatedAt, ErrorCode: task.ErrorCode}
+	if len(task.Result) > 0 {
+		var reply v1.TaskReply
+		if err := json.Unmarshal(task.Result, &reply); err != nil {
+			return status, err
+		}
+		recent.Diagnostic = reply.UpdateDiagnostic
+	}
+	status.Recent = &recent
+	return status, nil
 }
 
-func (s *Store) SetAgentAutoUpdate(ctx context.Context, actor, node string, enabled bool) error {
+func (s *Store) SetAgentUpdatePolicy(ctx context.Context, actor, node string, auto *bool, proxy *string) error {
+	if auto == nil && proxy == nil || proxy != nil && !v1.ValidUpdateProxy(*proxy) {
+		return auth.ErrInvalid
+	}
+	var autoValue any
+	if auto != nil {
+		autoValue = *auto
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, `UPDATE nodes SET agent_auto_update=? WHERE id=? AND state!='disabled' AND (?=0 OR agent_update_capable=1)`, enabled, node, enabled)
+	r, err := tx.ExecContext(ctx, `UPDATE nodes SET agent_auto_update=coalesce(?,agent_auto_update),agent_update_proxy=coalesce(?,agent_update_proxy) WHERE id=? AND state!='disabled' AND (?=0 OR agent_update_capable=1)`, autoValue, proxy, node, auto != nil && *auto)
 	if err != nil {
 		return err
 	}
@@ -68,7 +98,7 @@ func (s *Store) SetAgentAutoUpdate(ctx context.Context, actor, node string, enab
 		}
 		return auth.ErrConflict
 	}
-	if !enabled {
+	if auto != nil && !*auto {
 		r, err = tx.ExecContext(ctx, `UPDATE tasks SET state='cancelled',updated_at=? WHERE node_id=? AND task_type='agent.update' AND idempotency_key LIKE 'auto-%' AND state='queued' AND attempt=0`, now(), node)
 		if err != nil {
 			return err
@@ -128,7 +158,7 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 		}
 		return s.Task(ctx, status.ActiveTask)
 	}
-	if !status.Capable || !status.Online || !status.Available || target != nil && *target != *status.Target {
+	if status.Proxy != "" && !status.DeliveryCapable || !status.Capable || !status.Online || !status.Available || target != nil && *target != *status.Target {
 		return task, auth.ErrConflict
 	}
 	source := "manual"
@@ -146,7 +176,11 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 		return task, auth.ErrConflict
 	}
 	id := auth.Random()
-	payload, err := json.Marshal(agentupdate.TaskInfo{Target: *status.Target, From: status.Current, Source: source})
+	info := agentupdate.TaskInfo{Target: *status.Target, From: status.Current, Source: source}
+	if status.DeliveryCapable {
+		info.Delivery = &v1.UpdateDelivery{Proxy: status.Proxy}
+	}
+	payload, err := json.Marshal(info)
 	if err != nil {
 		return task, err
 	}
@@ -167,7 +201,7 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 }
 func (s *Store) ScheduleAgentUpdate(ctx context.Context, after string) (string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT n.id FROM nodes n JOIN agent_release_assets a ON a.arch=n.arch WHERE n.id>? AND n.agent_management_connected=1 AND n.agent_auto_update=1 AND n.agent_update_capable=1 AND n.state='online' AND a.version!='' AND a.version!=n.agent_update_last_target AND a.version!=n.agent_version AND a.version!=('v'||n.agent_version) ORDER BY n.id LIMIT 1`, after).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT n.id FROM nodes n JOIN agent_release_assets a ON a.arch=n.arch WHERE n.id>? AND n.agent_management_connected=1 AND (n.agent_update_proxy='' OR n.agent_update_delivery=1) AND n.agent_auto_update=1 AND n.agent_update_capable=1 AND n.state='online' AND a.version!='' AND a.version!=n.agent_update_last_target AND a.version!=n.agent_version AND a.version!=('v'||n.agent_version) ORDER BY n.id LIMIT 1`, after).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -181,6 +215,17 @@ func (s *Store) ScheduleAgentUpdate(ctx context.Context, after string) (string, 
 	return id, err
 }
 
+// AgentUpdateReceiptTask lets a reconnecting worker report a saved outcome,
+// including one which arrived after the reconciliation window.
+func (s *Store) AgentUpdateReceiptTask(ctx context.Context, node string) (string, error) {
+	var id string
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM tasks WHERE node_id=? AND task_type='agent.update' AND attempt>0 AND json_extract(payload_json,'$.delivery.proxy') IS NOT NULL AND (state IN ('accepted','dispatched') OR (state='failed' AND last_error='update_result_unknown')) ORDER BY created_at DESC,id DESC LIMIT 1`, node).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	return id, err
+}
+
 func (s *Store) replyAgentUpdate(ctx context.Context, tx *sql.Tx, node, kind, state string, attempt uint64, payload string, v v1.TaskReply) error {
 	var request agentupdate.TaskInfo
 	if err := json.Unmarshal([]byte(payload), &request); err != nil {
@@ -189,10 +234,13 @@ func (s *Store) replyAgentUpdate(ctx context.Context, tx *sql.Tx, node, kind, st
 	if attempt != v.Attempt {
 		return auth.ErrConflict
 	}
+	if v.UpdateDiagnostic != nil && (request.Delivery == nil || kind != "task.result" || v.State != "failed" || !v.UpdateDiagnostic.Valid()) {
+		return auth.ErrInvalid
+	}
 	if v.Engine != nil || v.Inspection != nil || v.TrafficBefore != nil || v.TrafficCalibration != nil {
 		return auth.ErrInvalid
 	}
-	if state != "accepted" && state != "dispatched" {
+	if state != "accepted" && state != "dispatched" && !(state == "failed" && request.Delivery != nil && kind == "task.result") {
 		return auth.ErrConflict
 	}
 	var result any
@@ -223,7 +271,7 @@ func (s *Store) replyAgentUpdate(ctx context.Context, tx *sql.Tx, node, kind, st
 	} else if v.AgentUpdate != nil || v.ErrorCode != "" {
 		return auth.ErrInvalid
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=?,updated_at=? WHERE id=? AND attempt=? AND state IN ('accepted','dispatched')`, v.State, result, now(), v.TaskID, v.Attempt)
+	r, err := tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=?,last_error='',updated_at=? WHERE id=? AND attempt=? AND (state IN ('accepted','dispatched') OR (state='failed' AND last_error='update_result_unknown'))`, v.State, result, now(), v.TaskID, v.Attempt)
 	if err != nil {
 		return err
 	}
@@ -232,7 +280,7 @@ func (s *Store) replyAgentUpdate(ctx context.Context, tx *sql.Tx, node, kind, st
 	} else if n != 1 {
 		return auth.ErrConflict
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: v.TaskID})
+	return s.commitChanges(tx, realtime.Change{Kind: "tasks", UpdateResult: kind == "task.result", NodeID: node, TaskID: v.TaskID})
 }
 
 func (s *Store) ManagementDisconnected(ctx context.Context, node string) error {

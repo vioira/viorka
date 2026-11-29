@@ -12,11 +12,12 @@ import (
 
 type updateRepository interface {
 	AgentUpdateStatus(context.Context, string) (agentupdate.AgentUpdateStatus, error)
-	SetAgentAutoUpdate(context.Context, string, string, bool) error
+	SetAgentUpdatePolicy(context.Context, string, string, *bool, *string) error
 	QueueAgentUpdate(context.Context, string, string, v1.AgentUpdate) (scheduler.Task, error)
 }
 type AgentPolicyRequest struct {
-	Auto *bool `json:"auto_update"`
+	Proxy *string `json:"proxy,omitempty" maxLength:"512"`
+	Auto  *bool   `json:"auto_update,omitempty"`
 }
 
 func (a *api) registerAgentUpdates(routes routeRegistry) {
@@ -49,11 +50,15 @@ func (a *api) registerAgentUpdates(routes routeRegistry) {
 		if !decode(w, r, &p) {
 			return
 		}
-		if p.Auto == nil {
+		if p.Proxy != nil && !v1.ValidUpdateProxy(*p.Proxy) {
+			fail(w, 400, "invalid_update_proxy", "下载代理须为公网 HTTPS 前缀，可带端口和路径。请移除凭据、查询参数和片段后重试。")
+			return
+		}
+		if p.Auto == nil && p.Proxy == nil {
 			problem(w, auth.ErrInvalid)
 			return
 		}
-		if err := repo.SetAgentAutoUpdate(r.Context(), s.User.ID, r.PathValue("id"), *p.Auto); err != nil {
+		if err := repo.SetAgentUpdatePolicy(r.Context(), s.User.ID, r.PathValue("id"), p.Auto, p.Proxy); err != nil {
 			problem(w, err)
 			return
 		}

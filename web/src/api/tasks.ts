@@ -1,5 +1,10 @@
 import { ApiError, apiRequest } from './client';
-import { type EngineDiagnostic, parseEngineDiagnostic } from './task-diagnostics';
+import {
+  type EngineDiagnostic,
+  parseEngineDiagnostic,
+  type UpdateDiagnostic,
+  updateDiagnosticFromResult,
+} from './task-diagnostics';
 
 export const taskFilters = [
   { value: 'all', label: '全部' },
@@ -27,6 +32,7 @@ export type TaskRecord = {
   deadline_at: string;
   error_code: string;
   diagnostic?: EngineDiagnostic;
+  update_diagnostic?: UpdateDiagnostic;
   result: unknown;
 };
 export type TaskPage = { items: TaskRecord[]; next_cursor: string };
@@ -74,7 +80,11 @@ export function parseTask(value: unknown): TaskRecord {
     !Object.hasOwn(task, 'result')
   )
     return invalid();
-  return { ...task, diagnostic: parseEngineDiagnostic(task.result) };
+  return {
+    ...task,
+    update_diagnostic: updateDiagnosticFromResult(task.result),
+    diagnostic: parseEngineDiagnostic(task.result),
+  };
 }
 export async function listTasks(
   state = 'all',

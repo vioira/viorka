@@ -78,6 +78,7 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
 | `engine.relay.probe.v1` | Realm 中转规则本机监听与上游拨号探测 |
 | `agent.update.v1` | Linux `amd64`/`arm64` 签名自更新 |
+| `agent.update.delivery.v1` | 监管程序支持节点下载代理与结构化终态。派发时附 `update_delivery.proxy`（空字符串为直连），失败结果可附 `update_diagnostic`（阶段、原因码和可选 HTTP 状态码）。 |
 | `panel.origin.v1` | Panel 公开 Origin 无损迁移 |
 
 ## 任务派发与协议同步

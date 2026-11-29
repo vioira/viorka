@@ -1,5 +1,5 @@
 import { taskStates } from '@/api/node-tasks';
-import type { EngineDiagnostic } from '@/api/task-diagnostics';
+import type { EngineDiagnostic, UpdateDiagnostic } from '@/api/task-diagnostics';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { taskNote } from '../task-display';
 
@@ -7,10 +7,12 @@ export default function TaskStatus({
   state,
   errorCode,
   diagnostic,
+  updateDiagnostic,
 }: {
   state: string;
   errorCode: string;
   diagnostic?: EngineDiagnostic;
+  updateDiagnostic?: UpdateDiagnostic;
 }) {
   const tone =
     state === 'succeeded'
@@ -35,6 +37,15 @@ export default function TaskStatus({
   );
   if (state !== 'failed') return status;
   return (
-    <Tooltip content={taskNote({ state, error_code: errorCode, diagnostic })}>{status}</Tooltip>
+    <Tooltip
+      content={taskNote({
+        state,
+        error_code: errorCode,
+        diagnostic,
+        update_diagnostic: updateDiagnostic,
+      })}
+    >
+      {status}
+    </Tooltip>
   );
 }

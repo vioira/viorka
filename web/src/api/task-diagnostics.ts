@@ -58,3 +58,67 @@ export function parseEngineDiagnostic(result: unknown): EngineDiagnostic | undef
   }
   return diagnostic;
 }
+
+const updateStages: Record<string, string> = {
+  prepare: '准备更新',
+  download_signature: '下载签名',
+  download_binary: '下载更新包',
+  verify_signature: '验证发布签名',
+  verify_digest: '校验更新包摘要',
+  check_version: '检查候选版本',
+  check_config: '检查节点配置',
+  activate: '切换新版 Agent',
+  rollback: '恢复旧版 Agent',
+};
+const updateReasons: Record<string, string> = {
+  network: '网络连接失败，请检查下载线路',
+  dns: '域名解析失败，请检查节点 DNS',
+  tls: '证书验证失败，请检查下载源的 HTTPS 证书',
+  timeout: '等待超时，请检查节点连接',
+  http: '下载源返回 HTTP 错误',
+  too_large: '文件超过大小限制，请核对下载源',
+  redirect: '下载源重定向到了未获准的地址，请更换下载源',
+  address: '下载代理必须解析到公网地址，请检查代理配置',
+  invalid: '校验未通过，请核对发布文件或节点配置',
+  io: '文件读写失败，请检查磁盘和权限',
+  locked: '安装器正在使用更新目录，请稍后重试',
+  service: '管理服务配置与安装记录不符，请检查服务',
+  version: '当前运行版本与更新条件不符，请刷新节点状态',
+  start: '启动或健康检查失败，请检查 Agent 服务',
+  interrupted: '切换期间进程中断，请核对节点版本',
+};
+export type UpdateDiagnostic = { stage: string; reason: string; http_status?: number };
+export function parseUpdateDiagnostic(raw: unknown): UpdateDiagnostic | undefined {
+  if (raw === undefined) return undefined;
+  const d = raw as UpdateDiagnostic | null;
+  if (
+    !d ||
+    typeof d.stage !== 'string' ||
+    typeof d.reason !== 'string' ||
+    !Object.hasOwn(updateStages, d.stage) ||
+    !Object.hasOwn(updateReasons, d.reason) ||
+    (d.reason === 'http'
+      ? !Number.isInteger(d.http_status) || (d.http_status ?? 0) < 100 || (d.http_status ?? 0) > 599
+      : d.http_status !== undefined)
+  ) {
+    throw new ApiError('Agent 更新诊断格式无效，请刷新重试。', 'invalid-response');
+  }
+  return d;
+}
+export function updateDiagnosticFromResult(result: unknown) {
+  return result && typeof result === 'object' && 'update_diagnostic' in result
+    ? parseUpdateDiagnostic(result.update_diagnostic)
+    : undefined;
+}
+export function updateFailureNote(d: UpdateDiagnostic, code: string) {
+  const reason = d.http_status
+    ? `下载源返回 HTTP ${d.http_status}，请检查下载代理或发布文件`
+    : updateReasons[d.reason];
+  const recovery =
+    code === 'update_rolled_back'
+      ? '。已恢复旧版 Agent'
+      : code === 'update_rollback_failed'
+        ? '。回滚失败，请登录节点检查服务'
+        : '';
+  return `${updateStages[d.stage]}失败，${reason}${recovery}。`;
+}

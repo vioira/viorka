@@ -6,15 +6,20 @@ import {
   type AgentUpdateStatus,
   readAgentUpdate,
   saveAgentPolicy,
+  saveAgentProxy,
   submitAgentUpdate,
 } from '@/api/agent-updates';
 import type { Session } from '@/api/auth';
+import { taskStates } from '@/api/node-tasks';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Switch } from '@/components/arc/switch/switch';
+import { builtInGitHubProxy, GitHubProxyFields } from '@/components/registration/GitHubProxyFields';
+import { normalizeGitHubProxy } from '@/components/registration/install-script';
 import { useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { taskNote } from '@/views/tasks/task-display';
 
 export function AgentUpdates({
   id,
@@ -29,6 +34,17 @@ export function AgentUpdates({
   const autoUpdateHintId = useId();
   const [status, setStatus] = useState<AgentUpdateStatus>();
   const [busy, setBusy] = useState(false);
+  const [proxyDraft, setProxyDraft] = useState<{ choice: string; custom: string }>();
+  const savedProxy = status?.proxy ?? '';
+  const choice =
+    proxyDraft?.choice ??
+    (savedProxy === builtInGitHubProxy ? savedProxy : savedProxy ? 'custom' : 'direct');
+  const custom = proxyDraft?.custom ?? (savedProxy !== builtInGitHubProxy ? savedProxy : '');
+  const proxyValue =
+    choice === 'custom' ? normalizeGitHubProxy(custom.trim()) : choice === 'direct' ? '' : choice;
+  const invalidProxy = choice === 'custom' && !proxyValue;
+  const proxyDirty = !!proxyDraft && (proxyValue !== savedProxy || invalidProxy);
+  const canSaveProxy = !!status && !busy && proxyDirty && !invalidProxy;
   const [confirmed, setConfirmed] = useState<AgentRelease>();
   const request = useRef<AbortController | null>(null);
   const [, report] = useToastFeedback('error', `agent-update-${id}`);
@@ -97,18 +113,39 @@ export function AgentUpdates({
     }
   };
 
+  const saveProxy = async (value: string) => {
+    setBusy(true);
+    try {
+      const saved = await saveAgentProxy(id, value, session.csrf_token);
+      request.current?.abort();
+      setStatus(saved);
+      setProxyDraft(undefined);
+      notify('已保存此节点的更新下载方式');
+    } catch (error) {
+      report(error instanceof Error ? error.message : '保存下载方式失败，请重试。');
+    } finally {
+      setBusy(false);
+    }
+  };
   const admin = session.user.role === 'admin';
   const manualHint = !status
     ? '正在读取 Agent 更新状态。'
-    : !status.online
-      ? '节点离线，等待 Agent 重连后可执行升级。'
-      : !status.capable
-        ? '此安装尚不支持面板更新，请在节点使用官方安装器升级 Agent。'
-        : status.active_task
-          ? '已存在进行中的更新任务，可在任务标签页查看执行进度。'
-          : status.available
-            ? '更新期间管理连接会短暂中断，节点已有代理服务不受影响。'
-            : '当前已运行最新可用版本。';
+    : proxyDirty
+      ? '请先保存下载方式，再提交更新。'
+      : status.proxy && !status.delivery_capable
+        ? '此节点的更新监管程序尚不支持代理。请用官方安装器的 --github-proxy 参数原地升级一次。'
+        : !status.online
+          ? '节点离线，等待 Agent 重连后可执行升级。'
+          : !status.capable
+            ? '此安装尚不支持面板更新，请在节点使用官方安装器升级 Agent。'
+            : status.active_task
+              ? '已存在进行中的更新任务，可在任务标签页查看执行进度。'
+              : status.available
+                ? '更新期间管理连接会短暂中断，节点已有代理服务不受影响。'
+                : status.target &&
+                    status.current_version.replace(/^v/, '') === status.target.version.slice(1)
+                  ? '已运行最新稳定版。'
+                  : '暂未确认可用更新。';
 
   return (
     <section aria-labelledby="agent-updates-heading" className="space-y-3">
@@ -141,7 +178,7 @@ export function AgentUpdates({
                 {status?.target?.version ?? '暂无可用版本'}
               </span>
               {status?.available && (
-                <Badge tone="success" size="sm" pill>
+                <Badge tone="neutral" size="md" pill>
                   可更新
                 </Badge>
               )}
@@ -155,6 +192,63 @@ export function AgentUpdates({
           </div>
         </dl>
 
+        {admin ? (
+          <div className="flex flex-wrap items-end gap-3 p-4 sm:px-5">
+            <div className="grid min-w-0 flex-1 basis-56 gap-2">
+              <GitHubProxyFields
+                update
+                choice={status ? choice : ''}
+                custom={custom}
+                disabled={!status || busy}
+                onChoice={(next) => setProxyDraft({ choice: next, custom })}
+                onCustom={(next) => setProxyDraft({ choice, custom: next })}
+                onSave={() => {
+                  if (canSaveProxy) void saveProxy(proxyValue);
+                }}
+              />
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              disabled={!canSaveProxy}
+              onClick={() => saveProxy(proxyValue)}
+            >
+              保存下载方式
+            </Button>
+          </div>
+        ) : (
+          <div className="wrap-anywhere p-4 text-(length:--text-sm) sm:px-5">
+            GitHub 下载代理　{status ? status.proxy || '直连 GitHub' : '未知'}
+          </div>
+        )}
+        {status?.recent && (
+          <div className="space-y-1 p-4 text-(length:--text-sm) sm:px-5">
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <span className="font-medium">最近一次更新</span>
+              <span>
+                {status.recent.version}　
+                {status.recent.error_code === 'update_result_unknown'
+                  ? '结果待确认'
+                  : taskStates[status.recent.state]}
+              </span>
+              <time
+                className="text-text-secondary tabular-nums"
+                dateTime={status.recent.updated_at}
+              >
+                {new Date(status.recent.updated_at).toLocaleString('zh-CN')}
+              </time>
+              <Link
+                className="text-foreground underline underline-offset-2"
+                to={`/operations/tasks?task=${encodeURIComponent(status.recent.id)}`}
+              >
+                查看任务详情
+              </Link>
+            </div>
+            {status.recent.state === 'failed' && (
+              <p className="text-text-secondary">{taskNote(status.recent)}</p>
+            )}
+          </div>
+        )}
         {/* Row 2: Auto Update Policy */}
         <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
           <div className="min-w-0 flex-1 space-y-0.5">
@@ -172,7 +266,13 @@ export function AgentUpdates({
             aria-labelledby={autoUpdateTitleId}
             aria-describedby={autoUpdateHintId}
             checked={status?.auto_update ?? false}
-            disabled={!status || !admin || busy || (!status.capable && !status.auto_update)}
+            disabled={
+              !status ||
+              !admin ||
+              busy ||
+              (!status.auto_update &&
+                (!status.capable || proxyDirty || (!!status.proxy && !status.delivery_capable)))
+            }
             onCheckedChange={change}
           />
         </div>
@@ -185,7 +285,7 @@ export function AgentUpdates({
           </div>
           {status?.active_task ? (
             <Link
-              to="?tab=tasks"
+              to={`/operations/tasks?task=${encodeURIComponent(status.active_task)}`}
               className="inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 py-1.5 text-(length:--text-xs) font-medium text-foreground hover:bg-surface-muted"
             >
               <span>查看更新任务</span>
@@ -205,7 +305,13 @@ export function AgentUpdates({
                     variant="secondary"
                     size="sm"
                     disabled={
-                      !status || busy || !status.capable || !status.online || !status.available
+                      !status ||
+                      busy ||
+                      !status.capable ||
+                      !status.online ||
+                      !status.available ||
+                      proxyDirty ||
+                      (!!status.proxy && !status.delivery_capable)
                     }
                   >
                     <Download size={14} aria-hidden="true" />

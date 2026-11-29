@@ -238,6 +238,19 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		}()
 	}
 	ack := v1.HelloAck{ProtocolVersion: v1.Version, HeartbeatSeconds: 30}
+	if slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability) {
+		if repo, ok := g.repo.(interface {
+			AgentUpdateReceiptTask(context.Context, string) (string, error)
+		}); ok {
+			query, stop := context.WithTimeout(ctx, 3*time.Second)
+			ack.UpdateReceiptTask, err = repo.AgentUpdateReceiptTask(query, node)
+			stop()
+			if err != nil {
+				slog.Error("read pending update receipt", "node_id", node, "error", err)
+				return
+			}
+		}
+	}
 	ack.OriginMigration = slices.Contains(h.Capabilities, v1.OriginMigrationCapability)
 	refreshOrigin := func() bool {
 		if !ack.OriginMigration {
@@ -490,9 +503,9 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				}
 				if task == nil && (canInspectNode || canUpdate) {
 					if repo, ok := g.repo.(interface {
-						ClaimNodeOperations(context.Context, string, bool, bool, bool) (*v1.TaskDispatch, error)
+						ClaimNodeOperations(context.Context, string, bool, bool, bool, bool) (*v1.TaskDispatch, error)
 					}); ok {
-						task, e = repo.ClaimNodeOperations(ctx, node, canInspectNode, slices.Contains(h.Capabilities, v1.TrafficCapability), canUpdate)
+						task, e = repo.ClaimNodeOperations(ctx, node, canInspectNode, slices.Contains(h.Capabilities, v1.TrafficCapability), canUpdate, slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability))
 					} else if repo, ok := g.repo.(interface {
 						ClaimSupported(context.Context, string, bool) (*v1.TaskDispatch, error)
 					}); ok {

@@ -8,6 +8,7 @@ import (
 )
 
 type Change struct {
+	UpdateResult bool `json:"-"`
 	NodeRenamed  bool `json:"-"`
 	DailyTraffic bool `json:"-"`
 	// TCPProbe is an immutable committed snapshot, internal to the process hub.

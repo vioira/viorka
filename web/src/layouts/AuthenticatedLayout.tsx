@@ -1,14 +1,48 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Outlet, useLoaderData, useLocation, useNavigate } from 'react-router';
 import { logout } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { getSettings, type SettingsResponse } from '@/api/settings';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { RealtimeProvider } from '@/hooks/realtime';
+import { RealtimeProvider, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import PanelLayout from '@/layouts/PanelLayout';
 import type { requireSession } from '@/router/auth-loaders';
+import { taskNote } from '@/views/tasks/task-display';
 
+function AgentUpdateNotifications() {
+  const { toast } = useToastStack();
+  const navigate = useNavigate();
+  const seen = useRef(new Set<string>());
+  useServerEvent(
+    (event) => {
+      if (event.type !== 'change') return;
+      const task = event.change.task;
+      if (task?.operation !== 'agent.update' || !['failed', 'succeeded'].includes(task.state))
+        return;
+      const outcome = `${task.id}/${task.state}/${task.error_code}`;
+      if (seen.current.has(outcome)) return;
+      seen.current.add(outcome);
+      const unknown = task.error_code === 'update_result_unknown';
+      if (seen.current.size > 256) {
+        const first = seen.current.values().next();
+        if (!first.done) seen.current.delete(first.value);
+      }
+      toast({
+        id: `agent-update-result-${task.id}`,
+        type: unknown ? 'warning' : task.state === 'failed' ? 'error' : 'success',
+        title: `${task.node_name || task.node_id} 的 Agent 更新${unknown ? '结果待确认' : task.state === 'failed' ? '失败' : '成功'}`,
+        description: taskNote(task),
+        action: {
+          label: '查看任务详情',
+          onClick: () => void navigate(`/operations/tasks?task=${encodeURIComponent(task.id)}`),
+        },
+      });
+    },
+    [{ kind: 'agent_update_result', all: true }],
+  );
+  return null;
+}
 export default function AuthenticatedLayout() {
   const { toast, dismiss } = useToastStack();
   const session = useLoaderData<typeof requireSession>();
@@ -74,6 +108,7 @@ export default function AuthenticatedLayout() {
       node={node}
       enabled={panelSettings?.settings.sse ?? (settingsError ? false : null)}
     >
+      <AgentUpdateNotifications />
       <PanelLayout
         session={session}
         panelName={panelSettings?.settings.panel_name}

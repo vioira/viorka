@@ -89,6 +89,7 @@ func TestPostgresRepositories(t *testing.T) {
 		run  func(*testing.T)
 	}{
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
+		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"relay", TestRelayPublicationAndWithdrawal},
 		{"proxy_services", TestProxyServices},
 		{"relay_reviewed_nat", TestRelayReviewedNATPortAndRevokedAssignment},

@@ -85,9 +85,9 @@ func (s *Store) Claim(ctx context.Context, node string) (*v1.TaskDispatch, error
 	return s.ClaimSupported(ctx, node, false)
 }
 func (s *Store) ClaimSupported(ctx context.Context, node string, traffic bool) (*v1.TaskDispatch, error) {
-	return s.ClaimNodeOperations(ctx, node, true, traffic, false)
+	return s.ClaimNodeOperations(ctx, node, true, traffic, false, false)
 }
-func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, traffic, updates bool) (*v1.TaskDispatch, error) {
+func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, traffic, updates, delivery bool) (*v1.TaskDispatch, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -126,7 +126,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	var deadline, payload string
 	err = tx.QueryRowContext(ctx, `UPDATE tasks SET
  state=CASE WHEN task_type='agent.update' AND state='accepted' THEN state ELSE 'dispatched' END,
- attempt=CASE WHEN task_type='agent.update' AND attempt>0 THEN attempt ELSE attempt+1 END,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update') OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id) ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at,coalesce(payload_json,'null')`, at(time.Now().Add(30*time.Second)), now(), node, inspect, updates, traffic, now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &payload)
+ attempt=CASE WHEN task_type='agent.update' AND attempt>0 THEN attempt ELSE attempt+1 END,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id) ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at,coalesce(payload_json,'null')`, at(time.Now().Add(30*time.Second)), now(), node, inspect, updates, delivery, traffic, now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, commit()
 	}
@@ -139,6 +139,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 			return nil, err
 		}
 		d.AgentUpdate = &r.Target
+		d.UpdateDelivery = r.Delivery
 	}
 	if d.Operation == "traffic.calibrate" {
 		if err = json.Unmarshal([]byte(payload), &d.TrafficCalibration); err != nil {
@@ -173,6 +174,9 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	return &d, commit()
 }
 func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) error {
+	if v.UpdateDiagnostic != nil && (v.AgentUpdate == nil || v.ResourceID != node) {
+		return auth.ErrInvalid
+	}
 	if v.ResourceID != node {
 		return s.ReplyEngine(ctx, node, kind, v)
 	}
@@ -256,9 +260,43 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 
 const deferredRelayRemoval = `NOT EXISTS(SELECT 1 FROM relay_publications p JOIN engine_operations o ON o.task_id=p.task_id WHERE p.task_id=tasks.id AND p.operation='withdraw' AND o.active=0 AND tasks.state='queued')`
 
+// Journal reconciliation can outlive the execution deadline. Publish each
+// expired update after commit so open consoles can distinguish an expired
+// queue entry from an unconfirmed result.
+func (s *Store) expireAgentUpdates(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET state='failed',last_error=CASE WHEN attempt>0 THEN 'update_result_unknown' ELSE 'deadline_exceeded' END,updated_at=? WHERE id IN (SELECT id FROM tasks WHERE task_type='agent.update' AND state IN ('queued','dispatched','accepted','running') AND ((attempt=0 AND deadline_at<=?) OR (attempt>0 AND deadline_at<=?)) ORDER BY deadline_at,id LIMIT 64) RETURNING id,node_id`, now(), now(), at(time.Now().Add(-24*time.Hour)))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var changes []realtime.Change
+	for rows.Next() {
+		change := realtime.Change{Kind: "tasks", UpdateResult: true}
+		if err := rows.Scan(&change.TaskID, &change.NodeID); err != nil {
+			return err
+		}
+		changes = append(changes, change)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	if err = rows.Close(); err != nil {
+		return err
+	}
+	return s.commitChanges(tx, changes...)
+}
+
 // Expire also processes offline nodes so queued work cannot remain pending forever.
 func (s *Store) Expire(ctx context.Context) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error=CASE WHEN task_type='agent.update' AND attempt>0 THEN 'update_result_unknown' ELSE 'deadline_exceeded' END,updated_at=? WHERE state IN ('queued','dispatched','accepted','running') AND `+deferredRelayRemoval+` AND ((task_type!='agent.update' OR attempt=0) AND deadline_at<=? OR task_type='agent.update' AND attempt>0 AND deadline_at<=?)`, now(), now(), at(time.Now().Add(-24*time.Hour)))
+	if err := s.expireAgentUpdates(ctx); err != nil {
+		return err
+	}
+	result, err := s.db.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='deadline_exceeded',updated_at=? WHERE task_type!='agent.update' AND state IN ('queued','dispatched','accepted','running') AND `+deferredRelayRemoval+` AND deadline_at<=?`, now(), now())
 	if err != nil {
 		return err
 	}

@@ -48,3 +48,22 @@ it('shows the actual phase and failure details', () => {
     }),
   ).toBe('解压安装包：上次执行异常中断');
 });
+
+it('explains an Agent download failure and distinguishes rollback from a download error', () => {
+  const diagnostic = { stage: 'download_binary', reason: 'http', http_status: 502 };
+  const failure = taskNote({
+    state: 'failed',
+    error_code: 'update_failed',
+    update_diagnostic: diagnostic,
+  });
+  expect(failure).toContain('下载更新包');
+  expect(failure).toContain('HTTP 502');
+  expect(failure).not.toContain('恢复旧版');
+  expect(
+    taskNote({
+      state: 'failed',
+      error_code: 'update_rolled_back',
+      update_diagnostic: { stage: 'activate', reason: 'start' },
+    }),
+  ).toContain('已恢复旧版 Agent');
+});

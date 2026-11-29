@@ -22,7 +22,8 @@ func TestAgentUpdateReconcilesAfterDisconnect(t *testing.T) {
 	if err := s.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{"amd64": target}); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.SetAgentAutoUpdate(ctx, "admin", "node", true); err != nil {
+	enabled := true
+	if err := s.SetAgentUpdatePolicy(ctx, "admin", "node", &enabled, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.ManagementDisconnected(ctx, "node"); err != nil {
@@ -37,7 +38,7 @@ func TestAgentUpdateReconcilesAfterDisconnect(t *testing.T) {
 	if id, err := s.ScheduleAgentUpdate(ctx, ""); err != nil || id != "node" {
 		t.Fatal(id, err)
 	}
-	d, err := s.ClaimNodeOperations(ctx, "node", false, false, true)
+	d, err := s.ClaimNodeOperations(ctx, "node", false, false, true, false)
 	if err != nil || d == nil {
 		t.Fatal(d, err)
 	}
@@ -55,7 +56,7 @@ func TestAgentUpdateReconcilesAfterDisconnect(t *testing.T) {
 	if other, err := s.Claim(ctx, "node"); err != nil || other != nil {
 		t.Fatal("inspection bypassed in-flight update", other, err)
 	}
-	again, err := s.ClaimNodeOperations(ctx, "node", false, false, true)
+	again, err := s.ClaimNodeOperations(ctx, "node", false, false, true, false)
 	if err != nil || again == nil || again.TaskID != d.TaskID || *again.Attempt != *d.Attempt {
 		t.Fatal("lost receipt", again, err)
 	}
@@ -75,5 +76,84 @@ func TestAgentUpdateReconcilesAfterDisconnect(t *testing.T) {
 	}
 	if _, err = s.QueueAgentUpdate(ctx, "admin", "node", target); !errors.Is(err, auth.ErrConflict) {
 		t.Fatal("queued inspection conflict", err)
+	}
+}
+
+func TestAgentUpdateProxyAndFailure(t *testing.T) {
+	s := engineFixture(t)
+	ctx := context.Background()
+	const node = "node"
+	target := v1.AgentUpdate{Version: "v8.0.0", SHA256: strings.Repeat("d", 64)}
+	proxy := "https://mirror.example.com/github"
+	h := v1.Hello{OS: "linux", Arch: "amd64", AgentVersion: "1.2.3", Capabilities: []string{v1.AgentUpdateCapability}}
+	if err := s.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{"amd64": target}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Online(ctx, node, h); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetAgentUpdatePolicy(ctx, "admin", node, nil, &proxy); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.QueueAgentUpdate(ctx, "admin", node, target); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("legacy proxy submission", err)
+	}
+	h.Capabilities = append(h.Capabilities, v1.UpdateDeliveryCapability)
+	if err := s.Online(ctx, node, h); err != nil {
+		t.Fatal(err)
+	}
+	auto := true
+	if err := s.SetAgentUpdatePolicy(ctx, "admin", node, &auto, nil); err != nil {
+		t.Fatal(err)
+	}
+	if id, err := s.ScheduleAgentUpdate(ctx, ""); id != node || err != nil {
+		t.Fatal(id, err)
+	}
+	direct := ""
+	if err := s.SetAgentUpdatePolicy(ctx, "admin", node, nil, &direct); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.ClaimNodeOperations(ctx, node, false, false, true, false); err != nil || d != nil {
+		t.Fatal("unsupported session", d, err)
+	}
+	d, err := s.ClaimNodeOperations(ctx, node, false, false, true, true)
+	if err != nil || d == nil || d.UpdateDelivery == nil || d.UpdateDelivery.Proxy != proxy {
+		t.Fatal("pinned download policy", d, err)
+	}
+	if err = s.Online(ctx, node, h); err != nil {
+		t.Fatal(err)
+	}
+	replay, err := s.ClaimNodeOperations(ctx, node, false, false, true, true)
+	if err != nil || replay == nil || replay.TaskID != d.TaskID || *replay.Attempt != *d.Attempt || *replay.UpdateDelivery != *d.UpdateDelivery {
+		t.Fatal("reconnect", replay, err)
+	}
+	status := uint64(502)
+	reply := v1.TaskReply{State: "failed", TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: node, AgentUpdate: &target, ErrorCode: "update_failed", UpdateDiagnostic: &v1.UpdateDiagnostic{Stage: "download_binary", Reason: "http", HttpStatus: &status}}
+	bad := reply
+	bad.UpdateDiagnostic = &v1.UpdateDiagnostic{Stage: "download_binary", Reason: "untrusted remote body"}
+	if err = s.Reply(ctx, node, "task.result", bad); !errors.Is(err, auth.ErrInvalid) {
+		t.Fatal("arbitrary diagnostic", err)
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE tasks SET deadline_at=? WHERE id=?`, at(time.Now().Add(-25*time.Hour)), d.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Expire(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if task, err := s.Task(ctx, d.TaskID); err != nil || task.ErrorCode != "update_result_unknown" {
+		t.Fatal(task, err)
+	}
+	if id, err := s.AgentUpdateReceiptTask(ctx, node); err != nil || id != d.TaskID {
+		t.Fatal(id, err)
+	}
+	if err = s.Reply(ctx, node, "task.result", reply); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.Reply(ctx, node, "task.result", reply); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("duplicate result", err)
+	}
+	summary, err := s.AgentUpdateStatus(ctx, node)
+	if err != nil || summary.Recent == nil || summary.ActiveTask != "" || summary.Proxy != "" || !summary.Auto || summary.Recent.ID != d.TaskID || summary.Recent.Diagnostic == nil || *summary.Recent.Diagnostic.HttpStatus != 502 {
+		t.Fatal(summary, err)
 	}
 }

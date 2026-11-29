@@ -481,6 +481,10 @@ func validBrowserChanges(items []browserChangeSubscription) bool {
 	}
 	for _, item := range items {
 		switch item.Kind {
+		case "agent_update_result":
+			if !item.All {
+				return false
+			}
 		case "node", "nodes", "history", "tasks", "recovery", "engines", "telemetry_settings", "telemetry_settings_result":
 		default:
 			return false
@@ -515,6 +519,9 @@ func validBrowserChanges(items []browserChangeSubscription) bool {
 }
 func matchesBrowserChange(items []browserChangeSubscription, change realtime.Change) bool {
 	for _, item := range items {
+		if item.Kind == "agent_update_result" && change.UpdateResult && change.Kind == "tasks" {
+			return true
+		}
 		if item.Kind != change.Kind {
 			continue
 		}

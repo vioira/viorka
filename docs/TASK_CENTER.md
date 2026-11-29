@@ -38,7 +38,12 @@
 - **Release 轮询**：后台每 1 小时拉取 `https://api.github.com/repos/vioira/viorka-agent/releases/latest`（失败 5 分钟重试，20 秒超时、禁止重定向、响应上限 2 MiB），拒绝草稿与预发布版本，仅入库同时具备 `sha256:` 摘要与配套 `.sig` Ed25519 签名文件的 `linux/amd64`、`linux/arm64` 资产至 `agent_release_assets`。
 - **资格校验**：目标节点须运行于 Linux `amd64`/`arm64` 并在 `system.hello` 中宣告 `agent.update.v1`；目标版本须为严格更新的正式 SemVer 且最近一次检查在 2 小时内。
 - **自动与手动更新**：
-  - `GET /api/v1/nodes/{id}/agent-update`（viewer+）查看当前版本、目标版本与在途更新任务。
-  - `PUT /api/v1/nodes/{id}/agent-update`（admin）开关单节点自动更新（关闭时取消尚未启动的 `auto-*` 队列任务）；后台每 15 秒通过 `ScheduleAgentUpdate` 为已启用且在线的节点排入更新（每个目标版本自动触发一次）。
+  - `GET /api/v1/nodes/{id}/agent-update`（viewer+）查看当前版本、目标版本、节点下载代理、代理能力、在途任务以及最近一次已结束的更新。
+  - `PUT /api/v1/nodes/{id}/agent-update`（admin）使用 `proxy` 设置节点的 HTTPS 下载前缀（空字符串表示直连），使用 `auto_update` 开关单节点自动更新（关闭时取消尚未启动的 `auto-*` 队列任务）；后台每 15 秒通过 `ScheduleAgentUpdate` 为已启用且在线的节点排入更新（每个目标版本自动触发一次）。
   - `POST /api/v1/nodes/{id}/agent-update`（admin，返回 `202`）立即手动排入更新（若节点有其他在途任务则拒绝）。
 - **结果核验**：回报 `succeeded` 时要求上报的 `agent_version` 与目标版本一致；失败错误码限定为 `update_failed`、`update_rolled_back`、`update_rollback_failed`、`deadline_exceeded`。
+
+
+节点详情的「Agent 版本与更新」提供直连 GitHub、注册页同款内置代理和自定义公网 HTTPS 前缀。手动和自动更新均在创建任务时固定下载方式。签名和二进制通过同一路径下载，仍以官方版本摘要与内置 Ed25519 公钥验证。配置代理需要执行更新的监管程序支持 `agent.update.delivery.v1`。旧节点可先用官方安装器带 `--github-proxy` 参数原地升级一次。
+
+支持该能力的 Agent 会持久化失败阶段、原因码及可选的 HTTP 状态码，并通过管理连接回报。重连时面板请求尚待确认的任务收据，按原任务、执行次数和目标版本核对结果。已标为结果未知的任务也可据此补全终态。任务详情和节点更新记录显示原因；已开启实时推送的控制台收到在线结果提醒。旧节点仍可回报原有的通用错误码。

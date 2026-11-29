@@ -68,7 +68,12 @@ export default function TaskTable({
       width: 112,
       label: '状态',
       render: (_, task) => (
-        <TaskStatus state={task.state} errorCode={task.error_code} diagnostic={task.diagnostic} />
+        <TaskStatus
+          state={task.state}
+          errorCode={task.error_code}
+          diagnostic={task.diagnostic}
+          updateDiagnostic={task.update_diagnostic}
+        />
       ),
     },
     {

@@ -181,6 +181,7 @@ export default function NodeTasks({ id }: { id: string }) {
                   state={task.state}
                   errorCode={task.error_code}
                   diagnostic={task.diagnostic}
+                  updateDiagnostic={task.update_diagnostic}
                 />
               ),
             },

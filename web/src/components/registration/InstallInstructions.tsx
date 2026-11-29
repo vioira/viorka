@@ -2,19 +2,9 @@ import { Copy, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
-import { Input } from '@/components/arc/input/input';
-import { Select } from '@/components/arc/select/select';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { GitHubProxyFields } from './GitHubProxyFields';
 import { buildInstallScript, normalizeGitHubProxy } from './install-script';
-
-const proxyOptions = [
-  { value: 'direct', label: '直连 GitHub（默认）' },
-  { value: 'https://ghfast.top', label: 'https://ghfast.top' },
-  { value: 'https://ghproxy.net', label: 'https://ghproxy.net' },
-  { value: 'https://gh.llkk.cc', label: 'https://gh.llkk.cc' },
-  { value: 'https://gh-proxy.com', label: 'https://gh-proxy.com' },
-  { value: 'custom', label: '自定义' },
-];
 
 export function InstallInstructions({
   token,
@@ -95,24 +85,12 @@ export function InstallInstructions({
             : '在目标 Linux 节点的交互终端执行以下命令，并按提示粘贴该节点的有效注册令牌。令牌输入时不会显示。'}
       </p>
       <div className="space-y-2">
-        <Select
-          label="GitHub 下载代理"
-          options={proxyOptions}
-          value={proxyChoice}
-          onValueChange={setProxyChoice}
+        <GitHubProxyFields
+          choice={proxyChoice}
+          custom={customProxy}
+          onChoice={setProxyChoice}
+          onCustom={setCustomProxy}
         />
-        {proxyChoice === 'custom' && (
-          <Input
-            label="代理地址"
-            placeholder="https://proxy.example.com/github"
-            inputMode="url"
-            autoCapitalize="none"
-            spellCheck={false}
-            value={customProxy}
-            aria-invalid={customProxy.length > 0 && !githubProxy}
-            onChange={(event) => setCustomProxy(event.target.value)}
-          />
-        )}
         {proxyChoice !== 'direct' && (
           <p className="text-(length:--text-xs) text-text-secondary">
             请仅使用信任的代理，安装脚本和发布文件将通过该代理下载。

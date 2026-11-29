@@ -145,7 +145,8 @@ describe('nodes refactored views', () => {
     expect(html).toContain('203.0.113.10');
     expect(html).toContain('双栈');
     expect(html).toContain('amd64');
-    expect(html).toContain('Agent 0.4.2');
+    expect(html).toContain('title="Agent 版本 v0.4.2"');
+    expect(html).toContain('>v0.4.2<');
     expect(html).toContain('2 核');
     expect(html).toContain('2.0 GB');
     expect(html).toContain('40.0 GB');

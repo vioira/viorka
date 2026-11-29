@@ -328,52 +328,51 @@ function NodeCard({
       <div className="space-y-3">
         {/* Header */}
         <div className="space-y-1.5">
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 flex-1">
-              <div className="flex min-w-0 items-start gap-2 sm:items-center">
-                <CountryFlag code={node.countryCode} className="mt-0.5 sm:mt-0" />
-                {node.href ? (
-                  <Link
-                    to={node.href}
-                    title={displayName}
-                    data-card-interactive="1"
-                    onClick={(event) => {
-                      if (selectable && batchActive) {
-                        event.preventDefault();
-                        onToggleSelect?.(node.id);
-                      }
-                    }}
-                    className="min-w-0 line-clamp-2 text-(length:--text-sm) font-medium text-foreground wrap-anywhere hover:text-accent hover:underline sm:line-clamp-none sm:truncate"
-                  >
-                    {displayName}
-                  </Link>
-                ) : (
-                  <span
-                    title={displayName}
-                    className="min-w-0 line-clamp-2 text-(length:--text-sm) font-medium text-foreground wrap-anywhere sm:line-clamp-none sm:truncate"
-                  >
-                    {displayName}
-                  </span>
-                )}
-              </div>
-              <div className="mt-1.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-(length:--text-xs) text-text-secondary sm:mt-1 sm:gap-x-2.5 sm:gap-y-0.5">
-                <span className="min-w-0 break-words">{node.region}</span>
-                <span>{node.kind}</span>
-                <NodeOSLabel os={node.os} compact />
-                {node.arch && <span className="text-text-muted">{node.arch}</span>}
-              </div>
-            </div>
-
-            <div className="flex shrink-0 items-center gap-2">
-              {node.state === 'offline' && fullLastSeenText ? (
-                <Tooltip
-                  content={<span className="tabular-nums">最后在线：{fullLastSeenText}</span>}
+          <div className="flex items-center gap-2">
+            <div className="flex min-w-0 flex-1 items-start gap-2 sm:items-center">
+              <CountryFlag code={node.countryCode} className="mt-0.5 sm:mt-0" />
+              {node.href ? (
+                <Link
+                  to={node.href}
+                  title={displayName}
+                  data-card-interactive="1"
+                  onClick={(event) => {
+                    if (selectable && batchActive) {
+                      event.preventDefault();
+                      onToggleSelect?.(node.id);
+                    }
+                  }}
+                  className="min-w-0 line-clamp-2 text-(length:--text-sm) font-medium text-foreground wrap-anywhere hover:text-accent hover:underline sm:line-clamp-none sm:truncate"
                 >
-                  <span className="inline-flex">{statusBadge}</span>
-                </Tooltip>
+                  {displayName}
+                </Link>
               ) : (
-                statusBadge
+                <span
+                  title={displayName}
+                  className="min-w-0 line-clamp-2 text-(length:--text-sm) font-medium text-foreground wrap-anywhere sm:line-clamp-none sm:truncate"
+                >
+                  {displayName}
+                </span>
               )}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              <span
+                className={`inline-flex transition-transform duration-250 ease-out motion-reduce:transition-none ${
+                  selectable && !selected && !batchActive
+                    ? 'translate-x-7 sm:group-hover:translate-x-0 sm:has-[~button:focus-visible]:translate-x-0'
+                    : ''
+                }`}
+              >
+                {node.state === 'offline' && fullLastSeenText ? (
+                  <Tooltip
+                    content={<span className="tabular-nums">最后在线：{fullLastSeenText}</span>}
+                  >
+                    <span className="inline-flex">{statusBadge}</span>
+                  </Tooltip>
+                ) : (
+                  statusBadge
+                )}
+              </span>
               {selectable && (
                 <button
                   type="button"
@@ -386,18 +385,24 @@ function NodeCard({
                     event.stopPropagation();
                     onToggleSelect?.(node.id);
                   }}
-                  className={`size-5 items-center justify-center rounded-md border-[1px] transition-opacity ${
+                  className={`inline-flex size-5 shrink-0 items-center justify-center rounded-md border-[1px] transition-opacity duration-250 ease-out motion-reduce:transition-none ${
                     selected
-                      ? 'inline-flex border-accent bg-accent text-accent-foreground opacity-100'
+                      ? 'border-accent bg-accent text-accent-foreground'
                       : batchActive
-                        ? 'inline-flex border-border-strong bg-background opacity-100'
-                        : 'hidden border-border-strong bg-background opacity-0 group-hover:opacity-100 focus-visible:opacity-100 sm:inline-flex'
+                        ? 'border-border-strong bg-background'
+                        : 'invisible pointer-events-none border-border-strong bg-background opacity-0 sm:visible sm:group-hover:pointer-events-auto sm:group-hover:opacity-100 sm:focus-visible:pointer-events-auto sm:focus-visible:opacity-100'
                   }`}
                 >
                   {selected && <Check size={13} strokeWidth={2.25} aria-hidden="true" />}
                 </button>
               )}
             </div>
+          </div>
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-(length:--text-xs) text-text-secondary sm:gap-x-2.5 sm:gap-y-0.5">
+            <span className="min-w-0 break-words">{node.region}</span>
+            <span>{node.kind}</span>
+            <NodeOSLabel os={node.os} compact />
+            {node.arch && <span className="text-text-muted">{node.arch}</span>}
           </div>
 
           {/* Host address & Agent version */}
