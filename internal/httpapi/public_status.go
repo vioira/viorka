@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -30,6 +31,16 @@ type StatusPage struct {
 	Rates inventory.ExchangeRates `json:"rates"`
 	Live  bool                    `json:"live"`
 }
+
+// overview projects the shared snapshot without mutating the node-detail feed.
+func (page StatusPage) overview() StatusPage {
+	page.Nodes = slices.Clone(page.Nodes)
+	for i := range page.Nodes {
+		page.Nodes[i].Lines = page.Nodes[i].overviewLines
+	}
+	return page
+}
+
 type StatusDirectoryNode struct {
 	ID          string `json:"id"`
 	Alias       string `json:"alias"`
@@ -107,7 +118,11 @@ func (a *api) registerPublicStatus(routes routeRegistry) {
 			return
 		}
 		v, e := a.buildStatusPage(r.Context(), repo, p)
-		statusResult(w, v, e)
+		if e != nil {
+			problem(w, e)
+			return
+		}
+		writeJSON(w, 200, v.overview())
 	}))
 	snapshot := func(render func(http.ResponseWriter, *http.Request, *StatusPage)) http.HandlerFunc {
 		return guard(func(w http.ResponseWriter, r *http.Request) {
@@ -139,7 +154,7 @@ func (a *api) registerPublicStatus(routes routeRegistry) {
 			problem(w, auth.ErrNotFound)
 			return
 		}
-		writeJSON(w, 200, page)
+		writeJSON(w, 200, page.overview())
 	}))
 	routes.handle("GET /api/v1/status/nodes", "publicStatusDirectory", "", 200, nil, []StatusDirectoryNode{}, snapshot(func(w http.ResponseWriter, _ *http.Request, page *StatusPage) {
 		nodes := make([]StatusDirectoryNode, 0, len(page.Nodes))

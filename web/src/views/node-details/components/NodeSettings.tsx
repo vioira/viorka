@@ -353,11 +353,6 @@ export default function NodeSettings({
       });
       return;
     }
-    if ((next.tcp_probe?.targets.length ?? 0) > 3) {
-      setSection('monitoring');
-      toast({ type: 'error', title: '最多填写 3 个 TCP 探测目标' });
-      return;
-    }
     return next;
   }
 

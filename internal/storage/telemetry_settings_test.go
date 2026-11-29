@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/settings"
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -168,5 +169,44 @@ func TestTCPProbeGlobalInheritanceAndOverride(t *testing.T) {
 	inherited, _ = s.TelemetrySettings(ctx, first.ID)
 	if inherited.TcpProbe != nil {
 		t.Fatal("clearing global did not disable inherited targets")
+	}
+}
+
+func TestTCPProbeDisplaySelection(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	service := settings.New(s)
+	v, err := service.Get(ctx)
+	if err != nil || !slices.Equal(v.TCPProbeNames, []string{"电信", "联通", "移动"}) || len(v.TCPProbeTargets) != 3 || v.TCPProbeDisplayTargets != nil {
+		t.Fatal(v, err)
+	}
+	for i := 3; i < 30; i++ {
+		v.TCPProbeTargets = append(v.TCPProbeTargets, fmt.Sprintf("probe%d.example.org:443", i))
+		v.TCPProbeNames = append(v.TCPProbeNames, "")
+	}
+	v.TCPProbeDisplayTargets = slices.Clone(v.TCPProbeTargets[22:])
+	if _, err = service.Save(ctx, "admin", v); err != nil {
+		t.Fatal(err)
+	}
+	v, err = service.Get(ctx)
+	if err != nil || !slices.Equal(v.TCPProbeDisplayTargets, v.TCPProbeTargets[22:]) {
+		t.Fatal(v, err)
+	}
+	for _, invalid := range [][]string{v.TCPProbeTargets[:9], {v.TCPProbeTargets[0], v.TCPProbeTargets[0]}, {"unknown.example.com:443"}} {
+		v.TCPProbeDisplayTargets = invalid
+		if _, err = service.Save(ctx, "admin", v); !errors.Is(err, auth.ErrInvalid) {
+			t.Fatal(invalid, err)
+		}
+	}
+	v.TCPProbeDisplayTargets = []string{}
+	if _, err = service.Save(ctx, "admin", v); err != nil {
+		t.Fatal(err)
+	}
+	v, err = service.Get(ctx)
+	if err != nil || v.TCPProbeDisplayTargets == nil || len(v.TCPProbeDisplayTargets) != 0 {
+		t.Fatal(v, err)
 	}
 }

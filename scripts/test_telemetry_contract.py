@@ -26,7 +26,9 @@ class TelemetryContract(unittest.TestCase):
         value = example('node.settings.v3')
         value['tcp_probe'] = {'targets': ['example.com:443'], 'use_global': True}
         self.assertTrue(valid('TelemetrySettings', value))
-        value['tcp_probe']['targets'] = ['example.com:443'] * 4
+        value['tcp_probe']['targets'] = [f'probe{i}.example.com:443' for i in range(30)]
+        self.assertTrue(valid('TelemetrySettings', value))
+        value['tcp_probe']['targets'].append('extra.example.com:443')
         self.assertFalse(valid('TelemetrySettings', value))
         value['tcp_probe']['targets'] = None
         self.assertFalse(valid('TelemetrySettings', value))
@@ -39,7 +41,9 @@ class TelemetryContract(unittest.TestCase):
             bad = copy.deepcopy(batch)
             bad['full'][0]['tcp_probes']['targets'][0][key] = value
             self.assertFalse(valid('TelemetryBatch', bad))
-        batch['full'][0]['tcp_probes']['targets'] = [probe] * 4
+        batch['full'][0]['tcp_probes']['targets'] = [dict(probe, target=f"probe{i}.example.com:443") for i in range(30)]
+        self.assertTrue(valid('TelemetryBatch', batch))
+        batch['full'][0]['tcp_probes']['targets'].append(probe)
         self.assertFalse(valid('TelemetryBatch', batch))
         self.assertTrue(valid('TelemetryBatch', example('node.metrics.v3')))
 

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -233,4 +234,43 @@ func TestTCPHistoryWholeBatchReplacement(t *testing.T) {
 			t.Fatal("invalid row accepted", query)
 		}
 	}
+}
+
+func TestTCPHistoryExpandedTargets(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	metricNode(t, s, "expanded")
+	at := time.Date(2026, 11, 14, 23, 59, 30, 0, time.UTC)
+	p := tcpPoint(at, 10)
+	for i := 1; i < v1.MaxTCPProbeTargets; i++ {
+		p.Targets = append(p.Targets, &v1.TelemetryTCPProbe{Target: fmt.Sprintf("probe%d.example.com:443", i), Ping: float64(i)})
+	}
+	if err := s.SaveTelemetryHistory(ctx, []monitoring.NodeHistory{{Node: "expanded", TCPProbes: []monitoring.TCPHistoryPoint{p}}}, at); err != nil {
+		t.Fatal(err)
+	}
+	now := at.Add(time.Minute)
+	if err := s.RotateTelemetryHistory(ctx, now); err != nil {
+		t.Fatal(err)
+	}
+	h, err := s.TCPProbeHistory(ctx, "expanded", []string{p.Targets[29].Target}, at, now, now, 300)
+	if err != nil || len(h.Points) != 1 || len(h.Points[0].Targets) != 1 || *h.Points[0].Targets[0] != *p.Targets[29] {
+		t.Fatal(h, err)
+	}
+	backup := filepath.Join(t.TempDir(), "expanded.db")
+	if err := s.Backup(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateSnapshot(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	h, err = restored.TCPProbeHistory(ctx, "expanded", []string{p.Targets[29].Target}, at, now, now, 300)
+	if err != nil || len(h.Points) != 1 || len(h.Points[0].Targets) != 1 || *h.Points[0].Targets[0] != *p.Targets[29] {
+		t.Fatal("restored expanded snapshot", h, err)
+	}
+
 }

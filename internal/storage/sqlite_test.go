@@ -106,8 +106,15 @@ func TestUpgradeAndRollback(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 33 {
+	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 34 {
 		t.Fatal(n, err)
+	}
+	down37, err := os.ReadFile("../../migrations/0037_tcp_probe_targets.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(string(down37)); err != nil {
+		t.Fatal(err)
 	}
 	down36, err := os.ReadFile("../../migrations/0036_agent_update_delivery.down.sql")
 	if err != nil {
@@ -379,7 +386,7 @@ func TestRenamedMigrationPreservesExistingDatabase(t *testing.T) {
 		t.Fatal("renaming migration lost existing data", err)
 	}
 	var count int
-	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != 33 {
+	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != 34 {
 		s.Close()
 		t.Fatal("migration history was duplicated", count, err)
 	}

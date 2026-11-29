@@ -60,6 +60,14 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 	send := func(ids map[string]bool, reset bool, removed []string) bool {
 		frame := MetricFrame{Reset: reset, Items: map[string]monitoring.LiveSnapshot{}, RemovedIDs: removed}
 		summary := MetricSummaryFrame{Reset: reset, Items: map[string]monitoring.MetricSummary{}, RemovedIDs: removed}
+		var selected []string
+		if q.node == "" {
+			var err error
+			selected, err = a.listProbeSelection(r.Context())
+			if err != nil {
+				return false
+			}
+		}
 		for id := range ids {
 			after := cursors[id]
 			if reset {
@@ -79,6 +87,7 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 			}
 			cursors[id] = monitoring.Cursor{Sequence: value.Sequence, Generation: value.Generation}
 			if q.node == "" {
+				projectListProbes(value.Telemetry, selected)
 				summary.Items[id] = monitoring.Summarize(value.Snapshot)
 			} else {
 				if q.view == "live" {
@@ -173,6 +182,9 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 				switch c.Kind {
 				case "access", "settings":
 					checkAccess = true
+					if c.Kind == "settings" && q.node == "" {
+						pendingReset = true
+					}
 				case "nodes":
 					pendingReset = true
 				case "node", "metrics":

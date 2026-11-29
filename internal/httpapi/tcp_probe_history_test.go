@@ -239,6 +239,7 @@ func TestBrowserTCPHistorySocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	global.TCPProbeTargets = []string{"example.com:8443"}
+	global.TCPProbeNames = []string{"Test line"}
 	if err := f.store.SaveSettings(ctx, f.session.User.ID, global); err != nil {
 		t.Fatal(err)
 	}

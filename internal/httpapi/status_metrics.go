@@ -78,8 +78,9 @@ type StatusSpeed struct {
 	TX *float64  `json:"tx"`
 }
 type StatusNode struct {
-	MetricTrends monitoring.MetricTrends `json:"metric_trends,omitempty"`
-	CPUCores     *int                    `json:"cpu_cores,omitempty" minimum:"1" maximum:"65536"`
+	overviewLines []StatusLine
+	MetricTrends  monitoring.MetricTrends `json:"metric_trends,omitempty"`
+	CPUCores      *int                    `json:"cpu_cores,omitempty" minimum:"1" maximum:"65536"`
 	inventory.PublishedNode
 	Online      bool                       `json:"online"`
 	Kind        string                     `json:"kind"`
@@ -144,12 +145,13 @@ func statusLines(config *v1.TelemetryTCPProbeSettings, history monitoring.TCPHis
 }
 
 type statusNodeSource struct {
-	base    StatusNode
-	probes  *v1.TelemetryTCPProbeSettings
-	history monitoring.TCPHistory
+	displayTargets []string
+	base           StatusNode
+	probes         *v1.TelemetryTCPProbeSettings
+	history        monitoring.TCPHistory
 }
 
-func (a *api) statusNodeSource(ctx context.Context, repo statusRepository, entry inventory.PublishedNode, now time.Time) (statusNodeSource, error) {
+func (a *api) statusNodeSource(ctx context.Context, repo statusRepository, entry inventory.PublishedNode, now time.Time, displayTargets []string) (statusNodeSource, error) {
 	n, err := a.Nodes.Node(ctx, entry.ID)
 	if err != nil {
 		return statusNodeSource{}, err
@@ -194,7 +196,7 @@ func (a *api) statusNodeSource(ctx context.Context, repo statusRepository, entry
 			return statusNodeSource{}, err
 		}
 	}
-	return statusNodeSource{out, cfg.TcpProbe, history}, nil
+	return statusNodeSource{base: out, probes: cfg.TcpProbe, history: history, displayTargets: displayTargets}, nil
 }
 
 func (a *api) projectStatusNode(source statusNodeSource) (StatusNode, error) {
@@ -313,5 +315,14 @@ func (a *api) projectStatusNode(source statusNodeSource) (StatusNode, error) {
 		}
 	}
 	out.Lines = statusLines(source.probes, source.history, batch)
+	configured := configuredTCPProbeTargets(source.probes)
+	visible := listProbeTargets(configured, source.displayTargets)
+	out.overviewLines = make([]StatusLine, 0, len(visible))
+	for i, line := range out.Lines {
+		if slices.Contains(visible, configured[i]) {
+			out.overviewLines = append(out.overviewLines, line)
+		}
+	}
+
 	return out, nil
 }

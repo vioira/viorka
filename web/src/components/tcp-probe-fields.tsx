@@ -1,64 +1,172 @@
+import { GripVertical, Plus, X } from 'lucide-react';
+import { Reorder, useDragControls, useReducedMotion } from 'motion/react';
+import { MAX_TCP_PROBE_TARGETS } from '@/api/telemetry';
+import { Button } from '@/components/arc/button/button';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Input } from '@/components/arc/input/input';
 
-export type TCPProbeRow = { name: string; target: string };
-const slots = [0, 1, 2] as const;
+export type TCPProbeRow = { id: number; name: string; target: string; selected: boolean };
 
-export function tcpProbeRows(targets: string[] = [], names: string[] = []): TCPProbeRow[] {
-  return slots.map((index) => ({ name: names[index] ?? '', target: targets[index] ?? '' }));
+export function tcpProbeRows(
+  targets: string[] = [],
+  names: string[] = [],
+  display?: string[] | null,
+): TCPProbeRow[] {
+  return targets.map((target, index) => ({
+    id: index,
+    name: names[index] ?? '',
+    target,
+    selected: display?.includes(target) ?? index < 3,
+  }));
 }
 
 export function tcpProbeConfig(rows: TCPProbeRow[]) {
   const filled = rows
-    .map((row) => ({ name: row.name.trim(), target: row.target.trim() }))
+    .map((row) => ({ ...row, name: row.name.trim(), target: row.target.trim() }))
     .filter((row) => row.name || row.target);
   if (filled.some((row) => !row.target)) throw new Error('请填写名称对应的 TCP 目标地址。');
+  if (filled.length > MAX_TCP_PROBE_TARGETS) throw new Error('最多填写 30 个 TCP 探测目标。');
   return { targets: filled.map((row) => row.target), names: filled.map((row) => row.name) };
 }
 
-export default function TCPProbeFields({
-  rows,
-  disabled,
-  onChange,
-}: {
+type EditorProps = {
   rows: TCPProbeRow[];
   disabled: boolean;
+  chooseDisplay?: boolean;
   onChange: (rows: TCPProbeRow[]) => void;
-}) {
+};
+
+function TargetRow({
+  row,
+  index,
+  rows,
+  chooseDisplay,
+  disabled,
+  onChange,
+}: EditorProps & { row: TCPProbeRow; index: number }) {
+  const controls = useDragControls();
+  const reduced = useReducedMotion();
+  const label = row.name || row.target || `目标 ${index + 1}`;
+  const update = (patch: Partial<TCPProbeRow>) =>
+    onChange(rows.map((item) => (item.id === row.id ? { ...item, ...patch } : item)));
   return (
-    <fieldset disabled={disabled} className="min-w-0 space-y-4">
-      {slots.map((index) => (
-        <fieldset key={index} className="min-w-0">
-          <legend className="mb-2 text-(length:--text-sm) text-foreground">TCP {index + 1}</legend>
-          <div className="grid min-w-0 gap-4 md:grid-cols-2">
-            <Input
-              label="名称"
-              aria-label={`TCP ${index + 1} 名称`}
-              value={rows[index].name}
-              maxLength={64}
-              placeholder="例如：香港节点"
-              onChange={(event) =>
-                onChange(
-                  rows.map((row, i) => (i === index ? { ...row, name: event.target.value } : row)),
-                )
-              }
-            />
-            <Input
-              label="TCP 目标"
-              aria-label={`TCP ${index + 1} 目标`}
-              value={rows[index].target}
-              maxLength={259}
-              placeholder="example.com:443"
-              onChange={(event) =>
-                onChange(
-                  rows.map((row, i) =>
-                    i === index ? { ...row, target: event.target.value } : row,
-                  ),
-                )
-              }
-            />
-          </div>
-        </fieldset>
-      ))}
+    <Reorder.Item
+      value={row}
+      dragListener={false}
+      dragControls={controls}
+      layout="position"
+      transition={{ duration: reduced ? 0 : 0.25, ease: 'easeOut' }}
+      className="flex min-w-0 items-center gap-2 bg-surface"
+    >
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={disabled || rows.length < 2}
+        className="touch-none cursor-grab px-1! active:cursor-grabbing"
+        aria-label={`调整${label}顺序，当前位置 ${index + 1}，使用上下方向键移动`}
+        title="拖拽排序，或按上下方向键移动"
+        onPointerDown={(event) => controls.start(event)}
+        onKeyDown={(event) => {
+          if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return;
+          event.preventDefault();
+          const next = index + (event.key === 'ArrowUp' ? -1 : 1);
+          if (next < 0 || next >= rows.length) return;
+          const sorted = rows.slice();
+          sorted.splice(index, 1);
+          sorted.splice(next, 0, row);
+          onChange(sorted);
+        }}
+      >
+        <GripVertical size={16} aria-hidden />
+        <span className="text-(length:--text-xs) tabular-nums">{index + 1}</span>
+      </Button>
+      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+        <Input
+          label={`TCP ${index + 1} 名称`}
+          hideLabel
+          value={row.name}
+          maxLength={64}
+          placeholder="名称（可选）"
+          onChange={(event) => update({ name: event.target.value })}
+        />
+        <Input
+          label={`TCP ${index + 1} 目标`}
+          hideLabel
+          value={row.target}
+          maxLength={259}
+          placeholder="example.com:443"
+          onChange={(event) =>
+            update({
+              target: event.target.value,
+              selected: row.selected && !!event.target.value.trim(),
+            })
+          }
+        />
+      </div>
+      {chooseDisplay && (
+        <Checkbox
+          checked={row.selected}
+          aria-label={`在列表展示${label}`}
+          disabled={
+            disabled ||
+            !row.target.trim() ||
+            (!row.selected && rows.filter((item) => item.selected).length >= 8)
+          }
+          onCheckedChange={(checked) => update({ selected: checked === true })}
+        />
+      )}
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        disabled={disabled}
+        aria-label={`移除探测目标 ${index + 1}`}
+        onClick={() => onChange(rows.filter((item) => item.id !== row.id))}
+      >
+        <X size={16} aria-hidden />
+      </Button>
+    </Reorder.Item>
+  );
+}
+
+export default function TCPProbeFields(props: EditorProps) {
+  const { rows, disabled, onChange } = props;
+  return (
+    <fieldset disabled={disabled} className="min-w-0 space-y-3">
+      <Reorder.Group
+        axis="y"
+        values={rows}
+        onReorder={(sorted) => {
+          if (!disabled) onChange(sorted);
+        }}
+        aria-label="TCP 探测目标顺序"
+        className="space-y-3"
+      >
+        {rows.map((row, index) => (
+          <TargetRow key={row.id} {...props} row={row} index={index} />
+        ))}
+      </Reorder.Group>
+      <Button
+        type="button"
+        size="sm"
+        variant="secondary"
+        disabled={disabled || rows.length >= MAX_TCP_PROBE_TARGETS}
+        onClick={() =>
+          onChange([
+            ...rows,
+            {
+              id: Math.max(-1, ...rows.map((item) => item.id)) + 1,
+              name: '',
+              target: '',
+              selected: false,
+            },
+          ])
+        }
+      >
+        <Plus size={16} aria-hidden />
+        添加探测目标
+      </Button>
     </fieldset>
   );
 }

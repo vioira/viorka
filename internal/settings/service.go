@@ -4,6 +4,7 @@ import (
 	"context"
 	"net"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -11,8 +12,9 @@ import (
 )
 
 type Config struct {
-	TCPProbeNames           []string `json:"tcp_probe_names,omitempty" maxItems:"3"`
-	TCPProbeTargets         []string `json:"tcp_probe_targets,omitempty" maxItems:"3"`
+	TCPProbeDisplayTargets  []string `json:"tcp_probe_display_targets" required:"false" maxItems:"8" doc:"Null follows the first three targets. An array selects global target addresses for node lists."`
+	TCPProbeNames           []string `json:"tcp_probe_names,omitempty" maxItems:"30"`
+	TCPProbeTargets         []string `json:"tcp_probe_targets,omitempty" maxItems:"30"`
 	Revision                int      `json:"revision"`
 	PanelName               string   `json:"panel_name"`
 	PublicOrigin            string   `json:"public_origin"`
@@ -58,7 +60,7 @@ func ValidOrigin(origin string) bool {
 	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
 }
 func (s *Service) Save(ctx context.Context, actor string, v Config) (Config, error) {
-	if v1.ValidateTCPProbeTargets(v.TCPProbeTargets) != nil || v1.ValidateTCPProbeNames(v.TCPProbeTargets, v.TCPProbeNames) != nil {
+	if !v.ValidTCPProbes() {
 		return Config{}, auth.ErrInvalid
 	}
 	switch v.OfflineAlertMinutes {
@@ -96,4 +98,17 @@ func (s *Service) MarkNotificationsRead(ctx context.Context, user string, ids []
 		seen[id] = true
 	}
 	return s.repo.MarkNotificationsRead(ctx, user, ids)
+}
+
+// ValidTCPProbes validates both the managed targets and the optional list selection.
+func (v Config) ValidTCPProbes() bool {
+	if v1.ValidateTCPProbeTargets(v.TCPProbeTargets) != nil || v1.ValidateTCPProbeNames(v.TCPProbeTargets, v.TCPProbeNames) != nil || len(v.TCPProbeDisplayTargets) > 8 || v1.ValidateTCPProbeTargets(v.TCPProbeDisplayTargets) != nil {
+		return false
+	}
+	for _, target := range v.TCPProbeDisplayTargets {
+		if !slices.Contains(v.TCPProbeTargets, target) {
+			return false
+		}
+	}
+	return true
 }

@@ -11,8 +11,8 @@ import (
 )
 
 const telemetryLiveBudget = 32 << 20
-const telemetryPointBudget = 1024   // conservative map/point overhead, in addition to encoded snapshot
-const tcpProbeSnapshotBudget = 2048 // at most three bounded targets and their results
+const telemetryPointBudget = 1024 // conservative map/point overhead, in addition to encoded snapshot
+const tcpProbeTargetBudget = 512  // result, pointer and bounded host:port
 
 type TelemetryLivePoint struct {
 	Group           string             `json:"group" enum:"fast,full"`
@@ -159,7 +159,7 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 	next.snapshot = raw
 	next.bytes = len(raw) + len(next.points)*telemetryPointBudget
 	if next.tcpProbes != nil {
-		next.bytes += tcpProbeSnapshotBudget
+		next.bytes += 128 + len(next.tcpProbes.Targets)*tcpProbeTargetBudget
 	}
 	if c.bytes-old.bytes+next.bytes > telemetryLiveBudget {
 		return telemetryLiveEntry{}, ErrTelemetryOverloaded

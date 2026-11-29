@@ -5,8 +5,11 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/settings"
 	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"net/url"
@@ -72,6 +75,9 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if e := validateSnapshotDomains(ctx, db); e != nil {
 		return e
 	}
+	if err := validateSnapshotTCPProbes(ctx, db); err != nil {
+		return err
+	}
 	var invalidLink bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE token_hash IS NULL AND token_encrypted!='')`).Scan(&invalidLink); e != nil || invalidLink {
 		return fmt.Errorf("invalid subscription token storage in snapshot")
@@ -132,6 +138,49 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	}
 	return nil
 }
+func validateSnapshotTCPProbes(ctx context.Context, db *sql.DB) error {
+	var targets, names, display string
+	err := db.QueryRowContext(ctx, `SELECT tcp_probe_targets,tcp_probe_names,COALESCE(tcp_probe_display_targets,'null') FROM system_settings WHERE id=1`).Scan(&targets, &names, &display)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return fmt.Errorf("read snapshot TCP settings: %w", err)
+	}
+	if err == nil {
+		var cfg settings.Config
+		if json.Unmarshal([]byte(targets), &cfg.TCPProbeTargets) != nil || json.Unmarshal([]byte(names), &cfg.TCPProbeNames) != nil || json.Unmarshal([]byte(display), &cfg.TCPProbeDisplayTargets) != nil || !cfg.ValidTCPProbes() {
+			return errors.New("invalid snapshot TCP settings")
+		}
+	}
+	// Older slots have typed SQL constraints. Validate the new variable-length tail
+	// together with their addresses, including duplicate detection across slots.
+	rows, err := db.QueryContext(ctx, `SELECT target_1,target_2,target_3,extra_targets FROM tcp_probe_history WHERE json_array_length(extra_targets)>0
+ UNION ALL SELECT target_1,target_2,target_3,extra_targets FROM tcp_probe_history_old WHERE json_array_length(extra_targets)>0`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var first, second, third, raw string
+		if err := rows.Scan(&first, &second, &third, &raw); err != nil {
+			return err
+		}
+		var tail []*v1.TelemetryTCPProbe
+		if err := json.Unmarshal([]byte(raw), &tail); err != nil {
+			return err
+		}
+		if err := v1.ValidateTCPProbeResults(tail); err != nil {
+			return fmt.Errorf("invalid snapshot TCP history: %w", err)
+		}
+		addresses := []string{first, second, third}
+		for _, probe := range tail {
+			addresses = append(addresses, probe.Target)
+		}
+		if err := v1.ValidateTCPProbeTargets(addresses); err != nil {
+			return fmt.Errorf("invalid snapshot TCP history targets: %w", err)
+		}
+	}
+	return rows.Err()
+}
+
 func validateSnapshotDomains(ctx context.Context, db *sql.DB) error {
 	rows, err := db.QueryContext(ctx, `SELECT domain FROM nodes WHERE domain != '' OR domain IS NULL`)
 	if err != nil {

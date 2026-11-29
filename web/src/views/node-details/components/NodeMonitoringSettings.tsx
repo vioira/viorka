@@ -1,10 +1,8 @@
-import { Check, Plus, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Check } from 'lucide-react';
 import type { TelemetrySettings as Settings } from '@/api/telemetry';
-import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import type { TCPProbeRow } from '@/components/tcp-probe-fields';
+import TCPProbeFields, { type TCPProbeRow } from '@/components/tcp-probe-fields';
 
 export type MonitoringFormValues = {
   tcp_global: boolean;
@@ -81,15 +79,6 @@ export default function NodeMonitoringSettings({
   disabled: boolean;
   onChange: (patch: Partial<MonitoringFormValues>) => void;
 }) {
-  const filledCount = values.tcp_targets.filter(
-    (row) => row.name.trim() || row.target.trim(),
-  ).length;
-  const [visibleCount, setVisibleCount] = useState(() => Math.max(1, filledCount));
-
-  useEffect(() => {
-    setVisibleCount((prev) => Math.max(prev, filledCount, 1));
-  }, [filledCount]);
-
   const activePreset =
     timingPresets.find(
       (preset) =>
@@ -100,30 +89,10 @@ export default function NodeMonitoringSettings({
 
   const switchingToGlobal =
     values.tcp_global && desired && !(desired.tcp_probe?.use_global ?? true);
-  const inheritedTargets = values.tcp_targets
-    .map((row) => ({ name: row.name.trim(), target: row.target.trim() }))
-    .filter((row) => row.target);
-
-  const visibleIndices = [0, 1, 2].filter(
-    (index) =>
-      index < visibleCount ||
-      Boolean(values.tcp_targets[index]?.name || values.tcp_targets[index]?.target),
-  );
-  const canAddRow = visibleIndices.length < 3;
-
-  function updateRow(index: number, patch: Partial<TCPProbeRow>) {
-    const next = values.tcp_targets.map((row, i) => (i === index ? { ...row, ...patch } : row));
-    onChange({ tcp_targets: next });
-  }
-
-  function clearRow(index: number) {
-    const remaining = values.tcp_targets
-      .map((row, i) => (i === index ? { name: '', target: '' } : row))
-      .filter((row) => row.name || row.target);
-    const compacted: TCPProbeRow[] = [0, 1, 2].map((i) => remaining[i] ?? { name: '', target: '' });
-    onChange({ tcp_targets: compacted });
-    setVisibleCount(Math.max(1, remaining.length));
-  }
+  const inheritedTargets = (desired?.tcp_probe?.targets ?? []).map((target, index) => ({
+    target,
+    name: desired?.tcp_probe?.names?.[index] ?? '',
+  }));
 
   return (
     <div className="space-y-6">
@@ -229,7 +198,7 @@ export default function NodeMonitoringSettings({
               <p className="text-(length:--text-xs) text-text-secondary">
                 {values.tcp_global
                   ? '随系统设置中的全局探测目标自动同步。'
-                  : '最多 3 个公网 host:port，全部留空即关闭本节点探测。'}
+                  : '最多 30 个公网目标，每项都须填写地址和端口，例如 example.com:80。全部留空即关闭本节点探测。'}
               </p>
             </div>
             <fieldset disabled={disabled}>
@@ -289,67 +258,13 @@ export default function NodeMonitoringSettings({
               )}
             </div>
           ) : (
-            <fieldset disabled={disabled} className="min-w-0 space-y-3 p-4 sm:px-5">
-              <div className="space-y-3">
-                {visibleIndices.map((index) => {
-                  const row = values.tcp_targets[index] ?? { name: '', target: '' };
-                  return (
-                    <div
-                      key={index}
-                      className="grid min-w-0 grid-cols-1 items-start gap-2.5 sm:grid-cols-[1.5rem_minmax(0,1fr)_minmax(0,1.4fr)_auto] sm:items-center"
-                    >
-                      <span className="hidden text-(length:--text-xs) font-medium text-text-muted tabular-nums sm:inline">
-                        #{index + 1}
-                      </span>
-                      <Input
-                        label={`TCP ${index + 1} 名称`}
-                        hideLabel
-                        value={row.name}
-                        maxLength={64}
-                        placeholder="名称（可选，如香港出口）"
-                        onChange={(event) => updateRow(index, { name: event.target.value })}
-                      />
-                      <Input
-                        label={`TCP ${index + 1} 目标`}
-                        hideLabel
-                        value={row.target}
-                        maxLength={259}
-                        placeholder="example.com:443"
-                        onChange={(event) => updateRow(index, { target: event.target.value })}
-                      />
-                      {admin && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={
-                            disabled || (!row.name && !row.target && visibleIndices.length === 1)
-                          }
-                          aria-label={`清空探测目标 ${index + 1}`}
-                          onClick={() => clearRow(index)}
-                        >
-                          <X size={14} aria-hidden="true" />
-                        </Button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-              {admin && canAddRow && (
-                <div>
-                  <Button
-                    type="button"
-                    variant="secondary"
-                    size="sm"
-                    disabled={disabled}
-                    onClick={() => setVisibleCount((count) => Math.min(3, count + 1))}
-                  >
-                    <Plus size={14} aria-hidden="true" />
-                    添加探测目标
-                  </Button>
-                </div>
-              )}
-            </fieldset>
+            <div className="p-4 sm:px-5">
+              <TCPProbeFields
+                rows={values.tcp_targets}
+                disabled={disabled}
+                onChange={(rows) => onChange({ tcp_targets: rows })}
+              />
+            </div>
           )}
         </div>
       </section>

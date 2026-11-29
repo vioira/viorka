@@ -1,12 +1,14 @@
 package httpapi
 
 import (
-	"github.com/vioira/viorka/internal/auth"
-	"github.com/vioira/viorka/internal/settings"
+	"errors"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/settings"
 )
 
 type SettingsRequest settings.Config
@@ -115,7 +117,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 	}))
 	routes.handle("PUT /api/v1/settings", "saveSettings", "admin", 200, SettingsRequest{}, SettingsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var v SettingsRequest
-		if !decode(w, r, &v) {
+		if !decodeLimit(w, r, &v, 64<<10) {
 			return
 		}
 		if a.Settings == nil {
@@ -140,6 +142,12 @@ func (a *api) registerSettings(routes routeRegistry) {
 		}
 		a.originMu.Unlock()
 		if e != nil {
+			if errors.Is(e, auth.ErrInvalid) {
+				if message := tcpProbePortMessage(v.TCPProbeTargets); message != "" {
+					fail(w, 400, "invalid_request", message)
+					return
+				}
+			}
 			problem(w, e)
 			return
 		}

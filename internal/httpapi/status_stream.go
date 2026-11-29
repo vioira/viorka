@@ -27,6 +27,7 @@ type statusBroadcast struct {
 	snapshot statusFrame
 }
 type statusFrame struct {
+	overviewNodes      map[string]map[string]json.RawMessage
 	event              string
 	value              any
 	revision, category int64
@@ -110,10 +111,14 @@ type statusScope struct {
 }
 
 func (s statusScope) baseline(frame statusFrame) statusFrame {
-	if s.node == "" || frame.event != "snapshot" {
+	if frame.event != "snapshot" {
 		return frame
 	}
 	page := frame.value.(StatusPage)
+	if s.node == "" {
+		frame.value = page.overview()
+		return frame
+	}
 	for _, n := range page.Nodes {
 		if n.ID == s.node {
 			page.Nodes = []StatusNode{n}
@@ -131,6 +136,10 @@ func (s statusScope) project(frame statusFrame) (statusFrame, bool) {
 		return s.baseline(frame), true
 	}
 	if s.node == "" {
+		if frame.overviewNodes != nil {
+			d.Nodes = frame.overviewNodes
+			frame.value = d
+		}
 		return frame, len(d.Nodes) > 0 || d.Rates != nil
 	}
 	patch := d.Nodes[s.node]

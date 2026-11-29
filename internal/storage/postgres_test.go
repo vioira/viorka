@@ -88,6 +88,8 @@ func TestPostgresRepositories(t *testing.T) {
 		name string
 		run  func(*testing.T)
 	}{
+		{"tcp_expanded", TestTCPHistoryExpandedTargets},
+		{"tcp_display", TestTCPProbeDisplaySelection},
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"relay", TestRelayPublicationAndWithdrawal},

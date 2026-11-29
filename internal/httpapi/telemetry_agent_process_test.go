@@ -52,7 +52,11 @@ func TestTelemetryAgentProcessScheduledSessionRefresh(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{shortSession: true})
 }
 
-type processFault struct{ loseResponse, refuseUploads, steadyBatch, loseWSSReceipt, shortSession bool }
+func TestTelemetryAgentProcessExpandedProbes(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{expandedProbes: true})
+}
+
+type processFault struct{ loseResponse, refuseUploads, steadyBatch, loseWSSReceipt, shortSession, expandedProbes bool }
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
 	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
@@ -244,6 +248,14 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if soak > 0 {
 		settings = v1.DefaultTelemetrySettings()
 	}
+	if fault.expandedProbes {
+		// localhost resolves to loopback, which the Agent rejects before dialing.
+		// Distinct ports exercise a complete round without contacting external services.
+		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{}
+		for i := range v1.MaxTCPProbeTargets {
+			settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, fmt.Sprintf("localhost.:%d", 8000+i))
+		}
+	}
 	if _, err = f.store.SaveTelemetrySettings(ctx, "user", enrollment.ID, settings); err != nil {
 		t.Fatal(err)
 	}
@@ -326,6 +338,29 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	run := httpSnapshot.Telemetry.RunID
 	if run == "" || httpSnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
+	}
+	if fault.expandedProbes {
+		snapshot := await("complete 30-target round", func(s monitoring.LiveSnapshot) bool {
+			return s.Telemetry != nil && s.Telemetry.Full != nil && s.Telemetry.Full.TcpProbes != nil
+		})
+		probes := snapshot.Telemetry.Full.TcpProbes
+		if len(probes.Targets) != len(settings.TcpProbe.Targets) {
+			t.Fatalf("received %d probe results", len(probes.Targets))
+		}
+		for i, p := range probes.Targets {
+			if p.Target != settings.TcpProbe.Targets[i] || p.Ping != -1 || p.Loss != 100 {
+				t.Fatal(i, p)
+			}
+		}
+		now := time.Now().UTC()
+		if err := f.recorder.Flush(ctx, now, true); err != nil {
+			t.Fatal(err)
+		}
+		h, err := f.store.TCPProbeHistory(ctx, enrollment.ID, settings.TcpProbe.Targets[29:], now.Add(-time.Hour), now, now, 60)
+		if err != nil || len(h.Points) == 0 || len(h.Points[0].Targets) != 1 || h.Points[0].Targets[0].Target != settings.TcpProbe.Targets[29] {
+			t.Fatal(h, err)
+		}
+		return
 	}
 	if fault.steadyBatch {
 		var first acceptedPOST

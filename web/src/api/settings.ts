@@ -3,6 +3,7 @@ import { apiRequest } from './client';
 export interface PanelSettings {
   tcp_probe_targets?: string[];
   tcp_probe_names?: string[];
+  tcp_probe_display_targets?: string[] | null;
   revision: number;
   panel_name: string;
   public_origin: string;

@@ -24,7 +24,7 @@ type MetricSummary struct {
 type TCPProbeSummary struct {
 	SampledAt time.Time            `json:"sampled_at"`
 	ExpiresAt time.Time            `json:"expires_at"`
-	Targets   []TCPProbeTargetView `json:"targets" nullable:"false" minItems:"1" maxItems:"3"`
+	Targets   []TCPProbeTargetView `json:"targets" nullable:"false" minItems:"1" maxItems:"30"`
 }
 
 type TCPProbeTargetView struct {

@@ -3,7 +3,10 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net"
 	"net/http"
+	"strconv"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/scheduler"
@@ -128,7 +131,7 @@ func (a *api) registerTelemetrySettings(routes routeRegistry) {
 			return
 		}
 		var raw json.RawMessage
-		if !decode(w, r, &raw) {
+		if !decodeLimit(w, r, &raw, 64<<10) {
 			return
 		}
 		var settings v1.TelemetrySettings
@@ -149,8 +152,29 @@ func (a *api) registerTelemetrySettings(routes routeRegistry) {
 
 func decodeTelemetrySettings(w http.ResponseWriter, raw json.RawMessage, settings *v1.TelemetrySettings) bool {
 	if v1.ValidateTelemetryJSON(raw, "TelemetrySettings", true) != nil || v1.DecodeTelemetry(raw, settings, true) != nil || settings.Validate() != nil {
+		if settings.TcpProbe != nil {
+			if message := tcpProbePortMessage(settings.TcpProbe.Targets); message != "" {
+				fail(w, 400, "invalid_settings", message)
+				return false
+			}
+		}
 		fail(w, 400, "invalid_settings", "请核对监控间隔、TCP 公网目标、网卡名称、计费日期、时区与流量额度")
 		return false
 	}
 	return true
+}
+
+// Only called after validation fails. Identify the row without echoing user input.
+func tcpProbePortMessage(targets []string) string {
+	for i, target := range targets {
+		_, port, err := net.SplitHostPort(target)
+		if err != nil || port == "" {
+			return fmt.Sprintf("第 %d 个 TCP 探测目标需要同时填写地址和端口，例如 example.com:80。", i+1)
+		}
+		n, err := strconv.Atoi(port)
+		if err != nil || n < 1 || n > 65535 {
+			return fmt.Sprintf("第 %d 个 TCP 探测目标的端口须为 1 至 65535 的整数。", i+1)
+		}
+	}
+	return ""
 }

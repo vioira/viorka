@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -108,4 +109,35 @@ func TestTCPProbeSettingsREST(t *testing.T) {
 	enableSettings(t, viewer)
 	expectStatus(t, viewer.request("PUT", "/api/v1/settings", saved.Settings, true), 403)
 	expectStatus(t, viewer.request("PUT", path, disabled, true), 403)
+}
+
+func TestTCPProbePortFeedback(t *testing.T) {
+	f := setup(t, "admin")
+	enableSettings(t, f)
+	node, _ := f.enroll()
+	global := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200).Settings
+	global.TCPProbeNames = append(global.TCPProbeNames, "BGP")
+	global.TCPProbeTargets = append(global.TCPProbeTargets, "ip.zstaticcdn.com")
+	nodePath := "/api/v1/nodes/" + node + "/settings"
+	telemetry := v1.DefaultTelemetrySettings()
+	for _, tc := range []struct{ target, hint string }{
+		{"ip.zstaticcdn.com", "地址和端口"},
+		{"ip.zstaticcdn.com:65536", "1 至 65535"},
+	} {
+		global.TCPProbeTargets[3] = tc.target
+		telemetry.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: global.TCPProbeTargets, Names: global.TCPProbeNames}
+		for _, failure := range []ErrorResponse{
+			decodeResponse[ErrorResponse](t, f.request("PUT", "/api/v1/settings", global, true), 400),
+			decodeResponse[ErrorResponse](t, f.request("PATCH", nodePath, map[string]any{"telemetry": telemetry}, true), 400),
+		} {
+			if !strings.Contains(failure.Message, "第 4 个 TCP 探测目标") || !strings.Contains(failure.Message, tc.hint) {
+				t.Fatalf("unexpected validation message: %s", failure.Message)
+			}
+		}
+	}
+	global.TCPProbeTargets[3] = "ip.zstaticcdn.com:80"
+	saved := decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", global, true), 200)
+	if saved.Settings.TCPProbeTargets[3] != "ip.zstaticcdn.com:80" {
+		t.Fatal(saved.Settings.TCPProbeTargets)
+	}
 }

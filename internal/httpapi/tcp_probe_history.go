@@ -13,6 +13,59 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+// Nil follows the first three configured addresses. An explicit selection,
+// including an empty one, is intersected with each node's own ordering.
+func listProbeTargets(configured, selected []string) []string {
+	if selected == nil {
+		return configured[:min(len(configured), 3)]
+	}
+	targets := make([]string, 0, len(selected))
+	for _, target := range configured {
+		if slices.Contains(selected, target) {
+			targets = append(targets, target)
+		}
+	}
+	return targets
+}
+
+func (a *api) listProbeSelection(ctx context.Context) ([]string, error) {
+	if a.Settings == nil {
+		return nil, nil
+	}
+	v, err := a.Settings.Get(ctx)
+	return v.TCPProbeDisplayTargets, err
+}
+
+func projectListProbes(snapshot *monitoring.TelemetryLiveSnapshot, selected []string) {
+	if snapshot == nil || snapshot.TCPProbes == nil {
+		return
+	}
+	summary := *snapshot.TCPProbes
+	configured := make([]string, 0, len(summary.Targets))
+	byTarget := make(map[string]monitoring.TCPProbeTargetView, len(summary.Targets))
+	for _, probe := range summary.Targets {
+		byTarget[probe.Target] = probe
+		configured = append(configured, probe.Target)
+	}
+	if snapshot.Settings != nil && snapshot.Settings.TcpProbe != nil {
+		configured = snapshot.Settings.TcpProbe.Targets
+	}
+	visible := listProbeTargets(configured, selected)
+	summary.Targets = nil
+	for _, target := range visible {
+		if probe, ok := byTarget[target]; ok {
+			summary.Targets = append(summary.Targets, probe)
+		}
+	}
+	snapshot.TCPProbes = nil
+	if len(summary.Targets) > 0 {
+		snapshot.TCPProbes = &summary
+	}
+	if snapshot.Full != nil {
+		snapshot.Full.TcpProbes = currentTCPProbes(snapshot.Full.TcpProbes, visible)
+	}
+}
+
 func configuredTCPProbeTargets(config *v1.TelemetryTCPProbeSettings) []string {
 	if config == nil {
 		return nil

@@ -83,6 +83,13 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 	frame := MetricFrame{Reset: m.reset, Items: map[string]monitoring.LiveSnapshot{}, RemovedIDs: []string{}}
 	summary := MetricSummaryFrame{Reset: m.reset, Items: map[string]monitoring.MetricSummary{}, RemovedIDs: []string{}}
 	ids := make([]string, 0, len(nodes))
+	var selected []string
+	if m.q.node == "" {
+		selected, err = m.a.listProbeSelection(ctx)
+		if err != nil {
+			return false
+		}
+	}
 	present := map[string]bool{}
 	for _, node := range nodes {
 		ids = append(ids, node.ID)
@@ -101,6 +108,7 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 		}
 		m.cursors[node.ID] = monitoring.Cursor{Sequence: value.Sequence, Generation: value.Generation}
 		if m.q.node == "" {
+			projectListProbes(value.Telemetry, selected)
 			summary.Items[node.ID] = monitoring.Summarize(value.Snapshot)
 		} else {
 			if m.q.view == "live" {

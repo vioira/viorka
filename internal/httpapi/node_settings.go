@@ -24,7 +24,7 @@ func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth
 		Billing        *inventory.BillingUpdate `json:"billing"`
 		Telemetry      json.RawMessage          `json:"telemetry"`
 	}
-	if !decode(w, r, &body) {
+	if !decodeLimit(w, r, &body, 64<<10) {
 		return
 	}
 	id := r.PathValue("id")

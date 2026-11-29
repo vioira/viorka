@@ -29,6 +29,7 @@ func (g *Gateway) ConfigureTelemetry(ingress *monitoring.TelemetryIngress) {
 
 type telemetrySession struct {
 	activationAck                    bool
+	expandedTCPProbes                bool
 	tcpProbeSettingsSupported        bool
 	tcpProbeSettingsUnsupported      bool
 	tcpProbeSupported                bool
@@ -59,6 +60,15 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	if t.tcpProbeSettingsSupported {
 		if settings.TcpProbe == nil {
 			settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{}, UseGlobal: true}
+		} else if !t.expandedTCPProbes && len(settings.TcpProbe.Targets) > 3 {
+			// Keep legacy telemetry active, while recording that the desired revision could not be fully applied.
+			legacy := *settings.TcpProbe
+			legacy.Targets = legacy.Targets[:3]
+			if len(legacy.Names) > 3 {
+				legacy.Names = legacy.Names[:3]
+			}
+			settings.TcpProbe = &legacy
+			t.tcpProbeSettingsUnsupported = true
 		}
 	} else {
 		settings.TcpProbe = nil

@@ -141,7 +141,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "publicStatus":
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "node", In: "query", Description: "Limit the snapshot to this published node.", Schema: &huma.Schema{Type: "string"}})
 		errors = append(errors, 404, 409, 429, 503)
-		op.Description += "Anonymous snapshot of explicitly published nodes. Closed pages return 404. Public fields exclude raw addresses, targets and private categories."
+		op.Description += "Anonymous snapshot of explicitly published nodes. The overview includes the first three TCP lines or up to eight selected lines. A node snapshot includes all configured lines. Closed pages return 404. Public fields exclude raw addresses, targets and private categories."
 	case "publicStatusHistory":
 		errors = append(errors, 400, 404, 429, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"1h", "6h", "24h", "2d", "7d"}}})
@@ -224,7 +224,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Accepts single-node and batch registration tokens. Single-node tokens bind the existing node, preserve its name and support managed engine recovery. Batch tokens create an offline node and independent identity atomically; engine recovery is rejected. Same token/key retries are idempotent while valid, even at batch quota. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB."
 	case "saveNodeSettings":
 		errors = append(errors, 400, 404, 409, 503)
-		op.Description += "Atomically update the supplied settings. A domain update compares expected_domain and accepts an empty string to clear the default public hostname. Billing and telemetry use their respective revisions. Omitted groups are preserved. Only telemetry changes notify the Agent."
+		op.Description += "Atomically update the supplied settings. A domain update compares expected_domain and accepts an empty string to clear the default public hostname. Billing and telemetry use their respective revisions. Omitted groups are preserved. Only telemetry changes notify the Agent. Up to 30 TCP probe targets. Request body limit is 64 KiB."
 	case "saveNodeBilling":
 		errors = append(errors, 404, 409)
 		op.Description += "Replace rental billing using the billing revision. Supply expires_on and time_zone for local 23:59:59, legacy expires_at for a minute-precision instant, or keep_expiry to preserve it. Omission clears the expiry. JPY accepts integers, CNY/USD/EUR accept up to two fractional digits. Expiry has no operational effect."
@@ -289,7 +289,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		min, max := float64(1), float64(100)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Newest first by start time and ID descending. Use next_cursor as after; empty means end. A removed or unknown cursor returns 400; refresh the first page."
-	case "saveSettings", "inviteUser", "removeUser", "changeUserRole", "createBackup", "restoreBackup", "cancelRestore":
+	case "saveSettings":
+		errors = append(errors, 400, 404, 409, 429)
+		op.Description += "Up to 30 global TCP probe targets. List views default to the first three targets per node. Select up to eight addresses in tcp_probe_display_targets. An empty array hides all lines in lists. Request body limit is 64 KiB."
+	case "inviteUser", "removeUser", "changeUserRole", "createBackup", "restoreBackup", "cancelRestore":
 		errors = append(errors, 400, 404, 409, 429)
 	case "changePassword":
 		errors = append(errors, 400, 409, 429)
@@ -322,6 +325,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 		errors = append(errors, 400, 404)
 		if id == "saveTelemetrySettings" {
+			op.Description += "Up to 30 TCP probe targets. Request body limit is 64 KiB. "
 			errors = append(errors, 409)
 		}
 		op.Description += "Telemetry v3 desired settings and revision space. Retired Agent settings endpoints are not available. C=1..60 (default 30), R=30..180 (default 60), W=1..5 (default 2). C and R are independent, including C>R. PUT requires the current revision and returns the incremented revision; application remains pending until the Agent confirms. Saving does not enable v3 capability. History uses fixed 30-second buckets. Query parameters are rejected."

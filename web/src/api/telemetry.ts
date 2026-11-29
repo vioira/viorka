@@ -137,13 +137,15 @@ const observation = (v: unknown): v is Record<string, unknown> =>
   strings(v.errors, 7);
 const revision = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const bounded = (v: unknown, min: number, max: number) => integer(v) && v >= min && v <= max;
+export const MAX_TCP_PROBE_TARGETS = 30;
+
 export function isTelemetrySettings(v: unknown): v is TelemetrySettings {
   return (
     record(v) &&
     (v.tcp_probe === undefined ||
       (record(v.tcp_probe) &&
         typeof v.tcp_probe.use_global === 'boolean' &&
-        array(v.tcp_probe.targets, 3, (target) => text(target, 259)) &&
+        array(v.tcp_probe.targets, MAX_TCP_PROBE_TARGETS, (target) => text(target, 259)) &&
         (v.tcp_probe.names === undefined ||
           (Array.isArray(v.tcp_probe.names) &&
             Array.isArray(v.tcp_probe.targets) &&
@@ -242,7 +244,7 @@ export function isTCPProbeBatch(v: unknown): v is TCPProbeBatch {
     record(v) &&
     date(v.sampled_at) &&
     Array.isArray(v.targets) &&
-    v.targets.length <= 3 &&
+    v.targets.length <= MAX_TCP_PROBE_TARGETS &&
     v.targets.every(isTCPProbe) &&
     v.targets.length > 0 &&
     new Set(v.targets.map((p) => p.target)).size === v.targets.length

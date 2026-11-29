@@ -302,7 +302,7 @@ function NodeCard({
     </Badge>
   );
 
-  const probes = node.state === 'online' ? (node.tcpProbes ?? []).slice(0, 3) : [];
+  const probes = node.state === 'online' ? (node.tcpProbes ?? []) : [];
 
   return (
     <article

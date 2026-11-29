@@ -49,6 +49,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 ## 监控历史分区与保留
 
 - `metrics_history` / `metrics_history_old` 与 `tcp_probe_history` / `tcp_probe_history_old` 采用**双周表轮换**（每分区 604,800 秒，按 UTC 周对齐），元数据存于 `metric_history_partitions`。
+- TCP 历史每个分钟桶原子保存最新一轮的最多 30 项结果。原有三组列保留，后续目标保存在同一行的 `extra_targets` 数组中，两张周表使用相同约束。
 - 实际保留时长为 **7 至 14 天**；轮换时检测时钟回退（`ErrPartitionClockRollback`）。
 - `node_daily_traffic` 按节点与本地计费日持久累计，不随周表裁剪，支持最多 366 天区间查询。
 

@@ -516,12 +516,12 @@ func TestPublicStatusSlowViewerResynchronizes(t *testing.T) {
 	b := &statusBroadcast{viewers: map[chan statusFrame]statusScope{frames: {}}}
 	a := &api{}
 	for i := 1; i <= 3; i++ {
-		a.publishStatus(b, statusFrame{event: "snapshot", value: i}, statusFrame{event: "delta", value: i})
+		a.publishStatus(b, statusFrame{event: "snapshot", value: StatusPage{}, revision: int64(i)}, statusFrame{event: "delta", value: i})
 	}
-	if got := <-frames; got.event != "snapshot" || got.value != 3 || len(frames) != 0 {
+	if got := <-frames; got.event != "snapshot" || got.revision != 3 || len(frames) != 0 {
 		t.Fatal("missing replacement baseline", got)
 	}
-	a.publishStatus(b, statusFrame{event: "snapshot", value: 4}, statusFrame{event: "delta", value: 4})
+	a.publishStatus(b, statusFrame{event: "snapshot", value: StatusPage{}, revision: 4}, statusFrame{event: "delta", value: 4})
 	if got := <-frames; got.event != "delta" || got.value != 4 {
 		t.Fatal("delta after baseline", got)
 	}

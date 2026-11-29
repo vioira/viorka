@@ -31,16 +31,23 @@ func (s *Store) InitSettings(ctx context.Context, origin string) error {
 func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	var v settings.Config
 	var targets, names string
-	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,sse,offline_alert_minutes,auto_backup,telemetry,tcp_probe_targets,tcp_probe_names FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.SSE, &v.OfflineAlertMinutes, &v.AutoBackup, &v.Telemetry, &targets, &names)
+	var display sql.NullString
+	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,sse,offline_alert_minutes,auto_backup,telemetry,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.SSE, &v.OfflineAlertMinutes, &v.AutoBackup, &v.Telemetry, &targets, &names, &display)
 	if e == nil {
 		e = json.Unmarshal([]byte(targets), &v.TCPProbeTargets)
 	}
 	if e == nil {
 		e = json.Unmarshal([]byte(names), &v.TCPProbeNames)
 	}
+	if e == nil && display.Valid {
+		e = json.Unmarshal([]byte(display.String), &v.TCPProbeDisplayTargets)
+	}
 	return v, e
 }
 func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Config) error {
+	if !v.ValidTCPProbes() {
+		return auth.ErrInvalid
+	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -71,8 +78,16 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 	if e != nil {
 		return e
 	}
+	var display any
+	if v.TCPProbeDisplayTargets != nil {
+		rawDisplay, err := json.Marshal(v.TCPProbeDisplayTargets)
+		if err != nil {
+			return err
+		}
+		display = string(rawDisplay)
+	}
 	changes := []realtime.Change{{Kind: "settings"}}
-	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,sse=?,offline_alert_minutes=?,auto_backup=?,telemetry=?,tcp_probe_targets=?,tcp_probe_names=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.SSE, v.OfflineAlertMinutes, v.AutoBackup, v.Telemetry, string(raw), string(rawNames), v.Revision)
+	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,sse=?,offline_alert_minutes=?,auto_backup=?,telemetry=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.SSE, v.OfflineAlertMinutes, v.AutoBackup, v.Telemetry, string(raw), string(rawNames), display, v.Revision)
 	if e != nil {
 		return e
 	}
@@ -106,7 +121,7 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 		// Update only inheriting nodes, preserving every independent node setting.
 		if _, e = tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode)
    SELECT id,2,30,60,2,'auto_http_wss' FROM nodes WHERE true
-   ON CONFLICT(node_id) DO UPDATE SET revision=revision+1,result_json=NULL WHERE tcp_probe_json IS NULL`); e != nil {
+   ON CONFLICT(node_id) DO UPDATE SET revision=node_telemetry_settings.revision+1,result_json=NULL WHERE node_telemetry_settings.tcp_probe_json IS NULL`); e != nil {
 			return e
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT node_id,revision FROM node_telemetry_settings WHERE tcp_probe_json IS NULL")

@@ -375,7 +375,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					}
 					continue
 				}
-				if change.Kind == "nodes" || change.Kind == "node" {
+				if change.Kind == "nodes" || change.Kind == "node" || (change.Kind == "settings" && metrics.q.node == "") {
 					metrics.dirty = true
 				}
 				if change.Kind == "engines" && !sendRecoveryChange(r, hello.CSRF, commands["getSubscriptionRecovery"], changesWanted, change, session.User.Role, send) {

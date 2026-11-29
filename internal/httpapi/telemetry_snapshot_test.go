@@ -255,3 +255,42 @@ func hasLiveDiskPoint(trend monitoring.MetricTrendDelta) bool {
 	}
 	return false
 }
+
+func TestListAndPublicProbeSelectionFollowNodeOrder(t *testing.T) {
+	targets := []string{"a.test:80", "b.test:80", "c.test:80", "d.test:80"}
+	cfg := v1.DefaultTelemetrySettings()
+	cfg.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: targets}
+	for _, tc := range []struct {
+		selection []string
+		want      []string
+	}{{nil, targets[:3]}, {[]string{targets[3], targets[1]}, []string{targets[1], targets[3]}}, {[]string{}, nil}, {[]string{"other.test:80"}, nil}} {
+		probes := &monitoring.TCPProbeSummary{}
+		for i := len(targets) - 1; i >= 0; i-- {
+			probes.Targets = append(probes.Targets, monitoring.TCPProbeTargetView{TelemetryTCPProbe: v1.TelemetryTCPProbe{Target: targets[i]}})
+		}
+		live := monitoring.TelemetryLiveSnapshot{TCPProbes: probes, Settings: &cfg}
+		projectListProbes(&live, tc.selection)
+		var got []string
+		if live.TCPProbes != nil {
+			for _, p := range live.TCPProbes.Targets {
+				got = append(got, p.Target)
+			}
+		}
+		if !slices.Equal(got, tc.want) {
+			t.Fatalf("node list: %v, want %v", got, tc.want)
+		}
+		var a api
+		n, err := a.projectStatusNode(statusNodeSource{probes: cfg.TcpProbe, displayTargets: tc.selection})
+		if err != nil || len(n.Lines) != len(targets) {
+			t.Fatal(n, err)
+		}
+		page := StatusPage{Nodes: []StatusNode{n}}
+		got = nil
+		for _, line := range page.overview().Nodes[0].Lines {
+			got = append(got, targets[line.Slot-1])
+		}
+		if !slices.Equal(got, tc.want) || len(page.Nodes[0].Lines) != len(targets) {
+			t.Fatal("public overview/detail", got, page)
+		}
+	}
+}

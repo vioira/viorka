@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"reflect"
 	"slices"
 	"time"
@@ -57,15 +58,17 @@ func (a *api) loadStatusFeed(ctx context.Context, repo statusRepository) (*statu
 
 func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub inventory.StatusPublication) (*statusFeed, error) {
 	f := &statusFeed{revision: pub.Revision, nodes: map[string]*statusStreamNode{}, page: StatusPage{At: time.Now().UTC(), Nodes: []StatusNode{}}}
+	var displayTargets []string
 	if a.Settings != nil {
 		settings, err := a.Settings.Get(ctx)
 		if err != nil {
 			return nil, err
 		}
 		f.page.Live = settings.SSE
+		displayTargets = settings.TCPProbeDisplayTargets
 	}
 	for i, entry := range pub.Nodes {
-		source, err := a.statusNodeSource(ctx, repo, entry, f.page.At)
+		source, err := a.statusNodeSource(ctx, repo, entry, f.page.At, displayTargets)
 		if err != nil {
 			return nil, err
 		}
@@ -113,7 +116,7 @@ func (a *api) readChangedStatusNode(ctx context.Context, repo statusRepository, 
 	entry := state.source.base.PublishedNode
 	var err error
 	if change.metadata {
-		state.source, err = a.statusNodeSource(ctx, repo, entry, now)
+		state.source, err = a.statusNodeSource(ctx, repo, entry, now, state.source.displayTargets)
 	} else if change.lifetime {
 		state.source.base.Lifetime, err = repo.StatusLifetime(ctx, entry.ID, now)
 	}
@@ -139,6 +142,7 @@ type statusWindow struct {
 
 func (a *api) flushStatusWindow(ctx context.Context, repo statusRepository, f *statusFeed, b *statusBroadcast, window *statusWindow) error {
 	delta := statusDelta{At: window.end, Nodes: map[string]map[string]json.RawMessage{}}
+	overviewNodes := make(map[string]map[string]json.RawMessage, len(window.nodes))
 	nodes := slices.Clone(f.page.Nodes)
 	for id, node := range window.nodes {
 		state := f.nodes[id]
@@ -152,6 +156,22 @@ func (a *api) flushStatusWindow(ctx context.Context, repo statusRepository, f *s
 			return err
 		}
 		delta.Nodes[id] = patch
+		overview := patch
+		if _, changed := patch["lines"]; changed {
+			overview = maps.Clone(patch)
+			if reflect.DeepEqual(old.overviewLines, node.overviewLines) {
+				delete(overview, "lines")
+			} else {
+				raw, err := json.Marshal(node.overviewLines)
+				if err != nil {
+					return err
+				}
+				overview["lines"] = raw
+			}
+		}
+		if len(overview) > 0 {
+			overviewNodes[id] = overview
+		}
 		nodes[state.index] = node
 	}
 	page := f.page
@@ -173,6 +193,7 @@ func (a *api) flushStatusWindow(ctx context.Context, repo statusRepository, f *s
 			update.touched[id] = true
 		}
 		update.event, update.value = "delta", delta
+		update.overviewNodes = overviewNodes
 		a.publishStatus(b, frame, update)
 	}
 	clear(window.nodes)

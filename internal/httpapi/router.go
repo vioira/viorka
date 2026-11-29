@@ -443,6 +443,11 @@ func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		problem(w, err)
 		return
 	}
+	selected, err := a.listProbeSelection(r.Context())
+	if err != nil {
+		problem(w, err)
+		return
+	}
 	for i := range items {
 		value, err := a.Gateway.ReadMetrics(items[i].ID, monitoring.Cursor{}, true)
 		if err != nil {
@@ -450,6 +455,7 @@ func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 			return
 		}
 		snapshot := value.Snapshot
+		projectListProbes(snapshot.Telemetry, selected)
 		snapshot.ManagementOnline = items[i].State == "online"
 		if items[i].State != "online" && snapshot.Telemetry == nil {
 			snapshot.Stale = true

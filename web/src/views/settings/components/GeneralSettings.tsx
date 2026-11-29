@@ -5,6 +5,7 @@ import { type PanelSettings, saveSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Switch } from '@/components/arc/switch/switch';
 import TCPProbeFields, { tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
@@ -38,8 +39,13 @@ function GeneralForm({
   initial: PanelSettings | undefined;
 }) {
   const [probeTargets, setProbeTargets] = useState(
-    tcpProbeRows(initial?.tcp_probe_targets, initial?.tcp_probe_names),
+    tcpProbeRows(
+      initial?.tcp_probe_targets,
+      initial?.tcp_probe_names,
+      initial?.tcp_probe_display_targets,
+    ),
   );
+  const [customDisplay, setCustomDisplay] = useState(initial?.tcp_probe_display_targets != null);
   const probeEditRevision = useRef<number | null>(null);
   const [name, setName] = useState(initial?.panel_name ?? '');
   const [origin, setOrigin] = useState(initial?.public_origin ?? '');
@@ -55,9 +61,17 @@ function GeneralForm({
   const available = !!context.panelSettings;
   const current = context.panelSettings?.settings ?? initial;
   useEffect(() => {
-    if (probeEditRevision.current === null)
-      setProbeTargets(tcpProbeRows(current?.tcp_probe_targets, current?.tcp_probe_names));
-  }, [current?.tcp_probe_targets, current?.tcp_probe_names]);
+    if (probeEditRevision.current === null) {
+      setCustomDisplay(current?.tcp_probe_display_targets != null);
+      setProbeTargets(
+        tcpProbeRows(
+          current?.tcp_probe_targets,
+          current?.tcp_probe_names,
+          current?.tcp_probe_display_targets,
+        ),
+      );
+    }
+  }, [current?.tcp_probe_targets, current?.tcp_probe_names, current?.tcp_probe_display_targets]);
   async function persist(next: PanelSettings, action: keyof PanelSettings | 'panel' = 'panel') {
     if (busy.current || !available) return;
     busy.current = true;
@@ -70,7 +84,11 @@ function GeneralForm({
       if (action === 'tcp_probe_targets') {
         probeEditRevision.current = null;
         setProbeTargets(
-          tcpProbeRows(saved.settings.tcp_probe_targets, saved.settings.tcp_probe_names),
+          tcpProbeRows(
+            saved.settings.tcp_probe_targets,
+            saved.settings.tcp_probe_names,
+            saved.settings.tcp_probe_display_targets,
+          ),
         );
       }
       setFeedback('设置已保存。');
@@ -170,12 +188,43 @@ function GeneralForm({
                   revision: probeEditRevision.current ?? current.revision,
                   tcp_probe_targets: config.targets,
                   tcp_probe_names: config.names,
+                  tcp_probe_display_targets: customDisplay
+                    ? probeTargets
+                        .filter((row) => row.selected && row.target.trim())
+                        .map((row) => row.target.trim())
+                    : null,
                 },
                 'tcp_probe_targets',
               );
             }}
           >
+            <fieldset
+              disabled={!admin || !available || !!pending}
+              className="flex flex-wrap items-center justify-end gap-2"
+            >
+              <legend className="sr-only">列表展示目标</legend>
+              <SegmentedControl
+                label="列表展示目标"
+                options={[
+                  { value: 'auto', label: '显示前 3 个' },
+                  { value: 'custom', label: '手动选择' },
+                ]}
+                value={customDisplay ? 'custom' : 'auto'}
+                onValueChange={(mode) => {
+                  if (!admin || !available || pending) return;
+                  probeEditRevision.current ??= current?.revision ?? null;
+                  if (mode === 'custom') {
+                    const first = probeTargets.filter((row) => row.target.trim()).slice(0, 3);
+                    setProbeTargets(
+                      probeTargets.map((row) => ({ ...row, selected: first.includes(row) })),
+                    );
+                  }
+                  setCustomDisplay(mode === 'custom');
+                }}
+              />
+            </fieldset>
             <TCPProbeFields
+              chooseDisplay={customDisplay}
               rows={probeTargets}
               disabled={!admin || !available || !!pending}
               onChange={(rows) => {
@@ -184,7 +233,11 @@ function GeneralForm({
               }}
             />
             <p className="text-(length:--text-xs) text-text-secondary">
-              最多 3 个公网 host:port。名称可选，全部留空关闭继承节点的探测。
+              最多 30 个公网目标，每项都须填写地址和端口，例如 example.com:80。
+              {customDisplay
+                ? '勾选要在列表展示的目标，最多 8 个。'
+                : '列表按各节点的目标顺序展示前 3 个。'}
+              详情展示全部目标。
             </p>
             <Button
               type="submit"
