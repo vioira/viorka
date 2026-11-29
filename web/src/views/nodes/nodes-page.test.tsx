@@ -98,6 +98,67 @@ describe('nodes refactored views', () => {
     expect(html).not.toContain('role="progressbar"');
   });
 
+  it('renders host address, hardware specs, disk usage, TCP probes, and omits placeholder quota label', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <MemoryRouter>
+          <NodeSummaryTable
+            showAll
+            nodes={[
+              {
+                id: 'n-sg',
+                name: 'sg-edge-01',
+                region: '新加坡',
+                os: 'Debian 13',
+                arch: 'amd64',
+                agentVersion: '0.4.2',
+                publicHost: '203.0.113.10',
+                ipv4: '203.0.113.10',
+                ipv6: '2001:db8::10',
+                kind: '公网 VPS',
+                state: 'online',
+                uptime: '9 天 3 小时',
+                cost: '免费',
+                expiry: '永不过期',
+                expiryDate: '永不过期',
+                engines: ['Realm 2.9.6'],
+                cpu: 0.5,
+                cpuCores: 2,
+                memory: 30.1,
+                ramTotalLabel: '2.0 GB',
+                disk: 42,
+                diskTotalLabel: '40.0 GB',
+                traffic: 0.013,
+                trafficUploadLabel: '7.8 MB',
+                trafficDownloadLabel: '5.5 MB',
+                tcpProbes: [
+                  { name: '浙江电信', target: '202.96.128.86:443', ping: 347.2, loss: 0 },
+                  { name: '浙江联通', target: '112.17.0.1:443', ping: 452.1, loss: 10 },
+                  { name: '浙江移动', target: '211.140.13.188:443', ping: 69.4, loss: 0 },
+                ],
+              },
+            ]}
+          />
+        </MemoryRouter>
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('203.0.113.10');
+    expect(html).toContain('双栈');
+    expect(html).toContain('amd64');
+    expect(html).toContain('Agent 0.4.2');
+    expect(html).toContain('2 核');
+    expect(html).toContain('2.0 GB');
+    expect(html).toContain('40.0 GB');
+    expect(html).toContain('42%');
+    expect(html).toContain('浙江电信');
+    expect(html).toContain('347 ms');
+    expect(html).toContain('浙江联通');
+    expect(html).toContain('10%');
+    expect(html).toContain('浙江移动');
+    expect(html).toContain('69 ms');
+    expect(html).not.toContain('>无<');
+  });
+
   it('renders active filter chips and matched count in NodeFilterBar', () => {
     const categories = [groupA, tag1, tag2];
     const counts = countNodeFacets([], categories, Date.parse('2026-11-25T00:00:00Z'));

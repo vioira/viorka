@@ -60,6 +60,7 @@ export const originMigrationLabels = {
 } as const;
 
 export type NodeRecord = {
+  cpu_cores?: number;
   domain?: string;
   categories?: import('./public-status').Category[];
   billing?: NodeBilling;
@@ -125,6 +126,10 @@ export function parseNode(value: unknown): NodeRecord {
   if (
     fields.some((key) => typeof item[key] !== 'string') ||
     !item.id ||
+    (item.cpu_cores !== undefined &&
+      (!Number.isSafeInteger(item.cpu_cores) ||
+        (item.cpu_cores as number) < 1 ||
+        (item.cpu_cores as number) > 65536)) ||
     (item.domain !== undefined && typeof item.domain !== 'string') ||
     (item.billing !== undefined && !isNodeBilling(item.billing)) ||
     (item.uptime_seconds === undefined) !== (item.uptime_sampled_at === undefined) ||

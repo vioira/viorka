@@ -141,11 +141,11 @@ export default function NodesPage() {
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
         <div
           role="group"
           aria-label="节点状态快捷筛选"
-          className="flex max-w-full items-center gap-1.5 overflow-x-auto py-0.5 text-(length:--text-xs)"
+          className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto py-0.5 text-(length:--text-xs) sm:w-auto sm:max-w-full"
         >
           <button
             type="button"
@@ -190,7 +190,7 @@ export default function NodesPage() {
             })}
         </div>
 
-        <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
+        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:justify-end">
           {admin && (
             <Button
               variant="secondary"

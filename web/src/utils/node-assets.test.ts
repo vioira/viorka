@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { NodeRecord } from '@/api/nodes';
-import { localDate, nodeCost, nodeExpiry, nodeUptime } from './node-assets';
+import {
+  localDate,
+  nodeCost,
+  nodeExpiry,
+  nodeExpiryCompact,
+  nodeLastSeenCompact,
+  nodeUptime,
+} from './node-assets';
 
 describe('node rental and host observations', () => {
   const time = '2026-11-20T03:04:00Z';
@@ -24,6 +31,15 @@ describe('node rental and host observations', () => {
     expect(nodeExpiry(undefined, now)).toBe('尚未读取');
     expect(nodeExpiry({ revision: 1 }, now)).toBe('永不过期');
     expect(nodeExpiry({ revision: 1, expires_at: time }, now)).toContain('已到期');
+    expect(nodeExpiryCompact({ revision: 1, expires_at: '2026-11-25T03:04:00Z' }, now)).toBe(
+      '剩余 5 天',
+    );
+    expect(nodeExpiryCompact({ revision: 1, expires_at: '2026-11-18T03:04:00Z' }, now)).toBe(
+      '已到期 2 天',
+    );
+    expect(nodeLastSeenCompact('2026-11-20T00:04:00Z', now)).toBe('3 小时前');
+    expect(nodeLastSeenCompact('2026-11-18T03:04:00Z', now)).toBe('2 天前');
+    expect(nodeLastSeenCompact('', now)).toBe('尚未上报');
   });
 });
 

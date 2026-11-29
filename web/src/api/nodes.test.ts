@@ -40,6 +40,7 @@ it.each([
   {},
   { items: null },
   { items: [{ ...node, id: '' }] },
+  { items: [{ ...node, cpu_cores: 0 }] },
   { items: [{ ...node, last_seen_at: 'invalid' }] },
 ])('rejects malformed responses rather than reporting an empty inventory', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
@@ -168,6 +169,10 @@ it('reads and displays persisted IP locations without inventing missing cities',
   expect(nodeRegion({ country_code: 'CN', subdivision: '浙江', city: '杭州' })).toBe('中国杭州');
   expect(nodeRegion({ country_code: 'CN', subdivision: '浙江', city: '' })).toBe('中国浙江');
   expect(nodeRegion({ country_code: 'SG', subdivision: '', city: '新加坡' })).toBe('新加坡');
+  expect(nodeRegion({ country_code: 'SG', subdivision: '', city: 'Singapore' })).toBe('新加坡');
+  expect(nodeRegion({ country_code: 'US', subdivision: 'California', city: 'Los Angeles' })).toBe(
+    '美国 Los Angeles',
+  );
   expect(nodeRegion({ country_code: 'JP', subdivision: '', city: '' })).toBe('日本');
   expect(nodeRegion()).toBe('地区未知');
   expect(nodeRegion({ country_code: '', subdivision: '', city: '' })).toBe('地区未知');

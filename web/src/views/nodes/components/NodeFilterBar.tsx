@@ -216,7 +216,7 @@ export default function NodeFilterBar({
       className="space-y-3 rounded-(--radius-panel) border-[1px] border-border bg-surface p-3 sm:p-4"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <div className="min-w-52 flex-1">
+        <div className="w-full min-w-0 sm:w-auto sm:min-w-52 sm:flex-1">
           <SearchField
             ref={searchRef}
             hideLabel
@@ -609,7 +609,7 @@ export default function NodeFilterBar({
           </Drawer>
         </div>
 
-        <div className="ml-auto">
+        <div className="ml-auto shrink-0">
           <SegmentedControl
             label="视图模式"
             value={filters.view}

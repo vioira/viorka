@@ -34,6 +34,13 @@ export function nodeUptimeParts(node: NodeRecord | null, now: number) {
 
 const dateFields = { year: 'numeric', month: '2-digit', day: '2-digit' } as const;
 const dateFormat = new Intl.DateTimeFormat('zh-CN', dateFields);
+const shortDateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  hour12: false,
+});
 const minuteFormat = new Intl.DateTimeFormat('zh-CN', {
   ...dateFields,
   hour: '2-digit',
@@ -48,6 +55,38 @@ export function nodeExpiry(billing: NodeBilling | undefined, now: number, dateOn
   if (!billing.expires_at) return '永不过期';
   const time = localTime(billing.expires_at, dateOnly);
   return Date.parse(billing.expires_at) <= now ? `已到期 ${time}` : time;
+}
+
+const DAY_MS = 86400000;
+const THIRTY_DAYS_MS = 30 * DAY_MS;
+
+export function nodeExpiryCompact(billing: NodeBilling | undefined, now: number): string {
+  if (!billing) return '尚未读取';
+  if (!billing.expires_at) return '永不过期';
+  const target = Date.parse(billing.expires_at);
+  if (!Number.isFinite(target) || now <= 0) return nodeExpiry(billing, now, true);
+  const diff = target - now;
+  if (diff <= 0) {
+    const overdueDays = Math.floor(-diff / DAY_MS);
+    return overdueDays > 0 ? `已到期 ${overdueDays} 天` : '已到期';
+  }
+  if (diff <= THIRTY_DAYS_MS) {
+    return `剩余 ${Math.ceil(diff / DAY_MS)} 天`;
+  }
+  return localTime(billing.expires_at, true);
+}
+
+export function nodeLastSeenCompact(lastSeenAt: string | undefined, now: number): string {
+  if (!lastSeenAt) return '尚未上报';
+  const seen = Date.parse(lastSeenAt);
+  if (!Number.isFinite(seen)) return '尚未上报';
+  if (now <= 0) return shortDateTimeFormat.format(new Date(seen));
+  const diffSec = Math.floor((now - seen) / 1000);
+  if (diffSec < 60) return '刚刚';
+  if (diffSec < 3600) return `${Math.floor(diffSec / 60)} 分钟前`;
+  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)} 小时前`;
+  if (diffSec < 7 * 86400) return `${Math.floor(diffSec / 86400)} 天前`;
+  return shortDateTimeFormat.format(new Date(seen));
 }
 
 const pad = (v: number) => String(v).padStart(2, '0');

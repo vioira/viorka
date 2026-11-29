@@ -2,14 +2,25 @@ import { Terminal } from 'lucide-react';
 import { type ReactNode, useEffect, useState } from 'react';
 import { isStale } from '@/api/monitoring';
 import { nodeKind, nodeRegion, originMigrationLabels } from '@/api/nodes';
-import { decimalBytes, decimalPercent } from '@/api/telemetry';
+import {
+  decimalBytes,
+  decimalPercent,
+  filesystemUsagePercent,
+  telemetryStale,
+} from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import type { EmptyStatesProps } from '@/components/empty-states';
-import NodeSummaryTable from '@/components/node-summary-table';
+import NodeSummaryTable, { type SummaryNodeProbe } from '@/components/node-summary-table';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import type { ListedNode } from '@/hooks/use-nodes';
-import { nodeCost, nodeExpiry, nodeUptimeParts } from '@/utils/node-assets';
+import {
+  nodeCost,
+  nodeExpiry,
+  nodeExpiryCompact,
+  nodeLastSeenCompact,
+  nodeUptimeParts,
+} from '@/utils/node-assets';
 
 const SEVEN_DAYS_MS = 7 * 86400000;
 
@@ -102,11 +113,40 @@ export default function NodeInventory({
       }
       nodes={nodes.map((node) => {
         const uptime = nodeUptimeParts(node, now);
-        const fast = node.monitoring?.telemetry?.fast;
+        const telemetry = node.monitoring?.telemetry;
+        const control = node.monitoring?.telemetry_control;
+        const fast = telemetry?.fast;
+        const full = telemetry?.full;
         const summary = node.metricSummary;
         const stale =
           node.state !== 'online' ||
           (summary ? now >= Date.parse(summary.expires_at) : isStale(node.monitoring, now));
+        const snapshotFastFresh =
+          node.state === 'online' &&
+          Boolean(telemetry && !telemetryStale(telemetry, 'fast', now, control));
+        const fullFresh =
+          node.state === 'online' &&
+          Boolean(telemetry && !telemetryStale(telemetry, 'full', now, control));
+        const publicIPFresh =
+          node.state === 'online' &&
+          Boolean(telemetry && !telemetryStale(telemetry, 'public_ip', now, control));
+        const ipv4 =
+          (publicIPFresh ? telemetry?.public_ip?.ipv4 : undefined) ||
+          node.inventory?.public_ipv4 ||
+          undefined;
+        const ipv6 =
+          (publicIPFresh ? telemetry?.public_ip?.ipv6 : undefined) ||
+          node.inventory?.public_ipv6 ||
+          undefined;
+        const domain = node.domain || undefined;
+        const publicHost = domain || ipv4 || ipv6 || undefined;
+        const loadAvailable =
+          fullFresh && Boolean(full && !full.errors.includes('load_unavailable'));
+        const diskAvailable =
+          fullFresh && Boolean(full && !full.errors.includes('disk_unavailable'));
+        const loadValues = loadAvailable
+          ? [full?.load_1, full?.load_5, full?.load_15].filter((v): v is number => v !== undefined)
+          : [];
         return {
           id: node.id,
           name: node.name,
@@ -115,14 +155,21 @@ export default function NodeInventory({
           href: `/nodes/${encodeURIComponent(node.id)}`,
           countryCode: node.location?.country_code,
           os: node.inventory?.os_name || node.os,
+          arch: node.arch || undefined,
+          agentVersion: node.agent_version || undefined,
+          publicHost,
+          ipv4,
+          ipv6,
+          domain,
           region: nodeRegion(node.location),
           kind: nodeKind(node.kind),
           state: node.state,
           uptime: uptime.duration,
           uptimeSampleHint: uptime.sampleHint,
+          lastSeenShort: nodeLastSeenCompact(node.last_seen_at, now),
           cost: nodeCost(node.billing),
           expiry: nodeExpiry(node.billing, now),
-          expiryDate: nodeExpiry(node.billing, now, true),
+          expiryDate: nodeExpiryCompact(node.billing, now),
           expiryTone: nodeExpiryTone(node.billing?.expires_at, now),
           migrationLabel: node.origin_migration && originMigrationLabels[node.origin_migration],
           installAction:
@@ -147,6 +194,10 @@ export default function NodeInventory({
             (engine) =>
               `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.verification_pending ? '（待核对）' : engine.version ? ` ${engine.version}` : ''}`,
           ),
+          engineItems: node.engines?.map((engine) => ({
+            label: `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.version ? ` ${engine.version}` : ''}`,
+            verificationPending: engine.verification_pending,
+          })),
           cpu: stale
             ? null
             : summary
@@ -154,13 +205,34 @@ export default function NodeInventory({
               : fast?.errors.includes('cpu_unavailable')
                 ? null
                 : (fast?.cpu_percent ?? null),
+          cpuCores: node.cpu_cores,
+          load1: loadAvailable ? (full?.load_1 ?? null) : null,
+          loadSummary: loadValues.length
+            ? loadValues.map((v) => v.toFixed(2)).join(' / ')
+            : undefined,
           memory:
             stale || (!summary && fast?.errors.includes('memory_unavailable'))
               ? null
               : summary
                 ? summary.memory
                 : decimalPercent(fast?.ram_used, fast?.ram_total),
-          ...nodeDailyTraffic(node, now),
+          ramUsedLabel:
+            !stale &&
+            snapshotFastFresh &&
+            !summary &&
+            !fast?.errors.includes('memory_unavailable') &&
+            fast?.ram_used
+              ? decimalBytes(fast.ram_used)
+              : undefined,
+          ramTotalLabel: fast?.ram_total ? decimalBytes(fast.ram_total) : undefined,
+          disk: diskAvailable
+            ? filesystemUsagePercent(full?.disk_used, full?.disk_available)
+            : null,
+          diskUsedLabel:
+            diskAvailable && full?.disk_used ? decimalBytes(full.disk_used) : undefined,
+          diskTotalLabel: full?.disk_total ? decimalBytes(full.disk_total) : undefined,
+          tcpProbes: nodeTCPProbes(node, fullFresh),
+          ...nodeDailyTraffic(node, now, snapshotFastFresh),
         };
       })}
       emptyMessage={emptyMessage ?? '暂无节点'}
@@ -168,7 +240,25 @@ export default function NodeInventory({
   );
 }
 
-export function nodeDailyTraffic(node: ListedNode, now: number) {
+function nodeTCPProbes(node: ListedNode, fullFresh: boolean): SummaryNodeProbe[] | undefined {
+  if (!fullFresh) return undefined;
+  const telemetry = node.monitoring?.telemetry;
+  const probes = telemetry?.full?.tcp_probes?.targets;
+  if (!probes?.length) return undefined;
+  const configuredTargets = telemetry?.settings?.tcp_probe?.targets ?? [];
+  const configuredNames = telemetry?.settings?.tcp_probe?.names ?? [];
+  const nameByTarget = new Map(
+    configuredTargets.map((target, index) => [target, configuredNames[index]?.trim() || '']),
+  );
+  return probes.map((probe) => ({
+    name: nameByTarget.get(probe.target) || probe.target,
+    target: probe.target,
+    ping: probe.ping,
+    loss: probe.loss,
+  }));
+}
+
+export function nodeDailyTraffic(node: ListedNode, now: number, snapshotFastFresh = false) {
   const summary = node.metricSummary;
   const telemetry = node.monitoring?.telemetry;
   const record = summary ? summary.daily_traffic : telemetry?.daily_traffic;
@@ -177,15 +267,44 @@ export function nodeDailyTraffic(node: ListedNode, now: number) {
       ? record
       : undefined;
   const settings = telemetry?.settings?.traffic;
-  const mode = summary?.traffic_billing_mode ?? settings?.billing_mode;
-  const used = daily && mode ? billableTraffic(daily.rx_bytes, daily.tx_bytes, mode) : undefined;
+  const mode =
+    summary?.traffic_billing_mode ||
+    settings?.billing_mode ||
+    (telemetry?.settings ? 'both' : undefined);
+  const dailyUsed =
+    daily && mode ? billableTraffic(daily.rx_bytes, daily.tx_bytes, mode) : undefined;
+  const fastTraffic =
+    snapshotFastFresh && !telemetry?.fast?.errors.includes('traffic_unavailable')
+      ? telemetry?.fast?.traffic
+      : undefined;
+  const monthlyUsed =
+    mode &&
+    fastTraffic &&
+    (fastTraffic.rx_bytes !== undefined || fastTraffic.tx_bytes !== undefined)
+      ? billableTraffic(fastTraffic.rx_bytes, fastTraffic.tx_bytes, mode)
+      : undefined;
   const quota = BigInt(settings?.quota_bytes ?? '0');
+  const quotaBasis = monthlyUsed ?? dailyUsed;
+  const quotaScopeLabel = monthlyUsed !== undefined ? '本月' : '今日';
+  const quotaPercent =
+    quotaBasis !== undefined && quota > 0n
+      ? Number((quotaBasis * 1000n + quota / 2n) / quota) / 10
+      : null;
+  const billingModeLabel =
+    (mode
+      ? { both: '双向计费', inbound: '仅入站计费', outbound: '仅出站计费' }[mode]
+      : undefined) ?? '双向计费';
   return {
     traffic: daily ? Number(BigInt(daily.rx_bytes) + BigInt(daily.tx_bytes)) / 1e9 : null,
     trafficUnlimited: telemetry?.settings !== undefined && quota === 0n,
-    trafficQuotaPercent:
-      used !== undefined && quota > 0n ? Number((used * 1000n + quota / 2n) / quota) / 10 : null,
+    trafficQuotaPercent: quotaPercent,
+    trafficQuotaSummary:
+      quotaPercent !== null && quotaBasis !== undefined && quota > 0n
+        ? `${quotaScopeLabel}计费流量 ${decimalBytes(quotaBasis.toString())} / 配额 ${decimalBytes(quota.toString())}（${billingModeLabel}）`
+        : undefined,
     trafficUploadLabel: daily ? decimalBytes(daily.tx_bytes) : undefined,
     trafficDownloadLabel: daily ? decimalBytes(daily.rx_bytes) : undefined,
+    monthlyTrafficLabel:
+      monthlyUsed !== undefined ? decimalBytes(monthlyUsed.toString()) : undefined,
   };
 }

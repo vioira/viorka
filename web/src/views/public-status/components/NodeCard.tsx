@@ -344,18 +344,17 @@ export default function NodeCard({
         </div>
         <Segments ratio={usedPercent} color={trafficColors} />
       </div>
-      <section className="space-y-2 border-t border-border py-3">
-        <h3 className="sr-only">TCP 线路质量</h3>
-        {n.lines.length ? (
+      {!!n.lines.length && (
+        <section className="space-y-2 border-t border-border py-3">
+          <h3 className="sr-only">TCP 线路质量</h3>
+
           <ul className="grid gap-1">
             {n.lines.map((line) => (
               <Quality key={line.slot} line={line} now={Date.parse(snapshotAt)} />
             ))}
           </ul>
-        ) : (
-          <span className="text-text-secondary">尚未配置探测线路</span>
-        )}
-      </section>
+        </section>
+      )}
       <footer className="mt-auto space-y-3 text-(length:--text-xs) font-medium text-text-secondary">
         <dl className="grid grid-cols-2 gap-3 sm:gap-5">
           <div className="flex flex-wrap items-center justify-between gap-1">

@@ -1,9 +1,14 @@
 const regionNames = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
+const englishRegionNames = new Intl.DisplayNames(['en'], { type: 'region' });
 
 export function formatIPRegion(countryCode = '', region = ''): string {
   if (!countryCode) return '地区未知';
   const country = regionNames.of(countryCode) ?? countryCode;
-  return `${country}${region === country ? '' : region}`;
+  const trimmed = region.trim();
+  if (!trimmed || trimmed === country) return country;
+  const englishCountry = englishRegionNames.of(countryCode);
+  if (englishCountry && trimmed.toLowerCase() === englishCountry.toLowerCase()) return country;
+  return /^[A-Za-z0-9]/.test(trimmed) ? `${country} ${trimmed}` : `${country}${trimmed}`;
 }
 
 export function sessionCountryCode(location = ''): string | undefined {
