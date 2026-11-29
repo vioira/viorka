@@ -15816,7 +15816,7 @@ paths:
         - cookieAuth: []
       summary: List subscriptions
     post:
-      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: createSubscription
       parameters:
         - in: header
@@ -15963,7 +15963,7 @@ paths:
       summary: List published services available for subscription
   /api/v1/subscriptions/{id}:
     delete:
-      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: deleteSubscription
       parameters:
         - in: path
@@ -16043,7 +16043,7 @@ paths:
         - cookieAuth: []
       summary: Delete subscription
     get:
-      description: "Minimum role: viewer. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: viewer. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: getSubscription
       parameters:
         - in: path
@@ -16098,7 +16098,7 @@ paths:
         - cookieAuth: []
       summary: Get subscription
     put:
-      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: updateSubscription
       parameters:
         - in: path
@@ -16183,7 +16183,7 @@ paths:
       summary: Update subscription
   /api/v1/subscriptions/{id}/access:
     delete:
-      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: clearSubscriptionAccess
       parameters:
         - in: path
@@ -16245,7 +16245,7 @@ paths:
         - cookieAuth: []
       summary: Clear recent subscription accesses
     get:
-      description: "Minimum role: viewer. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: viewer. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: listSubscriptionAccess
       parameters:
         - in: path
@@ -16299,9 +16299,65 @@ paths:
       security:
         - cookieAuth: []
       summary: List recent subscription accesses
+  /api/v1/subscriptions/{id}/link:
+    get:
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
+      operationId: getSubscriptionLink
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubscriptionIssuedResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Conflict
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Read the active subscription link
   /api/v1/subscriptions/{id}/revoke:
     post:
-      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: revokeSubscription
       parameters:
         - in: path
@@ -16386,7 +16442,7 @@ paths:
       summary: Revoke subscription link
   /api/v1/subscriptions/{id}/rotate:
     post:
-      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Links are returned only on creation or rotation. Revocation does not invalidate downloaded service credentials."
+      description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: rotateSubscription
       parameters:
         - in: path

@@ -33,9 +33,18 @@ func TestSubscriptionTokenRulesAndBoundedAccess(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT token_hash FROM subscriptions WHERE id=?`, item.ID).Scan(&stored); err != nil || stored != auth.Hash(token) || stored == token {
 		t.Fatal("token was not hashed", err)
 	}
+	if _, _, err = s.SubscriptionLink(ctx, "operator", item.ID); !errors.Is(err, subscription.ErrForbidden) {
+		t.Fatal("unrelated operator could read link", err)
+	}
 	result, err := s.FetchSubscription(ctx, token, "clash-verge/v2", "")
 	if err != nil || !strings.Contains(string(result.Body), "node / one") || strings.Contains(string(result.Body), "node / two") {
 		t.Fatalf("wrong selected services: %s %v", result.Body, err)
+	}
+	if _, recovered, err := s.SubscriptionLink(ctx, "admin", item.ID); err != nil || recovered != token {
+		t.Fatal("could not read original link", err)
+	}
+	if err = s.db.QueryRow(`SELECT token_encrypted FROM subscriptions WHERE id=?`, item.ID).Scan(&stored); err != nil || stored == "" || strings.Contains(stored, token) {
+		t.Fatal("expected encrypted credential", err)
 	}
 	result, err = s.FetchSubscription(ctx, token, "unknown", subscription.SingBox)
 	if err != nil || result.ContentType != "application/json; charset=utf-8" {

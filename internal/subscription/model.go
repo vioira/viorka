@@ -9,13 +9,14 @@ import (
 )
 
 var (
-	ErrInvalid     = errors.New("invalid subscription")
-	ErrConflict    = errors.New("subscription conflict")
-	ErrForbidden   = errors.New("subscription forbidden")
-	ErrNotFound    = errors.New("subscription not found")
-	ErrUnsupported = errors.New("unsupported subscription client")
-	ErrTemplate    = errors.New("subscription template failed")
-	ErrNoServices  = errors.New("no eligible subscription services")
+	ErrInvalid         = errors.New("invalid subscription")
+	ErrLinkUnavailable = errors.New("subscription link unavailable")
+	ErrConflict        = errors.New("subscription conflict")
+	ErrForbidden       = errors.New("subscription forbidden")
+	ErrNotFound        = errors.New("subscription not found")
+	ErrUnsupported     = errors.New("unsupported subscription client")
+	ErrTemplate        = errors.New("subscription template failed")
+	ErrNoServices      = errors.New("no eligible subscription services")
 )
 
 const (

@@ -157,6 +157,8 @@ export const listSubscriptions = (after: string, q: string, status: string, sign
   });
 export const getSubscription = (id: string, signal?: AbortSignal) =>
   apiRequest<SubscriptionItem>(`/subscriptions/${id}`, { signal });
+export const getSubscriptionLink = (id: string, signal: AbortSignal) =>
+  apiRequest<SubscriptionIssued>(`/subscriptions/${id}/link`, { signal });
 export const createSubscription = (edit: SubscriptionEdit, session: Session) =>
   apiRequest<SubscriptionIssued>('/subscriptions', {
     method: 'POST',

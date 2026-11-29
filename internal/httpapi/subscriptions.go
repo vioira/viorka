@@ -25,6 +25,7 @@ type subscriptionRepository interface {
 	Subscriptions(context.Context, string, string, int, string, string) ([]subscription.Subscription, string, error)
 	Subscription(context.Context, string, string) (subscription.Subscription, error)
 	SaveSubscription(context.Context, string, string, subscription.Edit) (subscription.Subscription, string, error)
+	SubscriptionLink(context.Context, string, string) (subscription.Subscription, string, error)
 	RotateSubscription(context.Context, string, string, int64, bool) (string, error)
 	DeleteSubscription(context.Context, string, string, int64) error
 	SubscriptionAccess(context.Context, string, string) ([]subscription.Access, error)
@@ -94,6 +95,8 @@ func subscriptionProblem(w http.ResponseWriter, err error) {
 		fail(w, 503, "subscription_template_failed", "配置模板处理失败，请联系管理员检查模板和脚本。")
 	case errors.Is(err, subscription.ErrInvalid):
 		fail(w, 400, "subscription_invalid", "订阅或应用规则无效，请检查名称、条件、服务和端口。")
+	case errors.Is(err, subscription.ErrLinkUnavailable):
+		fail(w, 409, "subscription_link_unavailable", "此订阅没有已保存的链接，请轮换订阅链接后再复制。")
 	case errors.Is(err, subscription.ErrConflict):
 		fail(w, 409, "subscription_conflict", "订阅内容或引用已变化，请刷新并检查服务状态。")
 	case errors.Is(err, subscription.ErrForbidden):
@@ -315,6 +318,29 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 			return
 		}
 		writeJSON(w, 200, item)
+	}))
+	routes.handle("GET /api/v1/subscriptions/{id}/link", "getSubscriptionLink", "operator", 200, nil, SubscriptionIssuedResponse{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+		w.Header().Set("Cache-Control", "no-store")
+		origin := a.activeOrigin()
+		if !settings.ValidOrigin(origin) {
+			subscriptionProblem(w, subscription.ErrConflict)
+			return
+		}
+		repo, ok := repository(w)
+		if !ok {
+			return
+		}
+		item, token, err := repo.SubscriptionLink(r.Context(), sess.User.ID, r.PathValue("id"))
+		if err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		rules, err := repo.SubscriptionRules(r.Context(), sess.User.ID)
+		if err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, issueSubscription(origin, token, item, rules))
 	}))
 	routes.handle("POST /api/v1/subscriptions", "createSubscription", "operator", 201, subscription.Edit{}, SubscriptionIssuedResponse{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 		var input subscription.Edit

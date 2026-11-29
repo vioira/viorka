@@ -303,7 +303,11 @@ func (s *Store) SaveSubscription(ctx context.Context, actor, id string, edit sub
 		if count >= 500 {
 			return out, "", subscription.ErrConflict
 		}
-		result, err := tx.ExecContext(ctx, `INSERT INTO subscriptions(id,owner_id,name,token_hash,mihomo_port,version,created_at,updated_at) VALUES(?,?,?,?,?,1,?,?) ON CONFLICT(owner_id,name) DO NOTHING`, id, owner, edit.Name, auth.Hash(secret), edit.Port, now(), now())
+		encrypted, err := s.sealEngine("subscription:"+id, []byte(secret))
+		if err != nil {
+			return out, "", err
+		}
+		result, err := tx.ExecContext(ctx, `INSERT INTO subscriptions(id,owner_id,name,token_hash,token_encrypted,mihomo_port,version,created_at,updated_at) VALUES(?,?,?,?,?,?,1,?,?) ON CONFLICT(owner_id,name) DO NOTHING`, id, owner, edit.Name, auth.Hash(secret), encrypted, edit.Port, now(), now())
 		if err != nil {
 			return out, "", err
 		}
@@ -363,6 +367,35 @@ func (s *Store) SaveSubscription(ctx context.Context, actor, id string, edit sub
 	return out, secret, nil
 }
 
+func (s *Store) SubscriptionLink(ctx context.Context, actor, id string) (subscription.Subscription, string, error) {
+	var item subscription.Subscription
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return item, "", err
+	}
+	defer tx.Rollback()
+	item, err = s.subscriptionDetailTx(ctx, tx, actor, id, true)
+	if err != nil {
+		return item, "", err
+	}
+	var encrypted string
+	err = tx.QueryRowContext(ctx, `SELECT token_encrypted FROM subscriptions WHERE id=? AND token_hash IS NOT NULL`, id).Scan(&encrypted)
+	if errors.Is(err, sql.ErrNoRows) {
+		return item, "", subscription.ErrNotFound
+	}
+	if err != nil {
+		return item, "", err
+	}
+	if encrypted == "" {
+		return item, "", subscription.ErrLinkUnavailable
+	}
+	secret, err := s.openEngine("subscription:"+id, encrypted)
+	if err != nil {
+		return item, "", err
+	}
+	return item, string(secret), tx.Commit()
+}
+
 func (s *Store) RotateSubscription(ctx context.Context, actor, id string, version int64, revoke bool) (string, error) {
 	if version < 1 {
 		return "", subscription.ErrInvalid
@@ -387,11 +420,16 @@ func (s *Store) RotateSubscription(ctx context.Context, actor, id string, versio
 	if current.Version != version {
 		return "", subscription.ErrConflict
 	}
+	var encrypted string
 	var hash any
 	if !revoke {
 		hash = auth.Hash(secret)
+		encrypted, err = s.sealEngine("subscription:"+id, []byte(secret))
+		if err != nil {
+			return "", err
+		}
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE subscriptions SET token_hash=?,version=version+1,updated_at=? WHERE id=? AND version=?`, hash, now(), id, version)
+	result, err := tx.ExecContext(ctx, `UPDATE subscriptions SET token_hash=?,token_encrypted=?,version=version+1,updated_at=? WHERE id=? AND version=?`, hash, encrypted, now(), id, version)
 	if err != nil {
 		return "", err
 	}

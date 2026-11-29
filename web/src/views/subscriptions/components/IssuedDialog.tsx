@@ -63,8 +63,7 @@ export default function IssuedDialog({
       <DialogContent
         {...dialogFocus}
         data-subscription-management
-        title={`保存“${issued.subscription.name}”的链接`}
-        description="完整链接仅本次显示，关闭前请复制保存。"
+        title={`“${issued.subscription.name}”的订阅链接`}
         className="[--dialog-width:680px]"
         footer={
           <>
@@ -115,7 +114,6 @@ export default function IssuedDialog({
                   aria-label="当前订阅链接二维码"
                 />
               </div>
-              <span className="text-(length:--text-xs) text-text-secondary">本地生成二维码</span>
             </div>
           </div>
         </div>

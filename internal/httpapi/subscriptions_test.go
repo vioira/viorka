@@ -56,6 +56,20 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
+	manageLink := "/api/v1/subscriptions/" + issued.Subscription.ID + "/link"
+	expectStatus(t, f.request("GET", manageLink, nil, false), 401)
+	readLink := func(want SubscriptionIssuedResponse) {
+		t.Helper()
+		res := f.request("GET", manageLink, nil, true)
+		if res.Header.Get("Cache-Control") != "no-store" {
+			t.Fatal("link response allows caching")
+		}
+		got := decodeResponse[SubscriptionIssuedResponse](t, res, 200)
+		if got.URL != want.URL || got.FormatURLs["sing-box"] != want.FormatURLs["sing-box"] || got.Subscription.Version != want.Subscription.Version {
+			t.Fatal("reading changed the issued link or revision")
+		}
+	}
+	readLink(issued)
 	link, err := url.Parse(issued.URL)
 	if err != nil || link.RawQuery != "" || !strings.HasPrefix(link.Path, "/api/v1/subscription-links/") || issued.FormatURLs["sing-box"] == "" {
 		t.Fatalf("issued links: %+v %v", issued, err)
@@ -88,6 +102,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, f.request("POST", "/api/v1/subscriptions/"+issued.Subscription.ID+"/rotate", SubscriptionVersionRequest{Version: issued.Subscription.Version + 1}, true), 409)
 	rotated := decodeResponse[SubscriptionIssuedResponse](t, f.request("POST", "/api/v1/subscriptions/"+issued.Subscription.ID+"/rotate", SubscriptionVersionRequest{Version: issued.Subscription.Version}, true), 200)
 	expectStatus(t, get(link.Path, "Clash-Verge/2"), 404)
+	readLink(rotated)
 	newLink, err := url.Parse(rotated.URL)
 	if err != nil {
 		t.Fatal(err)
@@ -95,6 +110,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 200)
 	expectStatus(t, f.request("POST", "/api/v1/subscriptions/"+issued.Subscription.ID+"/revoke", SubscriptionVersionRequest{Version: rotated.Subscription.Version}, true), 200)
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 404)
+	expectStatus(t, f.request("GET", manageLink, nil, true), 404)
 	expectStatus(t, f.request("GET", "/api/v1/subscriptions?status=unknown", nil, true), 400)
 	expectStatus(t, f.request("GET", "/api/v1/subscriptions?status=all&status=revoked", nil, true), 400)
 	expectStatus(t, f.request("GET", "/api/v1/subscriptions/candidates?after=not-valid", nil, true), 400)
@@ -102,6 +118,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 
 func TestSubscriptionHTTPViewerPermissions(t *testing.T) {
 	f := setup(t, "viewer")
+	expectStatus(t, f.request("GET", "/api/v1/subscriptions/sample/link", nil, true), 403)
 	expectStatus(t, f.request("GET", "/api/v1/subscription-rules", nil, true), 200)
 	expectStatus(t, f.request("GET", "/api/v1/subscriptions", nil, true), 200)
 	expectStatus(t, f.request("POST", "/api/v1/subscriptions", subscription.Edit{}, true), 403)

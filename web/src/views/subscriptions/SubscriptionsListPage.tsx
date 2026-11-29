@@ -3,6 +3,7 @@ import {
   ArrowRight,
   Ban,
   ChevronRight,
+  Copy,
   Eye,
   History,
   KeyRound,
@@ -12,10 +13,11 @@ import {
   RefreshCw,
   Trash2,
 } from 'lucide-react';
-import { useCallback, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   deleteSubscription,
+  getSubscriptionLink,
   listSubscriptions,
   rotateSubscription,
   type SubscriptionItem,
@@ -70,6 +72,9 @@ export default function SubscriptionsListPage() {
   const [action, setAction] = useState<Action | null>(null);
   const [busy, setBusy] = useState(false);
 
+  const linkRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => linkRequest.current?.abort(), []);
+
   const search = query.trim();
   const request = useCallback(
     (after: string, signal: AbortSignal) => listSubscriptions(after, search, filter, signal),
@@ -120,6 +125,28 @@ export default function SubscriptionsListPage() {
     );
   }
 
+  async function showLink(item: SubscriptionItem) {
+    if (linkRequest.current) return;
+    const controller = new AbortController();
+    linkRequest.current = controller;
+    setBusy(true);
+    try {
+      const issued = await getSubscriptionLink(item.id, controller.signal);
+      if (!controller.signal.aborted) openIssued(issued);
+    } catch (error) {
+      if (controller.signal.aborted) return;
+      toast({
+        id: 'subscription-link',
+        type: 'error',
+        title: '未能读取订阅链接',
+        description: error instanceof Error ? error.message : '请刷新后重试。',
+      });
+    } finally {
+      linkRequest.current = null;
+      if (!controller.signal.aborted) setBusy(false);
+    }
+  }
+
   async function perform() {
     if (!action || busy) return;
     setBusy(true);
@@ -161,7 +188,7 @@ export default function SubscriptionsListPage() {
       : action?.kind === 'revoke'
         ? `“${action.item.name}”的链接将立即失效。已下载的节点配置仍可能使用。`
         : action?.item.revoked
-          ? `将为“${action.item.name}”签发新链接。完整链接仅显示一次。`
+          ? `将为“${action.item.name}”签发新链接。`
           : `“${action?.item.name ?? ''}”的旧链接将立即失效，客户端需要更新链接。`;
 
   const hasFilter = Boolean(query) || filter !== 'all';
@@ -515,14 +542,26 @@ export default function SubscriptionsListPage() {
                     )}
 
                     <div className="flex items-center gap-1" data-card-interactive="1">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        onClick={() => setDetailState({ id: item.id, tab: 'services' })}
-                      >
-                        <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
-                        详情
-                      </Button>
+                      {canManage && !item.revoked ? (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={busy}
+                          onClick={() => void showLink(item)}
+                        >
+                          <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                          复制订阅链接
+                        </Button>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setDetailState({ id: item.id, tab: 'services' })}
+                        >
+                          <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
+                          详情
+                        </Button>
+                      )}
                       {canManage && (
                         <DropdownMenu
                           label="更多操作"
