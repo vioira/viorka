@@ -17,6 +17,7 @@ import {
   nodeLastSeenCompact,
   nodeUptimeParts,
 } from '@/utils/node-assets';
+import { formatSoftwareVersion } from '@/utils/software-version';
 
 const SEVEN_DAYS_MS = 7 * 86400000;
 
@@ -173,10 +174,10 @@ export default function NodeInventory({
           last_seen_at: node.last_seen_at,
           engines: node.engines?.map(
             (engine) =>
-              `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.verification_pending ? '（待核对）' : engine.version ? ` ${engine.version}` : ''}`,
+              `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.verification_pending ? '（待核对）' : engine.version ? ` ${formatSoftwareVersion(engine.version)}` : ''}`,
           ),
           engineItems: node.engines?.map((engine) => ({
-            label: `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.version ? ` ${engine.version}` : ''}`,
+            label: `${({ xray: 'Xray', realm: 'Realm' } as Record<string, string>)[engine.name] ?? engine.name}${engine.version ? ` ${formatSoftwareVersion(engine.version)}` : ''}`,
             verificationPending: engine.verification_pending,
           })),
           cpu: fastFresh ? metrics.cpu : null,

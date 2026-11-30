@@ -6,6 +6,7 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { StatusIndicator } from '@/components/node-status';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import ServiceRelays from '@/views/relay-routes/components/ServiceRelays';
 import { endpoint, type ServiceRow } from '../service-data';
 
@@ -86,7 +87,7 @@ export default function ServiceInspectorDrawer({
         title={row?.name ?? '服务详情'}
         description={
           row
-            ? `${row.node.name}，${row.engine.name}${row.engine.version ? ` ${row.engine.version}` : ''}`
+            ? `${row.node.name}，${row.engine.name}${row.engine.version ? ` ${formatSoftwareVersion(row.engine.version)}` : ''}`
             : undefined
         }
         className="[--drawer-size:min(36rem,calc(100vw-var(--space-4)))]"

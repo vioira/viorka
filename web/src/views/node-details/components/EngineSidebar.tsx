@@ -3,6 +3,7 @@ import { engineNames, engineRuntimeStatus } from '@/api/engines';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { isRelayAttention } from '@/components/proxy/relay-meta';
+import { formatSoftwareVersion } from '@/utils/software-version';
 
 export interface EngineSidebarProps {
   engines: EngineSummary[] | null;
@@ -110,7 +111,7 @@ export default function EngineSidebar({
               <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5 text-(length:--text-xs)">
                 <span className="font-mono text-text-secondary tabular-nums">
                   {engine
-                    ? engine.version ||
+                    ? formatSoftwareVersion(engine.version) ||
                       (engine.status === 'not_installed' ? '未安装' : '安装待确认')
                     : '未安装'}
                 </span>

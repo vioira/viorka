@@ -48,6 +48,7 @@ import {
 import { cursorForPage, firstCursor } from '@/hooks/cursor-page';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
 import AddServiceDialog from './components/AddServiceDialog';
@@ -632,7 +633,9 @@ export default function ProxyServicesPage() {
                             className="shrink-0 text-text-secondary tabular-nums hover:text-accent hover:underline"
                           >
                             {row.engine.name}
-                            {row.engine.version ? ` ${row.engine.version}` : ''}
+                            {row.engine.version
+                              ? ` ${formatSoftwareVersion(row.engine.version)}`
+                              : ''}
                           </Link>
                         </div>
                       </div>

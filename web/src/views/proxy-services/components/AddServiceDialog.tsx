@@ -7,6 +7,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import NodeStatus from '@/components/node-status';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { formatSoftwareVersion } from '@/utils/software-version';
 
 export default function AddServiceDialog({
   open,
@@ -177,7 +178,7 @@ export default function AddServiceDialog({
                         ? '尚未读取'
                         : installed
                           ? record?.version
-                            ? `${engineStatus(record.status)} ${record.version}`
+                            ? `${engineStatus(record.status)} ${formatSoftwareVersion(record.version)}`
                             : engineStatus(record?.status ?? '')
                           : '尚未安装'}
                     </p>

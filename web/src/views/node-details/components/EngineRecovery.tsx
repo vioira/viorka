@@ -14,6 +14,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useServerEvent } from '@/hooks/realtime';
+import { formatSoftwareVersion } from '@/utils/software-version';
 
 export default function EngineRecovery({
   node,
@@ -210,7 +211,7 @@ export default function EngineRecovery({
               <dt>原引擎 ID</dt>
               <dd className="break-all">{preview.engine_id}</dd>
               <dt>版本</dt>
-              <dd>{preview.version}</dd>
+              <dd>{formatSoftwareVersion(preview.version)}</dd>
               <dt>运行状态</dt>
               <dd>{engineStatus(preview.configured ? (preview.status ?? '') : 'installed')}</dd>
               <dt>运行意愿</dt>

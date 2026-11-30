@@ -19,6 +19,7 @@ import { builtInGitHubProxy, GitHubProxyFields } from '@/components/registration
 import { normalizeGitHubProxy } from '@/components/registration/install-script';
 import { useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import { taskNote } from '@/views/tasks/task-display';
 
 export function AgentUpdates({
@@ -143,7 +144,8 @@ export function AgentUpdates({
               : status.available
                 ? '更新期间管理连接会短暂中断，节点已有代理服务不受影响。'
                 : status.target &&
-                    status.current_version.replace(/^v/, '') === status.target.version.slice(1)
+                    formatSoftwareVersion(status.current_version) ===
+                      formatSoftwareVersion(status.target.version)
                   ? '已运行最新稳定版。'
                   : '暂未确认可用更新。';
 
@@ -168,14 +170,14 @@ export function AgentUpdates({
           <div className="space-y-0.5">
             <dt className="text-(length:--text-xs) text-text-secondary">当前版本</dt>
             <dd className="font-mono text-(length:--text-sm) font-medium text-foreground tabular-nums">
-              {status?.current_version || '未知'}
+              {formatSoftwareVersion(status?.current_version) || '未知'}
             </dd>
           </div>
           <div className="space-y-0.5">
             <dt className="text-(length:--text-xs) text-text-secondary">最新稳定版</dt>
             <dd className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-(length:--text-sm) font-medium text-foreground tabular-nums">
-                {status?.target?.version ?? '暂无可用版本'}
+                {formatSoftwareVersion(status?.target?.version) || '暂无可用版本'}
               </span>
               {status?.available && (
                 <Badge tone="neutral" size="md" pill>
@@ -226,7 +228,7 @@ export function AgentUpdates({
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="font-medium">最近一次更新</span>
               <span>
-                {status.recent.version}　
+                {formatSoftwareVersion(status.recent.version)}　
                 {status.recent.error_code === 'update_result_unknown'
                   ? '结果待确认'
                   : taskStates[status.recent.state]}
@@ -316,13 +318,13 @@ export function AgentUpdates({
                   >
                     <Download size={14} aria-hidden="true" />
                     {status?.available && status.target?.version
-                      ? `立即更新至 ${status.target.version}`
+                      ? `立即更新至 ${formatSoftwareVersion(status.target.version)}`
                       : '立即更新'}
                   </Button>
                 </DialogTrigger>
                 <DialogContent
                   title="更新 Agent"
-                  description={`将 ${name} 的 Agent 从 ${status?.current_version ?? '当前版本'} 更新至 ${confirmed?.version ?? ''}。更新期间管理连接会短暂中断。`}
+                  description={`将 ${name} 的 Agent 从 ${formatSoftwareVersion(status?.current_version) || '当前版本'} 更新至 ${formatSoftwareVersion(confirmed?.version)}。更新期间管理连接会短暂中断。`}
                   footer={
                     <>
                       <DialogClose asChild>

@@ -12,6 +12,7 @@ import { CountryFlag } from '@/components/country-flag';
 import EmptyStates, { type EmptyStatesProps } from '@/components/empty-states';
 import { NodeOSLabel } from '@/components/node-os-icon';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import { usageColor } from '@/utils/usage-tone';
 
 export type SummaryNodeEngine = {
@@ -504,9 +505,9 @@ function NodeCard({
               {node.agentVersion && (
                 <span
                   className="shrink-0 text-text-muted tabular-nums"
-                  title={`Agent 版本 v${node.agentVersion}`}
+                  title={`Agent 版本 ${formatSoftwareVersion(node.agentVersion)}`}
                 >
-                  v{node.agentVersion}
+                  {formatSoftwareVersion(node.agentVersion)}
                 </span>
               )}
             </div>

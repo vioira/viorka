@@ -558,7 +558,10 @@ export default function NodeSettings({
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
       {/* Sub-navigation: Horizontal pills on mobile, Sticky vertical rail on desktop */}
-      <aside aria-label="设置分类" className="min-w-0 md:sticky md:top-6">
+      <aside
+        aria-label="设置分类"
+        className="min-w-0 md:sticky md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] lg:top-[4.5rem]"
+      >
         {/* Mobile Horizontal Pill Bar */}
         <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:hidden">
           {mobileNavItems.map((item) => {

@@ -7,6 +7,7 @@ import { getTask, parseTask, type TaskRecord } from '@/api/tasks';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useServerEvent } from '@/hooks/realtime';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import { taskDuration, taskFinished, taskNote } from '../task-display';
 import TaskStatus from './TaskStatus';
 import TaskTime from './TaskTime';
@@ -178,7 +179,8 @@ export default function TaskDetails({
             <dd>{task.agent_update.source === 'auto' ? '自动更新' : '手动更新'}</dd>
             <dt className="text-text-secondary">版本变更</dt>
             <dd>
-              {task.agent_update.from} → {task.agent_update.target.version}
+              {formatSoftwareVersion(task.agent_update.from)} →{' '}
+              {formatSoftwareVersion(task.agent_update.target.version)}
             </dd>
             <dt className="text-text-secondary">SHA-256</dt>
             <dd className="wrap-anywhere font-mono">{task.agent_update.target.sha256}</dd>

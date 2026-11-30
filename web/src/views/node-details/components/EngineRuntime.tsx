@@ -12,6 +12,7 @@ import {
 import { nodeTime } from '@/api/nodes';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import EngineConfigurationViewer from './EngineConfigurationViewer';
 import EngineOperation from './EngineOperation';
 import EngineRecovery from './EngineRecovery';
@@ -101,7 +102,7 @@ export default function EngineRuntime({
           </span>
 
           <span className="px-1.5 py-0.5 rounded bg-surface-raised font-mono text-(length:--text-xs) text-text-secondary border-[1px] border-border tabular-nums">
-            {engine.version || '版本未确认'}
+            {formatSoftwareVersion(engine.version) || '版本未确认'}
           </span>
 
           <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-(length:--text-xs) text-text-secondary">

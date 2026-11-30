@@ -8,6 +8,7 @@ import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import EmptyStates from '@/components/empty-states';
 import { NodeOSLabel } from '@/components/node-os-icon';
 import { nodeUptime } from '@/utils/node-assets';
+import { formatSoftwareVersion } from '@/utils/software-version';
 import { MetricPlot } from '@/views/nodes/components/MetricTrend';
 import { metricCharts } from '@/views/nodes/components/metric-chart';
 import TCPProbeQuality from '@/views/nodes/components/TCPProbeQuality';
@@ -89,7 +90,7 @@ export default function NodeOverview({
     ['系统', <NodeOSLabel key="os" os={node?.inventory?.os_name || node?.os || ''} />],
     ['系统运行时长', nodeUptime(node, now)],
     ['架构', node?.arch || '尚未上报'],
-    ['Agent 版本', `v${node?.agent_version}` || '尚未上报'],
+    ['Agent 版本', formatSoftwareVersion(node?.agent_version) || '尚未上报'],
     ...(node?.origin_migration
       ? [['面板地址迁移', originMigrationLabels[node.origin_migration]] as [string, string]]
       : []),
