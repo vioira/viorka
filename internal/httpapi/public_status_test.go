@@ -385,23 +385,38 @@ func TestPublicVisitorsShareDemandAndReceiveWSSDelta(t *testing.T) {
 	if reply.Type != "node.metrics.receipt" || json.Unmarshal(reply.Payload, &receipt) != nil || receipt.State == "rejected" {
 		t.Fatalf("WSS receipt %+v", reply)
 	}
-	kind, data = nextSSE(t, r)
-	var delta statusDelta
-	if kind != "delta" || json.Unmarshal([]byte(data), &delta) != nil || len(delta.Nodes) != 1 || !strings.Contains(string(delta.Nodes[id]["fast"]), "12.5") || strings.Contains(data, "private-interface") || strings.Contains(data, private) {
-		t.Fatalf("unexpected delta %s %s", kind, data)
-	}
-	var live monitoring.MetricTrends
-	if err := json.Unmarshal(delta.Nodes[id]["metric_trends"], &live); err != nil {
-		t.Fatal(err)
-	}
+	// The shared feed and the detail trend cursor can deliver separate patches.
+	var gotFast bool
 	var rawTimes []time.Time
-	for _, p := range live["cpu"].Points {
-		if p.Source == "live" && p.Values["cpu"] != nil {
-			rawTimes = append(rawTimes, p.At)
+	until := time.Now().Add(3 * statusWindowDuration)
+	for (!gotFast || len(rawTimes) < 2) && time.Now().Before(until) {
+		kind, data = nextSSE(t, r)
+		var delta statusDelta
+		if kind != "delta" || json.Unmarshal([]byte(data), &delta) != nil || len(delta.Nodes) != 1 || delta.Nodes[id] == nil || strings.Contains(data, "private-interface") || strings.Contains(data, private) {
+			t.Fatalf("unexpected delta %s %s", kind, data)
+		}
+		patch := delta.Nodes[id]
+		if fast, ok := patch["fast"]; ok {
+			var value StatusFast
+			if err := json.Unmarshal(fast, &value); err != nil || value.CPU == nil || *value.CPU != 12.5 {
+				t.Fatalf("unexpected fast metrics: %s", fast)
+			}
+			gotFast = true
+		}
+		if trends, ok := patch["metric_trends"]; ok {
+			var live monitoring.MetricTrends
+			if err := json.Unmarshal(trends, &live); err != nil {
+				t.Fatal(err)
+			}
+			for _, p := range live["cpu"].Points {
+				if p.Source == "live" && p.Values["cpu"] != nil {
+					rawTimes = append(rawTimes, p.At)
+				}
+			}
 		}
 	}
-	if len(rawTimes) != 2 || !rawTimes[0].Equal(sample.Payload.Fast[0].SampledAt) || !rawTimes[1].Equal(second.SampledAt) {
-		t.Fatalf("missing per-sample trend updates: %+v", live["cpu"])
+	if !gotFast || len(rawTimes) != 2 || !rawTimes[0].Equal(sample.Payload.Fast[0].SampledAt) || !rawTimes[1].Equal(second.SampledAt) {
+		t.Fatalf("incomplete telemetry updates: gotFast=%t live CPU times=%v", gotFast, rawTimes)
 	}
 	reconnected, rr := open(id)
 	kind, data = nextSSE(t, rr)
