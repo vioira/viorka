@@ -181,7 +181,7 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 	if _, err := s.db.Exec(`INSERT INTO web_sessions VALUES('token','admin','csrf','2099-01-01T00:00:00Z'); INSERT INTO login_history(id,token_hash,user_id,method,source,user_agent,first_ip,latest_ip,created_at,last_active_at,expires_at) VALUES('login','token','admin','password','','','','','now','now','2099-01-01T00:00:00Z')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.SaveNodeSettings(ctx, "admin", "node", &inventory.DomainUpdate{Value: "backup.example.org"}, nil, nil); err != nil {
+	if _, err := s.SaveNodeSettings(ctx, "admin", "node", nil, &inventory.DomainUpdate{Value: "backup.example.org"}, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	encrypted, err := s.sealEngine("sing", []byte(`{"secret":"snapshot-secret"}`))

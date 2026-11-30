@@ -4,7 +4,7 @@ import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import type { NodeBilling } from '@/api/node-billing';
 import { type BillingUpdate, saveNodeSettings } from '@/api/node-settings';
-import { getNode, type NodeRecord } from '@/api/nodes';
+import { getNode, type NodeRecord, nodeKind } from '@/api/nodes';
 import type { TelemetrySettings as Settings, TelemetryFast } from '@/api/telemetry';
 import {
   getTelemetrySettings,
@@ -148,6 +148,7 @@ export default function NodeSettings({
   const changedRevision = useRef(0);
   const desiredRef = useRef<Settings | undefined>(undefined);
 
+  const [kindDraft, setKindDraft] = useState<{ value: string; expected: string }>();
   const [domainDraft, setDomainDraft] = useState<{ value: string; expected: string }>();
   const currentDomain = node?.domain ?? '';
   const [savedBilling, setSavedBilling] = useState<NodeBilling>();
@@ -174,6 +175,7 @@ export default function NodeSettings({
   const telemetryDirty = trafficDirty || monitoringDirty || logDirty;
 
   const dirtySections: { id: SettingsSectionId; label: string }[] = [
+    ...(kindDraft ? [{ id: 'general' as const, label: '节点类型' }] : []),
     ...(domainDraft ? [{ id: 'general' as const, label: '节点域名' }] : []),
     ...(billingDraft ? [{ id: 'general' as const, label: '费用与续期' }] : []),
     ...(trafficDirty ? [{ id: 'traffic' as const, label: '流量与配额' }] : []),
@@ -357,7 +359,8 @@ export default function NodeSettings({
   }
 
   async function save() {
-    if (!admin || busy.current || (!domainDraft && !billingDraft && !telemetryDirty)) return;
+    if (!admin || busy.current || (!kindDraft && !domainDraft && !billingDraft && !telemetryDirty))
+      return;
     let billing: BillingUpdate | undefined;
     try {
       if (billingDraft) billing = billingUpdate(billingDraft);
@@ -388,6 +391,8 @@ export default function NodeSettings({
         session,
         id,
         {
+          kind: kindDraft?.value,
+          expected_kind: kindDraft?.expected,
           domain: domainDraft?.value.trim(),
           expected_domain: domainDraft?.expected,
           billing,
@@ -396,6 +401,7 @@ export default function NodeSettings({
         controller.signal,
       );
       if (controller.signal.aborted) return;
+      if (result.kind !== undefined) setKindDraft(undefined);
       if (result.domain !== undefined) setDomainDraft(undefined);
       if (result.billing) {
         setSavedBilling(result.billing);
@@ -413,11 +419,12 @@ export default function NodeSettings({
         title: '节点设置已保存',
         description: next ? '监控配置等待 Agent 确认。' : undefined,
       });
-      if (result.domain !== undefined || result.billing) await onChanged();
+      if (result.kind !== undefined || result.domain !== undefined || result.billing)
+        await onChanged();
     } catch (error) {
       if (
         !controller.signal.aborted &&
-        domainDraft &&
+        (kindDraft || domainDraft) &&
         error instanceof ApiError &&
         error.status === 409
       ) {
@@ -430,7 +437,7 @@ export default function NodeSettings({
           title: '保存节点设置失败',
           description:
             error instanceof ApiError && error.status === 409
-              ? domainDraft
+              ? kindDraft || domainDraft
                 ? '配置已变更。请先放弃更改，核对最新值后重新编辑。'
                 : '配置已被其他操作修改，输入已保留。请重新读取后核对再保存。'
               : error instanceof Error
@@ -448,6 +455,7 @@ export default function NodeSettings({
   }
 
   function discard() {
+    setKindDraft(undefined);
     setDomainDraft(undefined);
     setBillingDraft(undefined);
     if (desired) {
@@ -687,6 +695,27 @@ export default function NodeSettings({
                   catalogState={catalogState}
                   onChanged={onChanged}
                 />
+              )}
+              {node && (
+                <fieldset disabled={saving} className="space-y-2">
+                  <legend className="text-(length:--text-sm) font-medium">节点类型</legend>
+                  {admin ? (
+                    <SegmentedControl
+                      label="节点类型"
+                      value={kindDraft?.value ?? node.kind}
+                      options={['vps', 'nat'].map((value) => ({ value, label: nodeKind(value) }))}
+                      onValueChange={(value) =>
+                        setKindDraft(
+                          value === node.kind
+                            ? undefined
+                            : { value, expected: kindDraft?.expected ?? node.kind },
+                        )
+                      }
+                    />
+                  ) : (
+                    <span>{nodeKind(node.kind)}</span>
+                  )}
+                </fieldset>
               )}
               {node && (
                 <Input

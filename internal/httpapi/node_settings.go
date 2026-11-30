@@ -11,6 +11,8 @@ import (
 )
 
 type NodeSettingsRequest struct {
+	Kind           *string                   `json:"kind,omitempty" enum:"vps,nat"`
+	ExpectedKind   *string                   `json:"expected_kind,omitempty" enum:"vps,nat"`
 	Domain         *string                   `json:"domain,omitempty" maxLength:"254" doc:"Public DNS hostname, or an empty string to clear."`
 	ExpectedDomain *string                   `json:"expected_domain,omitempty" maxLength:"253" doc:"Previously read domain, empty when unset. Required with domain."`
 	Billing        *inventory.BillingUpdate  `json:"billing,omitempty"`
@@ -19,6 +21,8 @@ type NodeSettingsRequest struct {
 
 func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth.Session) {
 	var body struct {
+		Kind           *string                  `json:"kind"`
+		ExpectedKind   *string                  `json:"expected_kind"`
 		Domain         *string                  `json:"domain"`
 		ExpectedDomain *string                  `json:"expected_domain"`
 		Billing        *inventory.BillingUpdate `json:"billing"`
@@ -28,11 +32,15 @@ func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth
 		return
 	}
 	id := r.PathValue("id")
-	empty := body.Domain == nil && body.Billing == nil && body.Telemetry == nil
+	empty := body.Kind == nil && body.Domain == nil && body.Billing == nil && body.Telemetry == nil
 	missingDomainField := (body.Domain == nil) != (body.ExpectedDomain == nil)
-	if r.URL.RawQuery != "" || len(id) > 128 || empty || missingDomainField {
+	if r.URL.RawQuery != "" || len(id) > 128 || empty || (body.Kind == nil) != (body.ExpectedKind == nil) || missingDomainField {
 		problem(w, auth.ErrInvalid)
 		return
+	}
+	var kind *inventory.KindUpdate
+	if body.Kind != nil {
+		kind = &inventory.KindUpdate{Value: *body.Kind, Expected: *body.ExpectedKind}
 	}
 	var domain *inventory.DomainUpdate
 	if body.Domain != nil {
@@ -51,13 +59,13 @@ func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth
 		}
 	}
 	repo, ok := a.Nodes.(interface {
-		SaveNodeSettings(context.Context, string, string, *inventory.DomainUpdate, *inventory.BillingUpdate, *v1.TelemetrySettings) (inventory.NodeSettingsResult, error)
+		SaveNodeSettings(context.Context, string, string, *inventory.KindUpdate, *inventory.DomainUpdate, *inventory.BillingUpdate, *v1.TelemetrySettings) (inventory.NodeSettingsResult, error)
 	})
 	if !ok {
 		fail(w, 503, "unavailable", "节点设置暂不可用")
 		return
 	}
-	result, err := repo.SaveNodeSettings(r.Context(), user.User.ID, id, domain, body.Billing, telemetry)
+	result, err := repo.SaveNodeSettings(r.Context(), user.User.ID, id, kind, domain, body.Billing, telemetry)
 	if err != nil {
 		problem(w, err)
 		return

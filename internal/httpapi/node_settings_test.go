@@ -49,6 +49,29 @@ func TestAggregateNodeSettings(t *testing.T) {
 	expectStatus(t, f.request("PATCH", "/api/v1/nodes/missing/settings", both, true), 404)
 }
 
+func TestNodeKindSettings(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	path := "/api/v1/nodes/" + node
+	update := map[string]any{"kind": "vps", "expected_kind": "nat"}
+	for _, bad := range []map[string]any{{"kind": "vps"}, {"expected_kind": "vps"}, {"kind": "other", "expected_kind": "nat"}, {"kind": "vps", "expected_kind": "other"}} {
+		expectStatus(t, f.request("PATCH", path+"/settings", bad, true), 400)
+	}
+	update["billing"] = map[string]any{"expected_revision": 22}
+	expectStatus(t, f.request("PATCH", path+"/settings", update, true), 409)
+	read := decodeResponse[inventory.Node](t, f.request("GET", path, nil, true), 200)
+	if read.Kind != "nat" {
+		t.Fatal(read.Kind)
+	}
+	delete(update, "billing")
+	for _, body := range []map[string]any{update, update, {"kind": "nat", "expected_kind": "vps"}} {
+		saved := decodeResponse[inventory.NodeSettingsResult](t, f.request("PATCH", path+"/settings", body, true), 200)
+		read = decodeResponse[inventory.Node](t, f.request("GET", path, nil, true), 200)
+		if saved.Kind == nil || *saved.Kind != body["kind"] || read.Kind != *saved.Kind || saved.Telemetry != nil {
+			t.Fatal(body, saved, read.Kind)
+		}
+	}
+}
 func TestNodeExpiryDate(t *testing.T) {
 	f := setup(t, "admin")
 	node, _ := f.enroll()

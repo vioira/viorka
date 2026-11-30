@@ -7,6 +7,11 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+type KindUpdate struct {
+	Value    string
+	Expected string
+}
+
 type DomainUpdate struct {
 	Value    string
 	Expected string
@@ -39,6 +44,7 @@ func NormalizeNodeDomain(raw string) (string, bool) {
 }
 
 type NodeSettingsResult struct {
+	Kind      *string               `json:"kind,omitempty" enum:"vps,nat"`
 	Domain    *string               `json:"domain,omitempty" maxLength:"253"`
 	Billing   *Billing              `json:"billing,omitempty"`
 	Telemetry *v1.TelemetrySettings `json:"telemetry,omitempty"`

@@ -11,9 +11,9 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func (s *Store) SaveNodeSettings(ctx context.Context, actor, node string, domain *inventory.DomainUpdate, billing *inventory.BillingUpdate, telemetry *v1.TelemetrySettings) (inventory.NodeSettingsResult, error) {
+func (s *Store) SaveNodeSettings(ctx context.Context, actor, node string, kind *inventory.KindUpdate, domain *inventory.DomainUpdate, billing *inventory.BillingUpdate, telemetry *v1.TelemetrySettings) (inventory.NodeSettingsResult, error) {
 	var result inventory.NodeSettingsResult
-	if domain == nil && billing == nil && telemetry == nil {
+	if kind == nil && domain == nil && billing == nil && telemetry == nil {
 		return result, auth.ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -22,6 +22,38 @@ func (s *Store) SaveNodeSettings(ctx context.Context, actor, node string, domain
 	}
 	defer tx.Rollback()
 	var changes []realtime.Change
+	if kind != nil {
+		if (kind.Value != "vps" && kind.Value != "nat") || (kind.Expected != "vps" && kind.Expected != "nat") {
+			return result, auth.ErrInvalid
+		}
+		r, err := tx.ExecContext(ctx, `UPDATE nodes SET kind=? WHERE id=? AND kind=?`, kind.Value, node, kind.Expected)
+		if err != nil {
+			return result, err
+		}
+		count, err := r.RowsAffected()
+		if err != nil {
+			return result, err
+		}
+		if count == 0 {
+			var current string
+			err := tx.QueryRowContext(ctx, `SELECT kind FROM nodes WHERE id=?`, node).Scan(&current)
+			if errors.Is(err, sql.ErrNoRows) {
+				return result, auth.ErrNotFound
+			}
+			if err != nil {
+				return result, err
+			}
+			if current != kind.Value {
+				return result, auth.ErrConflict
+			}
+		} else if kind.Value != kind.Expected {
+			if err := audit(ctx, tx, actor, "node.kind.update", "node", node); err != nil {
+				return result, err
+			}
+			changes = append(changes, realtime.Change{Kind: "node", NodeID: node})
+		}
+		result.Kind = &kind.Value
+	}
 	if domain != nil {
 		r, err := tx.ExecContext(ctx, `UPDATE nodes SET domain=? WHERE id=? AND domain=?`, domain.Value, node, domain.Expected)
 		if err != nil {
