@@ -219,7 +219,7 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner str
 	}
 	for _, c := range connections {
 		if c.ServiceID == ref.ServiceID {
-			if strings.HasPrefix(c.URL, "ss://") {
+			if !strings.HasPrefix(c.URL, "vless://") {
 				view.Reason = "unsupported_protocol"
 				return view, nil, nil
 			}

@@ -102,7 +102,7 @@ export default function PresetInspectorDrawer({
               <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                    默认 TCP 端口
+                    默认 {config.transport === 'quic' ? 'UDP' : 'TCP'} 端口
                   </dt>
                   <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground">
                     {config.port}
@@ -114,7 +114,12 @@ export default function PresetInspectorDrawer({
                     {transportLabel(config)}
                   </dd>
                 </div>
-                {config.protocol === 'shadowsocks' ? (
+                {config.transport === 'quic' ? (
+                  <div className="flex justify-between gap-3 px-3.5 py-2.5">
+                    <dt>证书域名（SNI）</dt>
+                    <dd>{config.server_name}</dd>
+                  </div>
+                ) : config.protocol === 'shadowsocks' ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                     <dt className="text-(length:--text-xs) text-text-secondary">加密方式</dt>
                     <dd className="font-mono text-(length:--text-xs) text-foreground">

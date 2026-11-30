@@ -1,5 +1,6 @@
 import { useId, useState } from 'react';
 import type { EngineService } from '@/api/engines';
+import { isQuicProtocol } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
@@ -28,6 +29,7 @@ export default function ServiceEditor({
   );
   const { toast } = useToastStack();
   const realm = engine === 'realm';
+  const quic = isQuicProtocol(service.protocol);
   const ss = service.protocol === 'shadowsocks';
   const fields: {
     key: keyof EngineService;
@@ -38,7 +40,7 @@ export default function ServiceEditor({
     { key: 'name', label: realm ? '规则名称' : '服务名称', wide: true },
     { key: 'listen_host', label: '监听 IP' },
     { key: 'listen_port', label: '监听端口', numeric: true },
-    ...(ss
+    ...(ss || quic
       ? []
       : [
           { key: 'target_host' as const, label: realm ? '转发目标 IP 或域名' : 'REALITY 握手目标' },
@@ -47,8 +49,13 @@ export default function ServiceEditor({
     ...(realm || ss
       ? []
       : [{ key: 'server_name' as const, label: '服务器名称（SNI）', wide: true }]),
+    ...(quic ? [{ key: 'certificate_id' as const, label: '节点证书标识' }] : []),
     { key: 'public_host', label: '公网 IP 或域名（可选）' },
-    { key: 'public_port', label: '公网端口（可选）', numeric: true },
+    {
+      key: 'public_port',
+      label: quic ? '公网 UDP 映射端口（可选）' : '公网端口（可选）',
+      numeric: true,
+    },
   ];
   return (
     <Drawer
@@ -84,7 +91,10 @@ export default function ServiceEditor({
             if (
               !value.name.trim() ||
               !value.listen_host ||
-              (!ss && (!value.target_host || value.target_port < 1 || value.target_port > 65535)) ||
+              (quic && !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')) ||
+              (!ss &&
+                !quic &&
+                (!value.target_host || value.target_port < 1 || value.target_port > 65535)) ||
               value.listen_port < 1 ||
               value.listen_port > 65535 ||
               Boolean(value.public_host.trim()) !== value.public_port > 0 ||
@@ -95,9 +105,11 @@ export default function ServiceEditor({
                 id: 'engine-service-validation',
                 type: 'error',
                 title: '请补全服务配置',
-                description: ss
-                  ? '请填写名称、监听地址和有效端口，公网地址与端口须同时填写。'
-                  : '名称、监听地址、目标和端口必填；REALITY 需要服务器名称。公网地址和 1–65535 端口须同时填写。',
+                description: quic
+                  ? '请检查证书标识、SNI、监听地址及端口。'
+                  : ss
+                    ? '请填写名称、监听地址和有效端口，公网地址与端口须同时填写。'
+                    : '名称、监听地址、目标和端口必填；REALITY 需要服务器名称。公网地址和 1–65535 端口须同时填写。',
               });
               return;
             }

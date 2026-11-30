@@ -547,6 +547,7 @@ export default function EnginePanel({
       {/* Service Editors */}
       {selected && !realm && (selected.preset_id || !editingService) ? (
         <PresetServiceEditor
+          capabilities={engine}
           nodeName={nodeName}
           key={selected.id}
           service={selected}

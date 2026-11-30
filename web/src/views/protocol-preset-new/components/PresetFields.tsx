@@ -1,6 +1,6 @@
 import { Plus, X } from 'lucide-react';
 import { useRef } from 'react';
-import { type PresetConfig, protocolLabel } from '@/api/protocol-presets';
+import { isQuicProtocol, type PresetConfig, protocolLabel } from '@/api/protocol-presets';
 import { shadowsocksMethods } from '@/api/shadowsocks';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -61,6 +61,8 @@ export default function PresetFields({
             onValueChange={(protocol) => patch({ protocol: protocol as PresetConfig['protocol'] })}
             options={[
               { value: 'vless', label: 'VLESS' },
+              { value: 'hysteria2', label: 'Hysteria2' },
+              { value: 'tuic', label: 'TUIC v5' },
               { value: 'shadowsocks', label: 'Shadowsocks (SS)' },
             ]}
           />
@@ -71,12 +73,12 @@ export default function PresetFields({
           {...fieldProps('name')}
           label="配置名称"
           value={value.name}
-          placeholder={value.protocol === 'shadowsocks' ? '例如 SS 8388' : '例如 VLESS Reality 443'}
+          placeholder={`例如 ${protocolLabel(value.protocol)} 443`}
           onChange={(event) => patch({ name: event.target.value })}
         />
         <Input
           {...fieldProps('port')}
-          label="默认 TCP 端口"
+          label={isQuicProtocol(value.protocol) ? '默认 UDP 端口' : '默认 TCP 端口'}
           inputMode="numeric"
           className="font-mono tabular-nums"
           value={value.port}
@@ -87,6 +89,22 @@ export default function PresetFields({
     </section>
   );
 
+  if (isQuicProtocol(value.protocol))
+    return (
+      <div className="min-w-0 space-y-5">
+        {identity}
+        <section className="rounded-(--radius-surface) border border-border bg-surface p-5">
+          <Input
+            {...fieldProps('server_name')}
+            label="证书域名（SNI）"
+            value={value.server_name}
+            placeholder="node.example.com"
+            description="QUIC / TLS，节点证书须覆盖此域名。"
+            onChange={(event) => patch({ server_name: event.target.value })}
+          />
+        </section>
+      </div>
+    );
   if (value.protocol === 'shadowsocks') {
     return (
       <div className="min-w-0 space-y-5">

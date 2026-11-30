@@ -9,7 +9,8 @@ function evaluateCompatibility(value: PresetConfig, canReference: boolean) {
     realm: 'Realm 仅支持 TCP 转发',
   };
 
-  if (value.protocol === 'shadowsocks') {
+  if (value.protocol === 'tuic') issues.xray = 'TUIC v5 仅支持 sing-box 引擎';
+  if (value.protocol !== 'vless') {
     return issues;
   } else if (value.security === 'tls') {
     const message = '当前执行链路暂未接入 TLS 证书管理';

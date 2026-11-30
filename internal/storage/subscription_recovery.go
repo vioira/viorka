@@ -97,7 +97,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	draft := proxy.Draft{Version: e.Draft.Version, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
 	credentials := map[string]engineCredential{}
 	for _, service := range command.Services {
-		v := proxy.Service{Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
+		v := proxy.Service{CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
 		for _, old := range oldTarget.Draft.Services {
 			if old.ID == service.ID {
 				v.PublicHost, v.PublicPort = old.PublicHost, old.PublicPort
@@ -105,7 +105,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 			}
 		}
 		draft.Services = append(draft.Services, v)
-		credentials[service.ID] = engineCredential{Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...)}
+		credentials[service.ID] = engineCredential{Protocol: service.Protocol, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...)}
 	}
 	if command.Routing != nil && oldTarget.Draft.Routing != nil && sameAppliedServices(oldTarget.Command, command) {
 		draft.Routing = oldTarget.Draft.Routing
@@ -182,7 +182,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 		return err
 	}
 	for _, service := range e.Draft.Services {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, node, id, service.ID, service.ListenHost, service.ListenPort); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, node, id, service.ID, service.ListenHost, service.ListenPort, v1.InboundNetwork(service.Protocol)); err != nil {
 			return err
 		}
 	}

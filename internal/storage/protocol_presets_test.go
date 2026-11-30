@@ -295,3 +295,95 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 		})
 	}
 }
+
+func TestQUICPresetMixedEngineDeployment(t *testing.T) {
+	for _, tc := range []struct{ engine, protocol string }{{"sing", "tuic"}, {"sing", "hysteria2"}, {"xray", "hysteria2"}} {
+		t.Run(tc.engine+"-"+tc.protocol, func(t *testing.T) {
+			s := engineFixture(t)
+			ctx := context.Background()
+			p, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Protocol: tc.protocol, Name: "QUIC", Transport: "quic", Security: "tls", Port: 443, ServerName: "service.example"})
+			if err != nil || !p.Referenceable || p.ReferenceIssues["realm"] == "" || (p.ReferenceIssues["xray"] == "") != (tc.protocol == "hysteria2") {
+				t.Fatal("invalid preset compatibility", err)
+			}
+			svc := sampleService("quic", 443)
+			svc.PresetID = p.ID
+			svc.CertificateID = "edge"
+			mixed := proxy.Draft{Services: []proxy.Service{sampleService("tcp", 443), svc}}
+			if _, err = s.SaveEngineDraft(ctx, "admin", tc.engine, mixed); !errors.Is(err, proxy.ErrQUICUnavailable) {
+				t.Fatal("missing capability", err)
+			}
+			if _, err = s.db.Exec("UPDATE nodes SET hysteria2_capable=1,tuic_capable=1 WHERE id='node'"); err != nil {
+				t.Fatal(err)
+			}
+			draft := saveEngine(t, s, tc.engine, mixed)
+			if _, err = s.db.Exec(`INSERT INTO port_allocations(id,node_id,public_host,public_port,private_host,private_port,transport,owner,created_at) VALUES('udp','node','example.net',443,'127.0.0.1',8443,'udp','provider','now')`); err != nil {
+				t.Fatal(err)
+			}
+			if _, err = s.EngineAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "misdirected"}); !errors.Is(err, proxy.ErrConflict) {
+				t.Fatal("conflicting UDP mapping accepted", err)
+			}
+			if _, err = s.db.Exec(`UPDATE port_allocations SET private_port=443 WHERE id='udp'`); err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.EngineAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "apply-quic"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d, err := s.ClaimEngineInbounds(ctx, "node", true, true, true, tc.protocol != "hysteria2", tc.protocol != "tuic"); err != nil || d != nil {
+				t.Fatal("dispatched to incompatible session", err)
+			}
+			d, err := s.ClaimEngineInbounds(ctx, "node", false, false, false, true, true)
+			if err != nil || d == nil || d.TaskID != task.ID || d.Engine.Validate("engine.apply") != nil {
+				t.Fatal("missing QUIC dispatch", err)
+			}
+			wire := d.Engine.Services[1]
+			if wire.Protocol != tc.protocol || wire.CertificateID != "edge" || wire.Password == "" {
+				t.Fatal("invalid typed command")
+			}
+			replyEngine(t, s, d, "running")
+			connections, err := s.EngineConnections(ctx, "admin", tc.engine)
+			if err != nil || len(connections) != 2 {
+				t.Fatal("missing mixed exports", err)
+			}
+			u, err := url.Parse(connections[1].URL)
+			if err != nil || u.Scheme != tc.protocol || u.Query().Get("sni") != wire.ServerName {
+				t.Fatal("bad export")
+			}
+			if tc.protocol == "tuic" {
+				pass, _ := u.User.Password()
+				if pass != wire.Password || u.User.Username() != wire.Uuid {
+					t.Fatal("wrong TUIC credentials")
+				}
+			} else if u.User.Username() != wire.Password {
+				t.Fatal("wrong Hysteria2 credentials")
+			}
+			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+			if err != nil || len(views) != 1 || views[0].ServiceID != "tcp" {
+				t.Fatal("mixed subscription candidates", err)
+			}
+			// Updating the shared SNI must preserve both credentials and the node-local certificate.
+			detail, err := s.ProtocolPreset(ctx, "admin", p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+			edit.Config.ServerName = "next.example"
+			preview, err := s.PreviewProtocolPreset(ctx, "admin", p.ID, edit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edit.Confirmation = preview.Confirmation
+			if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); err != nil {
+				t.Fatal(err)
+			}
+			next, err := s.ClaimEngineInbounds(ctx, "node", false, false, false, true, true)
+			if err != nil || next == nil {
+				t.Fatal("missing updated target", err)
+			}
+			after := next.Engine.Services[1]
+			if after.ServerName != edit.Config.ServerName || after.Password != wire.Password || after.Uuid != wire.Uuid || after.CertificateID != "edge" {
+				t.Fatal("update lost QUIC service identity")
+			}
+		})
+	}
+}

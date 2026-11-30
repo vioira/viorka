@@ -121,3 +121,26 @@ it('saves only Shadowsocks parameters when switching from a configured VLESS dra
   expect(presetConfig(presetDraft(saved), [])).toEqual(saved);
   expect(presetConfig({ ...draft, protocol: 'vless' }, ids).method).toBeUndefined();
 });
+
+it.each(['hysteria2', 'tuic'] as const)(
+  'saves a %s preset with only QUIC and TLS parameters',
+  (protocol) => {
+    const draft: PresetDraft = { ...base, protocol, server_name: 'edge.example' };
+    const saved = presetConfig(draft, [{ id: 1, value: 'ab' }]);
+    expect(saved).toMatchObject({
+      protocol,
+      transport: 'quic',
+      security: 'tls',
+      server_name: 'edge.example',
+      target: '',
+      short_ids: [],
+      method: undefined,
+      certificate: '',
+    });
+    expect(validatePresetDraft(draft, [])).toBeUndefined();
+    expect(validatePresetDraft({ ...draft, server_name: '192.0.2.10' }, [])?.field).toBe(
+      'server_name',
+    );
+    expect(presetConfig(presetDraft(saved), [])).toEqual(saved);
+  },
+);

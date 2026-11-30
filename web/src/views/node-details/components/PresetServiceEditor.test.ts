@@ -101,3 +101,14 @@ it('references an SS preset without retaining a VLESS handshake target or SNI', 
     server_name: '',
   });
 });
+
+it('requires the matching node capability before referencing TUIC', () => {
+  const tuic: ProtocolPreset = {
+    ...preset,
+    config: { ...preset.config, protocol: 'tuic', transport: 'quic', security: 'tls' },
+    reference_issues: { 'sing-box': '', xray: 'TUIC v5 仅支持 sing-box 引擎' },
+  };
+  expect(presetIssue(tuic, 'sing-box', { hysteria2_capable: true })).toContain('UDP');
+  expect(presetIssue(tuic, 'sing-box', { tuic_capable: true })).toBe('');
+  expect(presetIssue(tuic, 'xray', { tuic_capable: true })).toContain('sing-box');
+});

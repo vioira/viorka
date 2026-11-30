@@ -25,10 +25,10 @@
 - **后端**：Go `1.26` 模块化单体（见 `go.mod`），标准库 HTTP、`coder/websocket`、Huma v2（仅作 OpenAPI 3.1 元数据生成，不替代运行时校验）、`modernc.org/sqlite` 与 `pgx/v5`（PostgreSQL 16+）。两种数据库均按**单 Panel 进程**、单连接（`MaxOpenConns=1`）运行。
 - **前端**：React 19 + TypeScript strict + Vite 8 + React Router 8 + Tailwind CSS 4 + Arc UI（`@uiarc`）+ Ky + Vitest + Biome（pnpm 11）。Go 从 `VIORKA_WEB_DIR`（默认 `web/dist`）直接托管静态构建产物，不嵌入二进制。
 - **核心模块**：`cmd/{server,openapi}`、`internal/{app,httpapi,auth,inventory,gateway,monitoring,proxy,subscription,alerts,agentupdate,relayprobe,scheduler,settings,audit,realtime,storage}`、`internal/platform/{config,geoip,exchange}`、`protocol/v1`、`migrations/`。
-- **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v8`（`sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.relay.probe.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。
+- **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v8`（`sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.inbound.hysteria2.v1` / `engine.inbound.tuic.v1` / `engine.relay.probe.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。
 - **明确未实现 / 占位**：
   - 占位包（禁止当作已实现）：`internal/orchestrator`、`internal/telemetry`、`internal/platform/events`（仅 `doc.go`），以及未被引用的 `internal/domain`。
-  - 入站执行链支持 Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP 转发；中转仅支持单跳 Realm；订阅仅支持 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark。
+  - 入站执行链支持 Hysteria2（sing-box 和 Xray）、TUIC v5（sing-box），两种 QUIC 入站均需节点本地证书及协议能力。另支持 Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP 转发；中转仅支持单跳 Realm；订阅仅支持 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark。
   - 前端 `/topology` 为占位页（导航隐藏）；`port_allocations` 暂无独立 REST CRUD；现有 UI 仍存在部分历史非 Radix 配色/渐变待按改动逐步整改。
 
 ## 2. 仓库与架构约束

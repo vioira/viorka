@@ -53,9 +53,10 @@ func digestJSON(v any) string {
 	return hex.EncodeToString(h[:])
 }
 
-func requiresSSInbound(cmd v1.EngineCommand) bool {
+func requiresSSInbound(cmd v1.EngineCommand) bool { return requiresInbound(cmd, "shadowsocks") }
+func requiresInbound(cmd v1.EngineCommand, protocol string) bool {
 	for _, s := range cmd.Services {
-		if s.Protocol == "shadowsocks" {
+		if s.Protocol == protocol {
 			return true
 		}
 	}
@@ -92,7 +93,7 @@ func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, rev
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_targets(engine_id,revision,command_encrypted,public_snapshot,credential_encrypted,updated_by,sync_error,requires_ss_outbound,requires_ss_inbound) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET revision=excluded.revision,command_encrypted=excluded.command_encrypted,public_snapshot=excluded.public_snapshot,credential_encrypted=excluded.credential_encrypted,updated_by=excluded.updated_by,sync_error=excluded.sync_error,requires_ss_outbound=excluded.requires_ss_outbound,requires_ss_inbound=excluded.requires_ss_inbound`, t.ID, t.Revision, command, string(snapshot), credentials, t.Actor, t.Error, requiresShadowsocks(t.Command), requiresSSInbound(t.Command)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_targets(engine_id,revision,command_encrypted,public_snapshot,credential_encrypted,updated_by,sync_error,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET revision=excluded.revision,command_encrypted=excluded.command_encrypted,public_snapshot=excluded.public_snapshot,credential_encrypted=excluded.credential_encrypted,updated_by=excluded.updated_by,sync_error=excluded.sync_error,requires_ss_outbound=excluded.requires_ss_outbound,requires_ss_inbound=excluded.requires_ss_inbound,requires_hysteria2=excluded.requires_hysteria2,requires_tuic=excluded.requires_tuic`, t.ID, t.Revision, command, string(snapshot), credentials, t.Actor, t.Error, requiresShadowsocks(t.Command), requiresSSInbound(t.Command), requiresInbound(t.Command, "hysteria2"), requiresInbound(t.Command, "tuic")); err != nil {
 		return err
 	}
 	if revisionRecord {
@@ -110,7 +111,10 @@ func checkTargetPorts(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 	if err := proxy.ValidateDraft(t.Command.Name, t.Draft); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT engine_id,service_id,listen_host,listen_port FROM engine_port_reservations WHERE node_id=? UNION ALL SELECT '',id,listen_host,listen_port FROM proxy_services WHERE node_id=? UNION ALL SELECT '',id,listen_host,listen_port FROM relay_rules WHERE source_node_id=?`, t.Node, t.Node, t.Node)
+	if err := checkQUICPublicEndpoints(ctx, tx, t.ID, t.Draft); err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT engine_id,service_id,listen_host,listen_port,network FROM engine_port_reservations WHERE node_id=? UNION ALL SELECT '',id,listen_host,listen_port,'tcp' FROM proxy_services WHERE node_id=? UNION ALL SELECT '',id,listen_host,listen_port,'tcp' FROM relay_rules WHERE source_node_id=?`, t.Node, t.Node, t.Node)
 	if err != nil {
 		return err
 	}
@@ -118,14 +122,15 @@ func checkTargetPorts(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 	for rows.Next() {
 		var engine, service, host string
 		var port int
-		if err = rows.Scan(&engine, &service, &host, &port); err != nil {
+		var network string
+		if err = rows.Scan(&engine, &service, &host, &port, &network); err != nil {
 			return err
 		}
 		for _, v := range t.Draft.Services {
 			if engine == t.ID && service == v.ID {
 				continue
 			}
-			if proxy.PortsConflict(host, port, v.ListenHost, v.ListenPort) {
+			if network == v1.InboundNetwork(v.Protocol) && proxy.PortsConflict(host, port, v.ListenHost, v.ListenPort) {
 				return proxy.ErrConflict
 			}
 		}
@@ -135,7 +140,7 @@ func checkTargetPorts(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 
 func reserveTarget(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 	for _, v := range t.Draft.Services {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, t.Node, t.ID, v.ID, v.ListenHost, v.ListenPort); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, t.Node, t.ID, v.ID, v.ListenHost, v.ListenPort, v1.InboundNetwork(v.Protocol)); err != nil {
 			return err
 		}
 	}
@@ -145,7 +150,7 @@ func reserveTarget(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 // reconcileEngineTargets runs only inside the authenticated online gateway claim.
 // There is at most one active operation per engine. Offline edits create no tasks.
 func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT t.engine_id FROM engine_targets t JOIN engines e ON e.id=t.engine_id JOIN nodes n ON n.id=e.node_id WHERE e.node_id=? AND n.state='online' AND n.engine_capable=1 AND (t.requires_ss_inbound=0 OR n.ss_inbound_capable=1) AND (t.requires_ss_outbound=0 OR n.ss_outbound_capable=1) AND n.os='linux' AND e.ownership='managed' AND t.revision>e.observed_revision AND t.sync_error='' AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched') AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) ORDER BY e.id LIMIT 3`, node)
+	rows, err := tx.QueryContext(ctx, `SELECT t.engine_id FROM engine_targets t JOIN engines e ON e.id=t.engine_id JOIN nodes n ON n.id=e.node_id WHERE e.node_id=? AND n.state='online' AND n.engine_capable=1 AND (t.requires_hysteria2=0 OR n.hysteria2_capable=1) AND (t.requires_tuic=0 OR n.tuic_capable=1) AND (t.requires_ss_inbound=0 OR n.ss_inbound_capable=1) AND (t.requires_ss_outbound=0 OR n.ss_outbound_capable=1) AND n.os='linux' AND e.ownership='managed' AND t.revision>e.observed_revision AND t.sync_error='' AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched') AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) ORDER BY e.id LIMIT 3`, node)
 	if err != nil {
 		return false, err
 	}
@@ -214,7 +219,7 @@ func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node str
 		if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,'engine.apply',?,?,'queued','{}',?,?,?,10)`, task, node, "sync-"+task, t.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound) SELECT ?,engine_id,-1,command_encrypted,public_snapshot,credential_encrypted,'engine.apply',revision,'{}',requires_ss_outbound,requires_ss_inbound FROM engine_targets WHERE engine_id=?`, task, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic) SELECT ?,engine_id,-1,command_encrypted,public_snapshot,credential_encrypted,'engine.apply',revision,'{}',requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic FROM engine_targets WHERE engine_id=?`, task, id); err != nil {
 			return false, err
 		}
 		if err = audit(ctx, tx, t.Actor, "engine.sync", "engine", id); err != nil {
@@ -292,7 +297,7 @@ func refreshEngineReservations(ctx context.Context, tx *sql.Tx, id, node string)
 	// Draft edits can have become invalid after a shared preset change. Reserve
 	// what is still free, while target validation continues to reject conflicts.
 	for _, v := range services {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, node, id, v.ID, v.ListenHost, v.ListenPort); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, node, id, v.ID, v.ListenHost, v.ListenPort, v1.InboundNetwork(v.Protocol)); err != nil {
 			return err
 		}
 	}

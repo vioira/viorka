@@ -71,7 +71,7 @@ func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, ow
 			return nil, err
 		}
 		for _, c := range connections {
-			if strings.HasPrefix(c.URL, "ss://") {
+			if !strings.HasPrefix(c.URL, "vless://") {
 				continue
 			}
 			view, _, err := subscriptionConnection(e, c)

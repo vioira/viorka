@@ -3,7 +3,8 @@ import { apiRequest } from './client';
 import { taskStates } from './node-tasks';
 import type { EngineRouting } from './outbounds';
 export interface EngineService {
-  protocol?: 'shadowsocks';
+  protocol?: 'shadowsocks' | 'hysteria2' | 'tuic';
+  certificate_id?: string;
   method?: string;
   preset_id?: string;
   port_override?: number;
@@ -28,6 +29,8 @@ export interface EngineDraft {
   updated_at: string;
 }
 export interface EngineRecord {
+  hysteria2_capable?: boolean;
+  tuic_capable?: boolean;
   reenrollment_check?: '' | 'pending' | 'unsupported' | 'failed' | 'mismatch';
   published_draft: EngineDraft | null;
   published_revision: number;

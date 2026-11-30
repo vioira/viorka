@@ -46,7 +46,7 @@ func engineAccess(ctx context.Context, q engineQuery, actor, node string, manage
 	return nil
 }
 
-const engineColumns = `coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
+const engineColumns = `(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
  WHEN n.state='online' AND (n.engine_capable=0 OR n.os!='linux' OR n.arch NOT IN ('amd64','arm64')) THEN 'unsupported'
  WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'pending' END
  FROM subscription_restore_engines r JOIN nodes n ON n.id=e.node_id LEFT JOIN tasks t ON t.id=r.task_id
@@ -58,7 +58,7 @@ const engineColumns = `coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'misma
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.Hysteria2Capable, &e.TUICCapable, &e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}
@@ -175,6 +175,11 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		}
 		d.Services[i] = proxy.ResolvePreset(service, p.Config)
 	}
+	for _, svc := range d.Services {
+		if !svc.PendingDelete && (svc.Protocol == "hysteria2" && !e.Hysteria2Capable || svc.Protocol == "tuic" && !e.TUICCapable) {
+			return proxy.Draft{}, proxy.ErrQUICUnavailable
+		}
+	}
 	if e.Name == "realm" {
 		if err = protectRelayRules(ctx, tx, id, d); err != nil {
 			return proxy.Draft{}, err
@@ -231,7 +236,7 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		for _, next := range d.Services {
 			if next.ID == old.ID {
 				present = true
-			} else if proxy.PortsConflict(next.ListenHost, next.ListenPort, old.ListenHost, old.ListenPort) {
+			} else if v1.InboundNetwork(next.Protocol) == v1.InboundNetwork(old.Protocol) && proxy.PortsConflict(next.ListenHost, next.ListenPort, old.ListenHost, old.ListenPort) {
 				return proxy.Draft{}, proxy.ErrConflict
 			}
 		}
@@ -241,7 +246,7 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		reserved = append(reserved, old)
 	}
 	// Check the shared reservation space, including legacy proxy/relay listeners.
-	rows, err := tx.QueryContext(ctx, `SELECT listen_host,listen_port FROM engine_port_reservations WHERE node_id=? AND engine_id!=? UNION ALL SELECT listen_host,listen_port FROM proxy_services WHERE node_id=? UNION ALL SELECT listen_host,listen_port FROM relay_rules WHERE source_node_id=?`, e.NodeID, id, e.NodeID, e.NodeID)
+	rows, err := tx.QueryContext(ctx, `SELECT listen_host,listen_port,network FROM engine_port_reservations WHERE node_id=? AND engine_id!=? UNION ALL SELECT listen_host,listen_port,'tcp' FROM proxy_services WHERE node_id=? UNION ALL SELECT listen_host,listen_port,'tcp' FROM relay_rules WHERE source_node_id=?`, e.NodeID, id, e.NodeID, e.NodeID)
 	if err != nil {
 		return proxy.Draft{}, err
 	}
@@ -249,11 +254,12 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	for rows.Next() {
 		var host string
 		var port int
-		if err = rows.Scan(&host, &port); err != nil {
+		var network string
+		if err = rows.Scan(&host, &port, &network); err != nil {
 			break
 		}
 		for _, v := range d.Services {
-			if proxy.PortsConflict(host, port, v.ListenHost, v.ListenPort) {
+			if network == v1.InboundNetwork(v.Protocol) && proxy.PortsConflict(host, port, v.ListenHost, v.ListenPort) {
 				conflict = true
 			}
 		}
@@ -272,7 +278,7 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		return proxy.Draft{}, err
 	}
 	for _, v := range reserved {
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING`, e.NodeID, id, v.ID, v.ListenHost, v.ListenPort); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, e.NodeID, id, v.ID, v.ListenHost, v.ListenPort, v1.InboundNetwork(v.Protocol)); err != nil {
 			return proxy.Draft{}, err
 		}
 	}

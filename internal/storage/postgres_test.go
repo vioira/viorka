@@ -143,6 +143,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"engine_endpoint", TestPublicEndpointApplyDoesNotDispatch},
 		{"engine_summaries", TestNodeEngineSummariesRespectGrantsAndInstallation},
 		{"engine_configuration", TestEngineConfigurationReadIsScopedAndDoesNotApply},
+		{"quic_inbounds", TestQUICPresetMixedEngineDeployment},
 		{"ss_inbound", TestShadowsocksPresetDeployment},
 		{"shadowsocks_preset", TestShadowsocksPresetLifecycle},
 		{"preset_sync", TestPresetSyncOfflineLatestAndOverrides},

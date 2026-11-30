@@ -115,7 +115,7 @@ export default function NewProtocolPresetPage() {
 
   const referenceable =
     !issue &&
-    (value.protocol === 'shadowsocks' ||
+    (value.protocol !== 'vless' ||
       (value.transport === 'tcp' &&
         value.security === 'reality' &&
         value.site === 'external' &&

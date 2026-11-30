@@ -2,6 +2,7 @@ import { KeyRound, Pencil, Trash2, Undo2, Waypoints } from 'lucide-react';
 import { useId } from 'react';
 import { Link } from 'react-router';
 import type { EngineService } from '@/api/engines';
+import { isQuicProtocol, protocolLabel } from '@/api/protocol-presets';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -58,7 +59,7 @@ export default function EngineServiceTable({
           <p className="font-medium text-foreground">{service.name}</p>
           {!realm && (
             <div className="flex flex-wrap items-center gap-1.5 text-(length:--text-xs) text-text-secondary">
-              <span>{service.protocol === 'shadowsocks' ? 'Shadowsocks' : 'VLESS'}</span>
+              <span>{protocolLabel(service.protocol ?? 'vless')}</span>
               {service.preset_id && (
                 <Badge size="sm" tone="neutral">
                   预设
@@ -94,12 +95,18 @@ export default function EngineServiceTable({
           <dt className="text-text-secondary">监听</dt>
           <dd className="font-mono">{endpoint(service.listen_host, service.listen_port)}</dd>
           <dt className="text-text-secondary">
-            {service.protocol === 'shadowsocks' ? '加密方式' : '目标'}
+            {service.protocol === 'shadowsocks'
+              ? '加密方式'
+              : isQuicProtocol(service.protocol)
+                ? '证书标识'
+                : '目标'}
           </dt>
           <dd className="font-mono">
             {service.protocol === 'shadowsocks'
               ? service.method
-              : endpoint(service.target_host, service.target_port)}
+              : isQuicProtocol(service.protocol)
+                ? service.certificate_id
+                : endpoint(service.target_host, service.target_port)}
           </dd>
           {!realm && service.server_name && service.server_name !== service.target_host && (
             <>
@@ -149,7 +156,7 @@ export default function EngineServiceTable({
                   </button>
                 );
               }
-              if (info.enabled && !service.pending_delete && service.protocol !== 'shadowsocks') {
+              if (info.enabled && !service.pending_delete && !service.protocol) {
                 return (
                   <Button size="sm" variant="ghost" onClick={(e) => info.onAdd(e.currentTarget)}>
                     <Waypoints size={14} strokeWidth={1.75} aria-hidden="true" />

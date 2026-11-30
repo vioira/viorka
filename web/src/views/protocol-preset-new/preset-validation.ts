@@ -1,4 +1,4 @@
-import type { PresetConfig } from '@/api/protocol-presets';
+import { isQuicProtocol, type PresetConfig } from '@/api/protocol-presets';
 import { shadowsocksMethods } from '@/api/shadowsocks';
 import { validDNSHost, validHost } from '@/utils/endpoint-host';
 
@@ -35,17 +35,18 @@ export function presetDraft(config: PresetConfig): PresetDraft {
 }
 
 export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): PresetConfig {
-  if (draft.protocol === 'shadowsocks') {
+  const quic = isQuicProtocol(draft.protocol);
+  if (quic || draft.protocol === 'shadowsocks') {
     return {
       protocol: draft.protocol,
       name: draft.name,
       port: Number(draft.port),
-      method: draft.method,
-      transport: 'tcp',
-      security: '',
+      method: quic ? undefined : draft.method,
+      transport: quic ? 'quic' : 'tcp',
+      security: quic ? 'tls' : '',
       site: '',
       target: '',
-      server_name: '',
+      server_name: quic ? draft.server_name : '',
       short_ids: [],
       fingerprint: '',
       certificate: '',
@@ -73,7 +74,11 @@ export function validatePresetDraft(draft: PresetDraft, shortIDs: ShortIDField[]
   )
     return { field: 'name', message: '配置名称须为 1 至 128 字节，请去掉首尾空白或控制字符。' };
   if (!/^\d{1,5}$/.test(draft.port) || Number(draft.port) < 1 || Number(draft.port) > 65535)
-    return { field: 'port', message: '默认 TCP 端口须为 1 至 65535 的十进制整数。' };
+    return { field: 'port', message: '默认端口须为 1 至 65535 的十进制整数。' };
+  if (isQuicProtocol(draft.protocol))
+    return validDNSHost(draft.server_name)
+      ? undefined
+      : { field: 'server_name', message: '请填写节点证书覆盖的域名。' };
   if (draft.protocol === 'shadowsocks') {
     return shadowsocksMethods.includes(draft.method ?? '')
       ? undefined

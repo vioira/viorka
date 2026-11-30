@@ -23,6 +23,9 @@ func (s *Store) ClaimEngineOperations(ctx context.Context, node string, sessionS
 	return s.ClaimNegotiatedEngines(ctx, node, sessionSupportsSS, false, false)
 }
 func (s *Store) ClaimNegotiatedEngines(ctx context.Context, node string, sessionSupportsSS, probe, ssInbound bool) (*v1.TaskDispatch, error) {
+	return s.ClaimEngineInbounds(ctx, node, sessionSupportsSS, probe, ssInbound, false, false)
+}
+func (s *Store) ClaimEngineInbounds(ctx context.Context, node string, sessionSupportsSS, probe, ssInbound, hysteria2, tuic bool) (*v1.TaskDispatch, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -45,7 +48,7 @@ func (s *Store) ClaimNegotiatedEngines(ctx context.Context, node string, session
 	var d v1.TaskDispatch
 	var encrypted, deadline string
 	var attempt uint64
-	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1 AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1)) AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1)) AND (?=1 OR NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id)) AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update')) AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?) AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, sessionSupportsSS, ssInbound, probe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
+	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1 AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1)) AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1)) AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1)) AND (o.requires_tuic=0 OR (n.tuic_capable=1 AND ?=1)) AND (?=1 OR NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id)) AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update')) AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?) AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, sessionSupportsSS, ssInbound, hysteria2, tuic, probe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
 	if errors.Is(err, sql.ErrNoRows) {
 		if changed || checkQueued {
 			return nil, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node}, realtime.Change{Kind: "engines", NodeID: node}, realtime.Change{Kind: "tasks", NodeID: node})
@@ -315,7 +318,7 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 					return err
 				}
 				for _, service := range retained {
-					if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port) VALUES(?,?,?,?,?)`, node, id, service.ID, service.ListenHost, service.ListenPort); err != nil {
+					if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES(?,?,?,?,?,?)`, node, id, service.ID, service.ListenHost, service.ListenPort, v1.InboundNetwork(service.Protocol)); err != nil {
 						return err
 					}
 				}

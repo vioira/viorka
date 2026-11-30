@@ -8,8 +8,8 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 | 引擎 | 固定版本 | 适用平台 | 当前托管入站能力 |
 | --- | --- | --- | --- |
-| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
-| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
+| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
+| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Hysteria2、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
 | `realm` | `2.9.6` | `linux/amd64`、`linux/arm64` | TCP 端口转发与单跳托管中转（不直接导出代理协议节点） |
 
 约束边界：
@@ -17,7 +17,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 - 每台节点每种引擎最多 **1 个**托管实例，三种引擎可共存；单个引擎实例最多 **32 个**服务（`MaxServices = 32`）。
 - 仅支持 Linux `amd64`/`arm64` + root + systemd/OpenRC 节点；第三方同类进程/服务只读发现，检测到冲突时拒绝安装或接管。
 - 合法引擎操作：`engine.install`、`engine.upgrade`、`engine.start`、`engine.stop`、`engine.uninstall`、`engine.apply`、`engine.inspect`、`engine.recover`。
-- **尚未实现的入站协议**：`xhttp` / `ws` 传输、TLS 自签/ACME 证书、本地回落 REALITY 站点、非 `chrome` 指纹，以及 VMess / Trojan / Hysteria2 / TUIC。
+- **尚未实现的入站协议**：`xhttp` / `ws` 传输、TLS 自签/ACME 证书、本地回落 REALITY 站点、非 `chrome` 指纹，以及 VMess / Trojan。
 
 ## 草稿、期望目标与观测状态
 
@@ -38,7 +38,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 实现位于 `internal/proxy/presets.go`、`internal/storage/protocol_presets.go` 与 `internal/httpapi/protocol_presets.go`：
 
-- `GET /api/v1/protocol-presets` 列出共享 VLESS 和 Shadowsocks（SS）协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，支持按服务覆盖 `PortOverride` 与 `SNIOverride`。
+- `GET /api/v1/protocol-presets` 列出共享 VLESS、Shadowsocks（SS）、Hysteria2 和 TUIC v5 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，支持按服务覆盖 `PortOverride` 与 `SNIOverride`。
 - 预设校验器允许记录完整字段，但 `PresetReferenceIssue` 在引擎引用阶段严格阻断未落地的组合，VLESS 仅允许引用 `protocol=vless`、`transport=tcp`、`security=reality`、`site=external`、`fingerprint=chrome`。
 - 管理员或 `operator` 更新预设时，先将详情返回的 `base_digest` 与修改后的配置提交到 `POST /api/v1/protocol-presets/{id}/preview`，再携带同一配置、`base_digest` 和预览返回的 `confirmation` 调用 `PUT /api/v1/protocol-presets/{id}`。服务端复核影响范围及操作人对全部关联节点的引擎管理权。
 
@@ -54,3 +54,11 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 - 节点引擎管理/导出权限按 `engine_node_grants` 精细控制（`PUT /api/v1/nodes/{id}/engine-access`，仅管理员可分配）；`GET /api/v1/proxy/services` 以单次分页查询展示当前用户已授权的服务与关联中转状态，实际创建与发布仍在对应节点详情页完成。
 - 本地单元测试覆盖模型、端口冲突、加密、任务状态机与配置校验；真实 Linux `amd64`/`arm64` 主机上的 systemd/OpenRC 启停、回滚与外部客户端连通性须另行实机验收。
+
+## Hysteria2 与 TUIC v5
+
+在协议配置中填写默认 UDP 端口及证书域名（SNI）。节点服务引用预设后填写本地证书标识。
+
+默认目录为 `/etc/viorka-agent/certificates`，可在 Agent 进程本地通过 `VIORKA_ENGINE_TLS_DIR` 指定其他绝对目录。每个证书标识对应一个子目录，例如 `edge`。将可信证书链保存为 `edge/fullchain.pem`，配对私钥保存为 `edge/privkey.pem`（0600）。目录由管理员管理，禁止组或其他用户写入，证书与私钥使用常规文件。首次配置后重新连接 Agent，使 Panel 取得 UDP 入站能力。签发与续期由节点管理员负责。
+
+NAT 节点登记实际的公网 UDP 映射。连接地址可以是 IP，客户端仍按预设 SNI 验证证书。Hysteria2 由 sing-box 或 Xray 承载，TUIC v5 使用 sing-box。成功应用后有导出权限的用户可获得直连链接。每个服务独立生成密码，TUIC 另带 UUID。公网 UDP 可达性需要从节点外验证。两种协议当前均仅提供直连，不参与订阅或 Realm 中转。

@@ -1,11 +1,11 @@
 import { useId, useState } from 'react';
 import type { EngineService } from '@/api/engines';
-import type { ProtocolPreset } from '@/api/protocol-presets';
+import { isQuicProtocol, type ProtocolPreset } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import PresetPicker, { presetIssue } from './PresetPicker';
+import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 
 export function referenceService(
   service: EngineService,
@@ -13,25 +13,27 @@ export function referenceService(
   nodeName: string,
 ): EngineService {
   const split = preset.config.target.lastIndexOf(':');
-  const shadowsocks = preset.config.protocol === 'shadowsocks';
+  const vless = preset.config.protocol === 'vless';
   return {
     ...service,
     preset_id: preset.id,
-    protocol: shadowsocks ? 'shadowsocks' : undefined,
+    protocol: preset.config.protocol === 'vless' ? undefined : preset.config.protocol,
+    certificate_id: isQuicProtocol(preset.config.protocol) ? service.certificate_id : undefined,
     method: preset.config.method,
     port_override: undefined,
     sni_override: undefined,
     name: `${nodeName}-${preset.config.name}`,
     listen_port: preset.config.port,
     server_name: preset.config.server_name,
-    target_host: shadowsocks ? '' : preset.config.target.slice(0, split).replace(/^\[|\]$/g, ''),
-    target_port: shadowsocks ? 0 : Number(preset.config.target.slice(split + 1)),
+    target_host: !vless ? '' : preset.config.target.slice(0, split).replace(/^\[|\]$/g, ''),
+    target_port: !vless ? 0 : Number(preset.config.target.slice(split + 1)),
   };
 }
 
 export default function PresetServiceEditor({
   service,
   engine,
+  capabilities,
   editing,
   nodeName,
   returnFocus,
@@ -40,6 +42,7 @@ export default function PresetServiceEditor({
 }: {
   service: EngineService;
   engine: string;
+  capabilities: InboundCapabilities;
   editing: boolean;
   nodeName: string;
   returnFocus: () => void;
@@ -59,7 +62,8 @@ export default function PresetServiceEditor({
   const listenPort = port ? Number(port) : (preset?.config.port ?? value.listen_port);
   const publicPort = followServicePort ? listenPort : value.public_port;
   const { toast } = useToastStack();
-  const ready = preset !== null && !presetIssue(preset, engine);
+  const quic = isQuicProtocol(preset?.config.protocol);
+  const ready = preset !== null && !presetIssue(preset, engine, capabilities);
   return (
     <Dialog
       open
@@ -93,6 +97,15 @@ export default function PresetServiceEditor({
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready || !preset) return;
+            if (quic && !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')) {
+              toast({
+                id: 'engine-service-validation',
+                type: 'error',
+                title: '请填写节点证书标识',
+                description: '标识须为 1 至 64 位字母、数字、下划线或连字符。',
+              });
+              return;
+            }
             const serverName = preset.config.server_name;
             if (
               !value.name.trim() ||
@@ -125,6 +138,7 @@ export default function PresetServiceEditor({
           }}
         >
           <PresetPicker
+            capabilities={capabilities}
             engine={engine}
             value={value.preset_id ?? ''}
             onResolve={setPreset}
@@ -171,6 +185,15 @@ export default function PresetServiceEditor({
               </p>
             )}
           </div>
+          {quic && (
+            <Input
+              label="节点证书标识"
+              description="填写节点证书目录中的名称，例如 edge。"
+              value={value.certificate_id ?? ''}
+              maxLength={64}
+              onChange={(event) => setValue({ ...value, certificate_id: event.target.value })}
+            />
+          )}
           <fieldset className="min-w-0 space-y-3">
             <legend className="font-medium text-foreground">公网入口（可选）</legend>
             <p className="text-(length:--text-xs) text-text-secondary">
@@ -184,7 +207,7 @@ export default function PresetServiceEditor({
                 onChange={(event) => setValue({ ...value, public_host: event.target.value })}
               />
               <Input
-                label="公网端口"
+                label={quic ? '公网 UDP 映射端口' : '公网端口'}
                 value={publicPort || ''}
                 inputMode="numeric"
                 maxLength={5}

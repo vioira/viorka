@@ -22,6 +22,7 @@ import (
 
 type EngineAction = proxy.Action
 type engineCredential struct {
+	Protocol   string   `json:"protocol,omitempty"`
 	Password   string   `json:"password,omitempty"`
 	UUID       string   `json:"uuid"`
 	PrivateKey string   `json:"private_key"`
@@ -33,7 +34,7 @@ func shadowsocksCredential(method string, current engineCredential) (engineCrede
 	if size < 0 {
 		return engineCredential{}, proxy.ErrInvalid
 	}
-	if v1.ValidShadowsocksPassword(method, current.Password) {
+	if !v1.IsQUICInbound(current.Protocol) && current.UUID == "" && v1.ValidShadowsocksPassword(method, current.Password) {
 		return current, nil
 	}
 	if size == 0 {
@@ -45,17 +46,40 @@ func shadowsocksCredential(method string, current engineCredential) (engineCrede
 	}
 	return engineCredential{Password: base64.StdEncoding.EncodeToString(key)}, nil
 }
+func randomServiceUUID() (string, error) {
+	var id [16]byte
+	if _, err := rand.Read(id[:]); err != nil {
+		return "", err
+	}
+	id[6] = id[6]&15 | 64
+	id[8] = id[8]&63 | 128
+	return fmt.Sprintf("%x-%x-%x-%x-%x", id[:4], id[4:6], id[6:8], id[8:10], id[10:]), nil
+}
+
+func quicCredential(protocol string, current engineCredential) (engineCredential, error) {
+	if current.Protocol == protocol && current.Password != "" && (protocol != "tuic" || current.UUID != "") {
+		return current, nil
+	}
+	cred := engineCredential{Protocol: protocol, Password: auth.Random()}
+	if protocol == "tuic" {
+		id, err := randomServiceUUID()
+		if err != nil {
+			return engineCredential{}, err
+		}
+		cred.UUID = id
+	}
+	return cred, nil
+}
+
 func newEngineCredential(shortIDs []string) (engineCredential, error) {
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
 		return engineCredential{}, err
 	}
-	b := make([]byte, 16)
-	if _, err = rand.Read(b); err != nil {
+	uuid, err := randomServiceUUID()
+	if err != nil {
 		return engineCredential{}, err
 	}
-	b[6] = (b[6] & 15) | 64
-	b[8] = (b[8] & 63) | 128
 	if len(shortIDs) == 0 {
 		short := make([]byte, 8)
 		if _, err = rand.Read(short); err != nil {
@@ -63,7 +87,7 @@ func newEngineCredential(shortIDs []string) (engineCredential, error) {
 		}
 		shortIDs = []string{hex.EncodeToString(short)}
 	}
-	return engineCredential{UUID: fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:]), PrivateKey: base64.RawURLEncoding.EncodeToString(key.Bytes()), ShortIDs: shortIDs}, nil
+	return engineCredential{UUID: uuid, PrivateKey: base64.RawURLEncoding.EncodeToString(key.Bytes()), ShortIDs: shortIDs}, nil
 }
 func (s *Store) InstallEngine(ctx context.Context, actor, node, name string, a EngineAction) (scheduler.Task, error) {
 	if !proxy.ValidEngine(name) || a.Operation != "engine.install" {
@@ -273,7 +297,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				if err != nil {
 					return scheduler.Task{}, err
 				}
-				if !p.Referenceable || name == "realm" {
+				if proxy.PresetReferenceIssue(name, p.Config) != "" {
 					return scheduler.Task{}, proxy.ErrPresetUnsupported
 				}
 				shortIDs = p.Config.ShortIDs
@@ -287,25 +311,27 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred = engineCredential{}
 				rotated = true
 			}
-			if v.Protocol == "shadowsocks" {
+			if v1.IsQUICInbound(v.Protocol) {
+				if v.Protocol == "tuic" && !e.TUICCapable || v.Protocol == "hysteria2" && !e.Hysteria2Capable {
+					return scheduler.Task{}, proxy.ErrQUICUnavailable
+				}
+				cred, err = quicCredential(v.Protocol, cred)
+			} else if v.Protocol == "shadowsocks" {
 				if !ssInbound {
 					return scheduler.Task{}, proxy.ErrShadowsocksInboundUnavailable
 				}
 				cred, err = shadowsocksCredential(v.Method, cred)
-				if err != nil {
-					return scheduler.Task{}, err
-				}
-			} else if name != "realm" && cred.UUID == "" {
+			} else if name != "realm" && cred.PrivateKey == "" {
 				cred, err = newEngineCredential(shortIDs)
-				if err != nil {
-					return scheduler.Task{}, err
-				}
+			}
+			if err != nil {
+				return scheduler.Task{}, err
 			}
 			if len(shortIDs) > 0 {
 				cred.ShortIDs = shortIDs
 			}
 			credentials[v.ID] = cred
-			cmd.Services = append(cmd.Services, &v1.EngineService{Protocol: v.Protocol, Method: v.Method, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)})
+			cmd.Services = append(cmd.Services, &v1.EngineService{CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)})
 		}
 		if err = proxy.ValidateDraft(name, e.Draft); err != nil {
 			return scheduler.Task{}, err
@@ -340,6 +366,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		// Public endpoints are Panel metadata, absent from the wire command.
 		// Only skip dispatch when the same target is already confirmed healthy.
 		if !a.RestorePrevious && a.RotateServiceID == "" && readErr == nil && previous.Error == "" && previous.Revision <= e.ObservedRevision && canonicalCommand(previous.Command) == canonicalCommand(cmd) {
+			if err = checkQUICPublicEndpoints(ctx, tx, id, target.Draft); err != nil {
+				return scheduler.Task{}, err
+			}
 			metadata, marshalErr := json.Marshal(target.Draft)
 			if marshalErr != nil {
 				return scheduler.Task{}, marshalErr
@@ -425,7 +454,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

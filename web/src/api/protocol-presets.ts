@@ -3,10 +3,10 @@ import { apiRequest } from './client';
 
 export interface PresetConfig {
   name: string;
-  protocol: 'vless' | 'shadowsocks';
+  protocol: 'vless' | 'shadowsocks' | 'hysteria2' | 'tuic';
   method?: string;
   port: number;
-  transport: 'xhttp' | 'tcp' | 'ws';
+  transport: 'xhttp' | 'tcp' | 'ws' | 'quic';
   security: 'reality' | 'tls' | '';
   site: 'local' | 'external' | '';
   target: string;
@@ -35,12 +35,18 @@ export const createProtocolPreset = (config: PresetConfig, session: Session) =>
     json: config,
     csrfToken: session.csrf_token,
   });
+export const isQuicProtocol = (protocol?: string) =>
+  protocol === 'hysteria2' || protocol === 'tuic';
 export const protocolLabel = (protocol: PresetConfig['protocol']) =>
-  protocol === 'shadowsocks' ? 'Shadowsocks (SS)' : 'VLESS';
+  ({ vless: 'VLESS', shadowsocks: 'Shadowsocks (SS)', hysteria2: 'Hysteria2', tuic: 'TUIC v5' })[
+    protocol
+  ];
 export const transportLabel = ({ protocol, transport }: PresetConfig) =>
   protocol === 'shadowsocks'
     ? 'TCP'
-    : ({ tcp: 'TCP (RAW + Vision)', xhttp: 'XHTTP', ws: 'WebSocket' }[transport] ?? transport);
+    : ({ quic: 'QUIC (UDP)', tcp: 'TCP (RAW + Vision)', xhttp: 'XHTTP', ws: 'WebSocket' }[
+        transport
+      ] ?? transport);
 
 export interface PresetDetail extends ProtocolPreset {
   digest: string;

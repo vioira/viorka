@@ -12,17 +12,33 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 
-export function presetIssue(preset: ProtocolPreset, engine: string) {
+export type InboundCapabilities = { hysteria2_capable?: boolean; tuic_capable?: boolean };
+export function presetIssue(
+  preset: ProtocolPreset,
+  engine: string,
+  capabilities?: InboundCapabilities,
+) {
+  const issue = preset.reference_issues?.[engine];
+  if (issue === '') {
+    const p = preset.config.protocol;
+    if (
+      (p === 'hysteria2' && !capabilities?.hysteria2_capable) ||
+      (p === 'tuic' && !capabilities?.tuic_capable)
+    )
+      return '节点未声明此 UDP 入站能力，请检查 Agent 版本及本地证书目录';
+  }
   return preset.reference_issues?.[engine] ?? '尚未确认当前引擎兼容性，请刷新协议配置';
 }
 
 export default function PresetPicker({
   engine,
+  capabilities,
   value,
   onSelect,
   onResolve,
 }: {
   engine: string;
+  capabilities: InboundCapabilities;
   value: string;
   onSelect: (preset: ProtocolPreset) => void;
   onResolve: (preset: ProtocolPreset | null) => void;
@@ -74,7 +90,7 @@ export default function PresetPicker({
     }
   }, [value, items, selected, next, loading, load]);
   const status = selected
-    ? presetIssue(selected, engine)
+    ? presetIssue(selected, engine, capabilities)
     : value && items?.length !== 0
       ? '引用配置尚未读取，请加载更多或刷新。'
       : '';
@@ -100,7 +116,7 @@ export default function PresetPicker({
             }
             disabled={items === null || items.length === 0}
             options={(items ?? []).map((preset) => {
-              const reason = presetIssue(preset, engine);
+              const reason = presetIssue(preset, engine, capabilities);
               return {
                 value: preset.id,
                 label: `${preset.config.name} / ${protocolLabel(preset.config.protocol)} / ${transportLabel(preset.config)}${reason ? `（${reason}）` : ''}`,
@@ -109,7 +125,7 @@ export default function PresetPicker({
             })}
             onValueChange={(id) => {
               const preset = items?.find((item) => item.id === id);
-              if (preset && !presetIssue(preset, engine)) onSelect(preset);
+              if (preset && !presetIssue(preset, engine, capabilities)) onSelect(preset);
             }}
             description={
               selected

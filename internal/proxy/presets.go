@@ -12,12 +12,13 @@ import (
 )
 
 var ErrShadowsocksInboundUnavailable = errors.New("agent lacks Shadowsocks inbound capability")
+var ErrQUICUnavailable = errors.New("node lacks required UDP inbound capability")
 var ErrPresetUnsupported = errors.New("protocol preset cannot be referenced by this engine")
 
 // PresetConfig contains reusable, non-secret configuration, never node credentials.
 type PresetConfig struct {
 	Name        string   `json:"name"`
-	Protocol    string   `json:"protocol" enum:"vless,shadowsocks"`
+	Protocol    string   `json:"protocol" enum:"vless,shadowsocks,hysteria2,tuic"`
 	Method      string   `json:"method,omitempty" doc:"Shadowsocks encryption method. Required for Shadowsocks presets only."`
 	Port        int      `json:"port" minimum:"1" maximum:"65535"`
 	Transport   string   `json:"transport"`
@@ -42,6 +43,12 @@ type Preset struct {
 func ValidatePreset(p PresetConfig) error {
 	if len(p.Name) < 1 || len(p.Name) > 128 || strings.TrimSpace(p.Name) != p.Name || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 || p.Port < 1 || p.Port > 65535 {
 		return ErrInvalid
+	}
+	if v1.IsQUICInbound(p.Protocol) {
+		if p.Transport != "quic" || p.Security != "tls" || !validEndpointHost(p.ServerName) || net.ParseIP(p.ServerName) != nil || p.Method != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.CDNHost != "" || p.Path != "" {
+			return ErrInvalid
+		}
+		return nil
 	}
 	if p.Protocol == "shadowsocks" {
 		if v1.ShadowsocksKeySize(p.Method) < 0 || p.Transport != "tcp" || p.Security != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.ServerName != "" || p.CDNHost != "" || p.Path != "" {
@@ -126,7 +133,10 @@ func PresetReferenceIssue(engine string, p PresetConfig) string {
 	if ValidatePreset(p) != nil {
 		return "协议配置参数无效，请重新创建配置"
 	}
-	if p.Protocol == "shadowsocks" {
+	if p.Protocol == "tuic" && engine != "sing-box" {
+		return "TUIC v5 仅支持 sing-box 引擎"
+	}
+	if p.Protocol == "shadowsocks" || v1.IsQUICInbound(p.Protocol) {
 		return ""
 	}
 	if p.Transport == "xhttp" && engine == "sing-box" {
@@ -166,7 +176,7 @@ func PresetReferenceable(p PresetConfig) bool {
 // ResolvePreset applies inheritance without inferring overrides from equal values.
 func ResolvePreset(service Service, c PresetConfig) Service {
 	service.Protocol, service.Method = "", ""
-	if c.Protocol == "shadowsocks" {
+	if c.Protocol != "vless" {
 		service.Protocol, service.Method = c.Protocol, c.Method
 	}
 	service.ListenPort = c.Port

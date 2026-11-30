@@ -36,7 +36,11 @@ func recoveryFields(c v1.EngineCommand) map[recoveryField]recoveryValue {
 		}
 		if s.Protocol != "" {
 			put(r, "协议", s.Protocol, false)
-			put(r, "加密方式", s.Method, false)
+			if v1.IsQUICInbound(s.Protocol) {
+				put(r, "证书标识", s.CertificateID, false)
+			} else {
+				put(r, "加密方式", s.Method, false)
+			}
 		}
 		put(r, "凭证", []any{s.Uuid, s.PrivateKey, s.ShortIds, s.Password}, true)
 	}

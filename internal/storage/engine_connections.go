@@ -120,7 +120,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		revision = observedRevision
 		credentials = map[string]engineCredential{}
 		for _, service := range observed.Command.Services {
-			v := proxy.Service{Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
+			v := proxy.Service{CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
 			var host string
 			var port int
 			e := tx.QueryRowContext(ctx, `SELECT public_host,public_port FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=?`, id, service.ID).Scan(&host, &port)
@@ -129,7 +129,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			}
 			v.PublicHost, v.PublicPort = host, port
 			draft.Services = append(draft.Services, v)
-			credentials[service.ID] = engineCredential{Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
+			credentials[service.ID] = engineCredential{Protocol: service.Protocol, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
 		}
 	} else {
 		plaintext, err := s.openEngine(id, sealed)
@@ -191,6 +191,18 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 }
 
 func serviceConnectionURL(service proxy.Service, credential engineCredential) (url.URL, error) {
+	if v1.IsQUICInbound(service.Protocol) {
+		if credential.Password == "" || service.Protocol == "tuic" && credential.UUID == "" {
+			return url.URL{}, proxy.ErrConflict
+		}
+		user := url.User(credential.Password)
+		q := url.Values{"sni": {service.ServerName}}
+		if service.Protocol == "tuic" {
+			user = url.UserPassword(credential.UUID, credential.Password)
+			q.Set("alpn", "h3")
+		}
+		return url.URL{Scheme: service.Protocol, User: user, Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), RawQuery: q.Encode(), Fragment: service.Name}, nil
+	}
 	if service.Protocol == "shadowsocks" {
 		if !v1.ValidShadowsocksPassword(service.Method, credential.Password) {
 			return url.URL{}, proxy.ErrConflict

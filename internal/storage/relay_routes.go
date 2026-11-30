@@ -59,7 +59,7 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 		if c.ServiceID != edit.LandingServiceID {
 			continue
 		}
-		if strings.HasPrefix(c.URL, "ss://") {
+		if !strings.HasPrefix(c.URL, "vless://") {
 			return path, node, proxy.ErrRelayLanding
 		}
 		_, client, err := subscriptionConnection(e, c)
@@ -141,6 +141,9 @@ func protectRelayPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string,
 		if svc.PublicHost == "" || svc.PublicPort == 0 {
 			continue
 		}
+		if v1.IsQUICInbound(svc.Protocol) {
+			continue
+		}
 		var conflict bool
 		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings b JOIN relay_routes r ON r.id=b.route_id WHERE b.host=? AND b.port=? AND (r.engine_id!=? OR r.id!=?))`, canonicalRelayHost(svc.PublicHost), svc.PublicPort, engine, svc.ID).Scan(&conflict); err != nil {
 			return err
@@ -150,6 +153,44 @@ func protectRelayPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string,
 		}
 	}
 	return nil
+}
+
+func checkQUICPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string, d proxy.Draft) error {
+	for _, svc := range d.Services {
+		if svc.PublicHost != "" && v1.IsQUICInbound(svc.Protocol) {
+			if err := checkQUICPublicEndpoint(ctx, tx, engine, svc); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func checkQUICPublicEndpoint(ctx context.Context, tx *sql.Tx, engine string, svc proxy.Service) error {
+	var occupied bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') v WHERE t.engine_id!=? AND json_extract(v.value,'$.protocol') IN ('hysteria2','tuic') AND lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?)`, engine, canonicalRelayHost(svc.PublicHost), svc.PublicPort).Scan(&occupied); err != nil {
+		return err
+	}
+	if occupied {
+		return proxy.ErrConflict
+	}
+	var listener string
+	var port int
+	rows, err := tx.QueryContext(ctx, `SELECT node_id=(SELECT node_id FROM engines WHERE id=?),private_host,private_port FROM port_allocations WHERE transport='udp' AND state!='inactive' AND lower(public_host)=? AND public_port=?`, engine, canonicalRelayHost(svc.PublicHost), svc.PublicPort)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var same bool
+		if err := rows.Scan(&same, &listener, &port); err != nil {
+			return err
+		}
+		if _, err := netip.ParseAddr(listener); err != nil || !same || !proxy.PortsConflict(listener, port, svc.ListenHost, svc.ListenPort) {
+			return proxy.ErrConflict
+		}
+	}
+	return rows.Err()
 }
 
 func relayMapping(ctx context.Context, tx *sql.Tx, id, node string, path relayPath) error {
@@ -190,7 +231,7 @@ func relayMapping(ctx context.Context, tx *sql.Tx, id, node string, path relayPa
 	var occupied bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE host=? AND port=? AND route_id!=?)
   OR EXISTS(SELECT 1 FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') v
-		  WHERE lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?
+		  WHERE coalesce(json_extract(v.value,'$.protocol'),'') NOT IN ('hysteria2','tuic') AND lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?
 		  AND (t.engine_id!=? OR json_extract(v.value,'$.id')!=?))`,
 		path.Public.Host, path.Public.Port, id, path.Public.Host, path.Public.Port, path.EngineID, id).Scan(&occupied)
 	if err != nil {

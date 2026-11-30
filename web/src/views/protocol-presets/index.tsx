@@ -106,11 +106,15 @@ export default function ProtocolPresetsPage() {
           security: c.security.toUpperCase(),
           fingerprint: c.fingerprint,
           extraMeta:
-            c.security === 'reality'
-              ? `${c.short_ids.length} 组 Short ID`
-              : c.certificate === 'self_signed'
-                ? '自签名证书'
-                : 'Let’s Encrypt 证书',
+            c.transport === 'quic'
+              ? '节点证书'
+              : c.protocol === 'shadowsocks'
+                ? ''
+                : c.security === 'reality'
+                  ? `${c.short_ids.length} 组 Short ID`
+                  : c.certificate === 'self_signed'
+                    ? '自签名证书'
+                    : 'Let’s Encrypt 证书',
           supportedEngines,
         };
       }),
