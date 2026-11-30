@@ -124,10 +124,6 @@ func (a *api) registerSettings(routes routeRegistry) {
 			problem(w, auth.ErrNotFound)
 			return
 		}
-		if v.Telemetry {
-			fail(w, 400, "telemetry_unconfigured", "尚未配置遥测接收地址，未发送任何数据")
-			return
-		}
 		// Serialize the HTTPS check, revisioned commit and activation so concurrent
 		// saves cannot publish an older revision over a newer one.
 		a.originMu.Lock()

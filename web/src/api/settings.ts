@@ -11,7 +11,6 @@ export interface PanelSettings {
   sse: boolean;
   offline_alert_minutes: number;
   auto_backup: boolean;
-  telemetry: boolean;
 }
 export interface SettingsResponse {
   settings: PanelSettings;

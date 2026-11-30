@@ -50,7 +50,7 @@ func TestSettingsPersistConflictAndPermissions(t *testing.T) {
 	f := setup(t, "admin")
 	enableSettings(t, f)
 	value := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200)
-	if !value.Settings.SSE || value.Settings.Telemetry || value.Settings.HeartbeatTimeoutSeconds != 60 {
+	if !value.Settings.SSE || value.Settings.HeartbeatTimeoutSeconds != 60 {
 		t.Fatal(value)
 	}
 	for _, seconds := range []int{0, 59, 3601} {
@@ -80,9 +80,6 @@ func TestSettingsPersistConflictAndPermissions(t *testing.T) {
 		t.Fatal(saved)
 	}
 	expectStatus(t, f.request("PUT", "/api/v1/settings", value.Settings, true), 409)
-	saved.Settings.Telemetry = true
-	expectStatus(t, f.request("PUT", "/api/v1/settings", saved.Settings, true), 400)
-	saved.Settings.Telemetry = false
 	saved.Settings.PublicOrigin = "https://example.com/path"
 	expectStatus(t, f.request("PUT", "/api/v1/settings", saved.Settings, true), 400)
 	expectStatus(t, f.request("GET", "/api/v1/settings", nil, false), 401)

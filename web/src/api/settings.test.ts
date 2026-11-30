@@ -26,7 +26,6 @@ it('sends revision and CSRF and preserves concurrent update failures', async () 
     sse: true,
     offline_alert_minutes: 5,
     auto_backup: true,
-    telemetry: false,
   };
   await expect(saveSettings(session, settings)).rejects.toMatchObject({ status: 409 });
   expect(captured?.headers.get('X-CSRF-Token')).toBe('test-csrf');

@@ -16,18 +16,6 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import type { PanelContext } from '@/layouts/PanelContext';
 import SettingsSection from './SettingsSection';
 
-const behaviors = [
-  {
-    key: 'sse',
-    title: '自动实时更新',
-    description: '自动接收状态与指标更新；关闭后仍可查询和保存配置',
-  },
-  {
-    key: 'telemetry',
-    title: '匿名遥测',
-    description: '发送匿名版本与用量统计（默认关闭）',
-  },
-] as const;
 export default function GeneralSettings() {
   const context = useOutletContext<PanelContext>();
   const initial = context.panelSettings?.settings;
@@ -254,28 +242,23 @@ function GeneralForm({
           </form>
         </SettingsSection>
         <SettingsSection title="行为">
-          <div className="divide-y-[1px] divide-border">
-            {behaviors.map(({ key, title, description }) => (
-              <div
-                key={key}
-                className="flex min-h-20 items-center justify-between gap-4 py-4 first:pt-0 last:pb-0"
-              >
-                <div className="min-w-0">
-                  <p className="text-foreground">{title}</p>
-                  <p className="mt-1 text-(length:--text-xs) text-text-secondary">{description}</p>
-                </div>
-                <Switch
-                  aria-label={available ? title : `${title}，尚未读取`}
-                  disabled={!admin || !available}
-                  aria-disabled={!!pending || !admin || !available}
-                  aria-busy={pending === key}
-                  checked={current?.[key] ?? false}
-                  onCheckedChange={(checked) =>
-                    current && void persist({ ...current, [key]: checked }, key)
-                  }
-                />
-              </div>
-            ))}
+          <div className="flex min-h-20 items-center justify-between gap-4">
+            <div className="min-w-0">
+              <p className="text-foreground">自动实时更新</p>
+              <p className="mt-1 text-(length:--text-xs) text-text-secondary">
+                自动接收状态与指标更新；关闭后仍可查询和保存配置
+              </p>
+            </div>
+            <Switch
+              aria-label={available ? '自动实时更新' : '自动实时更新，尚未读取'}
+              disabled={!admin || !available}
+              aria-disabled={!!pending || !admin || !available}
+              aria-busy={pending === 'sse'}
+              checked={current?.sse ?? false}
+              onCheckedChange={(checked) =>
+                current && void persist({ ...current, sse: checked }, 'sse')
+              }
+            />
           </div>
         </SettingsSection>
       </div>

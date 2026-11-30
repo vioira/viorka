@@ -15,7 +15,7 @@ import (
 )
 
 func (s *Store) InitSettings(ctx context.Context, origin string) error {
-	_, e := s.db.ExecContext(ctx, `INSERT INTO system_settings(id,revision,panel_name,public_origin,sse,auto_backup,telemetry) VALUES(1,1,'Viorka',?,1,0,0) ON CONFLICT DO NOTHING`, origin)
+	_, e := s.db.ExecContext(ctx, `INSERT INTO system_settings(id,revision,panel_name,public_origin,sse,auto_backup) VALUES(1,1,'Viorka',?,1,0) ON CONFLICT DO NOTHING`, origin)
 	if e != nil {
 		return e
 	}
@@ -32,7 +32,7 @@ func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	var v settings.Config
 	var targets, names string
 	var display sql.NullString
-	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,sse,offline_alert_minutes,auto_backup,telemetry,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.SSE, &v.OfflineAlertMinutes, &v.AutoBackup, &v.Telemetry, &targets, &names, &display)
+	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,sse,offline_alert_minutes,auto_backup,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.SSE, &v.OfflineAlertMinutes, &v.AutoBackup, &targets, &names, &display)
 	if e == nil {
 		e = json.Unmarshal([]byte(targets), &v.TCPProbeTargets)
 	}
@@ -87,7 +87,7 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 		display = string(rawDisplay)
 	}
 	changes := []realtime.Change{{Kind: "settings"}}
-	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,sse=?,offline_alert_minutes=?,auto_backup=?,telemetry=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.SSE, v.OfflineAlertMinutes, v.AutoBackup, v.Telemetry, string(raw), string(rawNames), display, v.Revision)
+	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,sse=?,offline_alert_minutes=?,auto_backup=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.SSE, v.OfflineAlertMinutes, v.AutoBackup, string(raw), string(rawNames), display, v.Revision)
 	if e != nil {
 		return e
 	}

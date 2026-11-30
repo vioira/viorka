@@ -22,7 +22,6 @@ type Config struct {
 	SSE                     bool     `json:"sse"`
 	OfflineAlertMinutes     int      `json:"offline_alert_minutes" enum:"0,5,6,7,8,9,10,15,20,25,30,60"`
 	AutoBackup              bool     `json:"auto_backup"`
-	Telemetry               bool     `json:"telemetry"`
 }
 type Notification struct {
 	Title     string `json:"title"`
@@ -69,7 +68,7 @@ func (s *Service) Save(ctx context.Context, actor string, v Config) (Config, err
 		return Config{}, auth.ErrInvalid
 	}
 	v.PanelName = strings.TrimSpace(v.PanelName)
-	if v.Revision < 1 || len(v.PanelName) < 1 || len(v.PanelName) > 128 || len(v.PublicOrigin) > 2048 || !ValidOrigin(v.PublicOrigin) || (v.HeartbeatTimeoutSeconds < 60 || v.HeartbeatTimeoutSeconds > 3600) || v.Telemetry {
+	if v.Revision < 1 || len(v.PanelName) < 1 || len(v.PanelName) > 128 || len(v.PublicOrigin) > 2048 || !ValidOrigin(v.PublicOrigin) || (v.HeartbeatTimeoutSeconds < 60 || v.HeartbeatTimeoutSeconds > 3600) {
 		return Config{}, auth.ErrInvalid
 	}
 	if err := s.repo.SaveSettings(ctx, actor, v); err != nil {
