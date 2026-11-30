@@ -22,11 +22,29 @@ import (
 
 type EngineAction = proxy.Action
 type engineCredential struct {
+	Password   string   `json:"password,omitempty"`
 	UUID       string   `json:"uuid"`
 	PrivateKey string   `json:"private_key"`
 	ShortIDs   []string `json:"short_ids"`
 }
 
+func shadowsocksCredential(method string, current engineCredential) (engineCredential, error) {
+	size := v1.ShadowsocksKeySize(method)
+	if size < 0 {
+		return engineCredential{}, proxy.ErrInvalid
+	}
+	if v1.ValidShadowsocksPassword(method, current.Password) {
+		return current, nil
+	}
+	if size == 0 {
+		size = 32
+	}
+	key := make([]byte, size)
+	if _, err := rand.Read(key); err != nil {
+		return engineCredential{}, err
+	}
+	return engineCredential{Password: base64.StdEncoding.EncodeToString(key)}, nil
+}
 func newEngineCredential(shortIDs []string) (engineCredential, error) {
 	key, err := ecdh.X25519().GenerateKey(rand.Reader)
 	if err != nil {
@@ -89,8 +107,8 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		}
 	}
 	var state, osName, arch string
-	var capable, ssCapable bool
-	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_capable,ss_outbound_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &arch, &capable, &ssCapable); errors.Is(err, sql.ErrNoRows) {
+	var capable, ssCapable, ssInbound bool
+	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_capable,ss_outbound_capable,ss_inbound_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &arch, &capable, &ssCapable, &ssInbound); errors.Is(err, sql.ErrNoRows) {
 		return scheduler.Task{}, auth.ErrNotFound
 	} else if err != nil {
 		return scheduler.Task{}, err
@@ -269,7 +287,15 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred = engineCredential{}
 				rotated = true
 			}
-			if name != "realm" && cred.UUID == "" {
+			if v.Protocol == "shadowsocks" {
+				if !ssInbound {
+					return scheduler.Task{}, proxy.ErrShadowsocksInboundUnavailable
+				}
+				cred, err = shadowsocksCredential(v.Method, cred)
+				if err != nil {
+					return scheduler.Task{}, err
+				}
+			} else if name != "realm" && cred.UUID == "" {
 				cred, err = newEngineCredential(shortIDs)
 				if err != nil {
 					return scheduler.Task{}, err
@@ -279,7 +305,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred.ShortIDs = shortIDs
 			}
 			credentials[v.ID] = cred
-			cmd.Services = append(cmd.Services, &v1.EngineService{ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)})
+			cmd.Services = append(cmd.Services, &v1.EngineService{Protocol: v.Protocol, Method: v.Method, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)})
 		}
 		if err = proxy.ValidateDraft(name, e.Draft); err != nil {
 			return scheduler.Task{}, err
@@ -399,7 +425,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,active) VALUES(?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

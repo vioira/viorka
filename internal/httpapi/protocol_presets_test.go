@@ -22,6 +22,9 @@ func TestProtocolPresetHTTP(t *testing.T) {
 		{"GET", "/api/v1/protocol-presets?unknown=1", nil, true, 400},
 		{"GET", "/api/v1/protocol-presets?limit=1&limit=2", nil, true, 400},
 		{"POST", "/api/v1/protocol-presets", map[string]any{"protocol": "vless", "private_key": "secret"}, true, 400},
+		{"POST", "/api/v1/protocol-presets", map[string]any{"name": "SS", "protocol": "shadowsocks", "port": 8388, "transport": "tcp", "method": "aes-256-gcm", "password": "secret"}, true, 400},
+		{"POST", "/api/v1/protocol-presets", map[string]any{"name": "SS", "protocol": "shadowsocks", "port": 8388, "transport": "tcp", "method": "unknown"}, true, 400},
+		{"POST", "/api/v1/protocol-presets", map[string]any{"name": "SS", "protocol": "shadowsocks", "port": 8388, "transport": "tcp", "method": "aes-256-gcm", "security": "reality"}, true, 400},
 	} {
 		r := f.request(tc.method, tc.path, tc.body, tc.authenticated)
 		if r.StatusCode != tc.status {

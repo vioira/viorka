@@ -547,6 +547,8 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "engine_recovery_unsupported", "当前 Agent 支持引擎管理，但未提供恢复能力。请更新至支持托管引擎恢复的 Agent，待其重新连接后重试")
 	case errors.Is(err, proxy.ErrConflict):
 		fail(w, 409, "engine_conflict", "草稿、端口或引擎状态冲突，请刷新并检查未完成任务")
+	case errors.Is(err, proxy.ErrShadowsocksInboundUnavailable):
+		fail(w, 409, "shadowsocks_inbound_unavailable", "请升级节点 Agent 并重新连接后部署 Shadowsocks 入站")
 	case errors.Is(err, proxy.ErrShadowsocksUnavailable):
 		fail(w, 409, "shadowsocks_outbound_unavailable", "该节点的 Agent 尚不支持 Shadowsocks 出口，请升级 Agent 后重新发布。")
 	case errors.Is(err, proxy.ErrUnavailable):

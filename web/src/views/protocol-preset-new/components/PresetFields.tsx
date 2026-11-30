@@ -1,12 +1,13 @@
 import { Plus, X } from 'lucide-react';
 import { useRef } from 'react';
-import type { PresetConfig } from '@/api/protocol-presets';
+import { type PresetConfig, protocolLabel } from '@/api/protocol-presets';
+import { shadowsocksMethods } from '@/api/shadowsocks';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { Select } from '@/components/arc/select/select';
 import { ClientFingerprintSelect } from '@/components/ClientFingerprintSelect';
-
 import { defaultSNI, type PresetDraft, type ShortIDField } from '../preset-validation';
 
 export default function PresetFields({
@@ -42,37 +43,70 @@ export default function PresetFields({
           { value: 'ws', label: 'WebSocket' },
         ];
 
+  const identity = (
+    <section
+      aria-label="标识与监听端口"
+      className="overflow-hidden rounded-(--radius-surface) border-[1px] border-border bg-surface"
+    >
+      <div className="flex items-center flex-wrap justify-between gap-3 border-b-[1px] border-border-subtle px-5 py-3.5">
+        <h3 className="text-(length:--text-sm) font-medium text-foreground">标识与监听端口</h3>
+        {editing ? (
+          <Badge size="sm" tone="neutral">
+            {protocolLabel(value.protocol)}
+          </Badge>
+        ) : (
+          <SegmentedControl
+            label="协议"
+            value={value.protocol}
+            onValueChange={(protocol) => patch({ protocol: protocol as PresetConfig['protocol'] })}
+            options={[
+              { value: 'vless', label: 'VLESS' },
+              { value: 'shadowsocks', label: 'Shadowsocks (SS)' },
+            ]}
+          />
+        )}
+      </div>
+      <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_9.5rem]">
+        <Input
+          {...fieldProps('name')}
+          label="配置名称"
+          value={value.name}
+          placeholder={value.protocol === 'shadowsocks' ? '例如 SS 8388' : '例如 VLESS Reality 443'}
+          onChange={(event) => patch({ name: event.target.value })}
+        />
+        <Input
+          {...fieldProps('port')}
+          label="默认 TCP 端口"
+          inputMode="numeric"
+          className="font-mono tabular-nums"
+          value={value.port}
+          placeholder="443"
+          onChange={(event) => patch({ port: event.target.value })}
+        />
+      </div>
+    </section>
+  );
+
+  if (value.protocol === 'shadowsocks') {
+    return (
+      <div className="min-w-0 space-y-5">
+        {identity}
+        <section className="rounded-(--radius-surface) border border-border bg-surface p-5">
+          <Select
+            label="加密方式"
+            name="method"
+            value={value.method ?? ''}
+            onValueChange={(method) => patch({ method })}
+            options={shadowsocksMethods.map((method) => ({ value: method, label: method }))}
+          />
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="min-w-0 space-y-5">
-      <section
-        aria-label="标识与监听端口"
-        className="overflow-hidden rounded-(--radius-surface) border-[1px] border-border bg-surface"
-      >
-        <div className="flex items-center justify-between gap-3 border-b-[1px] border-border-subtle px-5 py-3.5">
-          <h3 className="text-(length:--text-sm) font-medium text-foreground">标识与监听端口</h3>
-          <Badge size="sm" tone="neutral">
-            VLESS
-          </Badge>
-        </div>
-        <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_9.5rem]">
-          <Input
-            {...fieldProps('name')}
-            label="配置名称"
-            value={value.name}
-            placeholder="例如 VLESS Reality 443"
-            onChange={(event) => patch({ name: event.target.value })}
-          />
-          <Input
-            {...fieldProps('port')}
-            label="默认 TCP 端口"
-            inputMode="numeric"
-            className="font-mono tabular-nums"
-            value={value.port}
-            placeholder="443"
-            onChange={(event) => patch({ port: event.target.value })}
-          />
-        </div>
-      </section>
+      {identity}
 
       <section
         aria-label="传输层安全与传输方式"

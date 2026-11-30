@@ -74,3 +74,30 @@ it('switching a preset resets explicit overrides, including values equal to its 
   expect(next.server_name).toBe(preset.config.server_name);
   expect(overridden.port_override).toBe(443);
 });
+
+it('references an SS preset without retaining a VLESS handshake target or SNI', () => {
+  const next = referenceService(
+    { ...service, target_host: 'old.example', target_port: 443, server_name: 'old.example' },
+    {
+      ...preset,
+      config: {
+        ...preset.config,
+        protocol: 'shadowsocks',
+        method: 'aes-256-gcm',
+        port: 8388,
+        target: '',
+        server_name: '',
+      },
+    },
+    'node',
+  );
+  expect(next).toMatchObject({
+    preset_id: preset.id,
+    protocol: 'shadowsocks',
+    method: 'aes-256-gcm',
+    listen_port: 8388,
+    target_host: '',
+    target_port: 0,
+    server_name: '',
+  });
+});

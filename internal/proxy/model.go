@@ -24,6 +24,8 @@ const MaxServices = 32
 // Service is the non-secret, structured input. Node and engine are immutable
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
+	Protocol      string  `json:"protocol,omitempty"`
+	Method        string  `json:"method,omitempty"`
 	PresetID      string  `json:"preset_id,omitempty"`
 	PortOverride  *int    `json:"port_override,omitempty"`
 	SNIOverride   *string `json:"sni_override,omitempty"`
@@ -171,7 +173,11 @@ func ValidateDraft(engine string, d Draft) error {
 		if err != nil || addr.Zone() != "" || addr.Is4In6() || addr.IsMulticast() || s.ListenPort < 1 || s.ListenPort > 65535 {
 			return ErrInvalid
 		}
-		if !ValidHost(s.TargetHost) || s.TargetPort < 1 || s.TargetPort > 65535 {
+		if s.Protocol == "shadowsocks" {
+			if engine == "realm" || v1.ShadowsocksKeySize(s.Method) < 0 || s.SNIOverride != nil || s.ServerName != "" || s.TargetHost != "" || s.TargetPort != 0 {
+				return ErrInvalid
+			}
+		} else if s.Protocol != "" || s.Method != "" || !ValidHost(s.TargetHost) || s.TargetPort < 1 || s.TargetPort > 65535 {
 			return ErrInvalid
 		}
 		if engine == "realm" {
@@ -184,7 +190,7 @@ func ValidateDraft(engine string, d Draft) error {
 					return ErrInvalid
 				}
 			}
-		} else if !ValidHost(s.ServerName) || net.ParseIP(s.ServerName) != nil {
+		} else if s.Protocol == "" && (!ValidHost(s.ServerName) || net.ParseIP(s.ServerName) != nil) {
 			return ErrInvalid
 		}
 		if (s.PublicHost == "") != (s.PublicPort == 0) || s.PublicHost != "" && (!ValidHost(s.PublicHost) || s.PublicPort < 1 || s.PublicPort > 65535) {

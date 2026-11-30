@@ -1,4 +1,5 @@
 import type { PresetConfig } from '@/api/protocol-presets';
+import { shadowsocksMethods } from '@/api/shadowsocks';
 import { validDNSHost, validHost } from '@/utils/endpoint-host';
 
 export type PresetDraft = Omit<PresetConfig, 'port'> & { port: string };
@@ -34,8 +35,27 @@ export function presetDraft(config: PresetConfig): PresetDraft {
 }
 
 export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): PresetConfig {
+  if (draft.protocol === 'shadowsocks') {
+    return {
+      protocol: draft.protocol,
+      name: draft.name,
+      port: Number(draft.port),
+      method: draft.method,
+      transport: 'tcp',
+      security: '',
+      site: '',
+      target: '',
+      server_name: '',
+      short_ids: [],
+      fingerprint: '',
+      certificate: '',
+      cdn_host: '',
+      path: '',
+    };
+  }
   return {
     ...draft,
+    method: undefined,
     port: Number(draft.port),
     server_name:
       draft.server_name ||
@@ -54,6 +74,11 @@ export function validatePresetDraft(draft: PresetDraft, shortIDs: ShortIDField[]
     return { field: 'name', message: '配置名称须为 1 至 128 字节，请去掉首尾空白或控制字符。' };
   if (!/^\d{1,5}$/.test(draft.port) || Number(draft.port) < 1 || Number(draft.port) > 65535)
     return { field: 'port', message: '默认 TCP 端口须为 1 至 65535 的十进制整数。' };
+  if (draft.protocol === 'shadowsocks') {
+    return shadowsocksMethods.includes(draft.method ?? '')
+      ? undefined
+      : { field: 'method', message: '请选择 Shadowsocks 加密方式。' };
+  }
   if (
     draft.transport !== 'tcp' &&
     (!draft.path.startsWith('/') ||

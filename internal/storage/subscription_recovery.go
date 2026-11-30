@@ -97,7 +97,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	draft := proxy.Draft{Version: e.Draft.Version, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
 	credentials := map[string]engineCredential{}
 	for _, service := range command.Services {
-		v := proxy.Service{ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
+		v := proxy.Service{Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
 		for _, old := range oldTarget.Draft.Services {
 			if old.ID == service.ID {
 				v.PublicHost, v.PublicPort = old.PublicHost, old.PublicPort
@@ -105,7 +105,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 			}
 		}
 		draft.Services = append(draft.Services, v)
-		credentials[service.ID] = engineCredential{UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...)}
+		credentials[service.ID] = engineCredential{Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...)}
 	}
 	if command.Routing != nil && oldTarget.Draft.Routing != nil && sameAppliedServices(oldTarget.Command, command) {
 		draft.Routing = oldTarget.Draft.Routing
@@ -325,11 +325,11 @@ func (s *Store) SubscriptionRecovery(ctx context.Context, actor, engine string) 
 				if old.ID == service.ID {
 					entry.PublicHost, entry.PublicPort = old.PublicHost, old.PublicPort
 					entry.Change = "unchanged"
-					if old.Name != service.Name || old.Enabled != service.Enabled || old.ListenHost != service.ListenHost || old.ListenPort != int(service.ListenPort) || old.TargetHost != service.TargetHost || old.TargetPort != int(service.TargetPort) || old.ServerName != service.ServerName {
+					if old.Protocol != service.Protocol || old.Method != service.Method || old.Name != service.Name || old.Enabled != service.Enabled || old.ListenHost != service.ListenHost || old.ListenPort != int(service.ListenPort) || old.TargetHost != service.TargetHost || old.TargetPort != int(service.TargetPort) || old.ServerName != service.ServerName {
 						entry.Change = "changed"
 					}
 					credential := target.Credentials[service.ID]
-					entry.CredentialsChanged = credential.UUID != service.Uuid || credential.PrivateKey != service.PrivateKey || strings.Join(credential.ShortIDs, ",") != strings.Join(service.ShortIds, ",")
+					entry.CredentialsChanged = credential.Password != service.Password || credential.UUID != service.Uuid || credential.PrivateKey != service.PrivateKey || strings.Join(credential.ShortIDs, ",") != strings.Join(service.ShortIds, ",")
 					if entry.CredentialsChanged {
 						entry.Change = "changed"
 					}

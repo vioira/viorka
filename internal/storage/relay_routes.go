@@ -59,6 +59,9 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 		if c.ServiceID != edit.LandingServiceID {
 			continue
 		}
+		if strings.HasPrefix(c.URL, "ss://") {
+			return path, node, proxy.ErrRelayLanding
+		}
 		_, client, err := subscriptionConnection(e, c)
 		if err != nil {
 			return path, node, err

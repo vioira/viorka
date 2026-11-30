@@ -95,3 +95,29 @@ it('finds the offending Short ID and preserves empty-list semantics', () => {
   expect(presetConfig(base, ids([' ', ' AB '])).short_ids).toEqual(['ab']);
   expect(presetConfig(base, ids([' '])).short_ids).toEqual([]);
 });
+
+it('saves only Shadowsocks parameters when switching from a configured VLESS draft', () => {
+  const draft: PresetDraft = { ...base, protocol: 'shadowsocks', method: 'aes-256-gcm' };
+  const ids = [{ id: 1, value: 'abcd' }];
+  expect(validatePresetDraft(draft, ids)).toBeUndefined();
+  expect(validatePresetDraft({ ...draft, method: 'invalid' }, [])?.field).toBe('method');
+  const saved = presetConfig(draft, ids);
+  expect(saved).toEqual({
+    name: base.name,
+    protocol: 'shadowsocks',
+    port: 443,
+    method: 'aes-256-gcm',
+    transport: 'tcp',
+    security: '',
+    fingerprint: '',
+    short_ids: [],
+    target: '',
+    site: '',
+    server_name: '',
+    path: '',
+    certificate: '',
+    cdn_host: '',
+  });
+  expect(presetConfig(presetDraft(saved), [])).toEqual(saved);
+  expect(presetConfig({ ...draft, protocol: 'vless' }, ids).method).toBeUndefined();
+});

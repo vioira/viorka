@@ -231,7 +231,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if d, err := s.ClaimEngines(ctx, "other"); err != nil || d != nil {
 		t.Fatal("unnegotiated probe dispatched", d, err)
 	}
-	d, err := s.ClaimNegotiatedEngines(ctx, "other", false, true)
+	d, err := s.ClaimNegotiatedEngines(ctx, "other", false, true, false)
 	if err != nil || d == nil || d.TaskID != task.ID || d.Engine.RelayProbe == nil {
 		t.Fatal("missing probe", d, err)
 	}
@@ -260,7 +260,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err = s.ClaimNegotiatedEngines(ctx, "other", false, true)
+	d, err = s.ClaimNegotiatedEngines(ctx, "other", false, true, false)
 	if err != nil || d == nil {
 		t.Fatal(err)
 	}
@@ -292,7 +292,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err = s.ClaimNegotiatedEngines(ctx, "other", false, true)
+	d, err = s.ClaimNegotiatedEngines(ctx, "other", false, true, false)
 	if err != nil || d == nil || d.TaskID != task.ID {
 		t.Fatal("missing probe before withdrawal", err)
 	}

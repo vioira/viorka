@@ -112,7 +112,6 @@ export default function EngineRuntime({
                   ? '托管归属待确认'
                   : 'Viorka 托管'}
             </span>
-            <span>运行意愿：{engine.run_intent === 'stopped' ? '保持停止' : '允许运行'}</span>
             <span className="tabular-nums text-text-muted">
               上次确认：{nodeTime(engine.observed_at)}
             </span>

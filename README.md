@@ -14,11 +14,11 @@
 - **账号、认证与权限**：`viewer` / `operator` / `admin` 三级实例角色、bcrypt 密码、邀请注册、WebAuthn 通行密钥（Passkey）、多会话管理与登录 IP 历史、节点级引擎管理/导出授权（`engine_node_grants`）以及全局审计日志。
 - **节点资产与 Agent 生命周期**：单节点与批量令牌注册、换钥重注册、身份吊销、Panel 公开地址迁移（`panel.origin.v1`）、GeoIP / 可选 IPinfo 地区解析、节点分组与标签、租期与费用管理，以及 GitHub Release 轮询与签名自更新调度（`agent.update.v1`）。
 - **Telemetry v3 监控与公开状态页**：主机 CPU、内存/Swap、套接字、网卡速率、负载、进程数、文件系统容量、磁盘 I/O、公网地址、运行时长、TCP 线路探测（`node.tcp_probe.v2`）与月/日流量账本及校准；支持 30 秒历史聚合桶（保留 7–14 天）、管理端统一 WebSocket（`/api/v1/ws`）与可发布的访客状态页（`/status`）。
-- **托管代理引擎与单跳中转**：在 Linux `amd64`/`arm64` 节点上按 `engine.manage.v8` 管理 `sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`（每节点每引擎最多 1 个托管实例、32 个服务）；支持草稿/修订/期望状态调和、端口冲突预检、VLESS 协议预设、共享出口与 `sing-box` 分流（含内置 GeoIP/GeoSite 目录）、单跳 Realm 中转及双层探测、托管引擎恢复核对；拒绝接管第三方服务。
+- **托管代理引擎与单跳中转**：在 Linux `amd64`/`arm64` 节点上按 `engine.manage.v8` 管理 `sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`（每节点每引擎最多 1 个托管实例、32 个服务）；支持草稿/修订/期望状态调和、端口冲突预检、VLESS 和 Shadowsocks 协议预设、共享出口与 `sing-box` 分流（含内置 GeoIP/GeoSite 目录）、单跳 Realm 中转及双层探测、托管引擎恢复核对；拒绝接管第三方服务。
 - **客户端订阅**：面向已发布 VLESS REALITY 服务（含已验证中转入口）生成 Mihomo YAML、sing-box JSON 与 Loon 远程配置；支持独立 Bearer 令牌、轮换/吊销、UA 应用规则、自定义配置模板（含条件正则与沙箱化 Goja JavaScript 处理）、版本历史、影响预览、脱敏对比与备份恢复核对。
 - **运维、告警与备份**：统一任务中心与持久任务状态机、站内通知与外部告警引擎（CPU/内存/磁盘/速率/离线/月流量规则，Telegram 与 Bark 渠道、自定义模板与持久重试队列）、AES-256-GCM 加密定时备份、可选 S3 副本与重启一致性恢复。
 
-> **当前限制**：入站执行链目前仅支持 VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP 转发；中转仅支持单跳；订阅仅输出 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark；前端 `/topology` 页面尚未接入业务；`port_allocations` 暂无独立 REST 管理接口。
+> **当前限制**：入站执行链支持 Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP 转发；中转仅支持单跳；订阅仅输出 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark；前端 `/topology` 页面尚未接入业务；`port_allocations` 暂无独立 REST 管理接口。
 
 ## 快速开始
 
@@ -97,7 +97,7 @@ viorka/
 | [Agent 通信协议](docs/PROTOCOL.md) | 注册/重注册、Challenge-Response 会话、WSS 帧约束、能力协商与 Origin 迁移 |
 | [浏览器统一 WebSocket](docs/BROWSER_WS.md) | `/api/v1/ws`（`viorka.browser.v1`）握手、RPC 白名单与多路订阅 |
 | [节点主机监控](docs/MONITORING.md) | Telemetry v3 双通道、实时租约、聚合与保留策略、流量账本与 TCP 探测 |
-| [引擎、服务与预设](docs/ENGINE_SERVICES.md) | `sing-box` / `Xray` / `Realm` 托管模型、草稿与修订、VLESS 预设与托管恢复 |
+| [引擎、服务与预设](docs/ENGINE_SERVICES.md) | `sing-box` / `Xray` / `Realm` 托管模型、草稿与修订、VLESS 和 Shadowsocks 预设与托管恢复 |
 | [共享出口与分流](docs/OUTBOUNDS.md) | 共享出口类型、链接解析、`sing-box` 路由规则与内置 GeoIP/GeoSite 目录 |
 | [NAT 与托管中转](docs/NAT_AND_RELAY.md) | NAT 端口分配模型、Realm 单跳中转发布、双层探测与回退约束 |
 | [客户端订阅](docs/SUBSCRIPTIONS.md) | Mihomo / sing-box / Loon 导出、应用规则、Goja 模板引擎与恢复核对 |

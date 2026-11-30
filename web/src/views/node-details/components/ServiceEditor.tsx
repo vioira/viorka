@@ -28,6 +28,7 @@ export default function ServiceEditor({
   );
   const { toast } = useToastStack();
   const realm = engine === 'realm';
+  const ss = service.protocol === 'shadowsocks';
   const fields: {
     key: keyof EngineService;
     label: string;
@@ -37,9 +38,15 @@ export default function ServiceEditor({
     { key: 'name', label: realm ? '规则名称' : '服务名称', wide: true },
     { key: 'listen_host', label: '监听 IP' },
     { key: 'listen_port', label: '监听端口', numeric: true },
-    { key: 'target_host', label: realm ? '转发目标 IP 或域名' : 'REALITY 握手目标' },
-    { key: 'target_port', label: '目标端口', numeric: true },
-    ...(realm ? [] : [{ key: 'server_name' as const, label: '服务器名称（SNI）', wide: true }]),
+    ...(ss
+      ? []
+      : [
+          { key: 'target_host' as const, label: realm ? '转发目标 IP 或域名' : 'REALITY 握手目标' },
+          { key: 'target_port' as const, label: '目标端口', numeric: true },
+        ]),
+    ...(realm || ss
+      ? []
+      : [{ key: 'server_name' as const, label: '服务器名称（SNI）', wide: true }]),
     { key: 'public_host', label: '公网 IP 或域名（可选）' },
     { key: 'public_port', label: '公网端口（可选）', numeric: true },
   ];
@@ -77,21 +84,20 @@ export default function ServiceEditor({
             if (
               !value.name.trim() ||
               !value.listen_host ||
-              !value.target_host ||
+              (!ss && (!value.target_host || value.target_port < 1 || value.target_port > 65535)) ||
               value.listen_port < 1 ||
               value.listen_port > 65535 ||
-              value.target_port < 1 ||
-              value.target_port > 65535 ||
               Boolean(value.public_host.trim()) !== value.public_port > 0 ||
               value.public_port > 65535 ||
-              (!realm && !value.server_name)
+              (!realm && !ss && !value.server_name)
             ) {
               toast({
                 id: 'engine-service-validation',
                 type: 'error',
                 title: '请补全服务配置',
-                description:
-                  '名称、监听地址、目标和端口必填；REALITY 需要服务器名称。公网地址和 1–65535 端口须同时填写。',
+                description: ss
+                  ? '请填写名称、监听地址和有效端口，公网地址与端口须同时填写。'
+                  : '名称、监听地址、目标和端口必填；REALITY 需要服务器名称。公网地址和 1–65535 端口须同时填写。',
               });
               return;
             }

@@ -170,6 +170,9 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 					svc = proxy.ResolvePreset(svc, p.Config)
 				}
 			}
+			if svc.Protocol == "shadowsocks" {
+				protocol = "Shadowsocks / TCP / " + svc.Method
+			}
 			item := proxy.DescribeService(node.ServiceNode, e, svc, published[svc.ID], presetName, protocol)
 			item.RelayEligible = item.RelayEligible && node.export
 			pending := slices.Contains([]string{"draft", "pending", "unpublished", "pending_delete"}, item.Configuration)

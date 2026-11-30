@@ -7,6 +7,7 @@ import (
 	"github.com/vioira/viorka/internal/proxy"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -161,5 +162,136 @@ func TestProtocolPresetExplicitShortIDsAndTLS(t *testing.T) {
 	p, err = s.CreateProtocolPreset(ctx, "admin", c)
 	if err != nil || p.Config.ShortIDs == nil || len(p.Config.ShortIDs) != 0 {
 		t.Fatalf("TLS must retain an empty short ID list: %+v %v", p, err)
+	}
+}
+
+func TestShadowsocksPresetLifecycle(t *testing.T) {
+	s := engineFixture(t)
+	ctx := context.Background()
+	c := proxy.PresetConfig{Name: "SS", Protocol: "shadowsocks", Port: 8388, Transport: "tcp", Method: "aes-256-gcm"}
+	p, err := s.CreateProtocolPreset(ctx, "operator", c)
+	if err != nil || !p.Referenceable || len(p.Config.ShortIDs) != 0 {
+		t.Fatal(p, err)
+	}
+	list, err := s.ProtocolPresets(ctx, "viewer", "", 10)
+	if err != nil || len(list) != 1 || list[0].Config.Method != c.Method {
+		t.Fatal(list, err)
+	}
+	detail, err := s.ProtocolPreset(ctx, "operator", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+	edit.Config.Method = "2022-blake3-aes-128-gcm"
+	preview, err := s.PreviewProtocolPreset(ctx, "operator", p.ID, edit)
+	if err != nil || len(preview.Impacts) != 0 {
+		t.Fatal(preview, err)
+	}
+	edit.Confirmation = preview.Confirmation
+	updated, err := s.UpdateProtocolPreset(ctx, "operator", p.ID, edit)
+	if err != nil || updated.Config.Method != edit.Config.Method || !updated.Referenceable {
+		t.Fatal(updated, err)
+	}
+	service := sampleService("ss", 8388)
+	service.PresetID = p.ID
+	if _, err = s.SaveEngineDraft(ctx, "admin", "sing", proxy.Draft{Services: []proxy.Service{service}}); err != nil {
+		t.Fatal("SS inbound reference:", err)
+	}
+	edit = proxy.PresetEdit{Config: proxy.PresetConfig{Name: "VLESS", Protocol: "vless", Port: 443, Transport: "tcp", Security: "reality", Site: "external", Target: "example.com:443", ServerName: "example.com", Fingerprint: "chrome"}, BaseDigest: updated.Digest}
+	if _, err = s.PreviewProtocolPreset(ctx, "operator", p.ID, edit); !errors.Is(err, proxy.ErrInvalid) {
+		t.Fatalf("changing protocol: %v", err)
+	}
+	backup := filepath.Join(t.TempDir(), "ss.db")
+	if err = s.Backup(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateSnapshot(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	if err = PrepareRestoredSnapshot(ctx, backup); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, backup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	detail, err = restored.ProtocolPreset(ctx, "admin", p.ID)
+	if err != nil || detail.Config.Method != updated.Config.Method {
+		t.Fatal(detail, err)
+	}
+}
+
+func TestShadowsocksPresetDeployment(t *testing.T) {
+	for _, engineID := range []string{"sing", "xray"} {
+		t.Run(engineID, func(t *testing.T) {
+			ctx := context.Background()
+			s := engineFixture(t)
+			p, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Name: "ss", Protocol: "shadowsocks", Port: 8388, Transport: "tcp", Method: "aes-256-gcm"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := sampleService("ss", 8388)
+			svc.PresetID = p.ID
+			draft := saveEngine(t, s, engineID, proxy.Draft{Services: []proxy.Service{svc}})
+			action := proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "ss-deploy"}
+			if _, err = s.EngineAction(ctx, "admin", engineID, action); !errors.Is(err, proxy.ErrShadowsocksInboundUnavailable) {
+				t.Fatal("old Agent accepted", err)
+			}
+			if _, err = s.db.Exec("UPDATE nodes SET ss_inbound_capable=1 WHERE id='node'"); err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.EngineAction(ctx, "admin", engineID, action)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if d, err := s.ClaimNegotiatedEngines(ctx, "node", true, true, false); d != nil || err != nil {
+				t.Fatal("outbound capability allowed inbound", err)
+			}
+			dispatch, err := s.ClaimNegotiatedEngines(ctx, "node", false, false, true)
+			if err != nil || dispatch == nil || dispatch.TaskID != task.ID || dispatch.Engine.Validate("engine.apply") != nil {
+				t.Fatal("invalid SS dispatch", err)
+			}
+			wire := dispatch.Engine.Services[0]
+			if wire.Protocol != "shadowsocks" || wire.Method != p.Config.Method || wire.Password == "" || wire.Uuid != "" {
+				t.Fatal("invalid wire service")
+			}
+			if _, err = s.EngineConnections(ctx, "admin", engineID); !errors.Is(err, proxy.ErrConflict) {
+				t.Fatal("unconfirmed export", err)
+			}
+			replyEngine(t, s, dispatch, "running")
+			checkExport := func(want *v1.EngineService) {
+				conns, err := s.EngineConnections(ctx, "admin", engineID)
+				if err != nil || len(conns) != 1 {
+					t.Fatal("missing SS connection", err)
+				}
+				out, err := proxy.ParseOutboundLink(conns[0].URL)
+				if err != nil || out.Method != want.Method || out.Password != want.Password || out.Server != svc.PublicHost {
+					t.Fatal("invalid exported SS link", err)
+				}
+			}
+			checkExport(wire)
+			detail, err := s.ProtocolPreset(ctx, "admin", p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+			edit.Config.Method = "2022-blake3-aes-128-gcm"
+			preview, err := s.PreviewProtocolPreset(ctx, "admin", p.ID, edit)
+			if err != nil || len(preview.Impacts) != 1 || !preview.Impacts[0].Changed {
+				t.Fatal("missing SS method impact", err)
+			}
+			edit.Confirmation = preview.Confirmation
+			if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); err != nil {
+				t.Fatal(err)
+			}
+			checkExport(wire)
+			d, err := s.ClaimNegotiatedEngines(ctx, "node", false, false, true)
+			if err != nil || d == nil || d.Engine.Validate("engine.apply") != nil || !v1.ValidShadowsocksPassword(edit.Config.Method, d.Engine.Services[0].Password) {
+				t.Fatal("invalid reconfiguration", err)
+			}
+			replyEngine(t, s, d, "running")
+			checkExport(d.Engine.Services[0])
+		})
 	}
 }

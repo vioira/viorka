@@ -2,7 +2,12 @@ import { Eye, ListFilter, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
-import { listProtocolPresets, type ProtocolPreset, transportLabel } from '@/api/protocol-presets';
+import {
+  listProtocolPresets,
+  type ProtocolPreset,
+  protocolLabel,
+  transportLabel,
+} from '@/api/protocol-presets';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { SearchField } from '@/components/arc/search-field/search-field';
@@ -79,13 +84,15 @@ export default function ProtocolPresetsPage() {
       (items ?? []).map((preset) => {
         const c = preset.config;
         const subtitle =
-          c.security === 'reality'
-            ? c.site === 'external'
-              ? `握手目标 ${c.target || '未填写'}`
-              : '本节点站点'
-            : c.cdn_host
-              ? `CDN ${c.cdn_host}`
-              : `SNI ${c.server_name || '跟随节点'}`;
+          c.protocol === 'shadowsocks'
+            ? `加密方式 ${c.method}`
+            : c.security === 'reality'
+              ? c.site === 'external'
+                ? `握手目标 ${c.target || '未填写'}`
+                : '本节点站点'
+              : c.cdn_host
+                ? `CDN ${c.cdn_host}`
+                : `SNI ${c.server_name || '跟随节点'}`;
         const supportedEngines = ['sing-box', 'xray'].filter(
           (engine) => preset.reference_issues?.[engine] === '',
         );
@@ -95,7 +102,7 @@ export default function ProtocolPresetsPage() {
           name: c.name,
           subtitle,
           port: c.port,
-          transport: transportLabel(c.transport),
+          transport: transportLabel(c),
           security: c.security.toUpperCase(),
           fingerprint: c.fingerprint,
           extraMeta:
@@ -118,7 +125,7 @@ export default function ProtocolPresetsPage() {
         if (compat === 'archived' && row.preset.referenceable) return false;
         if (
           search &&
-          !`${row.name} ${row.port} ${row.subtitle} ${row.transport} ${row.security} ${row.fingerprint}`
+          !`${row.name} ${protocolLabel(row.preset.config.protocol)} ${row.port} ${row.subtitle} ${row.transport} ${row.security} ${row.fingerprint}`
             .toLocaleLowerCase()
             .includes(search)
         ) {
@@ -145,7 +152,7 @@ export default function ProtocolPresetsPage() {
             <SearchField
               hideLabel
               label="搜索协议配置"
-              placeholder="名称、端口、SNI 或传输方式"
+              placeholder="名称、协议、端口或参数"
               value={query}
               onValueChange={setQuery}
             />
@@ -231,21 +238,25 @@ export default function ProtocolPresetsPage() {
 
                   <div className="flex flex-wrap gap-1.5">
                     <Badge size="sm" tone="neutral">
-                      VLESS
+                      {protocolLabel(row.preset.config.protocol)}
                     </Badge>
                     <Badge size="sm" tone="neutral">
                       {row.transport}
                     </Badge>
-                    <Badge size="sm" tone="info">
-                      {row.security}
-                    </Badge>
+                    {row.security && (
+                      <Badge size="sm" tone="info">
+                        {row.security}
+                      </Badge>
+                    )}
                   </div>
 
                   <div className="space-y-1.5 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/50 p-3 text-(length:--text-xs)">
                     <p className="font-mono text-foreground wrap-anywhere">{row.subtitle}</p>
-                    <p className="text-text-secondary tabular-nums">
-                      指纹 {row.fingerprint}，{row.extraMeta}
-                    </p>
+                    {row.fingerprint && (
+                      <p className="text-text-secondary tabular-nums">
+                        指纹 {row.fingerprint}，{row.extraMeta}
+                      </p>
+                    )}
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5 text-(length:--text-xs)">

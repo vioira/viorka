@@ -3,6 +3,8 @@ import { apiRequest } from './client';
 import { taskStates } from './node-tasks';
 import type { EngineRouting } from './outbounds';
 export interface EngineService {
+  protocol?: 'shadowsocks';
+  method?: string;
   preset_id?: string;
   port_override?: number;
   sni_override?: string;

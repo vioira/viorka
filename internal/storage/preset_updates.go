@@ -78,6 +78,9 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 		return preview, nil, proxy.ErrPresetStale
 	}
 	c := edit.Config
+	if c.Protocol != p.Config.Protocol {
+		return preview, nil, proxy.ErrInvalid
+	}
 	// Clearing Short IDs in an edit preserves the current identity; creation alone generates them.
 	if c.Security == "reality" && len(c.ShortIDs) == 0 {
 		c.ShortIDs = append([]string{}, p.Config.ShortIDs...)
@@ -190,6 +193,14 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 			for _, commandService := range t.Command.Services {
 				if commandService.ID != service.ID {
 					continue
+				}
+				if next.Protocol == "shadowsocks" {
+					cred, e := shadowsocksCredential(next.Method, t.Credentials[service.ID])
+					if e != nil {
+						return preview, nil, e
+					}
+					commandService.Method, commandService.Password = next.Method, cred.Password
+					t.Credentials[service.ID] = cred
 				}
 				commandService.ListenPort = uint64(next.ListenPort)
 				commandService.ServerName = next.ServerName

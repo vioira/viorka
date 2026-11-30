@@ -23,8 +23,8 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 
 建库与迁移 SQL 通过 `embed.FS` 编译进二进制（见 `migrations/`）：
 
-- **SQLite**：`migrations/*.up.sql`，共 32 份（`0001_init` 至 `0035_subscription_links`）。
-- **PostgreSQL**：`migrations/postgres/*.up.sql`，共 16 份（`0000_functions` 至 `0014_subscription_links`）。
+- **SQLite**：`migrations/*.up.sql`，共 35 份（`0001_init` 至 `0038_shadowsocks_presets`）。
+- **PostgreSQL**：`migrations/postgres/*.up.sql`，共 19 份（`0000_functions` 至 `0017_shadowsocks_presets`）。
 - 已执行迁移的 SHA-256 校验和记录在 `schema_migrations(version, sha256)`，每次启动与快照校验均核对摘要，防止漂移。
 
 ## 静态加密密钥（`.engine-key`）

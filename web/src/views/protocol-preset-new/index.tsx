@@ -29,6 +29,7 @@ function defaultPresetConfig(): PresetDraft {
   return {
     name: '',
     protocol: 'vless',
+    method: 'aes-256-gcm',
     port: '443',
     transport: 'tcp',
     security: 'reality',
@@ -114,11 +115,12 @@ export default function NewProtocolPresetPage() {
 
   const referenceable =
     !issue &&
-    value.transport === 'tcp' &&
-    value.security === 'reality' &&
-    value.site === 'external' &&
-    value.fingerprint === 'chrome' &&
-    (!presetId || value.short_ids.length > 0 || savedHasShortIDs);
+    (value.protocol === 'shadowsocks' ||
+      (value.transport === 'tcp' &&
+        value.security === 'reality' &&
+        value.site === 'external' &&
+        value.fingerprint === 'chrome' &&
+        (!presetId || value.short_ids.length > 0 || savedHasShortIDs)));
   const statusLabel = issue ? '参数待完善' : referenceable ? '可节点引用' : '仅保存预设';
 
   const dirty = serializePresetState(formValue, shortIDs) !== baseline;
@@ -176,7 +178,9 @@ export default function NewProtocolPresetPage() {
         id: 'preset-save',
         type: 'success',
         title: '协议配置已保存',
-        description: '有变化的引擎将自动同步；离线节点上线后同步。请在节点页面查看实际结果。',
+        description: impact.impacts.length
+          ? '有变化的引擎将自动同步，请在节点页面查看实际结果。'
+          : undefined,
       });
       setImpact(null);
       await navigate('/proxy/protocol-presets');
@@ -254,9 +258,11 @@ export default function NewProtocolPresetPage() {
       breadcrumbLabel={presetId ? '编辑协议配置' : '新建协议配置'}
       title={presetId ? `编辑协议配置${value.name ? `：${value.name}` : ''}` : '新建协议配置'}
       subtitle={
-        presetId
-          ? '保存前预览并确认受影响节点与服务，已发布服务将持续继承共享参数。'
-          : '保存为实例共享预设，随后在节点引擎草稿中引用。'
+        value.protocol === 'shadowsocks'
+          ? '可在支持 Shadowsocks 入站的节点上部署。每个服务独立生成密码。'
+          : presetId
+            ? '保存前预览并确认受影响节点与服务，已发布服务将持续继承共享参数。'
+            : '保存为实例共享预设，随后在节点引擎草稿中引用。'
       }
       meta={
         <Badge size="sm" tone={referenceable ? 'success' : 'neutral'} dot={referenceable}>
@@ -286,7 +292,7 @@ export default function NewProtocolPresetPage() {
         ) : undefined
       }
     >
-      {!presetId && (
+      {!presetId && formValue.protocol === 'vless' && (
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="快速填充组合">
           <span className="text-(length:--text-xs) text-text-secondary">快速填充组合</span>
           <Button
@@ -331,7 +337,7 @@ export default function NewProtocolPresetPage() {
       >
         <div className="grid min-w-0 items-start gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(0,1fr)]">
           <fieldset disabled={formDisabled} className="min-w-0">
-            <legend className="sr-only">VLESS 协议配置</legend>
+            <legend className="sr-only">协议配置参数</legend>
             {presetId && !digest ? (
               <div className="v-card min-h-72" role="status">
                 {loading ? (

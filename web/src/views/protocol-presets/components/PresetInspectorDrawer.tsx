@@ -1,6 +1,6 @@
 import { Pencil } from 'lucide-react';
 import { engineNames } from '@/api/engines';
-import { type ProtocolPreset, transportLabel } from '@/api/protocol-presets';
+import { type ProtocolPreset, protocolLabel, transportLabel } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
@@ -32,7 +32,13 @@ export default function PresetInspectorDrawer({
         title={config?.name ?? '协议配置详情'}
         description={
           config
-            ? `VLESS ${transportLabel(config.transport)} ${config.security.toUpperCase()}`
+            ? [
+                protocolLabel(config.protocol),
+                transportLabel(config),
+                config.security.toUpperCase(),
+              ]
+                .filter(Boolean)
+                .join(' / ')
             : undefined
         }
         onCloseAutoFocus={(event) => {
@@ -105,93 +111,104 @@ export default function PresetInspectorDrawer({
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">传输方式</dt>
                   <dd className="text-(length:--text-xs) text-foreground">
-                    {transportLabel(config.transport)}
+                    {transportLabel(config)}
                   </dd>
                 </div>
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                    传输层安全
-                  </dt>
-                  <dd className="text-(length:--text-xs) text-foreground">
-                    {config.security.toUpperCase()}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                    客户端指纹
-                  </dt>
-                  <dd className="font-mono text-(length:--text-xs) text-foreground">
-                    {config.fingerprint}
-                  </dd>
-                </div>
-                {config.transport !== 'tcp' && (
-                  <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                    <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                      传输路径
-                    </dt>
-                    <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
-                      {config.path || '/'}
+                {config.protocol === 'shadowsocks' ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                    <dt className="text-(length:--text-xs) text-text-secondary">加密方式</dt>
+                    <dd className="font-mono text-(length:--text-xs) text-foreground">
+                      {config.method}
                     </dd>
                   </div>
-                )}
-                {config.security === 'reality' ? (
-                  <>
-                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                        伪装握手站点
-                      </dt>
-                      <dd className="text-(length:--text-xs) text-foreground">
-                        {config.site === 'external' ? '外部站点' : '本节点站点'}
-                      </dd>
-                    </div>
-                    {config.site === 'external' && (
-                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                        <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                          握手目标
-                        </dt>
-                        <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
-                          {config.target || '未设置'}
-                        </dd>
-                      </div>
-                    )}
-                    {config.server_name && (
-                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                        <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                          默认 SNI
-                        </dt>
-                        <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
-                          {config.server_name}
-                        </dd>
-                      </div>
-                    )}
-                  </>
                 ) : (
                   <>
                     <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                        源站证书
+                        传输层安全
                       </dt>
                       <dd className="text-(length:--text-xs) text-foreground">
-                        {config.certificate === 'self_signed' ? '自签名' : 'Let’s Encrypt'}
+                        {config.security.toUpperCase()}
                       </dd>
                     </div>
                     <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                        服务器名称（SNI）
+                        客户端指纹
                       </dt>
-                      <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
-                        {config.server_name || '跟随节点域名'}
+                      <dd className="font-mono text-(length:--text-xs) text-foreground">
+                        {config.fingerprint}
                       </dd>
                     </div>
-                    {config.cdn_host && (
+                    {config.transport !== 'tcp' && (
                       <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                         <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                          CDN 主机名
+                          传输路径
                         </dt>
                         <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
-                          {config.cdn_host}
+                          {config.path || '/'}
                         </dd>
                       </div>
+                    )}
+                    {config.security === 'reality' ? (
+                      <>
+                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                          <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                            伪装握手站点
+                          </dt>
+                          <dd className="text-(length:--text-xs) text-foreground">
+                            {config.site === 'external' ? '外部站点' : '本节点站点'}
+                          </dd>
+                        </div>
+                        {config.site === 'external' && (
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                            <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                              握手目标
+                            </dt>
+                            <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
+                              {config.target || '未设置'}
+                            </dd>
+                          </div>
+                        )}
+                        {config.server_name && (
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                            <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                              默认 SNI
+                            </dt>
+                            <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
+                              {config.server_name}
+                            </dd>
+                          </div>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                          <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                            源站证书
+                          </dt>
+                          <dd className="text-(length:--text-xs) text-foreground">
+                            {config.certificate === 'self_signed' ? '自签名' : 'Let’s Encrypt'}
+                          </dd>
+                        </div>
+                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                          <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                            服务器名称（SNI）
+                          </dt>
+                          <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
+                            {config.server_name || '跟随节点域名'}
+                          </dd>
+                        </div>
+                        {config.cdn_host && (
+                          <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                            <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                              CDN 主机名
+                            </dt>
+                            <dd className="font-mono text-(length:--text-xs) text-foreground wrap-anywhere text-right">
+                              {config.cdn_host}
+                            </dd>
+                          </div>
+                        )}
+                      </>
                     )}
                   </>
                 )}
@@ -231,7 +248,7 @@ export default function PresetInspectorDrawer({
             )}
 
             <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
-              预设仅保存非敏感共享参数，不含 UUID、REALITY 私钥与节点对外地址。
+              预设仅保存非敏感共享参数。
             </p>
           </div>
         )}

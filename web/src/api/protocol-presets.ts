@@ -3,10 +3,11 @@ import { apiRequest } from './client';
 
 export interface PresetConfig {
   name: string;
-  protocol: 'vless';
+  protocol: 'vless' | 'shadowsocks';
+  method?: string;
   port: number;
   transport: 'xhttp' | 'tcp' | 'ws';
-  security: 'reality' | 'tls';
+  security: 'reality' | 'tls' | '';
   site: 'local' | 'external' | '';
   target: string;
   short_ids: string[];
@@ -34,8 +35,12 @@ export const createProtocolPreset = (config: PresetConfig, session: Session) =>
     json: config,
     csrfToken: session.csrf_token,
   });
-export const transportLabel = (value: string) =>
-  ({ tcp: 'TCP (RAW + Vision)', xhttp: 'XHTTP', ws: 'WebSocket' })[value] ?? value;
+export const protocolLabel = (protocol: PresetConfig['protocol']) =>
+  protocol === 'shadowsocks' ? 'Shadowsocks (SS)' : 'VLESS';
+export const transportLabel = ({ protocol, transport }: PresetConfig) =>
+  protocol === 'shadowsocks'
+    ? 'TCP'
+    : ({ tcp: 'TCP (RAW + Vision)', xhttp: 'XHTTP', ws: 'WebSocket' }[transport] ?? transport);
 
 export interface PresetDetail extends ProtocolPreset {
   digest: string;

@@ -52,7 +52,9 @@ Agent 在 hello 中声明 `panel.origin.v1`，Panel 仅向支持者返回 `origi
 
 ### Shadowsocks shared outbounds
 
-An Agent supporting Shadowsocks advertises `engine.outbound.shadowsocks.v1` alongside `engine.manage.v8`. An engine command containing a `shadowsocks` outbound requires both capabilities. The outbound carries `method` and `password`. SS2022 accepts one standard Base64 PSK of the length required by the method. Shared outbounds support TCP and UDP routing and the default route.
+A managed Agent advertises `engine.inbound.shadowsocks.v1` for TCP Shadowsocks services on sing-box and Xray. The optional service protocol, method and password are sent only in a compatible session. Each service has its own password. SS services have no handshake target, SNI or REALITY credentials.
+
+An Agent supporting Shadowsocks outbounds advertises `engine.outbound.shadowsocks.v1` alongside `engine.manage.v8`. An engine command containing a `shadowsocks` outbound requires both capabilities. The outbound carries `method` and `password`. SS2022 accepts one standard Base64 PSK of the length required by the method. Shared outbounds support TCP and UDP routing and the default route.
 
 ### Realm 单跳只读检查
 

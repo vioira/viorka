@@ -8,6 +8,7 @@ import { StatusIndicator } from '@/components/node-status';
 
 const fieldNames: Record<keyof PresetConfig, string> = {
   name: '配置名称',
+  method: '加密方式',
   protocol: '协议',
   port: '默认端口',
   transport: '传输方式',
@@ -64,8 +65,12 @@ export default function PresetImpactDialog({
       }}
     >
       <DialogContent
-        title="保存并同步协议配置"
-        description="在线节点自动同步，离线节点上线后同步最新目标，未发布草稿不会自动发布。"
+        title={preview.impacts.length ? '保存并同步协议配置' : '保存协议配置'}
+        description={
+          preview.impacts.length
+            ? '在线节点自动同步，离线节点上线后同步最新目标，未发布草稿不会自动发布。'
+            : undefined
+        }
         className="[--dialog-width:800px]"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -78,7 +83,7 @@ export default function PresetImpactDialog({
             </Button>
             <Button type="button" disabled={saving} loading={saving} onClick={onSave}>
               <Save size={16} strokeWidth={1.75} aria-hidden="true" />
-              确认保存并同步
+              {preview.impacts.length ? '确认保存并同步' : '确认保存'}
             </Button>
           </>
         }
@@ -204,11 +209,13 @@ export default function PresetImpactDialog({
                                 端口 {service.before_port} → {service.after_port}（
                                 {service.port_overridden ? '节点独立覆盖' : '继承'}）
                               </span>
-                              <span className="break-all">
-                                SNI {service.before_sni || '未设置'} →{' '}
-                                {service.after_sni || '未设置'}（
-                                {service.sni_overridden ? '节点独立覆盖' : '继承'}）
-                              </span>
+                              {preview.config.protocol === 'vless' && (
+                                <span className="break-all">
+                                  SNI {service.before_sni || '未设置'} →{' '}
+                                  {service.after_sni || '未设置'}（
+                                  {service.sni_overridden ? '节点独立覆盖' : '继承'}）
+                                </span>
+                              )}
                             </div>
                           </div>
                         ))}

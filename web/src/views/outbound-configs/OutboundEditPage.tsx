@@ -12,6 +12,7 @@ import {
   previewOutbound,
   saveOutbound,
 } from '@/api/outbounds';
+import { shadowsocksMethods } from '@/api/shadowsocks';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
@@ -24,11 +25,7 @@ import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
 import OutboundImpactDialog from './components/OutboundImpactDialog';
-import {
-  type OutboundDraft,
-  shadowsocksMethods,
-  validateOutboundDraft,
-} from './outbound-validation';
+import { type OutboundDraft, validateOutboundDraft } from './outbound-validation';
 
 const choiceRowClass =
   'flex min-w-0 flex-col items-start gap-2 border-t-[1px] border-border-subtle pt-4 @xl:flex-row @xl:items-center @xl:justify-between @xl:gap-4';

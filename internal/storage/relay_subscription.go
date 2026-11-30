@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -70,6 +71,9 @@ func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, ow
 			return nil, err
 		}
 		for _, c := range connections {
+			if strings.HasPrefix(c.URL, "ss://") {
+				continue
+			}
 			view, _, err := subscriptionConnection(e, c)
 			if err != nil {
 				return nil, err

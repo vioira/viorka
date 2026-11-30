@@ -120,7 +120,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		revision = observedRevision
 		credentials = map[string]engineCredential{}
 		for _, service := range observed.Command.Services {
-			v := proxy.Service{ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
+			v := proxy.Service{Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
 			var host string
 			var port int
 			e := tx.QueryRowContext(ctx, `SELECT public_host,public_port FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=?`, id, service.ID).Scan(&host, &port)
@@ -129,7 +129,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			}
 			v.PublicHost, v.PublicPort = host, port
 			draft.Services = append(draft.Services, v)
-			credentials[service.ID] = engineCredential{UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
+			credentials[service.ID] = engineCredential{Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
 		}
 	} else {
 		plaintext, err := s.openEngine(id, sealed)
@@ -181,20 +181,37 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		if !ok {
 			return nil, proxy.ErrConflict
 		}
-		if len(credential.ShortIDs) == 0 {
-			return nil, proxy.ErrConflict
-		}
-		keyBytes, err := base64.RawURLEncoding.DecodeString(credential.PrivateKey)
+		u, err := serviceConnectionURL(service, credential)
 		if err != nil {
 			return nil, err
 		}
-		key, err := ecdh.X25519().NewPrivateKey(keyBytes)
-		if err != nil {
-			return nil, err
-		}
-		query := url.Values{"encryption": {"none"}, "security": {"reality"}, "type": {"tcp"}, "flow": {"xtls-rprx-vision"}, "sni": {service.ServerName}, "fp": {"chrome"}, "pbk": {base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())}, "sid": {credential.ShortIDs[0]}}
-		u := url.URL{Scheme: "vless", User: url.User(credential.UUID), Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), RawQuery: query.Encode(), Fragment: service.Name}
 		connections = append(connections, EngineConnection{Listen: proxy.Endpoint{Host: service.ListenHost, Port: service.ListenPort}, ServiceID: service.ID, Name: service.Name, URL: u.String(), Revision: revision, RuntimeStatus: e.Status, ExternalConnectivity: "unverified"})
 	}
 	return connections, nil
+}
+
+func serviceConnectionURL(service proxy.Service, credential engineCredential) (url.URL, error) {
+	if service.Protocol == "shadowsocks" {
+		if !v1.ValidShadowsocksPassword(service.Method, credential.Password) {
+			return url.URL{}, proxy.ErrConflict
+		}
+		user := url.UserPassword(service.Method, credential.Password)
+		if v1.ShadowsocksKeySize(service.Method) == 0 {
+			user = url.User(base64.RawURLEncoding.EncodeToString([]byte(service.Method + ":" + credential.Password)))
+		}
+		return url.URL{Scheme: "ss", User: user, Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), Fragment: service.Name}, nil
+	}
+	if len(credential.ShortIDs) == 0 {
+		return url.URL{}, proxy.ErrConflict
+	}
+	keyBytes, err := base64.RawURLEncoding.DecodeString(credential.PrivateKey)
+	if err != nil {
+		return url.URL{}, err
+	}
+	key, err := ecdh.X25519().NewPrivateKey(keyBytes)
+	if err != nil {
+		return url.URL{}, err
+	}
+	query := url.Values{"encryption": {"none"}, "security": {"reality"}, "type": {"tcp"}, "flow": {"xtls-rprx-vision"}, "sni": {service.ServerName}, "fp": {"chrome"}, "pbk": {base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())}, "sid": {credential.ShortIDs[0]}}
+	return url.URL{Scheme: "vless", User: url.User(credential.UUID), Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), RawQuery: query.Encode(), Fragment: service.Name}, nil
 }

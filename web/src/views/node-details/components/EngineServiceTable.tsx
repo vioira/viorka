@@ -58,7 +58,7 @@ export default function EngineServiceTable({
           <p className="font-medium text-foreground">{service.name}</p>
           {!realm && (
             <div className="flex flex-wrap items-center gap-1.5 text-(length:--text-xs) text-text-secondary">
-              <span>VLESS</span>
+              <span>{service.protocol === 'shadowsocks' ? 'Shadowsocks' : 'VLESS'}</span>
               {service.preset_id && (
                 <Badge size="sm" tone="neutral">
                   预设
@@ -87,14 +87,20 @@ export default function EngineServiceTable({
     },
     {
       key: 'listen_port',
-      label: realm ? '监听与转发' : '监听与握手',
+      label: realm ? '监听与转发' : '监听与协议参数',
       numeric: false,
       render: (_, service) => (
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-(length:--text-xs) wrap-anywhere tabular-nums">
           <dt className="text-text-secondary">监听</dt>
           <dd className="font-mono">{endpoint(service.listen_host, service.listen_port)}</dd>
-          <dt className="text-text-secondary">目标</dt>
-          <dd className="font-mono">{endpoint(service.target_host, service.target_port)}</dd>
+          <dt className="text-text-secondary">
+            {service.protocol === 'shadowsocks' ? '加密方式' : '目标'}
+          </dt>
+          <dd className="font-mono">
+            {service.protocol === 'shadowsocks'
+              ? service.method
+              : endpoint(service.target_host, service.target_port)}
+          </dd>
           {!realm && service.server_name && service.server_name !== service.target_host && (
             <>
               <dt className="text-text-secondary">SNI</dt>
@@ -143,7 +149,7 @@ export default function EngineServiceTable({
                   </button>
                 );
               }
-              if (info.enabled && !service.pending_delete) {
+              if (info.enabled && !service.pending_delete && service.protocol !== 'shadowsocks') {
                 return (
                   <Button size="sm" variant="ghost" onClick={(e) => info.onAdd(e.currentTarget)}>
                     <Waypoints size={14} strokeWidth={1.75} aria-hidden="true" />

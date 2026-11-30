@@ -34,7 +34,11 @@ func recoveryFields(c v1.EngineCommand) map[recoveryField]recoveryValue {
 		for k, v := range map[string]any{"名称": s.Name, "启用": s.Enabled, "监听地址": s.ListenHost, "监听端口": s.ListenPort, "目标地址": s.TargetHost, "目标端口": s.TargetPort, "服务器名称": s.ServerName} {
 			put(r, k, v, false)
 		}
-		put(r, "凭证", []any{s.Uuid, s.PrivateKey, s.ShortIds}, true)
+		if s.Protocol != "" {
+			put(r, "协议", s.Protocol, false)
+			put(r, "加密方式", s.Method, false)
+		}
+		put(r, "凭证", []any{s.Uuid, s.PrivateKey, s.ShortIds, s.Password}, true)
 	}
 	for _, o := range c.Outbounds {
 		r := "出口 / " + o.ID

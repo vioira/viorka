@@ -7,14 +7,18 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+var ErrShadowsocksInboundUnavailable = errors.New("agent lacks Shadowsocks inbound capability")
 var ErrPresetUnsupported = errors.New("protocol preset cannot be referenced by this engine")
 
 // PresetConfig contains reusable, non-secret configuration, never node credentials.
 type PresetConfig struct {
 	Name        string   `json:"name"`
-	Protocol    string   `json:"protocol"`
+	Protocol    string   `json:"protocol" enum:"vless,shadowsocks"`
+	Method      string   `json:"method,omitempty" doc:"Shadowsocks encryption method. Required for Shadowsocks presets only."`
 	Port        int      `json:"port" minimum:"1" maximum:"65535"`
 	Transport   string   `json:"transport"`
 	Security    string   `json:"security"`
@@ -36,7 +40,16 @@ type Preset struct {
 }
 
 func ValidatePreset(p PresetConfig) error {
-	if len(p.Name) < 1 || len(p.Name) > 128 || strings.TrimSpace(p.Name) != p.Name || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 || p.Protocol != "vless" || p.Port < 1 || p.Port > 65535 {
+	if len(p.Name) < 1 || len(p.Name) > 128 || strings.TrimSpace(p.Name) != p.Name || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 || p.Port < 1 || p.Port > 65535 {
+		return ErrInvalid
+	}
+	if p.Protocol == "shadowsocks" {
+		if v1.ShadowsocksKeySize(p.Method) < 0 || p.Transport != "tcp" || p.Security != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.ServerName != "" || p.CDNHost != "" || p.Path != "" {
+			return ErrInvalid
+		}
+		return nil
+	}
+	if p.Protocol != "vless" || p.Method != "" {
 		return ErrInvalid
 	}
 	if p.Transport != "xhttp" && p.Transport != "tcp" && p.Transport != "ws" {
@@ -105,13 +118,16 @@ func ValidatePreset(p PresetConfig) error {
 // the upstream engine's theoretical capabilities. Empty means referenceable.
 func PresetReferenceIssue(engine string, p PresetConfig) string {
 	if engine == "realm" {
-		return "Realm 仅支持 TCP 转发，不能引用 VLESS 协议配置"
+		return "Realm 仅支持 TCP 转发，不能引用协议配置"
 	}
 	if engine != "sing-box" && engine != "xray" {
 		return "当前引擎尚未接入协议配置"
 	}
 	if ValidatePreset(p) != nil {
 		return "协议配置参数无效，请重新创建配置"
+	}
+	if p.Protocol == "shadowsocks" {
+		return ""
 	}
 	if p.Transport == "xhttp" && engine == "sing-box" {
 		return "sing-box 不支持 XHTTP 传输"
@@ -149,6 +165,10 @@ func PresetReferenceable(p PresetConfig) bool {
 
 // ResolvePreset applies inheritance without inferring overrides from equal values.
 func ResolvePreset(service Service, c PresetConfig) Service {
+	service.Protocol, service.Method = "", ""
+	if c.Protocol == "shadowsocks" {
+		service.Protocol, service.Method = c.Protocol, c.Method
+	}
 	service.ListenPort = c.Port
 	if service.PortOverride != nil {
 		service.ListenPort = *service.PortOverride

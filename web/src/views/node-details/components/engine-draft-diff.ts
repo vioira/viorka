@@ -12,6 +12,8 @@ const serviceFields: [keyof EngineService, string][] = [
   ['name', '名称'],
   ['enabled', '启用状态'],
   ['preset_id', '协议配置'],
+  ['protocol', '入站协议'],
+  ['method', '加密方式'],
   ['listen_host', '监听地址'],
   ['listen_port', '监听端口'],
   ['port_override', '覆盖端口'],

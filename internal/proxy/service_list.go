@@ -103,7 +103,7 @@ func DescribeService(node ServiceNode, e Engine, svc Service, published *Service
 	}
 	r.RelayEligible = e.Name != "realm" && e.Status == "running" && e.RunIntent == "running" && e.SyncError == "" &&
 		e.PublishedRevision > 0 && e.ObservedRevision >= e.PublishedRevision && published != nil &&
-		published.Enabled && !published.PendingDelete && published.PublicHost != "" && published.PublicPort > 0
+		published.Protocol != "shadowsocks" && published.Enabled && !published.PendingDelete && published.PublicHost != "" && published.PublicPort > 0
 	return r
 }
 

@@ -46,7 +46,7 @@ viorka-agent (节点守护进程)
 | `internal/inventory` | 节点资产模型、地区解析工作循环、租期与费用模型、公开状态页聚合与节点分类 |
 | `internal/gateway` | Agent WSS 连接池（上限 1024）、帧与速率限制、能力协商、Origin 迁移、任务派发与实时采样需求协调 |
 | `internal/monitoring` | Telemetry v3 HTTP/WSS 共享接入、速率令牌桶、运行代次去重、实时缓存、30s 聚合桶与 7–14 天分区落盘 |
-| `internal/proxy`、`internal/proxy/geo` | 引擎/服务/端口冲突校验、VLESS 协议预设、共享出口、`sing-box` 分流规则、中转模型与内嵌 GeoIP/GeoSite 目录 |
+| `internal/proxy`、`internal/proxy/geo` | 引擎/服务/端口冲突校验、VLESS 和 Shadowsocks 协议预设、共享出口、`sing-box` 分流规则、中转模型与内嵌 GeoIP/GeoSite 目录 |
 | `internal/subscription` | Mihomo/sing-box/Loon 渲染、UA 应用规则、模板变量/正则/Goja JS 沙箱、预览/脱敏对比与版本历史 |
 | `internal/alerts` | 规则配置、内存滚动窗口评估、三阶段模板渲染与 Telegram/Bark 投递客户端 |
 | `internal/agentupdate` | 定时轮询 `vioira/viorka-agent` GitHub Release 并为启用自动更新的节点排入 `agent.update` |

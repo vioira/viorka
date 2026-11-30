@@ -1,7 +1,12 @@
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { listProtocolPresets, type ProtocolPreset, transportLabel } from '@/api/protocol-presets';
+import {
+  listProtocolPresets,
+  type ProtocolPreset,
+  protocolLabel,
+  transportLabel,
+} from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -98,7 +103,7 @@ export default function PresetPicker({
               const reason = presetIssue(preset, engine);
               return {
                 value: preset.id,
-                label: `${preset.config.name} / ${transportLabel(preset.config.transport)}${reason ? `（${reason}）` : ''}`,
+                label: `${preset.config.name} / ${protocolLabel(preset.config.protocol)} / ${transportLabel(preset.config)}${reason ? `（${reason}）` : ''}`,
                 disabled: Boolean(reason),
               };
             })}
@@ -108,7 +113,7 @@ export default function PresetPicker({
             }}
             description={
               selected
-                ? `VLESS / ${transportLabel(selected.config.transport)} / ${selected.config.security.toUpperCase()} / 端口 ${selected.config.port}`
+                ? `${protocolLabel(selected.config.protocol)} / ${transportLabel(selected.config)} / ${selected.config.method || selected.config.security.toUpperCase()} / 端口 ${selected.config.port}`
                 : undefined
             }
           />

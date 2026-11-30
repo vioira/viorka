@@ -6,10 +6,12 @@ function evaluateCompatibility(value: PresetConfig, canReference: boolean) {
   const issues: Record<(typeof engineNames)[number], string> = {
     'sing-box': '',
     xray: '',
-    realm: 'Realm 仅支持转发服务，不支持 VLESS 协议预设',
+    realm: 'Realm 仅支持 TCP 转发',
   };
 
-  if (value.security === 'tls') {
+  if (value.protocol === 'shadowsocks') {
+    return issues;
+  } else if (value.security === 'tls') {
     const message = '当前执行链路暂未接入 TLS 证书管理';
     issues['sing-box'] = message;
     issues.xray = message;
@@ -37,18 +39,7 @@ function evaluateCompatibility(value: PresetConfig, canReference: boolean) {
   return issues;
 }
 
-export default function PresetPreview({
-  value,
-  referenceable,
-  invalid,
-  firstShortID,
-}: {
-  value: PresetConfig;
-  referenceable: boolean;
-  invalid: boolean;
-  firstShortID: string;
-}) {
-  const issues = evaluateCompatibility(value, referenceable);
+function vlessURI(value: PresetConfig, firstShortID: string) {
   const query = new URLSearchParams({
     encryption: 'none',
     type: value.transport,
@@ -63,7 +54,21 @@ export default function PresetPreview({
     query.set('pbk', 'PUBLIC_KEY');
     query.set('sid', firstShortID || 'AUTO_SHORT_ID');
   }
-  const preview = `vless://UUID@${value.cdn_host || 'node.example.com'}:${value.port || '{端口}'}?${query.toString()}#${encodeURIComponent(value.name || 'VLESS')}`;
+  return `vless://UUID@${value.cdn_host || 'node.example.com'}:${value.port || '{端口}'}?${query.toString()}#${encodeURIComponent(value.name || 'VLESS')}`;
+}
+
+export default function PresetPreview({
+  value,
+  referenceable,
+  invalid,
+  firstShortID,
+}: {
+  value: PresetConfig;
+  referenceable: boolean;
+  invalid: boolean;
+  firstShortID: string;
+}) {
+  const issues = evaluateCompatibility(value, referenceable);
 
   return (
     <aside
@@ -100,18 +105,20 @@ export default function PresetPreview({
         </dl>
       </section>
 
-      <section className="space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-5">
-        <div className="flex items-center justify-between gap-2">
-          <h3 className="text-(length:--text-sm) font-medium text-foreground">URI 结构示意</h3>
-          <span className="text-(length:--text-xs) text-text-secondary">非可用链接</span>
-        </div>
-        <pre className="whitespace-pre-wrap break-all rounded-(--radius-control) border-[1px] border-border bg-background p-3.5 font-mono text-(length:--text-xs) leading-relaxed text-foreground">
-          {preview}
-        </pre>
-        <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
-          节点对外地址、UUID 与 REALITY 公钥在节点创建服务并确认应用后生成。
-        </p>
-      </section>
+      {value.protocol === 'vless' && (
+        <section className="space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-5">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-(length:--text-sm) font-medium text-foreground">URI 结构示意</h3>
+            <span className="text-(length:--text-xs) text-text-secondary">非可用链接</span>
+          </div>
+          <pre className="whitespace-pre-wrap break-all rounded-(--radius-control) border-[1px] border-border bg-background p-3.5 font-mono text-(length:--text-xs) leading-relaxed text-foreground">
+            {vlessURI(value, firstShortID)}
+          </pre>
+          <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
+            节点对外地址、UUID 与 REALITY 公钥在节点创建服务并确认应用后生成。
+          </p>
+        </section>
+      )}
     </aside>
   );
 }

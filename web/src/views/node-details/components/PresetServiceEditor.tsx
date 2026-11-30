@@ -13,16 +13,19 @@ export function referenceService(
   nodeName: string,
 ): EngineService {
   const split = preset.config.target.lastIndexOf(':');
+  const shadowsocks = preset.config.protocol === 'shadowsocks';
   return {
     ...service,
     preset_id: preset.id,
+    protocol: shadowsocks ? 'shadowsocks' : undefined,
+    method: preset.config.method,
     port_override: undefined,
     sni_override: undefined,
     name: `${nodeName}-${preset.config.name}`,
     listen_port: preset.config.port,
     server_name: preset.config.server_name,
-    target_host: preset.config.target.slice(0, split).replace(/^\[|\]$/g, ''),
-    target_port: Number(preset.config.target.slice(split + 1)),
+    target_host: shadowsocks ? '' : preset.config.target.slice(0, split).replace(/^\[|\]$/g, ''),
+    target_port: shadowsocks ? 0 : Number(preset.config.target.slice(split + 1)),
   };
 }
 
@@ -96,7 +99,7 @@ export default function PresetServiceEditor({
               !value.listen_host.trim() ||
               listenPort < 1 ||
               listenPort > 65535 ||
-              !serverName ||
+              (preset.config.protocol === 'vless' && !serverName) ||
               Boolean(value.public_host.trim()) !== publicPort > 0 ||
               publicPort > 65535
             ) {
@@ -104,8 +107,7 @@ export default function PresetServiceEditor({
                 id: 'engine-service-validation',
                 type: 'error',
                 title: '请检查节点参数',
-                description:
-                  '端口须为 1–65535，监听地址和 SNI 不能为空；公网地址与端口须同时填写。',
+                description: '端口须为 1–65535，请填写监听地址，公网地址与端口须同时填写。',
               });
               return;
             }
@@ -164,8 +166,8 @@ export default function PresetServiceEditor({
             />
             {preset && (
               <p className="flex flex-wrap gap-x-2 text-(length:--text-xs) text-text-secondary wrap-anywhere min-[480px]:col-span-2">
-                <span>SNI</span>
-                <span>{preset.config.server_name}</span>
+                <span>{preset.config.protocol === 'shadowsocks' ? '加密方式' : 'SNI'}</span>
+                <span>{preset.config.method || preset.config.server_name}</span>
               </p>
             )}
           </div>

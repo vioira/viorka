@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/settings"
 	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"net/url"
 	"path/filepath"
+	"strings"
 )
 
 func snapshotDB(path string, readOnly bool) (*sql.DB, error) {
@@ -75,6 +77,9 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if e := validateSnapshotDomains(ctx, db); e != nil {
 		return e
 	}
+	if err := validateSnapshotPresets(ctx, db); err != nil {
+		return err
+	}
 	if err := validateSnapshotTCPProbes(ctx, db); err != nil {
 		return err
 	}
@@ -107,7 +112,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return fmt.Errorf("invalid Agent update policy in snapshot")
 	}
 	var invalidShadowsocks bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_ss_outbound NOT IN (0,1))`).Scan(&invalidShadowsocks); e != nil || invalidShadowsocks {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidShadowsocks); e != nil || invalidShadowsocks {
 		return fmt.Errorf("invalid Shadowsocks capability metadata in snapshot")
 	}
 	for _, table := range []string{"relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
@@ -137,6 +142,26 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		}
 	}
 	return nil
+}
+func validateSnapshotPresets(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, "SELECT name,protocol,config_json FROM protocol_presets")
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name, protocol, raw string
+		if err := rows.Scan(&name, &protocol, &raw); err != nil {
+			return err
+		}
+		var c proxy.PresetConfig
+		decoder := json.NewDecoder(strings.NewReader(raw))
+		decoder.DisallowUnknownFields()
+		if decoder.Decode(&c) != nil || c.Name != name || c.Protocol != protocol || proxy.ValidatePreset(c) != nil {
+			return errors.New("invalid protocol preset in snapshot")
+		}
+	}
+	return rows.Err()
 }
 func validateSnapshotTCPProbes(ctx context.Context, db *sql.DB) error {
 	var targets, names, display string

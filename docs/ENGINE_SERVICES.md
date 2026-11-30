@@ -8,8 +8,8 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 | 引擎 | 固定版本 | 适用平台 | 当前托管入站能力 |
 | --- | --- | --- | --- |
-| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
-| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
+| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
+| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
 | `realm` | `2.9.6` | `linux/amd64`、`linux/arm64` | TCP 端口转发与单跳托管中转（不直接导出代理协议节点） |
 
 约束边界：
@@ -17,7 +17,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 - 每台节点每种引擎最多 **1 个**托管实例，三种引擎可共存；单个引擎实例最多 **32 个**服务（`MaxServices = 32`）。
 - 仅支持 Linux `amd64`/`arm64` + root + systemd/OpenRC 节点；第三方同类进程/服务只读发现，检测到冲突时拒绝安装或接管。
 - 合法引擎操作：`engine.install`、`engine.upgrade`、`engine.start`、`engine.stop`、`engine.uninstall`、`engine.apply`、`engine.inspect`、`engine.recover`。
-- **尚未实现的入站协议**：`xhttp` / `ws` 传输、TLS 自签/ACME 证书、本地回落 REALITY 站点、非 `chrome` 指纹，以及 VMess / Trojan / Shadowsocks 入站 / Hysteria2 / TUIC。
+- **尚未实现的入站协议**：`xhttp` / `ws` 传输、TLS 自签/ACME 证书、本地回落 REALITY 站点、非 `chrome` 指纹，以及 VMess / Trojan / Hysteria2 / TUIC。
 
 ## 草稿、期望目标与观测状态
 
@@ -31,15 +31,15 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 ### 端口冲突与凭证保护
 
 - `PortsConflict` 对通配监听保守判冲突（`::` 与同端口全部监听冲突，`0.0.0.0` 与全部 IPv4 冲突），检查覆盖本草稿内服务、在途/已发布快照（停用与待删除服务在确认应用前保留端口占用）、节点级 `engine_port_reservations` 以及 `relay_public_bindings`。
-- 凭据轮换（`RotateServiceID`）会生成新 UUID 与 X25519 密钥；通过 `RestorePrevious` 回退上次成功快照时，**不会复活已删除服务或已轮换失效的旧凭据**。
+- 凭据轮换（`RotateServiceID`）为 VLESS 生成新 UUID 与 X25519 密钥，为 Shadowsocks 生成新密码或定长密钥；通过 `RestorePrevious` 回退上次成功快照时，**不会复活已删除服务或已轮换失效的旧凭据**。
 - 在线读取节点运行配置使用脱敏的 `engine.inspect`（`include_config: true`）并通过 `GET /api/v1/engines/{id}/configuration/{task}` 返回（原文上限 32 KiB），不进入普通任务列表与通知。
 
-## VLESS 协议预设
+## 协议预设
 
 实现位于 `internal/proxy/presets.go`、`internal/storage/protocol_presets.go` 与 `internal/httpapi/protocol_presets.go`：
 
-- `GET /api/v1/protocol-presets` 列出共享 VLESS 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。服务引用预设后继承 `port`、`server_name`、`target` 与 `short_ids`，支持按服务覆盖 `PortOverride` 与 `SNIOverride`。
-- 预设校验器允许记录完整字段，但 `PresetReferenceIssue` 在引擎引用阶段严格阻断未落地的组合，当前仅允许引用 `protocol=vless`、`transport=tcp`、`security=reality`、`site=external`、`fingerprint=chrome`。
+- `GET /api/v1/protocol-presets` 列出共享 VLESS 和 Shadowsocks（SS）协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，支持按服务覆盖 `PortOverride` 与 `SNIOverride`。
+- 预设校验器允许记录完整字段，但 `PresetReferenceIssue` 在引擎引用阶段严格阻断未落地的组合，VLESS 仅允许引用 `protocol=vless`、`transport=tcp`、`security=reality`、`site=external`、`fingerprint=chrome`。
 - 管理员或 `operator` 更新预设时，先将详情返回的 `base_digest` 与修改后的配置提交到 `POST /api/v1/protocol-presets/{id}/preview`，再携带同一配置、`base_digest` 和预览返回的 `confirmation` 调用 `PUT /api/v1/protocol-presets/{id}`。服务端复核影响范围及操作人对全部关联节点的引擎管理权。
 
 ## 托管引擎恢复（`engine.recovery.v1`）

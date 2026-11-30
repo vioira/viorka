@@ -128,7 +128,7 @@ func presetProblem(w http.ResponseWriter, err error) {
 	case errors.Is(err, proxy.ErrPresetLimit):
 		fail(w, 409, "protocol_preset_scope_limit", "引用引擎超过单次保存上限 500，请先拆分协议配置")
 	case errors.Is(err, proxy.ErrInvalid):
-		fail(w, 400, "protocol_preset_invalid", "协议预设参数无效，请检查传输与安全组合、地址、端口及 Short ID 格式")
+		fail(w, 400, "protocol_preset_invalid", "协议预设参数无效，请检查协议、端口、加密方式及协议专属参数")
 	case errors.Is(err, proxy.ErrConflict):
 		fail(w, 409, "protocol_preset_conflict", "协议配置名称已存在，请使用其他名称")
 	case errors.Is(err, proxy.ErrForbidden):
