@@ -38,7 +38,9 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 实现位于 `internal/proxy/presets.go`、`internal/storage/protocol_presets.go` 与 `internal/httpapi/protocol_presets.go`：
 
-- `GET /api/v1/protocol-presets` 列出共享 VLESS、Shadowsocks（SS）、Hysteria2 和 TUIC v5 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，支持按服务覆盖 `PortOverride` 与 `SNIOverride`。
+- `GET /api/v1/protocol-presets` 列出共享 VLESS、Shadowsocks（SS）、Hysteria2 和 TUIC v5 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，监听端口可独立覆盖。修改握手目标或选择其他证书域名时，服务草稿成对保存 `target_override` 与 `sni_override`。恢复协议配置会清除这两个覆盖值。旧草稿的独立 SNI 仍按原规则解析。
+
+  外部 REALITY 握手目标填写主机和端口。点击「检测目标」读取证书可用域名，切换 SNI 时再用该名称验证握手。「域名优选」列出 sb-install 全部内置域名，并发 1–4，每个域名在 443 端口测试三次，按成功次数、成功轮次平均耗时和域名排序。服务从所属节点测，协议配置默认从 Panel 测，也可选择授权的在线节点。上游版本固定在 `scripts/sync_reality_catalog.py`，更新后用 `--check` 核对清单，再同步 Agent 协议。
 - 预设校验器允许记录完整字段，但 `PresetReferenceIssue` 在引擎引用阶段严格阻断未落地的组合，VLESS 仅允许引用 `protocol=vless`、`transport=tcp`、`security=reality`、`site=external`、`fingerprint=chrome`。
 - 管理员或 `operator` 更新预设时，先将详情返回的 `base_digest` 与修改后的配置提交到 `POST /api/v1/protocol-presets/{id}/preview`，再携带同一配置、`base_digest` 和预览返回的 `confirmation` 调用 `PUT /api/v1/protocol-presets/{id}`。服务端复核影响范围及操作人对全部关联节点的引擎管理权。
 

@@ -17,21 +17,8 @@ function targetHost(target: string) {
   return validHost(host) ? host : '';
 }
 
-export function defaultSNI(target: string) {
-  const host = targetHost(target);
-  return validDNSHost(host) ? host : '';
-}
-
 export function presetDraft(config: PresetConfig): PresetDraft {
-  const inheritsSNI =
-    config.security === 'reality' &&
-    config.site === 'external' &&
-    config.server_name === defaultSNI(config.target);
-  return {
-    ...config,
-    port: String(config.port),
-    server_name: inheritsSNI ? '' : config.server_name,
-  };
+  return { ...config, port: String(config.port) };
 }
 
 export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): PresetConfig {
@@ -58,9 +45,6 @@ export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): Pres
     ...draft,
     method: undefined,
     port: Number(draft.port),
-    server_name:
-      draft.server_name ||
-      (draft.security === 'reality' && draft.site === 'external' ? defaultSNI(draft.target) : ''),
     short_ids: shortIDs.map(({ value }) => value.trim().toLowerCase()).filter(Boolean),
   };
 }
@@ -102,8 +86,8 @@ export function validatePresetDraft(draft: PresetDraft, shortIDs: ShortIDField[]
         message:
           '握手目标须包含有效地址和 1 至 65535 的端口，例如 example.org:443 或 [2001:db8::1]:443。',
       };
-    if (!draft.server_name && !validDNSHost(host))
-      return { field: 'server_name', message: '握手目标为 IP 地址时，请单独填写域名作为 SNI。' };
+    if (!draft.server_name)
+      return { field: 'server_name', message: '请检测握手目标或使用域名优选生成 SNI。' };
   }
   if (draft.server_name && !validDNSHost(draft.server_name))
     return { field: 'server_name', message: 'SNI 须为有效的域名，不可填写 IP 地址、端口或网址。' };

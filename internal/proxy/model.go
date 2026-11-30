@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/netip"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 )
@@ -24,23 +25,24 @@ const MaxServices = 32
 // Service is the non-secret, structured input. Node and engine are immutable
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
-	CertificateID string  `json:"certificate_id,omitempty"`
-	Protocol      string  `json:"protocol,omitempty"`
-	Method        string  `json:"method,omitempty"`
-	PresetID      string  `json:"preset_id,omitempty"`
-	PortOverride  *int    `json:"port_override,omitempty"`
-	SNIOverride   *string `json:"sni_override,omitempty"`
-	ID            string  `json:"id"`
-	Name          string  `json:"name"`
-	Enabled       bool    `json:"enabled"`
-	PendingDelete bool    `json:"pending_delete"`
-	ListenHost    string  `json:"listen_host"`
-	ListenPort    int     `json:"listen_port"`
-	TargetHost    string  `json:"target_host"`
-	TargetPort    int     `json:"target_port"`
-	ServerName    string  `json:"server_name"`
-	PublicHost    string  `json:"public_host"`
-	PublicPort    int     `json:"public_port"`
+	CertificateID  string  `json:"certificate_id,omitempty"`
+	Protocol       string  `json:"protocol,omitempty"`
+	Method         string  `json:"method,omitempty"`
+	PresetID       string  `json:"preset_id,omitempty"`
+	PortOverride   *int    `json:"port_override,omitempty"`
+	TargetOverride *string `json:"target_override,omitempty"`
+	SNIOverride    *string `json:"sni_override,omitempty"`
+	ID             string  `json:"id"`
+	Name           string  `json:"name"`
+	Enabled        bool    `json:"enabled"`
+	PendingDelete  bool    `json:"pending_delete"`
+	ListenHost     string  `json:"listen_host"`
+	ListenPort     int     `json:"listen_port"`
+	TargetHost     string  `json:"target_host"`
+	TargetPort     int     `json:"target_port"`
+	ServerName     string  `json:"server_name"`
+	PublicHost     string  `json:"public_host"`
+	PublicPort     int     `json:"public_port"`
 }
 
 type Draft struct {
@@ -171,6 +173,13 @@ func ValidateDraft(engine string, d Draft) error {
 		seen[s.ID] = true
 		if s.PortOverride != nil && (*s.PortOverride < 1 || *s.PortOverride > 65535) || s.SNIOverride != nil && (!ValidHost(*s.SNIOverride) || net.ParseIP(*s.SNIOverride) != nil) || s.PresetID == "" && (s.PortOverride != nil || s.SNIOverride != nil) {
 			return ErrInvalid
+		}
+		if s.TargetOverride != nil {
+			host, port, err := net.SplitHostPort(*s.TargetOverride)
+			n, portErr := strconv.ParseUint(port, 10, 16)
+			if s.Protocol != "" || s.PresetID == "" || s.SNIOverride == nil || err != nil || portErr != nil || n == 0 || !validEndpointHost(host) || net.JoinHostPort(host, port) != *s.TargetOverride {
+				return ErrInvalid
+			}
 		}
 		addr, err := netip.ParseAddr(s.ListenHost)
 		if err != nil || addr.Zone() != "" || addr.Is4In6() || addr.IsMulticast() || s.ListenPort < 1 || s.ListenPort > 65535 {

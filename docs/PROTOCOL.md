@@ -85,6 +85,8 @@ SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 X
 | `agent.update.delivery.v1` | 监管程序支持节点下载代理与结构化终态。派发时附 `update_delivery.proxy`（空字符串为直连），失败结果可附 `update_diagnostic`（阶段、原因码和可选 HTTP 状态码）。 |
 | `panel.origin.v1` | Panel 公开 Origin 无损迁移 |
 
+REALITY 握手检测协商 `engine.reality.probe.v1`。Panel 在 hello ACK 返回 `reality_probe=true` 后，可发送 `engine.reality_probe`，Agent 通过 `engine.reality_probe_result` 回传请求消息 ID 对应的结果。两端分别校验目标和数量上限，每个节点最多同时检测四个目标。检测只在当前连接内有效，不写入引擎任务或部署状态。
+
 ## 任务派发与协议同步
 
 - 网关在 WSS 主循环每秒按优先级领取任务：**引擎操作优先**（包含延迟撤除、重注册核对、目标调和与单并发引擎任务，45 秒租约），其次领取节点任务（`node.inspect`、`traffic.calibrate`、`agent.update`、`engine.recover`，30 秒租约）。同一节点任意时刻最多执行 1 项活跃任务。

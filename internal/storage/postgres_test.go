@@ -94,6 +94,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"relay", TestRelayPublicationAndWithdrawal},
 		{"proxy_services", TestProxyServices},
+		{"reality_override", TestRealityOverrideRoundTripAndInheritance},
 		{"relay_reviewed_nat", TestRelayReviewedNATPortAndRevokedAssignment},
 		{"relay_public_gate", TestRelayPublicProbeSubscriptionGate},
 		{"relay_public_auth", TestRelayPublicProbeRevokedMappingAndGrants},

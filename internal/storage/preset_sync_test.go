@@ -3,9 +3,11 @@ package storage
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/subscription"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -477,5 +479,53 @@ func TestStopRemainsAvailableWithFailedPendingTarget(t *testing.T) {
 	replyEngine(t, s, d, "stopped")
 	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
 		t.Fatal("duplicate apply", d, err)
+	}
+}
+
+func TestRealityOverrideRoundTripAndInheritance(t *testing.T) {
+	s := engineFixture(t)
+	p := syncPreset(t, s)
+	target, sni := "edge.example:9443", "cdn.example"
+	v := sampleService("service", p.Config.Port)
+	v.PresetID, v.TargetOverride, v.SNIOverride = p.ID, &target, &sni
+	saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{v}})
+	d := engineAt(t, s, "sing").Draft
+	if item := d.Services[0]; item.TargetHost != "edge.example" || item.TargetPort != 9443 || item.ServerName != sni || item.TargetOverride == nil {
+		t.Fatal(item)
+	}
+	task := actionEngine(t, s, "sing", "publish", "engine.apply", d.Version)
+	if item := task.Engine.Services[0]; item.TargetHost != "edge.example" || item.TargetPort != 9443 || item.ServerName != sni {
+		t.Fatal("agent target mismatch")
+	}
+	replyEngine(t, s, task, "running")
+	links, err := s.EngineConnections(context.Background(), "admin", "sing")
+	if err != nil || len(links) != 1 || !strings.Contains(links[0].URL, "sni=cdn.example") {
+		t.Fatal("export did not use service override", err)
+	}
+	ctx := context.Background()
+	loon, err := s.SaveSubscriptionRule(ctx, "admin", "", subscription.RuleEdit{Name: "test-loon", TemplateID: "loon", Conditions: []subscription.Condition{{Kind: "contains", Pattern: "test-loon"}}, Position: 10, Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, token, err := s.SaveSubscription(ctx, "admin", "", subscription.Edit{Name: "REALITY", Port: 7890, RuleIDs: []string{"mihomo", "sing-box", loon.ID}, Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "service"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, format := range []string{subscription.Mihomo, subscription.SingBox, subscription.Loon} {
+		download, err := s.FetchSubscription(ctx, token, "", format)
+		if err != nil || !strings.Contains(string(download.Body), sni) {
+			t.Fatalf("%s subscription missing service SNI: %v", format, err)
+		}
+	}
+	editPreset(t, s, p.ID, func(c *proxy.PresetConfig) { c.Target = "new.example:443"; c.ServerName = "new.example" })
+	e := engineAt(t, s, "sing")
+	if e.DesiredRevision != 1 || e.Draft.Services[0].TargetHost != "edge.example" {
+		t.Fatal("template replaced explicit target")
+	}
+	e.Draft.Services[0].TargetOverride = nil
+	e.Draft.Services[0].SNIOverride = nil
+	d = saveEngine(t, s, "sing", e.Draft)
+	if d.Services[0].TargetHost != "new.example" || d.Services[0].ServerName != "new.example" {
+		t.Fatal("inheritance not restored")
 	}
 }

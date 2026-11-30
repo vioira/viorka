@@ -5,6 +5,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 
 export function referenceService(
@@ -21,6 +22,7 @@ export function referenceService(
     certificate_id: isQuicProtocol(preset.config.protocol) ? service.certificate_id : undefined,
     method: preset.config.method,
     port_override: undefined,
+    target_override: undefined,
     sni_override: undefined,
     name: `${nodeName}-${preset.config.name}`,
     listen_port: preset.config.port,
@@ -34,6 +36,8 @@ export default function PresetServiceEditor({
   service,
   engine,
   capabilities,
+  nodeId,
+  csrfToken,
   editing,
   nodeName,
   returnFocus,
@@ -42,6 +46,8 @@ export default function PresetServiceEditor({
 }: {
   service: EngineService;
   engine: string;
+  nodeId: string;
+  csrfToken: string;
   capabilities: InboundCapabilities;
   editing: boolean;
   nodeName: string;
@@ -63,6 +69,9 @@ export default function PresetServiceEditor({
   const publicPort = followServicePort ? listenPort : value.public_port;
   const { toast } = useToastStack();
   const quic = isQuicProtocol(preset?.config.protocol);
+  const target = value.target_override ?? preset?.config.target ?? '';
+  const serverName = value.sni_override ?? preset?.config.server_name ?? '';
+  const [resetKey, setResetKey] = useState(0);
   const ready = preset !== null && !presetIssue(preset, engine, capabilities);
   return (
     <Dialog
@@ -106,13 +115,20 @@ export default function PresetServiceEditor({
               });
               return;
             }
-            const serverName = preset.config.server_name;
+            if (preset.config.protocol === 'vless' && !serverName) {
+              toast({
+                id: 'engine-service-validation',
+                type: 'error',
+                title: '请检测握手目标或使用域名优选生成 SNI。',
+              });
+              return;
+            }
+            const split = target.lastIndexOf(':');
             if (
               !value.name.trim() ||
               !value.listen_host.trim() ||
               listenPort < 1 ||
               listenPort > 65535 ||
-              (preset.config.protocol === 'vless' && !serverName) ||
               Boolean(value.public_host.trim()) !== publicPort > 0 ||
               publicPort > 65535
             ) {
@@ -130,7 +146,8 @@ export default function PresetServiceEditor({
               listen_host: value.listen_host.trim(),
               server_name: serverName,
               port_override: port ? listenPort : undefined,
-              sni_override: undefined,
+              target_host: target.slice(0, Math.max(0, split)).replace(/^\[|\]$/g, ''),
+              target_port: target ? Number(target.slice(split + 1)) : 0,
               listen_port: listenPort,
               public_host: value.public_host.trim(),
               public_port: publicPort,
@@ -178,13 +195,50 @@ export default function PresetServiceEditor({
                 if (/^\d*$/.test(event.target.value)) setPortOverride(event.target.value);
               }}
             />
-            {preset && (
+            {preset && preset.config.protocol !== 'vless' && (
               <p className="flex flex-wrap gap-x-2 text-(length:--text-xs) text-text-secondary wrap-anywhere min-[480px]:col-span-2">
                 <span>{preset.config.protocol === 'shadowsocks' ? '加密方式' : 'SNI'}</span>
                 <span>{preset.config.method || preset.config.server_name}</span>
               </p>
             )}
           </div>
+          {preset?.config.protocol === 'vless' && (
+            <div className="space-y-2">
+              <RealityTargetFields
+                key={`${preset.id}-${resetKey}`}
+                target={target}
+                serverName={serverName}
+                nodeId={nodeId}
+                csrfToken={csrfToken}
+                nodeName={nodeName}
+                onChange={(nextTarget, nextName) => {
+                  // Rechecking the inherited pair only refreshes certificate choices.
+                  if (nextTarget === target && nextName === serverName) return;
+                  setValue((old) => ({
+                    ...old,
+                    target_override: nextTarget,
+                    sni_override: nextName,
+                  }));
+                }}
+              />
+              {(value.target_override !== undefined || value.sni_override !== undefined) && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setResetKey((n) => n + 1);
+                    setValue((old) => ({
+                      ...old,
+                      target_override: undefined,
+                      sni_override: undefined,
+                    }));
+                  }}
+                >
+                  恢复协议配置
+                </Button>
+              )}
+            </div>
+          )}
           {quic && (
             <Input
               label="节点证书标识"

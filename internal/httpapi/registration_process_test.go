@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 // Uses the actual separately built Agent CLI over verified TLS and WSS.
@@ -94,7 +95,7 @@ func TestRegistrationAgentProcess(t *testing.T) {
 					t.Error(err)
 					break loop
 				}
-				if n.State == "online" {
+				if n.State == "online" && f.gate.ProbeOnline(id) {
 					online = true
 					break loop
 				}
@@ -102,6 +103,14 @@ func TestRegistrationAgentProcess(t *testing.T) {
 		}
 		deadline.Stop()
 		ticker.Stop()
+		if online && name == "single" {
+			// Exercise the negotiated round trip without contacting a public host.
+			q := RealityCheck{NodeID: id, Probe: v1.RealityProbeRequest{Target: "test.localhost:443"}}
+			result := decodeResponse[v1.RealityProbeResult](t, f.request("POST", "/api/v1/reality-probe", q, true), 200)
+			if !result.Valid(q.Probe) || result.Failure != "address" {
+				t.Errorf("unexpected agent probe result: %+v", result)
+			}
+		}
 		command.Process.Kill()
 		<-done
 		if !online {

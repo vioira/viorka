@@ -8,6 +8,7 @@ export interface EngineService {
   method?: string;
   preset_id?: string;
   port_override?: number;
+  target_override?: string;
   sni_override?: string;
   id: string;
   name: string;

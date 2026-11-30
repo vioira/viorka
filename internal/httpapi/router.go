@@ -53,7 +53,8 @@ type Dependencies struct {
 	Shutdown       context.Context
 }
 type api struct {
-	status statusCache
+	probeSlots chan struct{}
+	status     statusCache
 	Dependencies
 	originMu            sync.RWMutex
 	limitMu             sync.Mutex
@@ -84,7 +85,7 @@ func NewRouter(d Dependencies) http.Handler {
 	if d.Shutdown == nil {
 		d.Shutdown = context.Background()
 	}
-	a := &api{Dependencies: d, status: statusCache{
+	a := &api{probeSlots: make(chan struct{}, 16), Dependencies: d, status: statusCache{
 		build: make(chan struct{}, 1), readers: make(chan struct{}, 32),
 		streams: make(chan struct{}, 64), historySlots: make(chan struct{}, 4),
 	}, streams: make(chan struct{}, 128), metricUploads: make(chan struct{}, 8), metricUploadWaiters: make(chan struct{}, 56)}
@@ -110,6 +111,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	a.registerPublicStatus(routes)
 	a.registerEngines(routes)
 	a.registerProtocolPresets(routes)
+	a.registerRealityProbe(routes)
 	a.registerOutbounds(routes)
 	a.registerSubscriptions(routes)
 	routes.handle("GET /healthz", "health", "", 200, nil, HealthResponse{}, func(w http.ResponseWriter, r *http.Request) { writeJSON(w, 200, HealthResponse{Status: "ok"}) })

@@ -187,7 +187,11 @@ func ResolvePreset(service Service, c PresetConfig) Service {
 	if service.SNIOverride != nil {
 		service.ServerName = *service.SNIOverride
 	}
-	host, port, _ := net.SplitHostPort(c.Target)
+	target := c.Target
+	if service.TargetOverride != nil {
+		target = *service.TargetOverride
+	}
+	host, port, _ := net.SplitHostPort(target)
 	service.TargetHost = host
 	service.TargetPort, _ = strconv.Atoi(port)
 	return service

@@ -3200,6 +3200,82 @@ components:
         - status
         - scope
       type: object
+    RealityCandidate:
+      additionalProperties: false
+      properties:
+        category:
+          type: string
+        domain:
+          type: string
+      required:
+        - domain
+        - category
+      type: object
+    RealityCheck:
+      additionalProperties: false
+      properties:
+        node_id:
+          type: string
+        probe:
+          $ref: "#/components/schemas/RealityProbeRequest"
+      required:
+        - probe
+      type: object
+    RealityProbeOptions:
+      additionalProperties: false
+      properties:
+        catalog:
+          items:
+            $ref: "#/components/schemas/RealityCandidate"
+          type:
+            - array
+            - "null"
+        nodes:
+          additionalProperties:
+            type: string
+          type: object
+      required:
+        - catalog
+        - nodes
+      type: object
+    RealityProbeRequest:
+      additionalProperties: false
+      properties:
+        catalog:
+          type: boolean
+        server_name:
+          type: string
+        target:
+          type: string
+      required:
+        - target
+        - catalog
+      type: object
+    RealityProbeResult:
+      additionalProperties: false
+      properties:
+        average_ms:
+          format: int64
+          minimum: 0
+          type: integer
+        failure:
+          type: string
+        names:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        successes:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - successes
+        - average_ms
+        - names
+        - failure
+      type: object
     RecentUpdate:
       additionalProperties: false
       properties:
@@ -4204,6 +4280,8 @@ components:
         sni_override:
           type: string
         target_host:
+          type: string
+        target_override:
           type: string
         target_port:
           format: int64
@@ -13025,6 +13103,112 @@ paths:
       security:
         - cookieAuth: []
       summary: List proxy services and associated relay routes
+  /api/v1/reality-probe:
+    post:
+      description: "Minimum role: operator. Checks one public TLS endpoint. Catalog mode tests one built-in domain on port 443 three times. A node probe requires management access and an active negotiated session."
+      operationId: checkRealityTarget
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RealityCheck"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RealityProbeResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unsupported Media Type
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Check a REALITY TLS handshake target
+  /api/v1/reality-probe/options:
+    get:
+      description: "Minimum role: operator. "
+      operationId: realityProbeOptions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/RealityProbeOptions"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: List REALITY candidates and available probe nodes
   /api/v1/relay-entries:
     get:
       description: "Minimum role: operator. "

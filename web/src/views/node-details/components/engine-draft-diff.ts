@@ -18,6 +18,7 @@ const serviceFields: [keyof EngineService, string][] = [
   ['listen_host', '监听地址'],
   ['listen_port', '监听端口'],
   ['port_override', '覆盖端口'],
+  ['target_override', '覆盖握手目标'],
   ['sni_override', '覆盖服务器名称'],
   ['target_host', '目标地址'],
   ['target_port', '目标端口'],

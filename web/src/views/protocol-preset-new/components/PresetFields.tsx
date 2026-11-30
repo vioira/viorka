@@ -8,17 +8,20 @@ import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { ClientFingerprintSelect } from '@/components/ClientFingerprintSelect';
-import { defaultSNI, type PresetDraft, type ShortIDField } from '../preset-validation';
+import RealityTargetFields from '@/components/proxy/RealityTargetFields';
+import type { PresetDraft, ShortIDField } from '../preset-validation';
 
 export default function PresetFields({
   value,
   editing = false,
   invalidField,
+  csrfToken,
   setValue,
   shortIDs,
   setShortIDs,
 }: {
   value: PresetDraft;
+  csrfToken: string;
   invalidField?: string;
   editing?: boolean;
   setValue: (value: PresetDraft) => void;
@@ -58,7 +61,9 @@ export default function PresetFields({
           <SegmentedControl
             label="协议"
             value={value.protocol}
-            onValueChange={(protocol) => patch({ protocol: protocol as PresetConfig['protocol'] })}
+            onValueChange={(protocol) =>
+              patch({ protocol: protocol as PresetConfig['protocol'], server_name: '' })
+            }
             options={[
               { value: 'vless', label: 'VLESS' },
               { value: 'hysteria2', label: 'Hysteria2' },
@@ -161,6 +166,7 @@ export default function PresetFields({
                 } else {
                   patch({
                     security: 'reality',
+                    server_name: '',
                     site: 'external',
                     certificate: '',
                     cdn_host: '',
@@ -239,31 +245,16 @@ export default function PresetFields({
                   ]}
                 />
               </div>
-              <div className="grid grid-cols-1 items-start gap-4 p-5 sm:grid-cols-2">
-                {value.site === 'external' && (
-                  <Input
-                    {...fieldProps('target')}
-                    label="握手目标"
-                    value={value.target}
-                    placeholder="example.org:443"
-                    className="font-mono"
-                    onChange={(event) => patch({ target: event.target.value })}
+              {value.site === 'external' && (
+                <div className="p-5">
+                  <RealityTargetFields
+                    target={value.target}
+                    serverName={value.server_name}
+                    csrfToken={csrfToken}
+                    onChange={(target, server_name) => patch({ target, server_name })}
                   />
-                )}
-                <Input
-                  {...fieldProps('server_name')}
-                  label="服务器名称（SNI）"
-                  value={value.server_name}
-                  placeholder={defaultSNI(value.target) || 'example.org'}
-                  className="font-mono"
-                  description={
-                    value.site === 'external'
-                      ? '留空时使用握手目标域名。目标为 IP 时须填写域名。'
-                      : undefined
-                  }
-                  onChange={(event) => patch({ server_name: event.target.value })}
-                />
-              </div>
+                </div>
+              )}
             </>
           ) : (
             <div className="space-y-4 p-5">

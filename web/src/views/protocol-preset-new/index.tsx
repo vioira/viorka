@@ -130,6 +130,7 @@ export default function NewProtocolPresetPage() {
       setValue((prev) => ({
         ...prev,
         security: 'reality',
+        server_name: prev.security === 'reality' ? prev.server_name : '',
         transport: 'tcp',
         site: 'external',
         fingerprint: 'chrome',
@@ -141,6 +142,7 @@ export default function NewProtocolPresetPage() {
       setValue((prev) => ({
         ...prev,
         security: 'reality',
+        server_name: prev.security === 'reality' ? prev.server_name : '',
         transport: 'xhttp',
         site: 'external',
         fingerprint: 'chrome',
@@ -350,6 +352,7 @@ export default function NewProtocolPresetPage() {
               </div>
             ) : (
               <PresetFields
+                csrfToken={canManage ? session.csrf_token : ''}
                 editing={Boolean(presetId)}
                 value={formValue}
                 invalidField={attempted ? issue?.field : undefined}

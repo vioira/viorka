@@ -34,6 +34,7 @@ type Repository interface {
 	Reply(context.Context, string, string, v1.TaskReply) error
 }
 type Gateway struct {
+	probes             map[string]*probeSession
 	telemetryStatus    map[string]telemetryStatus
 	demands            *monitoring.Demands
 	demandWake         map[string]chan struct{}
@@ -56,7 +57,7 @@ func New(repo Repository, a *auth.Agents) *Gateway {
 	if source, ok := repo.(realtime.Source); ok {
 		events = source.Events()
 	}
-	g := &Gateway{telemetryStatus: map[string]telemetryStatus{}, demandWake: map[string]chan struct{}{}, telemetryNodes: map[string]bool{}, events: events, repo: repo, auth: a, connections: map[string]context.CancelFunc{}, settingsWake: map[string]chan struct{}{}, forgetOnDisconnect: map[string]bool{}}
+	g := &Gateway{probes: map[string]*probeSession{}, telemetryStatus: map[string]telemetryStatus{}, demandWake: map[string]chan struct{}{}, telemetryNodes: map[string]bool{}, events: events, repo: repo, auth: a, connections: map[string]context.CancelFunc{}, settingsWake: map[string]chan struct{}{}, forgetOnDisconnect: map[string]bool{}}
 	g.demands = monitoring.NewDemands(g.notifyDemand)
 	return g
 }
@@ -131,6 +132,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	g.mu.Unlock()
 	defer func() {
 		g.mu.Lock()
+		delete(g.probes, node)
 		delete(g.connections, node)
 		delete(g.settingsWake, node)
 		delete(g.demandWake, node)
@@ -283,11 +285,22 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		}
 		ack.KnownCPUCores = &cores
 	}
+	ack.RealityProbe = slices.Contains(h.Capabilities, v1.RealityProbeCapability)
 	helloReply := v1.Message("system.hello_ack", node, auth.Random(), ack)
 	if err = send(helloReply); err != nil {
 		return
 	}
 	online = true
+	var probeRequests <-chan probeCall
+	var windowProbes probeWindow
+	if ack.RealityProbe {
+		s := &probeSession{requests: make(chan probeCall, 4), done: ctx.Done()}
+		windowProbes.pending = make(map[string]probeCall)
+		probeRequests = s.requests
+		g.mu.Lock()
+		g.probes[node] = s
+		g.mu.Unlock()
+	}
 	var telemetry *telemetrySession
 	if g.telemetry != nil && slices.Contains(h.Capabilities, v1.TelemetryCapability) {
 		repo, ok := g.repo.(telemetryRepository)
@@ -341,6 +354,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		select {
 		case <-ctx.Done():
 			return
+		case call := <-probeRequests:
+			if err = windowProbes.dispatch(call, node, send); err != nil {
+				return
+			}
 		case <-endpointWake:
 			endpointChanges.Drain()
 			nextEndpointSync = time.Time{}
@@ -375,6 +392,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				return
 			}
 			switch e.Type {
+			case "engine.reality_probe_result":
+				if !ack.RealityProbe || !windowProbes.receive(e) {
+					return
+				}
 			case "node.settings.v3_result":
 				if telemetry == nil {
 					return

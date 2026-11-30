@@ -51,11 +51,11 @@ it.each([
   );
 });
 it.each(['192.0.2.3:80', '[2001:db8::1]:443'])('requires a separate SNI for %s', (target) => {
-  expect(validatePresetDraft({ ...base, target }, [])?.field).toBe('server_name');
+  expect(validatePresetDraft({ ...base, target, server_name: '' }, [])?.field).toBe('server_name');
   expect(validatePresetDraft({ ...base, target, server_name: 'example.org' }, [])).toBeUndefined();
 });
-it('derives SNI from a valid domain target and preserves an independent stored SNI', () => {
-  expect(presetConfig({ ...base, target: 'new.example:443' }, []).server_name).toBe('new.example');
+it('requires a detected SNI and preserves the saved selection', () => {
+  expect(validatePresetDraft({ ...base, server_name: '' }, [])?.field).toBe('server_name');
   const independent = { ...config, server_name: 'sni.example' };
   expect(presetConfig(presetDraft(independent), [])).toEqual(independent);
 });
