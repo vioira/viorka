@@ -1,6 +1,5 @@
 import { Check, Copy } from 'lucide-react';
 import type { MouseEvent } from 'react';
-import { Badge } from '@/components/arc/badge/badge';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Skeleton } from '@/components/arc/skeleton/skeleton';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -128,10 +127,10 @@ export function LensStrip<T extends string>({
               type="button"
               aria-pressed={active}
               onClick={() => onChange(item.key)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) tabular-nums transition-colors ${
+              className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) tabular-nums transition-[background-color,border-color,color] duration-200 ease-out motion-reduce:transition-none ${
                 active
-                  ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
-                  : 'border-border bg-surface text-text-secondary hover:text-foreground'
+                  ? 'border-(--table-row-selected-border) bg-surface-raised font-medium text-foreground'
+                  : 'border-border bg-surface-muted/60 text-text-muted hover:text-foreground'
               }`}
             >
               {item.dotClass && (
@@ -141,7 +140,9 @@ export function LensStrip<T extends string>({
                 />
               )}
               <span>{item.label}</span>
-              <span className="font-medium text-foreground">{loaded ? item.count : '-'}</span>
+              <span className={`font-medium ${active ? 'text-foreground' : 'text-text-secondary'}`}>
+                {loaded ? item.count : '-'}
+              </span>
             </button>
           );
         })}
@@ -150,7 +151,7 @@ export function LensStrip<T extends string>({
       <div
         role="group"
         aria-label={label}
-        className="hidden grid-cols-4 divide-x-[1px] divide-border-subtle overflow-hidden rounded-(--radius-surface) border-[1px] border-border bg-surface sm:grid"
+        className="hidden grid-cols-4 gap-1.5 rounded-(--radius-surface) border-[1px] border-border bg-[color-mix(in_oklab,var(--surface-muted)_70%,var(--background))] p-1.5 sm:grid"
       >
         {items.map((item) => {
           const active = activeKey === item.key;
@@ -160,33 +161,32 @@ export function LensStrip<T extends string>({
               type="button"
               aria-pressed={active}
               onClick={() => onChange(item.key)}
-              className={`flex items-center justify-between gap-2 px-4 py-3.5 text-left transition-colors ${
-                active ? 'bg-(--accent-subtle)' : 'hover:bg-surface-muted/50'
+              className={`min-w-0 rounded-[calc(var(--radius-surface)-6px)] border-[1px] px-3.5 py-3 text-left transition-[background-color,border-color,color] duration-200 ease-out motion-reduce:transition-none ${
+                active
+                  ? 'border-(--table-row-selected-border) bg-surface-raised'
+                  : 'border-transparent bg-transparent hover:bg-surface/60'
               }`}
             >
-              <div className="min-w-0">
-                <p
-                  className={`flex items-center gap-1.5 truncate text-(length:--text-xs) ${
-                    active ? 'font-medium text-foreground' : 'text-text-secondary'
-                  }`}
-                >
-                  {item.dotClass && (
-                    <span
-                      className={`size-1.5 shrink-0 rounded-full ${item.dotClass}`}
-                      aria-hidden="true"
-                    />
-                  )}
-                  <span className="truncate">{item.label}</span>
-                </p>
-                <p className="mt-1 text-(length:--text-lg) font-medium tabular-nums text-foreground">
-                  {loaded ? item.count : '-'}
-                </p>
-              </div>
-              {active && (
-                <Badge size="sm" tone="neutral">
-                  已选
-                </Badge>
-              )}
+              <p
+                className={`flex items-center gap-1.5 truncate text-(length:--text-xs) ${
+                  active ? 'font-medium text-foreground' : 'text-text-muted'
+                }`}
+              >
+                {item.dotClass && (
+                  <span
+                    className={`size-1.5 shrink-0 rounded-full ${item.dotClass}`}
+                    aria-hidden="true"
+                  />
+                )}
+                <span className="truncate">{item.label}</span>
+              </p>
+              <p
+                className={`mt-1 text-(length:--text-lg) font-medium tabular-nums ${
+                  active ? 'text-foreground' : 'text-text-secondary'
+                }`}
+              >
+                {loaded ? item.count : '-'}
+              </p>
             </button>
           );
         })}
