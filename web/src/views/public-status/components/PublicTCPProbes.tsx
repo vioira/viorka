@@ -28,10 +28,10 @@ export default function PublicTCPProbes({
   const probePeriod = history?.probe_period ?? statusProbePeriod;
 
   return (
-    <section className="v-card min-w-0 space-y-4" aria-label="TCP 线路质量">
+    <section className="v-card min-w-0 space-y-4" aria-label="线路质量">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2.5">
-          <h3 className="v-card-title">TCP 线路质量</h3>
+          <h3 className="v-card-title">线路质量</h3>
           <span className="text-(length:--text-xs) text-text-secondary">
             {live ? '最近探测' : history ? `最近 ${statusRangeLabels[range]}` : '快照最近 1 小时'}
           </span>
@@ -50,7 +50,7 @@ export default function PublicTCPProbes({
             />
           )}
           <SegmentedControl
-            label="TCP 线路质量显示方式"
+            label="线路质量显示方式"
             value={probeView}
             onValueChange={(value) => setProbeView(value as 'blocks' | 'line')}
             options={[
@@ -67,7 +67,7 @@ export default function PublicTCPProbes({
           headingLevel={3}
           variant="empty"
           title="尚未配置探测线路"
-          description="管理员未对该节点启用公开 TCP 线路观测。"
+          description="管理员未对该节点启用公开 线路观测。"
         />
       ) : probeView === 'line' ? (
         <ProbeLineChart

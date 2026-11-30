@@ -286,7 +286,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(blocks.slice(1).every((block, i) => block.start === blocks[i].end)).toBe(true);
   });
 
-  it('聚合 TCP 探测区间并保留全部失败状态', () => {
+  it('聚合 延迟探测区间并保留全部失败状态', () => {
     const { blocks, summary } = statusProbeHistoryBlocks(
       {
         slot: 1,
@@ -302,7 +302,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(summary).toEqual({ ping: -1, loss: 100 });
   });
 
-  it('渲染重排后的实时体征条、详情工作区、TCP 线路质量与分层趋势布局', () => {
+  it('渲染重排后的实时体征条、详情工作区、线路质量与分层趋势布局', () => {
     const charts = statusMetricCharts(node, now);
     const html = renderToStaticMarkup(
       <MemoryRouter>

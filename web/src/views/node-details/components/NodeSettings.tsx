@@ -669,7 +669,7 @@ export default function NodeSettings({
               <p className="pl-4.5 text-(length:--text-xs) text-danger">
                 {status?.result?.error_code === 'persist_failed'
                   ? '请检查节点状态目录权限和磁盘空间。'
-                  : '请核对 TCP 公网目标、网卡名称及 Agent 版本是否支持面板下发目标。'}
+                  : '请核对 公网探测目标、网卡名称及 Agent 版本是否支持面板下发目标。'}
               </p>
             )}
           </section>

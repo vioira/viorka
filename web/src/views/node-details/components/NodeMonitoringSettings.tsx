@@ -186,7 +186,7 @@ export default function NodeMonitoringSettings({
           id="tcp-probe-heading"
           className="text-(length:--text-base) font-medium text-foreground"
         >
-          TCP 延迟探测
+          线路延迟探测
         </h2>
 
         <div className="divide-y-[1px] divide-border rounded-(--radius-surface) border-[1px] border-border bg-surface">
@@ -198,7 +198,7 @@ export default function NodeMonitoringSettings({
               <p className="text-(length:--text-xs) text-text-secondary">
                 {values.tcp_global
                   ? '随系统设置中的全局探测目标自动同步。'
-                  : '最多 30 个公网目标，每项都须填写地址和端口，例如 example.com:80。全部留空即关闭本节点探测。'}
+                  : '最多 30 个公网目标，ICMP 填写域名或 IP，TCP 另需填写端口。全部留空即关闭本节点探测。'}
               </p>
             </div>
             <fieldset disabled={disabled}>

@@ -29,6 +29,7 @@ func (g *Gateway) ConfigureTelemetry(ingress *monitoring.TelemetryIngress) {
 
 type telemetrySession struct {
 	activationAck                    bool
+	icmpProbes                       bool
 	expandedTCPProbes                bool
 	tcpProbeSettingsSupported        bool
 	tcpProbeSettingsUnsupported      bool
@@ -60,7 +61,14 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	if t.tcpProbeSettingsSupported {
 		if settings.TcpProbe == nil {
 			settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{}, UseGlobal: true}
-		} else if !t.expandedTCPProbes && len(settings.TcpProbe.Targets) > 3 {
+		} else if !t.icmpProbes {
+			projected := settings.TcpProbe.TCPOnly()
+			if len(projected.Targets) != len(settings.TcpProbe.Targets) {
+				settings.TcpProbe = &projected
+				t.tcpProbeSettingsUnsupported = true
+			}
+		}
+		if !t.expandedTCPProbes && len(settings.TcpProbe.Targets) > 3 {
 			// Keep legacy telemetry active, while recording that the desired revision could not be fully applied.
 			legacy := *settings.TcpProbe
 			legacy.Targets = legacy.Targets[:3]
@@ -80,7 +88,7 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	var payload any = settings
 	if initial {
 		kind = "node.telemetry.ready"
-		payload = v1.TelemetryReady{SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
+		payload = v1.TelemetryReady{IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
 	}
 	message := v1.Message(kind, t.node, auth.Random(), payload)
 	if err = send(message); err != nil {
@@ -117,7 +125,7 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 	if result.State != "applied" {
 		return nil
 	}
-	caps := monitoring.TelemetryCapabilities{TCPProbe: t.tcpProbeSupported, DailyTraffic: t.dailyTrafficSupported, SlowUptime: t.slowUptimeSupported}
+	caps := monitoring.TelemetryCapabilities{ICMPProbe: t.icmpProbes, TCPProbe: t.tcpProbeSupported, DailyTraffic: t.dailyTrafficSupported, SlowUptime: t.slowUptimeSupported}
 	if err := t.ingress.Activate(t.node, auth.Hash(t.token), t.generation, t.expires, t.settings, time.Now(), caps); err != nil {
 		return err
 	}

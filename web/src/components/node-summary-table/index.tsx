@@ -93,7 +93,7 @@ function ProbeStrip({ summary, rows }: { summary: TCPProbeSummary | null; rows: 
   return (
     <div
       role="group"
-      aria-label="TCP 探测"
+      aria-label="延迟探测"
       className={`grid items-start gap-2 border-t-[1px] border-border-subtle px-2.5 py-2 text-(length:--text-xs) leading-4 tabular-nums sm:gap-3 sm:px-3 ${
         probes.length > 2 ? 'grid-cols-3' : probes.length === 2 ? 'grid-cols-2' : 'grid-cols-1'
       } ${rows === 3 ? 'md:grid-rows-3' : rows === 2 ? 'md:grid-rows-2' : ''}`}
@@ -138,7 +138,7 @@ function ProbeStrip({ summary, rows }: { summary: TCPProbeSummary | null; rows: 
         })
       ) : (
         <div className="flex flex-col gap-0.5">
-          <span className="text-text-secondary">TCP 探测</span>
+          <span className="text-text-secondary">延迟探测</span>
           <span className="text-text-muted">暂无数据</span>
         </div>
       )}

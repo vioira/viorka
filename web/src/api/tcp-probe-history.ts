@@ -62,7 +62,7 @@ export async function getTCPHistory(id: string, range: TCPRange, signal?: AbortS
     signal,
   });
   const data = parseTCPHistory(raw);
-  if (!data) throw new ApiError('TCP 历史数据格式无效，请刷新重试。', 'invalid-response');
+  if (!data) throw new ApiError('探测历史数据格式无效，请刷新重试。', 'invalid-response');
   return data;
 }
 
@@ -89,7 +89,7 @@ export function mergeTCPHistory(
     ) ||
     (!frame.reset && (!previous || previous.period_seconds !== data.period_seconds))
   ) {
-    throw new ApiError('TCP 历史增量格式无效，请刷新历史。', 'invalid-response');
+    throw new ApiError('探测历史增量格式无效，请刷新历史。', 'invalid-response');
   }
   const targets = frame.targets;
   const points = new Map<string, TCPHistoryPoint>();

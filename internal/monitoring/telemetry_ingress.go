@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"reflect"
+	"strings"
 	"sync"
 	"time"
 
@@ -16,7 +17,7 @@ var ErrTelemetrySession = errors.New("telemetry session is not negotiated")
 var ErrTelemetryRate = errors.New("telemetry admission rate exceeded")
 
 type TelemetryCapabilities struct {
-	TCPProbe, DailyTraffic, SlowUptime bool
+	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime bool
 }
 
 type telemetryBinding struct {
@@ -24,6 +25,7 @@ type telemetryBinding struct {
 	lastLegacyUptime         time.Time
 	windows                  alerts.Windows
 	dailyTraffic             bool
+	icmpProbe                bool
 	tcpProbe                 bool
 	session, generation, run string
 	expires                  time.Time
@@ -88,6 +90,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		}
 		old.slowUptime = capabilities.SlowUptime
 		old.dailyTraffic = capabilities.DailyTraffic
+		old.icmpProbe = capabilities.ICMPProbe
 		old.tcpProbe = capabilities.TCPProbe
 		old.generation = generation
 		old.expires = expires
@@ -106,7 +109,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		entry.settings = settings
 		s.live.entries[node] = entry
 	}
-	s.bindings[node] = &telemetryBinding{slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
+	s.bindings[node] = &telemetryBinding{slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
 	changed = true
 	return nil
 }
@@ -207,6 +210,14 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 		return reply, err
 	}
 	for _, full := range batch.Full {
+		if full.TcpProbes != nil && !b.icmpProbe {
+			for _, probe := range full.TcpProbes.Targets {
+				if strings.HasPrefix(probe.Target, v1.ICMPPrefix) {
+					reason = "icmp_probe_not_negotiated"
+					return reply, v1.ErrTelemetryPayload
+				}
+			}
+		}
 		if full.TcpProbes != nil && !b.tcpProbe {
 			reason = "tcp_probe_not_negotiated"
 			return reply, v1.ErrTelemetryPayload

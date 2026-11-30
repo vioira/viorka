@@ -194,11 +194,11 @@ describe('nodes refactored views', () => {
         />
       </MemoryRouter>,
     );
-    expect(html.match(/aria-label="TCP 探测"/g)).toHaveLength(2);
+    expect(html.match(/aria-label="延迟探测"/g)).toHaveLength(2);
     expect(html).toContain('自定义线路');
     expect(html).toContain('23 ms');
     expect(html).toContain('5%');
-    const emptyProbe = html.slice(html.lastIndexOf('aria-label="TCP 探测"')).split('</article>')[0];
+    const emptyProbe = html.slice(html.lastIndexOf('aria-label="延迟探测"')).split('</article>')[0];
     expect(emptyProbe).toContain('暂无数据');
     expect(emptyProbe).not.toMatch(/超时|丢包|\d ms/);
   });

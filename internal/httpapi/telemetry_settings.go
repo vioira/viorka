@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/scheduler"
@@ -167,6 +168,12 @@ func decodeTelemetrySettings(w http.ResponseWriter, raw json.RawMessage, setting
 // Only called after validation fails. Identify the row without echoing user input.
 func tcpProbePortMessage(targets []string) string {
 	for i, target := range targets {
+		if strings.HasPrefix(target, v1.ICMPPrefix) {
+			if v1.ValidateTCPProbeTargets([]string{target}) != nil {
+				return fmt.Sprintf("第 %d 个 ICMP 目标须为公网 IP 或域名。", i+1)
+			}
+			continue
+		}
 		_, port, err := net.SplitHostPort(target)
 		if err != nil || port == "" {
 			return fmt.Sprintf("第 %d 个 TCP 探测目标需要同时填写地址和端口，例如 example.com:80。", i+1)

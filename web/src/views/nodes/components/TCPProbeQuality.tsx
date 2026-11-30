@@ -67,9 +67,9 @@ export default function TCPProbeQuality({
   const targets = config?.targets ?? [];
 
   return (
-    <section className="v-card min-w-0 space-y-4" aria-label="TCP 线路质量">
+    <section className="v-card min-w-0 space-y-4" aria-label="线路质量">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Heading className="v-card-title">TCP 线路质量</Heading>
+        <Heading className="v-card-title">线路质量</Heading>
         <div className="flex items-center gap-2">
           <span className="text-(length:--text-xs) text-text-secondary">
             {compact ? '' : '最近 '}
@@ -80,7 +80,7 @@ export default function TCPProbeQuality({
       {!compact && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <SegmentedControl
-            label="TCP 历史时间范围"
+            label="探测历史时间范围"
             className="max-w-full"
             value={range}
             onValueChange={(value) => setRange(value as TCPRange)}
@@ -91,7 +91,7 @@ export default function TCPProbeQuality({
           />
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <SegmentedControl
-              label="TCP 线路质量显示方式"
+              label="线路质量显示方式"
               value={view}
               onValueChange={(value) => setView(value as 'blocks' | 'line')}
               options={[
@@ -120,7 +120,7 @@ export default function TCPProbeQuality({
           <EmptyStates
             headingLevel={3}
             variant="unknown"
-            title="TCP 探测目标尚未读取"
+            title="延迟探测目标尚未读取"
             action={
               <Button variant="secondary" onClick={reload}>
                 重新读取目标
@@ -128,10 +128,10 @@ export default function TCPProbeQuality({
             }
           />
         ) : (
-          <InitialSkeleton label="正在读取 TCP 探测目标" className="min-h-64" />
+          <InitialSkeleton label="正在读取 延迟探测目标" className="min-h-64" />
         )
       ) : !targets.length ? (
-        <EmptyStates headingLevel={3} variant="unconfigured" title="尚未配置 TCP 探测目标" />
+        <EmptyStates headingLevel={3} variant="unconfigured" title="尚未配置 延迟探测目标" />
       ) : !compact && view === 'line' ? (
         <div className="min-w-0 space-y-4">
           <ProbeLineChart
@@ -190,7 +190,7 @@ export const ProbeLineChart = memo(
   }) {
     const format = period >= 3600 ? dateTimeFormat : timeFormat;
     const { label, unit } = metric === 'loss' ? metrics[1] : metrics[0];
-    if (loading) return <InitialSkeleton label="正在读取 TCP 历史" className="min-h-60" />;
+    if (loading) return <InitialSkeleton label="正在读取 探测历史" className="min-h-60" />;
     if (!rows[0]?.slots.length) {
       return (
         <EmptyStates
@@ -202,7 +202,7 @@ export const ProbeLineChart = memo(
     }
     return (
       <LineChart
-        label={`TCP ${label}`}
+        label={`线路 ${label}`}
         categoryLabel="时间段"
         height={240}
         curve="linear"

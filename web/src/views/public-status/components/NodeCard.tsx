@@ -346,7 +346,7 @@ export default function NodeCard({
       </div>
       {!!n.lines.length && (
         <section className="space-y-2 border-t border-border py-3">
-          <h3 className="sr-only">TCP 线路质量</h3>
+          <h3 className="sr-only">线路质量</h3>
 
           <ul className="grid gap-1">
             {n.lines.map((line) => (

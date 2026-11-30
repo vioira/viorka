@@ -7,7 +7,11 @@ import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dial
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Switch } from '@/components/arc/switch/switch';
-import TCPProbeFields, { tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
+import TCPProbeFields, {
+  probeAddress,
+  tcpProbeConfig,
+  tcpProbeRows,
+} from '@/components/tcp-probe-fields';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import type { PanelContext } from '@/layouts/PanelContext';
 import SettingsSection from './SettingsSection';
@@ -169,7 +173,7 @@ function GeneralForm({
             )}
           </form>
         </SettingsSection>
-        <SettingsSection title="全局 TCP 探测目标">
+        <SettingsSection title="全局 延迟探测目标">
           <form
             className="space-y-4"
             onSubmit={(event) => {
@@ -191,7 +195,7 @@ function GeneralForm({
                   tcp_probe_display_targets: customDisplay
                     ? probeTargets
                         .filter((row) => row.selected && row.target.trim())
-                        .map((row) => row.target.trim())
+                        .map(probeAddress)
                     : null,
                 },
                 'tcp_probe_targets',
@@ -233,7 +237,7 @@ function GeneralForm({
               }}
             />
             <p className="text-(length:--text-xs) text-text-secondary">
-              最多 30 个公网目标，每项都须填写地址和端口，例如 example.com:80。
+              最多 30 个公网目标，ICMP 填写域名或 IP，TCP 另需填写端口。
               {customDisplay
                 ? '勾选要在列表展示的目标，最多 8 个。'
                 : '列表按各节点的目标顺序展示前 3 个。'}

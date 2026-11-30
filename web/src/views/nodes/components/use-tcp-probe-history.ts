@@ -23,7 +23,7 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
       setLoading(true);
       timeout = setTimeout(() => {
         setLoading(false);
-        report('TCP 历史读取超时，请刷新历史。');
+        report('探测历史读取超时，请刷新历史。');
       }, 12000);
     };
     const unsubscribe = socket.subscribe((frame) => {
@@ -38,7 +38,7 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
         setLoading(false);
         current = undefined;
         const data = frame.data as { message?: string } | undefined;
-        report(data?.message || 'TCP 历史读取失败，请刷新重试。');
+        report(data?.message || '探测历史读取失败，请刷新重试。');
       } else if (frame.event === 'tcp_history') {
         clearTimeout(timeout);
         setLoading(false);
@@ -48,7 +48,7 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
           report('');
         } catch (error) {
           current = undefined;
-          report(error instanceof Error ? error.message : 'TCP 历史增量无效，请刷新历史。');
+          report(error instanceof Error ? error.message : '探测历史增量无效，请刷新历史。');
         }
       }
     });

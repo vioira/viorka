@@ -4,8 +4,15 @@ import { MAX_TCP_PROBE_TARGETS } from '@/api/telemetry';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Input } from '@/components/arc/input/input';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 
-export type TCPProbeRow = { id: number; name: string; target: string; selected: boolean };
+export type TCPProbeRow = {
+  method: 'icmp' | 'tcp';
+  id: number;
+  name: string;
+  target: string;
+  selected: boolean;
+};
 
 export function tcpProbeRows(
   targets: string[] = [],
@@ -15,18 +22,23 @@ export function tcpProbeRows(
   return targets.map((target, index) => ({
     id: index,
     name: names[index] ?? '',
-    target,
+    method: target.startsWith('icmp:') ? 'icmp' : 'tcp',
+    target: target.replace(/^icmp:/, ''),
     selected: display?.includes(target) ?? index < 3,
   }));
+}
+
+export function probeAddress(row: TCPProbeRow) {
+  return (row.method === 'icmp' ? 'icmp:' : '') + row.target.trim();
 }
 
 export function tcpProbeConfig(rows: TCPProbeRow[]) {
   const filled = rows
     .map((row) => ({ ...row, name: row.name.trim(), target: row.target.trim() }))
     .filter((row) => row.name || row.target);
-  if (filled.some((row) => !row.target)) throw new Error('请填写名称对应的 TCP 目标地址。');
-  if (filled.length > MAX_TCP_PROBE_TARGETS) throw new Error('最多填写 30 个 TCP 探测目标。');
-  return { targets: filled.map((row) => row.target), names: filled.map((row) => row.name) };
+  if (filled.some((row) => !row.target)) throw new Error('请填写名称对应的探测目标地址。');
+  if (filled.length > MAX_TCP_PROBE_TARGETS) throw new Error('最多填写 30 个延迟探测目标。');
+  return { targets: filled.map(probeAddress), names: filled.map((row) => row.name) };
 }
 
 type EditorProps = {
@@ -81,9 +93,32 @@ function TargetRow({
         <GripVertical size={16} aria-hidden />
         <span className="text-(length:--text-xs) tabular-nums">{index + 1}</span>
       </Button>
-      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
+      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.4fr)]">
+        <SegmentedControl
+          label={`目标 ${index + 1} 探测方式`}
+          options={[
+            { value: 'icmp', label: 'ICMP' },
+            { value: 'tcp', label: 'TCP' },
+          ]}
+          value={row.method}
+          onValueChange={(method) => {
+            if (method === row.method || (method !== 'tcp' && method !== 'icmp')) return;
+            const host = row.target.replace(/^\[(.+)\]:\d+$|^([^:]+):\d+$/, '$1$2');
+            update({
+              method,
+              target:
+                method === 'icmp'
+                  ? host
+                  : host
+                    ? host.includes(':')
+                      ? `[${host}]:443`
+                      : `${host}:443`
+                    : '',
+            });
+          }}
+        />
         <Input
-          label={`TCP ${index + 1} 名称`}
+          label={`探测 ${index + 1} 名称`}
           hideLabel
           value={row.name}
           maxLength={64}
@@ -91,11 +126,11 @@ function TargetRow({
           onChange={(event) => update({ name: event.target.value })}
         />
         <Input
-          label={`TCP ${index + 1} 目标`}
+          label={`探测 ${index + 1} 目标`}
           hideLabel
           value={row.target}
           maxLength={259}
-          placeholder="example.com:443"
+          placeholder={row.method === 'tcp' ? 'example.com:443' : 'example.com'}
           onChange={(event) =>
             update({
               target: event.target.value,
@@ -140,7 +175,7 @@ export default function TCPProbeFields(props: EditorProps) {
         onReorder={(sorted) => {
           if (!disabled) onChange(sorted);
         }}
-        aria-label="TCP 探测目标顺序"
+        aria-label="延迟探测目标顺序"
         className="space-y-3"
       >
         {rows.map((row, index) => (
@@ -157,6 +192,7 @@ export default function TCPProbeFields(props: EditorProps) {
             ...rows,
             {
               id: Math.max(-1, ...rows.map((item) => item.id)) + 1,
+              method: 'icmp',
               name: '',
               target: '',
               selected: false,

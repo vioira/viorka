@@ -36,9 +36,11 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 - **日流量账本（`node.traffic.daily.v1`）**：Agent 上报按本地计费日切分的出入站流量；Panel 持久化至 `node_daily_traffic` 后才在 `node.metrics.receipt` 中返回 `daily_traffic_acks`。通过 `GET /api/v1/nodes/{id}/traffic/daily` 查询（单次范围上限 366 天），并用于总览与公开状态页累计流量展示。
 - **手动校准**：管理员通过 `POST /api/v1/nodes/{id}/traffic-calibrations`（返回 `202`）下发 `traffic.calibrate` 任务（5 分钟超时、最多 3 次尝试），对齐当期 `rx_bytes` 与 `tx_bytes`。
 
-## TCP 线路探测
+## 线路延迟探测
 
-- 管理员在全局设置或节点设置中配置最多 **30 个**公网 `host:port` 探测目标及展示名称（`ValidateTCPProbeTargets` 严格拒绝私网与特殊保留段 IP）。
+三网延迟默认使用 ICMP Echo。探测目标以 `icmp:主机` 标识 ICMP，以 `主机:端口` 标识 TCP。两种方式独立累计历史。Panel 仅向声明 `node.icmp_probe.v1` 的 Agent 下发 ICMP 目标，旧 Agent 可继续执行 TCP 目标。
+
+- 管理员在全局设置或节点设置中配置最多 **30 个**公网探测目标及展示名称（`ValidateTCPProbeTargets` 严格拒绝私网与特殊保留段 IP）。
 - 新面板内置电信、联通、移动三个目标。全局或节点独立配置均可拖拽排序。节点列表与公开状态页默认按节点顺序显示前 3 个，可在全局设置按地址选取最多 8 个；独立节点仅显示与所选地址匹配的目标，详情显示全部。
 - Agent 随 `full` 分组上报延迟与失败率，Panel 聚合成 1 分钟 `tcp_probe_history` 桶（保留 7–14 天），通过 `GET /api/v1/nodes/{id}/tcp-probes/history` 按 `60` / `300` / `900` / `3600` 秒粒度查询（最多 240 桶）。
 - 控制台节点卡片通过实时指标摘要更新探针。Agent 重启后，Panel 仍可展示当前目标最近一轮有效实测，直到更新结果送达或该轮过期。过期时间按探测时间和首次接收时间中较早者起算，为上报间隔的三倍，至少 90 秒。

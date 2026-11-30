@@ -40,7 +40,7 @@ export function useTCPProbeSettings(id: string, active: boolean) {
       })
       .catch((cause) => {
         if (!controller.signal.aborted)
-          report(cause instanceof Error ? cause.message : '读取 TCP 探测目标失败，请重试。');
+          report(cause instanceof Error ? cause.message : '读取 延迟探测目标失败，请重试。');
       });
     return () => controller.abort();
   }, [id, active, generation, version, accept, report]);

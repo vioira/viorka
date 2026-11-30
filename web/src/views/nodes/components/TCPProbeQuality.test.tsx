@@ -68,7 +68,7 @@ it.each([true, false])('概览与指标按当前目标匹配历史和实时采�
 it('清空全局或节点目标后隐藏已有探测数据', () => {
   for (const config of [undefined, { use_global: false, targets: [] }]) {
     const html = render(config);
-    expect(html).toContain('尚未配置 TCP 探测目标');
+    expect(html).toContain('尚未配置 延迟探测目标');
     expect(html).not.toContain('example.com:443');
     expect(html).not.toContain('<li ');
   }

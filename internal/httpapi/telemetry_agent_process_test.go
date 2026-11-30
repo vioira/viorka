@@ -252,7 +252,8 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		// localhost resolves to loopback, which the Agent rejects before dialing.
 		// Distinct ports exercise a complete round without contacting external services.
 		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{}
-		for i := range v1.MaxTCPProbeTargets {
+		settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, "icmp:localhost.")
+		for i := 1; i < v1.MaxTCPProbeTargets; i++ {
 			settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, fmt.Sprintf("localhost.:%d", 8000+i))
 		}
 	}

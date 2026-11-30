@@ -1,0 +1,8 @@
+INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode)
+ SELECT id,2,30,60,2,'auto_http_wss' FROM nodes WHERE EXISTS(SELECT 1 FROM system_settings WHERE tcp_probe_targets='["icmp:zj-ct-v4.ip.zstaticcdn.com","icmp:zj-cu-v4.ip.zstaticcdn.com","icmp:zj-cm-v4.ip.zstaticcdn.com"]')
+ ON CONFLICT(node_id) DO UPDATE SET revision=node_telemetry_settings.revision+1,result_json=NULL WHERE node_telemetry_settings.tcp_probe_json IS NULL;
+UPDATE system_settings SET revision=revision+1,tcp_probe_targets='["zj-ct-v4.ip.zstaticcdn.com:80","zj-cu-v4.ip.zstaticcdn.com:80","zj-cm-v4.ip.zstaticcdn.com:80"]',tcp_probe_display_targets=replace(replace(replace(tcp_probe_display_targets,'"icmp:zj-ct-v4.ip.zstaticcdn.com"','"zj-ct-v4.ip.zstaticcdn.com:80"'),'"icmp:zj-cu-v4.ip.zstaticcdn.com"','"zj-cu-v4.ip.zstaticcdn.com:80"'),'"icmp:zj-cm-v4.ip.zstaticcdn.com"','"zj-cm-v4.ip.zstaticcdn.com:80"') WHERE tcp_probe_targets='["icmp:zj-ct-v4.ip.zstaticcdn.com","icmp:zj-cu-v4.ip.zstaticcdn.com","icmp:zj-cm-v4.ip.zstaticcdn.com"]';
+ALTER TABLE system_settings RENAME COLUMN tcp_probe_targets TO old_tcp_probe_targets;
+ALTER TABLE system_settings ADD COLUMN tcp_probe_targets TEXT NOT NULL DEFAULT '["zj-ct-v4.ip.zstaticcdn.com:80","zj-cu-v4.ip.zstaticcdn.com:80","zj-cm-v4.ip.zstaticcdn.com:80"]' CHECK(json_valid(tcp_probe_targets) AND json_type(tcp_probe_targets)='array' AND json_array_length(tcp_probe_targets)<=30);
+UPDATE system_settings SET tcp_probe_targets=old_tcp_probe_targets;
+ALTER TABLE system_settings DROP COLUMN old_tcp_probe_targets;
