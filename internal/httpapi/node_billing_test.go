@@ -32,14 +32,14 @@ func TestNodeBillingAPI(t *testing.T) {
 		{"price": "0"}, {"currency": "USD"}, {"period_months": 1},
 		{"price": "-1", "currency": "USD", "period_months": 1}, {"price": "0.1", "currency": "JPY", "period_months": 1},
 		{"price": "3.000", "currency": "EUR", "period_months": 1}, {"price": "3", "currency": "AAA", "period_months": 1},
-		{"price": "1", "currency": "CNY", "period_months": 12}, {"price": 0.1, "currency": "EUR", "period_months": 1},
+		{"price": "1", "currency": "CNY", "period_months": 13}, {"price": 0.1, "currency": "EUR", "period_months": 1},
 		{"expires_at": "2026-10-01T02:03:04Z"}, {"expires_at": "2026-10-01T02:03"}, {"price": "92233720368547758.08", "currency": "USD", "period_months": 1},
 	} {
 		bad["expected_revision"] = 1
 		put(bad, 400)
 	}
 	rev := 1
-	for _, months := range []int{1, 3, 6, 24, 36, 48, 60} {
+	for _, months := range []int{1, 3, 6, 12, 24, 36, 48, 60} {
 		put(map[string]any{"expected_revision": rev, "price": "0", "currency": "JPY", "period_months": months}, 200)
 		rev++
 	}

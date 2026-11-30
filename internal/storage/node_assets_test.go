@@ -32,7 +32,7 @@ func TestNodeAssetsPersistAndRestore(t *testing.T) {
 	updateUptime(10*time.Minute, 99999, false, false)
 	updateUptime(time.Minute, 99999, false, false)
 	updateUptime(11*time.Minute, 0, false, true)
-	price, months := "900719925474099.17", 24
+	price, months := "900719925474099.17", 12
 	expiry := start.Add(-time.Hour)
 	update := inventory.BillingUpdate{ExpectedRevision: 1, Price: &price, Currency: "USD", PeriodMonths: &months, ExpiresAt: &expiry}
 	if _, err := s.SaveNodeBilling(ctx, "missing-user", "n", update); err == nil {

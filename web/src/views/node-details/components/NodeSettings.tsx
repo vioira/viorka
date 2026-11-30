@@ -824,7 +824,7 @@ export default function NodeSettings({
         {active && admin && dirtySections.length > 0 && (
           <aside
             aria-label="未保存设置提示"
-            className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating)"
+            className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating)"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="size-2 shrink-0 rounded-full bg-warning" />

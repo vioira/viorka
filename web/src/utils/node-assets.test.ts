@@ -25,6 +25,9 @@ describe('node rental and host observations', () => {
     expect(nodeCost({ revision: 1, price: '0', currency: 'JPY', period_months: 60 })).toBe(
       '0 JPY / 五年',
     );
+    expect(nodeCost({ revision: 2, price: '120', currency: 'CNY', period_months: 12 })).toBe(
+      '120 CNY / 一年',
+    );
     expect(nodeCost({ revision: 2, price: '240', currency: 'CNY', period_months: 24 })).toBe(
       '240 CNY / 两年',
     );

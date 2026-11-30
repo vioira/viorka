@@ -15,14 +15,14 @@ type Billing struct {
 	Revision     int64   `json:"revision" minimum:"1"`
 	Price        *string `json:"price,omitempty" doc:"Exact decimal total for the entire period."`
 	Currency     string  `json:"currency,omitempty" enum:"CNY,USD,EUR,JPY"`
-	PeriodMonths *int    `json:"period_months,omitempty" enum:"1,3,6,24,36,48,60"`
+	PeriodMonths *int    `json:"period_months,omitempty" enum:"1,3,6,12,24,36,48,60"`
 	ExpiresAt    *string `json:"expires_at,omitempty" format:"date-time"`
 }
 type BillingUpdate struct {
 	ExpectedRevision int64      `json:"expected_revision" minimum:"1"`
 	Price            *string    `json:"price,omitempty" maxLength:"22"`
 	Currency         string     `json:"currency,omitempty" enum:"CNY,USD,EUR,JPY"`
-	PeriodMonths     *int       `json:"period_months,omitempty" enum:"1,3,6,24,36,48,60"`
+	PeriodMonths     *int       `json:"period_months,omitempty" enum:"1,3,6,12,24,36,48,60"`
 	ExpiresAt        *time.Time `json:"expires_at,omitempty" doc:"Legacy explicit expiry, precise to the minute."`
 	ExpiresOn        *string    `json:"expires_on,omitempty" format:"date" doc:"Rental expiry date. Resolved at 23:59:59 in time_zone."`
 	TimeZone         string     `json:"time_zone,omitempty" maxLength:"128" doc:"IANA time zone for expires_on."`
@@ -84,7 +84,7 @@ func (v BillingUpdate) MinorUnits() (*int64, error) {
 		return nil, auth.ErrInvalid
 	}
 	switch *v.PeriodMonths {
-	case 1, 3, 6, 24, 36, 48, 60:
+	case 1, 3, 6, 12, 24, 36, 48, 60:
 	default:
 		return nil, auth.ErrInvalid
 	}
