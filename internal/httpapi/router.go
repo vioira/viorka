@@ -28,7 +28,7 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-const Version = "0.3.0"
+const Version = "0.3.1"
 
 type Dependencies struct {
 	Web            fs.FS
