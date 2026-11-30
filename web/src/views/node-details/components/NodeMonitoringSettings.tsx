@@ -5,6 +5,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import TCPProbeFields, { type TCPProbeRow } from '@/components/tcp-probe-fields';
 
 export type MonitoringFormValues = {
+  probe_method: 'tcp' | 'icmp';
   tcp_global: boolean;
   tcp_targets: TCPProbeRow[];
   collection_seconds: string;
@@ -89,9 +90,10 @@ export default function NodeMonitoringSettings({
 
   const switchingToGlobal =
     values.tcp_global && desired && !(desired.tcp_probe?.use_global ?? true);
-  const inheritedTargets = (desired?.tcp_probe?.targets ?? []).map((target, index) => ({
-    target,
-    name: desired?.tcp_probe?.names?.[index] ?? '',
+  const source = desired?.probe_source ?? desired?.tcp_probe;
+  const inheritedTargets = (source?.targets ?? []).map((target, index) => ({
+    target: target.replace(/^icmp:/, ''),
+    name: source?.names?.[index] ?? '',
   }));
 
   return (
@@ -190,6 +192,29 @@ export default function NodeMonitoringSettings({
         </h2>
 
         <div className="divide-y-[1px] divide-border rounded-(--radius-surface) border-[1px] border-border bg-surface">
+          <fieldset
+            disabled={disabled}
+            className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5"
+          >
+            <div>
+              <span className="font-medium">探测方式</span>
+              <p className="text-(length:--text-xs) text-text-secondary">
+                适用于本节点的全部目标。TCP 使用目标端口，未指定时使用 443。
+              </p>
+            </div>
+            <SegmentedControl
+              label="节点探测方式"
+              options={[
+                { value: 'icmp', label: 'ICMP' },
+                { value: 'tcp', label: 'TCP' },
+              ]}
+              value={values.probe_method}
+              onValueChange={(method) => {
+                if (!disabled && (method === 'icmp' || method === 'tcp'))
+                  onChange({ probe_method: method });
+              }}
+            />
+          </fieldset>
           <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
             <div className="min-w-0 space-y-0.5">
               <div className="text-(length:--text-sm) font-medium text-foreground">
@@ -198,7 +223,7 @@ export default function NodeMonitoringSettings({
               <p className="text-(length:--text-xs) text-text-secondary">
                 {values.tcp_global
                   ? '随系统设置中的全局探测目标自动同步。'
-                  : '最多 30 个公网目标，ICMP 填写域名或 IP，TCP 另需填写端口。全部留空即关闭本节点探测。'}
+                  : '最多 30 个公网目标，填写域名或 IP，可附 TCP 端口。全部留空即关闭本节点探测。'}
               </p>
             </div>
             <fieldset disabled={disabled}>

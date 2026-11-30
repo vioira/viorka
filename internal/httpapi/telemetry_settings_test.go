@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +91,7 @@ func TestTCPProbeSettingsREST(t *testing.T) {
 	global.Settings.TCPProbeNames = []string{"全局线路"}
 	saved := decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", global.Settings, true), 200)
 	nodeSettings := decodeResponse[v1.TelemetrySettings](t, f.request("GET", path, nil, true), 200)
-	if nodeSettings.TcpProbe == nil || !nodeSettings.TcpProbe.UseGlobal || nodeSettings.TcpProbe.Targets[0] != "example.com:443" || nodeSettings.TcpProbe.Names[0] != "全局线路" {
+	if nodeSettings.TcpProbe == nil || !nodeSettings.TcpProbe.UseGlobal || nodeSettings.TcpProbe.Targets[0] != "icmp:example.com" || nodeSettings.TcpProbe.Names[0] != "全局线路" {
 		t.Fatal(nodeSettings)
 	}
 	for _, target := range []string{"127.0.0.1:80", "https://example.com:443", "100.64.0.1:80"} {
@@ -140,4 +141,55 @@ func TestTCPProbePortFeedback(t *testing.T) {
 	if saved.Settings.TCPProbeTargets[3] != "ip.zstaticcdn.com:80" {
 		t.Fatal(saved.Settings.TCPProbeTargets)
 	}
+}
+
+func TestProbeMethodBelongsToNode(t *testing.T) {
+	f := setup(t, "admin")
+	enableSettings(t, f)
+	node, _ := f.enroll()
+	other, _ := f.enroll()
+	get := func(id string) TelemetrySettingsResponse {
+		t.Helper()
+		return decodeResponse[TelemetrySettingsResponse](t, f.request("GET", "/api/v1/nodes/"+id+"/telemetry-settings", nil, true), 200)
+	}
+	save := func(settings v1.TelemetrySettings, method string) {
+		t.Helper()
+		expectStatus(t, f.request("PATCH", "/api/v1/nodes/"+node+"/settings", map[string]any{"telemetry": settings, "probe_method": method}, true), 200)
+	}
+	setGlobal := func(targets ...string) {
+		t.Helper()
+		global := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200).Settings
+		global.TCPProbeTargets, global.TCPProbeNames = targets, nil
+		expectStatus(t, f.request("PUT", "/api/v1/settings", global, true), 200)
+	}
+	check := func(id, method string, global bool, targets ...string) TelemetrySettingsResponse {
+		t.Helper()
+		v := get(id)
+		if v.ProbeMethod != method || v.TcpProbe == nil || v.TcpProbe.UseGlobal != global || !slices.Equal(v.TcpProbe.Targets, targets) {
+			t.Fatalf("unexpected settings: method %s targets %+v", v.ProbeMethod, v.TcpProbe)
+		}
+		return v
+	}
+	setGlobal("icmp:example.com", "port.example.org:8080")
+	first := check(node, "icmp", true, "icmp:example.com", "icmp:port.example.org")
+	save(first.TelemetrySettings, "tcp")
+	check(node, "tcp", true, "example.com:443", "port.example.org:8080")
+	check(other, "icmp", true, "icmp:example.com", "icmp:port.example.org")
+	setGlobal("icmp:changed.example.com")
+	next := check(node, "tcp", true, "changed.example.com:443").TelemetrySettings
+	next.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"port.example.com:8080", "port.example.com:443", "icmp:other.example.com"}, Names: []string{"a", "b", "c"}}
+	save(next, "icmp")
+	custom := check(node, "icmp", false, "icmp:port.example.com", "icmp:other.example.com")
+	if !slices.Equal(custom.ProbeSource.Targets, next.TcpProbe.Targets) || !slices.Equal(custom.TcpProbe.Names, []string{"a", "c"}) {
+		t.Fatal("lost custom addresses, ports or names", custom)
+	}
+	custom.LogLevel = "info"
+	expectStatus(t, f.request("PUT", "/api/v1/nodes/"+node+"/telemetry-settings", custom.TelemetrySettings, true), 200)
+	custom = get(node)
+	custom.TcpProbe = custom.ProbeSource
+	save(custom.TelemetrySettings, "tcp")
+	last := check(node, "tcp", false, "port.example.com:8080", "port.example.com:443", "other.example.com:443")
+	last.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{}}
+	save(last.TelemetrySettings, "tcp")
+	check(node, "tcp", false)
 }

@@ -114,7 +114,7 @@ func TestTCPProbeGlobalInheritanceAndOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	inherited, _ := s.TelemetrySettings(ctx, first.ID)
-	if inherited.Revision != before.Revision+1 || inherited.LogLevel != "debug" || inherited.TcpProbe == nil || !inherited.TcpProbe.UseGlobal || !slices.Equal(inherited.TcpProbe.Targets, global.TCPProbeTargets) || !slices.Equal(inherited.TcpProbe.Names, global.TCPProbeNames) {
+	if inherited.Revision != before.Revision+1 || inherited.LogLevel != "debug" || inherited.TcpProbe == nil || !inherited.TcpProbe.UseGlobal || !slices.Equal(inherited.TcpProbe.Targets, []string{"icmp:example.com"}) || !slices.Equal(inherited.TcpProbe.Names, global.TCPProbeNames) {
 		t.Fatalf("inherit: %+v", inherited)
 	}
 	independent, _ := s.TelemetrySettings(ctx, second.ID)

@@ -10,11 +10,13 @@ import (
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type telemetrySettingsRepository interface {
+	NodeTelemetrySettings(context.Context, string) (inventory.NodeTelemetrySettings, error)
 	TelemetrySettings(context.Context, string) (v1.TelemetrySettings, error)
 	SaveTelemetrySettings(context.Context, string, string, v1.TelemetrySettings) (v1.TelemetrySettings, error)
 	TelemetrySettingsResult(context.Context, string) (*v1.TelemetrySettingsResult, error)
@@ -35,7 +37,7 @@ type TelemetrySettingsStatus struct {
 }
 
 type TelemetrySettingsResponse struct {
-	v1.TelemetrySettings
+	inventory.NodeTelemetrySettings
 	Status TelemetrySettingsStatus `json:"status"`
 }
 
@@ -86,7 +88,7 @@ func (a *api) registerTelemetrySettings(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		settings, err := repo.TelemetrySettings(r.Context(), r.PathValue("id"))
+		settings, err := repo.NodeTelemetrySettings(r.Context(), r.PathValue("id"))
 		if err != nil {
 			problem(w, err)
 			return
@@ -100,7 +102,7 @@ func (a *api) registerTelemetrySettings(routes routeRegistry) {
 		if result != nil {
 			status.State = result.State
 		}
-		writeJSON(w, 200, TelemetrySettingsResponse{TelemetrySettings: settings, Status: status})
+		writeJSON(w, 200, TelemetrySettingsResponse{NodeTelemetrySettings: settings, Status: status})
 	}))
 	routes.handle("GET /api/v1/nodes/{id}/telemetry-settings/status", "getTelemetrySettingsStatus", "viewer", 200, nil, TelemetrySettingsStatus{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		if r.URL.RawQuery != "" {

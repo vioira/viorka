@@ -11,6 +11,7 @@ import (
 )
 
 type NodeSettingsRequest struct {
+	ProbeMethod    string                    `json:"probe_method,omitempty" enum:"icmp,tcp"`
 	Kind           *string                   `json:"kind,omitempty" enum:"vps,nat"`
 	ExpectedKind   *string                   `json:"expected_kind,omitempty" enum:"vps,nat"`
 	Domain         *string                   `json:"domain,omitempty" maxLength:"254" doc:"Public DNS hostname, or an empty string to clear."`
@@ -21,6 +22,7 @@ type NodeSettingsRequest struct {
 
 func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth.Session) {
 	var body struct {
+		ProbeMethod    string                   `json:"probe_method"`
 		Kind           *string                  `json:"kind"`
 		ExpectedKind   *string                  `json:"expected_kind"`
 		Domain         *string                  `json:"domain"`
@@ -34,7 +36,7 @@ func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth
 	id := r.PathValue("id")
 	empty := body.Kind == nil && body.Domain == nil && body.Billing == nil && body.Telemetry == nil
 	missingDomainField := (body.Domain == nil) != (body.ExpectedDomain == nil)
-	if r.URL.RawQuery != "" || len(id) > 128 || empty || (body.Kind == nil) != (body.ExpectedKind == nil) || missingDomainField {
+	if (body.ProbeMethod != "" && (body.Telemetry == nil || (body.ProbeMethod != "icmp" && body.ProbeMethod != "tcp"))) || r.URL.RawQuery != "" || len(id) > 128 || empty || (body.Kind == nil) != (body.ExpectedKind == nil) || missingDomainField {
 		problem(w, auth.ErrInvalid)
 		return
 	}
@@ -59,13 +61,13 @@ func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth
 		}
 	}
 	repo, ok := a.Nodes.(interface {
-		SaveNodeSettings(context.Context, string, string, *inventory.KindUpdate, *inventory.DomainUpdate, *inventory.BillingUpdate, *v1.TelemetrySettings) (inventory.NodeSettingsResult, error)
+		SaveNodeSettings(context.Context, string, string, *inventory.KindUpdate, *inventory.DomainUpdate, *inventory.BillingUpdate, *v1.TelemetrySettings, string) (inventory.NodeSettingsResult, error)
 	})
 	if !ok {
 		fail(w, 503, "unavailable", "节点设置暂不可用")
 		return
 	}
-	result, err := repo.SaveNodeSettings(r.Context(), user.User.ID, id, kind, domain, body.Billing, telemetry)
+	result, err := repo.SaveNodeSettings(r.Context(), user.User.ID, id, kind, domain, body.Billing, telemetry, body.ProbeMethod)
 	if err != nil {
 		problem(w, err)
 		return

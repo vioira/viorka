@@ -44,8 +44,10 @@ func NormalizeNodeDomain(raw string) (string, bool) {
 }
 
 type NodeSettingsResult struct {
-	Kind      *string               `json:"kind,omitempty" enum:"vps,nat"`
-	Domain    *string               `json:"domain,omitempty" maxLength:"253"`
-	Billing   *Billing              `json:"billing,omitempty"`
-	Telemetry *v1.TelemetrySettings `json:"telemetry,omitempty"`
+	Kind        *string                       `json:"kind,omitempty" enum:"vps,nat"`
+	Domain      *string                       `json:"domain,omitempty" maxLength:"253"`
+	Billing     *Billing                      `json:"billing,omitempty"`
+	Telemetry   *v1.TelemetrySettings         `json:"telemetry,omitempty"`
+	ProbeMethod string                        `json:"probe_method,omitempty" enum:"icmp,tcp"`
+	ProbeSource *v1.TelemetryTCPProbeSettings `json:"probe_source,omitempty"`
 }

@@ -4,10 +4,8 @@ import { MAX_TCP_PROBE_TARGETS } from '@/api/telemetry';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Input } from '@/components/arc/input/input';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 
 export type TCPProbeRow = {
-  method: 'icmp' | 'tcp';
   id: number;
   name: string;
   target: string;
@@ -22,14 +20,15 @@ export function tcpProbeRows(
   return targets.map((target, index) => ({
     id: index,
     name: names[index] ?? '',
-    method: target.startsWith('icmp:') ? 'icmp' : 'tcp',
     target: target.replace(/^icmp:/, ''),
     selected: display?.includes(target) ?? index < 3,
   }));
 }
 
 export function probeAddress(row: TCPProbeRow) {
-  return (row.method === 'icmp' ? 'icmp:' : '') + row.target.trim();
+  const address = row.target.trim();
+  // A port is optional endpoint data. The node determines how to probe it.
+  return /^(?:\[[^\]]+\]|[^:]+):[^:]*$/.test(address) ? address : `icmp:${address}`;
 }
 
 export function tcpProbeConfig(rows: TCPProbeRow[]) {
@@ -93,30 +92,7 @@ function TargetRow({
         <GripVertical size={16} aria-hidden />
         <span className="text-(length:--text-xs) tabular-nums">{index + 1}</span>
       </Button>
-      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[auto_minmax(0,1fr)_minmax(0,1.4fr)]">
-        <SegmentedControl
-          label={`目标 ${index + 1} 探测方式`}
-          options={[
-            { value: 'icmp', label: 'ICMP' },
-            { value: 'tcp', label: 'TCP' },
-          ]}
-          value={row.method}
-          onValueChange={(method) => {
-            if (method === row.method || (method !== 'tcp' && method !== 'icmp')) return;
-            const host = row.target.replace(/^\[(.+)\]:\d+$|^([^:]+):\d+$/, '$1$2');
-            update({
-              method,
-              target:
-                method === 'icmp'
-                  ? host
-                  : host
-                    ? host.includes(':')
-                      ? `[${host}]:443`
-                      : `${host}:443`
-                    : '',
-            });
-          }}
-        />
+      <div className="grid min-w-0 flex-1 gap-2 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)]">
         <Input
           label={`探测 ${index + 1} 名称`}
           hideLabel
@@ -130,7 +106,7 @@ function TargetRow({
           hideLabel
           value={row.target}
           maxLength={259}
-          placeholder={row.method === 'tcp' ? 'example.com:443' : 'example.com'}
+          placeholder="example.com"
           onChange={(event) =>
             update({
               target: event.target.value,
@@ -192,7 +168,6 @@ export default function TCPProbeFields(props: EditorProps) {
             ...rows,
             {
               id: Math.max(-1, ...rows.map((item) => item.id)) + 1,
-              method: 'icmp',
               name: '',
               target: '',
               selected: false,

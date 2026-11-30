@@ -11,7 +11,7 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func (s *Store) SaveNodeSettings(ctx context.Context, actor, node string, kind *inventory.KindUpdate, domain *inventory.DomainUpdate, billing *inventory.BillingUpdate, telemetry *v1.TelemetrySettings) (inventory.NodeSettingsResult, error) {
+func (s *Store) SaveNodeSettings(ctx context.Context, actor, node string, kind *inventory.KindUpdate, domain *inventory.DomainUpdate, billing *inventory.BillingUpdate, telemetry *v1.TelemetrySettings, probeMethod string) (inventory.NodeSettingsResult, error) {
 	var result inventory.NodeSettingsResult
 	if kind == nil && domain == nil && billing == nil && telemetry == nil {
 		return result, auth.ErrInvalid
@@ -92,11 +92,12 @@ func (s *Store) SaveNodeSettings(ctx context.Context, actor, node string, kind *
 		changes = append(changes, realtime.Change{Kind: "node", NodeID: node})
 	}
 	if telemetry != nil {
-		saved, err := saveTelemetrySettingsTx(ctx, tx, actor, node, *telemetry)
+		saved, err := saveTelemetrySettingsTx(ctx, tx, actor, node, *telemetry, probeMethod)
 		if err != nil {
 			return inventory.NodeSettingsResult{}, err
 		}
-		result.Telemetry = &saved
+		result.Telemetry = &saved.TelemetrySettings
+		result.ProbeMethod, result.ProbeSource = saved.ProbeMethod, saved.ProbeSource
 		changes = append(changes, realtime.Change{Kind: "telemetry_settings", NodeID: node, Revision: saved.Revision})
 	}
 	if err := s.commitChanges(tx, changes...); err != nil {

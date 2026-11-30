@@ -41,6 +41,7 @@ import {
 export type SettingsSectionId = 'general' | 'traffic' | 'monitoring' | 'agent' | 'security';
 
 type TelemetryFormValues = {
+  probe_method: 'tcp' | 'icmp';
   tcp_global: boolean;
   tcp_targets: TCPProbeRow[];
   log_level: NonNullable<Settings['log_level']>;
@@ -50,8 +51,16 @@ type TelemetryFormValues = {
 };
 
 const valuesOf = (s: Settings): TelemetryFormValues => ({
+  probe_method:
+    s.probe_method ??
+    (s.tcp_probe?.targets.length && s.tcp_probe.targets.every((t) => !t.startsWith('icmp:'))
+      ? 'tcp'
+      : 'icmp'),
   tcp_global: s.tcp_probe?.use_global ?? true,
-  tcp_targets: tcpProbeRows(s.tcp_probe?.targets, s.tcp_probe?.names),
+  tcp_targets: tcpProbeRows(
+    (s.probe_source ?? s.tcp_probe)?.targets,
+    (s.probe_source ?? s.tcp_probe)?.names,
+  ),
   log_level: s.log_level ?? 'warn',
   collection_seconds: String(s.collection_seconds),
   http_report_seconds: String(s.http_report_seconds),
@@ -128,6 +137,7 @@ export default function NodeSettings({
   const [desired, setDesired] = useState<Settings>();
   const [status, setStatus] = useState<TelemetrySettingsStatus>();
   const [values, setValues] = useState<TelemetryFormValues>({
+    probe_method: 'icmp',
     tcp_global: true,
     tcp_targets: tcpProbeRows(),
     collection_seconds: '',
@@ -167,7 +177,8 @@ export default function NodeSettings({
   );
   const monitoringDirty = Boolean(
     baseline &&
-      (values.tcp_global !== baseline.tcp_global ||
+      (values.probe_method !== baseline.probe_method ||
+        values.tcp_global !== baseline.tcp_global ||
         JSON.stringify(values.tcp_targets) !== JSON.stringify(baseline.tcp_targets) ||
         timingFields.some((f) => values[f.key] !== baseline[f.key])),
   );
@@ -315,8 +326,9 @@ export default function NodeSettings({
       toast({ type: 'error', title: (error as Error).message });
       return;
     }
+    const { probe_source: _source, probe_method: _method, ...wire } = currentDesired;
     const next: Settings = {
-      ...currentDesired,
+      ...wire,
       tcp_probe: {
         use_global: values.tcp_global,
         ...probeConfig,
@@ -396,6 +408,7 @@ export default function NodeSettings({
           domain: domainDraft?.value.trim(),
           expected_domain: domainDraft?.expected,
           billing,
+          probe_method: next ? values.probe_method : undefined,
           telemetry: next,
         },
         controller.signal,

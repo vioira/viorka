@@ -2352,6 +2352,11 @@ components:
             - vps
             - nat
           type: string
+        probe_method:
+          enum:
+            - icmp
+            - tcp
+          type: string
         telemetry:
           $ref: "#/components/schemas/TelemetrySettingsRequest"
       type: object
@@ -2368,6 +2373,13 @@ components:
             - vps
             - nat
           type: string
+        probe_method:
+          enum:
+            - icmp
+            - tcp
+          type: string
+        probe_source:
+          $ref: "#/components/schemas/TelemetryTCPProbeSettings"
         telemetry:
           $ref: "#/components/schemas/TelemetrySettings"
       type: object
@@ -6364,6 +6376,13 @@ components:
           type: integer
         log_level:
           type: string
+        probe_method:
+          enum:
+            - icmp
+            - tcp
+          type: string
+        probe_source:
+          $ref: "#/components/schemas/TelemetryTCPProbeSettings"
         revision:
           format: int64
           minimum: 0
@@ -6380,6 +6399,7 @@ components:
           type: integer
       required:
         - status
+        - probe_method
         - revision
         - collection_seconds
         - http_report_seconds

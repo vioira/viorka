@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
@@ -21,8 +23,15 @@ func listProbeTargets(configured, selected []string) []string {
 	}
 	targets := make([]string, 0, len(selected))
 	for _, target := range configured {
-		if slices.Contains(selected, target) {
-			targets = append(targets, target)
+		for _, address := range selected {
+			method := "tcp"
+			if strings.HasPrefix(target, v1.ICMPPrefix) {
+				method = "icmp"
+			}
+			if inventory.ProbeTarget(address, method) == target {
+				targets = append(targets, target)
+				break
+			}
 		}
 	}
 	return targets

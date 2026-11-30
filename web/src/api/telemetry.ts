@@ -1,8 +1,12 @@
 import type { LivePoint } from './realtime';
 import { isTrafficSettings, type TrafficSettings } from './traffic';
 
+type ProbeTargets = { targets: string[]; names?: string[]; use_global: boolean };
+export type ProbeMethod = 'icmp' | 'tcp';
 export type TelemetrySettings = {
-  tcp_probe?: { targets: string[]; names?: string[]; use_global: boolean };
+  probe_method?: ProbeMethod;
+  probe_source?: ProbeTargets;
+  tcp_probe?: ProbeTargets;
   traffic?: TrafficSettings;
   log_level?: 'debug' | 'info' | 'warn' | 'error';
   revision: number;
@@ -139,22 +143,29 @@ const revision = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(
 const bounded = (v: unknown, min: number, max: number) => integer(v) && v >= min && v <= max;
 export const MAX_TCP_PROBE_TARGETS = 30;
 
+function validProbeTargets(p: unknown) {
+  return (
+    p === undefined ||
+    (record(p) &&
+      typeof p.use_global === 'boolean' &&
+      array(p.targets, MAX_TCP_PROBE_TARGETS, (target) => text(target, 259)) &&
+      (p.names === undefined ||
+        (Array.isArray(p.names) &&
+          Array.isArray(p.targets) &&
+          (p.names.length === 0 || p.names.length === p.targets.length) &&
+          p.names.every(
+            (name: unknown) =>
+              typeof name === 'string' && [...name].length <= 64 && name.trim() === name,
+          ))))
+  );
+}
+
 export function isTelemetrySettings(v: unknown): v is TelemetrySettings {
   return (
     record(v) &&
-    (v.tcp_probe === undefined ||
-      (record(v.tcp_probe) &&
-        typeof v.tcp_probe.use_global === 'boolean' &&
-        array(v.tcp_probe.targets, MAX_TCP_PROBE_TARGETS, (target) => text(target, 259)) &&
-        (v.tcp_probe.names === undefined ||
-          (Array.isArray(v.tcp_probe.names) &&
-            Array.isArray(v.tcp_probe.targets) &&
-            (v.tcp_probe.names.length === 0 ||
-              v.tcp_probe.names.length === v.tcp_probe.targets.length) &&
-            v.tcp_probe.names.every(
-              (name: unknown) =>
-                typeof name === 'string' && [...name].length <= 64 && name.trim() === name,
-            ))))) &&
+    (v.probe_method === undefined || v.probe_method === 'tcp' || v.probe_method === 'icmp') &&
+    validProbeTargets(v.probe_source) &&
+    validProbeTargets(v.tcp_probe) &&
     (v.traffic === undefined || isTrafficSettings(v.traffic)) &&
     bounded(v.revision, 1, Number.MAX_SAFE_INTEGER) &&
     bounded(v.collection_seconds, 1, 60) &&

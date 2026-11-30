@@ -56,7 +56,11 @@ func TestTelemetryAgentProcessExpandedProbes(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{expandedProbes: true})
 }
 
-type processFault struct{ loseResponse, refuseUploads, steadyBatch, loseWSSReceipt, shortSession, expandedProbes bool }
+func TestTelemetryAgentProcessICMPProbes(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{icmpProbes: true})
+}
+
+type processFault struct{ loseResponse, refuseUploads, steadyBatch, loseWSSReceipt, shortSession, expandedProbes, icmpProbes bool }
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
 	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
@@ -252,10 +256,12 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		// localhost resolves to loopback, which the Agent rejects before dialing.
 		// Distinct ports exercise a complete round without contacting external services.
 		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{}
-		settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, "icmp:localhost.")
-		for i := 1; i < v1.MaxTCPProbeTargets; i++ {
+		for i := 0; i < v1.MaxTCPProbeTargets; i++ {
 			settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, fmt.Sprintf("localhost.:%d", 8000+i))
 		}
+	}
+	if fault.icmpProbes {
+		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"icmp:localhost."}}
 	}
 	if _, err = f.store.SaveTelemetrySettings(ctx, "user", enrollment.ID, settings); err != nil {
 		t.Fatal(err)
@@ -340,8 +346,8 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if run == "" || httpSnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
 	}
-	if fault.expandedProbes {
-		snapshot := await("complete 30-target round", func(s monitoring.LiveSnapshot) bool {
+	if fault.expandedProbes || fault.icmpProbes {
+		snapshot := await("complete probe round", func(s monitoring.LiveSnapshot) bool {
 			return s.Telemetry != nil && s.Telemetry.Full != nil && s.Telemetry.Full.TcpProbes != nil
 		})
 		probes := snapshot.Telemetry.Full.TcpProbes
@@ -357,8 +363,9 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		if err := f.recorder.Flush(ctx, now, true); err != nil {
 			t.Fatal(err)
 		}
-		h, err := f.store.TCPProbeHistory(ctx, enrollment.ID, settings.TcpProbe.Targets[29:], now.Add(-time.Hour), now, now, 60)
-		if err != nil || len(h.Points) == 0 || len(h.Points[0].Targets) != 1 || h.Points[0].Targets[0].Target != settings.TcpProbe.Targets[29] {
+		last := len(settings.TcpProbe.Targets) - 1
+		h, err := f.store.TCPProbeHistory(ctx, enrollment.ID, settings.TcpProbe.Targets[last:], now.Add(-time.Hour), now, now, 60)
+		if err != nil || len(h.Points) == 0 || len(h.Points[0].Targets) != 1 || h.Points[0].Targets[0].Target != settings.TcpProbe.Targets[last] {
 			t.Fatal(h, err)
 		}
 		return

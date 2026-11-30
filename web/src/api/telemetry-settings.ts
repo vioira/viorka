@@ -1,5 +1,6 @@
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
+import { saveNodeSettings } from './node-settings';
 import { isTelemetrySettings, type TelemetrySettings } from './telemetry';
 export type TelemetrySettingsResult = {
   revision: number;
@@ -63,11 +64,24 @@ export async function saveTelemetrySettings(
   signal?: AbortSignal,
 ) {
   settings(next);
+  const { probe_method, probe_source, ...wire } = next;
+  if (probe_method) {
+    const result = await saveNodeSettings(
+      session,
+      id,
+      {
+        probe_method,
+        telemetry: { ...wire, tcp_probe: probe_source ?? wire.tcp_probe },
+      },
+      signal,
+    );
+    return settings(result.telemetry);
+  }
   return settings(
     await apiRequest(`/nodes/${encodeURIComponent(id)}/telemetry-settings`, {
       method: 'PUT',
       csrfToken: session.csrf_token,
-      json: next,
+      json: wire,
       signal,
     }),
   );

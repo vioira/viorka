@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
+	"slices"
+	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
@@ -15,17 +18,21 @@ import (
 // TelemetrySettings stores versioned desired telemetry settings. Absent rows
 // represent the v3 defaults.
 func (s *Store) TelemetrySettings(ctx context.Context, node string) (v1.TelemetrySettings, error) {
+	settings, err := s.NodeTelemetrySettings(ctx, node)
+	return settings.TelemetrySettings, err
+}
+func (s *Store) NodeTelemetrySettings(ctx context.Context, node string) (inventory.NodeTelemetrySettings, error) {
 	return readTelemetrySettings(ctx, s.db, node)
 }
 
 func readTelemetrySettings(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
-}, node string) (v1.TelemetrySettings, error) {
-	v := v1.DefaultTelemetrySettings()
+}, node string) (inventory.NodeTelemetrySettings, error) {
+	v := inventory.NodeTelemetrySettings{TelemetrySettings: v1.DefaultTelemetrySettings(), ProbeMethod: "icmp"}
 	var revision, c, r, w sql.NullInt64
 	var mode, level, traffic, probe sql.NullString
 	var global, globalNames string
-	err := q.QueryRowContext(ctx, `SELECT t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]') FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&revision, &c, &r, &w, &mode, &level, &traffic, &probe, &global, &globalNames)
+	err := q.QueryRowContext(ctx, `SELECT COALESCE(t.probe_method,'icmp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]') FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&v.ProbeMethod, &revision, &c, &r, &w, &mode, &level, &traffic, &probe, &global, &globalNames)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, auth.ErrNotFound
 	}
@@ -33,7 +40,7 @@ func readTelemetrySettings(ctx context.Context, q interface {
 		return v, err
 	}
 	if revision.Valid {
-		v = v1.TelemetrySettings{Revision: uint64(revision.Int64), CollectionSeconds: uint64(c.Int64), HttpReportSeconds: uint64(r.Int64), WssReportSeconds: uint64(w.Int64), ConnectionMode: mode.String, LogLevel: level.String}
+		v.TelemetrySettings = v1.TelemetrySettings{Revision: uint64(revision.Int64), CollectionSeconds: uint64(c.Int64), HttpReportSeconds: uint64(r.Int64), WssReportSeconds: uint64(w.Int64), ConnectionMode: mode.String, LogLevel: level.String}
 	}
 	if traffic.Valid {
 		if err = json.Unmarshal([]byte(traffic.String), &v.Traffic); err != nil {
@@ -57,59 +64,81 @@ func readTelemetrySettings(ctx context.Context, q interface {
 			v.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: targets, Names: names, UseGlobal: true}
 		}
 	}
+	if err := v.Validate(); err != nil {
+		return v, err
+	}
+	v.ProbeSource = v.TcpProbe
+	v.TcpProbe = inventory.EffectiveProbes(v.ProbeSource, v.ProbeMethod)
 	return v, v.Validate()
 }
 func (s *Store) SaveTelemetrySettings(ctx context.Context, actor, node string, v v1.TelemetrySettings) (v1.TelemetrySettings, error) {
-	result, err := s.SaveNodeSettings(ctx, actor, node, nil, nil, nil, &v)
+	result, err := s.SaveNodeSettings(ctx, actor, node, nil, nil, nil, &v, "")
 	if err != nil {
 		return v, err
 	}
 	return *result.Telemetry, nil
 }
 
-func saveTelemetrySettingsTx(ctx context.Context, tx *sql.Tx, actor, node string, v v1.TelemetrySettings) (v1.TelemetrySettings, error) {
+func saveTelemetrySettingsTx(ctx context.Context, tx *sql.Tx, actor, node string, v v1.TelemetrySettings, method string) (inventory.NodeTelemetrySettings, error) {
+	var empty inventory.NodeTelemetrySettings
+	if method != "" && method != "tcp" && method != "icmp" {
+		return empty, auth.ErrInvalid
+	}
 	if v.LogLevel == "" {
 		v.LogLevel = "warn"
 	}
 	if v.Validate() != nil || v.Revision == math.MaxInt64 {
-		return v, auth.ErrInvalid
+		return empty, auth.ErrInvalid
+	}
+	current, err := readTelemetrySettings(ctx, tx, node)
+	if err != nil {
+		return empty, err
+	}
+	if current.Revision != v.Revision {
+		return empty, auth.ErrConflict
 	}
 	var probe any
 	if v.TcpProbe != nil && !v.TcpProbe.UseGlobal {
+		if method == "" {
+			// A legacy client can send effective targets back when changing timing.
+			// Retain the original ports and names on an unchanged probe configuration.
+			effective := current.TcpProbe
+			if effective != nil && !effective.UseGlobal && slices.Equal(effective.Targets, v.TcpProbe.Targets) && slices.Equal(effective.Names, v.TcpProbe.Names) {
+				v.TcpProbe = current.ProbeSource
+				method = current.ProbeMethod
+			} else if len(v.TcpProbe.Targets) > 0 {
+				method = "tcp"
+				for _, target := range v.TcpProbe.Targets {
+					if strings.HasPrefix(target, v1.ICMPPrefix) {
+						method = "icmp"
+						break
+					}
+				}
+			}
+		}
 		raw, err := json.Marshal(v.TcpProbe)
 		if err != nil {
-			return v, err
+			return empty, err
 		}
 		probe = string(raw)
 	}
 	rawTraffic, err := json.Marshal(v.Traffic)
 	if err != nil {
-		return v, err
+		return empty, err
 	}
-	var revision uint64
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(t.revision,1) FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&revision)
-	if errors.Is(err, sql.ErrNoRows) {
-		return v, auth.ErrNotFound
-	}
+	updated, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,log_level,traffic_json,tcp_probe_json,probe_method) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,collection_seconds=excluded.collection_seconds,http_report_seconds=excluded.http_report_seconds,wss_report_seconds=excluded.wss_report_seconds,connection_mode=excluded.connection_mode,log_level=excluded.log_level,traffic_json=excluded.traffic_json,tcp_probe_json=excluded.tcp_probe_json,probe_method=COALESCE(excluded.probe_method,node_telemetry_settings.probe_method),result_json=NULL WHERE node_telemetry_settings.revision=?`, node, v.Revision+1, v.CollectionSeconds, v.HttpReportSeconds, v.WssReportSeconds, v.ConnectionMode, v.LogLevel, string(rawTraffic), probe, method, v.Revision)
 	if err != nil {
-		return v, err
-	}
-	if revision != v.Revision {
-		return v, auth.ErrConflict
-	}
-	updated, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,log_level,traffic_json,tcp_probe_json) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,collection_seconds=excluded.collection_seconds,http_report_seconds=excluded.http_report_seconds,wss_report_seconds=excluded.wss_report_seconds,connection_mode=excluded.connection_mode,log_level=excluded.log_level,traffic_json=excluded.traffic_json,tcp_probe_json=excluded.tcp_probe_json,result_json=NULL WHERE node_telemetry_settings.revision=?`, node, v.Revision+1, v.CollectionSeconds, v.HttpReportSeconds, v.WssReportSeconds, v.ConnectionMode, v.LogLevel, string(rawTraffic), probe, v.Revision)
-	if err != nil {
-		return v, err
+		return empty, err
 	}
 	n, err := updated.RowsAffected()
 	if err != nil {
-		return v, err
+		return empty, err
 	}
 	if n == 0 {
-		return v, auth.ErrConflict
+		return empty, auth.ErrConflict
 	}
 	if err = audit(ctx, tx, actor, "node.telemetry_settings.update", "node", node); err != nil {
-		return v, err
+		return empty, err
 	}
 	return readTelemetrySettings(ctx, tx, node)
 }

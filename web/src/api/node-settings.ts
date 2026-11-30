@@ -10,6 +10,7 @@ export type BillingUpdate = Omit<NodeBilling, 'revision' | 'expires_at'> & {
   keep_expiry?: boolean;
 };
 type Update = {
+  probe_method?: 'icmp' | 'tcp';
   kind?: string;
   expected_kind?: string;
   domain?: string;
@@ -18,6 +19,8 @@ type Update = {
   telemetry?: TelemetrySettings;
 };
 type Result = {
+  probe_method?: TelemetrySettings['probe_method'];
+  probe_source?: TelemetrySettings['probe_source'];
   kind?: string;
   domain?: string;
   billing?: NodeBilling;
@@ -28,7 +31,7 @@ export async function saveNodeSettings(
   session: Session,
   id: string,
   update: Update,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ): Promise<Result> {
   const result = await apiRequest<Result>(`/nodes/${encodeURIComponent(id)}/settings`, {
     method: 'PATCH',
@@ -36,6 +39,13 @@ export async function saveNodeSettings(
     json: update,
     signal,
   });
+  if (result?.telemetry && result.probe_method !== undefined) {
+    result.telemetry = {
+      ...result.telemetry,
+      probe_method: result.probe_method,
+      probe_source: result.probe_source,
+    };
+  }
   if (
     !result ||
     (update.kind !== undefined && result.kind !== update.kind) ||

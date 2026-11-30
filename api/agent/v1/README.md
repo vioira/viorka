@@ -60,4 +60,4 @@ An Agent supporting Shadowsocks outbounds advertises `engine.outbound.shadowsock
 
 可选协商能力 `engine.relay.probe.v1` 扩展 `engine.inspect`。Panel 在 `engine.relay_probe` 中给出 `rule_id` 与 `applied_revision`。入口 Agent 核对本地已应用的托管 Realm 配置与修订，按规则实际监听和转发目标执行有超时的 TCP 检查。结果分别报告 `listen`、`dial` 并回显规则与修订。与普通 inspect 一样，任务的命令修订与已应用配置修订分别处理。示例见[请求](examples/engine.relay-probe.json)与[结果](examples/engine.relay-probe-result.json)。
 
-三网延迟默认使用 ICMP Echo。探测目标以 `icmp:主机` 标识 ICMP，以 `主机:端口` 标识 TCP。两种方式独立累计历史。Panel 仅向声明 `node.icmp_probe.v1` 的 Agent 下发 ICMP 目标，旧 Agent 可继续执行 TCP 目标。
+Panel 按节点统一选择探测方式，默认 ICMP Echo，并在下发前将该节点的全部地址转换为对应协议的目标。探测目标以 `icmp:主机` 标识 ICMP，以 `主机:端口` 标识 TCP。两种方式独立累计历史。Panel 仅向声明 `node.icmp_probe.v1` 的 Agent 下发 ICMP 目标，旧 Agent 可继续执行 TCP 目标。

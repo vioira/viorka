@@ -173,7 +173,7 @@ function GeneralForm({
             )}
           </form>
         </SettingsSection>
-        <SettingsSection title="全局 延迟探测目标">
+        <SettingsSection title="全局延迟探测目标">
           <form
             className="space-y-4"
             onSubmit={(event) => {
@@ -237,7 +237,7 @@ function GeneralForm({
               }}
             />
             <p className="text-(length:--text-xs) text-text-secondary">
-              最多 30 个公网目标，ICMP 填写域名或 IP，TCP 另需填写端口。
+              最多 30 个公网目标，填写域名或 IP，可附 TCP 端口。
               {customDisplay
                 ? '勾选要在列表展示的目标，最多 8 个。'
                 : '列表按各节点的目标顺序展示前 3 个。'}

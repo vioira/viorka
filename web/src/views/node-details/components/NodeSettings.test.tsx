@@ -5,6 +5,8 @@ import type { Session } from '@/api/auth';
 import type { NodeRecord } from '@/api/nodes';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import type { useCategoryCatalog } from '@/components/node-classification';
+import TCPProbeFields, { tcpProbeRows } from '@/components/tcp-probe-fields';
+import NodeMonitoringSettings from './NodeMonitoringSettings';
 import NodeSettings, { type SettingsSectionId } from './NodeSettings';
 
 const adminSession: Session = {
@@ -192,4 +194,32 @@ describe('NodeSettings view', () => {
     expect(html).toContain('吊销 Agent 凭据');
     expect(html).toContain('从控制面移除节点');
   });
+});
+
+it('sets the probe method once for all node targets, including inherited targets', () => {
+  const rows = tcpProbeRows(['icmp:a.example.com', 'b.example.com:8080', 'icmp:c.example.com']);
+  const editor = renderToStaticMarkup(
+    <TCPProbeFields rows={rows} disabled={false} onChange={() => {}} />,
+  );
+  expect(editor).not.toContain('>TCP<');
+  expect(editor).not.toContain('>ICMP<');
+  for (const tcp_global of [true, false]) {
+    const html = renderToStaticMarkup(
+      <NodeMonitoringSettings
+        values={{
+          probe_method: 'tcp',
+          tcp_global,
+          tcp_targets: rows,
+          collection_seconds: '30',
+          http_report_seconds: '60',
+          wss_report_seconds: '2',
+        }}
+        admin
+        disabled={false}
+        onChange={() => {}}
+      />,
+    );
+    expect(html.match(/data-value="tcp"/g)).toHaveLength(1);
+    expect(html.match(/data-value="icmp"/g)).toHaveLength(1);
+  }
 });
