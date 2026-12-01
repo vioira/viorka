@@ -30,6 +30,12 @@ export function presetIssue(
   return preset.reference_issues?.[engine] ?? '尚未确认当前引擎兼容性，请刷新协议配置';
 }
 
+function securityLabel(security: string) {
+  if (security === 'reality') return 'REALITY';
+  if (security === 'tls') return 'TLS';
+  return security;
+}
+
 export default function PresetPicker({
   engine,
   capabilities,
@@ -94,11 +100,28 @@ export default function PresetPicker({
     : value && items?.length !== 0
       ? '引用配置尚未读取，请加载更多或刷新。'
       : '';
+  const summary = selected
+    ? [
+        protocolLabel(selected.config.protocol),
+        transportLabel(selected.config),
+        selected.config.method || securityLabel(selected.config.security),
+        `默认端口 ${selected.config.port}`,
+      ]
+        .filter(Boolean)
+        .join(' / ')
+    : '';
   return (
-    <section className="min-w-0 space-y-2" aria-label="选择协议配置" aria-busy={loading}>
-      <span aria-hidden="true" className="block text-(length:--text-sm) font-medium">
-        协议配置
-      </span>
+    <section className="min-w-0" aria-label="选择协议配置" aria-busy={loading}>
+      <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+        <span aria-hidden="true" className="text-(length:--text-sm) font-medium text-text-muted">
+          协议配置
+        </span>
+        {summary && (
+          <span className="min-w-0 wrap-anywhere text-(length:--text-xs) text-text-secondary tabular-nums">
+            {summary}
+          </span>
+        )}
+      </div>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
           <Select
@@ -119,7 +142,7 @@ export default function PresetPicker({
               const reason = presetIssue(preset, engine, capabilities);
               return {
                 value: preset.id,
-                label: `${preset.config.name} / ${protocolLabel(preset.config.protocol)} / ${transportLabel(preset.config)}${reason ? `（${reason}）` : ''}`,
+                label: `${preset.config.name}（${protocolLabel(preset.config.protocol)} / ${transportLabel(preset.config)}）${reason ? ` 不可用：${reason}` : ''}`,
                 disabled: Boolean(reason),
               };
             })}
@@ -127,11 +150,6 @@ export default function PresetPicker({
               const preset = items?.find((item) => item.id === id);
               if (preset && !presetIssue(preset, engine, capabilities)) onSelect(preset);
             }}
-            description={
-              selected
-                ? `${protocolLabel(selected.config.protocol)} / ${transportLabel(selected.config)} / ${selected.config.method || selected.config.security.toUpperCase()} / 端口 ${selected.config.port}`
-                : undefined
-            }
           />
         </div>
         <Tooltip content="刷新配置">
@@ -156,7 +174,7 @@ export default function PresetPicker({
           to="/proxy/protocol-presets/new"
           target="_blank"
           rel="noreferrer"
-          className="inline-flex items-center gap-2 py-2 text-(length:--text-sm) font-medium text-foreground underline-offset-4 hover:underline"
+          className="mt-2 inline-flex items-center gap-2 py-1 text-(length:--text-sm) font-medium text-foreground underline-offset-4 hover:underline"
         >
           新建协议配置
           <ExternalLink size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -164,14 +182,20 @@ export default function PresetPicker({
         </Link>
       )}
       {(status || next) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
           {status && (
             <p className="min-w-0 text-(length:--text-xs) text-text-secondary" role="status">
               {status}
             </p>
           )}
           {next && (
-            <Button type="button" variant="ghost" disabled={loading} onClick={() => load(next)}>
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={loading}
+              onClick={() => load(next)}
+            >
               加载更多配置
             </Button>
           )}

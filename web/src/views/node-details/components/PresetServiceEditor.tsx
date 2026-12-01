@@ -1,6 +1,7 @@
 import { useId, useState } from 'react';
 import type { EngineService } from '@/api/engines';
 import { isQuicProtocol, type ProtocolPreset } from '@/api/protocol-presets';
+import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
@@ -56,6 +57,8 @@ export default function PresetServiceEditor({
   onSave: (service: EngineService) => void;
 }) {
   const formId = useId();
+  const listenPortId = useId();
+  const publicPortId = useId();
   const [value, setValue] = useState(service);
   const [followPresetName, setFollowPresetName] = useState(!editing);
   const [followServicePort, setFollowServicePort] = useState(
@@ -73,6 +76,9 @@ export default function PresetServiceEditor({
   const serverName = value.sni_override ?? preset?.config.server_name ?? '';
   const [resetKey, setResetKey] = useState(0);
   const ready = preset !== null && !presetIssue(preset, engine, capabilities);
+  const targetOverridden = value.target_override !== undefined || value.sni_override !== undefined;
+  const needsRealityVerify = preset?.config.protocol === 'vless' && !serverName;
+
   return (
     <Dialog
       open
@@ -82,17 +88,22 @@ export default function PresetServiceEditor({
     >
       <DialogContent
         title={editing ? '编辑服务' : '添加服务'}
-        aria-describedby={undefined}
-        className="[--dialog-width:560px]"
+        description={`节点 ${nodeName}，${engine} 引擎`}
+        className="[--dialog-width:600px]"
         footer={
-          <>
-            <Button type="button" variant="ghost" onClick={onClose}>
-              取消
-            </Button>
-            <Button type="submit" variant="secondary" form={formId} disabled={!ready}>
-              {editing ? '更新草稿' : '加入草稿'}
-            </Button>
-          </>
+          <div className="flex w-full flex-wrap items-center justify-between gap-3">
+            <span className="text-(length:--text-xs) text-text-secondary">
+              {needsRealityVerify ? '完成握手目标检测后即可提交' : ''}
+            </span>
+            <div className="flex items-center gap-2.5">
+              <Button type="button" variant="ghost" onClick={onClose}>
+                取消
+              </Button>
+              <Button type="submit" variant="primary" form={formId} disabled={!ready}>
+                {editing ? '更新草稿' : '加入草稿'}
+              </Button>
+            </div>
+          </div>
         }
         onCloseAutoFocus={(event) => {
           event.preventDefault();
@@ -101,7 +112,7 @@ export default function PresetServiceEditor({
       >
         <form
           id={formId}
-          className="space-y-6"
+          className="space-y-5"
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
@@ -119,7 +130,8 @@ export default function PresetServiceEditor({
               toast({
                 id: 'engine-service-validation',
                 type: 'error',
-                title: '请检测握手目标或使用域名优选生成 SNI。',
+                title: '请先检测握手目标',
+                description: '验证通过后将自动提取可用证书域名（SNI），也可使用优选域名。',
               });
               return;
             }
@@ -136,7 +148,7 @@ export default function PresetServiceEditor({
                 id: 'engine-service-validation',
                 type: 'error',
                 title: '请检查节点参数',
-                description: '端口须为 1–65535，请填写监听地址，公网地址与端口须同时填写。',
+                description: '端口须为 1 至 65535，请填写监听地址，公网地址与端口须同时填写。',
               });
               return;
             }
@@ -154,56 +166,84 @@ export default function PresetServiceEditor({
             });
           }}
         >
-          <PresetPicker
-            capabilities={capabilities}
-            engine={engine}
-            value={value.preset_id ?? ''}
-            onResolve={setPreset}
-            onSelect={(next) => {
-              setPreset(next);
-              const referenced = referenceService(value, next, nodeName);
-              setValue({ ...referenced, name: followPresetName ? referenced.name : value.name });
-              setPortOverride('');
-            }}
-          />
-          <Input
-            label="服务名称"
-            value={value.name}
-            maxLength={128}
-            disabled={!ready}
-            onChange={(event) => {
-              setFollowPresetName(false);
-              setValue({ ...value, name: event.target.value });
-            }}
-          />
-          <div className="grid min-w-0 gap-4 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)]">
-            <Input
-              label="监听 IP"
-              value={value.listen_host}
-              maxLength={45}
-              onChange={(event) => setValue({ ...value, listen_host: event.target.value })}
-            />
-            <Input
-              label="监听端口（可选覆盖）"
-              className="tabular-nums"
-              inputMode="numeric"
-              maxLength={5}
-              disabled={!ready}
-              value={port}
-              placeholder={preset ? String(preset.config.port) : '沿用协议配置'}
-              onChange={(event) => {
-                if (/^\d*$/.test(event.target.value)) setPortOverride(event.target.value);
+          {/* Section 1: Protocol Preset & Listen Settings */}
+          <div className="min-w-0 space-y-4">
+            <PresetPicker
+              capabilities={capabilities}
+              engine={engine}
+              value={value.preset_id ?? ''}
+              onResolve={setPreset}
+              onSelect={(next) => {
+                setPreset(next);
+                const referenced = referenceService(value, next, nodeName);
+                setValue({ ...referenced, name: followPresetName ? referenced.name : value.name });
+                setPortOverride('');
               }}
             />
+
+            <Input
+              label="服务名称"
+              value={value.name}
+              maxLength={128}
+              disabled={!ready}
+              onChange={(event) => {
+                setFollowPresetName(false);
+                setValue({ ...value, name: event.target.value });
+              }}
+            />
+
+            <div className="grid min-w-0 gap-3.5 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,0.68fr)]">
+              <Input
+                label="监听 IP"
+                className="font-mono"
+                value={value.listen_host}
+                maxLength={45}
+                onChange={(event) => setValue({ ...value, listen_host: event.target.value })}
+              />
+              <div className="min-w-0">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={listenPortId}
+                    className="text-(length:--text-sm) font-medium text-text-muted"
+                  >
+                    监听端口
+                  </label>
+                  {port && (
+                    <span className="text-(length:--text-xs) font-medium text-accent">已覆盖</span>
+                  )}
+                </div>
+                <Input
+                  id={listenPortId}
+                  label="监听端口"
+                  hideLabel
+                  className="font-mono tabular-nums"
+                  inputMode="numeric"
+                  maxLength={5}
+                  disabled={!ready}
+                  value={port}
+                  placeholder={preset ? `沿用默认 ${preset.config.port}` : '沿用协议配置'}
+                  onChange={(event) => {
+                    if (/^\d*$/.test(event.target.value)) setPortOverride(event.target.value);
+                  }}
+                />
+              </div>
+            </div>
+
             {preset && preset.config.protocol !== 'vless' && (
-              <p className="flex flex-wrap gap-x-2 text-(length:--text-xs) text-text-secondary wrap-anywhere min-[480px]:col-span-2">
-                <span>{preset.config.protocol === 'shadowsocks' ? '加密方式' : 'SNI'}</span>
-                <span>{preset.config.method || preset.config.server_name}</span>
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-border-subtle bg-background px-3.5 py-2.5 text-(length:--text-xs)">
+                <span className="text-text-secondary">
+                  {preset.config.protocol === 'shadowsocks' ? '加密方式' : '证书域名（SNI）'}
+                </span>
+                <span className="wrap-anywhere font-mono text-foreground">
+                  {preset.config.method || preset.config.server_name}
+                </span>
+              </div>
             )}
           </div>
+
+          {/* Section 2: REALITY Target or QUIC Certificate */}
           {preset?.config.protocol === 'vless' && (
-            <div className="space-y-2">
+            <div className="min-w-0 border-t border-border-subtle pt-4">
               <RealityTargetFields
                 key={`${preset.id}-${resetKey}`}
                 target={target}
@@ -211,6 +251,15 @@ export default function PresetServiceEditor({
                 nodeId={nodeId}
                 csrfToken={csrfToken}
                 nodeName={nodeName}
+                overridden={targetOverridden}
+                onReset={() => {
+                  setResetKey((n) => n + 1);
+                  setValue((old) => ({
+                    ...old,
+                    target_override: undefined,
+                    sni_override: undefined,
+                  }));
+                }}
                 onChange={(nextTarget, nextName) => {
                   // Rechecking the inherited pair only refreshes certificate choices.
                   if (nextTarget === target && nextName === serverName) return;
@@ -221,58 +270,77 @@ export default function PresetServiceEditor({
                   }));
                 }}
               />
-              {(value.target_override !== undefined || value.sni_override !== undefined) && (
-                <Button
-                  type="button"
-                  variant="ghost"
-                  onClick={() => {
-                    setResetKey((n) => n + 1);
-                    setValue((old) => ({
-                      ...old,
-                      target_override: undefined,
-                      sni_override: undefined,
-                    }));
-                  }}
-                >
-                  恢复协议配置
-                </Button>
-              )}
             </div>
           )}
+
           {quic && (
-            <Input
-              label="节点证书标识"
-              description="填写节点证书目录中的名称，例如 edge。"
-              value={value.certificate_id ?? ''}
-              maxLength={64}
-              onChange={(event) => setValue({ ...value, certificate_id: event.target.value })}
-            />
+            <div className="min-w-0 border-t border-border-subtle pt-4">
+              <Input
+                label="节点证书标识"
+                description="填写节点证书目录中的名称，例如 edge。"
+                className="font-mono"
+                value={value.certificate_id ?? ''}
+                maxLength={64}
+                onChange={(event) => setValue({ ...value, certificate_id: event.target.value })}
+              />
+            </div>
           )}
-          <fieldset className="min-w-0 space-y-3">
-            <legend className="font-medium text-foreground">公网入口（可选）</legend>
-            <p className="text-(length:--text-xs) text-text-secondary">
-              NAT 节点使用实际的公网映射。留空时不生成连接信息。
-            </p>
-            <div className="grid min-w-0 gap-4 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)]">
+
+          {/* Section 3: Public Endpoint */}
+          <fieldset className="min-w-0 space-y-3 border-t border-border-subtle pt-4">
+            <legend className="sr-only">公网入口（可选）</legend>
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <span className="text-(length:--text-sm) font-medium text-foreground">
+                  公网入口
+                </span>
+                <Badge size="sm" tone="neutral">
+                  可选
+                </Badge>
+              </div>
+              <span className="text-(length:--text-xs) text-text-secondary">
+                NAT 节点请填公网映射，留空不生成连接
+              </span>
+            </div>
+            <div className="grid min-w-0 gap-3.5 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,0.68fr)]">
               <Input
                 label="公网 IP 或域名"
+                placeholder="例如 node.example.com"
+                className="font-mono"
                 value={value.public_host}
                 maxLength={253}
                 onChange={(event) => setValue({ ...value, public_host: event.target.value })}
               />
-              <Input
-                label={quic ? '公网 UDP 映射端口' : '公网端口'}
-                value={publicPort || ''}
-                inputMode="numeric"
-                maxLength={5}
-                className="tabular-nums"
-                onChange={(event) => {
-                  if (/^\d*$/.test(event.target.value)) {
-                    setFollowServicePort(false);
-                    setValue({ ...value, public_port: Number(event.target.value) });
-                  }
-                }}
-              />
+              <div className="min-w-0">
+                <div className="mb-2 flex items-center justify-between gap-2">
+                  <label
+                    htmlFor={publicPortId}
+                    className="text-(length:--text-sm) font-medium text-text-muted"
+                  >
+                    {quic ? '公网 UDP 映射端口' : '公网端口'}
+                  </label>
+                  {followServicePort && Boolean(value.public_host.trim()) && (
+                    <span className="text-(length:--text-xs) text-text-secondary">
+                      跟随监听端口
+                    </span>
+                  )}
+                </div>
+                <Input
+                  id={publicPortId}
+                  label={quic ? '公网 UDP 映射端口' : '公网端口'}
+                  hideLabel
+                  value={publicPort || ''}
+                  inputMode="numeric"
+                  maxLength={5}
+                  className="font-mono tabular-nums"
+                  onChange={(event) => {
+                    if (/^\d*$/.test(event.target.value)) {
+                      setFollowServicePort(false);
+                      setValue({ ...value, public_port: Number(event.target.value) });
+                    }
+                  }}
+                />
+              </div>
             </div>
           </fieldset>
         </form>
