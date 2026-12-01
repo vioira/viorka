@@ -39,13 +39,13 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.CloseNow()
-	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability, "node.inventory.v1"}}))
+	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{OS: "linux", ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability, v1.EngineServiceActivityCapability, "node.inventory.v1"}}))
 	if e := receive(t, c); e.Type != "system.hello_ack" {
 		t.Fatal(e.Type)
 	}
 	ready := receive(t, c)
 	var settings v1.TelemetryReady
-	if ready.Type != "node.telemetry.ready" || v1.DecodeTelemetry(ready.Payload, &settings, false) != nil || settings.Settings == nil {
+	if ready.Type != "node.telemetry.ready" || v1.DecodeTelemetry(ready.Payload, &settings, false) != nil || settings.Settings == nil || !settings.ServiceActivity {
 		t.Fatal(ready)
 	}
 	raw, err := os.ReadFile("../../api/agent/v1/examples/node.metrics.v3.json")
@@ -63,6 +63,8 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 	now := time.Now().UTC()
 	batch.Fast[0].SampledAt = now
 	batch.Full[0].SampledAt = now
+	peerCount := uint64(1)
+	batch.Full[0].ServiceActivity = []*v1.TelemetryEngineServiceActivity{{EngineID: "e1", ServiceID: "s1", Revision: 1, PeerCount: &peerCount, Peers: []string{"192.0.2.11"}}}
 	post := func() (int, string) {
 		t.Helper()
 		raw, _ := json.Marshal(batch)
@@ -106,6 +108,10 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 	receipt = v1.TelemetryReceipt{}
 	if response.Type != "node.metrics.receipt" || response.CorrelationID != message.MessageID || v1.DecodeTelemetry(response.Payload, &receipt, false) != nil || receipt.AcceptedCount != 2 {
 		t.Fatal(response, receipt)
+	}
+	activity, err := ingress.ServiceActivity(node, time.Now())
+	if err != nil || len(activity.Services) != 1 || len(activity.Services[0].Peers) != 1 || activity.Services[0].Peers[0] != "192.0.2.11" {
+		t.Fatal("negotiated activity missing from administrator snapshot", activity, err)
 	}
 	// Periodic asset updates must persist independently of telemetry.
 	inventory := v1.NodeInventory{SampledAt: time.Now().UTC(), OSID: "ubuntu", OSName: "asset inventory", OSVersion: "24.04", PublicIpv4: "8.8.8.8", Errors: []string{"public_ipv6_unavailable"}}

@@ -43,6 +43,8 @@ type telemetryLiveEntry struct {
 	settings             v1.TelemetrySettings
 	tcpProbes            *v1.TelemetryTCPProbeBatch
 	tcpProbesExpireAt    time.Time
+	activity             json.RawMessage // Private snapshot excluded from public and viewer metrics.
+	activityAt           time.Time
 }
 
 // Owned exclusively by TelemetryIngress.mu. prepare does not mutate the cache;
@@ -121,6 +123,9 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 			next.groupSequence[1] = sample.Sequence
 			snapshot.Full = telemetryFullView(sample)
 			snapshot.FullReceivedAt = now
+			if err := next.replaceServiceActivity(sample, now); err != nil {
+				return telemetryLiveEntry{}, err
+			}
 			// Probe rounds have their own observation time. The first full sample of
 			// a new Agent run can arrive before the probe worker has a result.
 			if probes := snapshot.Full.TcpProbes; probes != nil && (next.tcpProbes == nil || probes.SampledAt.After(next.tcpProbes.SampledAt)) {
@@ -157,7 +162,7 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 		return telemetryLiveEntry{}, err
 	}
 	next.snapshot = raw
-	next.bytes = len(raw) + len(next.points)*telemetryPointBudget
+	next.bytes = len(raw) + len(next.activity) + len(next.points)*telemetryPointBudget
 	if next.tcpProbes != nil {
 		next.bytes += 128 + len(next.tcpProbes.Targets)*tcpProbeTargetBudget
 	}

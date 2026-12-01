@@ -100,11 +100,12 @@ func (s *Store) openPayload(aad, encoded string) ([]byte, error) {
 	return a.Open(nil, b[:a.NonceSize()], b[a.NonceSize():], []byte(aad))
 }
 
-// A database may predate either table. Check for encrypted rows before
+// A database may predate these tables. Check for encrypted rows before
 // creating a replacement key, including on the first open after an upgrade.
 func checkSecretTables(ctx context.Context, db *sql.DB, tableQuery string) error {
 	for _, check := range []struct{ table, query, name string }{
 		{"alert_channels", "SELECT EXISTS(SELECT 1 FROM alert_channels WHERE secret_encrypted!='')", "notification"},
+		{"member_subscriptions", "SELECT EXISTS(SELECT 1 FROM member_subscriptions WHERE token_encrypted!='')", "member subscription"},
 		{"certificate_versions", "SELECT EXISTS(SELECT 1 FROM certificate_versions WHERE privkey_encrypted!='')", "certificate"},
 	} {
 		var exists bool

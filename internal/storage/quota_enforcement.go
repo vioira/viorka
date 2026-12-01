@@ -1,0 +1,185 @@
+package storage
+
+import (
+	"context"
+	"database/sql"
+	"maps"
+	"time"
+
+	"github.com/vioira/viorka/internal/auth"
+)
+
+// Full reports can be buffered for up to three minutes. A finite cap requires
+// a current meter, including before the first activation on an older Agent.
+const quotaMeterMaxAge = 10 * time.Minute
+
+func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT b.service_id,u.disabled,q.limit_bytes,q.used_bytes,q.reset_day,q.period_start,q.expires_at,coalesce(c.sampled_at,'') FROM (`+quotaBindings+`) b
+	JOIN users u ON u.id=b.user_id JOIN user_quotas q ON q.user_id=b.user_id AND q.kind=b.kind
+	LEFT JOIN service_quota_cursors c ON c.engine_id=b.engine_id AND c.service_id=b.service_id AND c.user_id=b.user_id AND c.kind=b.kind AND c.assigned_at=b.assigned_at
+	WHERE b.engine_id=?`, engine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	blocked := map[string]bool{}
+	for rows.Next() {
+		var id, period, expiry, lastReading string
+		var disabled bool
+		var day int
+		var limit, used int64
+		if err = rows.Scan(&id, &disabled, &limit, &used, &day, &period, &expiry, &lastReading); err != nil {
+			return nil, err
+		}
+		if period < quotaPeriodStart(clock, day) {
+			used = 0
+		}
+		if disabled || quotaStatus(limit, used, expiry, clock) != "active" || (limit > 0 && lastReading < at(clock.Add(-quotaMeterMaxAge))) {
+			blocked[id] = true
+		}
+	}
+	return blocked, rows.Err()
+}
+
+func savedQuotaMasks(ctx context.Context, tx *sql.Tx, engine string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT service_id FROM quota_service_masks WHERE engine_id=?`, engine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	mask := map[string]bool{}
+	for rows.Next() {
+		var id string
+		if err = rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		mask[id] = true
+	}
+	return mask, rows.Err()
+}
+
+// The published draft retains the operator's enable switch. Only the command
+// sent to the Agent carries the additional quota mask. This also preserves
+// pending manual edits, credentials, and lifecycle intent across recovery.
+func applyQuotaMask(target *engineTarget, blocked map[string]bool) bool {
+	intended := map[string]bool{}
+	for _, service := range target.Draft.Services {
+		intended[service.ID] = service.Enabled && !service.PendingDelete
+	}
+	changed := false
+	for _, service := range target.Command.Services {
+		enabled := intended[service.ID] && !blocked[service.ID]
+		if service.Enabled != enabled {
+			service.Enabled = enabled
+			changed = true
+		}
+	}
+	return changed
+}
+
+func storeQuotaMasks(ctx context.Context, tx *sql.Tx, engine string, revision int64, before, after map[string]bool) error {
+	for id := range before {
+		if !after[id] {
+			if _, err := tx.ExecContext(ctx, `UPDATE relay_routes SET quota_apply_revision=?,confirmed_revision=0 WHERE id=? AND engine_id=? AND deleted=0`, revision, id, engine); err != nil {
+				return err
+			}
+			// Recheck the restored endpoint with a fresh lease. A result from
+			// before the pause must not make the newly enabled route available.
+			if _, err := tx.ExecContext(ctx, `UPDATE relay_public_probes SET check_id=?,state='queued',due_at=?,lease_id='',source='',detail='',checked_at='',address=''
+			WHERE route_id=? AND EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=relay_public_probes.route_id AND r.engine_id=? AND r.stopped_at='' AND r.deleted=0 AND r.target_revision=relay_public_probes.revision AND r.verify_after=relay_public_probes.epoch)`, auth.Random(), now(), id, engine); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(ctx, `DELETE FROM quota_service_masks WHERE engine_id=? AND service_id=?`, engine, id); err != nil {
+				return err
+			}
+		}
+	}
+	for id := range after {
+		if !before[id] {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO quota_service_masks(engine_id,service_id) VALUES(?,?)`, engine, id); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func maskPublishedCommand(ctx context.Context, tx *sql.Tx, target *engineTarget) error {
+	blocked, err := blockedQuotaServices(ctx, tx, target.ID, time.Now())
+	if err != nil {
+		return err
+	}
+	saved, err := savedQuotaMasks(ctx, tx, target.ID)
+	if err != nil {
+		return err
+	}
+	applyQuotaMask(target, blocked)
+	return storeQuotaMasks(ctx, tx, target.ID, target.Revision, saved, blocked)
+}
+
+// Run on the authenticated gateway claim, before the existing desired-state
+// reconciler dispatches. Reconnection automatically catches up after downtime.
+func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string, clock time.Time) error {
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.desired_revision FROM engines e JOIN engine_targets t ON t.engine_id=e.id
+	WHERE e.node_id=? AND e.ownership='managed' AND e.status IN ('installed','running','stopped')
+	AND (EXISTS(SELECT 1 FROM (`+quotaBindings+`) b WHERE b.engine_id=e.id) OR EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id))
+	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
+	AND NOT EXISTS(SELECT 1 FROM engine_operations o JOIN tasks k ON k.id=o.task_id WHERE o.engine_id=e.id AND (o.active=1 OR k.state='queued'))`, node)
+	if err != nil {
+		return err
+	}
+	type engine struct {
+		id       string
+		revision int64
+	}
+	var engines []engine
+	for rows.Next() {
+		var e engine
+		if err = rows.Scan(&e.id, &e.revision); err != nil {
+			rows.Close()
+			return err
+		}
+		engines = append(engines, e)
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+	for _, e := range engines {
+		blocked, err := blockedQuotaServices(ctx, tx, e.id, clock)
+		if err != nil {
+			return err
+		}
+		saved, err := savedQuotaMasks(ctx, tx, e.id)
+		if err != nil {
+			return err
+		}
+		if maps.Equal(blocked, saved) {
+			continue
+		}
+		t, err := s.readTarget(ctx, tx, e.id)
+		if err != nil {
+			return err
+		}
+		if applyQuotaMask(&t, blocked) {
+			// A failed configuration has to be reviewed before republishing it.
+			// Engine error state also fences unknown or partially applied tasks.
+			if t.Error != "" {
+				continue
+			}
+			t.Revision = e.revision + 1
+			t.preserveCertificates = true
+			if err = s.writeTarget(ctx, tx, t, true); err != nil {
+				return err
+			}
+			if err = audit(ctx, tx, "", "quota.reconcile", "engine", e.id); err != nil {
+				return err
+			}
+		}
+		if err = storeQuotaMasks(ctx, tx, e.id, t.Revision, saved, blocked); err != nil {
+			return err
+		}
+	}
+	return nil
+}

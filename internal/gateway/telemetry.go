@@ -34,6 +34,7 @@ type telemetrySession struct {
 	tcpProbeSettingsSupported        bool
 	tcpProbeSettingsUnsupported      bool
 	tcpProbeSupported                bool
+	serviceActivity                  bool
 	resourcesSupported               bool
 	slowUptimeSupported              bool
 	dailyTrafficSupported            bool
@@ -89,7 +90,7 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	var payload any = settings
 	if initial {
 		kind = "node.telemetry.ready"
-		payload = v1.TelemetryReady{Resources: t.resourcesSupported, IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
+		payload = v1.TelemetryReady{ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
 	}
 	message := v1.Message(kind, t.node, auth.Random(), payload)
 	if err = send(message); err != nil {
@@ -126,7 +127,7 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 	if result.State != "applied" {
 		return nil
 	}
-	caps := monitoring.TelemetryCapabilities{Resources: t.resourcesSupported, ICMPProbe: t.icmpProbes, TCPProbe: t.tcpProbeSupported, DailyTraffic: t.dailyTrafficSupported, SlowUptime: t.slowUptimeSupported}
+	caps := monitoring.TelemetryCapabilities{ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, ICMPProbe: t.icmpProbes, TCPProbe: t.tcpProbeSupported, DailyTraffic: t.dailyTrafficSupported, SlowUptime: t.slowUptimeSupported}
 	if err := t.ingress.Activate(t.node, auth.Hash(t.token), t.generation, t.expires, t.settings, time.Now(), caps); err != nil {
 		return err
 	}

@@ -9,9 +9,11 @@ import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import AccountActions from './components/AccountActions';
 import InviteUser from './components/InviteUser';
+import MemberAllocationDrawer from './components/MemberAllocationDrawer';
 
-const roles = { admin: '管理员', operator: '操作员', viewer: '只读' };
+const roles = { admin: '管理员', operator: '操作员', viewer: '只读', member: '普通用户' };
 const permissions = [
+  ['普通用户 member', '查看分配给自己的中转隧道、订阅和流量额度。'],
   ['管理员 admin', '管理用户、角色、注册令牌、系统设置与备份，执行节点检查。'],
   ['操作员 operator', '查看节点、任务与通知，执行节点检查。'],
   ['只读 viewer', '查看节点、任务与通知，不能执行节点操作。'],
@@ -70,7 +72,12 @@ export default function UsersPage() {
   return (
     <>
       <div className="flex flex-wrap items-center justify-end gap-4">
-        {admin && <InviteUser session={session} onCreated={refreshAfterChange} />}
+        {admin && (
+          <>
+            <InviteUser session={session} onCreated={refreshAfterChange} />
+            <MemberAllocationDrawer session={session} onSaved={refreshAfterChange} />
+          </>
+        )}
       </div>
       <section aria-label="用户列表" className="v-card">
         {admin ? (

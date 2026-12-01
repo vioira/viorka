@@ -41,7 +41,7 @@
 
 - **Go 与生命周期**：遵循 `gofmt`，用 `%w` 包装错误并以 `errors.Is/As` 分类；I/O 传递 `context.Context` 与有界超时；持久任务脱离 HTTP 请求 Context；每个 goroutine、队列、缓存与连接均有界且优雅回收。
 - **REST 与 OpenAPI**：基线 `/api/v1`，路由通过 `internal/httpapi` 的 `routeRegistry.handle` 维护；改动后运行 `make generate-openapi`，**禁止手改 `api/openapi/openapi.yaml`**。保留严格 JSON 解码（拒未知字段/尾随内容/超限请求体）与 `{"code","message"}` 错误结构，不泄露 SQL、堆栈或凭据。
-- **实时通道**：已登录控制台主走 `/api/v1/ws`（`viorka.browser.v1`，51 个白名单 RPC + 多路订阅），`/api/v1/events` 与 `/api/v1/metrics/events` 保留兼容，公开页走 `/api/v1/status/events`；均须鉴权（公开页除外）、限流、先订后读与断线重同步，缺失监控数据绝不补零。
+- **实时通道**：已登录控制台主走 `/api/v1/ws`（`viorka.browser.v1`，52 个白名单 RPC + 多路订阅），`/api/v1/events` 与 `/api/v1/metrics/events` 保留兼容，公开页走 `/api/v1/status/events`；均须鉴权（公开页除外）、限流、先订后读与断线重同步，缺失监控数据绝不补零。
 - **认证、权限与加密**：
   - Web 会话 Cookie（`HttpOnly`、`SameSite=Strict`、HTTPS `Secure`）+ 精确 Origin + 恒定时间 `X-CSRF-Token` + Passkey。Agent WSS 与指标上传使用 15 分钟短期 Bearer 令牌，均拒绝浏览器 `Origin` 与查询串，指标上传另拒绝 Cookie。Agent 吊销同时断开活跃 WSS。
   - 服务端强制校验实例角色（`viewer < operator < admin`）与节点级授权（`engine_node_grants`）。

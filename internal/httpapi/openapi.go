@@ -311,6 +311,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "saveSettings":
 		errors = append(errors, 400, 404, 409, 429)
 		op.Description += "Up to 30 global TCP probe targets. List views default to the first three targets per node. Select up to eight addresses in tcp_probe_display_targets. An empty array hides all lines in lists. Request body limit is 64 KiB."
+	case "createMember", "updateMemberAllocation":
+		errors = append(errors, 404, 409)
+		op.Description += "Saves the account allocation atomically. Relay and subscription usage have separate byte limits and UTC monthly reset days. A zero limit is unlimited. Expiry dates are inclusive. Allocated subscriptions require exclusive direct services."
+	case "getMemberAllocation", "getMyAllocation":
+		errors = append(errors, 404)
 	case "inviteUser", "removeUser", "changeUserRole", "createBackup", "restoreBackup", "cancelRestore":
 		errors = append(errors, 400, 404, 409, 429)
 	case "changePassword":
@@ -467,7 +472,8 @@ func operationSummary(id string) string {
 		"metricEvents": "Subscribe to scoped live node metrics",
 		"listTasks":    "List instance tasks", "taskSummary": "Get task center summary",
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
-		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
+		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
+		"createMember": "Create an ordinary user with allocated resources", "getMemberAllocation": "Read a member’s quotas and assignments", "updateMemberAllocation": "Update a member’s quotas and assignments", "getMyAllocation": "Read own quotas, relay endpoints and subscription links", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
 		"listAuditLogs": "List audit logs (admin only)", "health": "Process liveness", "ready": "SQLite readiness", "version": "Product version",
 		"login": "Log in", "session": "Get current session", "logout": "Log out",
 		"resetEnrollment": "Reset node identity while preserving history",

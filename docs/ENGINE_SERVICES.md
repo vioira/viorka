@@ -57,6 +57,14 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 - 节点引擎管理/导出权限按 `engine_node_grants` 精细控制（`PUT /api/v1/nodes/{id}/engine-access`，仅管理员可分配）；`GET /api/v1/proxy/services` 以单次分页查询展示当前用户已授权的服务与关联中转状态，实际创建与发布仍在对应节点详情页完成。
 - 本地单元测试覆盖模型、端口冲突、加密、任务状态机与配置校验；真实 Linux `amd64`/`arm64` 主机上的 systemd/OpenRC 启停、回滚与外部客户端连通性须另行实机验收。
 
+### 服务连接与来源 IP
+
+管理员在节点详情的托管引擎中打开连接视图，可查看各服务采样时已建立的 TCP 连接数、来源 IP 和管理员分配的普通用户。多个连接可能来自同一地址。来源可能是 NAT 网关或上游中转。用户名反映专用服务的分配关系，共享凭据无法识别具体使用者。
+
+Linux Agent 通过 `engine.service.activity.v1` 与 Panel 协商采集，随完整指标上报。未协商、运行版本尚未核对、协议不提供 TCP 连接观测或数据过期时，界面显示未知或过期。成功采集的零值表示在该次采样时未发现已建立的 TCP 连接。
+
+管理员接口 `GET /api/v1/engines/{id}/presence` 与浏览器 RPC `getEnginePresence` 返回相同视图。每项服务的最近记录最多展示 24 小时内的 16 个来源 IP 与最后观测时间，保存在 Panel 内存中。服务修订变化、重新注册及 Panel 重启会清除对应历史。重新分配服务后仅展示新分配期间的记录。
+
 ## Hysteria2 与 TUIC v5
 
 在协议配置中填写默认 UDP 端口及证书域名（SNI）。节点协商 `engine.certificate.v1` 后，可以为服务选择覆盖该 SNI、已获节点授权的面板证书。原有服务也可继续使用本地证书标识。

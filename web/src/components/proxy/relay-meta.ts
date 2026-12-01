@@ -45,6 +45,7 @@ const reasonLabels: Record<string, string> = {
   public_failed: '公网检测失败',
   probe_unavailable: '探测点不可用',
   disabled: '已停止分发',
+  quota_suspended: '用户额度已暂停',
   restore_verification_required: '等待恢复核对',
 };
 

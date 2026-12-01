@@ -36,7 +36,7 @@ export default function InviteUser({
       }}
     >
       <DialogTrigger asChild>
-        <Button disabled={session.user.role !== 'admin'}>
+        <Button variant="secondary" disabled={session.user.role !== 'admin'}>
           <Plus size={16} aria-hidden="true" />
           邀请用户
         </Button>

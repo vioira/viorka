@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
+	"strings"
 	"testing"
 )
 
@@ -40,17 +42,29 @@ func TestTelemetryMigrationReceiptFailureRollsBackDDL(t *testing.T) {
 		return out
 	}
 	complete := schema(s.db)
-	for _, file := range []string{"0044_certificates.down.sql", "0043_quic_inbounds.down.sql", "0042_remove_panel_telemetry.down.sql", "0041_node_probe_method.down.sql", "0040_annual_billing.down.sql", "0039_icmp_probe.down.sql", "0038_shadowsocks_presets.down.sql", "0037_tcp_probe_targets.down.sql", "0036_agent_update_delivery.down.sql", "0035_subscription_links.down.sql", "0034_node_domain.down.sql", "0033_relay_routes.down.sql", "0032_shadowsocks_outbound.down.sql", "0031_agent_updates.down.sql", "0030_engine_reenrollment.down.sql", "0029_cpu_cores.down.sql", "0028_public_status.down.sql", "0027_node_assets.down.sql", "0026_notification_rules.down.sql", "0025_origin_migration.down.sql", "0024_engine_recovery_capability.down.sql", "0023_offline_alerts.down.sql", "0018_tcp_probe_history.down.sql", "0017_tcp_probe_settings.down.sql", "0010_telemetry_settings.down.sql", "0009_telemetry_history.down.sql"} {
-		data, err := os.ReadFile(filepath.Join("../../migrations", file))
+	// Later migrations can depend on telemetry. Roll each one back together
+	// with its receipt before constructing the historic failure state.
+	files, err := filepath.Glob("../../migrations/*.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slices.Reverse(files)
+	for _, path := range files {
+		file := filepath.Base(path)
+		version := strings.SplitN(file, "_", 2)[0]
+		if version < "0023" && !slices.Contains([]string{"0018", "0017", "0010", "0009"}, version) {
+			continue
+		}
+		data, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if _, err = s.db.Exec(string(data)); err != nil {
+			t.Fatalf("rollback %s: %v", file, err)
+		}
+		if _, err = s.db.Exec(`DELETE FROM schema_migrations WHERE version=?`, strings.Replace(file, ".down.sql", ".up.sql", 1)); err != nil {
 			t.Fatal(err)
 		}
-	}
-	if _, err = s.db.Exec(`DELETE FROM schema_migrations WHERE version IN ('0044_certificates.up.sql','0043_quic_inbounds.up.sql','0042_remove_panel_telemetry.up.sql','0041_node_probe_method.up.sql','0040_annual_billing.up.sql','0039_icmp_probe.up.sql','0038_shadowsocks_presets.up.sql','0037_tcp_probe_targets.up.sql','0036_agent_update_delivery.up.sql','0035_subscription_links.up.sql','0034_node_domain.up.sql','0033_relay_routes.up.sql','0032_shadowsocks_outbound.up.sql','0031_agent_updates.up.sql','0030_engine_reenrollment.up.sql','0029_cpu_cores.up.sql','0028_public_status.up.sql','0027_node_assets.up.sql','0026_notification_rules.up.sql','0025_origin_migration.up.sql','0024_engine_recovery_capability.up.sql','0023_offline_alerts.up.sql','0009_telemetry_history.up.sql','0010_telemetry_settings.up.sql','0017_tcp_probe_settings.up.sql','0018_tcp_probe_history.up.sql')`); err != nil {
-		t.Fatal(err)
 	}
 	before := schema(s.db)
 	if _, err = s.db.Exec(`CREATE TRIGGER fail_telemetry_receipt BEFORE INSERT ON schema_migrations WHEN NEW.version='0009_telemetry_history.up.sql' BEGIN SELECT RAISE(ABORT,'injected telemetry receipt failure'); END`); err != nil {

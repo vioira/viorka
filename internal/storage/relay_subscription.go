@@ -14,7 +14,7 @@ import (
 func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner string, ref subscription.ServiceRef) (subscription.ServiceView, *subscription.ClientNode, error) {
 	view := subscription.ServiceView{ServiceRef: ref, Engine: "realm", EntryType: "relay", Status: "unavailable", IncompatibleFormats: []string{}}
 	var matches bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_routes r JOIN engines e ON e.id=r.engine_id WHERE r.id=? AND e.id=? AND e.node_id=? AND r.deleted=0)`, ref.ServiceID, ref.EngineID, ref.NodeID).Scan(&matches); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_routes r JOIN engines e ON e.id=r.engine_id WHERE r.id=? AND e.id=? AND e.node_id=? AND r.deleted=0 AND r.quota_user_id IS NULL)`, ref.ServiceID, ref.EngineID, ref.NodeID).Scan(&matches); err != nil {
 		return view, nil, err
 	}
 	if !matches {
@@ -82,7 +82,7 @@ func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, ow
 		}
 		return views, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM relay_routes WHERE engine_id=? AND target_revision>0 AND stopped_at='' AND deleted=0 ORDER BY id LIMIT 32`, e.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM relay_routes WHERE engine_id=? AND target_revision>0 AND stopped_at='' AND deleted=0 AND quota_user_id IS NULL ORDER BY id LIMIT 32`, e.ID)
 	if err != nil {
 		return nil, err
 	}

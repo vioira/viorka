@@ -74,6 +74,25 @@ describe('EnginePipeline', () => {
     expect(canOperateEngine(engine)).toBe(false);
   });
 
+  it.each(['admin', 'operator', 'viewer', 'member'] as const)(
+    'limits the online users drawer for role %s',
+    (role) => {
+      const html = renderToStaticMarkup(
+        <ToastStackProvider>
+          <EngineRuntime
+            engine={baseEngine}
+            session={{ ...session, user: { ...session.user, role } }}
+            online
+            dirty={false}
+            canEdit={false}
+            refresh={async () => {}}
+          />
+        </ToastStackProvider>,
+      );
+      expect(html.includes('查看在线用户')).toBe(role === 'admin');
+    },
+  );
+
   it('renders clean synced pipeline state', () => {
     const syncedEngine: EngineRecord = {
       ...baseEngine,

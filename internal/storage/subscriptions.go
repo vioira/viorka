@@ -350,6 +350,9 @@ func (s *Store) SaveSubscription(ctx context.Context, actor, id string, edit sub
 			return out, "", err
 		}
 	}
+	if err = validateSubscriptionAssignmentTx(ctx, tx, id); err != nil {
+		return out, "", err
+	}
 	action := "subscription.create"
 	if edit.Version > 0 {
 		action = "subscription.update"
@@ -437,6 +440,9 @@ func (s *Store) RotateSubscription(ctx context.Context, actor, id string, versio
 		return "", err
 	} else if n != 1 {
 		return "", subscription.ErrConflict
+	}
+	if err = s.rotateMemberLinkTx(ctx, tx, id, revoke); err != nil {
+		return "", err
 	}
 	action := "subscription.rotate"
 	if revoke {

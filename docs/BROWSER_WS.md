@@ -12,7 +12,7 @@
 
 ## JSON RPC（`request` / `response`）
 
-浏览器 WS 服务端允许 **51 个操作**，前端按 `web/src/api/browser-operations.ts` 将匹配的请求路由至 WS，其余 REST 调用继续走 Ky HTTP：
+浏览器 WS 服务端允许 **52 个操作**，前端按 `web/src/api/browser-operations.ts` 将匹配的请求路由至 WS，其余 REST 调用继续走 Ky HTTP：
 
 ```json
 // 请求

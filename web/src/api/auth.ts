@@ -1,7 +1,7 @@
 import { ApiError, apiRequest } from '@/api/client';
 
 export interface Session {
-  user: { id: string; username: string; role: 'admin' | 'operator' | 'viewer' };
+  user: { id: string; username: string; role: 'admin' | 'operator' | 'viewer' | 'member' };
   csrf_token: string;
   expires_at: string;
 }
@@ -37,7 +37,7 @@ function readSession(value: unknown): Session {
     !session.user.id ||
     typeof session.user.username !== 'string' ||
     !session.user.username ||
-    !['admin', 'operator', 'viewer'].includes(session.user.role) ||
+    !['admin', 'operator', 'viewer', 'member'].includes(session.user.role) ||
     typeof session.csrf_token !== 'string' ||
     !session.csrf_token ||
     typeof session.expires_at !== 'string' ||

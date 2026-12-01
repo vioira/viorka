@@ -93,6 +93,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 		}
 		return r, ok
 	}
+	a.registerEnginePresence(routes)
 	a.registerRelays(routes)
 	a.registerProxyServices(routes)
 	a.registerManagedEngineRecovery(routes)

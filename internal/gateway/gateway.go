@@ -330,6 +330,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		g.mu.Unlock()
 		telemetry = &telemetrySession{
 			activationAck:             slices.Contains(h.Capabilities, v1.TelemetryActivationCapability),
+			serviceActivity:           h.OS == "linux" && slices.Contains(h.Capabilities, v1.EngineServiceActivityCapability),
 			resourcesSupported:        h.OS == "linux" && slices.Contains(h.Capabilities, v1.ResourceCapability),
 			slowUptimeSupported:       g.telemetry.UptimeEnabled() && slices.Contains(h.Capabilities, v1.SlowUptimeCapability),
 			dailyTrafficSupported:     g.telemetry.DailyTrafficEnabled() && slices.Contains(h.Capabilities, v1.DailyTrafficCapability),

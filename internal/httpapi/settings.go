@@ -152,7 +152,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 		}
 		writeJSON(w, 200, SettingsResponse{SettingsRequest(result), result.PublicOrigin})
 	}))
-	routes.handle("POST /api/v1/auth/password", "changePassword", "viewer", 204, PasswordRequest{}, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+	routes.handle("POST /api/v1/auth/password", "changePassword", "member", 204, PasswordRequest{}, nil, a.user("member", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if !a.allow(w, r) {
 			return
 		}
@@ -171,7 +171,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 		}
 		w.WriteHeader(204)
 	}))
-	routes.handle("POST /api/v1/auth/logout-all", "logoutAll", "viewer", 204, nil, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+	routes.handle("POST /api/v1/auth/logout-all", "logoutAll", "member", 204, nil, nil, a.user("member", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if e := a.Auth.LogoutAll(r.Context(), s.User.ID); e != nil {
 			problem(w, e)
 			return

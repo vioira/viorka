@@ -270,6 +270,7 @@ export default function EnginePanel({
       {/* 1. Integrated Console Header: Runtime Identity + 3-Stage Pipeline */}
       <div className="v-card overflow-hidden" style={{ padding: 0 }}>
         <EngineRuntime
+          active={active}
           engine={engine}
           session={session}
           online={online}

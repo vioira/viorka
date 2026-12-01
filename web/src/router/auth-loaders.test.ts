@@ -1,6 +1,6 @@
 import { createMemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { loginLoader, requireSession, revalidateSession } from './auth-loaders';
+import { loginLoader, requireMember, requireSession, revalidateSession } from './auth-loaders';
 
 const session = {
   user: { id: 'test-user', username: 'operator', role: 'operator' as const },
@@ -36,6 +36,23 @@ describe('session routes', () => {
     );
     try {
       await vi.waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+      expect(router.state.errors).toBeNull();
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it('routes ordinary users directly to their own services on a console visit', async () => {
+    respond(200, { ...session, user: { ...session.user, role: 'member' } });
+    const router = createMemoryRouter(
+      [
+        { path: '/users', loader: requireSession },
+        { path: '/member', loader: requireMember },
+      ],
+      { initialEntries: ['/users'] },
+    );
+    try {
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe('/member'));
       expect(router.state.errors).toBeNull();
     } finally {
       router.dispose();

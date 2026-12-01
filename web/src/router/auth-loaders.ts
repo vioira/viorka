@@ -4,11 +4,20 @@ import { getSession } from '@/api/auth';
 export async function requireSession({ request }: LoaderFunctionArgs) {
   const session = await getSession(request.signal);
   if (!session) throw redirect('/login');
+  if (session.user.role === 'member') throw redirect('/member');
+  return { ...session, user: { ...session.user, role: session.user.role } };
+}
+
+export async function requireMember({ request }: LoaderFunctionArgs) {
+  const session = await getSession(request.signal);
+  if (!session) throw redirect('/login');
+  if (session.user.role !== 'member') throw redirect('/');
   return session;
 }
 
 export async function loginLoader({ request }: LoaderFunctionArgs) {
-  if (await getSession(request.signal)) throw redirect('/');
+  const session = await getSession(request.signal);
+  if (session) throw redirect(session.user.role === 'member' ? '/member' : '/');
   return null;
 }
 

@@ -25,9 +25,9 @@ export default function LoginPage() {
     setPending(true);
     setError('');
     try {
-      await login(username, password);
+      const session = await login(username, password);
       setPassword('');
-      await navigate('/', { replace: true });
+      await navigate(session.user.role === 'member' ? '/member' : '/', { replace: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '登录未完成，请稍后重试。');
     } finally {
@@ -117,8 +117,10 @@ export default function LoginPage() {
                   setPending(true);
                   setError('');
                   try {
-                    await loginWithPasskey(username);
-                    await navigate('/', { replace: true });
+                    const session = await loginWithPasskey(username);
+                    await navigate(session.user.role === 'member' ? '/member' : '/', {
+                      replace: true,
+                    });
                   } catch (error) {
                     setError(passkeyError(error));
                   } finally {

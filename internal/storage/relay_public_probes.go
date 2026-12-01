@@ -147,7 +147,8 @@ func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
  FROM relay_public_probes q JOIN relay_routes r ON r.id=q.route_id AND r.target_revision=q.revision AND r.verify_after=q.epoch
  JOIN engines e ON e.id=r.engine_id JOIN relay_publications p ON p.route_id=r.id AND p.revision=q.revision JOIN tasks t ON t.id=p.task_id
  WHERE q.state IN ('queued','checking') AND q.due_at<=? AND r.deleted=0 AND r.stopped_at='' AND p.operation='publish'
- AND e.ownership='managed' AND e.name='realm' AND t.state='succeeded' AND json_extract(t.result_json,'$.engine.status')='running'
+ AND e.ownership='managed' AND e.name='realm' AND t.state='succeeded' AND (json_extract(t.result_json,'$.engine.status')='running' OR r.quota_apply_revision>q.revision)
+ AND r.quota_apply_revision<=e.observed_revision AND NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id)
  AND e.observed_revision>=q.revision AND e.last_absent_revision<q.revision AND e.status='running'
  ORDER BY q.due_at,q.route_id LIMIT 1`, now()).Scan(&j.route, &j.revision, &j.epoch, &j.checkID, &j.actor, &j.node, &j.engine)
 	if errors.Is(err, sql.ErrNoRows) {

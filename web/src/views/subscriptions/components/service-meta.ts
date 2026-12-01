@@ -13,6 +13,7 @@ export const serviceDisplayLabel = (item: SubscriptionService) =>
 
 const unavailableReasons: Record<string, string> = {
   disabled: '中转线路已停用',
+  quota_suspended: '用户中转额度已暂停',
   awaiting_public: '等待中转公网检测',
   public_mapping_changed: '公网端点授权已变化',
   public_failed: '中转公网检测失败',

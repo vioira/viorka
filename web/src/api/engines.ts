@@ -66,6 +66,23 @@ export type EngineSummary = Omit<
 };
 export const getEngine = (id: string, signal?: AbortSignal) =>
   apiRequest<EngineRecord>(`/engines/${encodeURIComponent(id)}`, { signal });
+export type ServicePresence = {
+  service_id: string;
+  service_name: string;
+  peer_count?: number;
+  peers: string[];
+  recent_peers: { ip: string; last_seen_at: string }[];
+  assigned_user?: { id: string; username: string };
+};
+export type EnginePresenceSnapshot = {
+  state: 'available' | 'unavailable' | 'stale';
+  observed_at?: string;
+  expires_at?: string;
+  services: ServicePresence[];
+};
+export const getEnginePresence = (id: string, signal?: AbortSignal) =>
+  apiRequest<EnginePresenceSnapshot>(`/engines/${encodeURIComponent(id)}/presence`, { signal });
+
 export interface Connection {
   service_id: string;
   name: string;

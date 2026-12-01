@@ -7,6 +7,8 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import MemberAllocationDrawer from './MemberAllocationDrawer';
+
 export default function AccountActions({
   account,
   session,
@@ -43,7 +45,10 @@ export default function AccountActions({
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {account.status === 'active' && (
+      {account.role === 'member' && account.status === 'active' && (
+        <MemberAllocationDrawer account={account} session={session} onSaved={onChange} />
+      )}
+      {account.role !== 'member' && account.status === 'active' && (
         <Dialog
           open={roleOpen}
           onOpenChange={(open) => {

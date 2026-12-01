@@ -44,7 +44,8 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 	// Rendering runs outside the transaction. A rotation, revocation, or
 	// deletion that committed in the meantime invalidates this download.
 	inserted, err := tx.ExecContext(ctx, `INSERT INTO subscription_accesses(subscription_id,at,user_agent,rule_id,format,result)
-		SELECT id,?,?,?,?,? FROM subscriptions WHERE id=? AND token_hash=?`, now(), userAgent, rule, format, result, id, tokenHash)
+		SELECT s.id,?,?,?,?,? FROM subscriptions s WHERE s.id=? AND s.token_hash IS NOT NULL
+		AND (s.token_hash=? OR EXISTS(SELECT 1 FROM member_subscriptions m WHERE m.subscription_id=s.id AND m.token_hash=?))`, now(), userAgent, rule, format, result, id, tokenHash, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -78,7 +79,9 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	tokenHash := auth.Hash(token)
 	var id, owner string
 	var port int
-	err = tx.QueryRowContext(ctx, `SELECT id,owner_id,mihomo_port FROM subscriptions WHERE token_hash=?`, tokenHash).Scan(&id, &owner, &port)
+	err = tx.QueryRowContext(ctx, `SELECT id,owner_id,mihomo_port FROM subscriptions WHERE token_hash=?
+		UNION ALL SELECT s.id,s.owner_id,s.mihomo_port FROM member_subscriptions m JOIN subscriptions s ON s.id=m.subscription_id
+		WHERE m.token_hash=? AND s.token_hash IS NOT NULL`, tokenHash, tokenHash).Scan(&id, &owner, &port)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, subscription.ErrNotFound
 	}
@@ -95,6 +98,12 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 			return subscription.Rendered{}, err
 		}
 		return out, cause
+	}
+	if err = checkMemberDownload(ctx, tx, id); err != nil {
+		if errors.Is(err, subscription.ErrForbidden) {
+			return finish("forbidden", err)
+		}
+		return out, err
 	}
 	if _, err = subscriptionActor(ctx, tx, owner, false); errors.Is(err, subscription.ErrForbidden) {
 		return finish("forbidden", subscription.ErrForbidden)
@@ -179,6 +188,13 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 				result = "no_services"
 			}
 		}
+	}
+	if err = checkMemberDownload(ctx, logTx, id); err != nil {
+		if !errors.Is(err, subscription.ErrForbidden) {
+			return subscription.Rendered{}, err
+		}
+		renderErr = err
+		result = "forbidden"
 	}
 	if err = recordSubscriptionAccessTx(ctx, logTx, id, tokenHash, safeUA, ruleID, format, result); err != nil {
 		return subscription.Rendered{}, err

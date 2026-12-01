@@ -163,9 +163,13 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			}
 		}
 	}
+	enabled := map[string]bool{}
+	for _, service := range applied.Services {
+		enabled[service.ID] = service.Enabled
+	}
 	connections := []EngineConnection{}
 	for _, service := range draft.Services {
-		if !service.Enabled || service.PendingDelete || service.PublicHost == "" {
+		if !enabled[service.ID] || !service.Enabled || service.PendingDelete || service.PublicHost == "" {
 			continue
 		}
 		if recoveryErr == nil {

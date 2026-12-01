@@ -44,6 +44,9 @@ func (s *Store) ClaimEngineInboundsWithCertificates(ctx context.Context, node st
 	if err != nil {
 		return nil, err
 	}
+	if err = s.reconcileQuotaMasks(ctx, tx, node, time.Now()); err != nil {
+		return nil, err
+	}
 	changed, err := s.reconcileEngineTargets(ctx, tx, node)
 	if err != nil {
 		return nil, err

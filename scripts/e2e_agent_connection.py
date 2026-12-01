@@ -48,7 +48,7 @@ with tempfile.TemporaryDirectory(prefix='viorka-agent-connection-') as directory
         wait_for(lambda: api('/readyz'));session=api('/api/v1/auth/login','POST',{'username':'admin','password':password});csrf=session['csrf_token']
         created=api('/api/v1/nodes','POST',{'name':'NAT outbound test','kind':'nat'});token=created['token']
         pending=api('/api/v1/nodes')['items'];assert len(pending)==1 and pending[0]['id']==created['id'] and pending[0]['state']=='pending'
-        subprocess.run([str(agent_binary),'enroll','--config',str(d/'agent.json'),'--token-stdin'],input=token,text=True,stdout=log,stderr=log,timeout=20,check=True)
+        subprocess.run([str(agent_binary),'register','--config',str(d/'agent.json'),'--token-stdin'],input=token,text=True,stdout=log,stderr=log,timeout=20,check=True)
         agent=subprocess.Popen([str(agent_binary),'run','--config',str(d/'agent.json')],stdout=log,stderr=log)
         # Independent existing process stands in for unrelated node workloads.
         sentinel=subprocess.Popen(['sleep','600'])

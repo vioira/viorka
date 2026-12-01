@@ -17,10 +17,11 @@ var ErrTelemetrySession = errors.New("telemetry session is not negotiated")
 var ErrTelemetryRate = errors.New("telemetry admission rate exceeded")
 
 type TelemetryCapabilities struct {
-	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime, Resources bool
+	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime, Resources, ServiceActivity bool
 }
 
 type telemetryBinding struct {
+	serviceActivity          bool
 	resources                bool
 	slowUptime               bool
 	lastLegacyUptime         time.Time
@@ -45,6 +46,7 @@ type AlertEvaluator interface {
 }
 
 type TelemetryIngress struct {
+	serviceUsage   ServiceUsageRepository
 	uptime         UptimeRepository
 	alertEvaluator AlertEvaluator
 	dailyTraffic   DailyTrafficRepository
@@ -74,6 +76,16 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 	s.mu.Lock()
 	changed := false
 	defer func() {
+		if entry, ok := s.live.entries[node]; changed && ok {
+			entry.settings = settings
+			if !capabilities.ServiceActivity {
+				// Downgrading the negotiated protocol discards private observations.
+				entry.bytes -= len(entry.activity)
+				s.live.bytes -= len(entry.activity)
+				entry.activity, entry.activityAt = nil, time.Time{}
+			}
+			s.live.entries[node] = entry
+		}
 		notify := s.notify
 		s.mu.Unlock()
 		if changed && notify != nil {
@@ -89,6 +101,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		if settings.Revision < old.settings.Revision || (settings.Revision == old.settings.Revision && !reflect.DeepEqual(settings, old.settings)) {
 			return ErrTelemetrySession
 		}
+		old.serviceActivity = capabilities.ServiceActivity
 		old.resources = capabilities.Resources
 		old.slowUptime = capabilities.SlowUptime
 		old.dailyTraffic = capabilities.DailyTraffic
@@ -97,21 +110,13 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		old.generation = generation
 		old.expires = expires
 		old.settings = settings
-		if entry, ok := s.live.entries[node]; ok {
-			entry.settings = settings
-			s.live.entries[node] = entry
-		}
 		changed = true
 		return nil
 	}
 	if len(s.bindings) >= MaxNodes && s.bindings[node] == nil {
 		return ErrTelemetryOverloaded
 	}
-	if entry, ok := s.live.entries[node]; ok {
-		entry.settings = settings
-		s.live.entries[node] = entry
-	}
-	s.bindings[node] = &telemetryBinding{resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
+	s.bindings[node] = &telemetryBinding{serviceActivity: capabilities.ServiceActivity, resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
 	changed = true
 	return nil
 }
@@ -212,6 +217,10 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 		return reply, err
 	}
 	for _, full := range batch.Full {
+		if full.ServiceActivity != nil && !b.serviceActivity {
+			reason = "service_activity_not_negotiated"
+			return reply, v1.ErrTelemetryPayload
+		}
 		if full.Resources != nil && !b.resources {
 			reason = "resources_not_negotiated"
 			return reply, v1.ErrTelemetryPayload
@@ -267,6 +276,11 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 		}
 	}
 	onAccepted := func() error {
+		if b.serviceActivity && s.serviceUsage != nil && len(batch.Full) > 0 {
+			if err := s.serviceUsage.RecordServiceUsage(ctx, node, batch.Full, floor[1]); err != nil {
+				return err
+			}
+		}
 		if s.alertEvaluator != nil {
 			if err := s.alertEvaluator.EvaluateAlerts(ctx, batch, settings, http, floor, now, &b.windows); err != nil {
 				return err

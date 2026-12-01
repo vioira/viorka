@@ -7,6 +7,7 @@ import AuditLogsPage from '@/views/audit-logs';
 import CertificatesPage from '@/views/certificates';
 import HomePage from '@/views/home';
 import LoginPage from '@/views/login';
+import MemberPage from '@/views/member';
 import NodeDetailsPage from '@/views/node-details';
 import NodesPage from '@/views/nodes';
 import NotFoundPage from '@/views/not-found';
@@ -29,7 +30,7 @@ import TemplateWorkbenchPage from '@/views/subscriptions/TemplateWorkbenchPage';
 import TasksPage from '@/views/tasks';
 import TopologyPage from '@/views/topology';
 import UsersPage from '@/views/users';
-import { loginLoader, requireSession, revalidateSession } from './auth-loaders';
+import { loginLoader, requireMember, requireSession, revalidateSession } from './auth-loaders';
 import { RouteError, RoutePending } from './RouteFeedback';
 
 export interface PanelRouteHandle {
@@ -69,6 +70,7 @@ export const router = createBrowserRouter([
     HydrateFallback: RoutePending,
     children: [
       { path: '/status/:nodeId?', Component: PublicStatus },
+      { path: '/member', loader: requireMember, Component: MemberPage },
       { path: '/login', loader: loginLoader, Component: LoginPage },
       { path: '/accept-invitation', Component: AcceptInvitationPage },
       {

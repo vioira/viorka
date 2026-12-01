@@ -93,6 +93,10 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	savedMasks, err := savedQuotaMasks(ctx, tx, id)
+	if err != nil {
+		return err
+	}
 	command := *observed.Command
 	draft := proxy.Draft{Version: e.Draft.Version, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
 	credentials := map[string]engineCredential{}
@@ -101,7 +105,19 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 		for _, old := range oldTarget.Draft.Services {
 			if old.ID == service.ID {
 				v.PublicHost, v.PublicPort = old.PublicHost, old.PublicPort
+				// The recovered command contains the effective listener switch.
+				// Retain the published intent only for a matching masked listener.
+				if savedMasks[service.ID] && !service.Enabled && old.Protocol == v.Protocol && old.ListenHost == v.ListenHost && old.ListenPort == v.ListenPort {
+					v.Enabled = old.Enabled
+				}
 				break
+			}
+		}
+		if savedMasks[service.ID] && service.Enabled {
+			// This authenticated observation supersedes the snapshot. A still-
+			// exhausted allocation must submit a fresh disable revision.
+			if _, err := tx.ExecContext(ctx, `DELETE FROM quota_service_masks WHERE engine_id=? AND service_id=?`, id, service.ID); err != nil {
+				return err
 			}
 		}
 		draft.Services = append(draft.Services, v)

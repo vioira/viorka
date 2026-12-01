@@ -74,6 +74,11 @@ func requiresShadowsocks(cmd v1.EngineCommand) bool {
 }
 
 func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, revisionRecord bool) error {
+	if !t.preserveCertificates && !t.recovered {
+		if err := maskPublishedCommand(ctx, tx, &t); err != nil {
+			return err
+		}
+	}
 	// Validate material even on inherited preset updates and recovery adoption,
 	// which build targets without passing through the browser draft editor.
 	for _, svc := range t.Command.Services {

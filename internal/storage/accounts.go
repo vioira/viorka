@@ -23,7 +23,7 @@ func constraint(err error) error {
 	return err
 }
 func (s *Store) Accounts(ctx context.Context, limit int, after string) ([]auth.Account, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,role,'active','' FROM users WHERE disabled=0 AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
+	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,CASE WHEN is_member=1 THEN 'member' ELSE role END,'active','' FROM users WHERE disabled=0 AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -191,7 +191,7 @@ func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 			return e
 		}
 	}
-	r, e := tx.ExecContext(ctx, `UPDATE users SET role=? WHERE id=? AND disabled=0`, role, id)
+	r, e := tx.ExecContext(ctx, `UPDATE users SET role=? WHERE id=? AND disabled=0 AND is_member=0`, role, id)
 	if e != nil {
 		return e
 	}

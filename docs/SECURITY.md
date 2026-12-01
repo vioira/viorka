@@ -17,14 +17,16 @@
 - **会话 Cookie**：`viorka_session` 为 64 位十六进制随机令牌，数据库仅存 SHA-256 哈希，TTL 12 小时；设置 `HttpOnly`、`SameSite=Strict`，HTTPS 公开地址启用 `Secure`。支持多端并发会话、单会话注销与全部注销，记录每个会话最多 100 个来源 IP。
 - **CSRF 与 Origin 校验**：所有非 `GET`/`HEAD` 已认证请求必须匹配精确 Origin（`active_origin` 或 `VIORKA_ALLOWED_ORIGINS`）并通过恒定时间 `X-CSRF-Token` 校验（失败返回 `403 csrf_rejected`）。
 - **通行密钥（WebAuthn / Passkey）**：要求安全上下文（`https://` 或 `http://localhost`），RP ID 为 `active_origin` 主机名（不包含 `VIORKA_ALLOWED_ORIGINS`），强制 `UserVerification=required` 与 `ResidentKey=required`，单用户上限 20 枚。注册须先验证当前密码并绑定当前会话，仪式 Cookie（`viorka_webauthn_{register,login}`）5 分钟单次有效；登录检查 `CloneWarning`。
+- 普通用户由管理员直接创建。个人页通过 `GET /api/v1/member` 按当前会话读取资源，控制台 API、浏览器 WebSocket 与私有事件流均要求 `viewer` 或更高权限。
 - **邀请机制**：仅管理员可签发邀请，64 位十六进制单次令牌存 SHA-256 哈希，有效期 24 小时。
 
 ## 角色与节点级授权
 
-Viorka 当前为**单实例角色体系**，无多租户/组织隔离：
+Viorka 按实例授予控制台角色，普通用户通过独立的个人页访问管理员分配的资源。
 
 | 角色 | 实例权限范围 |
 | --- | --- |
+| `member` | 普通用户仅可查看自己的额度、隧道入口和关联订阅链接，管理自己的密码和登录状态 |
 | `viewer` | 只读查看节点、指标、任务、总览、自己创建的订阅、应用规则/模板列表、站内通知；被授予 `can_export` 的节点可导出连接信息 |
 | `operator` | 继承 `viewer`，可执行 `node.inspect`、管理协议预设与共享出口、管理自己的订阅与订阅恢复；对被授予 `can_manage` 的节点可编辑/发布引擎与中转 |
 | `admin` | 全实例管理：用户/邀请、节点增删/改名/计费/监控设置/流量校准/吊销/重注册、批量令牌、Agent 更新、节点引擎授权、订阅规则/模板、公开状态页、告警设置、备份恢复、审计日志 |

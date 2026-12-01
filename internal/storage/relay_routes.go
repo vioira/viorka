@@ -265,6 +265,13 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 	if err = relayEngineReady(ctx, tx, e); err != nil {
 		return out, err
 	}
+	var assigned bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM quota_subscription_services WHERE engine_id=? AND service_id=?)`, edit.LandingEngineID, edit.LandingServiceID).Scan(&assigned); err != nil {
+		return out, err
+	}
+	if assigned {
+		return out, proxy.ErrRelayLanding
+	}
 	edit.Public.Host = canonicalRelayHost(edit.Public.Host)
 	path, _, err := relayLanding(ctx, s, tx, actor, edit)
 	if err != nil {

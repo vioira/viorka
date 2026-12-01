@@ -15,6 +15,7 @@ import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import EngineConfigurationViewer from './EngineConfigurationViewer';
 import EngineOperation from './EngineOperation';
+import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
 
 export default function EngineRuntime({
@@ -23,6 +24,7 @@ export default function EngineRuntime({
   online,
   dirty,
   canEdit,
+  active = true,
   refresh,
 }: {
   engine: EngineRecord;
@@ -30,6 +32,7 @@ export default function EngineRuntime({
   online: boolean;
   dirty: boolean;
   canEdit: boolean;
+  active?: boolean;
   refresh: () => Promise<void>;
 }) {
   const menu = useRef<HTMLDivElement | null>(null);
@@ -132,6 +135,9 @@ export default function EngineRuntime({
 
         {/* Right: Actions */}
         <div className="flex flex-wrap items-center gap-2">
+          {active && session.user.role === 'admin' && engine.ownership === 'managed' && (
+            <EnginePresence engine={engine} online={online} />
+          )}
           {needsInspection ? (
             <EngineOperation
               title="核对引擎"

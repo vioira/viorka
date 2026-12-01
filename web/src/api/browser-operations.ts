@@ -26,6 +26,7 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/engines\/([^/]+)$/, 'getEngine'],
   ['PUT', /^\/engines\/([^/]+)\/draft$/, 'saveEngineDraft'],
   ['POST', /^\/engines\/([^/]+)\/actions$/, 'engineAction'],
+  ['GET', /^\/engines\/([^/]+)\/presence$/, 'getEnginePresence'],
   ['POST', /^\/engines\/([^/]+)\/connections$/, 'engineConnections'],
   ['POST', /^\/engines\/([^/]+)\/sync$/, 'retryEngineSync'],
   ['PUT', /^\/nodes\/([^/]+)\/engine-access$/, 'grantEngineAccess'],

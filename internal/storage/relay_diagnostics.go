@@ -17,9 +17,9 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	var r proxy.RelayRoute
 	var draftRaw, pathRaw, operation, landingNode, status, syncError string
 	var isolated bool
-	var confirmed, absent int64
+	var confirmed, absent, quotaRevision int64
 	var verifyAfter, reportedStatus string
-	err := tx.QueryRowContext(ctx, `SELECT r.confirmed_revision,e.last_absent_revision,r.verify_after,n.state='online',coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,(n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched') FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id JOIN engines l ON l.id=r.landing_engine_id LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision LEFT JOIN tasks t ON t.id=p.task_id LEFT JOIN engine_targets et ON et.engine_id=e.id WHERE r.id=? AND r.deleted=0`, id).Scan(&confirmed, &absent, &verifyAfter, &r.Online, &reportedStatus, &r.ID, &r.EntryNode, &r.EntryName, &draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.ObservedAt, &r.StoppedAt, &status, &landingNode, &r.ProbeCapable, &pathRaw, &operation, &r.TaskID, &r.TaskState, &r.TaskAt, &r.ErrorCode, &syncError, &isolated)
+	err := tx.QueryRowContext(ctx, `SELECT r.confirmed_revision,r.quota_apply_revision,e.last_absent_revision,r.verify_after,n.state='online',coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,(n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched') FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id JOIN engines l ON l.id=r.landing_engine_id LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision LEFT JOIN tasks t ON t.id=p.task_id LEFT JOIN engine_targets et ON et.engine_id=e.id WHERE r.id=? AND r.deleted=0`, id).Scan(&confirmed, &quotaRevision, &absent, &verifyAfter, &r.Online, &reportedStatus, &r.ID, &r.EntryNode, &r.EntryName, &draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.ObservedAt, &r.StoppedAt, &status, &landingNode, &r.ProbeCapable, &pathRaw, &operation, &r.TaskID, &r.TaskState, &r.TaskAt, &r.ErrorCode, &syncError, &isolated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil, auth.ErrNotFound
 	}
@@ -109,11 +109,20 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 		}
 		return r, nil, nil
 	}
+	blocked, err := blockedQuotaServices(ctx, tx, draft.EngineID, time.Now())
+	if err != nil {
+		return r, nil, err
+	}
+	if blocked[id] {
+		r.Reason = "quota_suspended"
+		return r, nil, nil
+	}
 	if isolated {
 		r.Reason = "restore_verification_required"
 		return r, nil, nil
 	}
-	r.AppliedRunning = r.TaskState == "succeeded" && reportedStatus == "running" && r.ObservedRevision >= r.TargetRevision
+	quotaResumed := quotaRevision > r.TargetRevision && r.ObservedRevision >= quotaRevision && status == "running"
+	r.AppliedRunning = r.TaskState == "succeeded" && (reportedStatus == "running" || quotaResumed) && r.ObservedRevision >= r.TargetRevision
 	effectiveRevision := r.TargetRevision
 	restored := false
 	if r.TaskState == "failed" && confirmed > absent && confirmed < r.TargetRevision && status == "running" && reportedStatus == "running" && syncError == r.ErrorCode {
@@ -152,7 +161,13 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 			break
 		}
 	}
-	if !matched && !restored || target.Command.RunIntent != "running" {
+	for _, svc := range target.Command.Services {
+		if svc.ID == id && !svc.Enabled {
+			r.Reason = "quota_suspended"
+			return r, nil, nil
+		}
+	}
+	if quotaRevision > r.ObservedRevision || !matched && !restored || target.Command.RunIntent != "running" {
 		r.Reason = "runtime_unconfirmed"
 		return r, nil, nil
 	}
