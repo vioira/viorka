@@ -41,8 +41,8 @@ type TemplateComparison struct {
 }
 
 // MaskTemplateNodes builds a fresh allowlisted representation before the template,
-// regular expressions or scripts can inspect node data. Only resource labels and
-// their ordering affect this preview. Connection details use reserved examples.
+// regular expressions or scripts can inspect node data. Keep engine metadata for
+// version-specific client options. Connection details use reserved examples.
 func MaskTemplateNodes(nodes []ClientNode) []ClientNode {
 	out := make([]ClientNode, 0, len(nodes))
 	example := previewNodes()[0]
@@ -50,6 +50,8 @@ func MaskTemplateNodes(nodes []ClientNode) []ClientNode {
 		preview := example
 		preview.ServiceRef = node.ServiceRef
 		preview.Name = node.Name
+		preview.Engine = node.Engine
+		preview.EngineVersion = node.EngineVersion
 		preview.Host = "node-" + strconv.Itoa(i+1) + ".example.invalid"
 		preview.ServerName = "example.invalid"
 		out = append(out, preview)

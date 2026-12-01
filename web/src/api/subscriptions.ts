@@ -2,7 +2,18 @@ import type { Session } from './auth';
 import { apiRequest } from './client';
 import type { TaskRecord } from './tasks';
 
-export type SubscriptionFormat = 'mihomo' | 'sing-box' | 'loon';
+export const subscriptionFormats = [
+  { value: 'mihomo', label: 'Mihomo' },
+  { value: 'sing-box', label: 'sing-box' },
+  { value: 'loon', label: 'Loon' },
+  { value: 'shadowrocket', label: 'Shadowrocket' },
+  { value: 'quantumult-x', label: 'Quantumult X' },
+  { value: 'surge', label: 'Surge' },
+  { value: 'stash', label: 'Stash' },
+  { value: 'generic', label: '通用' },
+] as const;
+
+export type SubscriptionFormat = (typeof subscriptionFormats)[number]['value'];
 export interface SubscriptionCondition {
   kind: 'contains' | 'regex';
   pattern: string;

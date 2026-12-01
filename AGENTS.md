@@ -28,7 +28,7 @@
 - **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v8`（`sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.inbound.socks5.v1` / `engine.inbound.http.v1` / `engine.inbound.hysteria2.v1` / `engine.inbound.tuic.v1` / `engine.relay.probe.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1` + `node.resources.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。
 - **明确未实现 / 占位**：
   - 占位包（禁止当作已实现）：`internal/orchestrator`、`internal/telemetry`、`internal/platform/events`（仅 `doc.go`），以及未被引用的 `internal/domain`。
-  - 入站执行链支持 Hysteria2（sing-box 和 Xray）、TUIC v5（sing-box），两种 QUIC 入站均需相应的协议能力及证书，可使用节点本地证书或经 `engine.certificate.v1` 协商的集中证书。另支持使用服务级用户名与密码认证的 SOCKS5、HTTP 明文 TCP 代理（sing-box 和 Xray）、Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP 转发；中转仅支持单跳 Realm；订阅仅支持 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark。
+  - 入站执行链支持 Hysteria2（sing-box 和 Xray）、TUIC v5（sing-box），两种 QUIC 入站均需相应的协议能力及证书，可使用节点本地证书或经 `engine.certificate.v1` 协商的集中证书。另支持使用服务级用户名与密码认证的 SOCKS5、HTTP 明文 TCP 代理（sing-box 和 Xray）、Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP 转发；中转仅支持单跳 Realm；订阅支持 Mihomo、sing-box、Loon、Shadowrocket、Quantumult X、Surge、Stash 与通用 Base64；外部告警仅支持 Telegram / Bark。
   - 前端 `/topology` 为占位页（导航隐藏）；`port_allocations` 暂无独立 REST CRUD；现有 UI 仍存在部分历史非 Radix 配色/渐变待按改动逐步整改。
 
 ## 2. 仓库与架构约束

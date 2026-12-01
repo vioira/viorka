@@ -173,6 +173,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"outbound_concurrency", TestOutboundConcurrentUpdateSingleWinner},
 		{"subscriptions", TestSubscriptionTokenRulesAndBoundedAccess},
 		{"subscription_queries", TestSubscriptionSearchAndCandidateCursor},
+		{"subscription_clients_upgrade", TestSubscriptionClientsUpgrade},
 		{"subscription_template_impact", TestSubscriptionTemplateImpactAndRestore},
 		{"subscription_template_history", TestSubscriptionTemplateHistoryRetentionAndSnapshot},
 		{"subscription_permissions", TestSubscriptionPermissionsAreRechecked},

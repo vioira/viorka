@@ -75,7 +75,9 @@ func (s *Store) SubscriptionRules(ctx context.Context, actor string) ([]subscrip
 	if _, err := subscriptionViewer(ctx, s.db, actor); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+subscriptionRuleColumns+` FROM subscription_rules r ORDER BY r.position,r.id LIMIT 100`)
+	// A database upgraded at the 100-item limit can also contain the five new
+	// defaults. Include its entire catalog while retaining the create limit.
+	rows, err := s.db.QueryContext(ctx, `SELECT `+subscriptionRuleColumns+` FROM subscription_rules r ORDER BY r.position,r.id LIMIT 105`)
 	if err != nil {
 		return nil, err
 	}

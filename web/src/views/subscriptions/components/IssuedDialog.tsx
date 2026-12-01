@@ -1,19 +1,28 @@
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import QRCode from 'react-qr-code';
-import type { SubscriptionIssued } from '@/api/subscriptions';
+import {
+  type SubscriptionFormat,
+  type SubscriptionIssued,
+  subscriptionFormats,
+} from '@/api/subscriptions';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useDialogFocus } from './useDialogFocus';
 
-const importHelp: Record<string, string> = {
-  auto: '在客户端添加远程配置并粘贴链接。若无法识别客户端，请切换为上方对应格式。',
+const importHelp: Record<'auto' | SubscriptionFormat, string> = {
+  auto: '在客户端粘贴订阅链接。若无法识别客户端，请选择对应的导入格式。',
   mihomo: '在 Mihomo / Clash 客户端新建远程配置，粘贴此链接并更新配置。',
   'sing-box': '在 sing-box 客户端新建远程配置文件，填入此 URL 后保存并更新。',
-  loon: '在 Loon 中添加远程配置（非远程节点订阅），将此链接填入配置 URL。',
+  loon: '在 Loon 中添加远程配置，将此链接填入配置 URL。',
+  shadowrocket: '在 Shadowrocket 中添加订阅，粘贴此链接并更新节点。',
+  'quantumult-x': '在 Quantumult X 中添加服务器资源（server_remote），粘贴此链接。',
+  surge: '在 Surge 策略组中选择外部代理列表，将此链接填入列表 URL。',
+  stash: '在 Stash 中从 URL 下载配置，粘贴此链接。',
+  generic: '在支持 Base64 节点列表的客户端中添加订阅，粘贴此链接。',
 };
 
 export default function IssuedDialog({
@@ -44,12 +53,11 @@ export default function IssuedDialog({
   }
 
   const links = [
-    { value: 'auto', label: '自动识别', url: issued.url },
-    ...Object.entries(issued.format_urls).map(([key, url]) => ({
-      value: key,
-      label: key === 'loon' ? 'Loon' : key === 'mihomo' ? 'Mihomo' : 'sing-box',
-      url: url ?? '',
-    })),
+    { value: 'auto' as const, label: '自动识别', url: issued.url },
+    ...subscriptionFormats.flatMap((option) => {
+      const url = issued.format_urls[option.value];
+      return url ? [{ ...option, url }] : [];
+    }),
   ];
   const link = links.find((entry) => entry.value === format) ?? links[0];
 
@@ -78,17 +86,7 @@ export default function IssuedDialog({
         }
       >
         <div className="space-y-5">
-          <div className="space-y-2">
-            <p className="text-(length:--text-xs) text-text-secondary">
-              导入格式（共用同一访问凭证）
-            </p>
-            <SegmentedControl
-              label="导入格式"
-              value={format}
-              onValueChange={setFormat}
-              options={links.map(({ value, label }) => ({ value, label }))}
-            />
-          </div>
+          <Select label="导入格式" value={link.value} onValueChange={setFormat} options={links} />
 
           <div className="flex flex-col items-start gap-5 sm:flex-row">
             <div className="min-w-0 flex-1 space-y-3 w-full">

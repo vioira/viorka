@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/url"
@@ -45,7 +46,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatal("claim apply", err)
 	}
 	reply(apply, "running")
-	edit := subscription.Edit{Name: "客户端", Port: 7890, RuleIDs: []string{"mihomo", "sing-box"}, Services: []subscription.ServiceRef{{NodeID: node, EngineID: install.ResourceID, ServiceID: "selected"}}}
+	edit := subscription.Edit{Name: "客户端", Port: 7890, RuleIDs: []string{"mihomo", "sing-box", "shadowrocket", "quantumult-x", "surge", "stash"}, Services: []subscription.ServiceRef{{NodeID: node, EngineID: install.ResourceID, ServiceID: "selected"}}}
 	expectStatus(t, f.request("POST", "/api/v1/subscriptions", edit, false), 401)
 	res := f.request("POST", "/api/v1/subscriptions", edit, true)
 	if res.StatusCode != 201 || res.Header.Get("Cache-Control") != "no-store" {
@@ -96,6 +97,37 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatalf("explicit format: %d %s", res.StatusCode, read(res))
 	}
 	res.Body.Close()
+	for _, client := range []struct{ format, ua, mime, marker string }{
+		{"shadowrocket", "Shadowrocket/2", "text/plain", "vless://"},
+		{"quantumult-x", "Quantumult%20X/1", "text/plain", "vless="},
+		{"surge", "Surge iOS/6", "text/plain", "vless"},
+		{"stash", "Stash/3", "application/yaml", "reality-opts"},
+	} {
+		t.Run(client.format, func(t *testing.T) {
+			explicit, err := url.Parse(issued.FormatURLs[client.format])
+			if err != nil || explicit.Path != link.Path || explicit.Query().Get("format") != client.format {
+				t.Fatal("missing format-specific subscription URL")
+			}
+			for _, request := range []struct{ path, ua string }{{explicit.RequestURI(), "unknown"}, {link.Path, client.ua}} {
+				res := get(request.path, request.ua)
+				body := read(res)
+				if res.StatusCode != http.StatusOK || !strings.HasPrefix(res.Header.Get("Content-Type"), client.mime) {
+					t.Fatalf("download returned %d, content type %q", res.StatusCode, res.Header.Get("Content-Type"))
+				}
+				if client.format == "shadowrocket" {
+					decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(body))
+					if err != nil {
+						t.Fatal("invalid Base64 subscription")
+					}
+					body = string(decoded)
+				}
+				if !strings.Contains(body, client.marker) {
+					t.Fatal("missing proxy entry")
+				}
+			}
+		})
+	}
+	expectStatus(t, get(link.Path+"?format=generic", "Shadowrocket"), 406)
 	expectStatus(t, get(link.Path, "unknown"), 406)
 	expectStatus(t, get(link.Path+"?format=loon", "unknown"), 406)
 	expectStatus(t, get(link.Path+"?format=mihomo&format=sing-box", "unknown"), 400)
@@ -130,7 +162,7 @@ func TestSubscriptionTemplateHTTP(t *testing.T) {
 	f := setup(t, "admin")
 	expectStatus(t, f.request("GET", "/api/v1/subscription-templates", nil, false), 401)
 	templates := decodeResponse[SubscriptionTemplatesResponse](t, f.request("GET", "/api/v1/subscription-templates", nil, true), 200)
-	if len(templates.Items) != 3 {
+	if len(templates.Items) != len(subscription.Formats()) {
 		t.Fatal("missing default templates")
 	}
 	var loon subscription.Template

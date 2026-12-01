@@ -5084,6 +5084,11 @@ components:
             - mihomo
             - sing-box
             - loon
+            - shadowrocket
+            - quantumult-x
+            - surge
+            - stash
+            - generic
           type: string
         id:
           type: string
@@ -7773,6 +7778,11 @@ components:
             - mihomo
             - sing-box
             - loon
+            - shadowrocket
+            - quantumult-x
+            - surge
+            - stash
+            - generic
           type: string
         id:
           type: string
@@ -7850,6 +7860,11 @@ components:
             - mihomo
             - sing-box
             - loon
+            - shadowrocket
+            - quantumult-x
+            - surge
+            - stash
+            - generic
           type: string
         name:
           maxLength: 128
@@ -16856,7 +16871,7 @@ paths:
           description: Service Unavailable
   /api/v1/subscription-links/{token}:
     get:
-      description: Returns a full client configuration. User-Agent only selects a format; the path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store.
+      description: Returns a client configuration or proxy list in the selected format. User-Agent only selects a format; the path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store.
       operationId: downloadSubscription
       parameters:
         - description: Independent secret bearer token; never log or cache the full URL
@@ -16873,6 +16888,11 @@ paths:
               - mihomo
               - sing-box
               - loon
+              - shadowrocket
+              - quantumult-x
+              - surge
+              - stash
+              - generic
             type: string
       responses:
         "200":

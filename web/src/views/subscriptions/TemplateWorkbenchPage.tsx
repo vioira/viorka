@@ -152,6 +152,8 @@ function TemplateWorkbenchForm({
   const [historyOpen, setHistoryOpen] = useState(false);
 
   const format = source.format;
+  const shareLinks = format === 'shadowrocket' || format === 'generic';
+  const nodeList = shareLinks || format === 'surge' || format === 'quantumult-x';
 
   function buildEdit(confirm = false): SubscriptionTemplateEdit {
     return {
@@ -410,7 +412,11 @@ function TemplateWorkbenchForm({
                       id={`${form}-body-hint`}
                       className="text-(length:--text-xs) text-text-secondary"
                     >
-                      编辑 DNS、代理组与分流规则，节点由变量填入。
+                      {shareLinks
+                        ? '每行填写一个节点链接。分发时会将整份列表编码为 Base64。'
+                        : nodeList
+                          ? '每行填写一个节点，使用 {{proxies}} 插入订阅所选节点。'
+                          : '编辑 DNS、代理组与分流规则，节点由变量填入。'}
                     </p>
                     <Button
                       type="button"
@@ -436,8 +442,9 @@ function TemplateWorkbenchForm({
                         </div>
                       ))}
                       <dd className="text-text-secondary sm:col-span-2">
-                        Mihomo、sing-box 名称列表使用 JSON 数组或字符串并自带引号；Loon
-                        使用逗号分隔文本。
+                        {format === 'loon'
+                          ? 'Loon 使用逗号分隔节点名称。'
+                          : '名称列表使用 JSON 数组，单个名称使用带引号的字符串。'}
                       </dd>
                     </dl>
                   )}

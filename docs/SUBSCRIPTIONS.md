@@ -1,20 +1,34 @@
 # 客户端订阅
 
-Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证的 Realm 中转入口）聚合输出为 **Mihomo YAML**、**sing-box JSON** 或 **Loon 远程配置**。实现位于 `internal/subscription/`、`internal/storage/subscription_*.go` 与 `internal/httpapi/subscription*.go`。
+Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证的 Realm 中转入口）按客户端格式输出为配置文件或节点列表。实现位于 `internal/subscription/`、`internal/storage/subscription_*.go` 与 `internal/httpapi/subscription*.go`。
 
 ## 支持范围与兼容性边界
 
-- **输出格式**：仅支持 `mihomo`（`application/yaml`）、`sing-box`（`application/json`）、`loon`（`text/plain`，用于 Loon **远程配置**导入，非远程节点列表）。当前不提供 Base64 批量 `vless://` 链接、Shadowrocket、Surge 或 Quantumult X 格式。
+在订阅中选中需要的应用规则并保存，即可复制自动识别链接或对应格式的专用链接。已有订阅需手动选中新规则。各格式的导入位置如下。
+
+| 客户端 | `format` | 导入方式 |
+| --- | --- | --- |
+| Shadowrocket | `shadowrocket` | 添加「Subscribe / 订阅」节点，填入链接。响应为 Base64 编码的 VLESS 分享链接列表。 |
+| Quantumult X | `quantumult-x` | 将链接添加至节点资源（`[server_remote]`），使用原生 VLESS 节点行。 |
+| Surge | `surge` | 在策略组中将链接设为外部策略列表（`policy-path`）。原生 VLESS 需要 Surge iOS 6.0.0 或 Mac 6.12.0 及以上版本。 |
+| Stash | `stash` | 导入远程 YAML 配置，内含节点、选择组和分流规则。 |
+| 通用 | `generic` | 在支持 VLESS REALITY 的客户端中添加 Base64 订阅。解码后每行一条 `vless://` 链接。 |
+| Mihomo | `mihomo` | 导入远程 YAML 配置。 |
+| sing-box | `sing-box` | 导入远程 JSON 配置。 |
+| Loon | `loon` | 导入远程配置。 |
+
+客户端语法参考见 [Quantumult X 示例配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)、[Surge VLESS 文档](https://manual.nssurge.com/policies/vless.html) 和 [Stash 代理协议文档](https://stash.wiki/en/proxy-protocols/proxy-types)。
+
 - **导出协议**。仅导出已发布的 **VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）** 服务及其符合分发条件的 Realm 中转入口。中转节点使用入口公网地址和端口，以及落地服务的 REALITY 参数。中转首次进入订阅时，Realm 须已确认应用且运行，落地配置和公网端口映射须仍匹配，且公网 TCP 探测已通过。入口内部周期探测可在此后首次调度。
 - **Xray 版本兼容过滤**（`internal/subscription/render.go`）：
   - `mihomo` 排除 `xray >= 26.7.11`（及未知版本）；
   - `sing-box` 排除 `xray >= 26.9.8`（及未知版本）；
-  - 因当前固定 Xray 版本为 `26.10.31`，其服务仅可导出至 `loon`，其余客户端兼容性仍需按实际版本验证。
-- **规模上限**：每名所有者最多 **500** 份订阅；单份订阅最多 **100** 个服务与 **100** 条应用规则；全局最多 **100** 条规则与 **100** 份模板。
+  - 当前固定 Xray 版本为 `26.10.31`。导入时客户端还需支持服务端所要求的 REALITY TLS 握手；Stash 配置和分享链接会为较新的 Xray 节点标记 `support-x25519mlkem768=true`。通用订阅能否连接，取决于实际导入链接的客户端是否支持相应握手。
+- **规模上限**：每名所有者最多 **500** 份订阅；单份订阅最多 **100** 个服务与 **100** 条应用规则；全局规则或模板达到 **100** 项后无法新建。升级时会保留已有条目，并补齐五种格式的内置项。
 
 ## 令牌、权限与访问记录
 
-- **公开拉取入口**：`GET /api/v1/subscription-links/{token}`（可选 `?format=mihomo|sing-box|loon`），无须会话 Cookie，全局限流 **600 req/min**，响应头强制 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
+- **公开拉取入口**：`GET /api/v1/subscription-links/{token}`（可选 `?format=<上表格式标识>`），无须会话 Cookie，全局限流 **600 req/min**，响应头强制 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
 - **凭证保管**：64 位十六进制随机 Bearer 令牌，数据库同时保存 SHA-256 哈希（用于拉取鉴权）与 `.engine-key` 密文（用于 `GET /api/v1/subscriptions/{id}/link` 再次复制链接）。支持立即轮换（`rotate`）或吊销（`revoke`），但不撤回客户端已下载的节点凭据。
 - **实时权限复核**：管理员可管理全部订阅，`operator` 管理自己创建的订阅，`viewer` 仅读取自己名下订阅。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。
 - **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/subscriptions/{id}/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。
@@ -36,24 +50,24 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 ### 应用规则（`/api/v1/subscription-rules`）
 
 - 管理员维护按 `position` 排序的全局规则，每条规则含最多 32 个忽略大小写的 `contains` 或 `regex` User-Agent 条件，并绑定 `template_id`（输出格式由模板决定）。
-- 初始内置 3 条规则：`mihomo`（`clash.meta`、`clash-verge`，启用）、`sing-box`（`sing-box`，启用）与 `loon`（空条件，默认停用）。
+- 内置规则按客户端 UA 匹配。Loon 初始停用；Shadowrocket、Quantumult X、Surge、Stash 初始启用。「通用」规则初始位于优先级末尾，选中后会接收未命中其他已选规则的请求。
 - 支持通过 `POST /api/v1/subscription-rules/test` 测试 UA 匹配；显式 `?format=` 仅在订阅已选中且启用的对应格式规则存在时生效。
 
 ### 模板渲染与 Goja 沙箱（`/api/v1/subscription-templates`）
 
-系统内置 `mihomo`、`sing-box`、`loon` 三份受保护默认模板（格式创建后固定，默认模板不可删除），支持复制为自定义模板并保留最近 **10 个历史版本**（`/history`、`/restore`）。
+每种格式各有一份受保护的默认模板（格式创建后固定，默认模板不可删除），支持复制为自定义模板并保留最近 **10 个历史版本**（`/history`、`/restore`）。
 
 单次渲染流水线：
 
 1. **单遍变量替换**（模板正文上限 128 KiB，节点名不会被二次展开）：
-   - `{{proxies}}`：Mihomo JSON 节点数组 / sing-box 逗号分隔出口对象 / Loon 节点行
+   - `{{proxies}}`：Mihomo 或 Stash 的节点数组、sing-box 逗号分隔的出口对象、Loon / Surge / Quantumult X 原生节点行，或 Shadowrocket / 通用的逐行分享链接
    - `{{proxy_names}}`：节点名称列表（不含直连）
    - `{{proxy_choices}}`：节点名称 + `DIRECT` / `direct`
    - `{{default_proxy}}`：首个可用节点名
    - `{{port}}`：Mihomo 本机 mixed 端口
 2. **条件正则替换**（最多 32 条 Go RE2 规则，支持按精确查询参数触发，最多 16 个查询参数）。内置 Loon 模板默认包含 `support-x25519mlkem768=true` 时将 `chrome` 替换为 `chrome147` 的规则。
 3. **沙箱 JavaScript（Goja）**（脚本上限 16 KiB）：以严格模式函数体 `(function(config, context) { ... })` 执行，传入纯数据 `context = {userAgent, params}`（不含路由 token 与 `format`），无文件系统/网络/宿主 API，强制 **100 ms 超时**与 **128 层调用栈上限**，必须返回字符串。
-4. **输出语法校验**（输出上限 2 MiB）：验证 Mihomo 单文档 YAML、sing-box JSON 对象或 Loon 必要区块（`[General]`、`[Proxy]`、`[Proxy Group]`、`[Rule]`）。
+4. **输出语法校验**（输出上限 2 MiB）：按格式检查单文档 YAML、JSON 对象、Loon 配置区块、原生节点行或 VLESS 分享链接。Shadowrocket 与通用格式在替换、脚本和校验完成后，对整份链接列表做一次 Base64 编码。
 
 管理员修改共享模板前可使用 `preview`（示例节点预览）、`impact`（受影响订阅分页）与 `compare`（脱敏真实对比，节点地址/端口/UUID/REALITY 参数在脚本执行前替换为示例值，差异单侧限 16 KiB）。
 

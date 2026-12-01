@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 )
@@ -20,9 +21,14 @@ var (
 )
 
 const (
-	Mihomo  = "mihomo"
-	SingBox = "sing-box"
-	Loon    = "loon"
+	Mihomo       = "mihomo"
+	SingBox      = "sing-box"
+	Loon         = "loon"
+	Shadowrocket = "shadowrocket"
+	QuantumultX  = "quantumult-x"
+	Surge        = "surge"
+	Stash        = "stash"
+	Generic      = "generic"
 
 	MaxRules      = 100
 	MaxConditions = 32
@@ -38,7 +44,7 @@ type Condition struct {
 type Rule struct {
 	ID         string      `json:"id"`
 	Name       string      `json:"name"`
-	Format     string      `json:"format" enum:"mihomo,sing-box,loon"`
+	Format     string      `json:"format" enum:"mihomo,sing-box,loon,shadowrocket,quantumult-x,surge,stash,generic"`
 	TemplateID string      `json:"template_id"`
 	Conditions []Condition `json:"conditions" maxItems:"32"`
 	Position   int         `json:"position"`
@@ -174,7 +180,11 @@ type ClientNode struct {
 	ShortID       string
 }
 
-func ValidFormat(v string) bool { return v == Mihomo || v == SingBox || v == Loon }
+func Formats() []string {
+	return []string{Mihomo, SingBox, Loon, Shadowrocket, QuantumultX, Surge, Stash, Generic}
+}
+
+func ValidFormat(v string) bool { return slices.Contains(Formats(), v) }
 
 func ValidName(v string) bool {
 	return len(v) >= 1 && len(v) <= 128 && strings.TrimSpace(v) == v && strings.IndexFunc(v, unicode.IsControl) < 0

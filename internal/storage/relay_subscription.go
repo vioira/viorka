@@ -55,11 +55,7 @@ func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner strin
 	}
 	view.Status = "available"
 	view.VerifiedAt = r.VerifiedAt
-	for _, format := range []string{subscription.Mihomo, subscription.SingBox, subscription.Loon} {
-		if !subscription.Compatible(format, *node) {
-			view.IncompatibleFormats = append(view.IncompatibleFormats, format)
-		}
-	}
+	view.IncompatibleFormats = incompatibleSubscriptionFormats(*node)
 	return view, node, nil
 }
 

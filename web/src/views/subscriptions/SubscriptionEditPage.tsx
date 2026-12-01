@@ -509,7 +509,7 @@ function SubscriptionEditorForm({
                           )}
                           {service.incompatible_formats.length > 0 && (
                             <p className="text-(length:--text-xs) text-(--warning)">
-                              {service.incompatible_formats.join('、')} 不兼容 Xray REALITY
+                              不兼容格式：{service.incompatible_formats.join('、')}
                             </p>
                           )}
                         </div>

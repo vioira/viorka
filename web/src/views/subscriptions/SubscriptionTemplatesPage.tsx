@@ -1,13 +1,16 @@
 import { Code2, Copy, History, ListFilter, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
-import { deleteSubscriptionTemplate, type SubscriptionTemplate } from '@/api/subscriptions';
+import {
+  deleteSubscriptionTemplate,
+  type SubscriptionTemplate,
+  subscriptionFormats,
+} from '@/api/subscriptions';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { SearchField } from '@/components/arc/search-field/search-field';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
@@ -76,17 +79,15 @@ export default function SubscriptionTemplatesPage() {
     <div className="min-w-0 space-y-5">
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex w-full min-w-0 flex-col items-start gap-3 sm:w-auto sm:flex-auto sm:basis-max sm:flex-row sm:flex-wrap sm:items-center">
-          <SegmentedControl
-            label="模板格式筛选"
-            value={formatFilter}
-            onValueChange={setFormatFilter}
-            options={[
-              { value: 'all', label: '全部' },
-              { value: 'mihomo', label: 'Mihomo' },
-              { value: 'sing-box', label: 'sing-box' },
-              { value: 'loon', label: 'Loon' },
-            ]}
-          />
+          <div className="w-full sm:w-44">
+            <Select
+              hideLabel
+              label="模板格式筛选"
+              value={formatFilter}
+              onValueChange={setFormatFilter}
+              options={[{ value: 'all', label: '全部格式' }, ...subscriptionFormats]}
+            />
+          </div>
           <div className="w-full min-w-0 sm:max-w-xs sm:flex-[1_1_12rem]">
             <SearchField
               label="搜索配置模板"

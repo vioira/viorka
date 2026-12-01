@@ -50,10 +50,30 @@ func xrayAtLeast(version string, want [3]int) bool {
 	return true
 }
 
-// Render generates a complete client configuration. All nodes must already
+// Render generates a client configuration or a remote proxy list. All nodes must already
 // have passed resource authorization, publication, recovery and compatibility
 // checks. No private key or unrelated service credential is accepted.
 func Render(format string, port int, nodes []ClientNode) ([]byte, string, error) {
+	body, contentType, err := renderConfig(format, port, nodes)
+	if err != nil {
+		return nil, "", err
+	}
+	body, err = finalizeConfig(format, body)
+	return body, contentType, err
+}
+
+// Share links stay in plain text through template substitution, replacements and scripts.
+func finalizeConfig(format string, body []byte) ([]byte, error) {
+	if err := validateConfig(format, body); err != nil {
+		return nil, err
+	}
+	if format == Shadowrocket || format == Generic {
+		return encodeShareLinks(body)
+	}
+	return body, nil
+}
+
+func renderConfig(format string, port int, nodes []ClientNode) ([]byte, string, error) {
 	if !ValidFormat(format) || port < 1 || port > 65535 {
 		return nil, "", ErrInvalid
 	}
@@ -65,13 +85,17 @@ func Render(format string, port int, nodes []ClientNode) ([]byte, string, error)
 			return nil, "", ErrInvalid
 		}
 	}
-	names := clientNames(nodes)
+	names := clientNames(nodes, format)
 	switch format {
-	case Mihomo:
-		return renderMihomo(port, nodes, names), "application/yaml; charset=utf-8", nil
+	case Mihomo, Stash:
+		return renderClashYAML(format, port, nodes, names), "application/yaml; charset=utf-8", nil
 	case SingBox:
 		b, err := renderSingBox(nodes, names)
 		return b, "application/json; charset=utf-8", err
+	case Shadowrocket, Generic:
+		return renderShareLinks(nodes, names), "text/plain; charset=utf-8", nil
+	case Surge, QuantumultX:
+		return renderProxyList(format, nodes, names), "text/plain; charset=utf-8", nil
 	case Loon:
 		return renderLoon(nodes, names), "text/plain; charset=utf-8", nil
 	default:
@@ -82,16 +106,21 @@ func Render(format string, port int, nodes []ClientNode) ([]byte, string, error)
 // Client names are kept safe for Loon's comma-delimited configuration as well
 // as YAML and JSON. Collision suffixes are derived from resource identity, not
 // from secrets or ordering.
-func clientNames(nodes []ClientNode) []string {
+func clientNames(nodes []ClientNode, format string) []string {
 	names := make([]string, len(nodes))
 	count := make(map[string]int, len(nodes))
+	shareLinks := format == Shadowrocket || format == Generic
 	for i, n := range nodes {
 		name := strings.Map(func(r rune) rune {
-			if unicode.IsControl(r) || strings.ContainsRune(",=\"'\\[]#", r) {
+			if unicode.IsControl(r) || (!shareLinks && strings.ContainsRune(",=\"'\\[]#", r)) {
 				return '_'
 			}
 			return r
 		}, n.Name)
+		if format == Surge {
+			// Surge also recognizes semicolons and double slashes as comments.
+			name = strings.ReplaceAll(strings.ReplaceAll(name, ";", "_"), "//", "__")
+		}
 		name = strings.TrimSpace(name)
 		if name == "" {
 			name = "服务"
@@ -126,11 +155,21 @@ func yamlString(v string) string {
 	return string(b)
 }
 
-func renderMihomo(port int, nodes []ClientNode, names []string) []byte {
+func renderClashYAML(format string, port int, nodes []ClientNode, names []string) []byte {
 	var b strings.Builder
-	fmt.Fprintf(&b, "mixed-port: %d\nallow-lan: false\nbind-address: %s\nmode: rule\nipv6: true\ndns:\n  enable: false\nproxies:\n", port, yamlString("127.0.0.1"))
+	sniKey := "servername"
+	if format == Stash {
+		sniKey = "sni"
+		b.WriteString("mode: rule\n")
+	} else {
+		fmt.Fprintf(&b, "mixed-port: %d\nallow-lan: false\nbind-address: %s\nmode: rule\nipv6: true\ndns:\n  enable: false\n", port, yamlString("127.0.0.1"))
+	}
+	b.WriteString("proxies:\n")
 	for i, n := range nodes {
-		fmt.Fprintf(&b, "  - name: %s\n    type: vless\n    server: %s\n    port: %d\n    uuid: %s\n    network: tcp\n    udp: false\n    tls: true\n    servername: %s\n    client-fingerprint: chrome\n    flow: xtls-rprx-vision\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", yamlString(names[i]), yamlString(n.Host), n.Port, yamlString(n.UUID), yamlString(n.ServerName), yamlString(n.PublicKey), yamlString(n.ShortID))
+		fmt.Fprintf(&b, "  - name: %s\n    type: vless\n    server: %s\n    port: %d\n    uuid: %s\n    network: tcp\n    udp: false\n    tls: true\n    %s: %s\n    client-fingerprint: chrome\n    flow: xtls-rprx-vision\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", yamlString(names[i]), yamlString(n.Host), n.Port, yamlString(n.UUID), sniKey, yamlString(n.ServerName), yamlString(n.PublicKey), yamlString(n.ShortID))
+		if format == Stash && requiresHybridKeyShare(n) {
+			b.WriteString("      support-x25519mlkem768: true\n")
+		}
 	}
 	fmt.Fprintf(&b, "proxy-groups:\n  - name: %s\n    type: select\n    proxies:\n", yamlString(selectorName))
 	for _, name := range names {

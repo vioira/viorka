@@ -117,7 +117,7 @@ func TestUpgradeAndRollback(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != sqliteMigrationCount(t) {
 		t.Fatal(n, err)
 	}
-	for _, name := range []string{"0048_plain_proxy_inbounds", "0047_member_service_usage", "0046_members", "0045_user_quotas"} {
+	for _, name := range []string{"0049_subscription_clients", "0048_plain_proxy_inbounds", "0047_member_service_usage", "0046_members", "0045_user_quotas"} {
 		down, err := os.ReadFile("../../migrations/" + name + ".down.sql")
 		if err != nil {
 			t.Fatal(err)

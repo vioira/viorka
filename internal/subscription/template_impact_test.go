@@ -29,8 +29,11 @@ func TestTemplateComparisonExcerpt(t *testing.T) {
 
 func TestTemplateComparisonMasksConnectionFields(t *testing.T) {
 	secret := "sensitive"
-	node := ClientNode{ServiceRef: ServiceRef{NodeID: "node", EngineID: "engine", ServiceID: "service"}, Name: "label", Host: secret, Port: 1080, UUID: secret, ServerName: secret, PublicKey: secret, ShortID: secret}
+	node := ClientNode{ServiceRef: ServiceRef{NodeID: "node", EngineID: "engine", ServiceID: "service"}, Name: "label", Engine: "xray", EngineVersion: "26.10.31", Host: secret, Port: 1080, UUID: secret, ServerName: secret, PublicKey: secret, ShortID: secret}
 	masked := MaskTemplateNodes([]ClientNode{node})[0]
+	if masked.Engine != node.Engine || masked.EngineVersion != node.EngineVersion {
+		t.Fatal("comparison lost version-specific client options")
+	}
 	if masked.Name != node.Name || masked.Host == node.Host || masked.Port == node.Port || masked.UUID == node.UUID || masked.ServerName == node.ServerName || masked.PublicKey == node.PublicKey || masked.ShortID == node.ShortID {
 		t.Fatal("comparison exposes connection settings")
 	}

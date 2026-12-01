@@ -2,6 +2,7 @@ package subscription
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -71,5 +72,44 @@ func TestTemplateRequestAndRegexValidation(t *testing.T) {
 	err := ValidateTemplate(TemplateEdit{Name: "test", Format: SingBox, Body: `{}`, Replacements: []Replacement{{Pattern: "["}}})
 	if !errors.Is(err, ErrInvalid) {
 		t.Fatal("invalid regex accepted")
+	}
+}
+
+func TestClientTemplatePipeline(t *testing.T) {
+	for _, format := range []string{Shadowrocket, QuantumultX, Surge, Stash, Generic} {
+		t.Run(format, func(t *testing.T) {
+			body := "{{proxies}}"
+			wantContentType := "text/plain; charset=utf-8"
+			if format == Stash {
+				body = "proxies: {{proxies}}\n"
+				wantContentType = "application/yaml; charset=utf-8"
+			}
+			edit := TemplateEdit{
+				Name: "test", Format: format, Body: body,
+				Replacements: []Replacement{{Pattern: `example\.com`, Replacement: "before-script.example"}},
+				Script:       `return config.replace(/before-script\.example/g, "after-script.example");`,
+			}
+			result, err := PreviewTemplate(context.Background(), edit, TemplateRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.ContentType != wantContentType {
+				t.Fatalf("content type %q", result.ContentType)
+			}
+			config := result.Body
+			if format == Shadowrocket || format == Generic {
+				config, err = base64.StdEncoding.DecodeString(string(result.Body))
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !strings.Contains(string(config), "after-script.example") || strings.Contains(string(config), "before-script.example") {
+				t.Fatalf("expected transformed address in preview: %s", config)
+			}
+			edit.Script = `return "invalid";`
+			if _, err := PreviewTemplate(context.Background(), edit, TemplateRequest{}); !errors.Is(err, ErrInvalid) {
+				t.Fatalf("accepted malformed script output: %v", err)
+			}
+		})
 	}
 }

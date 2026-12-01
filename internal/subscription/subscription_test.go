@@ -80,8 +80,8 @@ func TestRenderEscapesNamesAndUsesStableCollisionSuffix(t *testing.T) {
 	a.Name = "节点,一 = [规则]"
 	b.Name = a.Name
 	b.ServiceID = "another"
-	names := clientNames([]ClientNode{a, b})
-	if names[0] == names[1] || strings.ContainsAny(names[0], ",=[]") || names[0] != clientNames([]ClientNode{a, b})[0] {
+	names := clientNames([]ClientNode{a, b}, Loon)
+	if names[0] == names[1] || strings.ContainsAny(names[0], ",=[]") || names[0] != clientNames([]ClientNode{a, b}, Loon)[0] {
 		t.Fatalf("unsafe or unstable names: %q", names)
 	}
 	loon, _, err := Render(Loon, 7890, []ClientNode{a, b})

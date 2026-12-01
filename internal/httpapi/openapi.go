@@ -10,6 +10,7 @@ import (
 	"github.com/danielgtaylor/huma/v2"
 
 	"github.com/vioira/viorka/internal/monitoring"
+	"github.com/vioira/viorka/internal/subscription"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -178,11 +179,15 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "getRoutingGeoCatalog":
 		op.Description += "Immutable sing-box catalog snapshot used by draft validation. Each source contains its pinned SagerNet commit, sorted remote rule-set codes and separate built-in codes."
 	case "downloadSubscription":
+		var formats []any
+		for _, format := range subscription.Formats() {
+			formats = append(formats, format)
+		}
 		errors = append(errors, 400, 403, 404, 406, 409, 429, 503)
 		op.Parameters = append(op.Parameters,
 			&huma.Param{Name: "token", In: "path", Required: true, Description: "Independent secret bearer token; never log or cache the full URL", Schema: &huma.Schema{Type: "string"}},
-			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: []any{"mihomo", "sing-box", "loon"}}})
-		op.Description += "Returns a full client configuration. User-Agent only selects a format; the path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store."
+			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: formats}})
+		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent only selects a format; the path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store."
 	case "listSubscriptions", "listRelayLandings", "listSubscriptionCandidates", "listSubscriptionRecoveries":
 		errors = append(errors, 400, 404, 409)
 		maximum := float64(100)

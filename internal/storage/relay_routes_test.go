@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
 	"net/netip"
 	"os"
@@ -101,15 +102,25 @@ func TestRelayPublicationAndWithdrawal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	edit.RuleIDs = append(edit.RuleIDs, loon.ID)
+	edit.RuleIDs = append(edit.RuleIDs, loon.ID, subscription.Shadowrocket, subscription.QuantumultX, subscription.Surge, subscription.Stash, subscription.Generic)
 	_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, format := range []string{"mihomo", "sing-box", "loon"} {
+	for _, format := range subscription.Formats() {
 		out, err := s.FetchSubscription(ctx, token, "client", format)
-		if err != nil || !strings.Contains(string(out.Body), "relay.example") || strings.Contains(string(out.Body), "example.net") {
-			t.Fatalf("relay selection rendered incorrect endpoint for %s: %v", format, err)
+		if err != nil {
+			t.Fatalf("fetch relay for %s: %v", format, err)
+		}
+		body := out.Body
+		if format == subscription.Shadowrocket || format == subscription.Generic {
+			body, err = base64.StdEncoding.DecodeString(string(body))
+			if err != nil {
+				t.Fatalf("decode relay subscription for %s: %v", format, err)
+			}
+		}
+		if !strings.Contains(string(body), "relay.example") || strings.Contains(string(body), "example.net") {
+			t.Fatalf("relay selection rendered incorrect endpoint for %s", format)
 		}
 	}
 	if _, err = s.db.Exec(`UPDATE engines SET status='stopped' WHERE id='sing'`); err != nil {

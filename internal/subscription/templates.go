@@ -25,7 +25,7 @@ const MaxConfigSize = 2 * 1024 * 1024
 type Template struct {
 	ID           string        `json:"id"`
 	Name         string        `json:"name"`
-	Format       string        `json:"format" enum:"mihomo,sing-box,loon"`
+	Format       string        `json:"format" enum:"mihomo,sing-box,loon,shadowrocket,quantumult-x,surge,stash,generic"`
 	Body         string        `json:"body"`
 	Replacements []Replacement `json:"replacements"`
 	Script       string        `json:"script"`
@@ -35,7 +35,7 @@ type Template struct {
 }
 type TemplateEdit struct {
 	Name               string        `json:"name" maxLength:"128"`
-	Format             string        `json:"format" enum:"mihomo,sing-box,loon"`
+	Format             string        `json:"format" enum:"mihomo,sing-box,loon,shadowrocket,quantumult-x,surge,stash,generic"`
 	Body               string        `json:"body" maxLength:"131072"`
 	Replacements       []Replacement `json:"replacements" maxItems:"32"`
 	Script             string        `json:"script" maxLength:"16384"`
@@ -98,11 +98,11 @@ func PreviewTemplate(ctx context.Context, edit TemplateEdit, request TemplateReq
 	return RenderTemplate(ctx, Template{Format: edit.Format, Body: edit.Body, Replacements: edit.Replacements, Script: edit.Script}, 7890, previewNodes(), request)
 }
 func renderTemplateBody(format, body string, port int, nodes []ClientNode) ([]byte, string, error) {
-	base, contentType, err := Render(format, port, nodes)
+	base, contentType, err := renderConfig(format, port, nodes)
 	if err != nil {
 		return nil, "", err
 	}
-	names := clientNames(nodes)
+	names := clientNames(nodes, format)
 	encode := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	direct := "DIRECT"
 	if format == SingBox {
@@ -111,7 +111,7 @@ func renderTemplateBody(format, body string, port int, nodes []ClientNode) ([]by
 	choices := append(append([]string{}, names...), direct)
 	vars := map[string]string{"port": strconv.Itoa(port), "proxy_names": encode(names), "proxy_choices": encode(choices), "default_proxy": encode(names[0])}
 	switch format {
-	case Mihomo:
+	case Mihomo, Stash:
 		var config map[string]any
 		if err = yaml.Unmarshal(base, &config); err != nil {
 			return nil, "", err
@@ -129,6 +129,8 @@ func renderTemplateBody(format, body string, port int, nodes []ClientNode) ([]by
 			entries = append(entries, string(entry))
 		}
 		vars["proxies"] = strings.Join(entries, ",\n")
+	case Shadowrocket, Generic, QuantumultX, Surge:
+		vars["proxies"] = strings.TrimSuffix(string(base), "\n")
 	case Loon:
 		parts := strings.SplitN(string(base), "[Proxy]\n", 2)
 		vars["proxies"] = strings.SplitN(parts[1], "\n[Proxy Group]", 2)[0]
@@ -176,16 +178,20 @@ func validateConfig(format string, body []byte) error {
 		if json.Unmarshal(body, &value) != nil || value == nil {
 			return fmt.Errorf("%w: sing-box 配置必须是 JSON 对象", ErrInvalid)
 		}
-	case Mihomo:
+	case Mihomo, Stash:
 		var value map[string]any
 		decoder := yaml.NewDecoder(bytes.NewReader(body))
 		if decoder.Decode(&value) != nil || value == nil {
-			return fmt.Errorf("%w: Mihomo YAML 无效", ErrInvalid)
+			return fmt.Errorf("%w: %s YAML 无效", ErrInvalid, format)
 		}
 		var extra any
 		if decoder.Decode(&extra) != io.EOF {
 			return fmt.Errorf("%w: 只允许一份 YAML 配置", ErrInvalid)
 		}
+	case Shadowrocket, Generic:
+		return validateShareLinks(body)
+	case Surge, QuantumultX:
+		return validateProxyList(format, body)
 	case Loon:
 		for _, section := range []string{"[General]", "[Proxy]", "[Proxy Group]", "[Rule]"} {
 			if !strings.Contains(string(body), section) {
@@ -278,7 +284,8 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 		}
 		body = []byte(result)
 	}
-	if err := validateConfig(v.Format, body); err != nil {
+	body, err = finalizeConfig(v.Format, body)
+	if err != nil {
 		return Rendered{}, err
 	}
 	return Rendered{Body: body, ContentType: contentType}, nil

@@ -25,7 +25,9 @@ func (s *Store) SubscriptionTemplates(ctx context.Context, actor string) ([]subs
 	if _, err := subscriptionViewer(ctx, s.db, actor); err != nil {
 		return nil, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+subscriptionTemplateColumns+` FROM subscription_templates t ORDER BY t.builtin DESC,t.name,t.id LIMIT 100`)
+	// A database upgraded at the 100-item limit can also contain the five new
+	// defaults. Include its entire catalog while retaining the create limit.
+	rows, err := s.db.QueryContext(ctx, `SELECT `+subscriptionTemplateColumns+` FROM subscription_templates t ORDER BY t.builtin DESC,t.name,t.id LIMIT 105`)
 	if err != nil {
 		return nil, err
 	}

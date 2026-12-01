@@ -62,16 +62,21 @@ func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscript
 	ref := subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
 	view = subscription.ServiceView{EntryType: "direct", ServiceRef: ref, NodeName: e.NodeName, Engine: e.Name, Protocol: u.Scheme, ServiceName: c.Name, Status: "available", PublicHost: host, PublicPort: port}
 	node = subscription.ClientNode{ServiceRef: ref, Name: e.NodeName + " / " + c.Name, Engine: e.Name, EngineVersion: e.Version, Host: host, Port: port, UUID: u.User.Username(), ServerName: q.Get("sni"), PublicKey: q.Get("pbk"), ShortID: q.Get("sid")}
-	view.IncompatibleFormats = []string{}
-	for _, format := range []string{subscription.Mihomo, subscription.SingBox, subscription.Loon} {
-		if !subscription.Compatible(format, node) {
-			view.IncompatibleFormats = append(view.IncompatibleFormats, format)
-		}
-	}
+	view.IncompatibleFormats = incompatibleSubscriptionFormats(node)
 	if node.UUID == "" || node.ServerName == "" || node.PublicKey == "" || node.ShortID == "" {
 		return subscription.ServiceView{}, subscription.ClientNode{}, subscription.ErrInvalid
 	}
 	return view, node, nil
+}
+
+func incompatibleSubscriptionFormats(node subscription.ClientNode) []string {
+	formats := []string{}
+	for _, format := range subscription.Formats() {
+		if !subscription.Compatible(format, node) {
+			formats = append(formats, format)
+		}
+	}
+	return formats
 }
 
 // SubscriptionCandidates counts matching services, with an opaque cursor over

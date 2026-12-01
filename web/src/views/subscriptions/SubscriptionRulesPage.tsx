@@ -22,6 +22,10 @@ const sampleUserAgents = [
   { label: 'Clash Verge', value: 'clash-verge/v2.2.3' },
   { label: 'sing-box', value: 'SFA/1.14.2 (sing-box)' },
   { label: 'Loon', value: 'Loon/3.3.1 (iOS)' },
+  { label: 'Shadowrocket', value: 'Shadowrocket' },
+  { label: 'Quantumult X', value: 'Quantumult%20X' },
+  { label: 'Surge', value: 'Surge' },
+  { label: 'Stash', value: 'Stash' },
 ];
 
 export default function SubscriptionRulesPage() {
