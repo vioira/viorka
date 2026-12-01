@@ -12,7 +12,11 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 
-export type InboundCapabilities = { hysteria2_capable?: boolean; tuic_capable?: boolean };
+export type InboundCapabilities = {
+  hysteria2_capable?: boolean;
+  tuic_capable?: boolean;
+  certificate_capable?: boolean;
+};
 export function presetIssue(
   preset: ProtocolPreset,
   engine: string,

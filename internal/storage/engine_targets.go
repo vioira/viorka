@@ -15,6 +15,8 @@ import (
 )
 
 type engineTarget struct {
+	preserveCertificates   bool // only run intent/version or already-verified certificate metadata changed
+	recovered              bool // authenticated node observation; records a restore fence before any future mutation
 	ID, Node, Actor, Error string
 	Revision               int64
 	Command                v1.EngineCommand
@@ -72,6 +74,43 @@ func requiresShadowsocks(cmd v1.EngineCommand) bool {
 }
 
 func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, revisionRecord bool) error {
+	// Validate material even on inherited preset updates and recovery adoption,
+	// which build targets without passing through the browser draft editor.
+	for _, svc := range t.Command.Services {
+		if t.preserveCertificates || svc.CertificateSource != "panel" {
+			continue
+		}
+		if svc.CertificateVersion == nil {
+			return proxy.ErrInvalid
+		}
+		if t.recovered {
+			// Adoption records what the node runs, including a version missing from
+			// the snapshot. It must never grant this node access to material.
+			if _, err := tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at)
+ SELECT id,?,target_version,'restore_pending',? FROM certificates WHERE id=?
+ ON CONFLICT(certificate_id,node_id) DO UPDATE SET state='restore_pending',staged_version=0,observed_version=0,observed_leaf_sha256='',service_results_json='[]',last_error_code='',last_error_message='',next_retry_at='',attempts=0,updated_at=excluded.updated_at`, t.Node, now(), svc.CertificateID); err != nil {
+				return err
+			}
+			continue
+		}
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM certificate_node_grants WHERE certificate_id=? AND node_id=?)", svc.CertificateID, t.Node).Scan(&allowed); err != nil {
+			return err
+		}
+		if !allowed {
+			return proxy.CertNotGranted
+		}
+		_, fingerprint, leaf, err := certificateVersionFor(ctx, tx, svc.CertificateID, int64(*svc.CertificateVersion))
+		if err != nil {
+			return err
+		}
+		if fingerprint != svc.CertificateSHA256 || leaf.VerifyHostname(svc.ServerName) != nil {
+			return proxy.CertSNIMismatch
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at) SELECT id,?,target_version,'restore_pending',? FROM certificates WHERE id=? ON CONFLICT(certificate_id,node_id) DO NOTHING`, t.Node, now(), svc.CertificateID); err != nil {
+			return err
+		}
+	}
 	t.Command.Revision = uint64(t.Revision)
 	raw, err := json.Marshal(t.Command)
 	if err != nil {
@@ -93,7 +132,7 @@ func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, rev
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_targets(engine_id,revision,command_encrypted,public_snapshot,credential_encrypted,updated_by,sync_error,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET revision=excluded.revision,command_encrypted=excluded.command_encrypted,public_snapshot=excluded.public_snapshot,credential_encrypted=excluded.credential_encrypted,updated_by=excluded.updated_by,sync_error=excluded.sync_error,requires_ss_outbound=excluded.requires_ss_outbound,requires_ss_inbound=excluded.requires_ss_inbound,requires_hysteria2=excluded.requires_hysteria2,requires_tuic=excluded.requires_tuic`, t.ID, t.Revision, command, string(snapshot), credentials, t.Actor, t.Error, requiresShadowsocks(t.Command), requiresSSInbound(t.Command), requiresInbound(t.Command, "hysteria2"), requiresInbound(t.Command, "tuic")); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_targets(engine_id,revision,command_encrypted,public_snapshot,credential_encrypted,updated_by,sync_error,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_certificate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET revision=excluded.revision,command_encrypted=excluded.command_encrypted,public_snapshot=excluded.public_snapshot,credential_encrypted=excluded.credential_encrypted,updated_by=excluded.updated_by,sync_error=excluded.sync_error,requires_ss_outbound=excluded.requires_ss_outbound,requires_ss_inbound=excluded.requires_ss_inbound,requires_hysteria2=excluded.requires_hysteria2,requires_tuic=excluded.requires_tuic,requires_certificate=excluded.requires_certificate`, t.ID, t.Revision, command, string(snapshot), credentials, t.Actor, t.Error, requiresShadowsocks(t.Command), requiresSSInbound(t.Command), requiresInbound(t.Command, "hysteria2"), requiresInbound(t.Command, "tuic"), t.Command.UsesPanelCertificate()); err != nil {
 		return err
 	}
 	if revisionRecord {
@@ -150,7 +189,7 @@ func reserveTarget(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 // reconcileEngineTargets runs only inside the authenticated online gateway claim.
 // There is at most one active operation per engine. Offline edits create no tasks.
 func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT t.engine_id FROM engine_targets t JOIN engines e ON e.id=t.engine_id JOIN nodes n ON n.id=e.node_id WHERE e.node_id=? AND n.state='online' AND n.engine_capable=1 AND (t.requires_hysteria2=0 OR n.hysteria2_capable=1) AND (t.requires_tuic=0 OR n.tuic_capable=1) AND (t.requires_ss_inbound=0 OR n.ss_inbound_capable=1) AND (t.requires_ss_outbound=0 OR n.ss_outbound_capable=1) AND n.os='linux' AND e.ownership='managed' AND t.revision>e.observed_revision AND t.sync_error='' AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched') AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) ORDER BY e.id LIMIT 3`, node)
+	rows, err := tx.QueryContext(ctx, `SELECT t.engine_id FROM engine_targets t JOIN engines e ON e.id=t.engine_id JOIN nodes n ON n.id=e.node_id WHERE e.node_id=? AND n.state='online' AND n.engine_capable=1 AND (t.requires_certificate=0 OR n.certificate_capable=1) AND (t.requires_hysteria2=0 OR n.hysteria2_capable=1) AND (t.requires_tuic=0 OR n.tuic_capable=1) AND (t.requires_ss_inbound=0 OR n.ss_inbound_capable=1) AND (t.requires_ss_outbound=0 OR n.ss_outbound_capable=1) AND n.os='linux' AND e.ownership='managed' AND t.revision>e.observed_revision AND t.sync_error='' AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched') AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) ORDER BY e.id LIMIT 3`, node)
 	if err != nil {
 		return false, err
 	}
@@ -219,7 +258,7 @@ func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node str
 		if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,'engine.apply',?,?,'queued','{}',?,?,?,10)`, task, node, "sync-"+task, t.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic) SELECT ?,engine_id,-1,command_encrypted,public_snapshot,credential_encrypted,'engine.apply',revision,'{}',requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic FROM engine_targets WHERE engine_id=?`, task, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_certificate) SELECT ?,engine_id,-1,command_encrypted,public_snapshot,credential_encrypted,'engine.apply',revision,'{}',requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_certificate FROM engine_targets WHERE engine_id=?`, task, id); err != nil {
 			return false, err
 		}
 		if err = audit(ctx, tx, t.Actor, "engine.sync", "engine", id); err != nil {

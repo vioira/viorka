@@ -51,7 +51,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		d := proxy.Draft{Version: 1, Services: []proxy.Service{}, UpdatedBy: actor, UpdatedAt: now()}
 		credentials := map[string]engineCredential{}
 		for _, service := range c.Services {
-			d.Services = append(d.Services, proxy.Service{CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName})
+			d.Services = append(d.Services, proxy.Service{CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName})
 			if c.Name != "realm" {
 				credentials[service.ID] = engineCredential{Protocol: service.Protocol, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
 			}
@@ -122,7 +122,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		if err = s.restoreEngineMetadata(ctx, tx, item.EngineID, c, &d); err != nil {
 			return err
 		}
-		target := engineTarget{ID: item.EngineID, Node: node, Actor: actor, Revision: int64(c.Revision), Command: c, Draft: d, Credentials: credentials}
+		target := engineTarget{recovered: true, ID: item.EngineID, Node: node, Actor: actor, Revision: int64(c.Revision), Command: c, Draft: d, Credentials: credentials}
 		if err = checkTargetPorts(ctx, tx, target); err != nil {
 			return err
 		}

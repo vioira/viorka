@@ -36,6 +36,14 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/nodes\/([^/]+)\/metrics\/history$/, 'nodeMetricHistory'],
   ['GET', /^\/nodes\/([^/]+)\/metrics\/trends$/, 'nodeMetricTrends'],
   ['GET', /^\/nodes\/([^/]+)\/tcp-probes\/history$/, 'nodeTCPProbeHistory'],
+  ['GET', /^\/certificates$/, 'listCertificates'],
+  ['GET', /^\/certificates\/scanner$/, 'getCertificateScanner'],
+  ['PUT', /^\/certificates\/scanner$/, 'updateCertificateScanner'],
+  ['POST', /^\/certificates\/scanner\/run$/, 'runCertificateScan'],
+  ['GET', /^\/certificates\/([^/]+)$/, 'getCertificate'],
+  ['PUT', /^\/certificates\/([^/]+)\/grants$/, 'setCertificateGrants'],
+  ['POST', /^\/certificates\/([^/]+)\/deploy$/, 'deployCertificate'],
+  ['POST', /^\/certificates\/([^/]+)\/nodes\/([^/]+)\/reconcile$/, 'reconcileCertificateNode'],
   ['GET', /^\/protocol-presets$/, 'listProtocolPresets'],
   ['GET', /^\/protocol-presets\/([^/]+)$/, 'getProtocolPreset'],
   ['GET', /^\/outbounds$/, 'listOutbounds'],
@@ -43,9 +51,14 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/subscription-recovery$/, 'listSubscriptionRecoveries'],
   ['GET', /^\/subscription-recovery\/([^/]+)$/, 'getSubscriptionRecovery'],
 ];
-export function browserOperation(method: string, path: string) {
+export function browserOperation(
+  method: string,
+  path: string,
+): { method: string; id?: string; task?: string; node_id?: string } | undefined {
   for (const [verb, pattern, operation] of operations) {
     const match = verb === method && pattern.exec(path);
+    if (match && operation === 'reconcileCertificateNode')
+      return { method: operation, id: match[1], node_id: match[2] };
     if (match) return { method: operation, id: match[1], ...(match[2] ? { task: match[2] } : {}) };
   }
 }

@@ -1,12 +1,15 @@
 package storage
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/rand"
+	"database/sql"
 	"encoding/base64"
 	"fmt"
 	"os"
+	"strconv"
 )
 
 func loadEngineKey(path string) ([]byte, error) {
@@ -58,6 +61,23 @@ func (s *Store) engineAEAD() (cipher.AEAD, error) {
 	return cipher.NewGCM(b)
 }
 func (s *Store) sealEngine(id string, b []byte) (string, error) {
+	return s.sealPayload("engine-v1:"+id, b)
+}
+func (s *Store) openEngine(id, encoded string) ([]byte, error) {
+	return s.openPayload("engine-v1:"+id, encoded)
+}
+
+func certificateAAD(id string, version int64) string {
+	return "cert-v1:" + id + ":v" + strconv.FormatInt(version, 10)
+}
+func (s *Store) sealCertificate(id string, version int64, raw []byte) (string, error) {
+	return s.sealPayload(certificateAAD(id, version), raw)
+}
+func (s *Store) openCertificate(id string, version int64, encoded string) ([]byte, error) {
+	return s.openPayload(certificateAAD(id, version), encoded)
+}
+
+func (s *Store) sealPayload(aad string, b []byte) (string, error) {
 	a, e := s.engineAEAD()
 	if e != nil {
 		return "", e
@@ -66,16 +86,41 @@ func (s *Store) sealEngine(id string, b []byte) (string, error) {
 	if _, e = rand.Read(nonce); e != nil {
 		return "", e
 	}
-	return base64.RawStdEncoding.EncodeToString(a.Seal(nonce, nonce, b, []byte("engine-v1:"+id))), nil
+	return base64.RawStdEncoding.EncodeToString(a.Seal(nonce, nonce, b, []byte(aad))), nil
 }
-func (s *Store) openEngine(id, encoded string) ([]byte, error) {
+func (s *Store) openPayload(aad, encoded string) ([]byte, error) {
 	a, e := s.engineAEAD()
 	if e != nil {
 		return nil, e
 	}
 	b, e := base64.RawStdEncoding.DecodeString(encoded)
 	if e != nil || len(b) < a.NonceSize() {
-		return nil, fmt.Errorf("invalid encrypted engine payload")
+		return nil, fmt.Errorf("invalid encrypted payload")
 	}
-	return a.Open(nil, b[:a.NonceSize()], b[a.NonceSize():], []byte("engine-v1:"+id))
+	return a.Open(nil, b[:a.NonceSize()], b[a.NonceSize():], []byte(aad))
+}
+
+// A database may predate either table. Check for encrypted rows before
+// creating a replacement key, including on the first open after an upgrade.
+func checkSecretTables(ctx context.Context, db *sql.DB, tableQuery string) error {
+	for _, check := range []struct{ table, query, name string }{
+		{"alert_channels", "SELECT EXISTS(SELECT 1 FROM alert_channels WHERE secret_encrypted!='')", "notification"},
+		{"certificate_versions", "SELECT EXISTS(SELECT 1 FROM certificate_versions WHERE privkey_encrypted!='')", "certificate"},
+	} {
+		var exists bool
+		if err := db.QueryRowContext(ctx, tableQuery, check.table).Scan(&exists); err != nil {
+			return err
+		}
+		if !exists {
+			continue
+		}
+		var encrypted bool
+		if err := db.QueryRowContext(ctx, check.query).Scan(&encrypted); err != nil {
+			return err
+		}
+		if encrypted {
+			return fmt.Errorf("%s encryption key missing; restore the matching key before opening this database", check.name)
+		}
+	}
+	return nil
 }

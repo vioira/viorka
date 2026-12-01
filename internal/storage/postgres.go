@@ -68,7 +68,7 @@ func OpenPostgres(ctx context.Context, connectionURL, path string) (*Store, erro
 	}
 	keyPath := absolute + ".engine-key"
 	if _, err = os.Lstat(keyPath); os.IsNotExist(err) {
-		if e := checkAlertKey(ctx, db, "SELECT to_regclass('alert_channels') IS NOT NULL"); e != nil {
+		if e := checkSecretTables(ctx, db, "SELECT to_regclass(?) IS NOT NULL"); e != nil {
 			return nil, e
 		}
 		var exists bool

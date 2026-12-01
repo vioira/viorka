@@ -29,6 +29,33 @@ for file in examples:
     if data['type'] in payload_types:
         sub={'$ref':'#/$defs/'+payload_types[data['type']], '$defs':schema['$defs']}
         Draft202012Validator(sub, format_checker=FORMATS).validate(data['payload'])
+# Certificate material is legal only in a typed sync dispatch. Check the
+# operation and result unions here as the model generator only emits structs.
+dispatch_schema = Draft202012Validator({'$ref': '#/$defs/TaskDispatch', '$defs': schema['$defs']}, format_checker=FORMATS)
+base = dict(task_id='task', resource_kind='certificate', resource_id='cert_edge',
+            deadline_at='2026-12-01T00:00:45Z', idempotency_key='cert-edge-v1', attempt=1)
+sync = dict(certificate_id='cert_edge', version=1, leaf_sha256='a' * 64,
+            fullchain_pem='chain fixture', privkey_pem='key fixture',
+            engines=[dict(name='sing-box', engine_id='eng-one', expected_revision=1, run_intent='stopped', service_ids=['service'])])
+inspect = dict(certificate_ids=['cert_edge'], probe_handshakes=True)
+sync_task = dict(base, operation='certificate.sync', certificate_sync=sync)
+inspect_task = dict(base, operation='certificate.inspect', certificate_inspect=inspect)
+dispatch_schema.validate(sync_task)
+dispatch_schema.validate(inspect_task)
+dispatch_schema.validate(dict(sync_task, certificate_sync=dict(sync, engines=[])))
+for invalid in (dict(sync_task, operation='node.inspect'), dict(inspect_task, certificate_sync=sync),
+                dict(sync_task, attempt=0), dict(sync_task, resource_kind='engine'),
+                dict(inspect_task, certificate_inspect=dict(inspect, certificate_ids=[])), dict(sync_task, certificate_sync=dict(sync, privkey_pem='k' * 16385)),
+                dict(inspect_task, certificate_inspect=dict(inspect, certificate_ids=['../cert']))):
+    assert not dispatch_schema.is_valid(invalid), 'invalid certificate dispatch was accepted'
+
+reply_schema = Draft202012Validator({'$ref': '#/$defs/TaskReply', '$defs': schema['$defs']})
+reply = dict(task_id='task', attempt=1, resource_id='cert_edge', state='succeeded',
+             certificate_inspect_result=dict(certificates=[]))
+reply_schema.validate(reply)
+assert not reply_schema.is_valid(dict(reply, state='accepted')), 'ACK accepted certificate observations'
+assert not reply_schema.is_valid(dict(reply, certificate_inspect_result=dict(certificates=[], privkey_pem='key'))), 'reply accepted private material'
+
 # Legacy proxy.apply example remains valid schema, but is not an authorized M0 operation.
 assert json.loads((root/'api/agent/v1/examples/task.dispatch.json').read_text())['payload']['operation']=='proxy.apply'
 print(f'Agent envelope and typed payload schemas: {len(examples)} examples OK')

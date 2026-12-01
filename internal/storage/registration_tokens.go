@@ -67,7 +67,7 @@ func (s *Store) ResetEnrollment(ctx context.Context, actor, hash string, v auth.
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET state='pending',agent_management_connected=0,agent_update_capable=0,agent_update_delivery=0,agent_update_proxy='',agent_auto_update=0,agent_update_last_target='',origin_capable=-1,origin_migration='',offline_alert_since=NULL,enrollment_token_hash=?,enrollment_expires_at=?,enrollment_used_at=NULL,enrollment_revoked_at=NULL WHERE id=?`, hash, at(v.ExpiresAt), v.ID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET state='pending',certificate_capable=0,agent_management_connected=0,agent_update_capable=0,agent_update_delivery=0,agent_update_proxy='',agent_auto_update=0,agent_update_last_target='',origin_capable=-1,origin_migration='',offline_alert_since=NULL,enrollment_token_hash=?,enrollment_expires_at=?,enrollment_used_at=NULL,enrollment_revoked_at=NULL WHERE id=?`, hash, at(v.ExpiresAt), v.ID); err != nil {
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id,restored_at,state,requested_by,reason)
@@ -77,6 +77,9 @@ func (s *Store) ResetEnrollment(ctx context.Context, actor, hash string, v auth.
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE engines SET status='unknown',version=NULL,observed_at='',observed_revision=0 WHERE node_id=? AND ownership='managed'`, v.ID); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state='restore_pending',observed_version=0,observed_leaf_sha256='',service_results_json='[]',staged_version=0,active_task_id='',last_error_code='',next_retry_at='',attempts=0,updated_at=? WHERE node_id=?`, now(), v.ID); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, actor, "node.enrollment.reset", "node", v.ID); err != nil {

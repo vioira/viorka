@@ -46,7 +46,7 @@ func engineAccess(ctx context.Context, q engineQuery, actor, node string, manage
 	return nil
 }
 
-const engineColumns = `(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
+const engineColumns = `(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
  WHEN n.state='online' AND (n.engine_capable=0 OR n.os!='linux' OR n.arch NOT IN ('amd64','arm64')) THEN 'unsupported'
  WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'pending' END
  FROM subscription_restore_engines r JOIN nodes n ON n.id=e.node_id LEFT JOIN tasks t ON t.id=r.task_id
@@ -58,7 +58,7 @@ const engineColumns = `(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.Hysteria2Capable, &e.TUICCapable, &e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.CertificateCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}
@@ -176,6 +176,11 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		d.Services[i] = proxy.ResolvePreset(service, p.Config)
 	}
 	for _, svc := range d.Services {
+		if svc.CertificateSource == "panel" && !svc.PendingDelete {
+			if err := validateDraftCertificate(ctx, tx, e, svc); err != nil {
+				return proxy.Draft{}, err
+			}
+		}
 		if !svc.PendingDelete && (svc.Protocol == "hysteria2" && !e.Hysteria2Capable || svc.Protocol == "tuic" && !e.TUICCapable) {
 			return proxy.Draft{}, proxy.ErrQUICUnavailable
 		}

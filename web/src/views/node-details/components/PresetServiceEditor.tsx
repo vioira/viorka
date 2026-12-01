@@ -7,6 +7,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
+import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 
 export function referenceService(
@@ -16,11 +17,13 @@ export function referenceService(
 ): EngineService {
   const split = preset.config.target.lastIndexOf(':');
   const vless = preset.config.protocol === 'vless';
+  const quic = isQuicProtocol(preset.config.protocol);
   return {
     ...service,
     preset_id: preset.id,
     protocol: preset.config.protocol === 'vless' ? undefined : preset.config.protocol,
-    certificate_id: isQuicProtocol(preset.config.protocol) ? service.certificate_id : undefined,
+    certificate_source: quic ? service.certificate_source : undefined,
+    certificate_id: quic ? service.certificate_id : undefined,
     method: preset.config.method,
     port_override: undefined,
     target_override: undefined,
@@ -72,8 +75,20 @@ export default function PresetServiceEditor({
   const publicPort = followServicePort ? listenPort : value.public_port;
   const { toast } = useToastStack();
   const quic = isQuicProtocol(preset?.config.protocol);
+  const certificateCapable = Boolean(capabilities.certificate_capable);
+  const certSource: 'local' | 'panel' =
+    value.certificate_source ??
+    (!certificateCapable || (editing && value.certificate_id) ? 'local' : 'panel');
   const target = value.target_override ?? preset?.config.target ?? '';
   const serverName = value.sni_override ?? preset?.config.server_name ?? '';
+  const needsPanelCertificate = quic && certSource === 'panel';
+  const candidates = useCertificateCandidates(
+    nodeId,
+    serverName,
+    certificateCapable && needsPanelCertificate,
+    value.certificate_id,
+  );
+  const certificateReady = !needsPanelCertificate || candidates.selected;
   const [resetKey, setResetKey] = useState(0);
   const ready = preset !== null && !presetIssue(preset, engine, capabilities);
   const targetOverridden = value.target_override !== undefined || value.sni_override !== undefined;
@@ -99,7 +114,12 @@ export default function PresetServiceEditor({
               <Button type="button" variant="ghost" onClick={onClose}>
                 取消
               </Button>
-              <Button type="submit" variant="primary" form={formId} disabled={!ready}>
+              <Button
+                type="submit"
+                variant="primary"
+                form={formId}
+                disabled={!ready || !certificateReady}
+              >
                 {editing ? '更新草稿' : '加入草稿'}
               </Button>
             </div>
@@ -117,14 +137,26 @@ export default function PresetServiceEditor({
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready || !preset) return;
-            if (quic && !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')) {
-              toast({
-                id: 'engine-service-validation',
-                type: 'error',
-                title: '请填写节点证书标识',
-                description: '标识须为 1 至 64 位字母、数字、下划线或连字符。',
-              });
-              return;
+            if (quic) {
+              if (certSource === 'panel') {
+                if (!certificateReady) {
+                  toast({
+                    id: 'engine-service-validation',
+                    type: 'error',
+                    title: '请选择面板证书',
+                    description: '请选择覆盖当前 SNI 且已授权到此节点的证书。',
+                  });
+                  return;
+                }
+              } else if (!/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')) {
+                toast({
+                  id: 'engine-service-validation',
+                  type: 'error',
+                  title: '请填写节点证书标识',
+                  description: '标识须为 1 至 64 位字母、数字、下划线或连字符。',
+                });
+                return;
+              }
             }
             if (preset.config.protocol === 'vless' && !serverName) {
               toast({
@@ -154,6 +186,8 @@ export default function PresetServiceEditor({
             }
             onSave({
               ...value,
+              certificate_source: quic ? certSource : undefined,
+              certificate_id: quic ? (value.certificate_id ?? '').trim() : undefined,
               name: value.name.trim(),
               listen_host: value.listen_host.trim(),
               server_name: serverName,
@@ -275,13 +309,16 @@ export default function PresetServiceEditor({
 
           {quic && (
             <div className="min-w-0 border-t border-border-subtle pt-4">
-              <Input
-                label="节点证书标识"
-                description="填写节点证书目录中的名称，例如 edge。"
-                className="font-mono"
-                value={value.certificate_id ?? ''}
-                maxLength={64}
-                onChange={(event) => setValue({ ...value, certificate_id: event.target.value })}
+              <CertificateSelector
+                candidates={candidates}
+                serverName={serverName}
+                certificateCapable={certificateCapable}
+                source={certSource}
+                certificateId={value.certificate_id ?? ''}
+                disabled={!ready}
+                onChange={({ certificate_source, certificate_id }) =>
+                  setValue((old) => ({ ...old, certificate_source, certificate_id }))
+                }
               />
             </div>
           )}

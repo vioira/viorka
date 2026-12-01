@@ -97,7 +97,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	draft := proxy.Draft{Version: e.Draft.Version, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
 	credentials := map[string]engineCredential{}
 	for _, service := range command.Services {
-		v := proxy.Service{CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
+		v := proxy.Service{CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
 		for _, old := range oldTarget.Draft.Services {
 			if old.ID == service.ID {
 				v.PublicHost, v.PublicPort = old.PublicHost, old.PublicPort
@@ -169,7 +169,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 			}
 		}
 	}
-	target := engineTarget{ID: id, Node: node, Actor: actor, Revision: int64(command.Revision), Command: command, Draft: draft, Credentials: credentials}
+	target := engineTarget{recovered: true, ID: id, Node: node, Actor: actor, Revision: int64(command.Revision), Command: command, Draft: draft, Credentials: credentials}
 	// The old reservations came from the restored snapshot. Replace them with
 	// the observed listeners and retain non-conflicting draft reservations.
 	if _, err = tx.ExecContext(ctx, `DELETE FROM engine_port_reservations WHERE engine_id=?`, id); err != nil {

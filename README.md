@@ -92,7 +92,7 @@ viorka/
 | [入门指南](docs/GETTING_STARTED.md) | 本地启动、环境变量、管理员初始化、PostgreSQL、批量注册与验证 |
 | [架构总览](docs/ARCHITECTURE.md) | 双仓库边界、模块职责、通信拓扑、版本策略与当前未实现范围 |
 | [部署与运维手册](docs/DEPLOYMENT.md) | Docker Compose、TLS 与 Nginx 回源、备份/S3/恢复、GeoIP、中转探测点 |
-| [数据模型与存储](docs/DATABASE.md) | SQLite / PostgreSQL 配置、70 张业务表、迁移、加密密钥与快照恢复 |
+| [数据模型与存储](docs/DATABASE.md) | SQLite / PostgreSQL 配置、78 张业务表、迁移、加密密钥与快照恢复 |
 | [安全设计](docs/SECURITY.md) | 会话/CSRF/Passkey、RBAC 与节点授权、Agent 信任边界与静态加密 |
 | [Agent 通信协议](docs/PROTOCOL.md) | 注册/重注册、Challenge-Response 会话、WSS 帧约束、能力协商与 Origin 迁移 |
 | [浏览器统一 WebSocket](docs/BROWSER_WS.md) | `/api/v1/ws`（`viorka.browser.v1`）握手、RPC 白名单与多路订阅 |

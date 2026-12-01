@@ -98,7 +98,9 @@ export default function EngineServiceTable({
             {service.protocol === 'shadowsocks'
               ? '加密方式'
               : isQuicProtocol(service.protocol)
-                ? '证书标识'
+                ? service.certificate_source === 'panel'
+                  ? '面板证书'
+                  : '本地证书'
                 : '目标'}
           </dt>
           <dd className="font-mono">

@@ -6,10 +6,12 @@ import (
 	"net/netip"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
 type Config struct {
+	CertificatesDir                                                                     string
 	RelayProbeSource, RelayProbeAuthFile                                                string
 	ProxyTerminatesTLS                                                                  bool
 	WebDir                                                                              string
@@ -35,6 +37,13 @@ func FromEnv() (Config, error) {
 		return values[key]
 	}
 	c := Config{GeoIPDatabase: get("VIORKA_GEOIP_DATABASE"), ListenAddr: get("VIORKA_LISTEN"), DatabasePath: get("VIORKA_DATABASE"), Origin: get("VIORKA_ORIGIN"), AdminUsername: get("VIORKA_ADMIN_USERNAME"), AdminPasswordFile: get("VIORKA_ADMIN_PASSWORD_FILE"), TLSCert: get("VIORKA_TLS_CERT"), TLSKey: get("VIORKA_TLS_KEY")}
+	c.CertificatesDir = get("VIORKA_CERTIFICATES_DIR")
+	if c.CertificatesDir != "" {
+		info, err := os.Lstat(c.CertificatesDir)
+		if !filepath.IsAbs(c.CertificatesDir) || filepath.Clean(c.CertificatesDir) != c.CertificatesDir || err != nil || !info.IsDir() {
+			return c, fmt.Errorf("VIORKA_CERTIFICATES_DIR must be a clean absolute path to a non-symlink directory")
+		}
+	}
 	c.RelayProbeSource = get("VIORKA_RELAY_PROBE_SOURCE")
 	c.RelayProbeAuthFile = get("VIORKA_RELAY_PROBE_AUTH_FILE")
 	c.WebDir = get("VIORKA_WEB_DIR")

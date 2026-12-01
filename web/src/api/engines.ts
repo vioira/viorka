@@ -4,6 +4,7 @@ import { taskStates } from './node-tasks';
 import type { EngineRouting } from './outbounds';
 export interface EngineService {
   protocol?: 'shadowsocks' | 'hysteria2' | 'tuic';
+  certificate_source?: 'local' | 'panel';
   certificate_id?: string;
   method?: string;
   preset_id?: string;
@@ -32,6 +33,7 @@ export interface EngineDraft {
 export interface EngineRecord {
   hysteria2_capable?: boolean;
   tuic_capable?: boolean;
+  certificate_capable?: boolean;
   reenrollment_check?: '' | 'pending' | 'unsupported' | 'failed' | 'mismatch';
   published_draft: EngineDraft | null;
   published_revision: number;

@@ -72,6 +72,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	if id == "engineAction" {
 		op.Responses["200"] = &huma.Response{Description: "Panel metadata applied; no Agent task created", Content: map[string]*huma.MediaType{"application/json": {Schema: schema(EngineLocalApplyResponse{})}}}
 	}
+	if strings.Contains(path, "{nodeId}") {
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "nodeId", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
+	}
 	if strings.Contains(path, "{id}") {
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "id", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
 	}
@@ -250,9 +253,20 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 401, 403, 409, 429, 503)
 		op.Description += "WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login requires username. Ceremony failures require a new begin."
 
+	case "listCertificates":
+		for _, key := range []string{"after", "source", "status", "query", "node_id", "sni"} {
+			op.Parameters = append(op.Parameters, &huma.Param{Name: key, In: "query", Schema: &huma.Schema{Type: "string"}})
+		}
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Minimum: ptrFloat(1), Maximum: ptrFloat(100), Default: 50}})
+		errors = append(errors, 400)
+	case "deployCertificate", "reconcileCertificateNode":
+		op.RequestBody.Required = false
+		errors = append(errors, 404, 409)
+	case "getCertificate", "setCertificateGrants", "deleteCertificate", "previewCertificateVersion", "uploadCertificateVersion", "createCertificate", "updateCertificateScanner", "runCertificateScan":
+		errors = append(errors, 400, 404, 409)
 	case "listProtocolPresets", "createProtocolPreset", "getProtocolPreset", "previewProtocolPreset", "updateProtocolPreset":
 		errors = append(errors, 400, 404, 409)
-		op.Description += "Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. Services reference a node-local certificate identifier. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
+		op.Description += "Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
 		if id == "createProtocolPreset" {
 			op.Description += " Empty REALITY short_ids generates and persists two distinct 16-character hexadecimal IDs; supplied IDs are preserved."
 		}
@@ -438,6 +452,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 
 func operationSummary(id string) string {
 	return map[string]string{
+		"listCertificates": "List certificate metadata", "getCertificate": "Read certificate versions and scoped deployments", "createCertificate": "Import a certificate and private key", "previewCertificateVersion": "Validate a certificate version and its impact", "uploadCertificateVersion": "Save a confirmed certificate version", "deleteCertificate": "Delete an unused certificate", "setCertificateGrants": "Replace certificate node grants", "deployCertificate": "Select a certificate deployment target", "reconcileCertificateNode": "Request node certificate reconciliation", "getCertificateScanner": "Read certificate scanner settings and history", "updateCertificateScanner": "Set daily certificate scan schedule", "runCertificateScan": "Scan the certificate import directory",
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
 		"checkRealityTarget":    "Check a REALITY TLS handshake target",
 		"realityProbeOptions":   "List REALITY candidates and available probe nodes",

@@ -12,6 +12,7 @@ import (
 	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
+	"strings"
 	"time"
 )
 
@@ -174,6 +175,18 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	return &d, commit()
 }
 func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) error {
+	if v.Attempt != 0 && (v.CertificateSyncResult != nil || v.CertificateInspectResult != nil || strings.HasPrefix(v.ResourceID, "cert_")) {
+		var certificateTask bool
+		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND node_id=? AND task_type IN ('certificate.sync','certificate.inspect'))`, v.TaskID, node).Scan(&certificateTask); err != nil {
+			return err
+		}
+		if certificateTask {
+			return s.replyCertificate(ctx, node, kind, v)
+		}
+	}
+	if v.CertificateSyncResult != nil || v.CertificateInspectResult != nil {
+		return auth.ErrInvalid
+	}
 	if v.UpdateDiagnostic != nil && (v.AgentUpdate == nil || v.ResourceID != node) {
 		return auth.ErrInvalid
 	}
@@ -314,7 +327,10 @@ func (s *Store) Expire(ctx context.Context) error {
 	if err == nil {
 		_, err = s.db.ExecContext(ctx, `UPDATE managed_engine_recoveries SET snapshot_encrypted='' WHERE snapshot_encrypted!='' AND task_id IN (SELECT id FROM tasks WHERE deadline_at<=?)`, now())
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return s.expireCertificateTasks(ctx)
 }
 
 // Tasks returns this node's tasks newest first, using an exclusive task ID cursor.
@@ -367,7 +383,7 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 	if result.Valid {
 		task.Result = json.RawMessage(result.String)
 	}
-	if task.State == "failed" {
+	if task.State == "failed" || task.State == "rolled_back" {
 		if result.Valid {
 			var reply v1.TaskReply
 			if err := json.Unmarshal(task.Result, &reply); err != nil {
@@ -375,7 +391,7 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 			}
 			lastError = reply.ErrorCode
 		}
-		if v1.EngineErrorCode(lastError) {
+		if v1.EngineErrorCode(lastError) || v1.CertificateErrorCode(lastError) {
 			task.ErrorCode = lastError
 		}
 		switch lastError {

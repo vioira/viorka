@@ -1,0 +1,12 @@
+DROP TABLE certificate_alerts;
+DROP TABLE certificate_scan_items;
+DROP TABLE certificate_scan_runs;
+DROP TABLE certificate_scan_settings;
+DROP TABLE certificate_deployments;
+DROP TABLE certificate_node_grants;
+DROP TABLE certificate_versions;
+DROP FUNCTION protect_certificate_version();
+DROP TABLE certificates;
+ALTER TABLE engine_operations DROP COLUMN requires_certificate;
+ALTER TABLE engine_targets DROP COLUMN requires_certificate;
+ALTER TABLE nodes DROP COLUMN certificate_capable;

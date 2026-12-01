@@ -4,6 +4,7 @@ import ProxyLayout from '@/layouts/ProxyLayout';
 import SectionLayout from '@/layouts/SectionLayout';
 import AcceptInvitationPage from '@/views/accept-invitation';
 import AuditLogsPage from '@/views/audit-logs';
+import CertificatesPage from '@/views/certificates';
 import HomePage from '@/views/home';
 import LoginPage from '@/views/login';
 import NodeDetailsPage from '@/views/node-details';
@@ -95,6 +96,7 @@ export const router = createBrowserRouter([
               { path: 'services', Component: ProxyServicesPage },
               { path: 'relays', Component: RelayRoutesPage },
               { path: 'protocol-presets', Component: ProtocolPresetsPage },
+              { path: 'certificates', Component: CertificatesPage },
               {
                 path: 'protocol-presets/new',
                 Component: NewProtocolPresetPage,

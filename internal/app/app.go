@@ -94,6 +94,9 @@ func Run(cfg config.Config) error {
 			}
 		}
 	}()
+	store.ConfigureCertificateDirectory(cfg.CertificatesDir)
+	certificateDone := make(chan struct{})
+	go func() { defer close(certificateDone); store.RunCertificateSchedule(background) }()
 	publicDone := make(chan struct{})
 	go func() { defer close(publicDone); store.RunRelayPublicProbes(background, publicChecker) }()
 	updatesDone := make(chan struct{})
@@ -104,6 +107,7 @@ func Run(cfg config.Config) error {
 	go func() { defer close(backupDone); backups.RunSchedule(background, settings.New(store)) }()
 	defer func() {
 		finish()
+		<-certificateDone
 		<-updatesDone
 		<-backgroundDone
 		<-backupDone

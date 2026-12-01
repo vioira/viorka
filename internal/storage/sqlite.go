@@ -19,10 +19,12 @@ import (
 )
 
 type Store struct {
-	relayProbeCursor atomic.Pointer[string]
-	hasMetricRules   atomic.Bool
-	alertConfigMu    sync.Mutex
-	alertReadings    alertReadingCache
+	certificateDir    string
+	certificateScanMu sync.Mutex
+	relayProbeCursor  atomic.Pointer[string]
+	hasMetricRules    atomic.Bool
+	alertConfigMu     sync.Mutex
+	alertReadings     alertReadingCache
 
 	db        *sql.DB
 	events    *realtime.Hub
@@ -61,7 +63,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if _, keyErr := os.Lstat(absolute + ".engine-key"); os.IsNotExist(keyErr) {
-		if e := checkAlertKey(ctx, db, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='alert_channels')"); e != nil {
+		if e := checkSecretTables(ctx, db, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)"); e != nil {
 			db.Close()
 			return nil, e
 		}

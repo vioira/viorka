@@ -18,7 +18,7 @@ import (
 const nodeSelect = `SELECT id,name,domain,kind,state,coalesce(last_seen_at,''),coalesce(os,''),
   coalesce(arch,''),coalesce(agent_version,''),coalesce(inventory_json,''),
   geo_country_code,geo_subdivision,geo_city,origin_migration,uptime_seconds,uptime_sampled_at,
-  billing_revision,price_minor,coalesce(currency,''),period_months,rental_expires_at,observed_cpu_cores FROM nodes`
+  billing_revision,price_minor,coalesce(currency,''),period_months,rental_expires_at,observed_cpu_cores,certificate_capable FROM nodes`
 
 func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	var n inventory.Node
@@ -26,7 +26,7 @@ func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	var minor *int64
 	err := row.Scan(&n.ID, &n.Name, &n.Domain, &n.Kind, &n.State, &n.LastSeenAt, &n.OS, &n.Arch, &n.AgentVersion, &raw,
 		&n.Location.CountryCode, &n.Location.Subdivision, &n.Location.City, &n.OriginMigration,
-		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores)
+		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable)
 	if err == nil {
 		n.Billing.SetMinorUnits(minor)
 		if raw != "" {
@@ -65,9 +65,9 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 		return err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, `UPDATE nodes SET state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,relay_probe_capable=?,engine_recovery_capable=?,origin_capable=?,
+	r, err := tx.ExecContext(ctx, `UPDATE nodes SET state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,certificate_capable=?,relay_probe_capable=?,engine_recovery_capable=?,origin_capable=?,
  origin_migration=CASE WHEN origin_migration='' THEN '' WHEN ?=0 THEN 'upgrade_required'
- WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, now(), h.OS, h.Arch, h.AgentVersion, h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.EngineCapability), slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
+ WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, now(), h.OS, h.Arch, h.AgentVersion, h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.EngineCapability), slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
 	if err != nil {
 		return err
 	}
@@ -78,6 +78,17 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	// A reconnecting worker can immediately reconcile the immutable update
 	// receipt. Re-delivery preserves the original attempt and deadline.
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET lease_until=NULL WHERE node_id=? AND task_type='agent.update' AND state IN ('dispatched','accepted')`, node); err != nil {
+		return err
+	}
+	// Reconnects fence an interrupted certificate mutation. The current
+	// authenticated Agent must report its actual files and published services.
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET lease_until=? WHERE node_id=? AND task_type IN ('certificate.sync','certificate.inspect') AND state IN ('dispatched','accepted')`, now(), node); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state='cancelled',updated_at=? WHERE node_id=? AND task_type='certificate.sync' AND state='queued'`, now(), node); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state=CASE WHEN state='restore_pending' THEN state ELSE 'unknown' END,staged_version=0,next_retry_at='',attempts=0,updated_at=? WHERE node_id=? AND active_task_id=''`, now(), node); err != nil {
 		return err
 	}
 	changed, err := recoverOfflineRules(ctx, tx, node, time.Now())

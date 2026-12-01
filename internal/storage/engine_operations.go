@@ -331,7 +331,13 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred.ShortIDs = shortIDs
 			}
 			credentials[v.ID] = cred
-			cmd.Services = append(cmd.Services, &v1.EngineService{CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)})
+			service := &v1.EngineService{CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
+			if v.CertificateSource == "panel" {
+				if err = bindPanelCertificate(ctx, tx, e, v, service); err != nil {
+					return scheduler.Task{}, err
+				}
+			}
+			cmd.Services = append(cmd.Services, service)
 		}
 		if err = proxy.ValidateDraft(name, e.Draft); err != nil {
 			return scheduler.Task{}, err
@@ -379,7 +385,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			if err = audit(ctx, tx, actor, "engine.metadata.apply", "engine", id); err != nil {
 				return scheduler.Task{}, err
 			}
-			return scheduler.Task{}, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node}, realtime.Change{Kind: "engines", NodeID: node, EngineID: id})
+			return scheduler.Task{}, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node}, realtime.Change{Kind: "engines", NodeID: node, EngineID: id}, certChanged(""))
 		}
 		if err = checkTargetPorts(ctx, tx, target); err != nil {
 			return scheduler.Task{}, err
@@ -397,6 +403,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, readErr
 		}
 		if readErr == nil && target.Revision > e.ObservedRevision {
+			target.preserveCertificates = true
 			target.Command.RunIntent = cmd.RunIntent
 			target.Revision = int64(cmd.Revision) + 1
 			target.Actor = actor
@@ -409,7 +416,11 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	if err != nil {
 		return scheduler.Task{}, err
 	}
-	if err = s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: taskID}, realtime.Change{Kind: "engines", NodeID: node, EngineID: id}); err != nil {
+	changes := []realtime.Change{{Kind: "tasks", NodeID: node, TaskID: taskID}, {Kind: "engines", NodeID: node, EngineID: id}}
+	if a.Operation == "engine.apply" {
+		changes = append(changes, certChanged(""))
+	}
+	if err = s.commitChanges(tx, changes...); err != nil {
 		return scheduler.Task{}, err
 	}
 	return s.Task(ctx, taskID)
@@ -454,7 +465,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_certificate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), cmd.UsesPanelCertificate(), active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

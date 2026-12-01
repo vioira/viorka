@@ -59,7 +59,9 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 ## Hysteria2 与 TUIC v5
 
-在协议配置中填写默认 UDP 端口及证书域名（SNI）。节点服务引用预设后填写本地证书标识。
+在协议配置中填写默认 UDP 端口及证书域名（SNI）。节点协商 `engine.certificate.v1` 后，可以为服务选择覆盖该 SNI、已获节点授权的面板证书。原有服务也可继续使用本地证书标识。
+
+管理员可在「证书管理」上传证书链和私钥，也可配置 `VIORKA_CERTIFICATES_DIR`，按一级子目录导入。手动续期先预览已发布服务的影响范围，再选择保存或部署。相同内容跳过重复轮换。离线节点在重连后核对目标，停止的引擎维持停止。部署结果按服务展示握手指纹和版本；握手失败时，Agent 尝试恢复仍有效且未撤销的旧版本。
 
 默认目录为 `/etc/viorka-agent/certificates`，可在 Agent 进程本地通过 `VIORKA_ENGINE_TLS_DIR` 指定其他绝对目录。每个证书标识对应一个子目录，例如 `edge`。将可信证书链保存为 `edge/fullchain.pem`，配对私钥保存为 `edge/privkey.pem`（0600）。目录由管理员管理，禁止组或其他用户写入，证书与私钥使用常规文件。首次配置后重新连接 Agent，使 Panel 取得 UDP 入站能力。签发与续期由节点管理员负责。
 

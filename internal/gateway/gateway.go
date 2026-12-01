@@ -285,6 +285,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		}
 		ack.KnownCPUCores = &cores
 	}
+	certificates, canDispatchCertificates := g.repo.(interface {
+		ClaimCertificate(context.Context, string) (*v1.TaskDispatch, error)
+	})
+	ack.CertificateManagement = canDispatchCertificates && v1.SupportsCertificateManagement(h)
 	ack.RealityProbe = slices.Contains(h.Capabilities, v1.RealityProbeCapability)
 	helloReply := v1.Message("system.hello_ack", node, auth.Random(), ack)
 	if err = send(helloReply); err != nil {
@@ -341,6 +345,14 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		defer endpointChanges.Close()
 		endpointWake = endpointChanges.Wake
 	}
+	canInspectNode := slices.Contains(h.Capabilities, "node.inspect")
+	canManageEngine := slices.Contains(h.Capabilities, v1.EngineCapability)
+	canUpdate := slices.Contains(h.Capabilities, v1.AgentUpdateCapability)
+	ssOutbound := slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability)
+	relayProbe := slices.Contains(h.Capabilities, v1.RelayProbeCapability)
+	ssInbound := slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability)
+	hysteria2 := slices.Contains(h.Capabilities, v1.Hysteria2Capability)
+	tuic := slices.Contains(h.Capabilities, v1.TUICCapability)
 	var nextEndpointSync time.Time
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
@@ -472,7 +484,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				} else {
 					decodeErr = v1.Decode(e.Payload, &reply)
 				}
-				if decodeErr != nil || e.CorrelationID != reply.TaskID || e.Revision != nil {
+				if decodeErr != nil || e.CorrelationID != reply.TaskID || e.Revision != nil || (!ack.CertificateManagement && (reply.CertificateSyncResult != nil || reply.CertificateInspectResult != nil)) {
 					return
 				}
 				if err = g.repo.Reply(ctx, node, e.Type, reply); err != nil && !errors.Is(err, auth.ErrConflict) {
@@ -504,21 +516,25 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			if _, _, err = g.auth.Authenticate(ctx, token); err != nil {
 				return
 			}
-			canInspectNode := slices.Contains(h.Capabilities, "node.inspect")
-			canManageEngine := slices.Contains(h.Capabilities, v1.EngineCapability)
-			canUpdate := slices.Contains(h.Capabilities, v1.AgentUpdateCapability)
 			if canInspectNode || canManageEngine || canUpdate {
 				var task *v1.TaskDispatch
 				var e error
-				if canManageEngine {
+				if ack.CertificateManagement {
+					task, e = certificates.ClaimCertificate(ctx, node)
+				}
+				if e == nil && task == nil && canManageEngine {
 					if repo, ok := g.repo.(interface {
+						ClaimEngineInboundsWithCertificates(context.Context, string, bool, bool, bool, bool, bool, bool) (*v1.TaskDispatch, error)
+					}); ok {
+						task, e = repo.ClaimEngineInboundsWithCertificates(ctx, node, ssOutbound, relayProbe, ssInbound, hysteria2, tuic, ack.CertificateManagement)
+					} else if repo, ok := g.repo.(interface {
 						ClaimEngineInbounds(context.Context, string, bool, bool, bool, bool, bool) (*v1.TaskDispatch, error)
 					}); ok {
-						task, e = repo.ClaimEngineInbounds(ctx, node, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability))
+						task, e = repo.ClaimEngineInbounds(ctx, node, ssOutbound, relayProbe, ssInbound, hysteria2, tuic)
 					} else if repo, ok := g.repo.(interface {
 						ClaimEngineOperations(context.Context, string, bool) (*v1.TaskDispatch, error)
 					}); ok {
-						task, e = repo.ClaimEngineOperations(ctx, node, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability))
+						task, e = repo.ClaimEngineOperations(ctx, node, ssOutbound)
 					}
 				}
 				if e != nil {

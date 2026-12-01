@@ -77,7 +77,9 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
 
-QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v1`。服务携带 `certificate_id`、SNI 和独立密码，TUIC v5 另带 UUID。证书标识仅引用节点本地预置的证书。
+QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v1`。服务携带 `certificate_id`、SNI 和独立密码，TUIC v5 另带 UUID。本地证书按该标识读取节点预置的证书和私钥。
+
+集中证书协议定义了能力 `engine.certificate.v1`、任务 `certificate.sync` 和 `certificate.inspect`。面板证书引用使用 `certificate_source=panel`、`certificate_version` 和叶子证书 DER 的 `certificate_sha256`。旧本地证书的下发省略这三个字段。Agent 宣告能力且 Panel 在 hello_ack 确认 `certificate_management` 后，才接受版本化证书任务。Panel 只向获授权的节点发送证书材料。同步按节点合并，并逐个校验运行中服务的本地 QUIC 握手。超时和快照恢复首先派发只读核对任务。
 
 SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 Xray 接受 TCP SS 服务。命令携带服务级 `protocol=shadowsocks`、`method` 和 `password`，目标端口为 0，握手与 REALITY 字段为空。此前 VLESS 和 Realm 服务保留原有格式。
 | `engine.relay.probe.v1` | Realm 中转规则本机监听与上游拨号探测 |

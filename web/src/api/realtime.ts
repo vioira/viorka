@@ -9,6 +9,8 @@ import { parseTelemetrySettingsResponse } from './telemetry-settings';
 export type ResourceChange = {
   kind: string;
   recovery?: RecoveryStatus;
+  certificate_id?: string;
+  run_id?: string;
   node_id?: string;
   node?: NodeRecord;
   task_id?: string;
@@ -45,6 +47,10 @@ export function parseResourceChange(raw: string): ResourceChange {
   if (
     !record(v) ||
     ![
+      'certificate.updated',
+      'certificate.scan.completed',
+      'certificate.scanner.updated',
+      'certificate.alerts.updated',
       'engines',
       'node',
       'nodes',
@@ -56,7 +62,7 @@ export function parseResourceChange(raw: string): ResourceChange {
       'recovery',
     ].includes(String(v.kind)) ||
     (v.revision !== undefined && !sequence(v.revision)) ||
-    ['node_id', 'task_id', 'engine_id'].some(
+    ['node_id', 'task_id', 'engine_id', 'run_id', 'certificate_id'].some(
       (key) => v[key] !== undefined && typeof v[key] !== 'string',
     )
   )
@@ -92,6 +98,8 @@ export function parseResourceChange(raw: string): ResourceChange {
     throw new Error('恢复核对记录格式无效');
   return {
     kind: v.kind as string,
+    certificate_id: v.certificate_id as string | undefined,
+    run_id: v.run_id as string | undefined,
     recovery: v.recovery as RecoveryStatus | undefined,
     node_id: v.node_id as string | undefined,
     node,

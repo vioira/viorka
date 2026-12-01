@@ -16,6 +16,8 @@ import (
 // socket. The same handler owns validation, authorization, transactions and audit
 // for both transports; no loopback HTTP request or arbitrary URL is accepted.
 var browserOperations = map[string]bool{
+	"listCertificates": true, "getCertificate": true, "getCertificateScanner": true, "updateCertificateScanner": true, "runCertificateScan": true,
+	"deployCertificate": true, "setCertificateGrants": true, "reconcileCertificateNode": true,
 	"saveNodeSettings": true, "saveNodeBilling": true, "renameNode": true, "createRegistrationToken": true, "listRegistrationTokens": true, "revokeRegistrationToken": true, "listRegistrationRecords": true,
 	"deleteNode": true, "revokeNode": true, "resetEnrollment": true, "renewEnrollment": true, "revokeEnrollment": true,
 	"getNode": true, "listNodeTasks": true, "getTask": true, "createTask": true,
@@ -34,10 +36,11 @@ type browserCommand struct {
 	handler      http.HandlerFunc
 }
 type browserParams struct {
-	Task  string            `json:"task,omitempty"`
-	ID    string            `json:"id,omitempty"`
-	Query map[string]string `json:"query,omitempty"`
-	Body  json.RawMessage   `json:"body,omitempty"`
+	NodeID string            `json:"node_id,omitempty"`
+	Task   string            `json:"task,omitempty"`
+	ID     string            `json:"id,omitempty"`
+	Query  map[string]string `json:"query,omitempty"`
+	Body   json.RawMessage   `json:"body,omitempty"`
 }
 type browserChangeSubscription struct {
 	TaskID  string `json:"task_id,omitempty"`
@@ -101,24 +104,30 @@ func (w *browserResponse) Write(b []byte) (int, error) {
 }
 func executeBrowserCommand(parent *http.Request, csrf string, command browserCommand, message browserMessage) browserFrame {
 	result := browserFrame{Type: "response", ID: message.ID}
-	if strings.Contains(command.path, "{id}") && !browserID.MatchString(message.Params.ID) || strings.Contains(command.path, "{task}") && !browserID.MatchString(message.Params.Task) {
+	if strings.Contains(command.path, "{nodeId}") && !browserID.MatchString(message.Params.NodeID) || strings.Contains(command.path, "{id}") && !browserID.MatchString(message.Params.ID) || strings.Contains(command.path, "{task}") && !browserID.MatchString(message.Params.Task) {
 		result.Status = 400
 		result.Data = ErrorResponse{Code: "invalid_request", Message: "资源标识无效"}
 		return result
 	}
-	ctx, cancel := context.WithTimeout(parent.Context(), 10*time.Second)
+	timeout := 10 * time.Second
+	if command.path == "/api/v1/certificates/scanner/run" {
+		timeout = 30 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(parent.Context(), timeout)
 	defer cancel()
 	r := parent.Clone(ctx)
 	r.Method = command.method
 	r.Pattern = command.method + " " + command.path
 	path := strings.ReplaceAll(command.path, "{id}", message.Params.ID)
 	path = strings.ReplaceAll(path, "{task}", message.Params.Task)
+	path = strings.ReplaceAll(path, "{nodeId}", message.Params.NodeID)
 	query := url.Values{}
 	for key, value := range message.Params.Query {
 		query.Set(key, value)
 	}
 	r.URL = &url.URL{Path: path, RawQuery: query.Encode()}
 	r.RequestURI = r.URL.RequestURI()
+	r.SetPathValue("nodeId", message.Params.NodeID)
 	r.SetPathValue("id", message.Params.ID)
 	r.SetPathValue("task", message.Params.Task)
 	r.Body = io.NopCloser(bytes.NewReader(message.Params.Body))

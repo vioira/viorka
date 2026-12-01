@@ -112,3 +112,26 @@ it('requires the matching node capability before referencing TUIC', () => {
   expect(presetIssue(tuic, 'sing-box', { tuic_capable: true })).toBe('');
   expect(presetIssue(tuic, 'xray', { tuic_capable: true })).toContain('sing-box');
 });
+
+it('preserves panel certificate reference when switching between QUIC presets', () => {
+  const next = referenceService(
+    { ...service, certificate_source: 'panel', certificate_id: 'cert_dir_edge' },
+    {
+      ...preset,
+      config: {
+        ...preset.config,
+        protocol: 'tuic',
+        transport: 'quic',
+        security: 'tls',
+        port: 8443,
+        target: '',
+        server_name: 'tuic.edge.example.com',
+      },
+    },
+    'node',
+  );
+  expect(next.protocol).toBe('tuic');
+  expect(next.certificate_source).toBe('panel');
+  expect(next.certificate_id).toBe('cert_dir_edge');
+  expect(next.server_name).toBe('tuic.edge.example.com');
+});

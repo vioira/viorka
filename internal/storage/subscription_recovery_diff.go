@@ -38,6 +38,11 @@ func recoveryFields(c v1.EngineCommand) map[recoveryField]recoveryValue {
 			put(r, "协议", s.Protocol, false)
 			if v1.IsQUICInbound(s.Protocol) {
 				put(r, "证书标识", s.CertificateID, false)
+				if s.CertificateSource == "panel" {
+					put(r, "证书来源", "面板", false)
+					put(r, "证书版本", s.CertificateVersion, false)
+					put(r, "证书指纹", s.CertificateSHA256, false)
+				}
 			} else {
 				put(r, "加密方式", s.Method, false)
 			}

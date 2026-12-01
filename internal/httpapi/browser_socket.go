@@ -481,7 +481,7 @@ func validBrowserChanges(items []browserChangeSubscription) bool {
 	}
 	for _, item := range items {
 		switch item.Kind {
-		case "agent_update_result":
+		case "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
 			if !item.All {
 				return false
 			}

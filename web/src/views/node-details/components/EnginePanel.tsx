@@ -562,6 +562,8 @@ export default function EnginePanel({
       ) : selected ? (
         <ServiceEditor
           key={selected.id}
+          nodeId={engine.node_id}
+          certificateCapable={Boolean(engine.certificate_capable)}
           editing={editingService}
           service={selected}
           engine={engine.name}

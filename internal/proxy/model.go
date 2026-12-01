@@ -25,24 +25,25 @@ const MaxServices = 32
 // Service is the non-secret, structured input. Node and engine are immutable
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
-	CertificateID  string  `json:"certificate_id,omitempty"`
-	Protocol       string  `json:"protocol,omitempty"`
-	Method         string  `json:"method,omitempty"`
-	PresetID       string  `json:"preset_id,omitempty"`
-	PortOverride   *int    `json:"port_override,omitempty"`
-	TargetOverride *string `json:"target_override,omitempty"`
-	SNIOverride    *string `json:"sni_override,omitempty"`
-	ID             string  `json:"id"`
-	Name           string  `json:"name"`
-	Enabled        bool    `json:"enabled"`
-	PendingDelete  bool    `json:"pending_delete"`
-	ListenHost     string  `json:"listen_host"`
-	ListenPort     int     `json:"listen_port"`
-	TargetHost     string  `json:"target_host"`
-	TargetPort     int     `json:"target_port"`
-	ServerName     string  `json:"server_name"`
-	PublicHost     string  `json:"public_host"`
-	PublicPort     int     `json:"public_port"`
+	CertificateSource string  `json:"certificate_source,omitempty" enum:"local,panel"`
+	CertificateID     string  `json:"certificate_id,omitempty"`
+	Protocol          string  `json:"protocol,omitempty"`
+	Method            string  `json:"method,omitempty"`
+	PresetID          string  `json:"preset_id,omitempty"`
+	PortOverride      *int    `json:"port_override,omitempty"`
+	TargetOverride    *string `json:"target_override,omitempty"`
+	SNIOverride       *string `json:"sni_override,omitempty"`
+	ID                string  `json:"id"`
+	Name              string  `json:"name"`
+	Enabled           bool    `json:"enabled"`
+	PendingDelete     bool    `json:"pending_delete"`
+	ListenHost        string  `json:"listen_host"`
+	ListenPort        int     `json:"listen_port"`
+	TargetHost        string  `json:"target_host"`
+	TargetPort        int     `json:"target_port"`
+	ServerName        string  `json:"server_name"`
+	PublicHost        string  `json:"public_host"`
+	PublicPort        int     `json:"public_port"`
 }
 
 type Draft struct {
@@ -54,6 +55,7 @@ type Draft struct {
 }
 
 type Engine struct {
+	CertificateCapable   bool   `json:"certificate_capable"`
 	Hysteria2Capable     bool   `json:"hysteria2_capable"`
 	TUICCapable          bool   `json:"tuic_capable"`
 	ReenrollmentCheck    string `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
@@ -185,7 +187,7 @@ func ValidateDraft(engine string, d Draft) error {
 		if err != nil || addr.Zone() != "" || addr.Is4In6() || addr.IsMulticast() || s.ListenPort < 1 || s.ListenPort > 65535 {
 			return ErrInvalid
 		}
-		if !v1.IsQUICInbound(s.Protocol) && s.CertificateID != "" {
+		if s.CertificateSource != "" && s.CertificateSource != "local" && s.CertificateSource != "panel" || !v1.IsQUICInbound(s.Protocol) && (s.CertificateID != "" || s.CertificateSource != "") {
 			return ErrInvalid
 		}
 		if v1.IsQUICInbound(s.Protocol) {

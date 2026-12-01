@@ -28,7 +28,7 @@
 - **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v8`（`sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.inbound.hysteria2.v1` / `engine.inbound.tuic.v1` / `engine.relay.probe.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。
 - **明确未实现 / 占位**：
   - 占位包（禁止当作已实现）：`internal/orchestrator`、`internal/telemetry`、`internal/platform/events`（仅 `doc.go`），以及未被引用的 `internal/domain`。
-  - 入站执行链支持 Hysteria2（sing-box 和 Xray）、TUIC v5（sing-box），两种 QUIC 入站均需节点本地证书及协议能力。另支持 Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP 转发；中转仅支持单跳 Realm；订阅仅支持 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark。
+  - 入站执行链支持 Hysteria2（sing-box 和 Xray）、TUIC v5（sing-box），两种 QUIC 入站均需相应的协议能力及证书，可使用节点本地证书或经 `engine.certificate.v1` 协商的集中证书。另支持 Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP 转发；中转仅支持单跳 Realm；订阅仅支持 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark。
   - 前端 `/topology` 为占位页（导航隐藏）；`port_allocations` 暂无独立 REST CRUD；现有 UI 仍存在部分历史非 Radix 配色/渐变待按改动逐步整改。
 
 ## 2. 仓库与架构约束
@@ -41,7 +41,7 @@
 
 - **Go 与生命周期**：遵循 `gofmt`，用 `%w` 包装错误并以 `errors.Is/As` 分类；I/O 传递 `context.Context` 与有界超时；持久任务脱离 HTTP 请求 Context；每个 goroutine、队列、缓存与连接均有界且优雅回收。
 - **REST 与 OpenAPI**：基线 `/api/v1`，路由通过 `internal/httpapi` 的 `routeRegistry.handle` 维护；改动后运行 `make generate-openapi`，**禁止手改 `api/openapi/openapi.yaml`**。保留严格 JSON 解码（拒未知字段/尾随内容/超限请求体）与 `{"code","message"}` 错误结构，不泄露 SQL、堆栈或凭据。
-- **实时通道**：已登录控制台主走 `/api/v1/ws`（`viorka.browser.v1`，43 个白名单 RPC + 多路订阅），`/api/v1/events` 与 `/api/v1/metrics/events` 保留兼容，公开页走 `/api/v1/status/events`；均须鉴权（公开页除外）、限流、先订后读与断线重同步，缺失监控数据绝不补零。
+- **实时通道**：已登录控制台主走 `/api/v1/ws`（`viorka.browser.v1`，51 个白名单 RPC + 多路订阅），`/api/v1/events` 与 `/api/v1/metrics/events` 保留兼容，公开页走 `/api/v1/status/events`；均须鉴权（公开页除外）、限流、先订后读与断线重同步，缺失监控数据绝不补零。
 - **认证、权限与加密**：
   - Web 会话 Cookie（`HttpOnly`、`SameSite=Strict`、HTTPS `Secure`）+ 精确 Origin + 恒定时间 `X-CSRF-Token` + Passkey。Agent WSS 与指标上传使用 15 分钟短期 Bearer 令牌，均拒绝浏览器 `Origin` 与查询串，指标上传另拒绝 Cookie。Agent 吊销同时断开活跃 WSS。
   - 服务端强制校验实例角色（`viewer < operator < admin`）与节点级授权（`engine_node_grants`）。

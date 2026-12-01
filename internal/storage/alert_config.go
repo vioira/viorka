@@ -245,23 +245,3 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 func (s *Store) refreshMetricRules(c alerts.Config) {
 	s.hasMetricRules.Store(slices.ContainsFunc(c.Rules, func(r alerts.Rule) bool { return r.Enabled && r.Metric != "offline" }))
 }
-
-// Old databases may predate notification channels. Check for the table before
-// deciding whether a missing key can be generated for a new installation.
-func checkAlertKey(ctx context.Context, db *sql.DB, tableQuery string) error {
-	var present bool
-	if e := db.QueryRowContext(ctx, tableQuery).Scan(&present); e != nil {
-		return e
-	}
-	if !present {
-		return nil
-	}
-	var encrypted bool
-	if e := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM alert_channels WHERE secret_encrypted!='')").Scan(&encrypted); e != nil {
-		return e
-	}
-	if encrypted {
-		return errors.New("notification encryption key missing; restore the matching key before opening this database")
-	}
-	return nil
-}

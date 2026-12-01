@@ -87,6 +87,14 @@ func TestSQLiteMigrationBackupRestore(t *testing.T) {
 		t.Fatal("modified history accepted")
 	}
 }
+func sqliteMigrationCount(t *testing.T) int {
+	t.Helper()
+	files, err := migrations.Files.ReadDir(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return len(files)
+}
 func TestUpgradeAndRollback(t *testing.T) {
 	ctx := context.Background()
 	path := filepath.Join(t.TempDir(), "legacy.db")
@@ -106,8 +114,15 @@ func TestUpgradeAndRollback(t *testing.T) {
 	}
 	defer s.Close()
 	var n int
-	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != 40 {
+	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&n); err != nil || n != sqliteMigrationCount(t) {
 		t.Fatal(n, err)
+	}
+	down44, err := os.ReadFile("../../migrations/0044_certificates.down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(string(down44)); err != nil {
+		t.Fatal(err)
 	}
 	down43, err := os.ReadFile("../../migrations/0043_quic_inbounds.down.sql")
 	if err != nil {
@@ -428,7 +443,7 @@ func TestRenamedMigrationPreservesExistingDatabase(t *testing.T) {
 		t.Fatal("renaming migration lost existing data", err)
 	}
 	var count int
-	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != 40 {
+	if err = s.db.QueryRow(`SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil || count != sqliteMigrationCount(t) {
 		s.Close()
 		t.Fatal("migration history was duplicated", count, err)
 	}

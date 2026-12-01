@@ -6,10 +6,13 @@ import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 
 export default function ServiceEditor({
   service,
   engine,
+  nodeId,
+  certificateCapable = false,
   editing,
   returnFocus,
   onClose,
@@ -17,6 +20,8 @@ export default function ServiceEditor({
 }: {
   service: EngineService;
   engine: string;
+  nodeId: string;
+  certificateCapable?: boolean;
   editing: boolean;
   returnFocus: () => void;
   onClose: () => void;
@@ -31,6 +36,17 @@ export default function ServiceEditor({
   const realm = engine === 'realm';
   const quic = isQuicProtocol(service.protocol);
   const ss = service.protocol === 'shadowsocks';
+  const certSource: 'local' | 'panel' =
+    value.certificate_source ??
+    (!certificateCapable || (editing && value.certificate_id) ? 'local' : 'panel');
+  const needsPanelCertificate = quic && certSource === 'panel';
+  const candidates = useCertificateCandidates(
+    nodeId,
+    value.server_name,
+    certificateCapable && needsPanelCertificate,
+    value.certificate_id,
+  );
+  const certificateReady = !needsPanelCertificate || candidates.selected;
   const fields: {
     key: keyof EngineService;
     label: string;
@@ -49,7 +65,6 @@ export default function ServiceEditor({
     ...(realm || ss
       ? []
       : [{ key: 'server_name' as const, label: '服务器名称（SNI）', wide: true }]),
-    ...(quic ? [{ key: 'certificate_id' as const, label: '节点证书标识' }] : []),
     { key: 'public_host', label: '公网 IP 或域名（可选）' },
     {
       key: 'public_port',
@@ -76,7 +91,7 @@ export default function ServiceEditor({
             <Button type="button" variant="ghost" onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" variant="secondary" form={formId}>
+            <Button type="submit" variant="secondary" form={formId} disabled={!certificateReady}>
               {editing ? '更新草稿' : '加入草稿'}
             </Button>
           </>
@@ -91,7 +106,10 @@ export default function ServiceEditor({
             if (
               !value.name.trim() ||
               !value.listen_host ||
-              (quic && !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')) ||
+              (quic &&
+                (certSource === 'panel'
+                  ? !certificateReady
+                  : !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? ''))) ||
               (!ss &&
                 !quic &&
                 (!value.target_host || value.target_port < 1 || value.target_port > 65535)) ||
@@ -106,14 +124,24 @@ export default function ServiceEditor({
                 type: 'error',
                 title: '请补全服务配置',
                 description: quic
-                  ? '请检查证书标识、SNI、监听地址及端口。'
+                  ? certSource === 'panel'
+                    ? '请选择覆盖 SNI 的面板证书，并检查监听地址及端口。'
+                    : '请检查证书标识、SNI、监听地址及端口。'
                   : ss
                     ? '请填写名称、监听地址和有效端口，公网地址与端口须同时填写。'
                     : '名称、监听地址、目标和端口必填；REALITY 需要服务器名称。公网地址和 1–65535 端口须同时填写。',
               });
               return;
             }
-            onSave(value);
+            onSave({
+              ...value,
+              ...(quic
+                ? {
+                    certificate_source: certSource,
+                    certificate_id: (value.certificate_id ?? '').trim(),
+                  }
+                : {}),
+            });
           }}
         >
           <div className="grid min-w-0 gap-4 min-[480px]:grid-cols-2">
@@ -149,6 +177,20 @@ export default function ServiceEditor({
               </div>
             ))}
           </div>
+          {quic && (
+            <div className="border-t border-border-subtle pt-4">
+              <CertificateSelector
+                candidates={candidates}
+                serverName={value.server_name}
+                certificateCapable={certificateCapable}
+                source={certSource}
+                certificateId={value.certificate_id ?? ''}
+                onChange={({ certificate_source, certificate_id }) =>
+                  setValue((old) => ({ ...old, certificate_source, certificate_id }))
+                }
+              />
+            </div>
+          )}
           <p className="text-(length:--text-xs) text-text-secondary">
             NAT 节点使用实际的公网映射。
           </p>

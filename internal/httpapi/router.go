@@ -111,6 +111,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	a.registerPublicStatus(routes)
 	a.registerEngines(routes)
 	a.registerProtocolPresets(routes)
+	a.registerCertificates(routes)
 	a.registerRealityProbe(routes)
 	a.registerOutbounds(routes)
 	a.registerSubscriptions(routes)
@@ -282,7 +283,11 @@ func (a *api) user(role string, next func(http.ResponseWriter, *http.Request, au
 		}
 		rank := map[string]int{"viewer": 1, "operator": 2, "admin": 3}
 		if rank[s.User.Role] < rank[role] {
-			fail(w, 403, "forbidden", "当前角色无权执行此操作")
+			if strings.HasPrefix(r.URL.Path, "/api/v1/certificates") {
+				certificateProblem(w, proxy.ErrForbidden)
+			} else {
+				fail(w, 403, "forbidden", "当前角色无权执行此操作")
+			}
 			return
 		}
 		if r.Method != "GET" && r.Method != "HEAD" {
@@ -517,6 +522,8 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 }
 func problem(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, proxy.CertUnsupported), errors.Is(err, proxy.CertMissing), errors.Is(err, proxy.CertExpired), errors.Is(err, proxy.CertSNIMismatch), errors.Is(err, proxy.CertNotGranted):
+		certificateProblem(w, err)
 	case errors.Is(err, proxy.ErrRelayApplied):
 		fail(w, 409, "relay_already_applied", "该草稿已应用，请刷新线路查看验证状态")
 	case errors.Is(err, proxy.ErrRelayRevision):
