@@ -146,7 +146,11 @@ it('coalesces manual refreshes and preserves engine updates arriving during a re
   h.live.items = { n: { ...metrics, received_at: '2026-11-29T11:59:00Z', cpu: 50 } };
   expect(render().nodes[0].metrics?.cpu).toBe(0);
   h.live.items = { n: { ...metrics, received_at: '2026-11-29T12:01:00Z', cpu: null } };
+  render();
   expect(render().nodes[0].metrics?.cpu).toBeNull();
+  h.live.items = {};
+  render();
+  expect(render().nodes[0].metrics?.received_at).toBe('2026-11-29T12:01:00Z');
   expect(h.list).toHaveBeenCalledTimes(1);
 });
 it('coalesces collection invalidations into one trailing read without cancelling pagination', async () => {

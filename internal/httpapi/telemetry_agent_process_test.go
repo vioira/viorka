@@ -342,6 +342,23 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	httpSnapshot := await("HTTP observation without viewers", func(v monitoring.LiveSnapshot) bool {
 		return v.Telemetry != nil && v.Telemetry.Fast != nil && v.TelemetryControl.Mode == "http"
 	})
+	if expected := os.Getenv("VIORKA_TEST_CGROUP_MEMORY_MAX"); expected != "" {
+		await("negotiated Linux node memory budget", func(v monitoring.LiveSnapshot) bool {
+			if v.Telemetry == nil || v.Telemetry.Full == nil || v.Telemetry.Full.Resources == nil {
+				return false
+			}
+			resources := v.Telemetry.Full.Resources
+			memory := resources.NodeMemory
+			if memory == nil {
+				memory = resources.Memory
+			}
+			if resources.AgentRSSBytes == nil || *resources.AgentRSSBytes == "0" || memory == nil || memory.Scope != "node" || memory.Max == nil || *memory.Max != expected {
+				t.Fatalf("expected node memory.max=%s and Agent RSS, got %+v, memory %+v", expected, resources, memory)
+			}
+			t.Logf("negotiated Linux resources: RSS=%s bytes, node memory.max=%s bytes", *resources.AgentRSSBytes, *memory.Max)
+			return true
+		})
+	}
 	run := httpSnapshot.Telemetry.RunID
 	if run == "" || httpSnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
@@ -810,7 +827,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		if runtime.GOOS == "linux" {
 			rss *= 1024
 		}
-		t.Logf("Agent process resource evidence: os=%s arch=%s peak_rss_bytes=%d user_cpu=%s system_cpu=%s (no memory cgroup limit; native collectors may differ from Linux)", runtime.GOOS, runtime.GOARCH, rss, command.ProcessState.UserTime(), command.ProcessState.SystemTime())
+		t.Logf("Agent process resource evidence: os=%s arch=%s peak_rss_bytes=%d user_cpu=%s system_cpu=%s", runtime.GOOS, runtime.GOARCH, rss, command.ProcessState.UserTime(), command.ProcessState.SystemTime())
 	}
 	if fault.loseWSSReceipt {
 		if err := f.recorder.Flush(ctx, time.Now(), true); err != nil {

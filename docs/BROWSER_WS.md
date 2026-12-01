@@ -52,7 +52,7 @@
 | 订阅项 | 推送事件 | 合并与刷新策略 |
 | --- | --- | --- |
 | 业务变更（`node`/`engine`/`changes`） | `event`（`change` / `ready`） | 经 `internal/realtime.Hub` 过滤合并；选中引擎附带配置摘要，恢复核对页按 `changes: [{"kind":"recovery","all":true}]` 增量更新；队列溢出（>256）发送 `ready` 触发全量重同步 |
-| 实时指标（`scope` + `generation`） | `metrics` | 关联 `DemandSubscription.Update`；`live` 视图 2 秒合批，其余视图 5 秒合批；客户端丢弃旧 `generation` 帧；页面隐藏时暂停 |
+| 实时指标（`scope` + `generation`） | `metrics` | 节点列表按视口内的卡片以重复的 `id` 参数订阅摘要，保留 `through` 范围作为兼容入口；列表增量仅包含有变化的节点及移除 ID；`live` 视图 2 秒合批，其余视图 5 秒合批；客户端丢弃旧 `generation` 帧；页面隐藏时暂停 |
 | 首页总览（`overview`） | `overview`、`overview_traffic` | 统计最多每 5 秒查询一次，日流量趋势（`day`/`week`/`month`）最多每 60 秒查询一次；单项失败发 `*_error` |
 | 命名视图（`views`） | 同名事件 / `*_error` | 每连接每类至多 1 项，携带独立 `generation` |
 

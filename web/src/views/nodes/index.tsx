@@ -276,6 +276,7 @@ export default function NodesPage() {
 
       {filters.view === 'grouped' && data.loaded && filteredNodes.length > 0 ? (
         <NodeGroupedList
+          observe={data.observe}
           nodes={filteredNodes}
           categories={categories}
           loaded={data.loaded}
@@ -319,6 +320,7 @@ export default function NodesPage() {
         </section>
       ) : (
         <NodeInventory
+          observe={data.observe}
           nodes={filteredNodes}
           loaded={data.loaded}
           loading={data.loading}

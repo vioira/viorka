@@ -2,9 +2,10 @@ package httpapi
 
 import (
 	"context"
-
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -42,7 +43,7 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 	defer done()
 	// Subscribe before reading the snapshot. Changes during the read stay queued.
 	sub := a.Events.Subscribe(func(c realtime.Change) bool {
-		return (c.Kind == "access" && (c.UserID == "" || c.UserID == session.User.ID)) || c.Kind == "settings" || ((c.Kind == "metrics" || c.Kind == "node" || c.Kind == "nodes") && (c.NodeID == q.node || (q.node == "" && c.NodeID <= q.through)))
+		return (c.Kind == "access" && (c.UserID == "" || c.UserID == session.User.ID)) || c.Kind == "settings" || ((c.Kind == "metrics" || c.Kind == "node" || c.Kind == "nodes" || c.DailyTraffic) && (c.NodeID == "" || q.contains(c.NodeID)))
 	})
 	defer sub.Close()
 	nodes, err := a.metricNodes(r.Context(), q)
@@ -61,8 +62,13 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 		frame := MetricFrame{Reset: reset, Items: map[string]monitoring.LiveSnapshot{}, RemovedIDs: removed}
 		summary := MetricSummaryFrame{Reset: reset, Items: map[string]monitoring.MetricSummary{}, RemovedIDs: removed}
 		var selected []string
+		var snapshots map[string]monitoring.LiveSnapshot
 		if q.node == "" {
 			var err error
+			snapshots, err = a.Gateway.ReadMetricSummaries(r.Context(), slices.Collect(maps.Keys(ids)))
+			if err != nil {
+				return false
+			}
 			selected, err = a.listProbeSelection(r.Context())
 			if err != nil {
 				return false
@@ -73,9 +79,13 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 			if reset {
 				after = monitoring.Cursor{}
 			}
-			value, err := a.Gateway.ReadMetrics(id, after, q.node == "")
-			if err != nil {
-				return false
+			value := snapshots[id]
+			if q.node != "" {
+				var err error
+				value, err = a.Gateway.ReadMetrics(id, after, false)
+				if err != nil {
+					return false
+				}
 			}
 			value.ManagementOnline = states[id] == "online"
 			if states[id] != "online" && value.Telemetry == nil {
@@ -86,6 +96,7 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 				summary.Items[id] = listMetricSummary(value.Snapshot, selected)
 			} else {
 				if q.view == "live" {
+					var err error
 					value, err = a.metricTrends(r.Context(), id, value, &trends, reset)
 					if err != nil {
 						return false
@@ -182,7 +193,7 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 					}
 				case "nodes":
 					pendingReset = true
-				case "node", "metrics":
+				case "node", "metrics", "history":
 					if _, ok := states[c.NodeID]; ok {
 						pending[c.NodeID] = pending[c.NodeID] || c.Kind == "node"
 					} else if c.Kind == "node" {
@@ -208,19 +219,21 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 			pendingReset = false
 			ids := map[string]bool{}
 			removed := []string{}
+			var metadata []string
 			for id, readNode := range pending {
 				ids[id] = true
 				if readNode && !reset {
-					ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
-					node, err := a.Nodes.Node(ctx, id)
-					cancel()
-					if err == nil {
-						states[id] = node.State
-					} else if err == auth.ErrNotFound {
-						reset = true
-					} else {
-						return
-					}
+					metadata = append(metadata, id)
+				}
+			}
+			if len(metadata) > 0 {
+				members, err := a.metricNodes(r.Context(), metricScope{ids: metadata})
+				if err != nil {
+					return
+				}
+				reset = len(members) != len(metadata)
+				for _, n := range members {
+					states[n.ID] = n.State
 				}
 			}
 			clear(pending)
@@ -260,12 +273,38 @@ func (a *api) metricEvents(w http.ResponseWriter, r *http.Request, session auth.
 	}
 }
 
-type metricScope struct{ node, through, view string }
+type metricScope struct {
+	node, through, view string
+	ids                 []string // sorted, distinct list visible in the browser
+}
+
+func (q metricScope) contains(id string) bool {
+	if q.node != "" {
+		return id == q.node
+	}
+	if len(q.ids) > 0 {
+		_, found := slices.BinarySearch(q.ids, id)
+		return found
+	}
+	return q.through != "" && id <= q.through
+}
 
 func parseMetricScope(r *http.Request) (metricScope, error) {
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return metricScope{}, auth.ErrInvalid
+	}
+	if ids, ok := q["id"]; ok {
+		if len(q) != 1 || len(ids) > monitoring.MaxNodes {
+			return metricScope{}, auth.ErrInvalid
+		}
+		slices.Sort(ids)
+		for i, id := range ids {
+			if id == "" || len(id) > 128 || (i > 0 && id == ids[i-1]) {
+				return metricScope{}, auth.ErrInvalid
+			}
+		}
+		return metricScope{ids: ids}, nil
 	}
 	if len(q) != 1 && !(len(q) == 2 && q.Get("node") != "" && q.Get("view") != "") {
 		return metricScope{}, auth.ErrInvalid
@@ -281,25 +320,16 @@ func parseMetricScope(r *http.Request) (metricScope, error) {
 	}
 	return metricScope{node: q.Get("node"), through: q.Get("through"), view: view}, nil
 }
-func (a *api) metricNodes(ctx context.Context, q metricScope) ([]inventory.Node, error) {
+func (a *api) metricNodes(ctx context.Context, q metricScope) ([]inventory.NodeState, error) {
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
+	ids := q.ids
 	if q.node != "" {
-		node, err := a.Nodes.Node(ctx, q.node)
-		return []inventory.Node{node}, err
+		ids = []string{q.node}
 	}
-	// Stable ascending node IDs match listNodes pagination. The range avoids a
-	// growing URL of IDs as the user loads additional pages.
-	nodes, err := a.Nodes.Nodes(ctx, monitoring.MaxNodes+1, "")
-	if err != nil {
-		return nil, err
+	nodes, err := a.Nodes.MetricNodeStates(ctx, q.through, ids)
+	if err == nil && q.node != "" && len(nodes) == 0 {
+		return nil, auth.ErrNotFound
 	}
-	end := 0
-	for end < len(nodes) && nodes[end].ID <= q.through {
-		end++
-	}
-	if end > monitoring.MaxNodes {
-		return nil, auth.ErrInvalid
-	}
-	return nodes[:end], nil
+	return nodes, err
 }

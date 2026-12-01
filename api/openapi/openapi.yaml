@@ -6454,6 +6454,36 @@ components:
         - full
         - public_ip
       type: object
+    TelemetryCgroupBudget:
+      additionalProperties: false
+      properties:
+        current:
+          format: int64
+          minimum: 0
+          type: integer
+        max:
+          format: int64
+          minimum: 0
+          type: integer
+        scope:
+          type: string
+      required:
+        - scope
+        - current
+      type: object
+    TelemetryCgroupBudgetView:
+      additionalProperties: false
+      properties:
+        current:
+          type: string
+        max:
+          type: string
+        scope:
+          type: string
+      required:
+        - scope
+        - current
+      type: object
     TelemetryControlStatus:
       additionalProperties: false
       properties:
@@ -6760,6 +6790,8 @@ components:
           format: int64
           minimum: 0
           type: integer
+        resources:
+          $ref: "#/components/schemas/TelemetryResources"
         sampled_at:
           format: date-time
           type: string
@@ -6812,6 +6844,8 @@ components:
           type: string
         processes:
           type: string
+        resources:
+          $ref: "#/components/schemas/TelemetryResourcesView"
         sampled_at:
           format: date-time
           type: string
@@ -7063,6 +7097,36 @@ components:
         - state
         - accepted_count
         - duplicate_count
+      type: object
+    TelemetryResources:
+      additionalProperties: false
+      properties:
+        agent_rss_bytes:
+          format: int64
+          minimum: 0
+          type: integer
+        memory:
+          $ref: "#/components/schemas/TelemetryCgroupBudget"
+        node_memory:
+          $ref: "#/components/schemas/TelemetryCgroupBudget"
+        node_pids:
+          $ref: "#/components/schemas/TelemetryCgroupBudget"
+        pids:
+          $ref: "#/components/schemas/TelemetryCgroupBudget"
+      type: object
+    TelemetryResourcesView:
+      additionalProperties: false
+      properties:
+        agent_rss_bytes:
+          type: string
+        memory:
+          $ref: "#/components/schemas/TelemetryCgroupBudgetView"
+        node_memory:
+          $ref: "#/components/schemas/TelemetryCgroupBudgetView"
+        node_pids:
+          $ref: "#/components/schemas/TelemetryCgroupBudgetView"
+        pids:
+          $ref: "#/components/schemas/TelemetryCgroupBudgetView"
       type: object
     TelemetrySettings:
       additionalProperties: false
@@ -10923,7 +10987,7 @@ paths:
       summary: Subscribe to server events
   /api/v1/metrics/events:
     get:
-      description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through scope each item is the MetricSummary used by the node list; for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
+      description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through and id scopes each item is the MetricSummary used by the node list; for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
       operationId: metricEvents
       parameters:
         - description: "Only with node: overview (CPU, memory, filesystem), live (all groups and every new point), history (all current groups without points), settings (applied settings and billing traffic). Initial/reset frames replace state; subsequent frames omit unchanged fast/full/public_ip/settings groups, which clients retain. Non-sliding merge windows are two seconds for live and five seconds for other views. Omitting view preserves the full legacy stream."
@@ -10936,7 +11000,7 @@ paths:
               - history
               - settings
             type: string
-        - description: One node ID for complete metrics and up to 600 points from the last ten minutes. Exactly one of node/through is required.
+        - description: "One node ID for complete metrics and up to 600 points from the last ten minutes. Use exactly one scope: node, through, or repeated id."
           in: query
           name: node
           schema:
@@ -10946,6 +11010,13 @@ paths:
           name: through
           schema:
             type: string
+        - description: Explicit visible node IDs for a list summary. Repeat the key once per distinct ID (up to 1024).
+          in: query
+          name: id
+          schema:
+            items:
+              type: string
+            type: array
       responses:
         "200":
           content:
@@ -16258,7 +16329,7 @@ paths:
           description: Service Unavailable
   /api/v1/status/events:
     get:
-      description: "Public SSE events: snapshot establishes or replaces the baseline, delta updates changed public node fields by ID, and withdrawn clears the page. Node updates are batched into fixed two-second windows aligned to the server clock. Live visitors share a telemetry demand for published nodes. A disabled live stream terminates after its static snapshot."
+      description: "Public SSE events: snapshot establishes or replaces the baseline, delta updates changed public node fields by ID, and withdrawn clears the page. Node updates are batched into fixed two-second windows aligned to the server clock. Detail visitors share demand for the union of viewed published nodes. An overview viewer adds all published nodes. A disabled live stream terminates after its static snapshot."
       operationId: publicStatusEvents
       parameters:
         - description: Limit snapshots and deltas to this published node. Live chart resets and patches are included in the node's metric_trends field.

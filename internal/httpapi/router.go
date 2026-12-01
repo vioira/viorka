@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/danielgtaylor/huma/v2"
+
 	"github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/gateway"
@@ -466,12 +467,17 @@ func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 			problem(w, err)
 			return
 		}
+		ids := make([]string, len(rows))
 		for i := range rows {
-			value, err := a.Gateway.ReadMetrics(rows[i].ID, monitoring.Cursor{}, true)
-			if err != nil {
-				problem(w, err)
-				return
-			}
+			ids[i] = rows[i].ID
+		}
+		values, err := a.Gateway.ReadMetricSummaries(r.Context(), ids)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		for i := range rows {
+			value := values[rows[i].ID]
 			if value.Telemetry != nil {
 				summary := listMetricSummary(value.Snapshot, selected)
 				rows[i].Metrics = &summary

@@ -8,11 +8,12 @@ import (
 )
 
 type Change struct {
-	CertificateID string `json:"certificate_id,omitempty"`
-	RunID         string `json:"run_id,omitempty"`
-	UpdateResult  bool   `json:"-"`
-	NodeRenamed   bool   `json:"-"`
-	DailyTraffic  bool   `json:"-"`
+	AgentSessionChanged bool   `json:"-"`
+	CertificateID       string `json:"certificate_id,omitempty"`
+	RunID               string `json:"run_id,omitempty"`
+	UpdateResult        bool   `json:"-"`
+	NodeRenamed         bool   `json:"-"`
+	DailyTraffic        bool   `json:"-"`
 	// TCPProbe is an immutable committed snapshot, internal to the process hub.
 	TCPProbe *v1.TelemetryTCPProbeBatch `json:"-"`
 	Revision uint64                     `json:"revision,omitempty"`

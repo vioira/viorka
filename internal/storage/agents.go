@@ -137,7 +137,7 @@ func (s *Store) ConsumeChallenge(ctx context.Context, id string, verify func(str
 	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_sessions(token_hash,node_id,expires_at,signed_origin) VALUES(?,?,?,?)`, hash, node, at(expiry), origin); err != nil {
 		return "", err
 	}
-	return node, tx.Commit()
+	return node, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node, AgentSessionChanged: true})
 }
 func (s *Store) AgentSession(ctx context.Context, hash string) (string, time.Time, error) {
 	var node, expiry, credential, state string
@@ -194,5 +194,5 @@ func (s *Store) RevokeNode(ctx context.Context, actor, id string) error {
 	if err = audit(ctx, tx, actor, "node.revoke", "node", id); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: id})
+	return s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: id, AgentSessionChanged: true})
 }

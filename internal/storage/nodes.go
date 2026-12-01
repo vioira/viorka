@@ -5,14 +5,15 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
+	"time"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
-	"slices"
-	"strings"
-	"time"
 )
 
 const nodeSelect = `SELECT id,name,domain,kind,state,coalesce(last_seen_at,''),coalesce(os,''),
@@ -58,6 +59,43 @@ func (s *Store) Nodes(ctx context.Context, limit int, after string) ([]inventory
 	}
 	return items, s.loadNodeCategories(ctx, items)
 }
+
+// MetricNodeStates selects only the authorized list membership and management state.
+// A range keeps legacy list subscriptions bounded; explicit IDs select visible cards.
+func (s *Store) MetricNodeStates(ctx context.Context, through string, ids []string) ([]inventory.NodeState, error) {
+	if len(ids) > monitoring.MaxNodes {
+		return nil, auth.ErrInvalid
+	}
+	var args []any
+	condition := "id<=?"
+	if len(ids) > 0 {
+		condition = "id IN (" + placeholders(len(ids)) + ")"
+		for _, id := range ids {
+			args = append(args, id)
+		}
+	} else {
+		args = append(args, through)
+	}
+	args = append(args, monitoring.MaxNodes+1)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,state FROM nodes WHERE "+condition+" ORDER BY id LIMIT ?", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []inventory.NodeState
+	for rows.Next() {
+		var n inventory.NodeState
+		if err := rows.Scan(&n.ID, &n.State); err != nil {
+			return nil, err
+		}
+		out = append(out, n)
+	}
+	if len(out) > monitoring.MaxNodes {
+		return nil, auth.ErrInvalid
+	}
+	return out, rows.Err()
+}
+
 func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	supportsOrigin := slices.Contains(h.Capabilities, v1.OriginMigrationCapability)
 	tx, err := s.db.BeginTx(ctx, nil)

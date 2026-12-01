@@ -3,8 +3,9 @@ package monitoring
 import (
 	"context"
 	"errors"
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"time"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 var ErrDailyTrafficConflict = errors.New("daily traffic revision conflict")
@@ -16,6 +17,7 @@ func (e *DailyTrafficConflictError) Error() string { return "daily traffic confl
 func (e *DailyTrafficConflictError) Unwrap() error { return ErrDailyTrafficConflict }
 
 type DailyTrafficRepository interface {
+	CurrentDailyTraffic(context.Context, []string, time.Time) (map[string]*v1.TelemetryDailyTraffic, error)
 	SaveDailyTraffic(context.Context, string, []*v1.TelemetryDailyTraffic) ([]*v1.TelemetryDailyTrafficAck, error)
 	DailyTraffic(context.Context, string, time.Time, time.Time) ([]*v1.TelemetryDailyTraffic, error)
 }

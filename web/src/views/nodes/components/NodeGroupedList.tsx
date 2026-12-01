@@ -1,5 +1,5 @@
 import { ChevronDown, Globe } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, type RefCallback, useState } from 'react';
 import type { Category } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -9,6 +9,7 @@ import { groupNodesByCategory } from '../node-filters';
 
 export default function NodeGroupedList({
   nodes,
+  observe,
   categories,
   loaded,
   loading,
@@ -23,6 +24,7 @@ export default function NodeGroupedList({
   renderCategoryEditor,
 }: {
   nodes: ListedNode[];
+  observe?: RefCallback<HTMLElement>;
   categories: Category[];
   loaded: boolean;
   loading: boolean;
@@ -107,6 +109,7 @@ export default function NodeGroupedList({
             {!isCollapsed && (
               <div className="p-3 sm:p-4">
                 <NodeInventory
+                  observe={observe}
                   plain
                   nodes={bucket.nodes}
                   loaded={loaded}

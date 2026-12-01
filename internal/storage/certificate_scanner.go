@@ -231,6 +231,7 @@ func (s *Store) importCertDirectory(ctx context.Context, name string, m proxy.Ce
 			item.Outcome = "unchanged"
 		}
 	}
+	var changes []realtime.Change
 	if item.Outcome != "unchanged" {
 		if err := audit(ctx, tx, "", "certificate.import", "certificate", item.CertificateID); err != nil {
 			return item, err
@@ -241,7 +242,7 @@ func (s *Store) importCertDirectory(ctx context.Context, name string, m proxy.Ce
 		if _, err = tx.ExecContext(ctx, "UPDATE certificates SET latest_version=?,updated_at=? WHERE id=?", item.Version, now(), item.CertificateID); err != nil {
 			return item, err
 		}
-		if _, err = s.deployCertificateVersion(ctx, tx, item.CertificateID, item.Version, nil); err != nil {
+		if _, changes, err = s.deployCertificateVersion(ctx, tx, item.CertificateID, item.Version, nil); err != nil {
 			return item, err
 		}
 	}
@@ -251,7 +252,7 @@ func (s *Store) importCertDirectory(ctx context.Context, name string, m proxy.Ce
 	if item.Outcome == "unchanged" {
 		return item, tx.Commit()
 	}
-	return item, s.commitChanges(tx, certChanged(item.CertificateID))
+	return item, s.commitChanges(tx, append(changes, certChanged(item.CertificateID))...)
 }
 
 func (s *Store) RunCertificateScan(ctx context.Context, actor string) (proxy.CertificateScanRun, error) {

@@ -518,6 +518,13 @@ func TestTaskLeaseAttemptFencingAndRecovery(t *testing.T) {
 	if err != nil || d == nil {
 		t.Fatal(err)
 	}
+	var lease string
+	if err = s.db.QueryRowContext(ctx, "SELECT lease_until FROM tasks WHERE id=?", task.ID).Scan(&lease); err != nil {
+		t.Fatal(err)
+	}
+	if due, err := s.NextAgentTaskDeadline(ctx, "n", time.Now()); err != nil || at(due) != lease {
+		t.Fatal("next wake must honor the persisted lease", due, lease, err)
+	}
 	if other, err := s.Claim(ctx, "n"); err != nil || other != nil {
 		t.Fatal("lease claimed twice")
 	}

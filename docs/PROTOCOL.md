@@ -70,6 +70,7 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `node.inspect`、`node.inventory.v1`、`node.cpu_cores.v1` | 只读节点巡检、主机资产与 CPU 核数上报 |
 | `node.telemetry.v3`、`node.telemetry.activation.v1` | Telemetry v3 监控协议与显式激活确认 |
 | `node.uptime.slow.v1` | 经慢速通道上报主机运行时长 |
+| `node.resources.v1` | Linux 完整采样组上报可见 cgroup v2 额度、归属和 Agent RSS |
 | `node.tcp_probe.v2`、`node.tcp_probe.settings.v2` | TCP 线路探测与探测目标/名称下发 |
 | `node.traffic.v1`、`node.traffic.daily.v1` | 月流量账本/校准与按日流量持久化确认 |
 | `engine.manage.v8` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期与恢复只读核对 |

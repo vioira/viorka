@@ -126,6 +126,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"registration_concurrency", TestBatchConcurrentSameKeyAndRevocation},
 		{"public_status", TestStatusCategoryTransactionAndSnapshot},
 		{"public_traffic", TestLifetimeDeduplicatesOverlappingGenerations},
+		{"metric_list_scope", TestMetricListScopeAndCurrentDays},
 		{"node_assets", TestNodeAssetsPersistAndRestore},
 		{"node_assets_concurrency", TestConcurrentNodeBillingEdits},
 		{"rename", TestRenameNodeCASAuditAndIdentity},

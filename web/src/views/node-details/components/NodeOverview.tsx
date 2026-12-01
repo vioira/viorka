@@ -179,6 +179,7 @@ export default function NodeOverview({
         </div>
       </div>
       <OverviewResources
+        now={now}
         telemetry={telemetry}
         cpuPoints={history?.points ?? []}
         memoryPoints={history?.points ?? []}

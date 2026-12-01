@@ -1,10 +1,12 @@
 package gateway
 
 import (
+	"context"
 	"time"
 
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type telemetryStatus struct {
@@ -35,6 +37,48 @@ func (g *Gateway) publishTelemetryStatus(node string, t *telemetrySession) {
 // ReadMetrics projects telemetry v3. Cache failures propagate to REST/SSE.
 func (g *Gateway) ReadMetrics(node string, cursor monitoring.Cursor, summary bool) (monitoring.LiveSnapshot, error) {
 	now := time.Now()
+	var daily *v1.TelemetryDailyTraffic
+	if g.telemetry != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		rows, err := g.telemetry.CurrentDailyTraffic(ctx, []string{node}, now)
+		if err != nil {
+			return monitoring.LiveSnapshot{}, err
+		}
+		daily = rows[node]
+	}
+	return g.readMetrics(node, cursor, summary, now, daily)
+}
+
+// ReadMetricSummaries reads one database snapshot of today's intervals and projects only
+// the requested live cache entries. List projections never require a replay cursor.
+func (g *Gateway) ReadMetricSummaries(ctx context.Context, nodes []string) (map[string]monitoring.LiveSnapshot, error) {
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	now := time.Now()
+	var daily map[string]*v1.TelemetryDailyTraffic
+	if g.telemetry != nil {
+		var err error
+		daily, err = g.telemetry.CurrentDailyTraffic(ctx, nodes, now)
+		if err != nil {
+			return nil, err
+		}
+	}
+	values := make(map[string]monitoring.LiveSnapshot, len(nodes))
+	for _, id := range nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		value, err := g.readMetrics(id, monitoring.Cursor{}, true, now, daily[id])
+		if err != nil {
+			return nil, err
+		}
+		values[id] = value
+	}
+	return values, nil
+}
+
+func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, summary bool, now time.Time, daily *v1.TelemetryDailyTraffic) (monitoring.LiveSnapshot, error) {
 	out := monitoring.LiveSnapshot{Snapshot: monitoring.Snapshot{Stale: true, History: []monitoring.Point{}}, Reset: true, Points: []monitoring.LivePoint{}}
 	if g.telemetry == nil {
 		return out, nil
@@ -54,7 +98,7 @@ func (g *Gateway) ReadMetrics(node string, cursor monitoring.Cursor, summary boo
 	} else {
 		liveCursor.Generation &^= telemetryGenerationBit
 	}
-	live, err := g.telemetry.Live(node, now, liveCursor, mode == "realtime", summary)
+	live, err := g.telemetry.LiveWithDaily(node, now, liveCursor, mode == "realtime", summary, daily)
 	if err != nil {
 		return monitoring.LiveSnapshot{}, err
 	}

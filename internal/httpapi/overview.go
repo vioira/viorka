@@ -91,14 +91,16 @@ func (a *api) overviewQuota(ctx context.Context, out *inventory.Overview) error 
 		if err != nil {
 			return err
 		}
+		ids := make([]string, len(nodes))
+		for i, n := range nodes {
+			ids[i] = n.ID
+		}
+		values, err := a.Gateway.ReadMetricSummaries(ctx, ids)
+		if err != nil {
+			return err
+		}
 		for _, n := range nodes {
-			if err := ctx.Err(); err != nil {
-				return err
-			}
-			live, err := a.Gateway.ReadMetrics(n.ID, monitoring.Cursor{}, true)
-			if err != nil {
-				return err
-			}
+			live := values[n.ID]
 			t := live.Telemetry
 			if t == nil || t.FastStale || t.Settings == nil || t.Settings.Traffic == nil || t.Fast == nil || t.Fast.Traffic == nil {
 				continue

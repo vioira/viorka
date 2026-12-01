@@ -10,10 +10,12 @@ import {
 import type { ReactNode } from 'react';
 import type { HistoryPoint } from '@/api/metric-history';
 import {
+  type CgroupBudget,
   decimalBytes,
   decimalPercent,
   filesystemUsagePercent,
   type TelemetrySnapshot,
+  telemetryStale,
 } from '@/api/telemetry';
 import { billableTraffic, defaultTrafficSettings } from '@/api/traffic';
 import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
@@ -112,14 +114,34 @@ function ResourceSparkline({
     </div>
   );
 }
+function BudgetRow({ budget, quantity }: { budget?: CgroupBudget; quantity: 'memory' | 'pids' }) {
+  if (!budget) return null;
+  const scope = { node: '节点', service: 'Agent 服务', group: 'Agent 所在控制组' }[budget.scope];
+  const format = quantity === 'memory' ? decimalBytes : (value: string) => value;
+  return (
+    <div>
+      <dt>
+        {scope}
+        {quantity === 'memory' ? '内存' : ' PID'}
+      </dt>
+      <dd className="text-foreground tabular-nums">
+        {format(budget.current)} /{' '}
+        {budget.max === undefined ? '可见层级无限额' : format(budget.max)}
+      </dd>
+    </div>
+  );
+}
+
 export default function OverviewResources({
   telemetry,
   cpuPoints,
   memoryPoints,
+  now,
 }: {
   telemetry?: TelemetrySnapshot;
   cpuPoints: HistoryPoint[];
   memoryPoints: HistoryPoint[];
+  now: number;
 }) {
   const fast = telemetry?.fast;
   const full = telemetry?.full;
@@ -167,7 +189,7 @@ export default function OverviewResources({
         label="CPU"
         icon={Cpu}
         color="var(--metric-cpu)"
-        value={<AnimatedCounter value={cpu ?? 0} decimals={1} suffix="%" />}
+        value={cpu === undefined ? '未知' : <AnimatedCounter value={cpu} decimals={1} suffix="%" />}
         context={
           <span className="whitespace-nowrap">
             负载 <span className="sr-only">（1 / 5 / 15 分钟）</span>
@@ -180,11 +202,11 @@ export default function OverviewResources({
         <ResourceSparkline points={cpuPoints} metric="cpu" value={cpu} />
       </Resource>
       <Resource
-        label="内存"
+        label="系统可见内存"
         icon={MemoryStick}
         color="var(--metric-memory)"
-        value={<AnimatedCounter value={ram ?? 0} decimals={1} suffix="%" />}
-        context={`${decimalBytes(memory?.ram_used ?? '0')} / ${decimalBytes(memory?.ram_total ?? '0')}`}
+        value={ram === undefined ? '未知' : <AnimatedCounter value={ram} decimals={1} suffix="%" />}
+        context={`${decimalBytes(memory?.ram_used)} / ${decimalBytes(memory?.ram_total)}`}
       >
         <ResourceSparkline points={memoryPoints} metric="memory" value={ram} />
       </Resource>
@@ -192,8 +214,14 @@ export default function OverviewResources({
         label="文件系统"
         icon={HardDrive}
         color="var(--text-secondary)"
-        value={<AnimatedCounter value={diskPercent ?? 0} decimals={1} suffix="%" />}
-        context={`${decimalBytes(disk?.disk_used ?? '0')} / ${decimalBytes(disk?.disk_total ?? '0')}`}
+        value={
+          diskPercent === undefined ? (
+            '未知'
+          ) : (
+            <AnimatedCounter value={diskPercent} decimals={1} suffix="%" />
+          )
+        }
+        context={`${decimalBytes(disk?.disk_used)} / ${decimalBytes(disk?.disk_total)}`}
       >
         <div className="pb-2">
           <UsageBar value={diskPercent} label="磁盘使用率" />
@@ -247,6 +275,27 @@ export default function OverviewResources({
           <span className="text-(length:--text-xs) text-text-secondary">等待有效流量数据</span>
         )}
       </Resource>
+      {full?.resources && (
+        <div className="col-span-full border-t border-border pt-4 text-(length:--text-sm) text-text-secondary">
+          {telemetry && telemetryStale(telemetry, 'full', now) && (
+            <p className="mb-2">资源采样已过期</p>
+          )}
+          <dl className="flex flex-wrap gap-x-8 gap-y-3">
+            <BudgetRow budget={full.resources.node_memory} quantity="memory" />
+            <BudgetRow budget={full.resources.memory} quantity="memory" />
+            <BudgetRow budget={full.resources.node_pids} quantity="pids" />
+            <BudgetRow budget={full.resources.pids} quantity="pids" />
+            {full.resources.agent_rss_bytes !== undefined && (
+              <div>
+                <dt>Agent RSS</dt>
+                <dd className="text-foreground tabular-nums">
+                  {decimalBytes(full.resources.agent_rss_bytes)}
+                </dd>
+              </div>
+            )}
+          </dl>
+        </div>
+      )}
     </div>
   );
 }

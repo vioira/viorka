@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -398,7 +399,7 @@ func TestRecoveredCertificateBindingRequiresInspection(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE nodes SET certificate_capable=1,hysteria2_capable=1 WHERE id='node'"); err != nil {
 		t.Fatal(err)
 	}
-	cert, err := s.CreateCertificate(ctx, "admin", "edge", []string{"node"}, m)
+	cert, err := s.CreateCertificate(ctx, "admin", "edge", nil, m)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -420,8 +421,25 @@ func TestRecoveredCertificateBindingRequiresInspection(t *testing.T) {
 		t.Fatal(err)
 	}
 	deployment, err := s.DeployCertificate(ctx, "admin", id, proxy.DeployCertificateRequest{})
-	if err != nil || deployment.TargetVersion != 1 {
+	if err != nil || deployment.TargetVersion != 1 || deployment.PendingNodes != 1 {
 		t.Fatal(err)
+	}
+	if check, err := s.ClaimCertificate(ctx, "node"); err != nil || check != nil {
+		t.Fatal("recovered binding dispatched before grant", err)
+	}
+	changes := s.Events().Subscribe(func(c realtime.Change) bool { return c.Kind == "tasks" })
+	defer changes.Close()
+	if _, err = s.SetCertificateGrants(ctx, "admin", id, []string{"node"}); err != nil {
+		t.Fatal(err)
+	}
+	if batch, reset := changes.Drain(); reset || len(batch) != 1 || batch[0].NodeID != "node" {
+		t.Fatal("new grant did not wake the deployment node", batch, reset)
+	}
+	if _, err = s.SetCertificateGrants(ctx, "admin", id, []string{"node"}); err != nil {
+		t.Fatal(err)
+	}
+	if batch, reset := changes.Drain(); reset || len(batch) != 0 {
+		t.Fatal("unchanged grant woke the deployment node", batch, reset)
 	}
 	check, err := s.ClaimCertificate(ctx, "node")
 	if err != nil || check == nil || check.CertificateInspect == nil {

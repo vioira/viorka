@@ -3,6 +3,7 @@ package inventory
 import (
 	"context"
 	"errors"
+
 	"github.com/vioira/viorka/internal/monitoring"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
@@ -44,7 +45,12 @@ type NodeMetadata struct {
 	Arch               string            `json:"arch"`
 	AgentVersion       string            `json:"agent_version"`
 }
+type NodeState struct {
+	ID, State string
+}
+
 type Repository interface {
+	MetricNodeStates(context.Context, string, []string) ([]NodeState, error)
 	SaveNodeBilling(context.Context, string, string, BillingUpdate) (Billing, error)
 	RenameNode(context.Context, string, string, string, string) error
 	Nodes(context.Context, int, string) ([]Node, error)

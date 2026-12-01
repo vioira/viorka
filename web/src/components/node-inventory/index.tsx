@@ -1,5 +1,5 @@
 import { Terminal } from 'lucide-react';
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode, type RefCallback, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { nodeKind, nodeRegion, originMigrationLabels } from '@/api/nodes';
 import { decimalBytes, filesystemUsagePercent } from '@/api/telemetry';
@@ -8,6 +8,7 @@ import { Button } from '@/components/arc/button/button';
 import type { EmptyStatesProps } from '@/components/empty-states';
 import NodeSummaryTable from '@/components/node-summary-table';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
+import { NodeCardObserver } from '@/hooks/node-card-observer';
 import type { ListedNode } from '@/hooks/use-nodes';
 import type { PanelContext } from '@/layouts/PanelContext';
 import {
@@ -35,6 +36,7 @@ function nodeExpiryTone(
 
 export default function NodeInventory({
   nodes,
+  observe,
   loaded,
   loading,
   emptyMessage,
@@ -53,6 +55,7 @@ export default function NodeInventory({
   headerAction,
 }: {
   nodes: ListedNode[];
+  observe?: RefCallback<HTMLElement>;
   loaded: boolean;
   loading: boolean;
   emptyMessage?: string;
@@ -79,7 +82,7 @@ export default function NodeInventory({
     return () => clearInterval(timer);
   }, []);
   const byId = new Map(nodes.map((node) => [node.id, node]));
-  return (
+  const table = (
     <NodeSummaryTable
       framed={framed}
       plain={plain}
@@ -201,6 +204,7 @@ export default function NodeInventory({
       emptyMessage={emptyMessage ?? '暂无节点'}
     />
   );
+  return <NodeCardObserver.Provider value={observe}>{table}</NodeCardObserver.Provider>;
 }
 
 export function nodeDailyTraffic(node: ListedNode, now: number) {

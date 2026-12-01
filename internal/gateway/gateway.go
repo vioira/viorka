@@ -110,6 +110,20 @@ func (g *Gateway) Close() {
 func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node string, expires time.Time) {
 	ctx, cancel := context.WithDeadline(r.Context(), expires)
 	defer cancel()
+	// Subscribe before rechecking the credential and performing the initial claim.
+	// A commit racing the handshake remains in the bounded subscription.
+	var changes *realtime.Subscription
+	var changed <-chan struct{}
+	if g.events != nil {
+		changes = g.events.Subscribe(func(c realtime.Change) bool {
+			if c.NodeID != "" && c.NodeID != node {
+				return false
+			}
+			return c.AgentSessionChanged || c.Kind == "tasks" || c.Kind == "engines"
+		})
+		defer changes.Close()
+		changed = changes.Wake
+	}
 	g.mu.Lock()
 	if g.closed || len(g.connections) >= 1024 || g.connections[node] != nil {
 		g.mu.Unlock()
@@ -316,6 +330,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		g.mu.Unlock()
 		telemetry = &telemetrySession{
 			activationAck:             slices.Contains(h.Capabilities, v1.TelemetryActivationCapability),
+			resourcesSupported:        h.OS == "linux" && slices.Contains(h.Capabilities, v1.ResourceCapability),
 			slowUptimeSupported:       g.telemetry.UptimeEnabled() && slices.Contains(h.Capabilities, v1.SlowUptimeCapability),
 			dailyTrafficSupported:     g.telemetry.DailyTrafficEnabled() && slices.Contains(h.Capabilities, v1.DailyTrafficCapability),
 			icmpProbes:                slices.Contains(h.Capabilities, v1.ICMPProbeCapability),
@@ -338,13 +353,6 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		EngineEndpointBackups(context.Context, string) ([]v1.EngineEndpointBackup, error)
 	})
 	syncEndpoints := hasBackupRepo && slices.Contains(h.Capabilities, v1.EngineEndpointsCapability)
-	var endpointWake <-chan struct{}
-	var endpointChanges *realtime.Subscription
-	if syncEndpoints && g.events != nil {
-		endpointChanges = g.events.Subscribe(func(change realtime.Change) bool { return change.Kind == "engines" && change.NodeID == node })
-		defer endpointChanges.Close()
-		endpointWake = endpointChanges.Wake
-	}
 	canInspectNode := slices.Contains(h.Capabilities, "node.inspect")
 	canManageEngine := slices.Contains(h.Capabilities, v1.EngineCapability)
 	canUpdate := slices.Contains(h.Capabilities, v1.AgentUpdateCapability)
@@ -353,7 +361,15 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	ssInbound := slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability)
 	hysteria2 := slices.Contains(h.Capabilities, v1.Hysteria2Capability)
 	tuic := slices.Contains(h.Capabilities, v1.TUICCapability)
-	var nextEndpointSync time.Time
+	var nextEndpointSync, nextClaim, nextAuth time.Time
+	checkAfter := time.Minute
+	if changes == nil {
+		// Repositories without commit notifications keep the original polling contract.
+		checkAfter = time.Second
+	}
+	deadlines, hasDeadlines := g.repo.(interface {
+		NextAgentTaskDeadline(context.Context, string, time.Time) (time.Time, error)
+	})
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	last := time.Now()
@@ -370,9 +386,24 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			if err = windowProbes.dispatch(call, node, send); err != nil {
 				return
 			}
-		case <-endpointWake:
-			endpointChanges.Drain()
-			nextEndpointSync = time.Time{}
+		case <-changed:
+			batch, reset := changes.Drain()
+			checkSession := reset
+			nextClaim = time.Time{}
+			for _, change := range batch {
+				checkSession = checkSession || change.AgentSessionChanged
+				if change.Kind == "engines" {
+					nextEndpointSync = time.Time{}
+				}
+			}
+			if reset {
+				nextEndpointSync = time.Time{}
+			}
+			if checkSession {
+				if _, _, err = g.auth.Authenticate(ctx, token); err != nil {
+					return
+				}
+			}
 		case <-demandWake:
 			if telemetry != nil {
 				if err = telemetry.pushDemand(g.demands.State(node), time.Now(), send); err != nil {
@@ -513,10 +544,15 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			if expired {
 				return
 			}
-			if _, _, err = g.auth.Authenticate(ctx, token); err != nil {
-				return
+			now := time.Now()
+			claimDue := (canInspectNode || canManageEngine || canUpdate) && !now.Before(nextClaim)
+			if claimDue || !now.Before(nextAuth) {
+				if _, _, err = g.auth.Authenticate(ctx, token); err != nil {
+					return
+				}
+				nextAuth = now.Add(checkAfter)
 			}
-			if canInspectNode || canManageEngine || canUpdate {
+			if claimDue {
 				var task *v1.TaskDispatch
 				var e error
 				if ack.CertificateManagement {
@@ -566,6 +602,16 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 					msg.CorrelationID = task.TaskID
 					if send(msg) != nil {
 						return
+					}
+				}
+				nextClaim = now.Add(checkAfter)
+				if hasDeadlines {
+					due, err := deadlines.NextAgentTaskDeadline(ctx, node, now)
+					if err != nil {
+						return
+					}
+					if !due.IsZero() && due.Before(nextClaim) {
+						nextClaim = due
 					}
 				}
 			}

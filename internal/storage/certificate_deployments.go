@@ -135,19 +135,20 @@ func queueCertificateTask(ctx context.Context, tx *sql.Tx, node, operation strin
 	return task, err
 }
 
-func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id string, version int64, nodeIDs []string) (proxy.DeployCertificateResponse, error) {
+func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id string, version int64, nodeIDs []string) (proxy.DeployCertificateResponse, []realtime.Change, error) {
+	var changes []realtime.Change
 	out := proxy.DeployCertificateResponse{CertificateID: id}
 	version, _, leaf, err := certificateVersionFor(ctx, tx, id, version)
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	out.TargetVersion = version
 	if err = validateCertNodes(ctx, tx, nodeIDs); err != nil {
-		return out, err
+		return out, nil, err
 	}
 	refs, err := certificateServices(ctx, tx, id, "", true)
 	if err != nil {
-		return out, err
+		return out, nil, err
 	}
 	selected := map[string]bool{}
 	for _, r := range refs {
@@ -155,41 +156,41 @@ func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id str
 			continue
 		}
 		if leaf.VerifyHostname(r.ServerName) != nil {
-			return out, proxy.CertSNI
+			return out, nil, proxy.CertSNI
 		}
 		selected[r.NodeID] = true
 	}
 	if len(nodeIDs) > 0 && len(selected) != len(nodeIDs) {
-		return out, proxy.CertMissing
+		return out, nil, proxy.CertMissing
 	}
 	if len(nodeIDs) == 0 {
 		drafts, err := certificateDrafts(ctx, tx, id)
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 		for _, d := range drafts {
 			if leaf.VerifyHostname(d.SNI) != nil {
-				return out, proxy.CertSNI
+				return out, nil, proxy.CertSNI
 			}
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE certificates SET target_version=?,updated_at=? WHERE id=?`, version, now(), id)
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 	}
 	for node := range selected {
 		var online, capable, granted bool
 		if err = tx.QueryRowContext(ctx, `SELECT state='online',certificate_capable,EXISTS(SELECT 1 FROM certificate_node_grants WHERE node_id=? AND certificate_id=?) FROM nodes WHERE id=?`, node, id, node).Scan(&online, &capable, &granted); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if !granted {
 			if len(nodeIDs) > 0 {
-				return out, proxy.CertNotGranted
+				return out, nil, proxy.CertNotGranted
 			}
 			// An authenticated recovery can reveal a binding for a node the restored
 			// database never authorized. Record it without granting or sending a key.
 			if _, err = tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,last_error_code,last_error_message,updated_at) VALUES(?,?,?,'restore_pending',?,?,?) ON CONFLICT(certificate_id,node_id) DO UPDATE SET desired_version=excluded.desired_version,state='restore_pending',staged_version=0,updated_at=excluded.updated_at`, id, node, version, string(proxy.CertNotGranted), proxy.CertNotGranted.Message(), now()); err != nil {
-				return out, err
+				return out, nil, err
 			}
 			if online {
 				out.PendingNodes++
@@ -201,25 +202,25 @@ func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id str
 
 		_, err = tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at) VALUES(?,?,?,'restore_pending',?) ON CONFLICT(certificate_id,node_id) DO NOTHING`, id, node, version, now())
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 		var state, task, code string
 		var desired, observed int64
 		if err = tx.QueryRowContext(ctx, `SELECT state,active_task_id,desired_version,observed_version,last_error_code FROM certificate_deployments WHERE node_id=? AND certificate_id=?`, node, id).Scan(&state, &task, &desired, &observed, &code); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET queued_version=0 WHERE certificate_id=? AND node_id=?`, id, node); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		plan, waiting, err := certificatePlan(ctx, tx, node, id, version)
 		if err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if (task != "" || waiting) && desired != version {
 			// Complete or reconcile the older immutable operation before promoting the
 			// newest request. Other nodes can commit and deploy independently.
 			if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET queued_version=?,updated_at=? WHERE certificate_id=? AND node_id=?`, version, now(), id, node); err != nil {
-				return out, err
+				return out, nil, err
 			}
 			if !online {
 				out.PendingOfflineNodes++
@@ -235,10 +236,10 @@ func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id str
 		if online && !capable {
 			out.PendingNodes++
 			if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET desired_version=?,state=CASE WHEN state='restore_pending' THEN state ELSE 'failed' END,last_error_code=?,last_error_message=?,updated_at=? WHERE certificate_id=? AND node_id=?`, version, string(proxy.CertUnsupported), proxy.CertUnsupported.Message(), now(), id, node); err != nil {
-				return out, err
+				return out, nil, err
 			}
 			if err = recordCertificateDeploymentAlert(ctx, tx, id, node); err != nil {
-				return out, err
+				return out, nil, err
 			}
 			continue
 		}
@@ -249,18 +250,20 @@ func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id str
 			state = "pending"
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET desired_version=?,state=?,next_retry_at='',attempts=0,updated_at=? WHERE certificate_id=? AND node_id=?`, version, state, now(), id, node); err != nil {
-			return out, err
+			return out, nil, err
 		}
 		if !online {
 			out.PendingOfflineNodes++
 			continue
 		}
-		if _, err = queueCertificateTask(ctx, tx, node, op, plan); err != nil {
-			return out, err
+		taskID, err := queueCertificateTask(ctx, tx, node, op, plan)
+		if err != nil {
+			return out, nil, err
 		}
+		changes = append(changes, realtime.Change{Kind: "tasks", NodeID: node, TaskID: taskID})
 		out.DispatchedNodes++
 	}
-	return out, nil
+	return out, changes, nil
 }
 
 func (s *Store) ReconcileCertificateNode(ctx context.Context, actor, id, node string, request proxy.CertificateReconcile) (proxy.ReconcileCertificateNodeResponse, error) {

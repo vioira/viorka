@@ -151,7 +151,7 @@ func (s *Store) CreateCertificate(ctx context.Context, actor, name string, nodes
 	}
 	return s.finishCertificate(ctx, tx, actor, id, "certificate.create")
 }
-func (s *Store) finishCertificate(ctx context.Context, tx *sql.Tx, actor, id, action string) (proxy.CertificateDetail, error) {
+func (s *Store) finishCertificate(ctx context.Context, tx *sql.Tx, actor, id, action string, changes ...realtime.Change) (proxy.CertificateDetail, error) {
 	var out proxy.CertificateDetail
 	if err := audit(ctx, tx, actor, action, "certificate", id); err != nil {
 		return out, err
@@ -160,7 +160,7 @@ func (s *Store) finishCertificate(ctx context.Context, tx *sql.Tx, actor, id, ac
 	if err != nil {
 		return out, err
 	}
-	return out, s.commitChanges(tx, certChanged(id))
+	return out, s.commitChanges(tx, append(changes, certChanged(id))...)
 }
 
 type certDraftRef struct {
@@ -314,12 +314,13 @@ func (s *Store) UploadCertificateVersion(ctx context.Context, actor, id string, 
 	if err != nil {
 		return out, err
 	}
+	var changes []realtime.Change
 	if deploy {
-		if _, err = s.deployCertificateVersion(ctx, tx, id, p.NextVersion, nil); err != nil {
+		if _, changes, err = s.deployCertificateVersion(ctx, tx, id, p.NextVersion, nil); err != nil {
 			return out, err
 		}
 	}
-	return s.finishCertificate(ctx, tx, actor, id, "certificate.upload")
+	return s.finishCertificate(ctx, tx, actor, id, "certificate.upload", changes...)
 }
 func (s *Store) SetCertificateGrants(ctx context.Context, actor, id string, nodes []string) (proxy.CertificateDetail, error) {
 	var out proxy.CertificateDetail
@@ -342,33 +343,39 @@ func (s *Store) SetCertificateGrants(ctx context.Context, actor, id string, node
 	if err != nil {
 		return out, err
 	}
-	used := map[string]bool{}
+	// A recovered published binding can exist before the administrator grants its node.
+	published := map[string]bool{}
 	for _, r := range draft {
-		used[r.Node] = true
+		published[r.Node] = false
 	}
 	refs, err := certificateServices(ctx, tx, id, actor, true)
 	if err != nil {
 		return out, err
 	}
 	for _, r := range refs {
-		used[r.NodeID] = true
+		published[r.NodeID] = true
 	}
-	for node := range used {
-		if slices.Contains(nodes, node) {
+	var changes []realtime.Change
+	for node, hasPublishedBinding := range published {
+		selected := slices.Contains(nodes, node)
+		if selected && !hasPublishedBinding {
 			continue
 		}
 		var granted bool
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM certificate_node_grants WHERE node_id=? AND certificate_id=?)`, node, id).Scan(&granted); err != nil {
 			return out, err
 		}
-		if granted {
+		if granted && !selected {
 			return out, proxy.CertGrantInUse
+		}
+		if !granted && selected {
+			changes = append(changes, realtime.Change{Kind: "tasks", NodeID: node})
 		}
 	}
 	if err = saveCertGrants(ctx, tx, actor, id, nodes); err != nil {
 		return out, err
 	}
-	return s.finishCertificate(ctx, tx, actor, id, "certificate.grants")
+	return s.finishCertificate(ctx, tx, actor, id, "certificate.grants", changes...)
 }
 func (s *Store) DeleteCertificate(ctx context.Context, actor, id string) error {
 	var source, dir string
@@ -438,7 +445,7 @@ func (s *Store) DeployCertificate(ctx context.Context, actor, id string, r proxy
 	if _, err = certificateRole(ctx, tx, actor, true); err != nil {
 		return out, err
 	}
-	out, err = s.deployCertificateVersion(ctx, tx, id, r.Version, r.NodeIDs)
+	out, changes, err := s.deployCertificateVersion(ctx, tx, id, r.Version, r.NodeIDs)
 	if err != nil {
 		return out, err
 	}
@@ -446,5 +453,5 @@ func (s *Store) DeployCertificate(ctx context.Context, actor, id string, r proxy
 		return out, err
 	}
 	out.CertificateID = id
-	return out, s.commitChanges(tx, certChanged(id))
+	return out, s.commitChanges(tx, append(changes, certChanged(id))...)
 }

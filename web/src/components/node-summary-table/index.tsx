@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Folder, Globe } from 'lucide-react';
-import { type ReactNode, useId, useState } from 'react';
+import { type ReactNode, useContext, useId, useState } from 'react';
 import { Link } from 'react-router';
 import { nodeTime } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
@@ -12,6 +12,7 @@ import { CountryFlag } from '@/components/country-flag';
 import EmptyStates, { type EmptyStatesProps } from '@/components/empty-states';
 import { NodeOSLabel } from '@/components/node-os-icon';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { NodeCardObserver } from '@/hooks/node-card-observer';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { usageColor } from '@/utils/usage-tone';
 
@@ -274,6 +275,7 @@ function NodeCard({
   onFilterByTag?: (tagId: string) => void;
   renderCategoryEditor?: (node: SummaryNode) => ReactNode;
 }) {
+  const observe = useContext(NodeCardObserver);
   const statusInfo = NODE_STATUS_META[node.state] ?? { label: '未知', tone: 'neutral' as const };
   const displayName = node.name || node.id;
   const tags = node.tags ?? [];
@@ -360,6 +362,8 @@ function NodeCard({
 
   return (
     <article
+      ref={observe}
+      data-node-id={node.id}
       data-card="node"
       data-selected={selected ? 'true' : undefined}
       data-clickable={interactive ? 'true' : undefined}

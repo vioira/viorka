@@ -200,3 +200,39 @@ func TestTelemetryIngressRejectionDiagnosticsAreBounded(t *testing.T) {
 		t.Fatal("rejected batch changed state")
 	}
 }
+
+func TestScopedResourceNegotiation(t *testing.T) {
+	b, now := ingressFixture(t)
+	limit := uint64(128 << 20)
+	b.Full[0].Resources = &v1.TelemetryResources{Memory: &v1.TelemetryCgroupBudget{Scope: "node", Current: 17, Max: &limit}}
+	raw, err := json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := NewTelemetryRecorder(t.Context(), &telemetryMemoryRepo{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewTelemetryIngress(r)
+	session := strings.Repeat("a", 64)
+	activate := func(enabled bool) {
+		if err := s.Activate(b.NodeID, session, "g", now.Add(time.Hour), v1.DefaultTelemetrySettings(), now, TelemetryCapabilities{Resources: enabled}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	activate(false)
+	for _, http := range []bool{true, false} {
+		if _, err := s.Receive(t.Context(), b.NodeID, session, "g", raw, http, now); !errors.Is(err, v1.ErrTelemetryPayload) {
+			t.Fatal(err)
+		}
+	}
+	activate(true)
+	receipt, err := s.Receive(t.Context(), b.NodeID, session, "g", raw, true, now)
+	if err != nil || receipt.State != "accepted" {
+		t.Fatal(receipt, err)
+	}
+	view, err := s.Live(b.NodeID, now, Cursor{}, false, false)
+	if err != nil || view.Full.Resources.Memory.Current != "17" || *view.Full.Resources.Memory.Max != "134217728" || view.Full.Resources.AgentRSSBytes != nil {
+		t.Fatal(view.Full, err)
+	}
+}

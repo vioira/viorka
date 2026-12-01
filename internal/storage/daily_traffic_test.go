@@ -4,13 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"path/filepath"
+	"testing"
+	"time"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
-	"path/filepath"
-	"testing"
-	"time"
 )
 
 func TestDailyTrafficDurabilityAndConflict(t *testing.T) {
@@ -136,6 +137,14 @@ func TestDailyTrafficReenrollmentStartsIndependentLedger(t *testing.T) {
 	rows, err := s.DailyTraffic(ctx, e.ID, start, start.Add(24*time.Hour))
 	if err != nil || len(rows) != 1 || rows[0].RXBytes != current.RXBytes || rows[0].Quality != 1 {
 		t.Fatal(rows, err)
+	}
+	batch, err := s.CurrentDailyTraffic(ctx, []string{e.ID, "missing"}, now)
+	if err != nil || len(batch) != 1 || batch[e.ID] == nil || batch[e.ID].RXBytes != current.RXBytes {
+		t.Fatal("current day mixed registrations", batch, err)
+	}
+	batch, err = s.CurrentDailyTraffic(ctx, []string{e.ID}, old.DayEnd)
+	if err != nil || len(batch) != 0 {
+		t.Fatal("ending day remained current", batch, err)
 	}
 	var count int
 	if err := s.db.QueryRow(`SELECT count(*) FROM node_daily_traffic WHERE node_id=?`, e.ID).Scan(&count); err != nil || count != 2 {

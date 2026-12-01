@@ -64,7 +64,20 @@ export type TCPProbeSummary = {
   expires_at: string;
   targets: (TCPProbe & { name: string })[];
 };
+export type CgroupBudget = {
+  scope: 'node' | 'service' | 'group';
+  current: string;
+  max?: string;
+};
+export type TelemetryResources = {
+  agent_rss_bytes?: string;
+  memory?: CgroupBudget;
+  pids?: CgroupBudget;
+  node_memory?: CgroupBudget;
+  node_pids?: CgroupBudget;
+};
 export type TelemetryFull = Observation & {
+  resources?: TelemetryResources;
   tcp_probes?: TCPProbeBatch;
   elapsed_seconds: number;
   load_1?: number;
@@ -269,6 +282,32 @@ export function isTCPProbeSummary(v: unknown): v is TCPProbeSummary {
     v.targets.every((target) => 'name' in target && text(target.name, 259))
   );
 }
+function cgroupBudget(v: unknown) {
+  return (
+    record(v) &&
+    ['node', 'service', 'group'].includes(String(v.scope)) &&
+    decimalCounter(v.current) &&
+    optional(v, ['max'], decimalCounter)
+  );
+}
+function resourceCounters(v: unknown) {
+  return (
+    record(v) &&
+    (v.agent_rss_bytes !== undefined || v.memory !== undefined || v.pids !== undefined) &&
+    optional(v, ['agent_rss_bytes'], decimalCounter) &&
+    optional(v, ['memory', 'pids'], cgroupBudget) &&
+    (v.node_memory === undefined ||
+      (v.memory !== undefined &&
+        cgroupBudget(v.node_memory) &&
+        record(v.node_memory) &&
+        v.node_memory.scope === 'node')) &&
+    (v.node_pids === undefined ||
+      (v.pids !== undefined &&
+        cgroupBudget(v.node_pids) &&
+        record(v.node_pids) &&
+        v.node_pids.scope === 'node'))
+  );
+}
 function full(v: unknown) {
   return (
     observation(v) &&
@@ -277,6 +316,7 @@ function full(v: unknown) {
     optional(v, ['load_1', 'load_5', 'load_15'], finite) &&
     optional(v, ['processes', 'disk_total', 'disk_used', 'disk_available'], decimalCounter) &&
     optional(v, ['os_id', 'os_name', 'os_version'], text) &&
+    optional(v, ['resources'], resourceCounters) &&
     optional(v, ['disk_io'], disk) &&
     optional(v, ['tcp_probes'], isTCPProbeBatch)
   );

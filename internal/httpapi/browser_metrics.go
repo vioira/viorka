@@ -3,33 +3,76 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"maps"
 	"net/http"
 	"net/url"
+	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/monitoring"
+	"github.com/vioira/viorka/internal/realtime"
 )
 
 type browserMetrics struct {
-	trends       *monitoring.MetricTrendWindows
-	a            *api
-	demand       *monitoring.DemandSubscription
-	scope        string
-	generation   uint64
-	q            metricScope
-	cursors      map[string]monitoring.Cursor
-	previous     map[string]monitoring.LiveSnapshot
-	reset, dirty bool
-	next         time.Time
+	// Publish immutable scopes to the Hub before reading each baseline.
+	interest          atomic.Pointer[metricScope]
+	trends            *monitoring.MetricTrendWindows
+	a                 *api
+	demand            *monitoring.DemandSubscription
+	scope             string
+	generation        uint64
+	q                 metricScope
+	cursor            monitoring.Cursor
+	previous          monitoring.LiveSnapshot
+	states            map[string]string
+	changed           map[string]bool
+	reset, membership bool
+	next              time.Time
 }
 
-func (m *browserMetrics) clear() { m.cursors = nil; m.previous = nil; m.trends = nil }
+func (m *browserMetrics) clear() {
+	m.interest.Store(nil)
+	m.trends = nil
+	m.states = nil
+	m.changed = nil
+	m.previous = monitoring.LiveSnapshot{}
+	m.cursor = monitoring.Cursor{}
+}
+
+func (m *browserMetrics) refreshMembers(ctx context.Context) ([]string, error) {
+	nodes, err := m.a.metricNodes(ctx, m.q)
+	if err != nil {
+		return nil, err
+	}
+	next := make(map[string]string, len(nodes))
+	for _, n := range nodes {
+		next[n.ID] = n.State
+		if state, exists := m.states[n.ID]; !exists || state != n.State {
+			m.changed[n.ID] = true
+		}
+	}
+	if err := m.demand.Update(slices.Collect(maps.Keys(next)), time.Now()); err != nil {
+		return nil, err
+	}
+	var removed = []string{}
+	for id := range m.states {
+		if _, ok := next[id]; !ok {
+			removed = append(removed, id)
+			delete(m.changed, id)
+		}
+	}
+	m.states = next
+	m.membership = false
+	return removed, nil
+}
+
 func (m *browserMetrics) set(ctx context.Context, scope string, generation uint64, enabled bool) bool {
 	if generation < m.generation {
 		return true
 	}
-	if generation == m.generation && scope == m.scope && enabled && m.cursors != nil {
+	if generation == m.generation && scope == m.scope && enabled && m.states != nil {
 		return true
 	}
 	m.generation = generation
@@ -39,126 +82,145 @@ func (m *browserMetrics) set(ctx context.Context, scope string, generation uint6
 		return m.demand.Update(nil, time.Now()) == nil
 	}
 	q, err := parseMetricScope(&http.Request{URL: &url.URL{RawQuery: scope}})
-	if err != nil {
-		m.scope = ""
-		m.demand.Update(nil, time.Now())
-		return false
+	// Changing detail projections may keep the same sampling cursor.
+	if m.q.node != q.node || q.node == "" {
+		m.cursor = monitoring.Cursor{}
 	}
-	nodes, err := m.a.metricNodes(ctx, q)
-	if err != nil {
-		m.scope = ""
-		m.demand.Update(nil, time.Now())
-		return false
-	}
-	ids := make([]string, 0, len(nodes))
-	for _, n := range nodes {
-		ids = append(ids, n.ID)
-	}
-	if err = m.demand.Update(ids, time.Now()); err != nil {
-		m.scope = ""
-		return false
-	}
-	// Preserve sampling cursors while changing only the detail projection.
-	if q.node != m.q.node || q.through != m.q.through || m.cursors == nil {
-		m.cursors = map[string]monitoring.Cursor{}
-	}
-	m.previous = map[string]monitoring.LiveSnapshot{}
 	m.q = q
+	m.states = nil
+	m.changed = make(map[string]bool)
+	m.previous = monitoring.LiveSnapshot{}
+	m.trends = nil
+	if err == nil {
+		m.interest.Store(&q)
+		_, err = m.refreshMembers(ctx)
+	}
+	if err != nil {
+		m.scope = ""
+		m.clear()
+		m.demand.Update(nil, time.Now())
+		return false
+	}
 	m.reset = true
-	m.dirty = true
 	m.next = time.Time{}
 	return true
 }
+
+func (m *browserMetrics) change(c realtime.Change) {
+	if m.scope == "" || m.states == nil {
+		return
+	}
+	if c.Kind == "settings" && m.q.node == "" || c.Kind == "nodes" && c.NodeID == "" {
+		m.reset = true
+		m.membership = true
+		return
+	}
+	if !m.q.contains(c.NodeID) {
+		return
+	}
+	switch {
+	case c.Kind == "node" || c.Kind == "nodes":
+		m.membership = true
+	case c.Kind == "metrics", c.Kind == "telemetry_settings", c.DailyTraffic:
+	default:
+		return
+	}
+	if _, ok := m.states[c.NodeID]; ok {
+		m.changed[c.NodeID] = true
+	}
+}
+
+func (m *browserMetrics) due(now time.Time) bool {
+	return m.scope != "" && (m.reset || m.membership || len(m.changed) > 0) && !now.Before(m.next)
+}
+
 func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool) bool {
-	nodes, err := m.a.metricNodes(ctx, m.q)
-	if errors.Is(err, auth.ErrNotFound) {
-		scopeNode := m.q.node
-		m.scope = ""
-		m.demand.Update(nil, time.Now())
-		return send(browserFrame{Type: "event", Event: "metrics", Generation: m.generation, Data: MetricFrame{Reset: true, Items: map[string]monitoring.LiveSnapshot{}, RemovedIDs: []string{scopeNode}}})
-	}
-	if err != nil {
-		return false
-	}
-	frame := MetricFrame{Reset: m.reset, Items: map[string]monitoring.LiveSnapshot{}, RemovedIDs: []string{}}
-	summary := MetricSummaryFrame{Reset: m.reset, Items: map[string]monitoring.MetricSummary{}, RemovedIDs: []string{}}
-	ids := make([]string, 0, len(nodes))
-	var selected []string
-	if m.q.node == "" {
-		selected, err = m.a.listProbeSelection(ctx)
+	removed := []string{}
+	if m.membership {
+		var err error
+		removed, err = m.refreshMembers(ctx)
+		if errors.Is(err, auth.ErrNotFound) {
+			id := m.q.node
+			m.scope = ""
+			m.clear()
+			m.demand.Update(nil, time.Now())
+			return send(browserFrame{Type: "event", Event: "metrics", Generation: m.generation, Data: MetricFrame{Reset: true, Items: map[string]monitoring.LiveSnapshot{}, RemovedIDs: []string{id}}})
+		}
 		if err != nil {
 			return false
 		}
 	}
-	present := map[string]bool{}
-	for _, node := range nodes {
-		ids = append(ids, node.ID)
-		present[node.ID] = true
-		after := m.cursors[node.ID]
+	var data any
+	if m.q.node == "" {
+		ids := slices.Collect(maps.Keys(m.changed))
+		if m.reset {
+			ids = slices.Collect(maps.Keys(m.states))
+		}
+		if !m.reset && len(ids) == 0 && len(removed) == 0 {
+			return true
+		}
+		items := make(map[string]monitoring.MetricSummary, len(ids))
+		if len(ids) > 0 {
+			selected, err := m.a.listProbeSelection(ctx)
+			if err != nil {
+				return false
+			}
+			values, err := m.a.Gateway.ReadMetricSummaries(ctx, ids)
+			if err != nil {
+				return false
+			}
+			for id, value := range values {
+				items[id] = listMetricSummary(value.Snapshot, selected)
+			}
+		}
+		data = MetricSummaryFrame{Reset: m.reset, Items: items, RemovedIDs: removed}
+	} else {
+		id := m.q.node
+		after := m.cursor
 		if m.reset {
 			after = monitoring.Cursor{}
 		}
-		value, err := m.a.Gateway.ReadMetrics(node.ID, after, m.q.node == "")
+		value, err := m.a.Gateway.ReadMetrics(id, after, false)
 		if err != nil {
 			return false
 		}
-		value.ManagementOnline = node.State == "online"
-		if node.State != "online" && value.Telemetry == nil {
+		value.ManagementOnline = m.states[id] == "online"
+		if !value.ManagementOnline && value.Telemetry == nil {
 			value.Stale = true
 		}
-		m.cursors[node.ID] = monitoring.Cursor{Sequence: value.Sequence, Generation: value.Generation}
-		if m.q.node == "" {
-			summary.Items[node.ID] = listMetricSummary(value.Snapshot, selected)
-		} else {
-			if m.q.view == "live" {
-				value, err = m.a.metricTrends(ctx, node.ID, value, &m.trends, m.reset)
-				if err != nil {
-					return false
-				}
+		m.cursor = monitoring.Cursor{Sequence: value.Sequence, Generation: value.Generation}
+		if m.q.view == "live" {
+			value, err = m.a.metricTrends(ctx, id, value, &m.trends, m.reset)
+			if err != nil {
+				return false
 			}
-			value = projectMetricView(value, m.q.view)
-			if t := value.Telemetry; t != nil && t.Full != nil && t.Full.TcpProbes != nil {
-				queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-				targets, err := m.a.currentTCPProbeTargets(queryCtx, node.ID)
-				cancel()
-				if err != nil {
-					return false
-				}
-				full := *t.Full
-				full.TcpProbes = currentTCPProbes(full.TcpProbes, targets)
-				t.Full = &full
-			}
-			frame.Items[node.ID] = metricDelta(value, m.previous[node.ID])
-			cached := value
-			cached.MetricTrends = nil
-			if cached.Telemetry != nil {
-				t := *cached.Telemetry
-				t.Points = nil
-				cached.Telemetry = &t
-			}
-			m.previous[node.ID] = cached
 		}
-	}
-	for id := range m.cursors {
-		if !present[id] {
-			frame.RemovedIDs = append(frame.RemovedIDs, id)
-			summary.RemovedIDs = append(summary.RemovedIDs, id)
-			delete(m.cursors, id)
-			delete(m.previous, id)
+		value = projectMetricView(value, m.q.view)
+		if t := value.Telemetry; t != nil && t.Full != nil && t.Full.TcpProbes != nil {
+			queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			targets, err := m.a.currentTCPProbeTargets(queryCtx, id)
+			cancel()
+			if err != nil {
+				return false
+			}
+			full := *t.Full
+			full.TcpProbes = currentTCPProbes(full.TcpProbes, targets)
+			t.Full = &full
 		}
-	}
-	if m.demand.Update(ids, time.Now()) != nil {
-		return false
-	}
-	var data any = frame
-	if m.q.node == "" {
-		data = summary
+		data = MetricFrame{Reset: m.reset, Items: map[string]monitoring.LiveSnapshot{id: metricDelta(value, m.previous)}, RemovedIDs: removed}
+		m.previous = value
+		m.previous.MetricTrends = nil
+		if value.Telemetry != nil {
+			t := *value.Telemetry
+			t.Points = nil
+			m.previous.Telemetry = &t
+		}
 	}
 	if !send(browserFrame{Type: "event", Event: "metrics", Generation: m.generation, Data: data}) {
 		return false
 	}
 	m.reset = false
-	m.dirty = false
+	clear(m.changed)
 	interval := 5 * time.Second
 	if m.q.view == "live" {
 		interval = 2 * time.Second

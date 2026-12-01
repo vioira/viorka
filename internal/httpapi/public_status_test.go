@@ -337,6 +337,9 @@ func TestPublicVisitorsShareDemandAndReceiveWSSDelta(t *testing.T) {
 	if event != "snapshot" || json.Unmarshal([]byte(body), &historyPage) != nil || len(historyPage.Nodes) != 1 || historyPage.Nodes[0].ID != other || historyPage.Nodes[0].MetricTrends != nil {
 		t.Fatalf("history view %s %s", event, body)
 	}
+	if f.gate.TelemetryDemand(id).References != 0 || f.gate.TelemetryDemand(other).References != 1 {
+		t.Fatal("one detail viewer activated unrelated nodes")
+	}
 	one, privateReader := open(private)
 	if event, data := nextSSE(t, privateReader); event != "withdrawn" || data != "{}" {
 		t.Fatalf("private stream %s %s", event, data)
@@ -425,12 +428,32 @@ func TestPublicVisitorsShareDemandAndReceiveWSSDelta(t *testing.T) {
 	}
 	reconnected.Body.Close()
 	two.Body.Close()
-	history.Body.Close()
-	deadline := time.Now().Add(2 * time.Second)
-	for f.gate.TelemetryDemand(id).References > 0 && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
+	waitDemand := func(node string, want int) {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for f.gate.TelemetryDemand(node).References != want && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		if got := f.gate.TelemetryDemand(node).References; got != want {
+			t.Fatalf("node %s has %d public references, want %d", node, got, want)
+		}
 	}
-	scope := f.gate.TelemetryDemand(id)
+	waitDemand(id, 0)
+	waitDemand(other, 1)
+	overview := f.request("GET", "/api/v1/status/events", nil, false)
+	t.Cleanup(func() { overview.Body.Close() })
+	if event, _ := nextSSE(t, bufio.NewReader(overview.Body)); event != "snapshot" {
+		t.Fatalf("overview seed %s", event)
+	}
+	waitDemand(id, 1)
+	waitDemand(other, 1)
+	waitDemand(private, 0)
+	overview.Body.Close()
+	waitDemand(id, 0)
+	waitDemand(other, 1)
+	history.Body.Close()
+	waitDemand(other, 0)
+	scope := f.gate.TelemetryDemand(other)
 	if scope.References != 0 || !scope.GraceUntil.After(time.Now()) {
 		t.Fatalf("public demand not released: %+v", scope)
 	}

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ type statusBroadcast struct {
 	cancel   context.CancelFunc
 	viewers  map[chan statusFrame]statusScope
 	snapshot statusFrame
+	changed  chan struct{}
 }
 type statusFrame struct {
 	overviewNodes      map[string]map[string]json.RawMessage
@@ -42,7 +44,7 @@ func (a *api) joinStatus(repo statusRepository, scope statusScope) (<-chan statu
 	b := h.current
 	if b == nil {
 		ctx, cancel := context.WithCancel(a.Shutdown)
-		b = &statusBroadcast{cancel: cancel, viewers: make(map[chan statusFrame]statusScope)}
+		b = &statusBroadcast{cancel: cancel, viewers: make(map[chan statusFrame]statusScope), changed: make(chan struct{}, 1)}
 		h.current = b
 		go func() {
 			if err := a.runStatusBroadcast(ctx, repo, b); err != nil && ctx.Err() == nil {
@@ -61,6 +63,7 @@ func (a *api) joinStatus(repo statusRepository, scope statusScope) (<-chan statu
 	}
 	ch := make(chan statusFrame, 8)
 	b.viewers[ch] = scope
+	b.notifyViewers()
 	if b.snapshot.event != "" {
 		ch <- scope.baseline(b.snapshot)
 	}
@@ -68,6 +71,7 @@ func (a *api) joinStatus(repo statusRepository, scope statusScope) (<-chan statu
 		h.mu.Lock()
 		defer h.mu.Unlock()
 		delete(b.viewers, ch)
+		b.notifyViewers()
 		if len(b.viewers) == 0 {
 			b.cancel()
 			if h.current == b {
@@ -75,6 +79,30 @@ func (a *api) joinStatus(repo statusRepository, scope statusScope) (<-chan statu
 			}
 		}
 	}
+}
+
+func (b *statusBroadcast) notifyViewers() {
+	select {
+	case b.changed <- struct{}{}:
+	default:
+	}
+}
+
+// Only published nodes may receive a public lease. Detail viewers share their
+// union; an overview viewer requests the whole publication.
+func (a *api) publicDemandNodes(b *statusBroadcast, published map[string]*statusStreamNode) []string {
+	a.status.live.mu.Lock()
+	defer a.status.live.mu.Unlock()
+	wanted := make(map[string]bool)
+	for _, viewer := range b.viewers {
+		if viewer.node == "" {
+			return slices.Collect(maps.Keys(published))
+		}
+		if _, ok := published[viewer.node]; ok {
+			wanted[viewer.node] = true
+		}
+	}
+	return slices.Collect(maps.Keys(wanted))
 }
 
 func (a *api) publishStatus(b *statusBroadcast, snapshot, update statusFrame) {
@@ -255,6 +283,18 @@ func (a *api) runStatusBroadcast(ctx context.Context, repo statusRepository, b *
 			demand.Close(time.Now())
 		}
 	}()
+	updateDemand := func(f *statusFeed) error {
+		if !f.page.Live || a.Gateway == nil {
+			return nil
+		}
+		ids := a.publicDemandNodes(b, f.nodes)
+		if demand == nil {
+			var err error
+			demand, err = a.Gateway.SubscribeTelemetry(ids)
+			return err
+		}
+		return demand.Update(ids, time.Now())
+	}
 	var feed *statusFeed
 	window := statusWindow{nodes: make(map[string]StatusNode)}
 	var timer *time.Timer
@@ -312,19 +352,8 @@ func (a *api) runStatusBroadcast(ctx context.Context, repo statusRepository, b *
 			}
 			feed = f
 			scope.Store(&f.nodes)
-			if f.page.Live && a.Gateway != nil {
-				ids := make([]string, 0, len(f.nodes))
-				for id := range f.nodes {
-					ids = append(ids, id)
-				}
-				if demand == nil {
-					demand, err = a.Gateway.SubscribeTelemetry(ids)
-				} else {
-					err = demand.Update(ids, time.Now())
-				}
-				if err != nil {
-					return err
-				}
+			if err := updateDemand(f); err != nil {
+				return err
 			}
 			snapshot := feed.snapshot()
 			a.publishStatus(b, snapshot, snapshot)
@@ -335,6 +364,10 @@ func (a *api) runStatusBroadcast(ctx context.Context, repo statusRepository, b *
 		select {
 		case <-ctx.Done():
 			return nil
+		case <-b.changed:
+			if err := updateDemand(feed); err != nil {
+				return err
+			}
 		case <-sub.Wake:
 			changes, reset := sub.Drain()
 			dirty := map[string]statusDirty{}

@@ -334,3 +334,10 @@ Envelope 与 Telemetry v3 保持不变。Agent 额外声明 `node.tcp_probe.v2`�
 `TelemetryReceipt.daily_traffic_acks` 为 `{day_start, revision}` 数组，仅在日记录事务提交后返回，并与本批日记录逐项对应；普通指标回执继续仅表示内存接收。Agent 只能用匹配发送记录的确认清理已结束待报日，当前日始终保留。重复/旧版本幂等确认，同一注册代次内，同版本不同内容、新版本计数或采样时间回退及重叠区间返回 invalid_batch；存储失败返回 overloaded，不返回日确认。丢失回执可重报累计快照，禁止将快照相加。协议示例见 `examples/node.metrics.daily.json`。
 
 Panel 按注册代次隔离日账本：重新注册后，新 Agent 的日累计及 revision 独立于旧身份。旧记录保留，读取重叠日期时取最新注册代次，不相加累计快照。该归属由 Panel 已认证的节点注册状态确定，不接受客户端指定注册代次；wire 字段与能力版本不变。
+
+
+### Linux resource scope
+
+A Linux Agent can advertise `node.resources.v1`. A supporting Panel enables `resources` in `node.telemetry.ready`. The full group may then include `resources.agent_rss_bytes` and the independent cgroup v2 budgets `memory` (bytes) and `pids` (kernel tasks, including threads). Each budget samples `current` at the same visible cgroup as its lowest finite `max`. When all visible levels are unlimited, it reports the local current value and omits `max`. Unavailable controllers or unreadable limits omit the budget. Private cgroup namespaces can hide outer limits.
+
+`scope` is `node` for a group shared with PID 1 of the visible PID namespace, `service` for an Agent systemd service group, and `group` for other subgroups. `node_memory` and `node_pids` retain a wider finite node quota when a subgroup has a tighter limit. The fast RAM series retains the system view from procfs. On reconnect to a peer without the extension, the Agent strips resource data from replayed full samples.

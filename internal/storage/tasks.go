@@ -80,6 +80,23 @@ func (s *Store) Task(ctx context.Context, id string) (scheduler.Task, error) {
 	return t, err
 }
 
+// NextAgentTaskDeadline returns the earliest future transition that needs a
+// claim without another commit. Compare to the start of the preceding pass so
+// a lease expiring while that pass runs is still checked on the next tick.
+func (s *Store) NextAgentTaskDeadline(ctx context.Context, node string, after time.Time) (time.Time, error) {
+	var due sql.NullString
+	cutoff := at(after)
+	err := s.db.QueryRowContext(ctx, `SELECT min(due) FROM (
+ SELECT min(lease_until) AS due FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?
+ UNION ALL SELECT min(deadline_at) FROM tasks WHERE node_id=? AND state IN ('queued','dispatched','accepted','running') AND deadline_at>?
+ UNION ALL SELECT min(next_retry_at) FROM certificate_deployments WHERE node_id=? AND active_task_id='' AND attempts<10 AND next_retry_at>?
+ ) AS wakeups`, node, cutoff, node, cutoff, node, cutoff).Scan(&due)
+	if err != nil || !due.Valid {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, due.String)
+}
+
 // Claim retries read-only inspection and journaled, idempotent traffic calibration.
 // A lease and attempt fence late replies; each node has one active operation.
 func (s *Store) Claim(ctx context.Context, node string) (*v1.TaskDispatch, error) {

@@ -17,10 +17,11 @@ var ErrTelemetrySession = errors.New("telemetry session is not negotiated")
 var ErrTelemetryRate = errors.New("telemetry admission rate exceeded")
 
 type TelemetryCapabilities struct {
-	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime bool
+	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime, Resources bool
 }
 
 type telemetryBinding struct {
+	resources                bool
 	slowUptime               bool
 	lastLegacyUptime         time.Time
 	windows                  alerts.Windows
@@ -88,6 +89,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		if settings.Revision < old.settings.Revision || (settings.Revision == old.settings.Revision && !reflect.DeepEqual(settings, old.settings)) {
 			return ErrTelemetrySession
 		}
+		old.resources = capabilities.Resources
 		old.slowUptime = capabilities.SlowUptime
 		old.dailyTraffic = capabilities.DailyTraffic
 		old.icmpProbe = capabilities.ICMPProbe
@@ -109,7 +111,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		entry.settings = settings
 		s.live.entries[node] = entry
 	}
-	s.bindings[node] = &telemetryBinding{slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
+	s.bindings[node] = &telemetryBinding{resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
 	changed = true
 	return nil
 }
@@ -210,6 +212,10 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 		return reply, err
 	}
 	for _, full := range batch.Full {
+		if full.Resources != nil && !b.resources {
+			reason = "resources_not_negotiated"
+			return reply, v1.ErrTelemetryPayload
+		}
 		if full.TcpProbes != nil && !b.icmpProbe {
 			for _, probe := range full.TcpProbes.Targets {
 				if strings.HasPrefix(probe.Target, v1.ICMPPrefix) {
@@ -288,6 +294,23 @@ func (s *TelemetryIngress) SetNotifier(notify func(string)) {
 	s.notify = notify
 }
 func (s *TelemetryIngress) Live(node string, now time.Time, cursor Cursor, realtime, summary bool) (TelemetryLiveSnapshot, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	daily, err := s.CurrentDailyTraffic(ctx, []string{node}, now)
+	if err != nil {
+		return TelemetryLiveSnapshot{}, err
+	}
+	return s.LiveWithDaily(node, now, cursor, realtime, summary, daily[node])
+}
+
+func (s *TelemetryIngress) CurrentDailyTraffic(ctx context.Context, nodes []string, now time.Time) (map[string]*v1.TelemetryDailyTraffic, error) {
+	if s.dailyTraffic == nil {
+		return nil, nil
+	}
+	return s.dailyTraffic.CurrentDailyTraffic(ctx, nodes, now)
+}
+
+func (s *TelemetryIngress) LiveWithDaily(node string, now time.Time, cursor Cursor, realtime, summary bool, daily *v1.TelemetryDailyTraffic) (TelemetryLiveSnapshot, error) {
 	s.mu.Lock()
 	out, err := s.live.get(node, now, cursor, realtime, summary)
 	if binding := s.bindings[node]; binding != nil {
@@ -301,17 +324,7 @@ func (s *TelemetryIngress) Live(node string, now time.Time, cursor Cursor, realt
 		}
 	}
 	s.mu.Unlock()
-	if err == nil && s.dailyTraffic != nil {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		records, readErr := s.dailyTraffic.DailyTraffic(ctx, node, now, now.Add(time.Millisecond))
-		if readErr != nil {
-			return out, readErr
-		}
-		if len(records) > 0 {
-			out.DailyTraffic = records[len(records)-1]
-		}
-	}
+	out.DailyTraffic = daily
 	return out, err
 }
 

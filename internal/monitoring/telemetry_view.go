@@ -54,7 +54,28 @@ type TelemetryDiskIOView struct {
 	UtilPercent         *float64 `json:"util_percent,omitempty"`
 	Quality             []string `json:"quality"`
 }
+type TelemetryCgroupBudgetView struct {
+	Scope   string  `json:"scope"`
+	Current string  `json:"current"`
+	Max     *string `json:"max,omitempty"`
+}
+type TelemetryResourcesView struct {
+	AgentRSSBytes *string                    `json:"agent_rss_bytes,omitempty"`
+	Memory        *TelemetryCgroupBudgetView `json:"memory,omitempty"`
+	PIDs          *TelemetryCgroupBudgetView `json:"pids,omitempty"`
+	NodeMemory    *TelemetryCgroupBudgetView `json:"node_memory,omitempty"`
+	NodePIDs      *TelemetryCgroupBudgetView `json:"node_pids,omitempty"`
+}
+
+func cgroupBudgetView(b *v1.TelemetryCgroupBudget) *TelemetryCgroupBudgetView {
+	if b == nil {
+		return nil
+	}
+	return &TelemetryCgroupBudgetView{Scope: b.Scope, Current: strconv.FormatUint(b.Current, 10), Max: telemetryDecimal(b.Max)}
+}
+
 type TelemetryFullView struct {
+	Resources      *TelemetryResourcesView    `json:"resources,omitempty"`
 	TcpProbes      *v1.TelemetryTCPProbeBatch `json:"tcp_probes,omitempty"`
 	Sequence       string                     `json:"sequence"`
 	SampledAt      time.Time                  `json:"sampled_at"`
@@ -171,6 +192,9 @@ func telemetryFullView(v *v1.TelemetryFull) *TelemetryFullView {
 		OSName:         v.OSName,
 		OSVersion:      v.OSVersion,
 		Errors:         slices.Clone(v.Errors),
+	}
+	if r := v.Resources; r != nil {
+		out.Resources = &TelemetryResourcesView{AgentRSSBytes: telemetryDecimal(r.AgentRssBytes), Memory: cgroupBudgetView(r.Memory), PIDs: cgroupBudgetView(r.Pids), NodeMemory: cgroupBudgetView(r.NodeMemory), NodePIDs: cgroupBudgetView(r.NodePids)}
 	}
 	if v.TcpProbes != nil {
 		batch := *v.TcpProbes

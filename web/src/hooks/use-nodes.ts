@@ -1,10 +1,29 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { MetricSummary } from '@/api/metric-summary';
 import { listAllNodes, listNodes, type NodeListItem, type NodeRecord } from '@/api/nodes';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useListMetrics } from '@/hooks/use-live-metrics';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
+import { useVisibleNodeScope } from './use-visible-node-scope';
+
 export type ListedNode = NodeListItem;
+
+function applySummaries(nodes: NodeListItem[], items: Record<string, MetricSummary>) {
+  let changed = false;
+  const result = nodes.map((node) => {
+    const summary = items[node.id];
+    if (
+      !summary ||
+      summary === node.metrics ||
+      (node.metrics && Date.parse(summary.received_at) < Date.parse(node.metrics.received_at))
+    )
+      return node;
+    changed = true;
+    return { ...node, metrics: summary };
+  });
+  return changed ? result : nodes;
+}
 
 export function useNodes(limit?: number, notificationId?: string) {
   const [nodes, setNodes] = useState<NodeListItem[]>([]);
@@ -16,9 +35,13 @@ export function useNodes(limit?: number, notificationId?: string) {
   const inFlight = useRef<Promise<void> | null>(null);
   const dirty = useRef(false);
   const patches = useRef(new Map<string, NodeRecord>());
-  const live = useListMetrics(
-    nodes.length ? `through=${encodeURIComponent(nodes.at(-1)?.id ?? '')}` : '',
-  );
+  const { scope, observe } = useVisibleNodeScope();
+  const live = useListMetrics(scope);
+  const latest = useRef(live.items);
+  useEffect(() => {
+    latest.current = live.items;
+    if (Object.keys(live.items).length) setNodes((list) => applySummaries(list, live.items));
+  }, [live.items]);
   const load = useCallback(
     (background = false, invalidate = false): Promise<void> => {
       if (inFlight.current) {
@@ -39,10 +62,13 @@ export function useNodes(limit?: number, notificationId?: string) {
               : listAllNodes(controller.signal));
             if (controller.signal.aborted) return;
             setNodes(
-              items.map((node) => {
-                const patch = patches.current.get(node.id);
-                return patch ? { ...patch, metrics: node.metrics } : node;
-              }),
+              applySummaries(
+                items.map((node) => {
+                  const patch = patches.current.get(node.id);
+                  return patch ? { ...patch, metrics: node.metrics } : node;
+                }),
+                latest.current,
+              ),
             );
             setLoaded(true);
           } while (dirty.current && !controller.signal.aborted);
@@ -102,17 +128,8 @@ export function useNodes(limit?: number, notificationId?: string) {
     ],
   );
   return {
-    nodes: nodes.map((node) => {
-      const summary = live.items[node.id];
-      return {
-        ...node,
-        metrics:
-          summary &&
-          (!node.metrics || Date.parse(summary.received_at) >= Date.parse(node.metrics.received_at))
-            ? summary
-            : node.metrics,
-      };
-    }),
+    observe,
+    nodes,
     loaded,
     loading,
     error,

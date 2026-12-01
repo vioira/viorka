@@ -282,3 +282,23 @@ it('validates daily traffic and clears yesterday on a null update', () => {
   ).toBe(false);
   expect(isTelemetrySnapshot({ ...snapshot, daily_traffic: null })).toBe(true);
 });
+
+it('keeps system memory separate from scoped cgroup budgets and preserves unknown counters', () => {
+  const value = telemetry();
+  if (!value.full) throw new Error('missing full fixture');
+  const node = { scope: 'node', current: '17', max: '134217728' } as const;
+  value.full.resources = {
+    memory: { scope: 'service', current: '0' },
+    node_memory: node,
+    agent_rss_bytes: '12345',
+  };
+  expect(isTelemetrySnapshot(value)).toBe(true);
+  for (const resources of [
+    {},
+    { memory: { ...node, current: 17 } },
+    { node_memory: node },
+    { memory: { ...node, scope: 'host' } },
+  ]) {
+    expect(isTelemetrySnapshot({ ...value, full: { ...value.full, resources } })).toBe(false);
+  }
+});

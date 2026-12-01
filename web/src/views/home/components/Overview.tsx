@@ -254,6 +254,7 @@ export default function OverviewPage() {
         </section>
       </div>
       <NodeInventory
+        observe={nodes.observe}
         framed
         nodes={nodes.nodes}
         loaded={nodes.loaded}

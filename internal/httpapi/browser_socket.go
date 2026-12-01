@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/realtime"
@@ -99,8 +100,14 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		return err == nil && value.SSE
 	}
 	actor := session.User.ID
+	metrics := browserMetrics{a: a}
+	var overviewWanted atomic.Bool
 	var tcpWanted atomic.Pointer[browserTCPHistorySubscription]
 	sub := a.Events.Subscribe(func(c realtime.Change) bool {
+		if c.Kind == "metrics" {
+			scope := metrics.interest.Load()
+			return (c.UserID == "" || c.UserID == actor) && (overviewWanted.Load() || (scope != nil && scope.contains(c.NodeID)))
+		}
 		if c.Kind == "tcp_history" {
 			wanted := tcpWanted.Load()
 			return wanted != nil && wanted.Node == c.NodeID
@@ -113,7 +120,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		return
 	}
 	defer func() { demand.Close(time.Now()) }()
-	metrics := browserMetrics{a: a, demand: demand}
+	metrics.demand = demand
 	tcpHistory := browserTCPHistory{a: a}
 	var overview browserOverview
 	views := browserViews{}
@@ -216,6 +223,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		overview.reset()
 		views.reset()
 		metrics.reset = true
+		metrics.membership = true
 		tcpHistory.reset = true
 		tcpHistory.failed = false
 		return notify(true) && send(browserFrame{Type: "event", Event: "ready", Data: struct{}{}})
@@ -276,6 +284,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					conn.Close(websocket.StatusPolicyViolation, "无效的总览订阅")
 					return
 				}
+				overviewWanted.Store(m.Overview != nil)
 				if !tcpHistory.set(m.TCPHistory) {
 					conn.Close(websocket.StatusPolicyViolation, "无效的 TCP 历史订阅")
 					return
@@ -351,9 +360,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					tcpHistory.change(change)
 					continue
 				}
-				if change.Kind == "telemetry_settings" && change.NodeID == metrics.q.node {
-					metrics.dirty = true
-				}
+				metrics.change(change)
 				if (change.Kind == "nodes" || change.Kind == "node" || change.Kind == "telemetry_settings") && change.NodeID == tcpHistory.subscription.Node {
 					tcpHistory.dirty = true
 				}
@@ -370,13 +377,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					continue
 				}
 				if change.Kind == "metrics" {
-					if metrics.q.node == change.NodeID || (metrics.q.node == "" && change.NodeID <= metrics.q.through) {
-						metrics.dirty = true
-					}
 					continue
-				}
-				if change.Kind == "nodes" || change.Kind == "node" || (change.Kind == "settings" && metrics.q.node == "") {
-					metrics.dirty = true
 				}
 				if change.Kind == "engines" && !sendRecoveryChange(r, hello.CSRF, commands["getSubscriptionRecovery"], changesWanted, change, session.User.Role, send) {
 					return
@@ -464,7 +465,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					return
 				}
 			}
-			if updates && metrics.scope != "" && (metrics.reset || metrics.dirty) && !time.Now().Before(metrics.next) {
+			if updates && metrics.due(time.Now()) {
 				if !access() || !metrics.send(ctx, send) {
 					return
 				}
