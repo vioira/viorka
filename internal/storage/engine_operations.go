@@ -23,6 +23,7 @@ import (
 type EngineAction = proxy.Action
 type engineCredential struct {
 	Protocol   string   `json:"protocol,omitempty"`
+	Username   string   `json:"username,omitempty"`
 	Password   string   `json:"password,omitempty"`
 	UUID       string   `json:"uuid"`
 	PrivateKey string   `json:"private_key"`
@@ -34,7 +35,7 @@ func shadowsocksCredential(method string, current engineCredential) (engineCrede
 	if size < 0 {
 		return engineCredential{}, proxy.ErrInvalid
 	}
-	if !v1.IsQUICInbound(current.Protocol) && current.UUID == "" && v1.ValidShadowsocksPassword(method, current.Password) {
+	if (current.Protocol == "" || current.Protocol == "shadowsocks") && current.UUID == "" && v1.ValidShadowsocksPassword(method, current.Password) {
 		return current, nil
 	}
 	if size == 0 {
@@ -316,6 +317,13 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 					return scheduler.Task{}, proxy.ErrQUICUnavailable
 				}
 				cred, err = quicCredential(v.Protocol, cred)
+			} else if v1.IsPlainProxyInbound(v.Protocol) {
+				if !e.SupportsPlainProxyInbound(v.Protocol) {
+					return scheduler.Task{}, proxy.ErrPlainProxyInboundUnavailable
+				}
+				if cred.Protocol != v.Protocol || cred.Username == "" || cred.Password == "" {
+					cred = engineCredential{Protocol: v.Protocol, Username: v.ID, Password: auth.Random()}
+				}
 			} else if v.Protocol == "shadowsocks" {
 				if !ssInbound {
 					return scheduler.Task{}, proxy.ErrShadowsocksInboundUnavailable
@@ -331,7 +339,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred.ShortIDs = shortIDs
 			}
 			credentials[v.ID] = cred
-			service := &v1.EngineService{CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
+			service := &v1.EngineService{CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Username: cred.Username, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
 			if v.CertificateSource == "panel" {
 				if err = bindPanelCertificate(ctx, tx, e, v, service); err != nil {
 					return scheduler.Task{}, err
@@ -465,7 +473,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_certificate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), cmd.UsesPanelCertificate(), active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_certificate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), cmd.UsesPanelCertificate(), active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

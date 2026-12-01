@@ -561,6 +561,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				}
 				if e == nil && task == nil && canManageEngine {
 					if repo, ok := g.repo.(interface {
+						ClaimEngineCapabilities(context.Context, string, []string, bool) (*v1.TaskDispatch, error)
+					}); ok {
+						task, e = repo.ClaimEngineCapabilities(ctx, node, h.Capabilities, ack.CertificateManagement)
+					} else if repo, ok := g.repo.(interface {
 						ClaimEngineInboundsWithCertificates(context.Context, string, bool, bool, bool, bool, bool, bool) (*v1.TaskDispatch, error)
 					}); ok {
 						task, e = repo.ClaimEngineInboundsWithCertificates(ctx, node, ssOutbound, relayProbe, ssInbound, hysteria2, tuic, ack.CertificateManagement)

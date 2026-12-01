@@ -567,6 +567,8 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "engine_conflict", "草稿、端口或引擎状态冲突，请刷新并检查未完成任务")
 	case errors.Is(err, proxy.ErrQUICUnavailable):
 		fail(w, 409, "quic_inbound_unavailable", "节点未声明此 UDP 入站能力，请检查 Agent 版本和 UDP 配置后重新连接。")
+	case errors.Is(err, proxy.ErrPlainProxyInboundUnavailable):
+		fail(w, 409, "plain_proxy_inbound_unavailable", "节点 Agent 缺少所选代理入口的协议能力，请升级 Agent 并重新连接。")
 	case errors.Is(err, proxy.ErrShadowsocksInboundUnavailable):
 		fail(w, 409, "shadowsocks_inbound_unavailable", "请升级节点 Agent 并重新连接后部署 Shadowsocks 入站")
 	case errors.Is(err, proxy.ErrShadowsocksUnavailable):

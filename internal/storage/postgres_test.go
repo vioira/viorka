@@ -158,6 +158,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"certificate_versions", TestCertificateVersionStorage},
 		{"certificate_migration", TestCertificateMigrationRollback},
 		{"quic_inbounds", TestQUICPresetMixedEngineDeployment},
+		{"plain_proxy_inbound", TestPlainProxyPresetDeployment},
 		{"ss_inbound", TestShadowsocksPresetDeployment},
 		{"shadowsocks_preset", TestShadowsocksPresetLifecycle},
 		{"preset_sync", TestPresetSyncOfflineLatestAndOverrides},

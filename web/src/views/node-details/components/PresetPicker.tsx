@@ -1,7 +1,9 @@
 import { ExternalLink, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
+import type { EngineRecord } from '@/api/engines';
 import {
+  isPlainProxy,
   listProtocolPresets,
   type ProtocolPreset,
   protocolLabel,
@@ -12,11 +14,10 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 
-export type InboundCapabilities = {
-  hysteria2_capable?: boolean;
-  tuic_capable?: boolean;
-  certificate_capable?: boolean;
-};
+export type InboundCapabilities = Pick<
+  EngineRecord,
+  'hysteria2_capable' | 'tuic_capable' | 'certificate_capable' | 'socks5_capable' | 'http_capable'
+>;
 export function presetIssue(
   preset: ProtocolPreset,
   engine: string,
@@ -25,6 +26,8 @@ export function presetIssue(
   const issue = preset.reference_issues?.[engine];
   if (issue === '') {
     const p = preset.config.protocol;
+    if (isPlainProxy(p) && !capabilities?.[`${p}_capable`])
+      return `节点未声明 ${protocolLabel(p)} 入站能力，请检查 Agent 版本`;
     if (
       (p === 'hysteria2' && !capabilities?.hysteria2_capable) ||
       (p === 'tuic' && !capabilities?.tuic_capable)

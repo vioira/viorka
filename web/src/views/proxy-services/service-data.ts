@@ -1,4 +1,6 @@
+import { isPlainProxy } from '@/api/protocol-presets';
 import type { ServiceItem } from '@/api/proxy-services';
+import { validHost } from '@/utils/endpoint-host';
 
 export const endpoint = (host: string, port: number) =>
   host && port ? `${host.includes(':') ? `[${host}]` : host}:${port}` : '未配置';
@@ -20,10 +22,15 @@ const configLabels = {
 };
 
 export function serviceRow(item: ServiceItem) {
+  const { service } = item;
+  const directEndpoint =
+    !service.public_host && isPlainProxy(service.protocol) && validHost(service.listen_host)
+      ? endpoint(service.listen_host, service.listen_port)
+      : endpoint(service.public_host, service.public_port);
   return {
     ...item,
-    name: item.service.name,
-    endpoint: endpoint(item.service.public_host, item.service.public_port),
+    name: service.name,
+    endpoint: directEndpoint,
     runtime: runtimeLabels[item.runtime],
     configuration: configLabels[item.configuration],
   };

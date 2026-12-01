@@ -1,6 +1,6 @@
 import { useId, useState } from 'react';
 import type { EngineService } from '@/api/engines';
-import { isQuicProtocol, type ProtocolPreset } from '@/api/protocol-presets';
+import { isPlainProxy, isQuicProtocol, type ProtocolPreset } from '@/api/protocol-presets';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
@@ -64,17 +64,22 @@ export default function PresetServiceEditor({
   const publicPortId = useId();
   const [value, setValue] = useState(service);
   const [followPresetName, setFollowPresetName] = useState(!editing);
-  const [followServicePort, setFollowServicePort] = useState(
-    !editing && Boolean(service.public_host),
-  );
+  const [followListenHost, setFollowListenHost] = useState(!editing);
+  const [followPublicHost, setFollowPublicHost] = useState(!editing);
+  const [followServicePort, setFollowServicePort] = useState(!editing);
   const [preset, setPreset] = useState<ProtocolPreset | null>(null);
   const [portOverride, setPortOverride] = useState<string | null>(null);
   const port =
     portOverride ?? (value.port_override === undefined ? '' : String(value.port_override));
   const listenPort = port ? Number(port) : (preset?.config.port ?? value.listen_port);
-  const publicPort = followServicePort ? listenPort : value.public_port;
+  const publicPort = followServicePort
+    ? value.public_host.trim()
+      ? listenPort
+      : 0
+    : value.public_port;
   const { toast } = useToastStack();
   const quic = isQuicProtocol(preset?.config.protocol);
+  const plainProxy = isPlainProxy(preset?.config.protocol);
   const certificateCapable = Boolean(capabilities.certificate_capable);
   const certSource: 'local' | 'panel' =
     value.certificate_source ??
@@ -210,7 +215,15 @@ export default function PresetServiceEditor({
               onSelect={(next) => {
                 setPreset(next);
                 const referenced = referenceService(value, next, nodeName);
-                setValue({ ...referenced, name: followPresetName ? referenced.name : value.name });
+                const plain = isPlainProxy(next.config.protocol);
+                setValue({
+                  ...referenced,
+                  name: followPresetName ? referenced.name : value.name,
+                  ...(followListenHost && {
+                    listen_host: plain ? '127.0.0.1' : service.listen_host,
+                  }),
+                  ...(followPublicHost && { public_host: plain ? '' : service.public_host }),
+                });
                 setPortOverride('');
               }}
             />
@@ -232,7 +245,15 @@ export default function PresetServiceEditor({
                 className="font-mono"
                 value={value.listen_host}
                 maxLength={45}
-                onChange={(event) => setValue({ ...value, listen_host: event.target.value })}
+                description={
+                  plainProxy
+                    ? '本机程序可使用回环地址。供内网设备使用时，请填写节点的内网 IP。'
+                    : undefined
+                }
+                onChange={(event) => {
+                  setFollowListenHost(false);
+                  setValue({ ...value, listen_host: event.target.value });
+                }}
               />
               <div className="min-w-0">
                 <div className="mb-2 flex items-center justify-between gap-2">
@@ -263,7 +284,7 @@ export default function PresetServiceEditor({
               </div>
             </div>
 
-            {preset && preset.config.protocol !== 'vless' && (
+            {preset && (quic || preset.config.protocol === 'shadowsocks') && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-border-subtle bg-background px-3.5 py-2.5 text-(length:--text-xs)">
                 <span className="text-text-secondary">
                   {preset.config.protocol === 'shadowsocks' ? '加密方式' : '证书域名（SNI）'}
@@ -336,7 +357,9 @@ export default function PresetServiceEditor({
                 </Badge>
               </div>
               <span className="text-(length:--text-xs) text-text-secondary">
-                NAT 节点请填公网映射，留空不生成连接
+                {plainProxy
+                  ? '留空时使用具体的监听 IP 生成连接。监听所有地址时，请填写客户端可达的入口。'
+                  : 'NAT 节点请填公网映射，留空不生成连接'}
               </span>
             </div>
             <div className="grid min-w-0 gap-3.5 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,0.68fr)]">
@@ -346,7 +369,10 @@ export default function PresetServiceEditor({
                 className="font-mono"
                 value={value.public_host}
                 maxLength={253}
-                onChange={(event) => setValue({ ...value, public_host: event.target.value })}
+                onChange={(event) => {
+                  setFollowPublicHost(false);
+                  setValue({ ...value, public_host: event.target.value });
+                }}
               />
               <div className="min-w-0">
                 <div className="mb-2 flex items-center justify-between gap-2">

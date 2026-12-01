@@ -1612,6 +1612,8 @@ components:
           $ref: "#/components/schemas/Draft"
         external_connectivity:
           type: string
+        http_capable:
+          type: boolean
         hysteria2_capable:
           type: boolean
         id:
@@ -1641,6 +1643,8 @@ components:
           type: string
         run_intent:
           type: string
+        socks5_capable:
+          type: boolean
         status:
           type: string
         sync_error:
@@ -1657,6 +1661,8 @@ components:
         - certificate_capable
         - hysteria2_capable
         - tuic_capable
+        - socks5_capable
+        - http_capable
         - reenrollment_check
         - published_revision
         - published_draft
@@ -2155,6 +2161,8 @@ components:
           format: int64
           minimum: 0
           type: integer
+        username:
+          type: string
         uuid:
           type: string
       required:
@@ -3794,6 +3802,8 @@ components:
             - shadowsocks
             - hysteria2
             - tuic
+            - socks5
+            - http
           type: string
         security:
           type: string
@@ -14723,7 +14733,7 @@ paths:
         - cookieAuth: []
   /api/v1/protocol-presets:
     get:
-      description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter.Ordered by ID ascending; next_cursor is empty at the end. Unknown/repeated query parameters are rejected."
+      description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Ordered by ID ascending; next_cursor is empty at the end. Unknown/repeated query parameters are rejected."
       operationId: listProtocolPresets
       parameters:
         - in: query
@@ -14784,7 +14794,7 @@ paths:
       security:
         - cookieAuth: []
     post:
-      description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Empty REALITY short_ids generates and persists two distinct 16-character hexadecimal IDs; supplied IDs are preserved."
+      description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Empty REALITY short_ids generates and persists two distinct 16-character hexadecimal IDs; supplied IDs are preserved."
       operationId: createProtocolPreset
       parameters:
         - in: header
@@ -14863,7 +14873,7 @@ paths:
         - cookieAuth: []
   /api/v1/protocol-presets/{id}:
     get:
-      description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
+      description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
       operationId: getProtocolPreset
       parameters:
         - in: path
@@ -14917,7 +14927,7 @@ paths:
       security:
         - cookieAuth: []
     put:
-      description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
+      description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
       operationId: updateProtocolPreset
       parameters:
         - in: path
@@ -15001,7 +15011,7 @@ paths:
         - cookieAuth: []
   /api/v1/protocol-presets/{id}/preview:
     post:
-      description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
+      description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
       operationId: previewProtocolPreset
       parameters:
         - in: path

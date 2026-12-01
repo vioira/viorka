@@ -43,11 +43,11 @@ func recoveryFields(c v1.EngineCommand) map[recoveryField]recoveryValue {
 					put(r, "证书版本", s.CertificateVersion, false)
 					put(r, "证书指纹", s.CertificateSHA256, false)
 				}
-			} else {
+			} else if s.Protocol == "shadowsocks" {
 				put(r, "加密方式", s.Method, false)
 			}
 		}
-		put(r, "凭证", []any{s.Uuid, s.PrivateKey, s.ShortIds, s.Password}, true)
+		put(r, "凭证", []any{s.Uuid, s.PrivateKey, s.ShortIds, s.Username, s.Password}, true)
 	}
 	for _, o := range c.Outbounds {
 		r := "出口 / " + o.ID

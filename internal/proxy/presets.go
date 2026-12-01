@@ -12,13 +12,14 @@ import (
 )
 
 var ErrShadowsocksInboundUnavailable = errors.New("agent lacks Shadowsocks inbound capability")
+var ErrPlainProxyInboundUnavailable = errors.New("agent lacks required plain proxy inbound capability")
 var ErrQUICUnavailable = errors.New("node lacks required UDP inbound capability")
 var ErrPresetUnsupported = errors.New("protocol preset cannot be referenced by this engine")
 
 // PresetConfig contains reusable, non-secret configuration, never node credentials.
 type PresetConfig struct {
 	Name        string   `json:"name"`
-	Protocol    string   `json:"protocol" enum:"vless,shadowsocks,hysteria2,tuic"`
+	Protocol    string   `json:"protocol" enum:"vless,shadowsocks,hysteria2,tuic,socks5,http"`
 	Method      string   `json:"method,omitempty" doc:"Shadowsocks encryption method. Required for Shadowsocks presets only."`
 	Port        int      `json:"port" minimum:"1" maximum:"65535"`
 	Transport   string   `json:"transport"`
@@ -40,6 +41,13 @@ type Preset struct {
 	ReferenceIssues map[string]string `json:"reference_issues"`
 }
 
+func validProxyMethod(protocol, method string) bool {
+	if protocol == "shadowsocks" {
+		return v1.ShadowsocksKeySize(method) >= 0
+	}
+	return method == ""
+}
+
 func ValidatePreset(p PresetConfig) error {
 	if len(p.Name) < 1 || len(p.Name) > 128 || strings.TrimSpace(p.Name) != p.Name || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 || p.Port < 1 || p.Port > 65535 {
 		return ErrInvalid
@@ -50,8 +58,8 @@ func ValidatePreset(p PresetConfig) error {
 		}
 		return nil
 	}
-	if p.Protocol == "shadowsocks" {
-		if v1.ShadowsocksKeySize(p.Method) < 0 || p.Transport != "tcp" || p.Security != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.ServerName != "" || p.CDNHost != "" || p.Path != "" {
+	if p.Protocol == "shadowsocks" || v1.IsPlainProxyInbound(p.Protocol) {
+		if !validProxyMethod(p.Protocol, p.Method) || p.Transport != "tcp" || p.Security != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.ServerName != "" || p.CDNHost != "" || p.Path != "" {
 			return ErrInvalid
 		}
 		return nil
@@ -136,7 +144,7 @@ func PresetReferenceIssue(engine string, p PresetConfig) string {
 	if p.Protocol == "tuic" && engine != "sing-box" {
 		return "TUIC v5 仅支持 sing-box 引擎"
 	}
-	if p.Protocol == "shadowsocks" || v1.IsQUICInbound(p.Protocol) {
+	if p.Protocol == "shadowsocks" || v1.IsQUICInbound(p.Protocol) || v1.IsPlainProxyInbound(p.Protocol) {
 		return ""
 	}
 	if p.Transport == "xhttp" && engine == "sing-box" {

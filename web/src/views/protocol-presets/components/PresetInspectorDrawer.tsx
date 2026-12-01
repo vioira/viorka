@@ -1,6 +1,11 @@
 import { Pencil } from 'lucide-react';
 import { engineNames } from '@/api/engines';
-import { type ProtocolPreset, protocolLabel, transportLabel } from '@/api/protocol-presets';
+import {
+  isPlainProxy,
+  type ProtocolPreset,
+  protocolLabel,
+  transportLabel,
+} from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
@@ -119,11 +124,11 @@ export default function PresetInspectorDrawer({
                     <dt>证书域名（SNI）</dt>
                     <dd>{config.server_name}</dd>
                   </div>
-                ) : config.protocol === 'shadowsocks' ? (
+                ) : config.protocol === 'shadowsocks' || isPlainProxy(config.protocol) ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
                     <dt className="text-(length:--text-xs) text-text-secondary">加密方式</dt>
                     <dd className="font-mono text-(length:--text-xs) text-foreground">
-                      {config.method}
+                      {isPlainProxy(config.protocol) ? '明文' : config.method}
                     </dd>
                   </div>
                 ) : (

@@ -58,6 +58,8 @@ type Engine struct {
 	CertificateCapable   bool   `json:"certificate_capable"`
 	Hysteria2Capable     bool   `json:"hysteria2_capable"`
 	TUICCapable          bool   `json:"tuic_capable"`
+	SOCKS5Capable        bool   `json:"socks5_capable"`
+	HTTPCapable          bool   `json:"http_capable"`
 	ReenrollmentCheck    string `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
 	PublishedRevision    int64  `json:"published_revision" doc:"最近发布目标的修订号；未发布时为 0"`
 	PublishedDraft       *Draft `json:"published_draft" doc:"最近发布的非敏感配置目标；未发布时为 null，与当前草稿独立"`
@@ -78,6 +80,10 @@ type Engine struct {
 	ObservedRevision     int64  `json:"observed_revision"`
 	ExternalConnectivity string `json:"external_connectivity"`
 	Draft                Draft  `json:"draft"`
+}
+
+func (e Engine) SupportsPlainProxyInbound(protocol string) bool {
+	return protocol == "socks5" && e.SOCKS5Capable || protocol == "http" && e.HTTPCapable
 }
 
 type Repository interface {
@@ -194,8 +200,8 @@ func ValidateDraft(engine string, d Draft) error {
 			if engine == "realm" || s.Protocol == "tuic" && engine != "sing-box" || !ValidID(s.CertificateID) || !validEndpointHost(s.ServerName) || net.ParseIP(s.ServerName) != nil || s.Method != "" || s.TargetHost != "" || s.TargetPort != 0 {
 				return ErrInvalid
 			}
-		} else if s.Protocol == "shadowsocks" {
-			if engine == "realm" || v1.ShadowsocksKeySize(s.Method) < 0 || s.SNIOverride != nil || s.ServerName != "" || s.TargetHost != "" || s.TargetPort != 0 {
+		} else if s.Protocol == "shadowsocks" || v1.IsPlainProxyInbound(s.Protocol) {
+			if !validProxyMethod(s.Protocol, s.Method) || engine == "realm" || s.SNIOverride != nil || s.ServerName != "" || s.TargetHost != "" || s.TargetPort != 0 {
 				return ErrInvalid
 			}
 		} else if s.Protocol != "" || s.Method != "" || !ValidHost(s.TargetHost) || s.TargetPort < 1 || s.TargetPort > 65535 {

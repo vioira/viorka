@@ -135,3 +135,30 @@ it('preserves panel certificate reference when switching between QUIC presets', 
   expect(next.certificate_id).toBe('cert_dir_edge');
   expect(next.server_name).toBe('tuic.edge.example.com');
 });
+
+it.each(['socks5', 'http'] as const)(
+  'checks the %s capability and clears incompatible protocol fields',
+  (protocol) => {
+    const selected: ProtocolPreset = {
+      ...preset,
+      config: { ...preset.config, protocol, port: 1080, security: '', target: '', server_name: '' },
+    };
+    expect(presetIssue(selected, 'sing-box', { tuic_capable: true })).toContain('入站能力');
+    expect(presetIssue(selected, 'xray', { [`${protocol}_capable`]: true })).toBe('');
+    const fromQuic: EngineService = {
+      ...service,
+      protocol: 'tuic',
+      certificate_source: 'panel',
+      certificate_id: 'old',
+    };
+    expect(referenceService(fromQuic, selected, 'node')).toMatchObject({
+      protocol,
+      listen_port: 1080,
+      certificate_id: undefined,
+      certificate_source: undefined,
+      server_name: '',
+      target_host: '',
+      target_port: 0,
+    });
+  },
+);

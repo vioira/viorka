@@ -387,3 +387,100 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 		})
 	}
 }
+
+func TestPlainProxyPresetDeployment(t *testing.T) {
+	for _, engine := range []string{"sing", "xray"} {
+		t.Run(engine, func(t *testing.T) {
+			ctx := context.Background()
+			s := engineFixture(t)
+			draft := proxy.Draft{}
+			for index, protocol := range []string{"socks5", "http"} {
+				port := 1080 + index
+				p, err := s.CreateProtocolPreset(ctx, "operator", proxy.PresetConfig{Name: protocol, Protocol: protocol, Transport: "tcp", Port: port})
+				if err != nil {
+					t.Fatal(err)
+				}
+				svc := proxy.Service{ID: protocol, Name: protocol, PresetID: p.ID, Enabled: true, ListenHost: "127.0.0.1"}
+				if protocol == "http" {
+					svc.PublicHost, svc.PublicPort = "lan.test", 3128
+				}
+				draft.Services = append(draft.Services, svc)
+			}
+			caps := []string{v1.EngineCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability}
+			connect := func(capabilities []string) {
+				t.Helper()
+				if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: capabilities}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			connect(caps[:2])
+			if _, err := s.SaveEngineDraft(ctx, "admin", engine, draft); !errors.Is(err, proxy.ErrPlainProxyInboundUnavailable) {
+				t.Fatalf("SOCKS5 capability alone must not enable HTTP: %v", err)
+			}
+			connect(caps)
+			draft = saveEngine(t, s, engine, draft)
+			apply := proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "first"}
+			connect(caps[:2])
+			if _, err := s.EngineAction(ctx, "admin", engine, apply); !errors.Is(err, proxy.ErrPlainProxyInboundUnavailable) {
+				t.Fatalf("deploy accepted after agent downgrade: %v", err)
+			}
+			connect(caps)
+			if _, err := s.EngineAction(ctx, "admin", engine, apply); err != nil {
+				t.Fatal(err)
+			}
+			if d, err := s.ClaimEngineCapabilities(ctx, "node", caps[:2], false); err != nil || d != nil {
+				t.Fatal("dispatched to incompatible session", err)
+			}
+			claim := func() *v1.TaskDispatch {
+				t.Helper()
+				d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+				if err != nil || d == nil || d.Engine.Validate("engine.apply") != nil || len(d.Engine.Services) != 2 {
+					t.Fatal("missing valid mixed command", err)
+				}
+				return d
+			}
+			dispatch := claim()
+			socks, http := dispatch.Engine.Services[0], dispatch.Engine.Services[1]
+			if socks.Protocol != "socks5" || http.Protocol != "http" || socks.Password == http.Password || socks.Username == http.Username {
+				t.Fatal("mixed protocols must have independent credentials")
+			}
+			replyEngine(t, s, dispatch, "running")
+			checkExport := func(expected []*v1.EngineService) {
+				t.Helper()
+				links, err := s.EngineConnections(ctx, "admin", engine)
+				if err != nil || len(links) != len(expected) {
+					t.Fatal("missing confirmed proxy links", err)
+				}
+				for i, link := range links {
+					u, err := url.Parse(link.URL)
+					wantHost := "127.0.0.1:1080"
+					if expected[i].Protocol == "http" {
+						wantHost = "lan.test:3128"
+					}
+					if err != nil || u.Scheme != expected[i].Protocol || u.Host != wantHost || u.User.Username() != expected[i].Username {
+						t.Fatal("wrong confirmed proxy link")
+					}
+					if password, ok := u.User.Password(); !ok || password != expected[i].Password {
+						t.Fatal("wrong confirmed proxy password")
+					}
+				}
+			}
+			checkExport(dispatch.Engine.Services)
+			e, err := s.Engine(ctx, "admin", engine)
+			if err != nil {
+				t.Fatal(err)
+			}
+			apply.DraftVersion, apply.IdempotencyKey, apply.RotateServiceID = e.Draft.Version, "rotate", socks.ID
+			if _, err := s.EngineAction(ctx, "admin", engine, apply); err != nil {
+				t.Fatal(err)
+			}
+			checkExport(dispatch.Engine.Services)
+			rotated := claim()
+			if rotated.Engine.Services[0].Password == socks.Password || rotated.Engine.Services[1].Password != http.Password || rotated.Engine.Services[1].Username != http.Username {
+				t.Fatal("rotation must update only selected service credentials")
+			}
+			replyEngine(t, s, rotated, "running")
+			checkExport(rotated.Engine.Services)
+		})
+	}
+}

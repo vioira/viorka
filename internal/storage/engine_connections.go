@@ -129,7 +129,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			}
 			v.PublicHost, v.PublicPort = host, port
 			draft.Services = append(draft.Services, v)
-			credentials[service.ID] = engineCredential{Protocol: service.Protocol, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
+			credentials[service.ID] = engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
 		}
 	} else {
 		plaintext, err := s.openEngine(id, sealed)
@@ -163,16 +163,24 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			}
 		}
 	}
-	enabled := map[string]bool{}
+	appliedServices := map[string]*v1.EngineService{}
 	for _, service := range applied.Services {
-		enabled[service.ID] = service.Enabled
+		appliedServices[service.ID] = service
 	}
 	connections := []EngineConnection{}
 	for _, service := range draft.Services {
-		if !enabled[service.ID] || !service.Enabled || service.PendingDelete || service.PublicHost == "" {
+		wire := appliedServices[service.ID]
+		if wire == nil || !wire.Enabled || !service.Enabled || service.PendingDelete {
 			continue
 		}
-		if recoveryErr == nil {
+		if service.PublicHost == "" {
+			// A local proxy can be used directly at its confirmed listener.
+			// Only separately published endpoint metadata needs reconfirmation.
+			if !v1.IsPlainProxyInbound(wire.Protocol) || service.Protocol != wire.Protocol || !proxy.ValidHost(wire.ListenHost) {
+				continue
+			}
+			service.PublicHost, service.PublicPort = wire.ListenHost, int(wire.ListenPort)
+		} else if recoveryErr == nil {
 			var confirmed bool
 			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=? AND public_host=? AND public_port=?)`, id, service.ID, service.PublicHost, service.PublicPort).Scan(&confirmed); err != nil {
 				return nil, err
@@ -195,6 +203,15 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 }
 
 func serviceConnectionURL(service proxy.Service, credential engineCredential) (url.URL, error) {
+	if v1.IsPlainProxyInbound(service.Protocol) {
+		if credential.Username == "" || credential.Password == "" {
+			return url.URL{}, proxy.ErrConflict
+		}
+		return url.URL{
+			Scheme: service.Protocol, User: url.UserPassword(credential.Username, credential.Password),
+			Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)),
+		}, nil
+	}
 	if v1.IsQUICInbound(service.Protocol) {
 		if credential.Password == "" || service.Protocol == "tuic" && credential.UUID == "" {
 			return url.URL{}, proxy.ErrConflict

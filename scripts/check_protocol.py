@@ -29,6 +29,20 @@ for file in examples:
     if data['type'] in payload_types:
         sub={'$ref':'#/$defs/'+payload_types[data['type']], '$defs':schema['$defs']}
         Draft202012Validator(sub, format_checker=FORMATS).validate(data['payload'])
+service_schema = Draft202012Validator({'$ref': '#/$defs/EngineService', '$defs': schema['$defs']})
+for protocol in ('socks5', 'http'):
+    plain = dict(protocol=protocol, id='proxy', name='LAN proxy', enabled=True, listen_host='127.0.0.1',
+                 listen_port=1080, target_port=0, target_host='', server_name='', private_key='', uuid='',
+                 short_ids=[], username='local-client', password='example-password')
+    service_schema.validate(plain)
+    for field in ('username', 'password'):
+        assert not service_schema.is_valid({k: v for k, v in plain.items() if k != field})
+    for incompatible in (dict(certificate_source='local', certificate_id='cert_lan'), dict(method='aes-128-gcm'),
+                         dict(short_ids=['ff']), dict(target_port=443), dict(username='a:b'),
+                         dict(password='x' * 256), dict(password='password\n'),
+                         dict(protocol='shadowsocks', method='aes-128-gcm')):
+        assert not service_schema.is_valid(dict(plain, **incompatible))
+
 # Certificate material is legal only in a typed sync dispatch. Check the
 # operation and result unions here as the model generator only emits structs.
 dispatch_schema = Draft202012Validator({'$ref': '#/$defs/TaskDispatch', '$defs': schema['$defs']}, format_checker=FORMATS)

@@ -1,4 +1,4 @@
-import { isQuicProtocol, type PresetConfig } from '@/api/protocol-presets';
+import { isPlainProxy, isQuicProtocol, type PresetConfig } from '@/api/protocol-presets';
 import { shadowsocksMethods } from '@/api/shadowsocks';
 import { validDNSHost, validHost } from '@/utils/endpoint-host';
 
@@ -23,12 +23,12 @@ export function presetDraft(config: PresetConfig): PresetDraft {
 
 export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): PresetConfig {
   const quic = isQuicProtocol(draft.protocol);
-  if (quic || draft.protocol === 'shadowsocks') {
+  if (draft.protocol !== 'vless') {
     return {
       protocol: draft.protocol,
       name: draft.name,
       port: Number(draft.port),
-      method: quic ? undefined : draft.method,
+      method: draft.protocol === 'shadowsocks' ? draft.method : undefined,
       transport: quic ? 'quic' : 'tcp',
       security: quic ? 'tls' : '',
       site: '',
@@ -59,6 +59,7 @@ export function validatePresetDraft(draft: PresetDraft, shortIDs: ShortIDField[]
     return { field: 'name', message: '配置名称须为 1 至 128 字节，请去掉首尾空白或控制字符。' };
   if (!/^\d{1,5}$/.test(draft.port) || Number(draft.port) < 1 || Number(draft.port) > 65535)
     return { field: 'port', message: '默认端口须为 1 至 65535 的十进制整数。' };
+  if (isPlainProxy(draft.protocol)) return undefined;
   if (isQuicProtocol(draft.protocol))
     return validDNSHost(draft.server_name)
       ? undefined

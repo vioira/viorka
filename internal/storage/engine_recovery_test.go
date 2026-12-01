@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -358,5 +359,60 @@ func TestFreshPanelRestoresAgentEndpointBackup(t *testing.T) {
 	publish("clear-endpoint")
 	if b := readBackup(); b.Endpoints == nil || len(b.Endpoints) != 0 {
 		t.Fatal("missing explicit clear")
+	}
+}
+
+func TestRestoredPlainProxyExportsConfirmedLocalListener(t *testing.T) {
+	ctx := context.Background()
+	s := engineFixture(t)
+	hello := v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability, v1.HTTPInboundCapability, v1.SOCKS5InboundCapability}}
+	if err := s.Online(ctx, "node", hello); err != nil {
+		t.Fatal(err)
+	}
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{
+		{ID: "local", Name: "Local", Protocol: "http", Enabled: true, ListenHost: "::1", ListenPort: 8080},
+		{ID: "external", Name: "External", Protocol: "socks5", Enabled: true, ListenHost: "0.0.0.0", ListenPort: 1080, PublicHost: "external.example", PublicPort: 9000},
+	}})
+	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "publish"}); err != nil {
+		t.Fatal(err)
+	}
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", hello.Capabilities, false)
+	if err != nil || dispatch == nil {
+		t.Fatal("deploy", err)
+	}
+	replyEngine(t, s, dispatch, "running")
+	path := filepath.Join(t.TempDir(), "plain.db")
+	if err = s.Backup(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if err = os.WriteFile(path+".engine-key", s.engineKey, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err = PrepareRestoredSnapshot(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	if err = restored.Online(ctx, "node", hello); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = restored.EngineConnections(ctx, "admin", "sing"); !errors.Is(err, proxy.ErrConflict) {
+		t.Fatal("export before matching observation", err)
+	}
+	d := recoveryDispatch(t, restored)
+	if err = restored.Reply(ctx, "node", "task.result", recoveryReply(d, dispatch.Engine)); err != nil {
+		t.Fatal(err)
+	}
+	links, err := restored.EngineConnections(ctx, "admin", "sing")
+	if err != nil || len(links) != 1 || links[0].ServiceID != "local" {
+		t.Fatal("expected only the confirmed local listener", err)
+	}
+	wire := dispatch.Engine.Services[0]
+	expected := url.URL{Scheme: "http", Host: "[::1]:8080", User: url.UserPassword(wire.Username, wire.Password)}
+	if links[0].URL != expected.String() {
+		t.Fatal("local listener credentials changed after restore")
 	}
 }

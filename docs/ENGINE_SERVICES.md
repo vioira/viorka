@@ -8,8 +8,8 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 | 引擎 | 固定版本 | 适用平台 | 当前托管入站能力 |
 | --- | --- | --- | --- |
-| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
-| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Hysteria2、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
+| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Hysteria2、TUIC v5、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
+| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Hysteria2、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
 | `realm` | `2.9.6` | `linux/amd64`、`linux/arm64` | TCP 端口转发与单跳托管中转（不直接导出代理协议节点） |
 
 约束边界：
@@ -31,14 +31,14 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 ### 端口冲突与凭证保护
 
 - `PortsConflict` 对通配监听保守判冲突（`::` 与同端口全部监听冲突，`0.0.0.0` 与全部 IPv4 冲突），检查覆盖本草稿内服务、在途/已发布快照（停用与待删除服务在确认应用前保留端口占用）、节点级 `engine_port_reservations` 以及 `relay_public_bindings`。
-- 凭据轮换（`RotateServiceID`）为 VLESS 生成新 UUID 与 X25519 密钥，为 Shadowsocks 生成新密码或定长密钥；通过 `RestorePrevious` 回退上次成功快照时，**不会复活已删除服务或已轮换失效的旧凭据**。
+- 凭据轮换（`RotateServiceID`）为 VLESS 生成新 UUID 与 X25519 密钥，为 Shadowsocks 生成新密码或定长密钥，为 SOCKS5 和 HTTP 代理更新所选服务的密码；通过 `RestorePrevious` 回退上次成功快照时，**不会复活已删除服务或已轮换失效的旧凭据**。
 - 在线读取节点运行配置使用脱敏的 `engine.inspect`（`include_config: true`）并通过 `GET /api/v1/engines/{id}/configuration/{task}` 返回（原文上限 32 KiB），不进入普通任务列表与通知。
 
 ## 协议预设
 
 实现位于 `internal/proxy/presets.go`、`internal/storage/protocol_presets.go` 与 `internal/httpapi/protocol_presets.go`：
 
-- `GET /api/v1/protocol-presets` 列出共享 VLESS、Shadowsocks（SS）、Hysteria2 和 TUIC v5 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，监听端口可独立覆盖。修改握手目标或选择其他证书域名时，服务草稿成对保存 `target_override` 与 `sni_override`。恢复协议配置会清除这两个覆盖值。旧草稿的独立 SNI 仍按原规则解析。
+- `GET /api/v1/protocol-presets` 列出共享 SOCKS5、HTTP、VLESS、Shadowsocks（SS）、Hysteria2 和 TUIC v5 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，监听端口可独立覆盖。修改握手目标或选择其他证书域名时，服务草稿成对保存 `target_override` 与 `sni_override`。恢复协议配置会清除这两个覆盖值。旧草稿的独立 SNI 仍按原规则解析。
 
   外部 REALITY 握手目标填写主机和端口。点击「检测目标」读取证书可用域名，切换 SNI 时再用该名称验证握手。「域名优选」列出 sb-install 全部内置域名，并发 1–4，每个域名在 443 端口测试三次，按成功次数、成功轮次平均耗时和域名排序。服务从所属节点测，协议配置默认从 Panel 测，也可选择授权的在线节点。上游版本固定在 `scripts/sync_reality_catalog.py`，更新后用 `--check` 核对清单，再同步 Agent 协议。
 - 预设校验器允许记录完整字段，但 `PresetReferenceIssue` 在引擎引用阶段严格阻断未落地的组合，VLESS 仅允许引用 `protocol=vless`、`transport=tcp`、`security=reality`、`site=external`、`fingerprint=chrome`。
@@ -64,6 +64,12 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 Linux Agent 通过 `engine.service.activity.v1` 与 Panel 协商采集，随完整指标上报。未协商、运行版本尚未核对、协议不提供 TCP 连接观测或数据过期时，界面显示未知或过期。成功采集的零值表示在该次采样时未发现已建立的 TCP 连接。
 
 管理员接口 `GET /api/v1/engines/{id}/presence` 与浏览器 RPC `getEnginePresence` 返回相同视图。每项服务的最近记录最多展示 24 小时内的 16 个来源 IP 与最后观测时间，保存在 Panel 内存中。服务修订变化、重新注册及 Panel 重启会清除对应历史。重新分配服务后仅展示新分配期间的记录。
+
+## SOCKS5 与 HTTP 代理
+
+在协议配置中选择 SOCKS5 或 HTTP 代理并设置 TCP 端口。在节点的 sing-box 或 Xray 服务中引用该预设。两种入口都使用明文传输和每个服务独立的用户名、密码，适合受信任内网或供其他程序调用。新建明文代理服务默认监听 `127.0.0.1`，供节点本机程序连接。要供其他内网设备使用，请将监听地址改为节点的内网 IP。
+
+SOCKS5 提供 TCP CONNECT。HTTP 代理支持普通 HTTP 请求，也支持通过 CONNECT 访问 HTTPS 站点。成功应用后，有导出权限的用户可复制带认证信息的 `socks5://` 或 `http://` 直连地址。导出优先使用服务配置的公网端点。内网使用时也可直接指定监听 IP 和端口。使用通配监听时，需填写客户端能访问的入口地址和端口才能生成链接。
 
 ## Hysteria2 与 TUIC v5
 

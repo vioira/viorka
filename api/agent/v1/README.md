@@ -50,6 +50,10 @@ Agent 在 hello 中声明 `panel.origin.v1`，Panel 仅向支持者返回 `origi
 
 `task.ack` 表示本地已持久接收。终态 `task.result` 回显相同的 `agent_update`；成功还要求当前认证会话上报的版本与目标一致。失败码包括 `update_failed`（准备失败）、`update_rolled_back`（旧版已恢复并通过本地检查）和 `update_rollback_failed`（需要人工恢复）。失联超过结果核对窗口时 Panel 记录 `update_result_unknown`。
 
+### SOCKS5 and HTTP inbounds
+
+A managed Agent advertises `engine.inbound.socks5.v1` and `engine.inbound.http.v1` for the corresponding TCP inbounds on sing-box and Xray. Apply commands require `engine.manage.v8` and each capability used by the services. The `protocol` value is `socks5` or `http`. Both carry a per-service `username` and `password` over the authenticated Panel–Agent channel. The client-to-proxy connection is unencrypted. Both credential fields contain 1–255 visible ASCII characters, and usernames exclude the colon used by HTTP Basic authentication.
+
 ### Shadowsocks shared outbounds
 
 A managed Agent advertises `engine.inbound.shadowsocks.v1` for TCP Shadowsocks services on sing-box and Xray. The optional service protocol, method and password are sent only in a compatible session. Each service has its own password. SS services have no handshake target, SNI or REALITY credentials.

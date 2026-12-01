@@ -360,3 +360,16 @@ func TestRecoveryChangesFieldsAndRedaction(t *testing.T) {
 		t.Fatal("removed service not shown")
 	}
 }
+
+func TestPlainProxyRecoveryMasksUsernameChange(t *testing.T) {
+	service := v1.EngineService{ID: "office", Protocol: "socks5", Username: "original-user", Password: "same-secret"}
+	observed := service
+	observed.Username = "recovered-user"
+	changes := recoveryChanges(
+		v1.EngineCommand{Services: []*v1.EngineService{&service}},
+		v1.EngineCommand{Services: []*v1.EngineService{&observed}},
+	)
+	if len(changes) != 1 || changes[0].Field != "凭证" || changes[0].Before != "已隐藏" || changes[0].After != "已变化（值已隐藏）" {
+		t.Fatal("expected one masked credential change")
+	}
+}

@@ -2,7 +2,7 @@ import { KeyRound, Pencil, Trash2, Undo2, Waypoints } from 'lucide-react';
 import { useId } from 'react';
 import { Link } from 'react-router';
 import type { EngineService } from '@/api/engines';
-import { isQuicProtocol, protocolLabel } from '@/api/protocol-presets';
+import { isPlainProxy, isQuicProtocol, protocolLabel } from '@/api/protocol-presets';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -95,7 +95,7 @@ export default function EngineServiceTable({
           <dt className="text-text-secondary">监听</dt>
           <dd className="font-mono">{endpoint(service.listen_host, service.listen_port)}</dd>
           <dt className="text-text-secondary">
-            {service.protocol === 'shadowsocks'
+            {isPlainProxy(service.protocol) || service.protocol === 'shadowsocks'
               ? '加密方式'
               : isQuicProtocol(service.protocol)
                 ? service.certificate_source === 'panel'
@@ -104,11 +104,13 @@ export default function EngineServiceTable({
                 : '目标'}
           </dt>
           <dd className="font-mono">
-            {service.protocol === 'shadowsocks'
-              ? service.method
-              : isQuicProtocol(service.protocol)
-                ? service.certificate_id
-                : endpoint(service.target_host, service.target_port)}
+            {isPlainProxy(service.protocol)
+              ? '明文'
+              : service.protocol === 'shadowsocks'
+                ? service.method
+                : isQuicProtocol(service.protocol)
+                  ? service.certificate_id
+                  : endpoint(service.target_host, service.target_port)}
           </dd>
           {!realm && service.server_name && service.server_name !== service.target_host && (
             <>

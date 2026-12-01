@@ -1,7 +1,7 @@
 import { AlertCircle, ArrowUpRight, Link2, RefreshCw } from 'lucide-react';
 import { Link } from 'react-router';
 import { engineSyncError } from '@/api/engines';
-import { isQuicProtocol } from '@/api/protocol-presets';
+import { isPlainProxy, isQuicProtocol } from '@/api/protocol-presets';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -202,7 +202,7 @@ export default function ServiceInspectorDrawer({
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">公网入口</dt>
                   <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
-                    {row.endpoint}
+                    {endpoint(row.service.public_host, row.service.public_port)}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
@@ -213,7 +213,7 @@ export default function ServiceInspectorDrawer({
                 </div>
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                    {row.service.protocol === 'shadowsocks'
+                    {isPlainProxy(row.service.protocol) || row.service.protocol === 'shadowsocks'
                       ? '加密方式'
                       : isQuicProtocol(row.service.protocol)
                         ? '证书标识'
@@ -222,11 +222,13 @@ export default function ServiceInspectorDrawer({
                           : '握手目标'}
                   </dt>
                   <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
-                    {row.service.protocol === 'shadowsocks'
-                      ? row.service.method
-                      : isQuicProtocol(row.service.protocol)
-                        ? row.service.certificate_id
-                        : endpoint(row.service.target_host, row.service.target_port)}
+                    {isPlainProxy(row.service.protocol)
+                      ? '明文'
+                      : row.service.protocol === 'shadowsocks'
+                        ? row.service.method
+                        : isQuicProtocol(row.service.protocol)
+                          ? row.service.certificate_id
+                          : endpoint(row.service.target_host, row.service.target_port)}
                   </dd>
                 </div>
               </dl>
@@ -270,18 +272,19 @@ export default function ServiceInspectorDrawer({
                           : `继承预设默认值（${row.service.listen_port}）`}
                       </dd>
                     </div>
-                    {row.service.protocol !== 'shadowsocks' && (
-                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                        <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                          SNI 策略
-                        </dt>
-                        <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
-                          {row.service.sni_override
-                            ? `节点独立覆盖（${row.service.sni_override}）`
-                            : '继承预设默认值'}
-                        </dd>
-                      </div>
-                    )}
+                    {row.service.protocol !== 'shadowsocks' &&
+                      !isPlainProxy(row.service.protocol) && (
+                        <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                          <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                            SNI 策略
+                          </dt>
+                          <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
+                            {row.service.sni_override
+                              ? `节点独立覆盖（${row.service.sni_override}）`
+                              : '继承预设默认值'}
+                          </dd>
+                        </div>
+                      )}
                   </>
                 )}
               </dl>

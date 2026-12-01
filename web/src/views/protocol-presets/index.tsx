@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
+  isPlainProxy,
   listProtocolPresets,
   type ProtocolPreset,
   protocolLabel,
@@ -83,8 +84,9 @@ export default function ProtocolPresetsPage() {
     () =>
       (items ?? []).map((preset) => {
         const c = preset.config;
-        const subtitle =
-          c.protocol === 'shadowsocks'
+        const subtitle = isPlainProxy(c.protocol)
+          ? '明文代理'
+          : c.protocol === 'shadowsocks'
             ? `加密方式 ${c.method}`
             : c.security === 'reality'
               ? c.site === 'external'
@@ -108,7 +110,7 @@ export default function ProtocolPresetsPage() {
           extraMeta:
             c.transport === 'quic'
               ? '节点证书'
-              : c.protocol === 'shadowsocks'
+              : c.protocol !== 'vless'
                 ? ''
                 : c.security === 'reality'
                   ? `${c.short_ids.length} 组 Short ID`

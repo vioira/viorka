@@ -19,7 +19,7 @@
 - **客户端订阅**：面向已发布 VLESS REALITY 服务（含已验证中转入口）生成 Mihomo YAML、sing-box JSON 与 Loon 远程配置；支持独立 Bearer 令牌、轮换/吊销、UA 应用规则、自定义配置模板（含条件正则与沙箱化 Goja JavaScript 处理）、版本历史、影响预览、脱敏对比与备份恢复核对。
 - **运维、告警与备份**：统一任务中心与持久任务状态机、站内通知与外部告警引擎（CPU/内存/磁盘/速率/离线/月流量规则，Telegram 与 Bark 渠道、自定义模板与持久重试队列）、AES-256-GCM 加密定时备份、可选 S3 副本与重启一致性恢复。
 
-> **当前限制**：入站执行链支持 Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP 转发；中转仅支持单跳；订阅仅输出 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark；前端 `/topology` 页面尚未接入业务；`port_allocations` 暂无独立 REST 管理接口。
+> **当前限制**：入站执行链支持 SOCKS5、HTTP 明文代理、Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP 转发；中转仅支持单跳；订阅仅输出 Mihomo / sing-box / Loon；外部告警仅支持 Telegram / Bark；前端 `/topology` 页面尚未接入业务；`port_allocations` 暂无独立 REST 管理接口。
 
 ## 快速开始
 

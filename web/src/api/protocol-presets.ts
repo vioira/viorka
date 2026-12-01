@@ -3,7 +3,7 @@ import { apiRequest } from './client';
 
 export interface PresetConfig {
   name: string;
-  protocol: 'vless' | 'shadowsocks' | 'hysteria2' | 'tuic';
+  protocol: 'vless' | 'socks5' | 'http' | 'shadowsocks' | 'hysteria2' | 'tuic';
   method?: string;
   port: number;
   transport: 'xhttp' | 'tcp' | 'ws' | 'quic';
@@ -35,14 +35,21 @@ export const createProtocolPreset = (config: PresetConfig, session: Session) =>
     json: config,
     csrfToken: session.csrf_token,
   });
+export const isPlainProxy = (protocol?: string): protocol is 'socks5' | 'http' =>
+  protocol === 'socks5' || protocol === 'http';
 export const isQuicProtocol = (protocol?: string) =>
   protocol === 'hysteria2' || protocol === 'tuic';
 export const protocolLabel = (protocol: PresetConfig['protocol']) =>
-  ({ vless: 'VLESS', shadowsocks: 'Shadowsocks (SS)', hysteria2: 'Hysteria2', tuic: 'TUIC v5' })[
-    protocol
-  ];
+  ({
+    vless: 'VLESS',
+    socks5: 'SOCKS5',
+    http: 'HTTP 代理',
+    shadowsocks: 'Shadowsocks (SS)',
+    hysteria2: 'Hysteria2',
+    tuic: 'TUIC v5',
+  })[protocol];
 export const transportLabel = ({ protocol, transport }: PresetConfig) =>
-  protocol === 'shadowsocks'
+  protocol === 'shadowsocks' || isPlainProxy(protocol)
     ? 'TCP'
     : ({ quic: 'QUIC (UDP)', tcp: 'TCP (RAW + Vision)', xhttp: 'XHTTP', ws: 'WebSocket' }[
         transport

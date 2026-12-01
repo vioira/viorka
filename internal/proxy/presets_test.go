@@ -62,3 +62,36 @@ func TestPresetCombinations(t *testing.T) {
 		})
 	}
 }
+
+func TestPlainProxyPresetsAndDrafts(t *testing.T) {
+	for _, protocol := range []string{"socks5", "http"} {
+		t.Run(protocol, func(t *testing.T) {
+			preset := PresetConfig{Name: protocol, Protocol: protocol, Port: 1080, Transport: "tcp"}
+			if ValidatePreset(preset) != nil || PresetReferenceIssue("xray", preset) != "" || PresetReferenceIssue("sing-box", preset) != "" || PresetReferenceIssue("realm", preset) == "" {
+				t.Fatal("unexpected engine compatibility")
+			}
+			for _, change := range []func(*PresetConfig){
+				func(p *PresetConfig) { p.Security = "tls" },
+				func(p *PresetConfig) { p.Transport = "quic" },
+				func(p *PresetConfig) { p.Method = "aes-256-gcm" },
+				func(p *PresetConfig) { p.Target = "server.test:443" },
+			} {
+				p := preset
+				change(&p)
+				if ValidatePreset(p) == nil {
+					t.Fatalf("accepted incompatible fields in %+v", p)
+				}
+			}
+			s := ResolvePreset(Service{ID: "lan", Name: "LAN", PresetID: "p", ListenHost: "127.0.0.1"}, preset)
+			d := Draft{Services: []Service{s}}
+			if ValidateDraft("sing-box", d) != nil || ValidateDraft("xray", d) != nil || ValidateDraft("realm", d) == nil {
+				t.Fatal("unexpected draft validation")
+			}
+			sni := "server.test"
+			d.Services[0].SNIOverride = &sni
+			if ValidateDraft("sing-box", d) == nil {
+				t.Fatal("accepted SNI override for unencrypted listener")
+			}
+		})
+	}
+}

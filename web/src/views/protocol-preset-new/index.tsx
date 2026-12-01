@@ -5,6 +5,7 @@ import type { Session } from '@/api/auth';
 import {
   createProtocolPreset,
   getProtocolPreset,
+  isPlainProxy,
   type PresetImpactPreview,
   previewProtocolPreset,
   updateProtocolPreset,
@@ -260,11 +261,13 @@ export default function NewProtocolPresetPage() {
       breadcrumbLabel={presetId ? '编辑协议配置' : '新建协议配置'}
       title={presetId ? `编辑协议配置${value.name ? `：${value.name}` : ''}` : '新建协议配置'}
       subtitle={
-        value.protocol === 'shadowsocks'
-          ? '可在支持 Shadowsocks 入站的节点上部署。每个服务独立生成密码。'
-          : presetId
-            ? '保存前预览并确认受影响节点与服务，已发布服务将持续继承共享参数。'
-            : '保存为实例共享预设，随后在节点引擎草稿中引用。'
+        isPlainProxy(value.protocol)
+          ? '代理连接使用明文 TCP，适合在内网使用或供其他程序连接。'
+          : value.protocol === 'shadowsocks'
+            ? '可在支持 Shadowsocks 入站的节点上部署。每个服务独立生成密码。'
+            : presetId
+              ? '保存前预览并确认受影响节点与服务，已发布服务将持续继承共享参数。'
+              : '保存为实例共享预设，随后在节点引擎草稿中引用。'
       }
       meta={
         <Badge size="sm" tone={referenceable ? 'success' : 'neutral'} dot={referenceable}>

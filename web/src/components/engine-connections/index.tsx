@@ -149,7 +149,7 @@ function ConnectionDetails({
                   </Badge>
                 </div>
                 <p className="font-mono text-(length:--text-xs) text-text-secondary tabular-nums wrap-anywhere">
-                  {directEndpoint || '已登记公网入口'}
+                  {directEndpoint || '节点直连入口'}
                 </p>
               </div>
               {activeRelayOption === null && (
@@ -264,9 +264,7 @@ function ConnectionDetails({
           </Button>
         </div>
         <p role="status" className="text-(length:--text-xs) text-text-secondary">
-          {activeRelayOption
-            ? activeRelayOption.caveat
-            : '直连使用节点原公网入口，外部连通尚未验证。'}
+          {activeRelayOption ? activeRelayOption.caveat : '直连使用节点入口，外部连通尚未验证。'}
         </p>
       </div>
 
@@ -347,7 +345,7 @@ export default function EngineConnectionsDialog({
           <EmptyStates
             variant="unconfigured"
             title="暂无连接信息"
-            description="所选服务尚无已应用版本，或未登记对外入口。"
+            description="请确认服务已应用、已启用，并配置了可用于连接的入口地址。"
           />
         ) : (
           <div className="grid gap-5">

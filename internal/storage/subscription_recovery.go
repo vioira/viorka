@@ -121,7 +121,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 			}
 		}
 		draft.Services = append(draft.Services, v)
-		credentials[service.ID] = engineCredential{Protocol: service.Protocol, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...)}
+		credentials[service.ID] = engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...)}
 	}
 	if command.Routing != nil && oldTarget.Draft.Routing != nil && sameAppliedServices(oldTarget.Command, command) {
 		draft.Routing = oldTarget.Draft.Routing
@@ -345,7 +345,7 @@ func (s *Store) SubscriptionRecovery(ctx context.Context, actor, engine string) 
 						entry.Change = "changed"
 					}
 					credential := target.Credentials[service.ID]
-					entry.CredentialsChanged = credential.Password != service.Password || credential.UUID != service.Uuid || credential.PrivateKey != service.PrivateKey || strings.Join(credential.ShortIDs, ",") != strings.Join(service.ShortIds, ",")
+					entry.CredentialsChanged = credential.Username != service.Username || credential.Password != service.Password || credential.UUID != service.Uuid || credential.PrivateKey != service.PrivateKey || strings.Join(credential.ShortIDs, ",") != strings.Join(service.ShortIds, ",")
 					if entry.CredentialsChanged {
 						entry.Change = "changed"
 					}

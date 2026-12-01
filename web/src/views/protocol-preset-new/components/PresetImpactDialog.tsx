@@ -209,7 +209,8 @@ export default function PresetImpactDialog({
                                 端口 {service.before_port} → {service.after_port}（
                                 {service.port_overridden ? '节点独立覆盖' : '继承'}）
                               </span>
-                              {preview.config.protocol !== 'shadowsocks' && (
+                              {(preview.config.protocol === 'vless' ||
+                                preview.config.transport === 'quic') && (
                                 <span className="break-all">
                                   SNI {service.before_sni || '未设置'} →{' '}
                                   {service.after_sni || '未设置'}（

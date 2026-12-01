@@ -146,3 +146,30 @@ it.each(['hysteria2', 'tuic'] as const)(
     expect(presetConfig(presetDraft(saved), [])).toEqual(saved);
   },
 );
+
+it.each(['socks5', 'http'] as const)(
+  'round-trips a plaintext %s preset with only TCP parameters',
+  (protocol) => {
+    const draft: PresetDraft = { ...base, protocol, method: 'aes-256-gcm', port: '1080' };
+    const saved = presetConfig(draft, [{ id: 1, value: 'ab' }]);
+    expect(saved).toEqual({
+      protocol,
+      name: base.name,
+      port: 1080,
+      transport: 'tcp',
+      security: '',
+      method: undefined,
+      fingerprint: '',
+      short_ids: [],
+      target: '',
+      site: '',
+      server_name: '',
+      path: '',
+      certificate: '',
+      cdn_host: '',
+    });
+    expect(validatePresetDraft(presetDraft(saved), [])).toBeUndefined();
+    expect(validatePresetDraft({ ...draft, port: '65536' }, [])?.field).toBe('port');
+    expect(presetConfig(presetDraft(saved), [])).toEqual(saved);
+  },
+);

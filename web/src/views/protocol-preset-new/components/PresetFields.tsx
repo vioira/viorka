@@ -1,6 +1,11 @@
 import { Plus, X } from 'lucide-react';
 import { useRef } from 'react';
-import { isQuicProtocol, type PresetConfig, protocolLabel } from '@/api/protocol-presets';
+import {
+  isPlainProxy,
+  isQuicProtocol,
+  type PresetConfig,
+  protocolLabel,
+} from '@/api/protocol-presets';
 import { shadowsocksMethods } from '@/api/shadowsocks';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -58,8 +63,9 @@ export default function PresetFields({
             {protocolLabel(value.protocol)}
           </Badge>
         ) : (
-          <SegmentedControl
-            label="协议"
+          <Select
+            label="入口协议"
+            hideLabel
             value={value.protocol}
             onValueChange={(protocol) =>
               patch({ protocol: protocol as PresetConfig['protocol'], server_name: '' })
@@ -69,6 +75,8 @@ export default function PresetFields({
               { value: 'hysteria2', label: 'Hysteria2' },
               { value: 'tuic', label: 'TUIC v5' },
               { value: 'shadowsocks', label: 'Shadowsocks (SS)' },
+              { value: 'socks5', label: protocolLabel('socks5') },
+              { value: 'http', label: protocolLabel('http') },
             ]}
           />
         )}
@@ -94,6 +102,7 @@ export default function PresetFields({
     </section>
   );
 
+  if (isPlainProxy(value.protocol)) return identity;
   if (isQuicProtocol(value.protocol))
     return (
       <div className="min-w-0 space-y-5">

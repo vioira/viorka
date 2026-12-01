@@ -170,11 +170,16 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 					svc = proxy.ResolvePreset(svc, p.Config)
 				}
 			}
-			if svc.Protocol == "hysteria2" {
+			switch svc.Protocol {
+			case "socks5":
+				protocol = "SOCKS5 / TCP"
+			case "http":
+				protocol = "HTTP / TCP"
+			case "hysteria2":
 				protocol = "Hysteria2 / QUIC / TLS"
-			} else if svc.Protocol == "tuic" {
+			case "tuic":
 				protocol = "TUIC v5 / QUIC / TLS"
-			} else if svc.Protocol == "shadowsocks" {
+			case "shadowsocks":
 				protocol = "Shadowsocks / TCP / " + svc.Method
 			}
 			item := proxy.DescribeService(node.ServiceNode, e, svc, published[svc.ID], presetName, protocol)
