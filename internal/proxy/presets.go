@@ -133,7 +133,7 @@ func ValidatePreset(p PresetConfig) error {
 // the upstream engine's theoretical capabilities. Empty means referenceable.
 func PresetReferenceIssue(engine string, p PresetConfig) string {
 	if engine == "realm" {
-		return "Realm 仅支持 TCP 转发，不能引用协议配置"
+		return "Realm 转发规则不能引用入站协议配置"
 	}
 	if engine != "sing-box" && engine != "xray" {
 		return "当前引擎尚未接入协议配置"

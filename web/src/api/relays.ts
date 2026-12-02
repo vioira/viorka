@@ -1,6 +1,7 @@
 import type { Session } from './auth';
 import { apiRequest } from './client';
 import type { EngineRecord } from './engines';
+import type { PresetConfig } from './protocol-presets';
 import type { SubscriptionService } from './subscriptions';
 
 export interface Endpoint {
@@ -18,6 +19,7 @@ export interface RelayEdit {
   listen: Endpoint;
 }
 export interface RelayPath extends RelayEdit {
+  landing_protocol?: PresetConfig['protocol'];
   dial: Endpoint;
   landing_listen: Endpoint;
   landing_name: string;
@@ -70,6 +72,7 @@ export interface RelayRoute {
   affected: string[];
 }
 export interface RelayEntry {
+  udp_capable: boolean;
   domain?: string;
   id: string;
   node_id: string;
@@ -88,13 +91,16 @@ export const listRelays = (
   entry?: string,
 ) =>
   apiRequest<RelayList>('/relays', {
-    query: { landing_engine: engine, entry_engine: entry, service, after },
+    query: { landing_engine: engine, entry_engine: entry, service, after: after || undefined },
     signal,
   });
 export const getRelay = (id: string, signal: AbortSignal) =>
   apiRequest<RelayRoute>(`/relays/${id}`, { signal });
 export const listRelayLandings = (after: string, q: string, signal: AbortSignal) =>
-  apiRequest<{ items: SubscriptionService[]; next_cursor: string }>('/relay-landings', {
+  apiRequest<{
+    items: (SubscriptionService & { protocol: PresetConfig['protocol'] })[];
+    next_cursor: string;
+  }>('/relay-landings', {
     query: { after, q },
     signal,
   });

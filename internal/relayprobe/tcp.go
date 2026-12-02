@@ -1,4 +1,4 @@
-// Package relayprobe verifies the TCP endpoint of a published managed relay.
+// Package relayprobe verifies the public endpoint of a published managed relay.
 package relayprobe
 
 import (
@@ -19,11 +19,12 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-// Target contains the independent node inventory or matching TCP allocation
+// Target contains the independent node inventory or matching port allocation
 // that authorizes the published endpoint. A registered hostname allocation
 // delegates address resolution for exactly this host and port.
 type Target struct {
 	Endpoint       proxy.Endpoint
+	Transport      string
 	Addresses      []netip.Addr
 	AllocatedHost  bool
 	EntryAddresses []netip.Addr
@@ -139,6 +140,19 @@ func (c *Checker) Check(parent context.Context, t Target) Result {
 	if c.source == "" {
 		return result
 	}
+	connect := c.connect
+	switch t.Transport {
+	case "", "tcp":
+	case "udp":
+		if c.source != "panel" {
+			result.Detail = "udp_source_unsupported"
+			return result
+		}
+		connect = checkQUIC
+	default:
+		result.Detail = "transport_unsupported"
+		return result
+	}
 	result.State, result.Detail = "failed", "target_not_authorized"
 	if t.Endpoint.Port < 1 || t.Endpoint.Port > 65535 || (!t.AllocatedHost && len(t.Addresses) == 0) {
 		return result
@@ -201,7 +215,7 @@ func (c *Checker) Check(parent context.Context, t Target) Result {
 				return result
 			}
 			dial, stop := context.WithTimeout(ctx, 2500*time.Millisecond)
-			result.State, result.Detail = c.connect(dial, net.JoinHostPort(ip.String(), strconv.Itoa(t.Endpoint.Port)))
+			result.State, result.Detail = connect(dial, net.JoinHostPort(ip.String(), strconv.Itoa(t.Endpoint.Port)))
 			stop()
 			if result.State == "passed" {
 				result.IP = ip

@@ -112,7 +112,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return fmt.Errorf("invalid Agent update policy in snapshot")
 	}
 	var invalidEngineCapabilities bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")
 	}
 	for _, table := range []string{"user_quotas", "service_quota_cursors", "quota_service_masks", "member_subscriptions", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
@@ -123,6 +123,10 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		if exists != 1 {
 			return fmt.Errorf("missing snapshot table %s", table)
 		}
+	}
+	var invalidTransport bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE transport NOT IN ('tcp','udp'))`).Scan(&invalidTransport); e != nil || invalidTransport {
+		return fmt.Errorf("invalid relay transport in snapshot")
 	}
 	if _, e = db.ExecContext(ctx, `SELECT user_id,engine_id,service_id,assigned_at FROM quota_subscription_services LIMIT 0`); e != nil {
 		return fmt.Errorf("invalid snapshot subscription service mapping: %w", e)

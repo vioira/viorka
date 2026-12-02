@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -47,7 +46,10 @@ func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner strin
 	if r.ServingPath != nil {
 		path = *r.ServingPath
 	}
-	view.NodeName, view.ServiceName, view.LandingName, view.Protocol = r.EntryName, path.Name, path.LandingName, "vless"
+	view.NodeName, view.ServiceName, view.LandingName, view.Protocol = r.EntryName, path.Name, path.LandingName, path.LandingProtocol
+	if view.Protocol == "" {
+		view.Protocol = "vless" // Existing routes predate the landing_protocol field.
+	}
 	view.PublicHost, view.PublicPort = path.Public.Host, path.Public.Port
 	if node == nil {
 		view.Reason = r.Reason
@@ -59,6 +61,23 @@ func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner strin
 	return view, node, nil
 }
 
+func assignedLandingServices(ctx context.Context, tx *sql.Tx, engine string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT service_id FROM quota_subscription_services WHERE engine_id=?`, engine)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	assigned := map[string]bool{}
+	for rows.Next() {
+		var service string
+		if err := rows.Scan(&service); err != nil {
+			return nil, err
+		}
+		assigned[service] = true
+	}
+	return assigned, rows.Err()
+}
+
 func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine, landingsOnly bool) ([]subscription.ServiceView, error) {
 	views := []subscription.ServiceView{}
 	if e.Name != "realm" {
@@ -66,8 +85,15 @@ func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, ow
 		if err != nil {
 			return nil, err
 		}
+		var assigned map[string]bool
+		if landingsOnly {
+			assigned, err = assignedLandingServices(ctx, tx, e.ID)
+			if err != nil {
+				return nil, err
+			}
+		}
 		for _, c := range connections {
-			if landingsOnly && !strings.HasPrefix(c.URL, "vless://") {
+			if assigned[c.ServiceID] {
 				continue
 			}
 			view, _, err := subscriptionConnection(e, c)

@@ -540,7 +540,9 @@ func problem(w http.ResponseWriter, err error) {
 	case errors.Is(err, proxy.ErrRelayLanding):
 		fail(w, 409, "relay_landing_changed", "落地服务的已确认连接已变化，请重新读取")
 	case errors.Is(err, proxy.ErrRelayMapping):
-		fail(w, 409, "relay_mapping_conflict", "该公网 TCP 入口已有其他映射，请核对端口")
+		fail(w, 409, "relay_mapping_conflict", "该公网端口已有相同传输协议的映射，请检查入口地址和端口")
+	case errors.Is(err, proxy.ErrRealmUDPUnavailable):
+		fail(w, 409, "realm_udp_unavailable", "入口节点缺少 Realm UDP 转发能力，请检查 Agent 版本和节点 UDP 配置")
 	case errors.Is(err, proxy.ErrRelayRule):
 		fail(w, 409, "relay_managed_rule", "请从中转线路管理此规则")
 	case errors.Is(err, proxy.ErrPresetUnsupported):

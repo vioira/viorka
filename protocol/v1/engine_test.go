@@ -6,6 +6,30 @@ import (
 	"testing"
 )
 
+func TestRealmUDPForwardValidation(t *testing.T) {
+	tcp := EngineService{ID: "tcp", Name: "TCP", ListenHost: "127.0.0.1", ListenPort: 8443, TargetHost: "127.0.0.2", TargetPort: 443}
+	udp := tcp
+	udp.ID, udp.Protocol = "quic", "udp"
+	c := EngineCommand{Name: "realm", Version: EngineVersion("realm"), Revision: 1, RunIntent: "running", Services: []*EngineService{&tcp, &udp}}
+	if err := c.Validate("engine.apply"); err != nil {
+		t.Fatal(err)
+	}
+	tcp.Protocol = "udp"
+	if c.Validate("engine.apply") == nil {
+		t.Fatal("accepted overlapping UDP listeners")
+	}
+	c.Services = []*EngineService{&udp}
+	udp.Password = "unneeded"
+	if c.Validate("engine.apply") == nil {
+		t.Fatal("accepted credentials on a UDP forward")
+	}
+	udp.Password = ""
+	c.Name = "sing-box"
+	if c.Validate("engine.apply") == nil {
+		t.Fatal("accepted raw UDP forward on a proxy engine")
+	}
+}
+
 func TestEngineShortIDsValidation(t *testing.T) {
 	for _, name := range []string{"sing-box", "xray"} {
 		for _, tc := range []struct {

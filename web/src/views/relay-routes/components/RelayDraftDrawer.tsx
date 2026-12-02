@@ -3,6 +3,7 @@ import { useId, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
+import { isQuicProtocol } from '@/api/protocol-presets';
 import { type RelayRoute, saveRelay } from '@/api/relays';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
@@ -83,9 +84,19 @@ export default function RelayDraftDrawer({
   const suggestedName =
     selected && currentLanding ? `${selected.name} 至 ${currentLanding.landing_name}` : '';
   const effectiveName = nameTouched ? name : name || suggestedName;
+  const entryAllowsUdp = !selected || Boolean(selected.udp_capable);
+  const incompatibleLanding = !entryAllowsUdp && isQuicProtocol(currentLanding?.landing_protocol);
+  const disabled =
+    saving ||
+    loading ||
+    needsRetry ||
+    !selected ||
+    !currentLanding ||
+    !!conflict ||
+    incompatibleLanding;
 
   async function save(review: boolean) {
-    if (!selected || !currentLanding || saving || loading || needsRetry || conflict) return;
+    if (disabled || !selected || !currentLanding) return;
     const trimmedName = effectiveName.trim();
     const numericPort = Number(port);
     const numericListenPort = Number(effectiveListenPort);
@@ -136,9 +147,6 @@ export default function RelayDraftDrawer({
       setSaving(false);
     }
   }
-
-  const disabled =
-    saving || loading || needsRetry || !selected || !currentLanding || Boolean(conflict);
 
   return (
     <Drawer
@@ -264,7 +272,9 @@ export default function RelayDraftDrawer({
                     ? route
                       ? '当前入口节点已不可管理。'
                       : '预选入口已不可用，请选择其他入口节点。'
-                    : undefined
+                    : incompatibleLanding
+                      ? '当前入口无法转发此落地服务所需的 UDP 流量。'
+                      : undefined
               }
               onValueChange={(id) => {
                 setEntry(id);
@@ -355,6 +365,7 @@ export default function RelayDraftDrawer({
             <RelayLandingPicker
               engine={source.engine}
               service={source.service}
+              entryAllowsUdp={entryAllowsUdp}
               label={
                 currentLanding?.landing_name ||
                 (source.service === service && draft?.landing_name) ||
@@ -367,7 +378,10 @@ export default function RelayDraftDrawer({
             {currentLanding && (
               <dl className="grid grid-cols-2 gap-3 rounded-(--radius-control) border-[1px] border-border bg-background px-3.5 py-2.5 text-(length:--text-xs)">
                 <div className="min-w-0">
-                  <dt className="text-text-secondary">Realm 拨号目标</dt>
+                  <dt className="text-text-secondary">
+                    Realm 转发目标（
+                    {isQuicProtocol(currentLanding.landing_protocol) ? 'UDP' : 'TCP'}）
+                  </dt>
                   <dd className="mt-0.5 font-mono tabular-nums text-foreground wrap-anywhere">
                     {endpointText(currentLanding.dial)}
                   </dd>

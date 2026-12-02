@@ -20,7 +20,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 客户端语法参考见 [Quantumult X 示例配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)、[Loon 单节点配置](https://nsloon.app/docs/Node/)、[Surge 策略文档](https://manual.nssurge.com/policies/overview.html) 和 [Stash 代理协议文档](https://stash.wiki/en/proxy-protocols/proxy-types)。
 
 - **导出协议**。直连订阅支持已应用、已启用且配置了公网端点的 VLESS REALITY、Shadowsocks TCP（含 SS 2022）、SOCKS5、HTTP、Hysteria2 和 TUIC v5。SOCKS5、HTTP 仅填写本地监听地址时可用作节点本机直连。
-- **中转入口**。支持落地为 VLESS REALITY 的已验证托管 Realm 线路。中转节点使用入口公网地址和端口，以及落地服务的 REALITY 参数。中转首次进入订阅时，Realm 须已确认应用且运行，落地配置和公网端口映射须仍匹配，且公网 TCP 探测已通过。入口内部周期探测可在此后首次调度。
+- **中转入口**。上述六种协议均可作为托管 Realm 线路的落地。订阅使用 Realm 的公网地址和端口，并保留落地协议的认证和加密参数。Realm 确认运行后，落地配置和公网映射仍须匹配。TCP 线路需通过公网建连检查，Hysteria2 和 TUIC 线路需通过公网 QUIC 响应检查。
 - **按客户端导出**。Quantumult X 跳过 Hysteria2 和 TUIC，Loon 跳过 TUIC。SS 2022 的 `2022-blake3-chacha20-poly1305` 仅在 Mihomo、sing-box 与通用格式中导出。混合订阅保留兼容服务的相对顺序，某格式没有可用服务时返回无可用服务错误。
 - **Xray 的 VLESS REALITY 版本兼容过滤**（`internal/subscription/render.go`）：
   - `mihomo` 排除 `xray >= 26.7.11`（及未知版本）；

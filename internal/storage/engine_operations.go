@@ -312,6 +312,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred = engineCredential{}
 				rotated = true
 			}
+			if v.Protocol == "udp" && !e.RealmUDPCapable {
+				return scheduler.Task{}, proxy.ErrRealmUDPUnavailable
+			}
 			if v1.IsQUICInbound(v.Protocol) {
 				if v.Protocol == "tuic" && !e.TUICCapable || v.Protocol == "hysteria2" && !e.Hysteria2Capable {
 					return scheduler.Task{}, proxy.ErrQUICUnavailable
@@ -380,7 +383,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		// Public endpoints are Panel metadata, absent from the wire command.
 		// Only skip dispatch when the same target is already confirmed healthy.
 		if !a.RestorePrevious && a.RotateServiceID == "" && readErr == nil && previous.Error == "" && previous.Revision <= e.ObservedRevision && canonicalCommand(previous.Command) == canonicalCommand(cmd) {
-			if err = checkQUICPublicEndpoints(ctx, tx, id, target.Draft); err != nil {
+			if err = checkUDPPublicEndpoints(ctx, tx, id, target.Draft); err != nil {
 				return scheduler.Task{}, err
 			}
 			metadata, marshalErr := json.Marshal(target.Draft)
@@ -473,7 +476,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_certificate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), cmd.UsesPanelCertificate(), active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

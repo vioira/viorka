@@ -2,7 +2,10 @@ package storage
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net/netip"
@@ -25,7 +28,11 @@ type relayPath struct {
 }
 
 func (p relayPath) rule(id string) proxy.Service {
-	return proxy.Service{ID: id, Name: p.Name, Enabled: true, ListenHost: p.Listen.Host, ListenPort: p.Listen.Port, PublicHost: p.Public.Host, PublicPort: p.Public.Port, TargetHost: p.Dial.Host, TargetPort: p.Dial.Port}
+	rule := proxy.Service{ID: id, Name: p.Name, Enabled: true, ListenHost: p.Listen.Host, ListenPort: p.Listen.Port, PublicHost: p.Public.Host, PublicPort: p.Public.Port, TargetHost: p.Dial.Host, TargetPort: p.Dial.Port}
+	if p.Transport() == "udp" {
+		rule.Protocol = "udp"
+	}
+	return rule
 }
 func canonicalRelayHost(host string) string {
 	if ip, err := netip.ParseAddr(host); err == nil {
@@ -45,32 +52,52 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 		return path, node, err
 	}
 	var e subscriptionEngine
-	var running bool
+	var running, assigned bool
 	err = tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,
-		(`+runningRelayLanding+`)
-		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running)
+		(`+runningRelayLanding+`),EXISTS(SELECT 1 FROM quota_subscription_services q WHERE q.engine_id=e.id AND q.service_id=?)
+		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingServiceID, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running, &assigned)
 	if err != nil {
 		return path, node, err
 	}
 	if !running {
 		return path, node, proxy.ErrConflict
 	}
+	if assigned {
+		return path, node, proxy.ErrRelayLanding
+	}
 	for _, c := range connections {
 		if c.ServiceID != edit.LandingServiceID {
 			continue
-		}
-		if !strings.HasPrefix(c.URL, "vless://") {
-			return path, node, proxy.ErrRelayLanding
 		}
 		_, client, err := subscriptionConnection(e, c)
 		if err != nil {
 			return path, node, err
 		}
+		ip, _ := netip.ParseAddr(client.Host)
+		if edit.EngineID != "" && (ip.Unmap().IsLoopback() || strings.EqualFold(client.Host, "localhost")) {
+			var sameNode bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engines WHERE id=? AND node_id=?)`, edit.EngineID, e.NodeID).Scan(&sameNode); err != nil {
+				return path, node, err
+			}
+			if !sameNode {
+				return path, node, proxy.ErrRelayLanding
+			}
+		}
 		edit.LandingRevision = c.Revision
-		path = relayPath{RelayPath: proxy.RelayPath{RelayEdit: edit, Dial: proxy.Endpoint{Host: client.Host, Port: client.Port}, LandingListen: c.Listen, LandingName: c.Name}, Fingerprint: digestJSON([]any{client.Host, client.Port, client.UUID, client.ServerName, client.PublicKey, client.ShortID, c.Listen})}
+		path = relayPath{RelayPath: proxy.RelayPath{RelayEdit: edit, Dial: proxy.Endpoint{Host: client.Host, Port: client.Port}, LandingListen: c.Listen, LandingName: c.Name, LandingProtocol: client.Protocol}, Fingerprint: s.relayFingerprint(client, c.Listen)}
 		return path, client, nil
 	}
 	return path, node, proxy.ErrRelayLanding
+}
+
+func (s *Store) relayFingerprint(n subscription.ClientNode, listen proxy.Endpoint) string {
+	// Keep verified VLESS routes and unsubmitted drafts valid across upgrades.
+	if n.Protocol == "vless" {
+		return digestJSON([]any{n.Host, n.Port, n.UUID, n.ServerName, n.PublicKey, n.ShortID, listen})
+	}
+	mac := hmac.New(sha256.New, s.engineKey)
+	mac.Write([]byte(digestJSON([]any{"relay-landing", n.ServiceRef, n.Host, n.Port, listen, n.Protocol, n.Method, n.Username, n.Password, n.UUID, n.ServerName})))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 func relayEngine(ctx context.Context, tx *sql.Tx, id string) (proxy.Engine, error) {
@@ -99,7 +126,7 @@ func relayEngineReady(ctx context.Context, tx *sql.Tx, e proxy.Engine) error {
 	return nil
 }
 func (s *Store) RelayEntries(ctx context.Context, actor, after string) ([]proxy.RelayEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.domain,coalesce(nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'') FROM engines e JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0 WHERE e.id>? AND e.version=? AND e.name='realm' AND e.ownership='managed' AND e.status IN ('installed','running','stopped') AND n.engine_capable=1 AND n.os='linux' AND n.arch IN ('amd64','arm64') AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND (r.state!='matched' OR r.draft_needs_review=1)) AND (u.role='admin' OR (u.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1))) ORDER BY e.id LIMIT 50`, actor, after, v1.EngineVersion("realm"))
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.domain,n.realm_udp_capable,coalesce(nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'') FROM engines e JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0 WHERE e.id>? AND e.version=? AND e.name='realm' AND e.ownership='managed' AND e.status IN ('installed','running','stopped') AND n.engine_capable=1 AND n.os='linux' AND n.arch IN ('amd64','arm64') AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND (r.state!='matched' OR r.draft_needs_review=1)) AND (u.role='admin' OR (u.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1))) ORDER BY e.id LIMIT 50`, actor, after, v1.EngineVersion("realm"))
 	if err != nil {
 		return nil, err
 	}
@@ -107,7 +134,7 @@ func (s *Store) RelayEntries(ctx context.Context, actor, after string) ([]proxy.
 	items := []proxy.RelayEntry{}
 	for rows.Next() {
 		var item proxy.RelayEntry
-		if err = rows.Scan(&item.ID, &item.NodeID, &item.Name, &item.Domain, &item.PublicHost); err != nil {
+		if err = rows.Scan(&item.ID, &item.NodeID, &item.Name, &item.Domain, &item.UDPCapable, &item.PublicHost); err != nil {
 			return nil, err
 		}
 		items = append(items, item)
@@ -141,11 +168,8 @@ func protectRelayPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string,
 		if svc.PublicHost == "" || svc.PublicPort == 0 {
 			continue
 		}
-		if v1.IsQUICInbound(svc.Protocol) {
-			continue
-		}
 		var conflict bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings b JOIN relay_routes r ON r.id=b.route_id WHERE b.host=? AND b.port=? AND (r.engine_id!=? OR r.id!=?))`, canonicalRelayHost(svc.PublicHost), svc.PublicPort, engine, svc.ID).Scan(&conflict); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings b JOIN relay_routes r ON r.id=b.route_id WHERE b.host=? AND b.port=? AND b.transport=? AND (r.engine_id!=? OR r.id!=?))`, canonicalRelayHost(svc.PublicHost), svc.PublicPort, v1.InboundNetwork(svc.Protocol), engine, svc.ID).Scan(&conflict); err != nil {
 			return err
 		}
 		if conflict {
@@ -155,10 +179,10 @@ func protectRelayPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string,
 	return nil
 }
 
-func checkQUICPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string, d proxy.Draft) error {
+func checkUDPPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string, d proxy.Draft) error {
 	for _, svc := range d.Services {
-		if svc.PublicHost != "" && v1.IsQUICInbound(svc.Protocol) {
-			if err := checkQUICPublicEndpoint(ctx, tx, engine, svc); err != nil {
+		if svc.PublicHost != "" && v1.InboundNetwork(svc.Protocol) == "udp" {
+			if err := checkUDPPublicEndpoint(ctx, tx, engine, svc); err != nil {
 				return err
 			}
 		}
@@ -166,9 +190,9 @@ func checkQUICPublicEndpoints(ctx context.Context, tx *sql.Tx, engine string, d 
 	return nil
 }
 
-func checkQUICPublicEndpoint(ctx context.Context, tx *sql.Tx, engine string, svc proxy.Service) error {
+func checkUDPPublicEndpoint(ctx context.Context, tx *sql.Tx, engine string, svc proxy.Service) error {
 	var occupied bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') v WHERE t.engine_id!=? AND json_extract(v.value,'$.protocol') IN ('hysteria2','tuic') AND lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?)`, engine, canonicalRelayHost(svc.PublicHost), svc.PublicPort).Scan(&occupied); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') v WHERE t.engine_id!=? AND json_extract(v.value,'$.protocol') IN ('hysteria2','tuic','udp') AND lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?)`, engine, canonicalRelayHost(svc.PublicHost), svc.PublicPort).Scan(&occupied); err != nil {
 		return err
 	}
 	if occupied {
@@ -197,7 +221,7 @@ func relayMapping(ctx context.Context, tx *sql.Tx, id, node string, path relayPa
 	// A provider mapping names a concrete private interface; a wildcard bind on
 	// that node can serve it. Compare address families as well as ports.
 	rows, err := tx.QueryContext(ctx, `SELECT node_id,private_host,private_port FROM port_allocations
-  WHERE transport='tcp' AND state!='inactive' AND lower(public_host)=? AND public_port=?`, path.Public.Host, path.Public.Port)
+  WHERE transport=? AND state!='inactive' AND lower(public_host)=? AND public_port=?`, path.Transport(), path.Public.Host, path.Public.Port)
 	if err != nil {
 		return err
 	}
@@ -229,11 +253,11 @@ func relayMapping(ctx context.Context, tx *sql.Tx, id, node string, path relayPa
 		return err
 	}
 	var occupied bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE host=? AND port=? AND route_id!=?)
+	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE host=? AND port=? AND transport=? AND route_id!=?)
   OR EXISTS(SELECT 1 FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') v
-		  WHERE coalesce(json_extract(v.value,'$.protocol'),'') NOT IN ('hysteria2','tuic') AND lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?
+		  WHERE (CASE WHEN json_extract(v.value,'$.protocol') IN ('hysteria2','tuic','udp') THEN 'udp' ELSE 'tcp' END)=? AND lower(json_extract(v.value,'$.public_host'))=? AND CAST(json_extract(v.value,'$.public_port') AS INTEGER)=?
 		  AND (t.engine_id!=? OR json_extract(v.value,'$.id')!=?))`,
-		path.Public.Host, path.Public.Port, id, path.Public.Host, path.Public.Port, path.EngineID, id).Scan(&occupied)
+		path.Public.Host, path.Public.Port, path.Transport(), id, path.Transport(), path.Public.Host, path.Public.Port, path.EngineID, id).Scan(&occupied)
 	if err != nil {
 		return err
 	}
@@ -265,13 +289,6 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 	if err = relayEngineReady(ctx, tx, e); err != nil {
 		return out, err
 	}
-	var assigned bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM quota_subscription_services WHERE engine_id=? AND service_id=?)`, edit.LandingEngineID, edit.LandingServiceID).Scan(&assigned); err != nil {
-		return out, err
-	}
-	if assigned {
-		return out, proxy.ErrRelayLanding
-	}
 	edit.Public.Host = canonicalRelayHost(edit.Public.Host)
 	path, _, err := relayLanding(ctx, s, tx, actor, edit)
 	if err != nil {
@@ -279,6 +296,9 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 	}
 	if path.LandingRevision != edit.LandingRevision {
 		return out, proxy.ErrRelayLanding
+	}
+	if path.Transport() == "udp" && !e.RealmUDPCapable {
+		return out, proxy.ErrRealmUDPUnavailable
 	}
 	if path.Public.Host == canonicalRelayHost(path.Dial.Host) && path.Public.Port == path.Dial.Port {
 		return out, proxy.ErrInvalid
@@ -290,15 +310,6 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 		id = auth.Random()
 	} else if edit.Version == 0 {
 		return out, proxy.ErrRelayRevision
-	}
-	if ip, parseErr := netip.ParseAddr(path.Dial.Host); (parseErr == nil && ip.IsLoopback()) || strings.EqualFold(path.Dial.Host, "localhost") {
-		var node string
-		if err = tx.QueryRowContext(ctx, `SELECT node_id FROM engines WHERE id=?`, edit.LandingEngineID).Scan(&node); err != nil {
-			return out, err
-		}
-		if node != e.NodeID {
-			return out, proxy.ErrRelayLanding
-		}
 	}
 	rule := path.rule(id)
 	d := proxy.Draft{Services: mergeRelayRule(e.Draft.Services, rule, false)}
@@ -335,6 +346,9 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 		}
 		comparison := path
 		comparison.Version = edit.Version
+		if prev.Draft.LandingProtocol == "" && comparison.LandingProtocol == "vless" {
+			comparison.LandingProtocol = ""
+		}
 		if prev.Draft == comparison.RelayPath {
 			var fingerprint string
 			if err := tx.QueryRowContext(ctx, `SELECT json_extract(draft_json,'$.fingerprint') FROM relay_routes WHERE id=?`, id).Scan(&fingerprint); err != nil {

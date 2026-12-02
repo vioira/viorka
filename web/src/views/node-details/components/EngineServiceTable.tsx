@@ -160,7 +160,7 @@ export default function EngineServiceTable({
                   </button>
                 );
               }
-              if (info.enabled && !service.pending_delete && !service.protocol) {
+              if (info.enabled && !service.pending_delete) {
                 return (
                   <Button size="sm" variant="ghost" onClick={(e) => info.onAdd(e.currentTarget)}>
                     <Waypoints size={14} strokeWidth={1.75} aria-hidden="true" />

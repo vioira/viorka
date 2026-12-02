@@ -1,3 +1,4 @@
+import { isQuicProtocol } from '@/api/protocol-presets';
 import {
   type Endpoint,
   type RelayPath,
@@ -68,11 +69,13 @@ const probeStageLabels: Record<string, string> = {
 };
 
 const publicProbeDetailLabels: Record<string, string> = {
-  timeout: '公网入口 TCP 连接超时，请检查安全组、防火墙或服务商端口映射。',
-  refused: '公网入口拒绝了 TCP 连接，请核对 Realm 监听端口与映射规则。',
+  timeout: '公网入口检测超时，请检查安全组、防火墙或服务商端口映射。',
+  refused: '公网入口拒绝了请求，请核对 Realm 监听端口与映射规则。',
   unreachable: '无法连接到公网入口，请核对公网 IP 或域名可达性。',
   dns: '公网入口域名解析失败，请检查 DNS 记录。',
-  target_not_authorized: '入口地址归属或公网 TCP 端口映射未获授权，请核对节点资产与配置。',
+  target_not_authorized: '入口地址或公网端口映射未获授权，请核对节点资产与配置。',
+  udp_source_unsupported: '当前外部探测点仅支持 TCP，请使用支持 UDP 的 Panel 公网探测点。',
+  quic_response: '公网入口未返回有效的 QUIC 版本协商响应，请核对 UDP 映射与落地服务。',
   source_missing: 'Panel 尚未配置公网探测点，无法确认外网可达性。',
   source_network: 'Panel 无法确认外网视角，请配置外部探测点。',
   probe_connection: '无法连接到外部探测点，请检查网络和 TLS 配置。',
@@ -146,7 +149,9 @@ export function canRetestPublicProbe(route: RelayRoute) {
 
 export function canProbeEntryToLanding(route: RelayRoute) {
   return (
-    route.probe_capable && (canRetestPublicProbe(route) || route.reason === 'probe_unconfirmed')
+    !isQuicProtocol((route.published ?? route.draft).landing_protocol) &&
+    route.probe_capable &&
+    (canRetestPublicProbe(route) || route.reason === 'probe_unconfirmed')
   );
 }
 
@@ -223,6 +228,7 @@ export function relayTone(route: RelayRoute): BadgeTone {
 }
 
 export function relayNextHint(route: RelayRoute): string {
+  const udp = isQuicProtocol((route.published ?? route.draft).landing_protocol);
   if (route.cleanup_only || route.reason === 'permission_lost') {
     return '落地服务的导出权限已失效，当前仅允许停用撤除或删除此线路。';
   }
@@ -247,7 +253,9 @@ export function relayNextHint(route: RelayRoute): string {
     if (['failed', 'cancelled'].includes(route.task_state)) {
       return '发布任务未成功，请核对入口端口冲突或节点状态后重新发布。';
     }
-    return '正在等待入口 Realm 应用配置并确认本地监听。';
+    return udp
+      ? '正在等待入口 Realm 应用配置并运行。'
+      : '正在等待入口 Realm 应用配置并确认本地监听。';
   }
   if (route.reason === 'runtime_unconfirmed') {
     return '入口 Realm 运行状态待核对，请检查入口节点在线状态或重新发布。';
@@ -269,7 +277,9 @@ export function relayNextHint(route: RelayRoute): string {
     return '公网端点授权已变化，请核对入口公网映射后重新检测。';
   }
   if (route.reason === 'awaiting_public') {
-    return '入口规则已运行，正在等待公网 TCP 入口验证通过后开放订阅。';
+    return udp
+      ? '入口规则已运行，等待公网入口返回 QUIC 版本协商响应后开放订阅。'
+      : '入口规则已运行，正在等待公网 TCP 入口验证通过后开放订阅。';
   }
   if (route.reason === 'restore_verification_required') {
     return '备份恢复后需重新完成入口与落地核对，验证通过后自动恢复分发。';
@@ -280,13 +290,16 @@ export function relayNextHint(route: RelayRoute): string {
     if (route.published && route.published.version !== route.draft.version) {
       return '当前继续使用已发布版本分发，草稿修改需审查发布后生效。';
     }
-    return '已完成本地监听、拨号转发与公网入口验证，可供订阅选择。';
+    return isQuicProtocol(route.serving_path?.landing_protocol)
+      ? '公网入口已返回 QUIC 版本协商响应，可供订阅选择。'
+      : '已完成本地监听、拨号转发与公网入口验证，可供订阅选择。';
   }
   return '';
 }
 
 export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
   const path = route.published ?? route.draft;
+  const udp = isQuicProtocol(path.landing_protocol);
 
   // Step 1: Apply & local listen
   let applyState: RelayStepState = 'idle';
@@ -305,14 +318,16 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     applyStatus = '草稿未发布';
     applyDetail = `草稿 v${route.draft.version}，尚未下发至 ${route.entry_name}`;
   } else if (route.applied_running) {
-    const listenFailed = route.probe?.listen && route.probe.listen !== 'passed';
+    const listenFailed = !udp && route.probe?.listen && route.probe.listen !== 'passed';
     applyState = listenFailed ? 'failed' : 'passed';
     applyStatus = listenFailed
       ? `监听${probeStageLabel(route.probe?.listen)}`
       : `已运行 r${route.observed_revision}`;
-    applyDetail = route.probe?.listen
-      ? `本地监听 ${endpointText(path.listen)}，核对于 ${localTime(route.probe.at)}`
-      : `本地监听 ${endpointText(path.listen)}，确认于 ${localTime(route.task_at || route.observed_at)}`;
+    applyDetail = udp
+      ? `UDP 规则已应用，配置监听 ${endpointText(path.listen)}`
+      : route.probe?.listen
+        ? `本地监听 ${endpointText(path.listen)}，核对于 ${localTime(route.probe.at)}`
+        : `本地监听 ${endpointText(path.listen)}，确认于 ${localTime(route.task_at || route.observed_at)}`;
   } else if (['failed', 'cancelled'].includes(route.task_state)) {
     applyState = 'failed';
     applyStatus = route.task_state === 'cancelled' ? '发布取消' : '应用失败';
@@ -341,6 +356,9 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     dialState = 'failed';
     dialStatus = '落地不可用';
     dialDetail = `${path.landing_name || '落地服务'} 当前未确认运行`;
+  } else if (udp) {
+    dialStatus = '随公网检测';
+    dialDetail = '通过公网入口的 QUIC 版本协商响应核对转发链路。';
   } else if (route.probe?.dial) {
     const ok = route.probe.dial === 'passed';
     dialState = ok ? 'passed' : 'failed';
@@ -355,7 +373,7 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     dialStatus = '等待验证';
   }
 
-  // Step 3: Public TCP probe & subscription eligibility
+  // Step 3: Public probe & subscription eligibility
   const q = route.public_probe;
   let publicState: RelayStepState = 'idle';
   let publicStatus = '待检测';
@@ -399,14 +417,14 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
   return [
     {
       key: 'apply',
-      title: '实例应用与本地监听',
+      title: udp ? '实例应用与运行' : '实例应用与本地监听',
       state: applyState,
       statusText: applyStatus,
       detail: applyDetail,
     },
     {
       key: 'dial',
-      title: '入口到落地拨号',
+      title: udp ? '入口到落地转发' : '入口到落地拨号',
       state: dialState,
       statusText: dialStatus,
       detail: dialDetail,

@@ -98,6 +98,7 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	}
 	publishedPath := pub.RelayPath
 	r.Published = &publishedPath
+	r.ProbeCapable = r.ProbeCapable && pub.Transport() == "tcp"
 	r.Probe, err = latestRelayProbe(ctx, tx, id, r.TargetRevision)
 	if err != nil {
 		return r, nil, err
@@ -311,7 +312,7 @@ func (s *Store) rollbackRelayPath(ctx context.Context, tx *sql.Tx, id string, re
 	if err = json.Unmarshal([]byte(raw), &old); err != nil {
 		return old, false, err
 	}
-	if old.Public != next.Public || old.Listen != next.Listen {
+	if old.Public != next.Public || old.Listen != next.Listen || old.Transport() != next.Transport() {
 		return old, false, nil
 	}
 	var applied proxy.Draft

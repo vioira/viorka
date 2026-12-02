@@ -6,6 +6,7 @@ import { classifyRelayOptions } from '@/components/engine-connections/relay-link
 import type { DraftChange } from '@/views/node-details/components/engine-draft-diff';
 import RelayChainStrip from './RelayChainStrip';
 import {
+  canProbeEntryToLanding,
   endpointText,
   findAffectedRelaysForDraftChanges,
   isNatMapped,
@@ -133,7 +134,7 @@ describe('relay-meta status & verification model', () => {
     };
     const steps = relayVerificationSteps(failedPublic);
     expect(steps.map((s) => s.state)).toEqual(['passed', 'passed', 'failed']);
-    expect(steps[2].detail).toContain('拒绝了 TCP 连接');
+    expect(steps[2].detail).toContain('拒绝了请求');
 
     const landingChangedSteps = relayVerificationSteps({
       ...baseRoute,
@@ -144,6 +145,21 @@ describe('relay-meta status & verification model', () => {
     expect(landingChangedSteps[1].state).toBe('failed');
     expect(landingChangedSteps[1].statusText).toBe('落地已变更');
   });
+
+  it.each(['hysteria2', 'tuic'] as const)(
+    'shows public QUIC checks for %s without claiming an Agent dial',
+    (protocol) => {
+      const path = { ...basePath, landing_protocol: protocol };
+      const route = { ...baseRoute, published: path, serving_path: path };
+      expect(canProbeEntryToLanding(route)).toBe(false);
+      const [apply, dial, pub] = relayVerificationSteps(route);
+      expect(apply.title).toBe('实例应用与运行');
+      expect(dial.state).toBe('idle');
+      expect(dial.detail).toContain('QUIC 版本协商');
+      expect(pub.state).toBe('passed');
+      expect(classifyRelayOptions([route])[0].caveat).toContain('QUIC 版本协商');
+    },
+  );
 
   it('summarizes multiple relays attached to a proxy service', () => {
     const summary = summarizeServiceRelays([

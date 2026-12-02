@@ -75,12 +75,12 @@ type publicProbeJob struct {
 // For direct ingress use node-owned addresses and the applied listener port.
 // Shared or translated ports also need an allocation or administrator review.
 func publicProbeTarget(ctx context.Context, tx *sql.Tx, route, node string, revision int64, p proxy.RelayPath) (relayprobe.Target, error) {
-	target := relayprobe.Target{Endpoint: p.Public}
+	target := relayprobe.Target{Endpoint: p.Public, Transport: p.Transport()}
 	var kind, v4, v6 string
 	var bound, reviewed bool
 	err := tx.QueryRowContext(ctx, `SELECT n.kind,coalesce(json_extract(n.inventory_json,'$.public_ipv4'),''),coalesce(json_extract(n.inventory_json,'$.public_ipv6'),''),
- p.admin_reviewed_port,EXISTS(SELECT 1 FROM relay_public_bindings WHERE route_id=? AND host=? AND port=?)
- FROM relay_publications p JOIN nodes n ON n.id=? WHERE p.route_id=? AND p.revision=?`, route, p.Public.Host, p.Public.Port, node, route, revision).Scan(&kind, &v4, &v6, &reviewed, &bound)
+ p.admin_reviewed_port,EXISTS(SELECT 1 FROM relay_public_bindings WHERE route_id=? AND host=? AND port=? AND transport=?)
+ FROM relay_publications p JOIN nodes n ON n.id=? WHERE p.route_id=? AND p.revision=?`, route, p.Public.Host, p.Public.Port, p.Transport(), node, route, revision).Scan(&kind, &v4, &v6, &reviewed, &bound)
 	if err != nil || !bound {
 		return target, err
 	}
@@ -94,7 +94,7 @@ func publicProbeTarget(ctx context.Context, tx *sql.Tx, route, node string, revi
 				continue
 			}
 			var allocated bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM port_allocations WHERE transport='tcp' AND public_port=? AND lower(public_host) IN (?,?))`, p.Public.Port, ip.Unmap().String(), p.Public.Host).Scan(&allocated); err != nil {
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM port_allocations WHERE transport=? AND public_port=? AND lower(public_host) IN (?,?))`, p.Transport(), p.Public.Port, ip.Unmap().String(), p.Public.Host).Scan(&allocated); err != nil {
 				return target, err
 			}
 			if !allocated {
@@ -103,9 +103,9 @@ func publicProbeTarget(ctx context.Context, tx *sql.Tx, route, node string, revi
 		}
 	}
 	rows, err := tx.QueryContext(ctx, `SELECT a.public_host,a.private_host FROM port_allocations a
- WHERE a.node_id=? AND a.public_port=? AND a.private_port=? AND a.transport='tcp' AND a.state IN ('active','assigned')
- AND NOT EXISTS (SELECT 1 FROM port_allocations other WHERE other.node_id!=a.node_id AND other.transport='tcp'
-  AND other.state IN ('active','assigned') AND other.public_port=a.public_port AND lower(other.public_host)=lower(a.public_host))`, node, p.Public.Port, p.Listen.Port)
+ WHERE a.node_id=? AND a.public_port=? AND a.private_port=? AND a.transport=? AND a.state IN ('active','assigned')
+ AND NOT EXISTS (SELECT 1 FROM port_allocations other WHERE other.node_id!=a.node_id AND other.transport=a.transport
+  AND other.state IN ('active','assigned') AND other.public_port=a.public_port AND lower(other.public_host)=lower(a.public_host))`, node, p.Public.Port, p.Listen.Port, p.Transport())
 	if err != nil {
 		return target, err
 	}
@@ -224,7 +224,7 @@ func (s *Store) finishPublicProbe(ctx context.Context, j publicProbeJob, result 
 		if err != nil {
 			return err
 		}
-		if !target.Allows(result.IP) || target.Endpoint != j.target.Endpoint {
+		if !target.Allows(result.IP) || target.Endpoint != j.target.Endpoint || target.Transport != j.target.Transport {
 			result.State, result.Detail = "failed", "target_not_authorized"
 		}
 	}

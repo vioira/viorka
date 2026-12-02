@@ -1,3 +1,4 @@
+import { isQuicProtocol } from '@/api/protocol-presets';
 import { type Endpoint, type RelayRoute, relayTargetsPreviousLanding } from '@/api/relays';
 
 export interface SelectableRelayOption {
@@ -115,7 +116,9 @@ export function classifyRelayOptions(routes: RelayRoute[]): SelectableRelayOptio
         ? '入口节点当前离线，沿用上次确认的公网入口'
         : route.public_stale
           ? '公网验证已超过 24 小时，建议重新检测'
-          : '已通过入口拨号与公网 TCP 验证';
+          : isQuicProtocol(route.serving_path.landing_protocol)
+            ? '公网入口已返回 QUIC 版本协商响应'
+            : '已通过入口拨号与公网 TCP 验证';
       return {
         route,
         endpoint: route.serving_path.public,

@@ -85,6 +85,26 @@ describe('relay-link', () => {
     expect(relayFragmentName(baseRoute, 'hk-01 至 日本专线')).toBe('hk-01 至 日本专线');
   });
 
+  it.each([
+    ['ss', 'YWVzLTI1Ni1nY206cGFzcw', ''],
+    ['socks5', 'user:P%40ss', ''],
+    ['http', 'user:P%40ss', ''],
+    ['hysteria2', 'token', '?sni=origin.example'],
+    ['tuic', 'uuid:token', '?alpn=h3&sni=origin.example'],
+  ])(
+    'retains %s credentials and handshake parameters on a relay entry',
+    (scheme, userInfo, query) => {
+      const direct = `${scheme}://${userInfo}@landing.example:443${query}#landing`;
+      const relayed = buildRelayConnectionUrl(
+        direct,
+        { host: 'relay.example', port: 10080 },
+        'relay',
+      );
+      expect(relayed).toBe(`${scheme}://${userInfo}@relay.example:10080${query}#relay`);
+      expect(extractConnectionEndpoint(relayed)).toBe('relay.example:10080');
+    },
+  );
+
   it('classifies and orders verified, testable published, and disabled relays', () => {
     const draftRoute: RelayRoute = {
       ...baseRoute,

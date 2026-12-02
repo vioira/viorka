@@ -3,7 +3,7 @@ import { apiRequest } from './client';
 import { taskStates } from './node-tasks';
 import type { EngineRouting } from './outbounds';
 export interface EngineService {
-  protocol?: 'socks5' | 'http' | 'shadowsocks' | 'hysteria2' | 'tuic';
+  protocol?: 'socks5' | 'http' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'udp';
   certificate_source?: 'local' | 'panel';
   certificate_id?: string;
   method?: string;
@@ -31,6 +31,7 @@ export interface EngineDraft {
   updated_at: string;
 }
 export interface EngineRecord {
+  realm_udp_capable?: boolean;
   socks5_capable?: boolean;
   http_capable?: boolean;
   hysteria2_capable?: boolean;

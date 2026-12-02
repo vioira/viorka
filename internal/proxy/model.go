@@ -55,6 +55,7 @@ type Draft struct {
 }
 
 type Engine struct {
+	RealmUDPCapable      bool   `json:"realm_udp_capable"`
 	CertificateCapable   bool   `json:"certificate_capable"`
 	Hysteria2Capable     bool   `json:"hysteria2_capable"`
 	TUICCapable          bool   `json:"tuic_capable"`
@@ -204,7 +205,7 @@ func ValidateDraft(engine string, d Draft) error {
 			if !validProxyMethod(s.Protocol, s.Method) || engine == "realm" || s.SNIOverride != nil || s.ServerName != "" || s.TargetHost != "" || s.TargetPort != 0 {
 				return ErrInvalid
 			}
-		} else if s.Protocol != "" || s.Method != "" || !ValidHost(s.TargetHost) || s.TargetPort < 1 || s.TargetPort > 65535 {
+		} else if (s.Protocol != "" && !(engine == "realm" && s.Protocol == "udp")) || s.Method != "" || !ValidHost(s.TargetHost) || s.TargetPort < 1 || s.TargetPort > 65535 {
 			return ErrInvalid
 		}
 		if engine == "realm" {
@@ -224,7 +225,7 @@ func ValidateDraft(engine string, d Draft) error {
 			return ErrInvalid
 		}
 		for _, other := range d.Services[:i] {
-			if v1.IsQUICInbound(s.Protocol) && v1.IsQUICInbound(other.Protocol) && s.PublicPort != 0 && s.PublicPort == other.PublicPort && strings.EqualFold(s.PublicHost, other.PublicHost) {
+			if v1.InboundNetwork(s.Protocol) == "udp" && v1.InboundNetwork(other.Protocol) == "udp" && s.PublicPort != 0 && s.PublicPort == other.PublicPort && strings.EqualFold(s.PublicHost, other.PublicHost) {
 				return ErrConflict
 			}
 			if v1.InboundNetwork(s.Protocol) == v1.InboundNetwork(other.Protocol) && PortsConflict(s.ListenHost, s.ListenPort, other.ListenHost, other.ListenPort) {

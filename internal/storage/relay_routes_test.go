@@ -44,7 +44,14 @@ func passPublicProbe(t *testing.T, s *Store, r proxy.RelayRoute) {
 	if err != nil || j == nil || j.route != r.ID || j.revision != r.TargetRevision || j.target.Endpoint != r.Published.Public || !j.target.Allows(ip) {
 		t.Fatalf("unexpected public probe %+v: %v", j, err)
 	}
-	if err = s.finishPublicProbe(t.Context(), *j, relayprobe.Result{State: "passed", Source: "external", IP: ip}); err != nil {
+	if j.target.Transport != r.Published.Transport() {
+		t.Fatalf("public probe transport = %q, want %q", j.target.Transport, r.Published.Transport())
+	}
+	source := "external"
+	if j.target.Transport == "udp" {
+		source = "panel"
+	}
+	if err = s.finishPublicProbe(t.Context(), *j, relayprobe.Result{State: "passed", Source: source, IP: ip}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -70,6 +77,11 @@ func replyRelay(t *testing.T, s *Store, task string, expected int, status string
 func TestRelayPublicationAndWithdrawal(t *testing.T) {
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
+	// Routes saved before landing_protocol existed are VLESS/TCP. Publishing
+	// one must retain the original fingerprint and a later save must be a no-op.
+	if _, err := s.db.Exec(`UPDATE relay_routes SET draft_json=replace(draft_json, ',"landing_protocol":"vless"', '') WHERE id=?`, r.ID); err != nil {
+		t.Fatal(err)
+	}
 	action := reviewRelay(r, "publish")
 	task, err := s.PublishRelay(ctx, "admin", r.ID, action)
 	if err != nil {
@@ -751,6 +763,222 @@ func TestRelayLandingSelection(t *testing.T) {
 	direct, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
 	if err != nil || len(direct) == 0 {
 		t.Fatal("ordinary subscription eligibility changed", err)
+	}
+}
+
+func TestRelayBindingTransportMigration(t *testing.T) {
+	s, r, _ := relayFixture(t)
+	migration := "../../migrations/0050_realm_udp"
+	if s.postgres {
+		migration = "../../migrations/postgres/0029_realm_udp"
+	}
+	down, err := os.ReadFile(migration + ".down.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	up, err := os.ReadFile(migration + ".up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tx, err := s.db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(string(down)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(`INSERT INTO relay_public_bindings(host,port,route_id) VALUES('edge.example',443,?)`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(string(up)); err != nil {
+		t.Fatal(err)
+	}
+	var network string
+	if err := tx.QueryRow(`SELECT transport FROM relay_public_bindings WHERE route_id=?`, r.ID).Scan(&network); err != nil || network != "tcp" {
+		t.Fatal("legacy binding was not restored as TCP", network, err)
+	}
+	if _, err := tx.Exec(`INSERT INTO relay_public_bindings(host,port,route_id,transport) VALUES('edge.example',444,?,'udp')`, r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.Exec(string(down)); err == nil {
+		t.Fatal("downgrade accepted a UDP reservation")
+	}
+}
+
+func TestRelayLandingProtocols(t *testing.T) {
+	for _, protocol := range []string{"shadowsocks", "socks5", "http", "hysteria2", "tuic"} {
+		t.Run(protocol, func(t *testing.T) {
+			ctx := t.Context()
+			s, initial, sub := relayFixture(t)
+			caps := []string{v1.EngineCapability, v1.ShadowsocksInboundCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability, v1.Hysteria2Capability, v1.TUICCapability}
+			if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+				t.Fatal(err)
+			}
+			e, err := s.Engine(ctx, "admin", "sing")
+			if err != nil {
+				t.Fatal(err)
+			}
+			svc := proxy.Service{ID: "landing", Name: "出口", Protocol: protocol, Enabled: true, ListenHost: "0.0.0.0", ListenPort: 8444, PublicHost: "landing.example", PublicPort: 8444}
+			if protocol == "shadowsocks" {
+				svc.Method = "2022-blake3-aes-128-gcm"
+			} else if v1.IsQUICInbound(protocol) {
+				svc.CertificateID, svc.ServerName = "edge", "cert.example"
+			}
+			e.Draft.Services = append(e.Draft.Services, svc)
+			d := saveEngine(t, s, e.ID, e.Draft)
+			apply := proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: d.Version, IdempotencyKey: "apply-landing"}
+			applyLanding := func() {
+				t.Helper()
+				if _, err := s.EngineAction(ctx, "admin", e.ID, apply); err != nil {
+					t.Fatal(err)
+				}
+				dispatch, err := s.ClaimEngineCapabilities(ctx, e.NodeID, caps, false)
+				if err != nil || dispatch == nil {
+					t.Fatal("missing landing dispatch", err)
+				}
+				replyEngine(t, s, dispatch, "running")
+			}
+			applyLanding()
+			list, _, err := s.RelayLandings(ctx, "admin", "", 20, protocol)
+			if err != nil || len(list) != 1 || list[0].ServiceID != svc.ID || list[0].Protocol != protocol {
+				t.Fatal("missing selectable landing", list, err)
+			}
+			page, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Limit: 1, Search: svc.Name})
+			if err != nil || len(page.Items) != 1 || page.Items[0].Service.ID != svc.ID || !page.Items[0].RelayEligible {
+				t.Fatal("service detail cannot create relay", err)
+			}
+			landing, err := s.RelayLanding(ctx, "admin", e.ID, svc.ID)
+			if err != nil || landing.LandingProtocol != protocol {
+				t.Fatal(landing, err)
+			}
+			edit := initial.Draft.RelayEdit
+			edit.LandingServiceID, edit.LandingRevision = svc.ID, landing.LandingRevision
+			if landing.Transport() == "udp" {
+				if _, err := s.SaveRelay(ctx, "admin", initial.ID, edit); !errors.Is(err, proxy.ErrRealmUDPUnavailable) {
+					t.Fatal("old entry accepted a UDP route", err)
+				}
+				if err := s.Online(ctx, "other", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability, v1.RealmUDPCapability}}); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := s.db.Exec("UPDATE port_allocations SET transport='udp' WHERE id='fixture-public'"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			r, err := s.SaveRelay(ctx, "admin", initial.ID, edit)
+			if err != nil {
+				t.Fatal(err)
+			}
+			task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if landing.Transport() == "udp" {
+				if d, err := s.ClaimEngines(ctx, "other"); err != nil || d != nil {
+					t.Fatal("UDP command was available to TCP-only session", err)
+				}
+			}
+			wire, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.RealmUDPCapability}, false)
+			if err != nil || wire == nil || wire.TaskID != task.ID || len(wire.Engine.Services) != 1 {
+				t.Fatal("missing relay dispatch", err)
+			}
+			rule := wire.Engine.Services[0]
+			if wire.Engine.Validate("engine.apply") != nil || v1.InboundNetwork(rule.Protocol) != landing.Transport() || rule.TargetHost != svc.PublicHost || rule.TargetPort != uint64(svc.PublicPort) || rule.Password != "" || rule.Username != "" || rule.Uuid != "" {
+				t.Fatal("incorrect forwarding rule or leaked landing credential")
+			}
+			reply := v1.TaskReply{TaskID: task.ID, ResourceID: wire.ResourceID, Attempt: *wire.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "realm", Version: wire.Engine.Version, Revision: wire.Engine.Revision, Status: "running"}}
+			if err := s.ReplyEngine(ctx, "other", "task.result", reply); err != nil {
+				t.Fatal(err)
+			}
+			r, err = s.RelayRoute(ctx, "admin", r.ID)
+			if err != nil || r.Reason != "awaiting_public" {
+				t.Fatal(r.Reason, err)
+			}
+			passPublicProbe(t, s, r)
+			sub.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
+			sub.RuleIDs = []string{subscription.Generic}
+			item, token, err := s.SaveSubscription(ctx, "admin", "", sub)
+			if err != nil || len(item.Services) != 1 || item.Services[0].Protocol != protocol {
+				t.Fatal("incorrect relayed subscription protocol", err)
+			}
+			response, err := s.FetchSubscription(ctx, token, "", subscription.Generic)
+			if err != nil {
+				t.Fatal(err)
+			}
+			body, err := base64.StdEncoding.DecodeString(string(response.Body))
+			if err != nil {
+				t.Fatal(err)
+			}
+			connections, err := s.EngineConnections(ctx, "admin", e.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			matched := false
+			for _, c := range connections {
+				if c.ServiceID != svc.ID {
+					continue
+				}
+				direct, err := subscription.ParseClientLink(c.URL)
+				if err != nil {
+					t.Fatal(err)
+				}
+				direct.Host, direct.Port = edit.Public.Host, edit.Public.Port
+				via, err := subscription.ParseClientLink(string(body))
+				if err != nil || via != direct {
+					t.Fatal("relay export lost landing credentials or advertised the wrong endpoint", err)
+				}
+				matched = true
+			}
+			if !matched {
+				t.Fatal("missing direct landing connection")
+			}
+			if landing.Transport() == "udp" {
+				tcpEdit := initial.Draft.RelayEdit
+				tcpEdit.Version, tcpEdit.LandingRevision = 0, landing.LandingRevision
+				tcpRoute, err := s.SaveRelay(ctx, "admin", "", tcpEdit)
+				if err != nil {
+					t.Fatal("TCP and UDP should be able to share a port", err)
+				}
+				if _, err := s.PublishRelay(ctx, "admin", tcpRoute.ID, reviewRelay(tcpRoute, "share-port")); err != nil {
+					t.Fatal("TCP and UDP public bindings should coexist", err)
+				}
+				duplicate := edit
+				duplicate.Version = 0
+				duplicate.Listen.Port++
+				if _, err := s.SaveRelay(ctx, "admin", "", duplicate); !errors.Is(err, proxy.ErrConflict) {
+					t.Fatal("expected overlapping UDP public endpoints to conflict in the Realm draft", err)
+				}
+			}
+			apply.RotateServiceID, apply.IdempotencyKey = svc.ID, "rotate-landing"
+			applyLanding()
+			r, err = s.RelayRoute(ctx, "admin", r.ID)
+			if err != nil || r.ServingRevision != 0 || r.Reason != "landing_changed" {
+				t.Fatal("rotated credential remained eligible", r.Reason, err)
+			}
+			if protocol == "socks5" {
+				d.Services[len(d.Services)-1].PublicHost = "127.0.0.1"
+				d = saveEngine(t, s, e.ID, d)
+				_, err := s.EngineAction(ctx, "admin", e.ID, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: d.Version, IdempotencyKey: "local-endpoint"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				local, err := s.RelayLanding(ctx, "admin", e.ID, svc.ID)
+				if err != nil || local.Dial.Host != "127.0.0.1" {
+					t.Fatal(local, err)
+				}
+				edit.LandingRevision, edit.Version = local.LandingRevision, 0
+				if _, err := s.SaveRelay(ctx, "admin", "", edit); !errors.Is(err, proxy.ErrRelayLanding) {
+					t.Fatal("cross-node entry accepted a loopback dial address", err)
+				}
+				if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('local-realm','node','realm',?,'managed','installed')`, v1.EngineVersion("realm")); err != nil {
+					t.Fatal(err)
+				}
+				edit.EngineID, edit.Public.Host = "local-realm", "local-entry.example"
+				if _, err := s.SaveRelay(ctx, "admin", "", edit); err != nil {
+					t.Fatal("same-node entry rejected its loopback landing", err)
+				}
+			}
+		})
 	}
 }
 

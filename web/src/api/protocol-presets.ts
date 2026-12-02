@@ -39,7 +39,7 @@ export const isPlainProxy = (protocol?: string): protocol is 'socks5' | 'http' =
   protocol === 'socks5' || protocol === 'http';
 export const isQuicProtocol = (protocol?: string) =>
   protocol === 'hysteria2' || protocol === 'tuic';
-export const protocolLabel = (protocol: PresetConfig['protocol']) =>
+export const protocolLabel = (protocol: PresetConfig['protocol'] | 'udp') =>
   ({
     vless: 'VLESS',
     socks5: 'SOCKS5',
@@ -47,6 +47,7 @@ export const protocolLabel = (protocol: PresetConfig['protocol']) =>
     shadowsocks: 'Shadowsocks (SS)',
     hysteria2: 'Hysteria2',
     tuic: 'TUIC v5',
+    udp: 'UDP 转发',
   })[protocol];
 export const transportLabel = ({ protocol, transport }: PresetConfig) =>
   protocol === 'shadowsocks' || isPlainProxy(protocol)

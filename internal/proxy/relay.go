@@ -1,13 +1,18 @@
 package proxy
 
-import "errors"
+import (
+	"errors"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
+)
 
 var (
-	ErrRelayApplied  = errors.New("relay draft already applied")
-	ErrRelayMapping  = errors.New("conflicting public TCP mapping")
-	ErrRelayLanding  = errors.New("landing connection changed or unavailable")
-	ErrRelayRevision = errors.New("realm instance or draft changed")
-	ErrRelayRule     = errors.New("edit managed relay through its route")
+	ErrRelayApplied        = errors.New("relay draft already applied")
+	ErrRelayMapping        = errors.New("conflicting public relay mapping")
+	ErrRealmUDPUnavailable = errors.New("node lacks Realm UDP forwarding capability")
+	ErrRelayLanding        = errors.New("landing connection changed or unavailable")
+	ErrRelayRevision       = errors.New("realm instance or draft changed")
+	ErrRelayRule           = errors.New("edit managed relay through its route")
 )
 
 type Endpoint struct {
@@ -27,10 +32,13 @@ type RelayEdit struct {
 }
 type RelayPath struct {
 	RelayEdit
-	Dial          Endpoint `json:"dial"`
-	LandingListen Endpoint `json:"landing_listen"`
-	LandingName   string   `json:"landing_name"`
+	Dial            Endpoint `json:"dial"`
+	LandingListen   Endpoint `json:"landing_listen"`
+	LandingName     string   `json:"landing_name"`
+	LandingProtocol string   `json:"landing_protocol,omitempty"`
 }
+
+func (p RelayPath) Transport() string { return v1.InboundNetwork(p.LandingProtocol) }
 
 type RelayPublicProbe struct {
 	Address  string   `json:"address"`
@@ -106,6 +114,7 @@ type RelayPublishRequest struct {
 }
 
 type RelayEntry struct {
+	UDPCapable bool   `json:"udp_capable"`
 	Domain     string `json:"domain,omitempty" maxLength:"253"`
 	ID         string `json:"id"`
 	NodeID     string `json:"node_id"`

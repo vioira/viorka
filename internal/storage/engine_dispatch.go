@@ -37,12 +37,13 @@ func (s *Store) ClaimEngineInboundsWithCertificates(ctx context.Context, node st
 }
 
 type engineSessionCapabilities struct {
-	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates bool
+	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP bool
 }
 
 func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabilities []string, certificates bool) (*v1.TaskDispatch, error) {
 	return s.claimEngine(ctx, node, engineSessionCapabilities{
 		ssOutbound:   slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
+		realmUDP:     slices.Contains(capabilities, v1.RealmUDPCapability),
 		relayProbe:   slices.Contains(capabilities, v1.RelayProbeCapability),
 		ssInbound:    slices.Contains(capabilities, v1.ShadowsocksInboundCapability),
 		hysteria2:    slices.Contains(capabilities, v1.Hysteria2Capability),
@@ -79,7 +80,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	var d v1.TaskDispatch
 	var encrypted, deadline string
 	var attempt uint64
-	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1 AND (o.requires_certificate=0 OR (?=1 AND n.certificate_capable=1)) AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1)) AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1)) AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1)) AND (o.requires_tuic=0 OR (n.tuic_capable=1 AND ?=1)) AND (o.requires_socks5=0 OR (n.socks5_capable=1 AND ?=1)) AND (o.requires_http=0 OR (n.http_capable=1 AND ?=1)) AND (?=1 OR NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id)) AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update')) AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?) AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
+	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1 AND (o.requires_certificate=0 OR (?=1 AND n.certificate_capable=1)) AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1)) AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1)) AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1)) AND (o.requires_tuic=0 OR (n.tuic_capable=1 AND ?=1)) AND (o.requires_socks5=0 OR (n.socks5_capable=1 AND ?=1)) AND (o.requires_realm_udp=0 OR (n.realm_udp_capable=1 AND ?=1)) AND (o.requires_http=0 OR (n.http_capable=1 AND ?=1)) AND (?=1 OR NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id)) AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update')) AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?) AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
 	if errors.Is(err, sql.ErrNoRows) {
 		if changed || checkQueued {
 			return nil, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node}, realtime.Change{Kind: "engines", NodeID: node}, realtime.Change{Kind: "tasks", NodeID: node})
@@ -476,7 +477,7 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		}
 	}
 	if v.State == "succeeded" && (operation == "engine.apply" || command.RecoveryCheck && result.Recovery == nil) {
-		if _, err = tx.ExecContext(ctx, `DELETE FROM relay_public_bindings WHERE route_id IN (SELECT p.route_id FROM relay_publications p JOIN relay_routes r ON r.id=p.route_id AND r.target_revision=p.revision WHERE p.task_id=? AND (p.operation='withdraw' OR host!=json_extract(p.path_json,'$.public.host') OR port!=CAST(json_extract(p.path_json,'$.public.port') AS INTEGER)))`, v.TaskID); err != nil {
+		if _, err = tx.ExecContext(ctx, `DELETE FROM relay_public_bindings WHERE route_id IN (SELECT p.route_id FROM relay_publications p JOIN relay_routes r ON r.id=p.route_id AND r.target_revision=p.revision WHERE p.task_id=? AND (p.operation='withdraw' OR transport!=CASE WHEN json_extract(p.path_json,'$.landing_protocol') IN ('hysteria2','tuic') THEN 'udp' ELSE 'tcp' END OR host!=json_extract(p.path_json,'$.public.host') OR port!=CAST(json_extract(p.path_json,'$.public.port') AS INTEGER)))`, v.TaskID); err != nil {
 			return err
 		}
 		if err = refreshEngineReservations(ctx, tx, id, node); err != nil {

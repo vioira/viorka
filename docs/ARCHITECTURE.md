@@ -16,7 +16,7 @@ Viorka Panel (单 Go 进程)
    ├── internal/subscription  客户端配置与节点列表渲染与 Goja 模板引擎
    ├── internal/alerts        告警规则评估 + 模板 + Telegram/Bark 持久投递
    ├── internal/agentupdate   GitHub Release 轮询 + Agent 自动更新调度
-   ├── internal/relayprobe    中转公网 TCP 探测（本机或 HTTPS CONNECT 代理）
+   ├── internal/relayprobe    中转公网 TCP/QUIC 探测
    └── internal/storage       SQLite (WAL) / PostgreSQL 16+ 统一持久层 + AES-GCM 加密
    ▲
    │  主动出站 HTTPS (注册 / Challenge / Session / Telemetry POST) + WSS (管理通道)
@@ -50,7 +50,7 @@ viorka-agent (节点守护进程)
 | `internal/subscription` | 客户端配置与节点列表渲染、UA 应用规则、模板变量/正则/Goja JS 沙箱、预览/脱敏对比与版本历史 |
 | `internal/alerts` | 规则配置、内存滚动窗口评估、三阶段模板渲染与 Telegram/Bark 投递客户端 |
 | `internal/agentupdate` | 定时轮询 `vioira/viorka-agent` GitHub Release 并为启用自动更新的节点排入 `agent.update` |
-| `internal/relayprobe` | 中转线路公网 TCP 可达性探测（支持 Panel 直连与外网 HTTPS CONNECT 代理） |
+| `internal/relayprobe` | 中转线路公网可达性探测（Panel 支持 TCP 与 QUIC，外部 HTTPS CONNECT 代理支持 TCP） |
 | `internal/scheduler` | 通用只读任务服务（`POST /api/v1/nodes/{id}/tasks` 仅允许 `node.inspect`） |
 | `internal/settings` | 系统设置、AES-256-GCM 加密备份、S3 远端副本、定时清理与重启恢复编排 |
 | `internal/audit` | 审计读取接口、来源 IP 上下文传递与 63 项操作中文标签 |

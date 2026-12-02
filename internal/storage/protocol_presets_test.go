@@ -391,7 +391,7 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 				t.Fatal("mixed subscription candidates", err)
 			}
 			landings, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
-			if err != nil || len(landings) != 1 || landings[0].ServiceID != "tcp" {
+			if err != nil || len(landings) != 2 || landings[0].Protocol != tc.protocol || landings[1].ServiceID != "tcp" {
 				t.Fatal("invalid relay landing", err)
 			}
 			// Updating the shared SNI must preserve both credentials and the node-local certificate.
@@ -481,6 +481,9 @@ func TestPlainProxyPresetDeployment(t *testing.T) {
 			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
 			if err != nil || len(views) != 1 || views[0].Protocol != "http" || views[0].PublicHost != "lan.test" {
 				t.Fatal("expected only the explicitly published HTTP endpoint", err)
+			}
+			if _, err := s.RelayLanding(ctx, "admin", engine, "socks5"); !errors.Is(err, proxy.ErrRelayLanding) {
+				t.Fatal("local-only SOCKS5 listener was offered as a published landing", err)
 			}
 			checkExport := func(expected []*v1.EngineService) {
 				t.Helper()

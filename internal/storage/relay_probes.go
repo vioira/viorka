@@ -120,6 +120,7 @@ func (s *Store) ScheduleRelayProbes(ctx context.Context, nowTime time.Time) erro
 		JOIN config_revisions c ON c.resource_kind='engine' AND c.resource_id=e.id AND c.revision=p.revision
 		JOIN users u ON u.id=c.created_by JOIN engines l ON l.id=json_extract(p.path_json,'$.landing_engine_id')
 		WHERE r.deleted=0 AND r.stopped_at='' AND r.confirmed_revision=r.target_revision AND u.disabled=0
+		AND coalesce(json_extract(p.path_json,'$.landing_protocol'),'vless') NOT IN ('hysteria2','tuic')
 		AND n.state='online' AND n.relay_probe_capable=1 AND e.status='running' AND p.operation='publish'
 		AND (u.role='admin' OR (u.role='operator'
 			AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1)

@@ -146,7 +146,7 @@ export default function RelayChainStrip({
         )}
         {!cleanupOnly && dialEndpoint && (
           <p className="font-mono text-(length:--text-xs) text-text-secondary tabular-nums wrap-anywhere">
-            拨号 {endpointText(dialEndpoint)}
+            转发至 {endpointText(dialEndpoint)}
           </p>
         )}
         {!compact && !cleanupOnly && landingListen && landingListen.port > 0 && (

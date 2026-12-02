@@ -6,7 +6,7 @@ function evaluateCompatibility(value: PresetConfig, canReference: boolean) {
   const issues: Record<(typeof engineNames)[number], string> = {
     'sing-box': '',
     xray: '',
-    realm: 'Realm 仅支持 TCP 转发',
+    realm: 'Realm 使用转发规则，协议预设由落地代理引擎使用',
   };
 
   if (value.protocol === 'tuic') issues.xray = 'TUIC v5 仅支持 sing-box 引擎';

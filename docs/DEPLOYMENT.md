@@ -150,7 +150,7 @@ VIORKA_IPINFO_TOKEN=
 
 ## 中转线路公网探测点
 
-Panel 对每条已发布并运行的托管 Realm 中转线路执行公网 TCP 入口探测（实现位于 `internal/relayprobe/tcp.go`）：
+Panel 在托管 Realm 确认运行后按线路传输协议检查公网入口。TCP 线路支持下列两种探测点。Hysteria2 和 TUIC 线路需要具备独立外网视角的 Panel，通过 UDP 收到与请求匹配的 QUIC 版本协商响应后才可分发。HTTPS CONNECT 探测点只支持 TCP。
 
 | 部署网络 | 配置方式 |
 | --- | --- |

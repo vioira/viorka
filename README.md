@@ -16,10 +16,10 @@
 - **Telemetry v3 监控与公开状态页**：主机 CPU、内存/Swap、套接字、网卡速率、负载、进程数、文件系统容量、磁盘 I/O、公网地址、运行时长、TCP 线路探测（`node.tcp_probe.v2`）与月/日流量账本及校准；支持 30 秒历史聚合桶（保留 7–14 天）、管理端统一 WebSocket（`/api/v1/ws`）与可发布的访客状态页（`/status`）。
 - **托管代理引擎与单跳中转**：在 Linux `amd64`/`arm64` 节点上按 `engine.manage.v8` 管理 `sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`（每节点每引擎最多 1 个托管实例、32 个服务）；支持草稿/修订/期望状态调和、端口冲突预检、VLESS 和 Shadowsocks 协议预设、共享出口与 `sing-box` 分流（含内置 GeoIP/GeoSite 目录）、单跳 Realm 中转及双层探测、托管引擎恢复核对；拒绝接管第三方服务。
 - **普通用户与独立额度**：管理员可在「用户」创建普通账户，为专用中转隧道和关联订阅分别设置流量上限、月重置日和到期日。普通用户登录「我的服务」查看额度与链接；管理员可在节点引擎详情查看当前 TCP 连接、分配用户与最近来源 IP。
-- **客户端订阅**：面向已发布的 VLESS REALITY、Shadowsocks、SOCKS5、HTTP、Hysteria2、TUIC v5 直连服务及已验证的 VLESS 中转入口，为 Mihomo、sing-box、Loon、Shadowrocket、Quantumult X、Surge、Stash 生成配置或节点列表，并提供通用 Base64 订阅；支持独立 Bearer 令牌、轮换/吊销、UA 应用规则、自定义配置模板（含条件正则与沙箱化 Goja JavaScript 处理）、版本历史、影响预览、脱敏对比与备份恢复核对。
+- **客户端订阅**：面向已发布的 VLESS REALITY、Shadowsocks、SOCKS5、HTTP、Hysteria2、TUIC v5 直连服务及这些协议已验证的 Realm 中转入口，为 Mihomo、sing-box、Loon、Shadowrocket、Quantumult X、Surge、Stash 生成配置或节点列表，并提供通用 Base64 订阅；支持独立 Bearer 令牌、轮换/吊销、UA 应用规则、自定义配置模板（含条件正则与沙箱化 Goja JavaScript 处理）、版本历史、影响预览、脱敏对比与备份恢复核对。
 - **运维、告警与备份**：统一任务中心与持久任务状态机、站内通知与外部告警引擎（CPU/内存/磁盘/速率/离线/月流量规则，Telegram 与 Bark 渠道、自定义模板与持久重试队列）、AES-256-GCM 加密定时备份、可选 S3 副本与重启一致性恢复。
 
-> **当前限制**：入站执行链支持 SOCKS5、HTTP 明文代理、Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP 转发；中转仅支持单跳；外部告警仅支持 Telegram / Bark；前端 `/topology` 页面尚未接入业务；`port_allocations` 暂无独立 REST 管理接口。
+> **当前限制**：入站执行链支持 SOCKS5、HTTP 明文代理、Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP/UDP 转发；中转仅支持单跳；外部告警仅支持 Telegram / Bark；前端 `/topology` 页面尚未接入业务；`port_allocations` 暂无独立 REST 管理接口。
 
 ## 快速开始
 
@@ -67,7 +67,7 @@ viorka/
 │   ├── subscription/    # 订阅渲染、应用规则与 Goja 模板引擎
 │   ├── alerts/          # 告警规则、滚动窗口评估、模板与 Telegram/Bark 投递
 │   ├── agentupdate/     # Agent GitHub Release 轮询与自动更新调度
-│   ├── relayprobe/      # 中转公网 TCP 探测（本机或 HTTPS CONNECT 代理）
+│   ├── relayprobe/      # 中转公网 TCP/QUIC 探测
 │   ├── inventory/       # 节点模型、地区解析、计费周期与公开状态聚合
 │   ├── scheduler/       # 通用只读任务服务（node.inspect）
 │   ├── settings/        # 系统设置、加密备份、S3 上传与计划任务

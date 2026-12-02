@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
@@ -21,6 +22,17 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 	}
 	if _, err = s.db.Exec(`INSERT INTO member_subscriptions(subscription_id,user_id,created_at,token_encrypted) VALUES(?,'viewer',?,'')`, item.ID, now()); err != nil {
 		t.Fatal(err)
+	}
+	if _, err := s.RelayLanding(ctx, "admin", "sing", "one"); !errors.Is(err, proxy.ErrRelayLanding) {
+		t.Fatal("dedicated subscriber credentials were eligible for forwarding", err)
+	}
+	landings, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
+	if err != nil || len(landings) != 1 || landings[0].ServiceID != "two" {
+		t.Fatal("unexpected shared landing candidates", landings, err)
+	}
+	page, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Limit: 1, Search: "one"})
+	if err != nil || len(page.Items) != 1 || page.Items[0].RelayEligible {
+		t.Fatal("dedicated service offered a relay action", err)
 	}
 	edit.Name = "another"
 	if _, _, err = s.SaveSubscription(ctx, "admin", "", edit); !errors.Is(err, subscription.ErrConflict) {

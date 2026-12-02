@@ -43,6 +43,16 @@ for protocol in ('socks5', 'http'):
                          dict(protocol='shadowsocks', method='aes-128-gcm')):
         assert not service_schema.is_valid(dict(plain, **incompatible))
 
+udp = dict(protocol='udp', id='relay', name='QUIC relay', enabled=True, listen_host='127.0.0.1',
+           listen_port=8443, target_host='edge.example', target_port=443, server_name='', uuid='',
+           private_key='', short_ids=[])
+relay = dict(name='realm', version='2.9.6', revision=1, run_intent='running', allow_unreachable=False, services=[udp])
+engine_schema = Draft202012Validator({'$ref': '#/$defs/EngineCommand', '$defs': schema['$defs']})
+engine_schema.validate(relay)
+assert not engine_schema.is_valid(dict(relay, name='xray'))
+for invalid in (dict(password='secret'), dict(target_port=0), dict(short_ids=['aa'])):
+    assert not engine_schema.is_valid(dict(relay, services=[dict(udp, **invalid)]))
+
 # Certificate material is legal only in a typed sync dispatch. Check the
 # operation and result unions here as the model generator only emits structs.
 dispatch_schema = Draft202012Validator({'$ref': '#/$defs/TaskDispatch', '$defs': schema['$defs']}, format_checker=FORMATS)

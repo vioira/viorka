@@ -137,7 +137,7 @@ func (s *Store) submitRelay(ctx context.Context, actor, id, operation string, in
 		if err = relayMapping(ctx, tx, id, e.NodeID, path); err != nil {
 			return empty, err
 		}
-		res, err := tx.ExecContext(ctx, `INSERT INTO relay_public_bindings(host,port,route_id) VALUES(?,?,?) ON CONFLICT(host,port) DO UPDATE SET route_id=excluded.route_id WHERE relay_public_bindings.route_id=excluded.route_id`, path.Public.Host, path.Public.Port, id)
+		res, err := tx.ExecContext(ctx, `INSERT INTO relay_public_bindings(host,port,transport,route_id) VALUES(?,?,?,?) ON CONFLICT(host,port,transport) DO UPDATE SET route_id=excluded.route_id WHERE relay_public_bindings.route_id=excluded.route_id`, path.Public.Host, path.Public.Port, path.Transport(), id)
 		if err != nil {
 			return empty, err
 		}
@@ -174,7 +174,10 @@ func (s *Store) submitRelay(ctx context.Context, actor, id, operation string, in
 		cmd.RunIntent = "running"
 	}
 	for _, v := range target.Draft.Services {
-		cmd.Services = append(cmd.Services, &v1.EngineService{ID: v.ID, Name: v.Name, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), Enabled: v.Enabled, ShortIds: []string{}})
+		if v.Protocol == "udp" && !e.RealmUDPCapable {
+			return empty, proxy.ErrRealmUDPUnavailable
+		}
+		cmd.Services = append(cmd.Services, &v1.EngineService{ID: v.ID, Name: v.Name, Protocol: v.Protocol, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), Enabled: v.Enabled, ShortIds: []string{}})
 	}
 	target.Command = cmd
 	if err = checkTargetPorts(ctx, tx, target); err != nil {

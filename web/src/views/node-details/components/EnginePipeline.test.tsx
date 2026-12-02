@@ -6,6 +6,7 @@ import { canOperateEngine } from '@/api/engines';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
+import EngineServiceTable from './EngineServiceTable';
 import { engineDraftChanges } from './engine-draft-diff';
 
 const session: Session = {
@@ -283,6 +284,33 @@ describe('发布差异', () => {
     public_port: 443,
   };
   const published = { ...baseEngine.draft, services: [service] };
+  it('已发布的 Shadowsocks 服务提供添加中转操作', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineServiceTable
+          services={[{ ...service, protocol: 'shadowsocks' }]}
+          managedRelay={() => false}
+          relayOptions={() => ({
+            enabled: true,
+            loaded: true,
+            relays: [],
+            onAdd() {},
+            onInspect() {},
+          })}
+          realm={false}
+          disabled={false}
+          canReveal
+          canRotate
+          onUpdate={() => {}}
+          onEdit={() => {}}
+          onReveal={() => {}}
+          onRotate={() => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('添加中转');
+    expect(html).not.toContain('发布后可中转');
+  });
   it('忽略草稿版本和更新时间，比较真实配置', () => {
     expect(
       engineDraftChanges({ ...published, version: 99, updated_at: 'later' }, published),

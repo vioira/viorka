@@ -1638,6 +1638,8 @@ components:
           description: 最近发布目标的修订号；未发布时为 0
           format: int64
           type: integer
+        realm_udp_capable:
+          type: boolean
         reenrollment_check:
           description: 重新注册后的核对状态：pending、unsupported、failed 或 mismatch
           type: string
@@ -1658,6 +1660,7 @@ components:
         version:
           type: string
       required:
+        - realm_udp_capable
         - certificate_capable
         - hysteria2_capable
         - tuic_capable
@@ -4503,7 +4506,10 @@ components:
           type: string
         public_host:
           type: string
+        udp_capable:
+          type: boolean
       required:
+        - udp_capable
         - id
         - node_id
         - name
@@ -4535,6 +4541,8 @@ components:
         landing_listen:
           $ref: "#/components/schemas/Endpoint"
         landing_name:
+          type: string
+        landing_protocol:
           type: string
         landing_revision:
           format: int64
