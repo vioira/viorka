@@ -2,14 +2,19 @@ package storage
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
-	"github.com/vioira/viorka/internal/proxy"
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/subscription"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 func TestProtocolPresetPersistenceAndReference(t *testing.T) {
@@ -260,6 +265,18 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 				t.Fatal("unconfirmed export", err)
 			}
 			replyEngine(t, s, dispatch, "running")
+			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "shadowsocks")
+			if err != nil || len(views) != 1 || views[0].ServiceID != svc.ID {
+				t.Fatal("missing published SS candidate", err)
+			}
+			public, err := json.Marshal(views)
+			if err != nil || strings.Contains(string(public), wire.Password) || strings.Contains(string(public), "ss://") {
+				t.Fatal("candidate contains a credential")
+			}
+			_, token, err := s.SaveSubscription(ctx, "admin", "", subscription.Edit{Name: "SS", Port: 7890, RuleIDs: []string{"generic"}, Services: []subscription.ServiceRef{views[0].ServiceRef}})
+			if err != nil {
+				t.Fatal(err)
+			}
 			checkExport := func(want *v1.EngineService) {
 				conns, err := s.EngineConnections(ctx, "admin", engineID)
 				if err != nil || len(conns) != 1 {
@@ -268,6 +285,18 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 				out, err := proxy.ParseOutboundLink(conns[0].URL)
 				if err != nil || out.Method != want.Method || out.Password != want.Password || out.Server != svc.PublicHost {
 					t.Fatal("invalid exported SS link", err)
+				}
+				result, err := s.FetchSubscription(ctx, token, "", subscription.Generic)
+				if err != nil {
+					t.Fatal(err)
+				}
+				body, err := base64.StdEncoding.DecodeString(string(result.Body))
+				if err != nil {
+					t.Fatal("invalid subscription encoding")
+				}
+				exported, err := proxy.ParseOutboundLink(string(body))
+				if err != nil || exported.Method != want.Method || exported.Password != want.Password || exported.Server != svc.PublicHost {
+					t.Fatal("subscription did not export the confirmed SS credential")
 				}
 			}
 			checkExport(wire)
@@ -358,8 +387,12 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 				t.Fatal("wrong Hysteria2 credentials")
 			}
 			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
-			if err != nil || len(views) != 1 || views[0].ServiceID != "tcp" {
+			if err != nil || len(views) != 2 || views[0].ServiceID != "quic" || views[0].Protocol != tc.protocol || views[1].ServiceID != "tcp" {
 				t.Fatal("mixed subscription candidates", err)
+			}
+			landings, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
+			if err != nil || len(landings) != 1 || landings[0].ServiceID != "tcp" {
+				t.Fatal("invalid relay landing", err)
 			}
 			// Updating the shared SNI must preserve both credentials and the node-local certificate.
 			detail, err := s.ProtocolPreset(ctx, "admin", p.ID)
@@ -445,6 +478,10 @@ func TestPlainProxyPresetDeployment(t *testing.T) {
 				t.Fatal("mixed protocols must have independent credentials")
 			}
 			replyEngine(t, s, dispatch, "running")
+			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+			if err != nil || len(views) != 1 || views[0].Protocol != "http" || views[0].PublicHost != "lan.test" {
+				t.Fatal("expected only the explicitly published HTTP endpoint", err)
+			}
 			checkExport := func(expected []*v1.EngineService) {
 				t.Helper()
 				links, err := s.EngineConnections(ctx, "admin", engine)

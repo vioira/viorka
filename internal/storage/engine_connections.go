@@ -36,7 +36,7 @@ func (s *Store) EngineConnections(ctx context.Context, actor, id string) ([]Engi
 		return nil, err
 	}
 	defer tx.Rollback()
-	connections, err := s.engineConnectionsTx(ctx, tx, actor, id)
+	connections, err := s.engineConnectionsTx(ctx, tx, actor, id, false)
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +53,7 @@ func (s *Store) EngineConnections(ctx context.Context, actor, id string) ([]Engi
 // using the caller's transaction. This keeps multi-engine subscriptions
 // consistent and avoids opening a nested transaction on the single SQLite
 // connection. Its return value contains client credentials and is never a DTO.
-func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id string) ([]EngineConnection, error) {
+func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id string, requirePublishedEndpoint bool) ([]EngineConnection, error) {
 	e, err := scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, id))
 	if err != nil {
 		return nil, err
@@ -176,7 +176,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		if service.PublicHost == "" {
 			// A local proxy can be used directly at its confirmed listener.
 			// Only separately published endpoint metadata needs reconfirmation.
-			if !v1.IsPlainProxyInbound(wire.Protocol) || service.Protocol != wire.Protocol || !proxy.ValidHost(wire.ListenHost) {
+			if requirePublishedEndpoint || !v1.IsPlainProxyInbound(wire.Protocol) || service.Protocol != wire.Protocol || !proxy.ValidHost(wire.ListenHost) {
 				continue
 			}
 			service.PublicHost, service.PublicPort = wire.ListenHost, int(wire.ListenPort)
@@ -228,10 +228,7 @@ func serviceConnectionURL(service proxy.Service, credential engineCredential) (u
 		if !v1.ValidShadowsocksPassword(service.Method, credential.Password) {
 			return url.URL{}, proxy.ErrConflict
 		}
-		user := url.UserPassword(service.Method, credential.Password)
-		if v1.ShadowsocksKeySize(service.Method) == 0 {
-			user = url.User(base64.RawURLEncoding.EncodeToString([]byte(service.Method + ":" + credential.Password)))
-		}
+		user := proxy.ShadowsocksUserInfo(service.Method, credential.Password)
 		return url.URL{Scheme: "ss", User: user, Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), Fragment: service.Name}, nil
 	}
 	if len(credential.ShortIDs) == 0 {

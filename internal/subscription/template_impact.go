@@ -2,8 +2,11 @@ package subscription
 
 import (
 	"bytes"
+	"encoding/base64"
 	"strconv"
 	"unicode/utf8"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 // TemplateSubscriber identifies a subscription that selects an enabled rule for this template.
@@ -50,6 +53,11 @@ func MaskTemplateNodes(nodes []ClientNode) []ClientNode {
 		preview := example
 		preview.ServiceRef = node.ServiceRef
 		preview.Name = node.Name
+		preview.Protocol, preview.Method = node.Protocol, node.Method
+		preview.Username, preview.Password = "example-user", "example-password"
+		if size := v1.ShadowsocksKeySize(node.Method); size > 0 {
+			preview.Password = base64.StdEncoding.EncodeToString(make([]byte, size))
+		}
 		preview.Engine = node.Engine
 		preview.EngineVersion = node.EngineVersion
 		preview.Host = "node-" + strconv.Itoa(i+1) + ".example.invalid"

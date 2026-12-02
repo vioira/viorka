@@ -89,7 +89,7 @@ func ValidateTemplate(v TemplateEdit) error {
 	return err
 }
 func previewNodes() []ClientNode {
-	return []ClientNode{{ServiceRef: ServiceRef{NodeID: "preview", EngineID: "preview", ServiceID: "preview"}, Name: "示例节点", Engine: "sing-box", EngineVersion: "1.14.4", Host: "example.com", Port: 443, UUID: "00000000-0000-4000-8000-000000000000", ServerName: "example.com", PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ShortID: "0123456789abcdef"}}
+	return []ClientNode{{Protocol: "vless", ServiceRef: ServiceRef{NodeID: "preview", EngineID: "preview", ServiceID: "preview"}, Name: "示例节点", Engine: "sing-box", EngineVersion: "1.14.4", Host: "example.com", Port: 443, UUID: "00000000-0000-4000-8000-000000000000", ServerName: "example.com", PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ShortID: "0123456789abcdef"}}
 }
 func PreviewTemplate(ctx context.Context, edit TemplateEdit, request TemplateRequest) (Rendered, error) {
 	if err := ValidateTemplate(edit); err != nil {

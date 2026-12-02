@@ -17,9 +17,33 @@ var privateNetworks = []string{
 	"::1/128", "fc00::/7", "fe80::/10",
 }
 
-// Compatible applies the documented first-release client/server compatibility
-// boundary. User-Agent does not attest the installed client version.
+// Compatible filters a published service before client selection and rendering.
 func Compatible(format string, n ClientNode) bool {
+	if n.Protocol != "vless" {
+		// Native INI policy lists have unquoted, comma-delimited fields.
+		if format == Surge || format == QuantumultX {
+			for _, field := range []string{n.Username, n.Password, n.UUID} {
+				if strings.TrimSpace(field) != field || strings.ContainsAny(field, ",#;\"\\") || strings.IndexFunc(field, unicode.IsControl) >= 0 {
+					return false
+				}
+			}
+		}
+		switch n.Protocol {
+		case "shadowsocks":
+			if n.Method == "2022-blake3-chacha20-poly1305" {
+				return format == Mihomo || format == SingBox || format == Generic
+			}
+			return true
+		case "http", "socks5":
+			return true
+		case "hysteria2":
+			return format != QuantumultX
+		case "tuic":
+			return format != Loon && format != QuantumultX
+		default:
+			return false
+		}
+	}
 	if n.Engine != "xray" {
 		return true
 	}
@@ -81,7 +105,7 @@ func renderConfig(format string, port int, nodes []ClientNode) ([]byte, string, 
 		return nil, "", ErrNoServices
 	}
 	for _, n := range nodes {
-		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || n.Host == "" || n.Port < 1 || n.Port > 65535 || n.UUID == "" || n.ServerName == "" || n.PublicKey == "" || n.ShortID == "" || !Compatible(format, n) {
+		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || !n.validConnection() || !Compatible(format, n) {
 			return nil, "", ErrInvalid
 		}
 	}
@@ -166,6 +190,30 @@ func renderClashYAML(format string, port int, nodes []ClientNode, names []string
 	}
 	b.WriteString("proxies:\n")
 	for i, n := range nodes {
+		if n.Protocol != "vless" {
+			p := map[string]any{"name": names[i], "type": n.Protocol, "server": n.Host, "port": n.Port, "password": n.Password}
+			switch n.Protocol {
+			case "shadowsocks":
+				p["type"], p["cipher"], p["udp"] = "ss", n.Method, false
+			case "http", "socks5":
+				p["username"] = n.Username
+			case "hysteria2":
+				p["sni"] = n.ServerName
+				if format == Stash {
+					p["auth"] = n.Password
+					delete(p, "password")
+				}
+			case "tuic":
+				p["sni"], p["uuid"], p["alpn"] = n.ServerName, n.UUID, []string{"h3"}
+				if format == Stash {
+					p["version"] = 5
+				}
+			}
+			// JSON objects are YAML flow mappings, including for quoted credentials.
+			entry, _ := json.Marshal(p)
+			fmt.Fprintf(&b, "  - %s\n", entry)
+			continue
+		}
 		fmt.Fprintf(&b, "  - name: %s\n    type: vless\n    server: %s\n    port: %d\n    uuid: %s\n    network: tcp\n    udp: false\n    tls: true\n    %s: %s\n    client-fingerprint: chrome\n    flow: xtls-rprx-vision\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", yamlString(names[i]), yamlString(n.Host), n.Port, yamlString(n.UUID), sniKey, yamlString(n.ServerName), yamlString(n.PublicKey), yamlString(n.ShortID))
 		if format == Stash && requiresHybridKeyShare(n) {
 			b.WriteString("      support-x25519mlkem768: true\n")
@@ -191,13 +239,28 @@ func renderSingBox(nodes []ClientNode, names []string) ([]byte, error) {
 	members := append(append([]string{}, names...), "direct")
 	outbounds := []any{map[string]any{"type": "selector", "tag": selectorName, "outbounds": members, "default": names[0]}, map[string]any{"type": "direct", "tag": "direct"}}
 	for i, n := range nodes {
-		outbounds = append(outbounds, map[string]any{
-			"type": "vless", "tag": names[i], "server": n.Host, "server_port": n.Port,
-			"uuid": n.UUID, "flow": "xtls-rprx-vision", "network": "tcp",
-			"tls": map[string]any{"enabled": true, "server_name": n.ServerName,
+		p := map[string]any{"type": n.Protocol, "tag": names[i], "server": n.Host, "server_port": n.Port}
+		switch n.Protocol {
+		case "vless":
+			p["uuid"], p["flow"], p["network"] = n.UUID, "xtls-rprx-vision", "tcp"
+			p["tls"] = map[string]any{"enabled": true, "server_name": n.ServerName,
 				"utls":    map[string]any{"enabled": true, "fingerprint": "chrome"},
-				"reality": map[string]any{"enabled": true, "public_key": n.PublicKey, "short_id": n.ShortID}},
-		})
+				"reality": map[string]any{"enabled": true, "public_key": n.PublicKey, "short_id": n.ShortID}}
+		case "shadowsocks":
+			p["method"], p["password"], p["network"] = n.Method, n.Password, "tcp"
+		case "http", "socks5":
+			p["username"], p["password"] = n.Username, n.Password
+			if n.Protocol == "socks5" {
+				p["type"], p["version"], p["network"] = "socks", "5", "tcp"
+			}
+		case "tuic", "hysteria2":
+			p["password"] = n.Password
+			p["tls"] = map[string]any{"enabled": true, "server_name": n.ServerName, "alpn": []string{"h3"}}
+			if n.Protocol == "tuic" {
+				p["uuid"] = n.UUID
+			}
+		}
+		outbounds = append(outbounds, p)
 	}
 	config := map[string]any{
 		"log":       map[string]any{"level": "warn"},
@@ -218,7 +281,16 @@ func renderLoon(nodes []ClientNode, names []string) []byte {
 	var b strings.Builder
 	b.WriteString("[General]\ndns-server = system\nudp-fallback-mode = REJECT\n\n[Proxy]\n")
 	for i, n := range nodes {
-		fmt.Fprintf(&b, "%s = VLESS,%s,%d,%s,transport=tcp,flow=xtls-rprx-vision,public-key=%s,short-id=%s,over-tls=true,sni=%s,tls-profile=chrome,udp=false\n", names[i], n.Host, n.Port, strconv.Quote(n.UUID), strconv.Quote(n.PublicKey), n.ShortID, n.ServerName)
+		switch n.Protocol {
+		case "shadowsocks":
+			fmt.Fprintf(&b, "%s = Shadowsocks,%s,%d,%s,%s,udp=false\n", names[i], n.Host, n.Port, n.Method, strconv.Quote(n.Password))
+		case "http", "socks5":
+			fmt.Fprintf(&b, "%s = %s,%s,%d,%s,%s\n", names[i], n.Protocol, n.Host, n.Port, strconv.Quote(n.Username), strconv.Quote(n.Password))
+		case "hysteria2":
+			fmt.Fprintf(&b, "%s = Hysteria2,%s,%d,%s,sni=%s,alpn=h3\n", names[i], n.Host, n.Port, strconv.Quote(n.Password), n.ServerName)
+		case "vless":
+			fmt.Fprintf(&b, "%s = VLESS,%s,%d,%s,transport=tcp,flow=xtls-rprx-vision,public-key=%s,short-id=%s,over-tls=true,sni=%s,tls-profile=chrome,udp=false\n", names[i], n.Host, n.Port, strconv.Quote(n.UUID), strconv.Quote(n.PublicKey), n.ShortID, n.ServerName)
+		}
 	}
 	fmt.Fprintf(&b, "\n[Proxy Group]\n%s = select, %s, DIRECT\n\n[Rule]\n", selectorName, strings.Join(names, ", "))
 	for _, network := range privateNetworks {

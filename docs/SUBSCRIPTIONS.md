@@ -8,19 +8,21 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 | 客户端 | `format` | 导入方式 |
 | --- | --- | --- |
-| Shadowrocket | `shadowrocket` | 添加「Subscribe / 订阅」节点，填入链接。响应为 Base64 编码的 VLESS 分享链接列表。 |
-| Quantumult X | `quantumult-x` | 将链接添加至节点资源（`[server_remote]`），使用原生 VLESS 节点行。 |
+| Shadowrocket | `shadowrocket` | 添加「Subscribe / 订阅」节点，填入链接。响应为 Base64 编码的节点分享链接列表。 |
+| Quantumult X | `quantumult-x` | 将链接添加至节点资源（`[server_remote]`），使用原生节点行。 |
 | Surge | `surge` | 在策略组中将链接设为外部策略列表（`policy-path`）。原生 VLESS 需要 Surge iOS 6.0.0 或 Mac 6.12.0 及以上版本。 |
 | Stash | `stash` | 导入远程 YAML 配置，内含节点、选择组和分流规则。 |
-| 通用 | `generic` | 在支持 VLESS REALITY 的客户端中添加 Base64 订阅。解码后每行一条 `vless://` 链接。 |
+| 通用 | `generic` | 在客户端中添加 Base64 订阅。解码后每行一条对应协议的分享链接。 |
 | Mihomo | `mihomo` | 导入远程 YAML 配置。 |
 | sing-box | `sing-box` | 导入远程 JSON 配置。 |
 | Loon | `loon` | 导入远程配置。 |
 
-客户端语法参考见 [Quantumult X 示例配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)、[Surge VLESS 文档](https://manual.nssurge.com/policies/vless.html) 和 [Stash 代理协议文档](https://stash.wiki/en/proxy-protocols/proxy-types)。
+客户端语法参考见 [Quantumult X 示例配置](https://github.com/crossutility/Quantumult-X/blob/master/sample.conf)、[Loon 单节点配置](https://nsloon.app/docs/Node/)、[Surge 策略文档](https://manual.nssurge.com/policies/overview.html) 和 [Stash 代理协议文档](https://stash.wiki/en/proxy-protocols/proxy-types)。
 
-- **导出协议**。仅导出已发布的 **VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）** 服务及其符合分发条件的 Realm 中转入口。中转节点使用入口公网地址和端口，以及落地服务的 REALITY 参数。中转首次进入订阅时，Realm 须已确认应用且运行，落地配置和公网端口映射须仍匹配，且公网 TCP 探测已通过。入口内部周期探测可在此后首次调度。
-- **Xray 版本兼容过滤**（`internal/subscription/render.go`）：
+- **导出协议**。直连订阅支持已应用、已启用且配置了公网端点的 VLESS REALITY、Shadowsocks TCP（含 SS 2022）、SOCKS5、HTTP、Hysteria2 和 TUIC v5。SOCKS5、HTTP 仅填写本地监听地址时可用作节点本机直连。
+- **中转入口**。支持落地为 VLESS REALITY 的已验证托管 Realm 线路。中转节点使用入口公网地址和端口，以及落地服务的 REALITY 参数。中转首次进入订阅时，Realm 须已确认应用且运行，落地配置和公网端口映射须仍匹配，且公网 TCP 探测已通过。入口内部周期探测可在此后首次调度。
+- **按客户端导出**。Quantumult X 跳过 Hysteria2 和 TUIC，Loon 跳过 TUIC。SS 2022 的 `2022-blake3-chacha20-poly1305` 仅在 Mihomo、sing-box 与通用格式中导出。混合订阅保留兼容服务的相对顺序，某格式没有可用服务时返回无可用服务错误。
+- **Xray 的 VLESS REALITY 版本兼容过滤**（`internal/subscription/render.go`）：
   - `mihomo` 排除 `xray >= 26.7.11`（及未知版本）；
   - `sing-box` 排除 `xray >= 26.9.8`（及未知版本）；
   - 当前固定 Xray 版本为 `26.10.31`。导入时客户端还需支持服务端所要求的 REALITY TLS 握手；Stash 配置和分享链接会为较新的 Xray 节点标记 `support-x25519mlkem768=true`。通用订阅能否连接，取决于实际导入链接的客户端是否支持相应握手。
@@ -67,7 +69,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
    - `{{port}}`：Mihomo 本机 mixed 端口
 2. **条件正则替换**（最多 32 条 Go RE2 规则，支持按精确查询参数触发，最多 16 个查询参数）。内置 Loon 模板默认包含 `support-x25519mlkem768=true` 时将 `chrome` 替换为 `chrome147` 的规则。
 3. **沙箱 JavaScript（Goja）**（脚本上限 16 KiB）：以严格模式函数体 `(function(config, context) { ... })` 执行，传入纯数据 `context = {userAgent, params}`（不含路由 token 与 `format`），无文件系统/网络/宿主 API，强制 **100 ms 超时**与 **128 层调用栈上限**，必须返回字符串。
-4. **输出语法校验**（输出上限 2 MiB）：按格式检查单文档 YAML、JSON 对象、Loon 配置区块、原生节点行或 VLESS 分享链接。Shadowrocket 与通用格式在替换、脚本和校验完成后，对整份链接列表做一次 Base64 编码。
+4. **输出语法校验**（输出上限 2 MiB）：按格式检查单文档 YAML、JSON 对象、Loon 配置区块、原生节点行或对应协议的分享链接。Shadowrocket 与通用格式在替换、脚本和校验完成后，对整份链接列表做一次 Base64 编码。
 
 管理员修改共享模板前可使用 `preview`（示例节点预览）、`impact`（受影响订阅分页）与 `compare`（脱敏真实对比，节点地址/端口/UUID/REALITY 参数在脚本执行前替换为示例值，差异单侧限 16 KiB）。
 

@@ -5,10 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"errors"
-	"net"
-	"net/url"
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -44,28 +41,13 @@ func subscriptionEngineTx(ctx context.Context, tx *sql.Tx, ref subscription.Serv
 }
 
 func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscription.ServiceView, subscription.ClientNode, error) {
-	var view subscription.ServiceView
-	var node subscription.ClientNode
-	u, err := url.Parse(c.URL)
-	if err != nil || u.Scheme != "vless" || u.User == nil {
-		return view, node, subscription.ErrInvalid
-	}
-	host, rawPort, err := net.SplitHostPort(u.Host)
+	node, err := subscription.ParseClientLink(c.URL)
 	if err != nil {
-		return view, node, subscription.ErrInvalid
+		return subscription.ServiceView{}, subscription.ClientNode{}, err
 	}
-	port, err := strconv.Atoi(rawPort)
-	if err != nil || port < 1 || port > 65535 {
-		return view, node, subscription.ErrInvalid
-	}
-	q := u.Query()
-	ref := subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
-	view = subscription.ServiceView{EntryType: "direct", ServiceRef: ref, NodeName: e.NodeName, Engine: e.Name, Protocol: u.Scheme, ServiceName: c.Name, Status: "available", PublicHost: host, PublicPort: port}
-	node = subscription.ClientNode{ServiceRef: ref, Name: e.NodeName + " / " + c.Name, Engine: e.Name, EngineVersion: e.Version, Host: host, Port: port, UUID: u.User.Username(), ServerName: q.Get("sni"), PublicKey: q.Get("pbk"), ShortID: q.Get("sid")}
-	view.IncompatibleFormats = incompatibleSubscriptionFormats(node)
-	if node.UUID == "" || node.ServerName == "" || node.PublicKey == "" || node.ShortID == "" {
-		return subscription.ServiceView{}, subscription.ClientNode{}, subscription.ErrInvalid
-	}
+	node.ServiceRef = subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
+	node.Name, node.Engine, node.EngineVersion = e.NodeName+" / "+c.Name, e.Name, e.Version
+	view := subscription.ServiceView{EntryType: "direct", ServiceRef: node.ServiceRef, NodeName: e.NodeName, Engine: e.Name, Protocol: node.Protocol, ServiceName: c.Name, Status: "available", PublicHost: node.Host, PublicPort: node.Port, IncompatibleFormats: incompatibleSubscriptionFormats(node)}
 	return view, node, nil
 }
 
@@ -142,7 +124,7 @@ func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limi
 			return nil, "", err
 		}
 		for _, e := range engines {
-			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e)
+			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e, landingsOnly)
 			if errors.Is(err, proxy.ErrConflict) || errors.Is(err, proxy.ErrInvalid) || errors.Is(err, auth.ErrNotFound) {
 				continue
 			}
@@ -214,7 +196,7 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner str
 		view.Status, view.Reason = "pending", "restore_verification_required"
 		return view, nil, nil
 	}
-	connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID)
+	connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID, true)
 	if errors.Is(err, proxy.ErrConflict) || errors.Is(err, proxy.ErrInvalid) || errors.Is(err, auth.ErrNotFound) {
 		view.Reason = "service_unavailable"
 		return view, nil, nil
@@ -224,10 +206,6 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner str
 	}
 	for _, c := range connections {
 		if c.ServiceID == ref.ServiceID {
-			if !strings.HasPrefix(c.URL, "vless://") {
-				view.Reason = "unsupported_protocol"
-				return view, nil, nil
-			}
 			view, node, err := subscriptionConnection(e, c)
 			if err != nil {
 				return subscription.ServiceView{}, nil, err

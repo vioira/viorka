@@ -40,7 +40,7 @@ const runningRelayLanding = `e.status='running' AND e.run_intent='running' AND E
 func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit proxy.RelayEdit) (relayPath, subscription.ClientNode, error) {
 	var path relayPath
 	var node subscription.ClientNode
-	connections, err := s.engineConnectionsTx(ctx, tx, actor, edit.LandingEngineID)
+	connections, err := s.engineConnectionsTx(ctx, tx, actor, edit.LandingEngineID, true)
 	if err != nil {
 		return path, node, err
 	}

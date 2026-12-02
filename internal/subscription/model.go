@@ -174,6 +174,10 @@ type ClientNode struct {
 	EngineVersion string
 	Host          string
 	Port          int
+	Protocol      string
+	Method        string
+	Username      string `json:"-"`
+	Password      string `json:"-"`
 	UUID          string `json:"-"`
 	ServerName    string
 	PublicKey     string

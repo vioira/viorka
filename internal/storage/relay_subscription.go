@@ -59,15 +59,15 @@ func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner strin
 	return view, node, nil
 }
 
-func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine) ([]subscription.ServiceView, error) {
+func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine, landingsOnly bool) ([]subscription.ServiceView, error) {
 	views := []subscription.ServiceView{}
 	if e.Name != "realm" {
-		connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID)
+		connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID, true)
 		if err != nil {
 			return nil, err
 		}
 		for _, c := range connections {
-			if !strings.HasPrefix(c.URL, "vless://") {
+			if landingsOnly && !strings.HasPrefix(c.URL, "vless://") {
 				continue
 			}
 			view, _, err := subscriptionConnection(e, c)

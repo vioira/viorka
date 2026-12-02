@@ -79,4 +79,4 @@ SOCKS5 提供 TCP CONNECT。HTTP 代理支持普通 HTTP 请求，也支持通�
 
 默认目录为 `/etc/viorka-agent/certificates`，可在 Agent 进程本地通过 `VIORKA_ENGINE_TLS_DIR` 指定其他绝对目录。每个证书标识对应一个子目录，例如 `edge`。将可信证书链保存为 `edge/fullchain.pem`，配对私钥保存为 `edge/privkey.pem`（0600）。目录由管理员管理，禁止组或其他用户写入，证书与私钥使用常规文件。首次配置后重新连接 Agent，使 Panel 取得 UDP 入站能力。签发与续期由节点管理员负责。
 
-NAT 节点登记实际的公网 UDP 映射。连接地址可以是 IP，客户端仍按预设 SNI 验证证书。Hysteria2 由 sing-box 或 Xray 承载，TUIC v5 使用 sing-box。成功应用后有导出权限的用户可获得直连链接。每个服务独立生成密码，TUIC 另带 UUID。公网 UDP 可达性需要从节点外验证。两种协议当前均仅提供直连，不参与订阅或 Realm 中转。
+NAT 节点登记实际的公网 UDP 映射。连接地址可以是 IP，客户端仍按预设 SNI 验证证书。Hysteria2 由 sing-box 或 Xray 承载，TUIC v5 使用 sing-box。成功应用后有导出权限的用户可获得直连链接。每个服务独立生成密码，TUIC 另带 UUID。公网 UDP 可达性需要从节点外验证。两种协议均可作为直连入口加入[客户端订阅](SUBSCRIPTIONS.md)。Realm 中转使用 TCP 落地。
