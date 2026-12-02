@@ -95,6 +95,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"relay", TestRelayPublicationAndWithdrawal},
 		{"relay_binding_migration", TestRelayBindingTransportMigration},
 		{"member_quota_enforcement", TestMemberQuotaEnforcement},
+		{"dual_quota_counters", TestDualQuotaCounters},
+		{"member_relay_export", TestMemberLandingRelayExport},
 		{"member_subscription_exclusive", TestMemberSubscriptionExclusiveServices},
 		{"member_allocations", TestMemberResourceAllocation},
 		{"proxy_services", TestProxyServices},

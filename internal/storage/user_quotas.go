@@ -79,8 +79,14 @@ func rollQuotaPeriodsTx(ctx context.Context, tx *sql.Tx, t time.Time) error {
 
 // A dedicated listener has exactly one billing owner. Realm listener bytes
 // are never submitted to the subscription bucket.
-const quotaBindings = `SELECT engine_id,id AS service_id,quota_user_id AS user_id,quota_assigned_at AS assigned_at,'relay' AS kind
- FROM relay_routes WHERE deleted=0 AND quota_user_id IS NOT NULL
+const relayBillingBindings = `SELECT r.engine_id,r.id AS service_id,coalesce(r.quota_user_id,q.user_id) AS user_id,
+ CASE WHEN r.quota_user_id IS NULL THEN q.assigned_at ELSE r.quota_assigned_at END AS assigned_at
+ FROM relay_routes r LEFT JOIN (
+	SELECT id,user_id,min(assigned_at) AS assigned_at FROM (` + relayLandingOwners + `) owners GROUP BY id,user_id
+ ) q ON q.id=r.id
+ WHERE r.deleted=0 AND (r.quota_user_id IS NOT NULL OR q.user_id IS NOT NULL)`
+
+const quotaBindings = `SELECT engine_id,service_id,user_id,assigned_at,'relay' AS kind FROM (` + relayBillingBindings + `) rb
  UNION ALL SELECT engine_id,service_id,user_id,assigned_at,'subscription' AS kind FROM quota_subscription_services`
 
 func (s *Store) RecordServiceUsage(ctx context.Context, node string, samples []*v1.TelemetryFull, afterSequence uint64) error {

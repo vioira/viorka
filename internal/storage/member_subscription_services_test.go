@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -23,16 +24,16 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 	if _, err = s.db.Exec(`INSERT INTO member_subscriptions(subscription_id,user_id,created_at,token_encrypted) VALUES(?,'viewer',?,'')`, item.ID, now()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.RelayLanding(ctx, "admin", "sing", "one"); !errors.Is(err, proxy.ErrRelayLanding) {
-		t.Fatal("dedicated subscriber credentials were eligible for forwarding", err)
+	if path, err := s.RelayLanding(ctx, "admin", "sing", "one"); err != nil || path.BillingOwner == "" {
+		t.Fatal("missing landing billing owner", err)
 	}
 	landings, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
-	if err != nil || len(landings) != 1 || landings[0].ServiceID != "two" {
+	if err != nil || len(landings) != 2 {
 		t.Fatal("unexpected shared landing candidates", landings, err)
 	}
 	page, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Limit: 1, Search: "one"})
-	if err != nil || len(page.Items) != 1 || page.Items[0].RelayEligible {
-		t.Fatal("dedicated service offered a relay action", err)
+	if err != nil || len(page.Items) != 1 || !page.Items[0].RelayEligible {
+		t.Fatal("missing dedicated service relay action", err)
 	}
 	edit.Name = "another"
 	if _, _, err = s.SaveSubscription(ctx, "admin", "", edit); !errors.Is(err, subscription.ErrConflict) {
@@ -91,5 +92,65 @@ func TestMemberRelayExcludedFromSubscriptions(t *testing.T) {
 	}
 	if _, _, err = s.SaveSubscription(ctx, "admin", "", edit); !errors.Is(err, subscription.ErrConflict) {
 		t.Fatalf("exported a dedicated relay: %v", err)
+	}
+}
+
+func TestMemberLandingRelayExport(t *testing.T) {
+	ctx := t.Context()
+	s, r, edit := relayFixture(t)
+	sub, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionIDs: []string{sub.ID}}
+	if err = s.CreateMember(ctx, "admin", auth.Account{ID: "alice", Username: "alice"}, "hash", input); err != nil {
+		t.Fatal(err)
+	}
+	allocation, err := s.MemberAllocation(ctx, "admin", "alice")
+	if err != nil || len(allocation.RelayRoutes) != 1 || allocation.RelayRoutes[0].ID != r.ID || len(allocation.RelayRouteIDs) != 0 {
+		t.Fatal(allocation, err)
+	}
+	// This second entry is created after the subscription assignment.
+	second := r.Draft.RelayEdit
+	second.Version = 0
+	second.Public.Port++
+	second.Listen.Port++
+	if _, err = s.SaveRelay(ctx, "admin", "", second); err != nil {
+		t.Fatal(err)
+	}
+	input.SubscriptionIDs = nil
+	input.RelayRouteIDs = []string{r.ID}
+	var conflict *proxy.RelayBillingConflict
+	if err = s.CreateMember(ctx, "admin", auth.Account{ID: "bob", Username: "bob"}, "hash", input); !errors.As(err, &conflict) || conflict.RouteID != r.ID {
+		t.Fatal(err)
+	}
+	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "inherited"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyRelay(t, s, task.ID, 1, "running")
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(relayed bool) {
+		t.Helper()
+		res, err := s.FetchSubscription(ctx, token, "clash-verge/v2", "")
+		if err != nil || !strings.Contains(string(res.Body), "node / one") || strings.Contains(string(res.Body), "relay.example") != relayed {
+			t.Fatal("incorrect direct/relay export", err)
+		}
+	}
+	check(false)
+	passPublicProbe(t, s, r)
+	check(true)
+	if _, err = s.db.Exec(`UPDATE user_quotas SET expires_at='2001-01-01' WHERE user_id='alice' AND kind='relay'`); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	if _, err = s.db.Exec(`UPDATE user_quotas SET expires_at='2001-01-01' WHERE user_id='alice' AND kind='subscription'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.FetchSubscription(ctx, token, "clash-verge/v2", ""); !errors.Is(err, subscription.ErrForbidden) {
+		t.Fatal(err)
 	}
 }

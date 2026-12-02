@@ -227,20 +227,7 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 	}
 	rows.Close()
 	// Only hydrate diagnostics for the returned page and a deep-linked service.
-	assigned := map[string]map[string]bool{}
 	hydrate := func(item *proxy.ServiceListItem) error {
-		if item.RelayEligible {
-			services, ok := assigned[item.Engine.ID]
-			if !ok {
-				var err error
-				services, err = assignedLandingServices(ctx, tx, item.Engine.ID)
-				if err != nil {
-					return err
-				}
-				assigned[item.Engine.ID] = services
-			}
-			item.RelayEligible = !services[item.Service.ID]
-		}
 		for _, ref := range relays[item.ID] {
 			route, _, err := s.relayDetailTx(ctx, tx, actor, ref.id, false)
 			if err != nil {

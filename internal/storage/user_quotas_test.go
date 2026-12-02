@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vioira/viorka/internal/auth"
+
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -135,6 +137,74 @@ func TestMemberQuotaEnforcement(t *testing.T) {
 	claim("node", []bool{true, false})
 	exec(`DELETE FROM member_subscriptions`)
 	claim("node", []bool{true, true})
+}
+
+func TestDualQuotaCounters(t *testing.T) {
+	ctx := t.Context()
+	s, r, edit := relayFixture(t)
+	sub, _, err := s.SaveSubscription(ctx, "admin", "", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionIDs: []string{sub.ID}}
+	if err = s.CreateMember(ctx, "admin", auth.Account{ID: "member", Username: "member"}, "hash", a); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "meter-both"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyRelay(t, s, task.ID, 1, "running")
+	start := time.Now()
+	record := func(node, engine, service string, total, seq uint64) {
+		t.Helper()
+		meter := &v1.TelemetryEngineServiceActivity{EngineID: engine, ServiceID: service, Revision: uint64(engineAt(t, s, engine).ObservedRevision), CounterEpoch: "epoch", Bytes: &total}
+		sample := &v1.TelemetryFull{Sequence: seq, SampledAt: start.Add(time.Duration(seq) * time.Second), ServiceActivity: []*v1.TelemetryEngineServiceActivity{meter}}
+		if err := s.RecordServiceUsage(ctx, node, []*v1.TelemetryFull{sample}, 0); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(subscription, relay int64) {
+		t.Helper()
+		usage, err := s.MemberAllocation(ctx, "admin", "member")
+		if err != nil || usage.SubscriptionQuota.UsedBytes != subscription || usage.RelayQuota.UsedBytes != relay {
+			t.Fatalf("usage subscription=%d relay=%d err=%v", usage.SubscriptionQuota.UsedBytes, usage.RelayQuota.UsedBytes, err)
+		}
+	}
+	record("node", "sing", "one", 100, 1)
+	record("other", "realm", r.ID, 200, 1)
+	record("node", "sing", "one", 114, 2)
+	check(14, 0)
+	record("node", "sing", "one", 138, 3)
+	record("other", "realm", r.ID, 229, 3)
+	record("other", "realm", r.ID, 229, 3)
+	check(38, 29)
+	for _, tc := range []struct {
+		subLimit, relayLimit int64
+		landing, entry       bool
+	}{
+		{0, 29, false, true}, {38, 0, true, true}, {38, 29, true, true}, {0, 0, false, false},
+	} {
+		_, err = s.db.Exec(`UPDATE user_quotas SET limit_bytes=CASE WHEN kind='subscription' THEN CAST(? AS BIGINT) ELSE CAST(? AS BIGINT) END WHERE user_id='member'`, tc.subLimit, tc.relayLimit)
+		if err != nil {
+			t.Fatal(err)
+		}
+		tx, err := s.db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range []struct {
+			engine, id string
+			blocked    bool
+		}{{"sing", "one", tc.landing}, {"realm", r.ID, tc.entry}} {
+			mask, err := blockedQuotaServices(ctx, tx, want.engine, start)
+			if err != nil || mask[want.id] != want.blocked {
+				tx.Rollback()
+				t.Fatalf("%s mask=%v err=%v", want.engine, mask, err)
+			}
+		}
+		tx.Rollback()
+	}
 }
 
 // A relay published while its account is suspended can report "stopped" on

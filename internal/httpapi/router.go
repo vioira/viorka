@@ -530,6 +530,11 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	return true
 }
 func problem(w http.ResponseWriter, err error) {
+	var billing *proxy.RelayBillingConflict
+	if errors.As(err, &billing) {
+		fail(w, 409, "relay_billing_conflict", billing.Error())
+		return
+	}
 	switch {
 	case errors.Is(err, proxy.CertUnsupported), errors.Is(err, proxy.CertMissing), errors.Is(err, proxy.CertExpired), errors.Is(err, proxy.CertSNIMismatch), errors.Is(err, proxy.CertNotGranted):
 		certificateProblem(w, err)

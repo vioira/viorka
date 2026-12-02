@@ -375,6 +375,12 @@ export default function RelayDraftDrawer({
                 setSource({ engine: nextEngine, service: nextService })
               }
             />
+            {currentLanding?.billing_owner && (
+              <p className="text-sm text-text-secondary wrap-anywhere">
+                归属用户 {currentLanding.billing_owner}
+                。经此入口连接时，同时消耗中转额度和订阅额度。
+              </p>
+            )}
             {currentLanding && (
               <dl className="grid grid-cols-2 gap-3 rounded-(--radius-control) border-[1px] border-border bg-background px-3.5 py-2.5 text-(length:--text-xs)">
                 <div className="min-w-0">

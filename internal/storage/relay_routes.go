@@ -52,18 +52,15 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 		return path, node, err
 	}
 	var e subscriptionEngine
-	var running, assigned bool
+	var running bool
 	err = tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,
-		(`+runningRelayLanding+`),EXISTS(SELECT 1 FROM quota_subscription_services q WHERE q.engine_id=e.id AND q.service_id=?)
-		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingServiceID, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running, &assigned)
+		(`+runningRelayLanding+`)
+		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running)
 	if err != nil {
 		return path, node, err
 	}
 	if !running {
 		return path, node, proxy.ErrConflict
-	}
-	if assigned {
-		return path, node, proxy.ErrRelayLanding
 	}
 	for _, c := range connections {
 		if c.ServiceID != edit.LandingServiceID {
@@ -371,6 +368,9 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 	if err != nil {
 		return out, err
 	}
+	if err = validateRelayBilling(ctx, tx, id, ""); err != nil {
+		return out, err
+	}
 	if err = audit(ctx, tx, actor, "relay.draft.save", "relay", id); err != nil {
 		return out, err
 	}
@@ -389,6 +389,10 @@ func (s *Store) RelayLanding(ctx context.Context, actor, engine, service string)
 	defer tx.Rollback()
 	p, _, err := relayLanding(ctx, s, tx, actor, proxy.RelayEdit{LandingEngineID: engine, LandingServiceID: service})
 	if err != nil {
+		return proxy.RelayPath{}, err
+	}
+	err = tx.QueryRowContext(ctx, `SELECT u.username FROM quota_subscription_services q JOIN users u ON u.id=q.user_id WHERE q.engine_id=? AND q.service_id=?`, engine, service).Scan(&p.BillingOwner)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return proxy.RelayPath{}, err
 	}
 	return p.RelayPath, tx.Commit()

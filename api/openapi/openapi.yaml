@@ -4532,6 +4532,8 @@ components:
     RelayPath:
       additionalProperties: false
       properties:
+        billing_owner:
+          type: string
         dial:
           $ref: "#/components/schemas/Endpoint"
         engine_id:
@@ -6226,6 +6228,12 @@ components:
           type: string
         owner_id:
           type: string
+        related_relay_names:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
         revoked:
           type: boolean
         rule_ids:

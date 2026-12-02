@@ -124,7 +124,7 @@ func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limi
 			return nil, "", err
 		}
 		for _, e := range engines {
-			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e, landingsOnly)
+			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e)
 			if errors.Is(err, proxy.ErrConflict) || errors.Is(err, proxy.ErrInvalid) || errors.Is(err, auth.ErrNotFound) {
 				continue
 			}

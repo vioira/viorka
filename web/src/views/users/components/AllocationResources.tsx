@@ -17,7 +17,17 @@ async function relayOptions(after: string, signal: AbortSignal) {
 
 async function subscriptionOptions(after: string, signal: AbortSignal) {
   const page = await listSubscriptions(after, '', 'all', signal);
-  return { items: page.items.filter((s) => !s.revoked), next_cursor: page.next_cursor };
+  return {
+    items: page.items
+      .filter((s) => !s.revoked)
+      .map((s) => ({
+        id: s.id,
+        name: s.related_relay_names?.length
+          ? `${s.name}（关联中转：${s.related_relay_names.join('、')}）`
+          : s.name,
+      })),
+    next_cursor: page.next_cursor,
+  };
 }
 
 export default function AllocationResources({
@@ -47,7 +57,9 @@ export default function AllocationResources({
         {label}（已选 {selected.length}）
       </legend>
       <p className="text-sm text-text-secondary">
-        {kind === 'relay' ? '每条中转隧道仅可分配给一位用户。' : '请选择该用户独享直连服务的订阅。'}
+        {kind === 'relay'
+          ? '此处单独分配中转。随订阅归属的线路无需重复勾选。'
+          : '选中订阅后，其落地服务的关联中转自动归属该用户。'}
       </p>
       {options.size > 0 && (
         <ul className="max-h-56 space-y-2 overflow-y-auto p-1 [overflow-wrap:anywhere]">

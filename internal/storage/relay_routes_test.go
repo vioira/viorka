@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/relayprobe"
 	"github.com/vioira/viorka/internal/subscription"
@@ -931,6 +932,44 @@ func TestRelayLandingProtocols(t *testing.T) {
 			}
 			if !matched {
 				t.Fatal("missing direct landing connection")
+			}
+			if protocol == "shadowsocks" {
+				direct := sub
+				direct.Name = "SS 双入口"
+				direct.Services = []subscription.ServiceRef{{NodeID: "node", EngineID: e.ID, ServiceID: svc.ID}}
+				selected, link, err := s.SaveSubscription(ctx, "admin", "", direct)
+				if err != nil {
+					t.Fatal(err)
+				}
+				member := auth.Account{ID: "ss-member", Username: "ss-member"}
+				assign := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionIDs: []string{selected.ID}}
+				var conflict *proxy.RelayBillingConflict
+				if err = s.CreateMember(ctx, "admin", member, "hash", assign); !errors.As(err, &conflict) || conflict.RouteID != r.ID || conflict.Reason != "shared" {
+					t.Fatal("expected existing relay distribution to block assignment", err)
+				}
+				if err = s.DeleteSubscription(ctx, "admin", item.ID, item.Version); err != nil {
+					t.Fatal(err)
+				}
+				if err = s.CreateMember(ctx, "admin", member, "hash", assign); err != nil {
+					t.Fatal(err)
+				}
+				result, err := s.FetchSubscription(ctx, link, "", subscription.Generic)
+				if err != nil {
+					t.Fatal(err)
+				}
+				raw, err := base64.StdEncoding.DecodeString(string(result.Body))
+				links := strings.Fields(string(raw))
+				if err != nil || len(links) != 2 {
+					t.Fatal("expected direct and relay SS endpoints", err)
+				}
+				directNode, err := subscription.ParseClientLink(links[0])
+				if err != nil {
+					t.Fatal(err)
+				}
+				relayNode, err := subscription.ParseClientLink(links[1])
+				if err != nil || directNode.Host != svc.PublicHost || relayNode.Host != edit.Public.Host || directNode.Password == "" || directNode.Password != relayNode.Password || directNode.Method != relayNode.Method {
+					t.Fatal("incorrect SS endpoints or authentication", err)
+				}
 			}
 			if landing.Transport() == "udp" {
 				tcpEdit := initial.Draft.RelayEdit

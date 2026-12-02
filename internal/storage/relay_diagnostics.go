@@ -26,7 +26,12 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	if err != nil {
 		return r, nil, err
 	}
-	if err = engineAccess(ctx, tx, actor, r.EntryNode, false); err != nil {
+	if forExport {
+		err = subscriptionExportAccessTx(ctx, tx, actor, r.EntryNode)
+	} else {
+		err = engineAccess(ctx, tx, actor, r.EntryNode, false)
+	}
+	if err != nil {
 		return proxy.RelayRoute{}, nil, err
 	}
 	if err = engineAccess(ctx, tx, actor, r.EntryNode, true); err != nil && !errors.Is(err, proxy.ErrForbidden) {

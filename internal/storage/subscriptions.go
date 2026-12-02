@@ -112,7 +112,12 @@ func (s *Store) subscriptionDetailTx(ctx context.Context, tx *sql.Tx, actor, id 
 		}
 		v.Services = append(v.Services, view)
 	}
-	return v, nil
+	v.RelatedRelayNames, err = memberResourceIDs(ctx, tx, `SELECT json_extract(r.draft_json,'$.name') FROM relay_routes r
+	WHERE EXISTS(SELECT 1 FROM users WHERE id=? AND role='admin') AND r.id IN (
+	SELECT paths.id FROM (`+relayBillingPaths+`) paths JOIN subscription_service_links l
+	ON l.engine_id=paths.engine_id AND l.service_id=paths.service_id WHERE l.subscription_id=? AND l.invalidated=0)
+	ORDER BY r.id`, actor, id)
+	return v, err
 }
 
 func (s *Store) Subscriptions(ctx context.Context, actor, after string, limit int, query, status string) ([]subscription.Subscription, string, error) {

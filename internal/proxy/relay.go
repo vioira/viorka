@@ -35,6 +35,7 @@ type RelayPath struct {
 	Dial            Endpoint `json:"dial"`
 	LandingListen   Endpoint `json:"landing_listen"`
 	LandingName     string   `json:"landing_name"`
+	BillingOwner    string   `json:"billing_owner,omitempty"`
 	LandingProtocol string   `json:"landing_protocol,omitempty"`
 }
 
@@ -125,4 +126,23 @@ type RelayEntry struct {
 // CanTestPublic requires an applied, still-matching target with a usable landing.
 func (r RelayRoute) CanTestPublic() bool {
 	return r.AppliedRunning && (r.Reason == "awaiting_public" || r.Reason == "available" || r.Reason == "public_mapping_changed" || r.Reason == "public_failed" || r.Reason == "probe_unavailable")
+}
+
+type RelayBillingConflict struct{ RouteID, Reason string }
+
+func (e *RelayBillingConflict) Error() string {
+	var reason string
+	switch e.Reason {
+	case "owner":
+		reason = "已单独分配给其他用户，请先调整线路归属。"
+	case "revision":
+		reason = "的草稿与已下发落地归属不同，请先撤回线路并等待节点确认。"
+	case "shared":
+		reason = "已通过其他订阅分发，请先从订阅移除该入口。"
+	case "limit":
+		reason = "将超过每用户 100 条中转的上限，请先减少线路分配。"
+	default:
+		reason = "的计费归属有冲突，请检查分配。"
+	}
+	return "中转线路 " + e.RouteID + " " + reason
 }

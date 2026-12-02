@@ -14,9 +14,13 @@ import (
 const quotaMeterMaxAge = 10 * time.Minute
 
 func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (map[string]bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT b.service_id,u.disabled,q.limit_bytes,q.used_bytes,q.reset_day,q.period_start,q.expires_at,coalesce(c.sampled_at,'') FROM (`+quotaBindings+`) b
+	rows, err := tx.QueryContext(ctx, `SELECT b.service_id,u.disabled,q.limit_bytes,q.used_bytes,q.reset_day,q.period_start,q.expires_at,coalesce(c.sampled_at,'') FROM (
+	 SELECT qb.*,qb.engine_id AS meter_engine,qb.service_id AS meter_service FROM (`+quotaBindings+`) qb
+	 UNION ALL SELECT r.engine_id,r.id,q.user_id,q.assigned_at,'subscription',q.engine_id,q.service_id
+	 FROM relay_routes r JOIN (`+relayLandingOwners+`) q ON q.id=r.id
+	) b
 	JOIN users u ON u.id=b.user_id JOIN user_quotas q ON q.user_id=b.user_id AND q.kind=b.kind
-	LEFT JOIN service_quota_cursors c ON c.engine_id=b.engine_id AND c.service_id=b.service_id AND c.user_id=b.user_id AND c.kind=b.kind AND c.assigned_at=b.assigned_at
+	LEFT JOIN service_quota_cursors c ON c.engine_id=b.meter_engine AND c.service_id=b.meter_service AND c.user_id=b.user_id AND c.kind=b.kind AND c.assigned_at=b.assigned_at
 	WHERE b.engine_id=?`, engine)
 	if err != nil {
 		return nil, err

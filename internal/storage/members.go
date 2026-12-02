@@ -112,8 +112,8 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id string, s
 		}
 		quota.Status = quotaStatus(quota.LimitBytes, quota.UsedBytes, quota.ExpiresAt, t)
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.draft_json,coalesce(p.path_json,'') FROM relay_routes r LEFT JOIN relay_publications p
-		ON p.route_id=r.id AND p.revision=r.confirmed_revision AND p.operation='publish' AND r.stopped_at='' WHERE r.quota_user_id=? AND r.deleted=0 ORDER BY r.id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.draft_json,coalesce(p.path_json,''),r.quota_user_id IS NOT NULL FROM relay_routes r LEFT JOIN relay_publications p
+		ON p.route_id=r.id AND p.revision=r.confirmed_revision AND p.operation='publish' AND r.stopped_at='' JOIN (`+relayBillingBindings+`) b ON b.service_id=r.id WHERE b.user_id=? ORDER BY r.id`, id)
 	if err != nil {
 		return out, err
 	}
@@ -121,7 +121,8 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id string, s
 	for rows.Next() {
 		var route auth.MemberRelay
 		var draft, published string
-		if err := rows.Scan(&route.ID, &draft, &published); err != nil {
+		var explicit bool
+		if err := rows.Scan(&route.ID, &draft, &published, &explicit); err != nil {
 			return out, err
 		}
 		var path proxy.RelayPath
@@ -135,7 +136,9 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id string, s
 			}
 			route.PublicHost, route.PublicPort = path.Public.Host, path.Public.Port
 		}
-		out.RelayRouteIDs = append(out.RelayRouteIDs, route.ID)
+		if explicit {
+			out.RelayRouteIDs = append(out.RelayRouteIDs, route.ID)
+		}
 		out.RelayRoutes = append(out.RelayRoutes, route)
 	}
 	if err = rows.Err(); err != nil {
@@ -242,8 +245,8 @@ func (s *Store) setMemberAllocationTx(ctx context.Context, tx *sql.Tx, id string
 	return validateMemberSubscriptionsTx(ctx, tx, id)
 }
 
-func memberResourceIDs(ctx context.Context, tx *sql.Tx, query, id string) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, query, id)
+func memberResourceIDs(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

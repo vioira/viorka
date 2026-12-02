@@ -8,10 +8,12 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
@@ -250,6 +252,64 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 		if node != nil && subscription.Compatible(format, *node) {
 			nodes = append(nodes, *node)
 		}
+	}
+	return s.appendMemberRelays(ctx, tx, id, owner, nodes)
+}
+
+// Expand only the verified serving path of an available selected landing.
+// The subscription owner must still have export access to both endpoints.
+func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner string, nodes []subscription.ClientNode) ([]subscription.ClientNode, error) {
+	var member string
+	err := tx.QueryRowContext(ctx, `SELECT user_id FROM member_subscriptions WHERE subscription_id=?`, id).Scan(&member)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nodes, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	blocked, err := quotaBlockedTx(ctx, tx, member, "relay", time.Now())
+	if err != nil {
+		return nil, err
+	}
+	if blocked {
+		return nodes, nil
+	}
+	ids, err := memberResourceIDs(ctx, tx, `SELECT DISTINCT r.id FROM member_subscriptions m JOIN subscription_service_links l ON l.subscription_id=m.subscription_id AND l.invalidated=0
+	JOIN (`+relayLandingOwners+`) q ON q.engine_id=l.engine_id AND q.service_id=l.service_id AND q.user_id=m.user_id
+	JOIN relay_routes r ON r.id=q.id
+	WHERE m.subscription_id=? AND r.deleted=0 AND r.stopped_at='' AND r.target_revision>0 AND (r.quota_user_id IS NULL OR r.quota_user_id=m.user_id) ORDER BY r.id`, id)
+	if err != nil {
+		return nil, err
+	}
+	type landingKey struct{ engine, service string }
+	direct := make(map[landingKey]int, len(nodes))
+	for i, n := range nodes {
+		if !n.Relay {
+			direct[landingKey{n.EngineID, n.ServiceID}] = i
+		}
+	}
+	relayed := make(map[int]bool)
+	for _, route := range ids {
+		r, node, err := s.relayDetailTx(ctx, tx, owner, route, true)
+		if errors.Is(err, proxy.ErrForbidden) || errors.Is(err, subscription.ErrForbidden) {
+			continue
+		}
+		if err != nil {
+			return nil, err
+		}
+		if node == nil || r.ServingPath == nil {
+			continue
+		}
+		i, ok := direct[landingKey{r.ServingPath.LandingEngineID, r.ServingPath.LandingServiceID}]
+		if !ok {
+			continue
+		}
+		node.Name += "（中转）"
+		nodes = append(nodes, *node)
+		relayed[i] = true
+	}
+	for i := range relayed {
+		nodes[i].Name += "（直连）"
 	}
 	return nodes, nil
 }

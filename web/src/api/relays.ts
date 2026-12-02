@@ -19,6 +19,7 @@ export interface RelayEdit {
   listen: Endpoint;
 }
 export interface RelayPath extends RelayEdit {
+  billing_owner?: string;
   landing_protocol?: PresetConfig['protocol'];
   dial: Endpoint;
   landing_listen: Endpoint;

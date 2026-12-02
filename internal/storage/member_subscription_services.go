@@ -4,12 +4,13 @@ import (
 	"context"
 	"database/sql"
 
+	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
 // A published service currently has one inbound credential. Its bytes and
 // peers can only be attributed to an account if every subscription using it
-// belongs to that account and it is not also a managed relay landing.
+// belongs to that account including access through its Realm entries.
 func validateMemberSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	var conflict bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
@@ -21,18 +22,15 @@ func validateMemberSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID strin
 			EXISTS(SELECT 1 FROM subscription_service_links other
 				LEFT JOIN member_subscriptions om ON om.subscription_id=other.subscription_id
 				WHERE other.invalidated=0 AND other.engine_id=l.engine_id AND other.service_id=l.service_id
-				AND (om.user_id IS NULL OR om.user_id!=m.user_id)) OR
-			EXISTS(SELECT 1 FROM relay_routes r WHERE r.deleted=0 AND
-				(r.landing_engine_id=l.engine_id AND r.landing_service_id=l.service_id OR
-				EXISTS(SELECT 1 FROM relay_publications p WHERE p.route_id=r.id
-					AND p.revision IN (r.confirmed_revision,r.target_revision)
-					AND p.operation='publish' AND json_extract(p.path_json,'$.landing_engine_id')=l.engine_id
-					AND json_extract(p.path_json,'$.landing_service_id')=l.service_id)))
+				AND (om.user_id IS NULL OR om.user_id!=m.user_id))
 		))`, userID).Scan(&conflict)
 	if err == nil && conflict {
 		return subscription.ErrConflict
 	}
-	return err
+	if err != nil {
+		return err
+	}
+	return validateRelayBilling(ctx, tx, "", userID)
 }
 
 func validateSubscriptionAssignmentTx(ctx context.Context, tx *sql.Tx, id string) error {
@@ -52,4 +50,42 @@ func validateSubscriptionAssignmentTx(ctx context.Context, tx *sql.Tx, id string
 		return subscription.ErrConflict
 	}
 	return err
+}
+
+const relayBillingPaths = `SELECT r.id,r.landing_engine_id AS engine_id,r.landing_service_id AS service_id FROM relay_routes r WHERE r.deleted=0
+		UNION SELECT r.id,json_extract(p.path_json,'$.landing_engine_id'),json_extract(p.path_json,'$.landing_service_id')
+		FROM relay_routes r JOIN relay_publications p ON p.route_id=r.id
+		WHERE r.deleted=0 AND p.operation='publish' AND p.revision IN (r.target_revision,r.confirmed_revision,
+			(SELECT max(applied.revision) FROM relay_publications applied JOIN tasks task ON task.id=applied.task_id
+			 WHERE applied.route_id=r.id AND task.state='succeeded'))`
+
+const relayLandingOwners = `SELECT paths.id,q.engine_id,q.service_id,q.user_id,q.assigned_at
+	FROM (` + relayBillingPaths + `) paths JOIN quota_subscription_services q
+	ON q.engine_id=paths.engine_id AND q.service_id=paths.service_id`
+
+// A draft must retain the serving path's billing owner until withdrawal or
+// replacement is confirmed. The target can differ from the confirmed path.
+func validateRelayBilling(ctx context.Context, tx *sql.Tx, route, member string) error {
+	var conflict proxy.RelayBillingConflict
+	err := tx.QueryRowContext(ctx, `WITH paths AS (`+relayBillingPaths+`
+	), owners AS (
+		SELECT paths.id,coalesce(q.user_id,'') AS owner FROM paths LEFT JOIN quota_subscription_services q
+		ON q.engine_id=paths.engine_id AND q.service_id=paths.service_id
+	), conflicts AS (
+		SELECT r.id,CASE
+			WHEN r.quota_user_id IS NOT NULL AND r.quota_user_id!=o.owner THEN 'owner'
+			WHEN EXISTS(SELECT 1 FROM owners other WHERE other.id=r.id AND other.owner!=o.owner) THEN 'revision'
+			WHEN EXISTS(SELECT 1 FROM subscription_service_links l WHERE l.engine_id=r.engine_id AND l.service_id=r.id AND l.invalidated=0) THEN 'shared'
+			WHEN (SELECT count(*) FROM (`+relayBillingBindings+`) b WHERE b.user_id=o.owner)>100 THEN 'limit'
+		END AS reason FROM relay_routes r JOIN owners o ON o.id=r.id
+		WHERE o.owner!='' AND (r.id=? OR o.owner=? OR r.quota_user_id=?)
+	)
+	SELECT id,reason FROM conflicts WHERE reason IS NOT NULL ORDER BY id,reason LIMIT 1`, route, member, member).Scan(&conflict.RouteID, &conflict.Reason)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return &conflict
 }

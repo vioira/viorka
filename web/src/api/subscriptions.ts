@@ -64,6 +64,7 @@ export interface SubscriptionFetchSummary {
   result: string;
 }
 export interface SubscriptionItem {
+  related_relay_names?: string[];
   last_access?: SubscriptionFetchSummary;
   id: string;
   name: string;
