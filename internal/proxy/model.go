@@ -25,6 +25,7 @@ const MaxServices = 32
 // Service is the non-secret, structured input. Node and engine are immutable
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
+	SharedUsers       bool    `json:"shared_users,omitempty"`
 	CertificateSource string  `json:"certificate_source,omitempty" enum:"local,panel"`
 	CertificateID     string  `json:"certificate_id,omitempty"`
 	Protocol          string  `json:"protocol,omitempty"`
@@ -54,33 +55,46 @@ type Draft struct {
 	UpdatedAt string    `json:"updated_at"`
 }
 
+type SharedGrantCount struct {
+	Confirmed       int `json:"confirmed"`
+	Pending         int `json:"pending"`
+	MeterPending    int `json:"meter_pending,omitempty"`
+	WithdrawPending int `json:"withdraw_pending,omitempty"`
+}
+
 type Engine struct {
-	RealmUDPCapable      bool   `json:"realm_udp_capable"`
-	CertificateCapable   bool   `json:"certificate_capable"`
-	Hysteria2Capable     bool   `json:"hysteria2_capable"`
-	TUICCapable          bool   `json:"tuic_capable"`
-	SOCKS5Capable        bool   `json:"socks5_capable"`
-	HTTPCapable          bool   `json:"http_capable"`
-	ReenrollmentCheck    string `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
-	PublishedRevision    int64  `json:"published_revision" doc:"最近发布目标的修订号；未发布时为 0"`
-	PublishedDraft       *Draft `json:"published_draft" doc:"最近发布的非敏感配置目标；未发布时为 null，与当前草稿独立"`
-	SyncErrorMessage     string `json:"sync_error_message"`
-	LastError            string `json:"last_error"`
-	SyncState            string `json:"sync_state"`
-	ActiveTaskState      string `json:"active_task_state" doc:"当前未完成引擎任务的真实状态；没有活动任务时为空"`
-	SyncError            string `json:"sync_error"`
-	ObservedAt           string `json:"observed_at"`
-	ID                   string `json:"id"`
-	NodeID               string `json:"node_id"`
-	Name                 string `json:"name"`
-	Version              string `json:"version"`
-	Ownership            string `json:"ownership"`
-	Status               string `json:"status"`
-	RunIntent            string `json:"run_intent"`
-	DesiredRevision      int64  `json:"desired_revision"`
-	ObservedRevision     int64  `json:"observed_revision"`
-	ExternalConnectivity string `json:"external_connectivity"`
-	Draft                Draft  `json:"draft"`
+	RecoverySlotFree       bool                        `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
+	SharedGrants           map[string]SharedGrantCount `json:"shared_grants,omitempty" doc:"按共享服务统计当前获配身份的确认、待核对数量"`
+	SharedUsersCapable     bool                        `json:"shared_users_capable"`
+	SingboxUsersCapable    bool                        `json:"singbox_users_capable"`
+	SingboxMetering        bool                        `json:"singbox_metering"`
+	SingboxMeteringDrained bool                        `json:"singbox_metering_drained"`
+	RealmUDPCapable        bool                        `json:"realm_udp_capable"`
+	CertificateCapable     bool                        `json:"certificate_capable"`
+	Hysteria2Capable       bool                        `json:"hysteria2_capable"`
+	TUICCapable            bool                        `json:"tuic_capable"`
+	SOCKS5Capable          bool                        `json:"socks5_capable"`
+	HTTPCapable            bool                        `json:"http_capable"`
+	ReenrollmentCheck      string                      `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
+	PublishedRevision      int64                       `json:"published_revision" doc:"最近发布目标的修订号；未发布时为 0"`
+	PublishedDraft         *Draft                      `json:"published_draft" doc:"最近发布的非敏感配置目标；未发布时为 null，与当前草稿独立"`
+	SyncErrorMessage       string                      `json:"sync_error_message"`
+	LastError              string                      `json:"last_error"`
+	SyncState              string                      `json:"sync_state"`
+	ActiveTaskState        string                      `json:"active_task_state" doc:"当前未完成引擎任务的真实状态；没有活动任务时为空"`
+	SyncError              string                      `json:"sync_error"`
+	ObservedAt             string                      `json:"observed_at"`
+	ID                     string                      `json:"id"`
+	NodeID                 string                      `json:"node_id"`
+	Name                   string                      `json:"name"`
+	Version                string                      `json:"version"`
+	Ownership              string                      `json:"ownership"`
+	Status                 string                      `json:"status"`
+	RunIntent              string                      `json:"run_intent"`
+	DesiredRevision        int64                       `json:"desired_revision"`
+	ObservedRevision       int64                       `json:"observed_revision"`
+	ExternalConnectivity   string                      `json:"external_connectivity"`
+	Draft                  Draft                       `json:"draft"`
 }
 
 func (e Engine) SupportsPlainProxyInbound(protocol string) bool {
@@ -180,6 +194,9 @@ func ValidateDraft(engine string, d Draft) error {
 			return ErrInvalid
 		}
 		seen[s.ID] = true
+		if s.SharedUsers && !(engine == "xray" && s.Protocol == "" || engine == "sing-box" && v1.SingboxSharedServiceSupported(s.Protocol, s.Method)) {
+			return ErrInvalid
+		}
 		if s.PortOverride != nil && (*s.PortOverride < 1 || *s.PortOverride > 65535) || s.SNIOverride != nil && (!ValidHost(*s.SNIOverride) || net.ParseIP(*s.SNIOverride) != nil) || s.PresetID == "" && (s.PortOverride != nil || s.SNIOverride != nil) {
 			return ErrInvalid
 		}
@@ -259,6 +276,7 @@ func PortsConflict(a string, ap int, b string, bp int) bool {
 }
 
 type Action struct {
+	SingboxMetering  *bool  `json:"singbox_metering,omitempty" doc:"仅管理员安装或发布 sing-box 时使用，省略时沿用已观察设置"`
 	IncludeConfig    bool   `json:"include_config,omitempty" doc:"仅 engine.inspect 使用，读取节点原生配置并脱敏"`
 	RecoveryCheck    bool   `json:"recovery_check,omitempty" doc:"数据库恢复或节点重新注册后的 engine.inspect 使用，核对节点当前受管状态"`
 	DeleteServices   bool   `json:"delete_services,omitempty" doc:"仅卸载时使用；成功后删除全部关联服务及凭证，默认保留"`

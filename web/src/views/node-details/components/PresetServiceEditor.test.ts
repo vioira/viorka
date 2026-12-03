@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineService } from '@/api/engines';
 import type { ProtocolPreset } from '@/api/protocol-presets';
 import { presetIssue } from './PresetPicker';
-import { referenceService } from './PresetServiceEditor';
+import { referenceService, sharedPresetSupported } from './PresetServiceEditor';
 
 const preset: ProtocolPreset = {
   id: 'shared',
@@ -62,6 +62,36 @@ describe('protocol reference', () => {
         'xray',
       ),
     ).toBe('尚未接入 XHTTP');
+  });
+});
+
+describe('sing-box 个人凭据', () => {
+  it.each(['vless', 'hysteria2', 'tuic', 'socks5', 'http'] as const)(
+    '允许 %s 共享入口',
+    (protocol) => {
+      expect(sharedPresetSupported('sing-box', { ...preset.config, protocol })).toBe(true);
+    },
+  );
+
+  it.each([
+    ['aes-128-gcm', true],
+    ['aes-256-gcm', true],
+    ['chacha20-ietf-poly1305', true],
+    ['2022-blake3-aes-128-gcm', true],
+    ['2022-blake3-aes-256-gcm', true],
+    ['2022-blake3-chacha20-poly1305', false],
+    ['none', false],
+  ] as const)('按实际支持范围处理 Shadowsocks %s', (method, supported) => {
+    const config = { ...preset.config, protocol: 'shadowsocks', method } as const;
+    expect(sharedPresetSupported('sing-box', config)).toBe(supported);
+    expect(sharedPresetSupported('xray', config)).toBe(false);
+    const selection = referenceService(
+      { ...service, shared_users: true },
+      { ...preset, config },
+      'node',
+      'sing-box',
+    );
+    expect(selection.shared_users === true).toBe(supported);
   });
 });
 

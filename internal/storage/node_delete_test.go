@@ -36,7 +36,6 @@ func TestDeleteNodeCascadesAndPreservesAudit(t *testing.T) {
 			`INSERT INTO agent_credentials(id,node_id,public_key,status,created_at) VALUES(?,?,hex(randomblob(32)),'active','now')`,
 			`INSERT INTO agent_sessions(token_hash,node_id,expires_at) VALUES(?,?,'future')`,
 			`INSERT INTO agent_challenges(id,node_id,message,expires_at) VALUES(?,?,'message','future')`,
-			`INSERT INTO node_addresses(id,node_id,kind,address) VALUES(?,?,'hostname','example.test')`,
 			`INSERT INTO port_allocations(id,node_id,public_host,public_port,private_host,private_port,transport,owner,created_at) VALUES(?,?,'example.test',443,'127.0.0.1',443,'tcp','manual','now')`,
 			`INSERT INTO notifications(id,node_id,created_at,message) VALUES(?,?,'now','offline')`,
 		}
@@ -65,7 +64,7 @@ func TestDeleteNodeCascadesAndPreservesAudit(t *testing.T) {
 	if err := s.SaveTelemetryHistory(ctx, rows, at); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"agent_credentials", "agent_sessions", "agent_challenges", "node_addresses", "port_allocations", "notifications", "tasks", "metrics_history"} {
+	for _, table := range []string{"agent_credentials", "agent_sessions", "agent_challenges", "port_allocations", "notifications", "tasks", "metrics_history"} {
 		var removed, retained int
 		if err := s.db.QueryRow(`SELECT count(*) FROM ` + table + ` WHERE node_id='target'`).Scan(&removed); err != nil {
 			t.Fatal(err)
@@ -88,17 +87,15 @@ func TestDeleteNodeCascadesAndPreservesAudit(t *testing.T) {
 
 func TestDeleteNodeRejectsDependencies(t *testing.T) {
 	for name, statement := range map[string]string{
-		"engine":         `INSERT INTO engines(id,node_id,name) VALUES('e','target','xray')`,
-		"outgoing relay": `INSERT INTO relay_rules(id,source_node_id,destination_node_id,engine_id,listen_host,listen_port,target_host,target_port,transport) VALUES('r','target','other','e','127.0.0.1',443,'example.test',443,'tcp')`,
-		"incoming relay": `INSERT INTO relay_rules(id,source_node_id,destination_node_id,engine_id,listen_host,listen_port,target_host,target_port,transport) VALUES('r','other','target','e','127.0.0.1',443,'example.test',443,'tcp')`,
-		"service":        `INSERT INTO proxy_services(id,node_id,engine_id,name,protocol,listen_host,listen_port,transport,created_at) VALUES('p','target','e','proxy','test','127.0.0.1',443,'tcp','now')`,
-		"revision":       `INSERT INTO config_revisions(id,node_id,resource_kind,resource_id,revision,sha256,desired_json,created_at) VALUES('r','target','proxy','p',1,'hash','{}','now')`,
-		"deployment":     `INSERT INTO deployments(id,node_id,resource_kind,resource_id,desired_revision,status,updated_at) VALUES('d','target','proxy','p',1,'healthy','now')`,
+		"engine":        `INSERT INTO engines(id,node_id,name) VALUES('e','target','xray')`,
+		"relay entry":   `INSERT INTO relay_routes(id,engine_id,landing_engine_id,landing_service_id,draft_version,draft_json) VALUES('r','entry','other-engine','svc',1,'{}')`,
+		"relay landing": `INSERT INTO relay_routes(id,engine_id,landing_engine_id,landing_service_id,draft_version,draft_json) VALUES('r','other-engine','entry','svc',1,'{}')`,
+		"revision":      `INSERT INTO config_revisions(id,node_id,resource_kind,resource_id,revision,sha256,desired_json,created_at) VALUES('r','target','shared_user','grant',1,'hash','{}','now')`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			s := deletionStore(t)
-			if name != "engine" {
-				if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name) VALUES('e','other','xray')`); err != nil {
+			if name == "relay entry" || name == "relay landing" {
+				if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,ownership) VALUES('entry','target','realm','managed'),('other-engine','other','xray','managed')`); err != nil {
 					t.Fatal(err)
 				}
 			}

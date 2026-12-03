@@ -162,7 +162,7 @@ func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 	f := setupConfigured(t, "admin", true)
 	id, key := f.enroll()
 	token := f.token(id, key)
-	ws := f.socket(id, token, v1.TelemetryCapability, v1.DailyTrafficCapability, "node.cpu_cores.v1")
+	ws := f.socket(id, token, v1.TelemetryCapability, v1.TelemetryWebSocketCapability, v1.DailyTrafficCapability, "node.cpu_cores.v1")
 	ready := receive(t, ws)
 	var settings v1.TelemetryReady
 	if ready.Type != "node.telemetry.ready" || v1.DecodeTelemetry(ready.Payload, &settings, false) != nil || settings.Settings == nil {
@@ -216,28 +216,12 @@ func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 	cores := uint64(4)
 	send(tWriter{t, ws}, v1.Message("node.heartbeat", id, auth.Random(), v1.Heartbeat{CPUCores: &cores}))
 	send(tWriter{t, ws}, applied)
-	// Same-socket ordering: wait for receipt before posting via HTTP.
-	send(tWriter{t, ws}, v1.Message("node.metrics.v3", id, auth.Random(), batch))
-	if resp := receive(t, ws); resp.Type != "node.metrics.receipt" {
-		t.Fatalf("expected receipt, got %+v", resp)
-	}
-	encoded, err := json.Marshal(batch)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req, err := http.NewRequest("POST", f.server.URL+"/api/v1/agents/metrics", strings.NewReader(string(encoded)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Authorization", "Bearer "+token)
-	req.Header.Set("Content-Type", "application/json")
-	postRes, err := f.server.Client().Do(req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	postBody := read(postRes)
-	if postRes.StatusCode != 200 {
-		t.Fatalf("agent metrics POST failed: %d %s", postRes.StatusCode, postBody)
+	message := v1.Message("node.metrics.v3", id, auth.Random(), batch)
+	send(tWriter{t, ws}, message)
+	resp := receive(t, ws)
+	var receipt v1.TelemetryReceipt
+	if resp.Type != "node.metrics.receipt" || resp.CorrelationID != message.MessageID || v1.DecodeTelemetry(resp.Payload, &receipt, false) != nil || receipt.AcceptedCount != 3 || len(receipt.DailyTrafficAcks) != 1 {
+		t.Fatalf("invalid WSS receipt: %+v", receipt)
 	}
 	if err := f.store.SaveInventory(ctx, id, v1.NodeInventory{
 		SampledAt: now, OSID: "debian", OSName: "Debian 12", OSVersion: "12",
@@ -293,7 +277,7 @@ func TestPublicVisitorsShareDemandAndReceiveWSSDelta(t *testing.T) {
 	id, key := f.enroll()
 	private, _ := f.enroll()
 	other, _ := f.enroll()
-	conn := f.socket(id, f.token(id, key), v1.TelemetryCapability)
+	conn := f.socket(id, f.token(id, key), v1.TelemetryCapability, v1.TelemetryWebSocketCapability)
 	ready := receive(t, conn)
 	var cfg v1.TelemetryReady
 	if err := v1.DecodeTelemetry(ready.Payload, &cfg, false); err != nil || cfg.Settings == nil {
@@ -592,5 +576,45 @@ func TestStatusDetailSkipsOtherNodesBeforeEnqueue(t *testing.T) {
 	frame, send := (statusScope{node: "C"}).project(snap)
 	if !send || !frame.final || frame.event != "withdrawn" {
 		t.Fatal("withdrawal", frame)
+	}
+}
+
+func nextSSE(t *testing.T, r *bufio.Reader) (string, string) {
+	t.Helper()
+	type frame struct {
+		kind, data string
+		err        error
+	}
+	result := make(chan frame, 1)
+	go func() {
+		var f frame
+		for {
+			line, err := r.ReadString('\n')
+			if err != nil {
+				f.err = err
+				result <- f
+				return
+			}
+			if line == "\n" {
+				result <- f
+				return
+			}
+			if strings.HasPrefix(line, "event: ") {
+				f.kind = strings.TrimSpace(strings.TrimPrefix(line, "event: "))
+			}
+			if strings.HasPrefix(line, "data: ") {
+				f.data = strings.TrimSpace(strings.TrimPrefix(line, "data: "))
+			}
+		}
+	}()
+	select {
+	case f := <-result:
+		if f.err != nil {
+			t.Fatal(f.err)
+		}
+		return f.kind, f.data
+	case <-time.After(3 * time.Second):
+		t.Fatal("event did not arrive within 3 seconds")
+		return "", ""
 	}
 }

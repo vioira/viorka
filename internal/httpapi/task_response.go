@@ -96,6 +96,8 @@ func taskOperationName(operation string) string {
 		return "检查引擎"
 	case "engine.recover":
 		return "核对可恢复的托管引擎"
+	case "engine.singbox.users":
+		return "同步共享授权与计量"
 	default:
 		return operation
 	}

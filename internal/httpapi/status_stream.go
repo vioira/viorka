@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -420,4 +421,19 @@ func (a *api) runStatusBroadcast(ctx context.Context, repo statusRepository, b *
 		}
 	}
 	return nil
+}
+
+func streamFrame(w http.ResponseWriter, frame string) bool {
+	rc := http.NewResponseController(w)
+	if rc.SetWriteDeadline(time.Now().Add(5*time.Second)) != nil {
+		return false
+	}
+	if _, err := io.WriteString(w, frame); err != nil {
+		return false
+	}
+	return rc.Flush() == nil
+}
+func streamJSON(w http.ResponseWriter, event string, value any) bool {
+	b, err := json.Marshal(value)
+	return err == nil && streamFrame(w, "event: "+event+"\ndata: "+string(b)+"\n\n")
 }

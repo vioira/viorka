@@ -23,7 +23,7 @@ func constraint(err error) error {
 	return err
 }
 func (s *Store) Accounts(ctx context.Context, limit int, after string) ([]auth.Account, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,CASE WHEN is_member=1 THEN 'member' ELSE role END,'active','' FROM users WHERE disabled=0 AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
+	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,role,'active','' FROM users WHERE disabled=0 AND role!='member' AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -165,8 +165,14 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 		if e = protectAdmin(ctx, tx, id); e != nil {
 			return e
 		}
-		if _, e = tx.ExecContext(ctx, `UPDATE users SET disabled=1 WHERE id=?`, id); e != nil {
-			return e
+		updated, err := tx.ExecContext(ctx, `UPDATE users SET disabled=1 WHERE id=? AND role!='member'`, id)
+		if err != nil {
+			return err
+		}
+		if count, err := updated.RowsAffected(); err != nil {
+			return err
+		} else if count != 1 {
+			return auth.ErrNotFound
 		}
 		if _, e = tx.ExecContext(ctx, `UPDATE login_history SET ended_at=?,end_reason='account_disabled' WHERE user_id=? AND ended_at=''`, now(), id); e != nil {
 			return e
@@ -174,6 +180,9 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 		if _, e = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=?`, id); e != nil {
 			return e
 		}
+	}
+	if e = s.syncMemberGrants(ctx, tx); e != nil {
+		return e
 	}
 	if e = audit(ctx, tx, actor, "user.remove", "user", id); e != nil {
 		return e
@@ -191,7 +200,7 @@ func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 			return e
 		}
 	}
-	r, e := tx.ExecContext(ctx, `UPDATE users SET role=? WHERE id=? AND disabled=0 AND is_member=0`, role, id)
+	r, e := tx.ExecContext(ctx, `UPDATE users SET role=? WHERE id=? AND disabled=0 AND role!='member'`, role, id)
 	if e != nil {
 		return e
 	}

@@ -19,7 +19,7 @@ type presenceAssignment struct {
 
 func presenceAssignments(ctx context.Context, tx *sql.Tx, engine string) (map[string]presenceAssignment, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT a.service_id,u.id,u.username,a.assigned_at
-        FROM (`+quotaBindings+`) a JOIN users u ON u.id=a.user_id WHERE a.engine_id=?`, engine)
+        FROM (`+quotaBindings+`) a JOIN users u ON u.id=a.user_id WHERE a.engine_id=? AND (a.kind!='relay' OR EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=a.service_id AND r.quota_user_id=a.user_id))`, engine)
 	if err != nil {
 		return nil, err
 	}

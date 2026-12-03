@@ -8,7 +8,7 @@ export interface PanelSettings {
   panel_name: string;
   public_origin: string;
   heartbeat_timeout_seconds: number;
-  sse: boolean;
+  realtime_updates: boolean;
   offline_alert_minutes: number;
   auto_backup: boolean;
 }

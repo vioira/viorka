@@ -60,9 +60,14 @@ export const originMigrationLabels = {
   upgrade_required: '地址迁移需升级 Agent',
 } as const;
 
+const engineRecoveryStates = ['unsupported', 'disconnected', 'ready'] as const;
+export type EngineRecoveryState = (typeof engineRecoveryStates)[number];
+
 export type NodeRecord = {
   cpu_cores?: number;
   certificate_capable?: boolean;
+  singbox_users_capable?: boolean;
+  engine_recovery_state?: EngineRecoveryState;
   domain?: string;
   categories?: import('./public-status').Category[];
   billing?: NodeBilling;
@@ -144,6 +149,9 @@ export function parseNode(value: unknown): NodeRecord {
         (item.cpu_cores as number) < 1 ||
         (item.cpu_cores as number) > 65536)) ||
     (item.certificate_capable !== undefined && typeof item.certificate_capable !== 'boolean') ||
+    (item.singbox_users_capable !== undefined && typeof item.singbox_users_capable !== 'boolean') ||
+    (item.engine_recovery_state !== undefined &&
+      !engineRecoveryStates.some((state) => state === item.engine_recovery_state)) ||
     (item.domain !== undefined && typeof item.domain !== 'string') ||
     (item.billing !== undefined && !isNodeBilling(item.billing)) ||
     (item.uptime_seconds === undefined) !== (item.uptime_sampled_at === undefined) ||

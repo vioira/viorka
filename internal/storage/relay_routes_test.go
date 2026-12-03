@@ -21,7 +21,7 @@ import (
 func relayFixture(t *testing.T) (*Store, proxy.RelayRoute, subscription.Edit) {
 	t.Helper()
 	s, edit := publishedSubscriptionFixture(t)
-	if _, err := s.db.Exec(`UPDATE engines SET node_id='other' WHERE id='realm'`); err != nil {
+	if _, err := s.db.Exec(`UPDATE engines SET node_id='other' WHERE id='realm'; UPDATE nodes SET relay_admission_capable=1 WHERE id='other'`); err != nil {
 		t.Fatal(err)
 	}
 	landing, err := s.RelayLanding(t.Context(), "admin", "sing", "one")
@@ -61,7 +61,7 @@ func reviewRelay(r proxy.RelayRoute, key string) proxy.RelayPublishRequest {
 }
 func replyRelay(t *testing.T, s *Store, task string, expected int, status string) {
 	t.Helper()
-	d, err := s.ClaimEngines(t.Context(), "other")
+	d, err := s.ClaimEngineCapabilities(t.Context(), "other", []string{v1.EngineRelayAdmissionCapability}, false)
 	if err != nil || d == nil || task != d.TaskID || len(d.Engine.Services) != expected || d.Engine.AllowUnreachable {
 		t.Fatalf("unexpected dispatch %+v, %v", d, err)
 	}
@@ -116,7 +116,7 @@ func TestRelayPublicationAndWithdrawal(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit.RuleIDs = append(edit.RuleIDs, loon.ID, subscription.Shadowrocket, subscription.QuantumultX, subscription.Surge, subscription.Stash, subscription.Generic)
-	_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	_, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -354,7 +354,7 @@ func TestRelaySwitchPausesBeforeDispatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	edit.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
-	_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	_, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -448,9 +448,17 @@ func TestRelayCleanupAfterLandingGrantLoss(t *testing.T) {
 	}
 
 	passPublicProbe(t, s, r)
-	edit.Services = append(edit.Services, subscription.ServiceRef{NodeID: "other", EngineID: "realm", ServiceID: r.ID})
-	_, token, err := s.SaveSubscription(ctx, "operator", "", edit)
+	sub, token, err := createTestSub(ctx, s, "operator", edit)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.UpdateMemberAllocation(ctx, "admin", sub.UserID, auth.MemberEdit{
+		Version: 1,
+		AllocationInput: auth.AllocationInput{
+			RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1},
+			RelayRouteIDs: []string{r.ID},
+		},
+	}); err != nil {
 		t.Fatal(err)
 	}
 	out, err := s.FetchSubscription(ctx, token, "client", "mihomo")
@@ -487,7 +495,7 @@ func TestRelayRestoredBackupRetainsHistoryAndIsolatesDistribution(t *testing.T) 
 
 	passPublicProbe(t, s, r)
 	edit.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
-	item, old, err := s.SaveSubscription(ctx, "admin", "", edit)
+	item, old, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -590,7 +598,7 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 
 			passPublicProbe(t, s, r)
 			edit.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
-			_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+			_, token, err := createTestSub(ctx, s, "admin", edit)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -767,43 +775,16 @@ func TestRelayLandingSelection(t *testing.T) {
 	}
 }
 
-func TestRelayBindingTransportMigration(t *testing.T) {
+func TestRelayBindingTransportConstraint(t *testing.T) {
 	s, r, _ := relayFixture(t)
-	migration := "../../migrations/0050_realm_udp"
-	if s.postgres {
-		migration = "../../migrations/postgres/0029_realm_udp"
-	}
-	down, err := os.ReadFile(migration + ".down.sql")
-	if err != nil {
+	if _, err := s.db.Exec(`INSERT INTO relay_public_bindings(host,port,route_id,transport) VALUES('edge.example',443,?,'tcp')`, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	up, err := os.ReadFile(migration + ".up.sql")
-	if err != nil {
+	if _, err := s.db.Exec(`INSERT INTO relay_public_bindings(host,port,route_id,transport) VALUES('edge.example',443,?,'udp')`, r.ID); err != nil {
 		t.Fatal(err)
 	}
-	tx, err := s.db.BeginTx(t.Context(), nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(string(down)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`INSERT INTO relay_public_bindings(host,port,route_id) VALUES('edge.example',443,?)`, r.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(string(up)); err != nil {
-		t.Fatal(err)
-	}
-	var network string
-	if err := tx.QueryRow(`SELECT transport FROM relay_public_bindings WHERE route_id=?`, r.ID).Scan(&network); err != nil || network != "tcp" {
-		t.Fatal("legacy binding was not restored as TCP", network, err)
-	}
-	if _, err := tx.Exec(`INSERT INTO relay_public_bindings(host,port,route_id,transport) VALUES('edge.example',444,?,'udp')`, r.ID); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(string(down)); err == nil {
-		t.Fatal("downgrade accepted a UDP reservation")
+	if _, err := s.db.Exec(`INSERT INTO relay_public_bindings(host,port,route_id,transport) VALUES('edge.example',444,?,'invalid')`, r.ID); err == nil {
+		t.Fatal("accepted invalid binding transport")
 	}
 }
 
@@ -898,7 +879,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 			passPublicProbe(t, s, r)
 			sub.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
 			sub.RuleIDs = []string{subscription.Generic}
-			item, token, err := s.SaveSubscription(ctx, "admin", "", sub)
+			item, token, err := createTestSub(ctx, s, "admin", sub)
 			if err != nil || len(item.Services) != 1 || item.Services[0].Protocol != protocol {
 				t.Fatal("incorrect relayed subscription protocol", err)
 			}
@@ -937,20 +918,15 @@ func TestRelayLandingProtocols(t *testing.T) {
 				direct := sub
 				direct.Name = "SS 双入口"
 				direct.Services = []subscription.ServiceRef{{NodeID: "node", EngineID: e.ID, ServiceID: svc.ID}}
-				selected, link, err := s.SaveSubscription(ctx, "admin", "", direct)
-				if err != nil {
-					t.Fatal(err)
-				}
-				member := auth.Account{ID: "ss-member", Username: "ss-member"}
-				assign := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionIDs: []string{selected.ID}}
-				var conflict *proxy.RelayBillingConflict
-				if err = s.CreateMember(ctx, "admin", member, "hash", assign); !errors.As(err, &conflict) || conflict.RouteID != r.ID || conflict.Reason != "shared" {
+				assign := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, RelayRouteIDs: []string{r.ID}}
+				if _, _, err = createTestMember(ctx, s, "admin", "ss-member", "ss-member", assign, &direct); !errors.Is(err, auth.ErrConflict) {
 					t.Fatal("expected existing relay distribution to block assignment", err)
 				}
 				if err = s.DeleteSubscription(ctx, "admin", item.ID, item.Version); err != nil {
 					t.Fatal(err)
 				}
-				if err = s.CreateMember(ctx, "admin", member, "hash", assign); err != nil {
+				_, link, err := createTestMember(ctx, s, "admin", "ss-member", "ss-member", assign, &direct)
+				if err != nil {
 					t.Fatal(err)
 				}
 				result, err := s.FetchSubscription(ctx, link, "", subscription.Generic)

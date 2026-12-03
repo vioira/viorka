@@ -14,14 +14,11 @@ import (
 func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	item, _, err := s.SaveSubscription(ctx, "admin", "", edit)
+	if _, err := s.db.Exec(`UPDATE users SET role='member' WHERE id='viewer'`); err != nil {
+		t.Fatal(err)
+	}
+	item, _, err := createSubForExistingMember(ctx, s, "admin", "viewer", edit)
 	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(`UPDATE users SET is_member=1 WHERE id='viewer'`); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(`INSERT INTO member_subscriptions(subscription_id,user_id,created_at,token_encrypted) VALUES(?,'viewer',?,'')`, item.ID, now()); err != nil {
 		t.Fatal(err)
 	}
 	if path, err := s.RelayLanding(ctx, "admin", "sing", "one"); err != nil || path.BillingOwner == "" {
@@ -36,11 +33,11 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 		t.Fatal("missing dedicated service relay action", err)
 	}
 	edit.Name = "another"
-	if _, _, err = s.SaveSubscription(ctx, "admin", "", edit); !errors.Is(err, subscription.ErrConflict) {
+	if _, _, err = createTestSub(ctx, s, "admin", edit); !errors.Is(err, subscription.ErrConflict) {
 		t.Fatalf("sharing an assigned service: %v", err)
 	}
 	edit.Services[0].ServiceID = "two"
-	other, _, err := s.SaveSubscription(ctx, "admin", "", edit)
+	other, _, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -75,22 +72,21 @@ func TestMemberRelayExcludedFromSubscriptions(t *testing.T) {
 	}
 	passPublicProbe(t, s, route)
 	edit.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: route.ID}}
-	sub, _, err := s.SaveSubscription(ctx, "admin", "", edit)
+	sub, _, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	user := auth.Account{ID: "member", Username: "member"}
 	allocation := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, RelayRouteIDs: []string{route.ID}}
-	if err = s.CreateMember(ctx, "admin", user, "hash", allocation); !errors.Is(err, auth.ErrConflict) {
+	if _, _, err = createTestMember(ctx, s, "admin", "member", "member", allocation, nil); !errors.Is(err, auth.ErrConflict) {
 		t.Fatalf("assigned a shared relay: %v", err)
 	}
 	if err = s.DeleteSubscription(ctx, "admin", sub.ID, sub.Version); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.CreateMember(ctx, "admin", user, "hash", allocation); err != nil {
+	if _, _, err = createTestMember(ctx, s, "admin", "member", "member", allocation, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err = s.SaveSubscription(ctx, "admin", "", edit); !errors.Is(err, subscription.ErrConflict) {
+	if _, _, err = createTestSub(ctx, s, "admin", edit); !errors.Is(err, subscription.ErrConflict) {
 		t.Fatalf("exported a dedicated relay: %v", err)
 	}
 }
@@ -98,16 +94,14 @@ func TestMemberRelayExcludedFromSubscriptions(t *testing.T) {
 func TestMemberLandingRelayExport(t *testing.T) {
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
-	sub, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	input := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}}
+	sub, token, err := createTestMember(ctx, s, "admin", "alice", "alice", input, &edit)
 	if err != nil {
 		t.Fatal(err)
 	}
-	input := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionIDs: []string{sub.ID}}
-	if err = s.CreateMember(ctx, "admin", auth.Account{ID: "alice", Username: "alice"}, "hash", input); err != nil {
-		t.Fatal(err)
-	}
+	_ = sub
 	allocation, err := s.MemberAllocation(ctx, "admin", "alice")
-	if err != nil || len(allocation.RelayRoutes) != 1 || allocation.RelayRoutes[0].ID != r.ID || len(allocation.RelayRouteIDs) != 0 {
+	if err != nil || len(allocation.RelayRoutes) != 0 || len(allocation.RelayRouteIDs) != 0 {
 		t.Fatal(allocation, err)
 	}
 	// This second entry is created after the subscription assignment.
@@ -118,11 +112,12 @@ func TestMemberLandingRelayExport(t *testing.T) {
 	if _, err = s.SaveRelay(ctx, "admin", "", second); err != nil {
 		t.Fatal(err)
 	}
-	input.SubscriptionIDs = nil
 	input.RelayRouteIDs = []string{r.ID}
-	var conflict *proxy.RelayBillingConflict
-	if err = s.CreateMember(ctx, "admin", auth.Account{ID: "bob", Username: "bob"}, "hash", input); !errors.As(err, &conflict) || conflict.RouteID != r.ID {
+	if _, err = s.UpdateMemberAllocation(ctx, "admin", "alice", auth.MemberEdit{Version: allocation.Version, AllocationInput: input}); err != nil {
 		t.Fatal(err)
+	}
+	if _, _, err = createTestMember(ctx, s, "admin", "bob", "bob", input, nil); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("second user claimed assigned entry", err)
 	}
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "inherited"))
 	if err != nil {

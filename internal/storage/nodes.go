@@ -19,7 +19,9 @@ import (
 const nodeSelect = `SELECT id,name,domain,kind,state,coalesce(last_seen_at,''),coalesce(os,''),
   coalesce(arch,''),coalesce(agent_version,''),coalesce(inventory_json,''),
   geo_country_code,geo_subdivision,geo_city,origin_migration,uptime_seconds,uptime_sampled_at,
-  billing_revision,price_minor,coalesce(currency,''),period_months,rental_expires_at,observed_cpu_cores,certificate_capable FROM nodes`
+  billing_revision,price_minor,coalesce(currency,''),period_months,rental_expires_at,observed_cpu_cores,certificate_capable,singbox_users_capable,
+  CASE WHEN coalesce(os,'')!='linux' OR engine_capable=0 OR engine_recovery_capable=0 THEN 'unsupported'
+    WHEN state!='online' OR agent_management_connected=0 THEN 'disconnected' ELSE 'ready' END FROM nodes`
 
 func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	var n inventory.Node
@@ -27,7 +29,7 @@ func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	var minor *int64
 	err := row.Scan(&n.ID, &n.Name, &n.Domain, &n.Kind, &n.State, &n.LastSeenAt, &n.OS, &n.Arch, &n.AgentVersion, &raw,
 		&n.Location.CountryCode, &n.Location.Subdivision, &n.Location.City, &n.OriginMigration,
-		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable)
+		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable, &n.SingboxUsersCapable, &n.RecoveryState)
 	if err == nil {
 		n.Billing.SetMinorUnits(minor)
 		if raw != "" {
@@ -60,24 +62,19 @@ func (s *Store) Nodes(ctx context.Context, limit int, after string) ([]inventory
 	return items, s.loadNodeCategories(ctx, items)
 }
 
-// MetricNodeStates selects only the authorized list membership and management state.
-// A range keeps legacy list subscriptions bounded; explicit IDs select visible cards.
-func (s *Store) MetricNodeStates(ctx context.Context, through string, ids []string) ([]inventory.NodeState, error) {
+// MetricNodeStates selects management state for the nodes visible to the client.
+func (s *Store) MetricNodeStates(ctx context.Context, ids []string) ([]inventory.NodeState, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
 	if len(ids) > monitoring.MaxNodes {
 		return nil, auth.ErrInvalid
 	}
-	var args []any
-	condition := "id<=?"
-	if len(ids) > 0 {
-		condition = "id IN (" + placeholders(len(ids)) + ")"
-		for _, id := range ids {
-			args = append(args, id)
-		}
-	} else {
-		args = append(args, through)
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
 	}
-	args = append(args, monitoring.MaxNodes+1)
-	rows, err := s.db.QueryContext(ctx, "SELECT id,state FROM nodes WHERE "+condition+" ORDER BY id LIMIT ?", args...)
+	rows, err := s.db.QueryContext(ctx, "SELECT id,state FROM nodes WHERE id IN ("+placeholders(len(ids))+") ORDER BY id", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -90,9 +87,6 @@ func (s *Store) MetricNodeStates(ctx context.Context, through string, ids []stri
 		}
 		out = append(out, n)
 	}
-	if len(out) > monitoring.MaxNodes {
-		return nil, auth.ErrInvalid
-	}
 	return out, rows.Err()
 }
 
@@ -103,9 +97,9 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 		return err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, `UPDATE nodes SET state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
+	r, err := tx.ExecContext(ctx, `UPDATE nodes SET relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
  origin_migration=CASE WHEN origin_migration='' THEN '' WHEN ?=0 THEN 'upgrade_required'
- WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, now(), h.OS, h.Arch, h.AgentVersion, h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.EngineCapability), slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
+ WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, h.OS == "linux" && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), h.OS == "linux" && slices.Contains(h.Capabilities, v1.EngineUserCapability), h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.EngineCapability) && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.EngineCapability), slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
 	if err != nil {
 		return err
 	}
@@ -116,6 +110,11 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	// A reconnecting worker can immediately reconcile the immutable update
 	// receipt. Re-delivery preserves the original attempt and deadline.
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET lease_until=NULL WHERE node_id=? AND task_type='agent.update' AND state IN ('dispatched','accepted')`, node); err != nil {
+		return err
+	}
+	// A new session rechecks the live identities and their meter before export.
+	// An identical sing-box batch proves the current configuration without a restart.
+	if _, err = tx.ExecContext(ctx, `UPDATE shared_user_grants SET observed_revision=0,next_check='' WHERE engine_id IN (SELECT id FROM engines WHERE node_id=?) AND (linked=1 OR observed_present=1)`, node); err != nil {
 		return err
 	}
 	// Reconnects fence an interrupted certificate mutation. The current
@@ -233,10 +232,9 @@ func (s *Store) DeleteNode(ctx context.Context, actor, id string) error {
 	}
 	if err = tx.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM engines WHERE node_id=? AND ownership!='managed') OR
-		EXISTS(SELECT 1 FROM proxy_services WHERE node_id=?) OR
-		EXISTS(SELECT 1 FROM relay_rules WHERE source_node_id=? OR destination_node_id=?) OR
 		EXISTS(SELECT 1 FROM config_revisions WHERE node_id=? AND resource_kind!='engine') OR
-		EXISTS(SELECT 1 FROM deployments WHERE node_id=?) OR EXISTS(SELECT 1 FROM relay_routes r JOIN engines e ON (e.id=r.engine_id OR e.id=r.landing_engine_id OR e.id=(SELECT json_extract(p.path_json,'$.landing_engine_id') FROM relay_publications p WHERE p.route_id=r.id AND p.revision=r.target_revision)) WHERE r.deleted=0 AND e.node_id=?)`, id, id, id, id, id, id, id).Scan(&referenced); err != nil {
+		EXISTS(SELECT 1 FROM (`+relayBillingPaths+`) p JOIN relay_routes r ON r.id=p.id
+		    JOIN engines e ON e.id=r.engine_id OR e.id=p.engine_id WHERE e.node_id=?)`, id, id, id).Scan(&referenced); err != nil {
 		return err
 	}
 	if referenced {

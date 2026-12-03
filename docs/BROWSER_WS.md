@@ -1,6 +1,6 @@
 # 浏览器统一 WebSocket
 
-已登录控制台（`AuthenticatedLayout` 下的 `RealtimeProvider`）统一复用单条 `GET /api/v1/ws` 连接（子协议 `viorka.browser.v1`），在同连接上承载允许列表内的 JSON RPC 与多路实时订阅。Agent 管理通道仍独立使用 `/api/v1/agents/ws`；历史 SSE 端点 `/api/v1/events`、`/api/v1/metrics/events` 保留兼容；公开状态页独立使用 `/api/v1/status/events`。
+已登录控制台（`AuthenticatedLayout` 下的 `RealtimeProvider`）统一复用单条 `GET /api/v1/ws` 连接（子协议 `viorka.browser.v1`），在同连接上承载允许列表内的 JSON RPC 与多路实时订阅。Agent 管理通道仍独立使用 `/api/v1/agents/ws`。公开状态页独立使用 `/api/v1/status/events`。
 
 ## 握手、限流与配额
 
@@ -52,7 +52,7 @@
 | 订阅项 | 推送事件 | 合并与刷新策略 |
 | --- | --- | --- |
 | 业务变更（`node`/`engine`/`changes`） | `event`（`change` / `ready`） | 经 `internal/realtime.Hub` 过滤合并；选中引擎附带配置摘要，恢复核对页按 `changes: [{"kind":"recovery","all":true}]` 增量更新；队列溢出（>256）发送 `ready` 触发全量重同步 |
-| 实时指标（`scope` + `generation`） | `metrics` | 节点列表按视口内的卡片以重复的 `id` 参数订阅摘要，保留 `through` 范围作为兼容入口；列表增量仅包含有变化的节点及移除 ID；`live` 视图 2 秒合批，其余视图 5 秒合批；客户端丢弃旧 `generation` 帧；页面隐藏时暂停 |
+| 实时指标（`scope` + `generation`） | `metrics` | 节点列表按视口内的卡片以重复的 `id` 参数订阅摘要，节点详情使用 `node` 和 `view`；列表增量仅包含有变化的节点及移除 ID；`live` 视图 2 秒合批，其余视图 5 秒合批；客户端丢弃旧 `generation` 帧；页面隐藏时暂停 |
 | 首页总览（`overview`） | `overview`、`overview_traffic` | 统计最多每 5 秒查询一次，日流量趋势（`day`/`week`/`month`）最多每 60 秒查询一次；单项失败发 `*_error` |
 | 命名视图（`views`） | 同名事件 / `*_error` | 每连接每类至多 1 项，携带独立 `generation` |
 
@@ -65,7 +65,7 @@
 | `metric_trends` | `node`、`range`（`1h`/`6h`/`24h`/`2d`/`7d`） | 历史桶提交后最多每 30 秒刷新一次 |
 | `minute_history` | `node`、`range: "10m"` | 最多每 60 秒更新；首帧 `reset: true`，后续增量推送 `points` 与移出的 `removed` |
 
-- 系统设置中的 `sse` 开关同时控制 WS 自动推送：关闭后暂停后台推送并释放采样需求，但首读快照、翻页、手动刷新与配置 RPC 仍可正常执行。
+- 系统设置的 `realtime_updates` 控制 WS 后台推送和公开状态页实时更新。关闭后释放采样需求，控制台首读快照、翻页、手动刷新与配置 RPC 继续可用。
 - 业务 Hub 非持久化且不承诺事件回放；重连后客户端重新握手、恢复订阅并按最新快照校准状态，不覆盖表单未保存输入。
 
 订阅 `{"kind":"agent_update_result","all":true}` 后，控制台收到 Agent 更新终态对应的 `tasks` 变更帧，含已提交的任务结果。重连及刷新时可用 `getAgentUpdate` 读取该节点最近一次更新记录。

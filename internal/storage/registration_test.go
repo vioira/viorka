@@ -6,7 +6,6 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -164,7 +163,7 @@ func TestBatchRegistrationLifecycleAndRollback(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestBatchRegistrationSnapshotAndDown(t *testing.T) {
+func TestBatchRegistrationSnapshot(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()
 	a := auth.NewAgents(s)
@@ -194,17 +193,7 @@ func TestBatchRegistrationSnapshotAndDown(t *testing.T) {
 	if _, err = auth.NewAgents(restored).Register(ctx, request); !errors.Is(err, auth.ErrUnauthorized) {
 		t.Fatal(err)
 	}
-	down, err := os.ReadFile("../../migrations/0020_node_registration.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(string(down)); err != nil {
-		t.Fatal(err)
-	}
-	var count int
-	if err = s.db.QueryRow(`SELECT count(*) FROM sqlite_master WHERE name IN ('node_registrations','node_registration_tokens')`).Scan(&count); err != nil || count != 0 {
-		t.Fatal(count, err)
-	}
+
 }
 func TestRenameNodeCASAuditAndIdentity(t *testing.T) {
 	s := testStore(t)

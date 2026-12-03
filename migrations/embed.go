@@ -2,12 +2,12 @@ package migrations
 
 import "embed"
 
-// Files is the immutable, ordered schema history shipped with the server.
+// Files contains the SQLite baseline and subsequent ordered migrations.
 //
 //go:embed *.up.sql
 var Files embed.FS
 
-// PostgresFiles is the PostgreSQL schema history.
+// PostgresFiles contains the corresponding PostgreSQL baseline and migrations.
 //
 //go:embed postgres/*.up.sql
 var PostgresFiles embed.FS

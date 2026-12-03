@@ -170,6 +170,9 @@ func (r *TelemetryRecorder) Accept(batch v1.TelemetryBatch, now time.Time, repor
 }
 func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, reportSeconds uint64, onAccepted func() error) (v1.TelemetryReceipt, error) {
 	reply := v1.TelemetryReceipt{BatchID: batch.BatchID, State: "rejected", ErrorCode: "invalid_batch"}
+	if len(batch.History) != 0 {
+		return reply, v1.ErrTelemetryPayload
+	}
 	if err := batch.ValidateIdentity(batch.NodeID, now, reportSeconds); err != nil {
 		return reply, err
 	}
@@ -201,22 +204,21 @@ func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, repor
 		c.Sequence = seq
 		c.SampledAt = at.UnixMilli()
 		accepted++
-		if group == "fast" || group == "full" {
-			touched[at.UTC().Truncate(30*time.Second).Unix()] = true
-		}
 		return true
 	}
 	for _, f := range batch.Fast {
 		if admit("fast", f.Sequence, f.SampledAt) {
+			touched[f.SampledAt.UTC().Truncate(30*time.Second).Unix()] = true
 			if err := findBucket(&next, f.SampledAt).AddFast(f); err != nil {
 				return reply, err
 			}
 		}
 	}
 	for _, f := range batch.Full {
-		if !admit("full", f.Sequence, f.SampledAt) {
+		if !admit("full", f.Sequence, f.SampledAt) || f.UserTrafficOnly {
 			continue
 		}
+		touched[f.SampledAt.UTC().Truncate(30*time.Second).Unix()] = true
 		if err := findBucket(&next, f.SampledAt).AddFull(f); err != nil {
 			return reply, err
 		}

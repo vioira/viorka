@@ -2,12 +2,11 @@ import { Save, ShieldCheck, Trash2, UserMinus } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Session } from '@/api/auth';
-import { type Account, changeUserRole, type Role, removeUser } from '@/api/users';
+import { type Account, changeUserRole, removeUser, type TeamRole } from '@/api/users';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
-import MemberAllocationDrawer from './MemberAllocationDrawer';
 
 export default function AccountActions({
   account,
@@ -20,7 +19,7 @@ export default function AccountActions({
 }) {
   const [removeOpen, setRemoveOpen] = useState(false);
   const [roleOpen, setRoleOpen] = useState(false);
-  const [role, setRole] = useState<Role>(account.role);
+  const [role, setRole] = useState<TeamRole>(account.role);
   const [pending, setPending] = useState(false);
   const [, setError] = useToastFeedback('error');
   const navigate = useNavigate();
@@ -45,10 +44,7 @@ export default function AccountActions({
   }
   return (
     <div className="flex flex-wrap items-center gap-2">
-      {account.role === 'member' && account.status === 'active' && (
-        <MemberAllocationDrawer account={account} session={session} onSaved={onChange} />
-      )}
-      {account.role !== 'member' && account.status === 'active' && (
+      {account.status === 'active' && (
         <Dialog
           open={roleOpen}
           onOpenChange={(open) => {
@@ -85,7 +81,7 @@ export default function AccountActions({
               <SegmentedControl
                 label="角色"
                 value={role}
-                onValueChange={(value) => setRole(value as Role)}
+                onValueChange={(value) => setRole(value as TeamRole)}
                 options={[
                   { value: 'admin', label: '管理员' },
                   { value: 'operator', label: '操作员' },

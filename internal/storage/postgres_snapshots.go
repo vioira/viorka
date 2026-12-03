@@ -39,7 +39,7 @@ func (s *Store) backupPostgres(ctx context.Context, path string) (err error) {
 		return err
 	}
 	defer dest.Rollback()
-	if _, err = dest.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT PRIMARY KEY,sha256 TEXT NOT NULL)`); err != nil {
+	if _, err = dest.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT NOT NULL PRIMARY KEY,sha256 TEXT NOT NULL)`); err != nil {
 		return err
 	}
 	files, err := migrations.Files.ReadDir(".")

@@ -108,8 +108,10 @@ func (g *Gateway) Close() {
 	g.wg.Wait()
 }
 func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node string, expires time.Time) {
-	ctx, cancel := context.WithDeadline(r.Context(), expires)
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	deadline := time.AfterFunc(time.Until(expires), cancel)
+	defer deadline.Stop()
 	// Subscribe before rechecking the credential and performing the initial claim.
 	// A commit racing the handshake remains in the bounded subscription.
 	var changes *realtime.Subscription
@@ -231,7 +233,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	var h v1.Hello
 	select {
 	case e := <-incoming:
-		if e.Type != "system.hello" || v1.Decode(e.Payload, &h) != nil || !slices.Contains(h.ProtocolVersions, v1.Version) || len(h.Capabilities) > 32 || len(h.AgentVersion) > 64 || len(h.OS) > 64 || len(h.Arch) > 64 {
+		if e.Type != "system.hello" || v1.Decode(e.Payload, &h) != nil || !slices.Contains(h.ProtocolVersions, v1.Version) || len(h.Capabilities) > 40 || len(h.AgentVersion) > 64 || len(h.OS) > 64 || len(h.Arch) > 64 {
 			return
 		}
 	case <-ctx.Done():
@@ -320,7 +322,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		g.mu.Unlock()
 	}
 	var telemetry *telemetrySession
-	if g.telemetry != nil && slices.Contains(h.Capabilities, v1.TelemetryCapability) {
+	if g.telemetry != nil && slices.Contains(h.Capabilities, v1.TelemetryCapability) && slices.Contains(h.Capabilities, v1.TelemetryWebSocketCapability) {
 		repo, ok := g.repo.(telemetryRepository)
 		if !ok {
 			return
@@ -330,9 +332,11 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		g.mu.Unlock()
 		telemetry = &telemetrySession{
 			activationAck:             slices.Contains(h.Capabilities, v1.TelemetryActivationCapability),
+			userTraffic:               h.OS == "linux" && (slices.Contains(h.Capabilities, v1.EngineUserCapability) || slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability)),
 			serviceActivity:           h.OS == "linux" && slices.Contains(h.Capabilities, v1.EngineServiceActivityCapability),
 			resourcesSupported:        h.OS == "linux" && slices.Contains(h.Capabilities, v1.ResourceCapability),
 			slowUptimeSupported:       g.telemetry.UptimeEnabled() && slices.Contains(h.Capabilities, v1.SlowUptimeCapability),
+			historyReplaySupported:    g.telemetry.HistoryReplayEnabled() && slices.Contains(h.Capabilities, v1.TelemetryHistoryCapability),
 			dailyTrafficSupported:     g.telemetry.DailyTrafficEnabled() && slices.Contains(h.Capabilities, v1.DailyTrafficCapability),
 			icmpProbes:                slices.Contains(h.Capabilities, v1.ICMPProbeCapability),
 			expandedTCPProbes:         slices.Contains(h.Capabilities, v1.ExpandedTCPProbeCapability),
@@ -350,6 +354,9 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			return
 		}
 	}
+	renewalEnabled := g.auth.SupportsSessionRenewal() && slices.Contains(h.Capabilities, v1.SessionRenewalCapability) &&
+		(!slices.Contains(h.Capabilities, v1.TelemetryCapability) || telemetry != nil)
+	var renewal gatewaySessionRenewal
 	backupRepo, hasBackupRepo := g.repo.(interface {
 		EngineEndpointBackups(context.Context, string) ([]v1.EngineEndpointBackup, error)
 	})
@@ -374,6 +381,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	tick := time.NewTicker(time.Second)
 	defer tick.Stop()
 	last := time.Now()
+	confirmedOrigin := ""
 	window := time.Now()
 	count := 0
 	for {
@@ -421,7 +429,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				}
 			}
 		case e := <-incoming:
-			metricAdmission := telemetry != nil && e.Type == "node.metrics.v3" && telemetry.demandError(time.Now()) == ""
+			metricAdmission := telemetry != nil && e.Type == "node.metrics.v3" && telemetry.applied
 			if !metricAdmission {
 				count++
 			}
@@ -470,6 +478,28 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				if telemetry == nil || telemetry.demandResult(e, time.Now()) != nil {
 					return
 				}
+			case v1.SessionRenewalProofType:
+				if !renewalEnabled || refreshOrigin() {
+					return
+				}
+				next, err := renewal.accept(ctx, g.auth, node, token, e)
+				if err != nil || !deadline.Stop() {
+					return
+				}
+				oldToken := token
+				token, expires = next.Token, next.ExpiresAt
+				deadline.Reset(time.Until(expires))
+				if telemetry != nil {
+					if err := telemetry.ingress.RotateSession(node, auth.Hash(oldToken), auth.Hash(token), telemetry.generation, expires, time.Now()); err != nil {
+						return
+					}
+					telemetry.token, telemetry.expires = token, expires
+				}
+				reply := v1.Message(v1.SessionRenewedType, node, auth.Random(), v1.SessionRenewed{Token: token, ExpiresAt: expires})
+				reply.CorrelationID = e.MessageID
+				if err = send(reply); err != nil {
+					return
+				}
 			case "node.metrics.v3":
 				if telemetry == nil || telemetry.receive(ctx, g.auth, e, send) != nil {
 					return
@@ -499,8 +529,11 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 					if !ack.OriginMigration || len(h.AppliedOrigin) > 2048 {
 						return
 					}
-					if err = g.repo.ConfirmOrigin(ctx, node, auth.Hash(token), h.AppliedOrigin); err != nil {
-						return
+					if h.AppliedOrigin != confirmedOrigin {
+						if err = g.repo.ConfirmOrigin(ctx, node, auth.Hash(token), h.AppliedOrigin); err != nil {
+							return
+						}
+						confirmedOrigin = h.AppliedOrigin
 					}
 				}
 				last = time.Now()
@@ -546,6 +579,11 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				return
 			}
 			now := time.Now()
+			if renewalEnabled && (telemetry == nil || telemetry.applied) {
+				if err = renewal.push(node, now, expires, send); err != nil {
+					return
+				}
+			}
 			claimDue := (canInspectNode || canManageEngine || canUpdate) && !now.Before(nextClaim)
 			if claimDue || !now.Before(nextAuth) {
 				if _, _, err = g.auth.Authenticate(ctx, token); err != nil {

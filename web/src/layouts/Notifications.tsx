@@ -30,7 +30,7 @@ export default function Notifications({
   const fallback = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const updateVersion = useRef(0);
   const request = useRef<AbortController | null>(null);
-  // Ignore in-flight SSE snapshots of a row while its write is being committed.
+  // Ignore in-flight WebSocket snapshots of a row while its write is being committed.
   const pending = useRef(new Set<string>());
 
   const refresh = useCallback(async () => {

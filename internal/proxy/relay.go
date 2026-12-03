@@ -7,12 +7,14 @@ import (
 )
 
 var (
-	ErrRelayApplied        = errors.New("relay draft already applied")
-	ErrRelayMapping        = errors.New("conflicting public relay mapping")
-	ErrRealmUDPUnavailable = errors.New("node lacks Realm UDP forwarding capability")
-	ErrRelayLanding        = errors.New("landing connection changed or unavailable")
-	ErrRelayRevision       = errors.New("realm instance or draft changed")
-	ErrRelayRule           = errors.New("edit managed relay through its route")
+	ErrRelayApplied              = errors.New("relay draft already applied")
+	ErrRelayMapping              = errors.New("conflicting public relay mapping")
+	ErrRelayAdmissionPending     = errors.New("pending Realm admission or publication")
+	ErrRelayAdmissionUnavailable = errors.New("node lacks per-route Realm connection admission")
+	ErrRealmUDPUnavailable       = errors.New("node lacks Realm UDP forwarding capability")
+	ErrRelayLanding              = errors.New("landing connection changed or unavailable")
+	ErrRelayRevision             = errors.New("realm instance or draft changed")
+	ErrRelayRule                 = errors.New("edit managed relay through its route")
 )
 
 type Endpoint struct {

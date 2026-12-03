@@ -34,17 +34,46 @@ type ServiceEngine struct {
 }
 
 type ServiceListItem struct {
-	ID            string        `json:"id"`
-	Node          ServiceNode   `json:"node"`
-	Engine        ServiceEngine `json:"engine"`
-	Service       Service       `json:"service"`
-	Protocol      string        `json:"protocol"`
-	PresetName    string        `json:"preset_name"`
-	Runtime       string        `json:"runtime" enum:"unknown,running,degraded,stopped,unpublished"`
-	Configuration string        `json:"configuration" enum:"pending_delete,draft,failed,pending,synced,unpublished"`
-	DraftChanged  bool          `json:"draft_changed"`
-	RelayEligible bool          `json:"relay_eligible"`
-	Relays        []RelayRoute  `json:"relays"`
+	ID                           string        `json:"id"`
+	Node                         ServiceNode   `json:"node"`
+	Engine                       ServiceEngine `json:"engine"`
+	Service                      Service       `json:"service"`
+	Protocol                     string        `json:"protocol"`
+	PresetName                   string        `json:"preset_name"`
+	Runtime                      string        `json:"runtime" enum:"unknown,running,degraded,stopped,unpublished"`
+	Configuration                string        `json:"configuration" enum:"pending_delete,draft,failed,pending,synced,unpublished"`
+	DraftChanged                 bool          `json:"draft_changed"`
+	RelayEligible                bool          `json:"relay_eligible"`
+	Relays                       []RelayRoute  `json:"relays"`
+	SharedUsersCapable           bool          `json:"shared_users_capable"`
+	SharedUsersUnsupportedReason string        `json:"shared_users_unsupported_reason,omitempty"`
+	AuthorizedUserCount          int           `json:"authorized_user_count"`
+	ConfirmedUserCount           int           `json:"confirmed_user_count"`
+	PendingUserCount             int           `json:"pending_user_count"`
+}
+
+type ServiceGrantUser struct {
+	UserID          string `json:"user_id"`
+	Username        string `json:"username"`
+	Email           string `json:"email"`
+	Disabled        bool   `json:"disabled"`
+	SubscriptionID  string `json:"subscription_id"`
+	SharedUsers     bool   `json:"shared_users"`
+	GrantVersion    int64  `json:"grant_version"`
+	ObservedVersion int64  `json:"observed_version"`
+	Status          string `json:"status"`
+	Reason          string `json:"reason"`
+	MeterSampledAt  string `json:"meter_sampled_at,omitempty"`
+	MeterGap        bool   `json:"meter_gap,omitempty"`
+	UsedBytes       int64  `json:"used_bytes"`
+}
+
+type ServiceGrants struct {
+	EngineID                     string             `json:"engine_id"`
+	ServiceID                    string             `json:"service_id"`
+	SharedUsersCapable           bool               `json:"shared_users_capable"`
+	SharedUsersUnsupportedReason string             `json:"shared_users_unsupported_reason,omitempty"`
+	Items                        []ServiceGrantUser `json:"items"`
 }
 
 type ServiceCounts struct {

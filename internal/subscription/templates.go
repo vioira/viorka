@@ -85,7 +85,7 @@ func ValidateTemplate(v TemplateEdit) error {
 		}
 	}
 	// Check structure with an explicitly synthetic node; no stored credentials are read.
-	_, _, err := renderTemplateBody(v.Format, v.Body, 7890, previewNodes())
+	_, _, err := renderTemplateBody(ExportClient{format: v.Format}, v.Body, 7890, previewNodes())
 	return err
 }
 func previewNodes() []ClientNode {
@@ -97,11 +97,12 @@ func PreviewTemplate(ctx context.Context, edit TemplateEdit, request TemplateReq
 	}
 	return RenderTemplate(ctx, Template{Format: edit.Format, Body: edit.Body, Replacements: edit.Replacements, Script: edit.Script}, 7890, previewNodes(), request)
 }
-func renderTemplateBody(format, body string, port int, nodes []ClientNode) ([]byte, string, error) {
-	base, contentType, err := renderConfig(format, port, nodes)
+func renderTemplateBody(client ExportClient, body string, port int, nodes []ClientNode) ([]byte, string, error) {
+	base, contentType, err := renderConfig(client, port, nodes)
 	if err != nil {
 		return nil, "", err
 	}
+	format := client.format
 	names := clientNames(nodes, format)
 	encode := func(v any) string { b, _ := json.Marshal(v); return string(b) }
 	direct := "DIRECT"
@@ -189,7 +190,7 @@ func validateConfig(format string, body []byte) error {
 			return fmt.Errorf("%w: 只允许一份 YAML 配置", ErrInvalid)
 		}
 	case Shadowrocket, Generic:
-		return validateShareLinks(body)
+		return validateShareLinks(format, body)
 	case Surge, QuantumultX:
 		return validateProxyList(format, body)
 	case Loon:
@@ -244,7 +245,7 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 	if err := ctx.Err(); err != nil {
 		return Rendered{}, err
 	}
-	body, contentType, err := renderTemplateBody(v.Format, v.Body, port, nodes)
+	body, contentType, err := renderTemplateBody(NewExportClient(v.Format, request), v.Body, port, nodes)
 	if err != nil {
 		return Rendered{}, err
 	}

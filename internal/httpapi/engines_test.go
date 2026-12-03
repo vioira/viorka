@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -84,7 +83,7 @@ func TestEngineHTTPViewerHasNoImplicitNodeAccess(t *testing.T) {
 	}
 }
 
-func TestNodeListAndEventsIncludeInstalledEngineSummary(t *testing.T) {
+func TestNodeListAndBrowserEventsIncludeInstalledEngineSummary(t *testing.T) {
 	f := setup(t, "admin")
 	node, _ := f.enroll()
 	ctx := context.Background()
@@ -96,27 +95,20 @@ func TestNodeListAndEventsIncludeInstalledEngineSummary(t *testing.T) {
 	if err != nil || d == nil {
 		t.Fatal(err)
 	}
-	stream := f.request("GET", "/api/v1/events", nil, true)
-	defer stream.Body.Close()
-	reader := bufio.NewReader(stream.Body)
-	nextSSE(t, reader)
-	nextSSE(t, reader)
+	c := browserTestSocket(t, f)
+	browserSend(t, c, browserMessage{Type: "subscribe", Enabled: true,
+		Changes: []browserChangeSubscription{{Kind: "node", NodeID: node}}})
+	browserReceive(t, c, "updates", "")
 	if err := f.store.Reply(ctx, node, "task.result", v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: d.Engine.Name, Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "installed"}}); err != nil {
 		t.Fatal(err)
 	}
 	found := false
 	for range 4 {
-		kind, data := nextSSE(t, reader)
-		if kind != "change" {
-			continue
-		}
 		var change ResourceChange
-		if err := json.Unmarshal([]byte(data), &change); err != nil {
-			t.Fatal(err)
-		}
+		decodeBrowserData(t, browserReceive(t, c, "change", ""), &change)
 		if change.Node != nil {
 			if change.Node.Engines == nil || len(*change.Node.Engines) != 1 || (*change.Node.Engines)[0].Name != "realm" || (*change.Node.Engines)[0].Version != d.Engine.Version {
-				t.Fatal(data)
+				t.Fatal(change)
 			}
 			found = true
 			break

@@ -20,6 +20,9 @@ type engineRepository interface {
 	SetEngineGrant(context.Context, string, string, proxy.Grant) error
 }
 type EngineDetailSummary struct {
+	SingboxUsersCapable      bool   `json:"singbox_users_capable"`
+	SingboxMetering          bool   `json:"singbox_metering"`
+	RecoverySlotFree         bool   `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
 	ReenrollmentCheck        string `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
 	PublishedRevision        int64  `json:"published_revision"`
 	PublishedEnabledServices int    `json:"published_enabled_services"`
@@ -57,7 +60,7 @@ func summarizeEngine(e proxy.Engine) EngineDetailSummary {
 			}
 		}
 	}
-	return EngineDetailSummary{ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
+	return EngineDetailSummary{SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
 }
 
 type EnginesResponse struct {
@@ -68,9 +71,10 @@ type EngineLocalApplyResponse struct {
 }
 
 type InstallEngineRequest struct {
-	Name           string `json:"name"`
-	IdempotencyKey string `json:"idempotency_key"`
-	Confirm        bool   `json:"confirm"`
+	SingboxMetering *bool  `json:"singbox_metering,omitempty"`
+	Name            string `json:"name"`
+	IdempotencyKey  string `json:"idempotency_key"`
+	Confirm         bool   `json:"confirm"`
 }
 type EngineDraftRequest struct {
 	Routing  *proxy.Routing  `json:"routing,omitempty"`
@@ -167,7 +171,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		t, err := repo.InstallEngine(r.Context(), s.User.ID, r.PathValue("id"), v.Name, proxy.Action{Operation: "engine.install", IdempotencyKey: v.IdempotencyKey, Confirm: v.Confirm})
+		t, err := repo.InstallEngine(r.Context(), s.User.ID, r.PathValue("id"), v.Name, proxy.Action{Operation: "engine.install", IdempotencyKey: v.IdempotencyKey, Confirm: v.Confirm, SingboxMetering: v.SingboxMetering})
 		if err != nil {
 			problem(w, err)
 			return

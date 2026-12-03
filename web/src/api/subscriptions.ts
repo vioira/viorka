@@ -45,6 +45,9 @@ export interface ServiceRef {
   service_id: string;
 }
 export interface SubscriptionService extends ServiceRef {
+  shared_users?: boolean;
+  grant_version?: number;
+  meter_sampled_at?: string;
   entry_type?: 'direct' | 'relay';
   landing_name?: string;
   verified_at?: string;
@@ -57,44 +60,10 @@ export interface SubscriptionService extends ServiceRef {
   public_host: string;
   public_port: number;
   incompatible_formats: SubscriptionFormat[];
+  sing_box_min_version?: string;
 }
 export interface SubscriptionFetchSummary {
   at: string;
-  format: string;
-  result: string;
-}
-export interface SubscriptionItem {
-  related_relay_names?: string[];
-  last_access?: SubscriptionFetchSummary;
-  id: string;
-  name: string;
-  owner_id: string;
-  created_at: string;
-  updated_at: string;
-  rule_ids: string[];
-  services: SubscriptionService[];
-  mihomo_port: number;
-  version: number;
-  revoked: boolean;
-}
-export interface SubscriptionEdit {
-  name: string;
-  rule_ids: string[];
-  services: ServiceRef[];
-  reselect?: ServiceRef[];
-  mihomo_port: number;
-  version: number;
-}
-export interface SubscriptionIssued {
-  subscription: SubscriptionItem;
-  url: string;
-  format_urls: Partial<Record<SubscriptionFormat, string>>;
-}
-export interface SubscriptionAccess {
-  id: number;
-  at: string;
-  user_agent: string;
-  rule_id: string;
   format: string;
   result: string;
 }
@@ -108,7 +77,16 @@ export interface RecoveryService {
   confirmed: boolean;
   enabled: boolean;
 }
+export interface RecoveryOrphanUser {
+  grant_id: string;
+  service_id: string;
+  version: number;
+  revoking: boolean;
+}
 export interface RecoveryStatus {
+  orphan_count?: number;
+  orphan_scan_state?: 'scanning' | 'ready';
+  orphan_users?: RecoveryOrphanUser[];
   changes: RecoveryChange[];
   engine_id: string;
   engine_name: string;
@@ -157,53 +135,6 @@ export const testSubscriptionRules = (userAgent: string, session: Session) =>
     csrfToken: session.csrf_token,
     json: { user_agent: userAgent, rule_ids: [] },
   });
-export const listSubscriptionCandidates = (after: string, q: string, signal: AbortSignal) =>
-  apiRequest<{ items: SubscriptionService[]; next_cursor: string }>('/subscriptions/candidates', {
-    query: { after, limit: 20, q },
-    signal,
-  });
-export const listSubscriptions = (after: string, q: string, status: string, signal: AbortSignal) =>
-  apiRequest<{ items: SubscriptionItem[]; next_cursor: string }>('/subscriptions', {
-    query: { after, limit: 50, q, status },
-    signal,
-  });
-export const getSubscription = (id: string, signal?: AbortSignal) =>
-  apiRequest<SubscriptionItem>(`/subscriptions/${id}`, { signal });
-export const getSubscriptionLink = (id: string, signal: AbortSignal) =>
-  apiRequest<SubscriptionIssued>(`/subscriptions/${id}/link`, { signal });
-export const createSubscription = (edit: SubscriptionEdit, session: Session) =>
-  apiRequest<SubscriptionIssued>('/subscriptions', {
-    method: 'POST',
-    csrfToken: session.csrf_token,
-    json: edit,
-  });
-export const updateSubscription = (id: string, edit: SubscriptionEdit, session: Session) =>
-  apiRequest<SubscriptionItem>(`/subscriptions/${id}`, {
-    method: 'PUT',
-    csrfToken: session.csrf_token,
-    json: edit,
-  });
-export const rotateSubscription = (item: SubscriptionItem, session: Session, revoke = false) =>
-  apiRequest<SubscriptionIssued>(`/subscriptions/${item.id}/${revoke ? 'revoke' : 'rotate'}`, {
-    method: 'POST',
-    csrfToken: session.csrf_token,
-    json: { version: item.version },
-  });
-export const deleteSubscription = (item: SubscriptionItem, session: Session) =>
-  apiRequest(`/subscriptions/${item.id}`, {
-    method: 'DELETE',
-    csrfToken: session.csrf_token,
-    json: { version: item.version },
-    responseType: 'void',
-  });
-export const listSubscriptionAccess = (item: SubscriptionItem, signal?: AbortSignal) =>
-  apiRequest<{ items: SubscriptionAccess[] }>(`/subscriptions/${item.id}/access`, { signal });
-export const clearSubscriptionAccess = (item: SubscriptionItem, session: Session) =>
-  apiRequest(`/subscriptions/${item.id}/access`, {
-    method: 'DELETE',
-    csrfToken: session.csrf_token,
-    responseType: 'void',
-  });
 export const listSubscriptionRecoveries = (after = '', signal?: AbortSignal) =>
   apiRequest<{ items: RecoveryStatus[]; next_cursor: string }>('/subscription-recovery', {
     query: { after, limit: 20 },
@@ -216,6 +147,17 @@ export const checkSubscriptionRecovery = (engine: RecoveryStatus, key: string, s
     method: 'POST',
     csrfToken: session.csrf_token,
     json: { idempotency_key: key },
+  });
+export const revokeRecoveryOrphan = (
+  engineId: string,
+  grant: RecoveryOrphanUser,
+  session: Session,
+) =>
+  apiRequest(`/subscription-recovery/${engineId}/revoke-orphan`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: { grant_id: grant.grant_id, version: grant.version, confirm: true },
+    responseType: 'void',
   });
 export const adoptSubscriptionRecovery = (engine: RecoveryStatus, session: Session) =>
   apiRequest(`/subscription-recovery/${engine.engine_id}/adopt`, {

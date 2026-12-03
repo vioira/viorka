@@ -1,14 +1,12 @@
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import QRCode from 'react-qr-code';
-import {
-  type SubscriptionFormat,
-  type SubscriptionIssued,
-  subscriptionFormats,
-} from '@/api/subscriptions';
+import type { MemberSubscriptionLink } from '@/api/members';
+import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
+import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useDialogFocus } from './useDialogFocus';
@@ -30,19 +28,19 @@ export default function IssuedDialog({
   onClose,
   returnFocus,
 }: {
-  issued: SubscriptionIssued;
+  issued: MemberSubscriptionLink;
   onClose: () => void;
   returnFocus: () => HTMLElement | null;
 }) {
   const { toast } = useToastStack();
+  const { copy } = useCopyFeedback();
   const dialogFocus = useDialogFocus(returnFocus);
   const [format, setFormat] = useState('auto');
 
-  async function copy(value: string) {
-    try {
-      await navigator.clipboard.writeText(value);
+  async function copyLink(value: string) {
+    if (await copy(value)) {
       toast({ type: 'success', title: '订阅链接已复制' });
-    } catch {
+    } else {
       toast({
         id: 'subscription-copy',
         type: 'error',
@@ -71,14 +69,14 @@ export default function IssuedDialog({
       <DialogContent
         {...dialogFocus}
         data-subscription-management
-        title={`“${issued.subscription.name}”的订阅链接`}
+        title={`“${issued.name}”的订阅链接`}
         className="[--dialog-width:680px]"
         footer={
           <>
             <Button variant="secondary" onClick={onClose}>
               完成
             </Button>
-            <Button onClick={() => void copy(link.url)}>
+            <Button onClick={() => void copyLink(link.url)}>
               <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
               复制链接
             </Button>

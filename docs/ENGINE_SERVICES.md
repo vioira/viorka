@@ -34,6 +34,16 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 - 凭据轮换（`RotateServiceID`）为 VLESS 生成新 UUID 与 X25519 密钥，为 Shadowsocks 生成新密码或定长密钥，为 SOCKS5 和 HTTP 代理更新所选服务的密码；通过 `RestorePrevious` 回退上次成功快照时，**不会复活已删除服务或已轮换失效的旧凭据**。
 - 在线读取节点运行配置使用脱敏的 `engine.inspect`（`include_config: true`）并通过 `GET /api/v1/engines/{id}/configuration/{task}` 返回（原文上限 32 KiB），不进入普通任务列表与通知。
 
+### 共享入口与个人凭据
+
+具备 `engine.user.xray.v1` 的节点可为新建的固定版 Xray VLESS REALITY 服务选择「个人凭据」。发布时服务可保持空客户列表。申请、轮换、撤销某个用户的凭据独立运行，Agent 通过仅本机可访问的 Unix 套接字操作指定入站，并核对持久状态。编辑监听地址、REALITY 参数或引擎启停仍属于管理员发布操作。
+
+节点服务列表显示分配给个人订阅的已确认及待核对身份数，订阅详情显示单个授权的状态和计量时间。管理员在订阅详情中轮换某人某个服务的凭据。撤销生效后新认证会被拒绝，先前已认证的长连接可自然结束。同一 Xray 进程中的共享入口和依赖整引擎配置发布来执行个人配额的独享入口不能混用；分配或保存时会校验冲突。[个人订阅与共享代理服务](USER_SUBSCRIPTION_SERVICES_DESIGN.md)
+
+固定版 sing-box 1.14.4 的共享开户与按用户计量默认关闭。节点具备 `engine.user.singbox.v1` 时，管理员可在安装或引擎设置中启用。启用会检查打标权限、连接跟踪和 nftables 计数器映射。新建服务可选择个人凭据，覆盖 VLESS REALITY、Hysteria2、TUIC v5、SOCKS5、HTTP、传统 Shadowsocks TCP 和 SS2022 两种 AES 方法。SS2022 ChaCha20 沿用服务级凭据。SOCKS5、HTTP 和 Shadowsocks 共享入口在零授权时保留端口预留并暂停监听。
+
+同实例的认证名单变更合批应用，每批实际变更重启一次。该实例上的现有代理连接会断开。Panel 在确认授权和计量基线后提供个人凭据，撤销提交后即停止分发。计量使用出口 IP 报文字节。关闭前需撤销现有授权并等待尾量结算，再停用已发布共享入口。 [双仓实测复现](../scripts/sharedsingboxtest/README.md)
+
 ## 协议预设
 
 实现位于 `internal/proxy/presets.go`、`internal/storage/protocol_presets.go` 与 `internal/httpapi/protocol_presets.go`：
@@ -49,6 +59,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 当节点换钥重注册、数据库重建或需核对节点实际托管配置时：
 
 - 管理员通过 `POST /api/v1/nodes/{id}/engine-recovery` 下发只读 `engine.recover` 任务（帧上限 128 KiB），Agent 核对本机受管状态后回传加密保存的只读快照。
+- 节点详情仅在 Agent 支持恢复、对应引擎在面板无登记或现有记录允许替换时显示恢复入口。已有草稿、发布配置或未完成的引擎操作会阻止替换。
 - 通过 `GET/POST /api/v1/nodes/{id}/engine-recovery/{task}` 审查并决定采用恢复结果；任务过期后后台自动清理 `managed_engine_recoveries.snapshot_encrypted`。
 - 备份恢复后的订阅核对流程另见 [客户端订阅](SUBSCRIPTIONS.md#从备份恢复)。
 
@@ -59,7 +70,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 ### 服务连接与来源 IP
 
-管理员在节点详情的托管引擎中打开连接视图，可查看各服务采样时已建立的 TCP 连接数、来源 IP 和管理员分配的普通用户。多个连接可能来自同一地址。来源可能是 NAT 网关或上游中转。用户名反映专用服务的分配关系，共享凭据无法识别具体使用者。
+管理员可在运行中或降级且已确认当前发布修订的托管引擎中打开连接视图，查看各服务采样时已建立的 TCP 连接数、来源 IP 和管理员分配的普通用户。多个连接可能来自同一地址。来源可能是 NAT 网关或上游中转。用户名反映专用服务的分配关系，共享凭据无法识别具体使用者。
 
 Linux Agent 通过 `engine.service.activity.v1` 与 Panel 协商采集，随完整指标上报。未协商、运行版本尚未核对、协议不提供 TCP 连接观测或数据过期时，界面显示未知或过期。成功采集的零值表示在该次采样时未发现已建立的 TCP 连接。
 

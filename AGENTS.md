@@ -18,18 +18,17 @@
 | 浏览器 WS 与监控 | `docs/BROWSER_WS.md`、`docs/MONITORING.md`、`docs/PUBLIC_STATUS.md` |
 | 引擎、出口与中转 | `docs/ENGINE_SERVICES.md`、`docs/OUTBOUNDS.md`、`docs/NAT_AND_RELAY.md` |
 | 订阅、任务与告警 | `docs/SUBSCRIPTIONS.md`、`docs/TASK_CENTER.md`、`docs/NOTIFICATIONS.md` |
-| Web 与开发发布 | `docs/DEVELOPMENT.md`、`web/README.md`、`.agents/skills/arc/SKILL.md` 及第 5 节 |
+| Web、设计与发布 | `docs/DESIGN.md`、`docs/DEVELOPMENT.md`、`web/README.md`、`.agents/skills/arc/SKILL.md` 及第 5 节 |
 
 ## 1. 当前实现与边界
 
 - **后端**：Go `1.26` 模块化单体（见 `go.mod`），标准库 HTTP、`coder/websocket`、Huma v2（仅作 OpenAPI 3.1 元数据生成，不替代运行时校验）、`modernc.org/sqlite` 与 `pgx/v5`（PostgreSQL 16+）。两种数据库均按**单 Panel 进程**、单连接（`MaxOpenConns=1`）运行。
 - **前端**：React 19 + TypeScript strict + Vite 8 + React Router 8 + Tailwind CSS 4 + Arc UI（`@uiarc`）+ Ky + Vitest + Biome（pnpm 11）。Go 从 `VIORKA_WEB_DIR`（默认 `web/dist`）直接托管静态构建产物，不嵌入二进制。
 - **核心模块**：`cmd/{server,openapi}`、`internal/{app,httpapi,auth,inventory,gateway,monitoring,proxy,subscription,alerts,agentupdate,relayprobe,scheduler,settings,audit,realtime,storage}`、`internal/platform/{config,geoip,exchange}`、`protocol/v1`、`migrations/`。
-- **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v8`（`sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.inbound.socks5.v1` / `engine.inbound.http.v1` / `engine.inbound.hysteria2.v1` / `engine.inbound.tuic.v1` / `engine.relay.probe.v1` / `engine.relay.udp.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1` + `node.resources.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。
+- **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v8`（`sing-box 1.14.4`、`xray 26.10.31`、`realm 2.9.6`）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.inbound.socks5.v1` / `engine.inbound.http.v1` / `engine.inbound.hysteria2.v1` / `engine.inbound.tuic.v1` / `engine.relay.probe.v1` / `engine.relay.udp.v1` / `engine.relay.admission.v1` / `engine.user.xray.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1` + `node.resources.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。
 - **明确未实现 / 占位**：
-  - 占位包（禁止当作已实现）：`internal/orchestrator`、`internal/telemetry`、`internal/platform/events`（仅 `doc.go`），以及未被引用的 `internal/domain`。
   - 入站执行链支持 Hysteria2（sing-box 和 Xray）、TUIC v5（sing-box），两种 QUIC 入站均需相应的协议能力及证书，可使用节点本地证书或经 `engine.certificate.v1` 协商的集中证书。另支持使用服务级用户名与密码认证的 SOCKS5、HTTP 明文 TCP 代理（sing-box 和 Xray）、Shadowsocks TCP（sing-box 和 Xray，需 `engine.inbound.shadowsocks.v1`）、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）与 Realm TCP/UDP 转发；中转仅支持单跳 Realm；订阅支持 Mihomo、sing-box、Loon、Shadowrocket、Quantumult X、Surge、Stash 与通用 Base64；外部告警仅支持 Telegram / Bark。
-  - 前端 `/topology` 为占位页（导航隐藏）；`port_allocations` 暂无独立 REST CRUD；现有 UI 仍存在部分历史非 Radix 配色/渐变待按改动逐步整改。
+  - `port_allocations` 暂无独立 REST CRUD；历史 UI 债务与待收敛项见 `docs/DESIGN.md` 第 7 节。
 
 ## 2. 仓库与架构约束
 
@@ -41,7 +40,7 @@
 
 - **Go 与生命周期**：遵循 `gofmt`，用 `%w` 包装错误并以 `errors.Is/As` 分类；I/O 传递 `context.Context` 与有界超时；持久任务脱离 HTTP 请求 Context；每个 goroutine、队列、缓存与连接均有界且优雅回收。
 - **REST 与 OpenAPI**：基线 `/api/v1`，路由通过 `internal/httpapi` 的 `routeRegistry.handle` 维护；改动后运行 `make generate-openapi`，**禁止手改 `api/openapi/openapi.yaml`**。保留严格 JSON 解码（拒未知字段/尾随内容/超限请求体）与 `{"code","message"}` 错误结构，不泄露 SQL、堆栈或凭据。
-- **实时通道**：已登录控制台主走 `/api/v1/ws`（`viorka.browser.v1`，52 个白名单 RPC + 多路订阅），`/api/v1/events` 与 `/api/v1/metrics/events` 保留兼容，公开页走 `/api/v1/status/events`；均须鉴权（公开页除外）、限流、先订后读与断线重同步，缺失监控数据绝不补零。
+- **实时通道**：已登录控制台使用 `/api/v1/ws`（`viorka.browser.v1` 白名单 RPC 和多路订阅），公开页使用 `/api/v1/status/events`；均须鉴权（公开页除外）、限流、先订后读与断线重同步，缺失监控数据绝不补零。
 - **认证、权限与加密**：
   - Web 会话 Cookie（`HttpOnly`、`SameSite=Strict`、HTTPS `Secure`）+ 精确 Origin + 恒定时间 `X-CSRF-Token` + Passkey。Agent WSS 与指标上传使用 15 分钟短期 Bearer 令牌，均拒绝浏览器 `Origin` 与查询串，指标上传另拒绝 Cookie。Agent 吊销同时断开活跃 WSS。
   - 服务端强制校验实例角色（`viewer < operator < admin`）与节点级授权（`engine_node_grants`）。
@@ -61,11 +60,13 @@
 
 ## 5. 前端与 UI 规范（强制）
 
+> 完整设计令牌、四类产品表面布局、交互载体矩阵与已知债务以 `docs/DESIGN.md` 为**单一事实源（SSOT）**，以下为核心强制摘要。
+
 ### 5.1 架构与组件体系
 
 - 页面放 `web/src/views/<kebab-case>/index.tsx`，局部组件放同目录 `components/`，API 在 `web/src/api/`，路由在 `web/src/router/`，全局样式在 `web/src/assets/styles/`。
 - 请求统一经 `web/src/api/client.ts`（`apiRequest`，并由 `RealtimeProvider` 将白名单操作透明路由至 `/api/v1/ws`）；会话由路由 loader 驱动，不另建持久化会话 store；SSE/WS 关闭时不擅自降级为轮询。
-- **Arc 为唯一基础组件体系**：修改 UI 前先读 `.agents/skills/arc/SKILL.md`。优先复用 `web/src/components/arc` 与现有业务封装；确需新增在 `web/` 执行 `pnpm exec shadcn add @uiarc/<id>`。自写样式仅用 Tailwind utility classes，不新增业务 CSS Modules 或页面 CSS。
+- **Arc 为唯一基础组件体系**：修改 UI 前先读 `docs/DESIGN.md` 与 `.agents/skills/arc/SKILL.md`（冲突时以 `docs/DESIGN.md` 为准）。优先复用 `web/src/components/arc` 与现有业务封装；确需新增在 `web/` 执行 `pnpm exec shadcn add @uiarc/<id>`。自写样式仅用 Tailwind utility classes，不新增业务 CSS Modules 或页面 CSS。
 - **强制继承全局主题**：禁止新增页面专属配色变量，或在局部作用域/`theme.css` 页面选择器中重定义 `--background`、`--surface`、`--foreground`、`--border`、`--button-*` 等主题变量；调整主次优先选 Arc 组件变体。
 
 ### 5.2 视觉与文案 11 条规则
@@ -73,20 +74,20 @@
 1. **不用中点 `·` 分隔文案**（不改动用户输入、真实标识或第三方原文）。
 2. **删除冗余解释**：不堆砌“这里可以……”式说明，只保留必要约束、风险、单位与上下文。
 3. **术语准确克制**：面向 VPS/NAT 与代理管理者，按钮采用“动词 + 对象”，错误给原因与恢复方式，危险确认写清对象与后果。
-4. **统一 Radix UI Colors**：应用 UI 配色从官方色阶映射到全局语义 token（浅/深分别映射，透明用 alpha 色阶），页面禁写原始 hex/rgb/hsl/oklch 或 Tailwind 原始色阶；整改时替换旧非 Radix 色值。
-5. **单层对齐与同心圆角**：保持单层主容器、4px 网格、光学对齐与合理嵌套内圆角。
-6. **1px 边框与分隔线**：容器、控件、表格统一 1px 语义边框，保留 Arc 焦点环。
-7. **极简动效**：禁装饰性入场、循环、发光或 `transition: all`；必要补间用 `250ms ease-out` 并尊重 `prefers-reduced-motion`。
+4. **语义令牌驱动配色**：以 `theme.css` 四套定制语义调色板（翠脉新生、钴蓝智控、鸢尾星云、北欧岩灰，浅/深双模）及语义 token 契约为准，页面禁写原始 hex/rgb/hsl/oklch 或 Tailwind 原始色阶（`docs/DESIGN.md` 第 2.5 节白名单除外）。
+5. **单层对齐与同心圆角**：保持单层主容器（主分区 `.v-card`/`--radius-surface`、浮层 `--radius-panel`、内嵌与控件 `--radius-control`）、4px 网格与光学对齐。
+6. **1px 边框与分隔线**：容器、控件、表格统一 1px 语义边框，保留 Arc `:focus-visible` 焦点环。
+7. **极简动效**：禁装饰性入场、循环、发光或 `transition: all`；必要补间复用动效令牌并尊重 `prefers-reduced-motion`。
 8. **字号克制**：每页 3–4 种字号、最小 `12px`，优先用 `--text-*`、400/500 字重与留白拉开层级，变化数字用 `tabular-nums`。
 9. **减少多余选择**：每页一个 `h1`、每区一个主操作，常规操作直接完成，危险操作保留确认。
-10. **圆角与阴影须有用途**：禁止装饰渐变、卡片侧彩条、彩色阴影、发光与图标背景底板；阴影仅表浮层层级。
-11. **减少 Eyebrow / Overline**：仅在提供主标题未表达的关键分类信息时保留。
+10. **受控品牌质感，拒绝局部装饰**：品牌渐变（`--brand-gradient`/`--brand-panel`）、洗色背景（`--workspace-wash`）与激活态投影仅限主题语义令牌规定位置；严禁业务页面或卡片自造装饰渐变、侧彩条、彩色阴影、发光与图标背景底板。
+11. **减少 Eyebrow / Overline**：不使用全大写 `uppercase` 或装饰眉标，仅在提供主标题未表达的关键分类信息时保留。
 
-### 5.3 全局消息与验收
+### 5.3 全局消息、交互覆写与验收
 
 - 成功、失败、警告及请求异常统一走 `web/src/main.tsx` 挂载的单一 Arc `ToastStack`（`useToastStack` / `useToastFeedback`），稳定 ID 去重，取消请求不提示，凭据不入 Toast。
-- 禁止用行内结果提示、错误横幅或整页错误卡替换主体导致布局跳动；失败保留用户输入与已有数据，首次加载失败保持未知状态并禁用依赖操作（本规则覆盖 Arc skill 的行内提示建议）。
-- UI 改动须核对 390/768/1024/1440px、浅/深主题、键盘焦点（`:focus-visible`）、对比度（正文 ≥4.5:1，大字/控件 ≥3:1）及加载/空/失败/离线状态；未做浏览器实测须如实说明。
+- 禁止用行内结果提示、错误横幅或整页错误卡替换主体导致布局跳动；失败保留用户输入与已有数据，首次加载失败保持未知状态并禁用依赖操作；危险操作统一用 `Dialog` + `Button variant="danger"`；剪贴板统一用 `CopyButton` 或 `useCopyFeedback`（以上规则覆盖 Arc skill 默认建议）。
+- UI 改动须按 `docs/DESIGN.md` 第 8 节核对 390/768/1024/1440px、浅/深主题、键盘焦点（`:focus-visible`）、对比度（正文 ≥4.5:1，大字/控件 ≥3:1）及加载/空/失败/离线状态；未做浏览器实测须如实说明。
 
 ## 6. 验证矩阵与提交
 

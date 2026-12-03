@@ -1,8 +1,14 @@
 import { useId, useState } from 'react';
 import type { EngineService } from '@/api/engines';
-import { isPlainProxy, isQuicProtocol, type ProtocolPreset } from '@/api/protocol-presets';
+import {
+  isPlainProxy,
+  isQuicProtocol,
+  type PresetConfig,
+  type ProtocolPreset,
+} from '@/api/protocol-presets';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -10,10 +16,26 @@ import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 
+const sharedShadowsocksMethods = [
+  'aes-128-gcm',
+  'aes-256-gcm',
+  'chacha20-ietf-poly1305',
+  '2022-blake3-aes-128-gcm',
+  '2022-blake3-aes-256-gcm',
+];
+
+export function sharedPresetSupported(engine: string, { protocol, method }: PresetConfig) {
+  if (engine === 'xray') return protocol === 'vless';
+  if (engine !== 'sing-box') return false;
+  if (protocol === 'shadowsocks') return sharedShadowsocksMethods.includes(method ?? '');
+  return !method && (protocol === 'vless' || isPlainProxy(protocol) || isQuicProtocol(protocol));
+}
+
 export function referenceService(
   service: EngineService,
   preset: ProtocolPreset,
   nodeName: string,
+  engine = 'xray',
 ): EngineService {
   const split = preset.config.target.lastIndexOf(':');
   const vless = preset.config.protocol === 'vless';
@@ -21,6 +43,7 @@ export function referenceService(
   return {
     ...service,
     preset_id: preset.id,
+    shared_users: sharedPresetSupported(engine, preset.config) ? service.shared_users : undefined,
     protocol: preset.config.protocol === 'vless' ? undefined : preset.config.protocol,
     certificate_source: quic ? service.certificate_source : undefined,
     certificate_id: quic ? service.certificate_id : undefined,
@@ -42,6 +65,7 @@ export default function PresetServiceEditor({
   capabilities,
   nodeId,
   csrfToken,
+  administrator,
   editing,
   nodeName,
   returnFocus,
@@ -52,6 +76,7 @@ export default function PresetServiceEditor({
   engine: string;
   nodeId: string;
   csrfToken: string;
+  administrator: boolean;
   capabilities: InboundCapabilities;
   editing: boolean;
   nodeName: string;
@@ -95,7 +120,39 @@ export default function PresetServiceEditor({
   );
   const certificateReady = !needsPanelCertificate || candidates.selected;
   const [resetKey, setResetKey] = useState(0);
-  const ready = preset !== null && !presetIssue(preset, engine, capabilities);
+  const supportsShared = preset !== null && sharedPresetSupported(engine, preset.config);
+  const mayCreateShared =
+    supportsShared &&
+    (engine === 'xray'
+      ? capabilities.shared_users_capable === true
+      : administrator &&
+        capabilities.singbox_users_capable === true &&
+        capabilities.singbox_metering === true);
+  let sharedDescription = '凭据模式在创建入口时确定。';
+  if (!editing) {
+    if (engine === 'xray') {
+      sharedDescription = mayCreateShared
+        ? '每个订阅用户使用独立 UUID，分别统计用量。'
+        : '此 Agent 未声明 Xray 共享开户能力。';
+    } else if (!capabilities.singbox_users_capable) {
+      sharedDescription = '此 Agent 未声明 sing-box 共享开户能力。';
+    } else if (!capabilities.singbox_metering) {
+      sharedDescription = '请先在引擎设置中启用共享开户与按用户计量。';
+    } else {
+      sharedDescription =
+        '分别统计每位用户的用量。授权批次生效时会重启当前实例，并中断该实例的现有连接。';
+    }
+  }
+  const selectionIssue = ({ config }: ProtocolPreset) =>
+    editing &&
+    service.shared_users &&
+    (config.protocol !== (service.protocol ?? 'vless') ||
+      (config.method ?? '') !== (service.method ?? ''))
+      ? '共享入口创建后不可更改入站协议或加密方式。'
+      : '';
+  const ready =
+    preset !== null && !presetIssue(preset, engine, capabilities) && !selectionIssue(preset);
+  const sharedChoiceValid = editing || !value.shared_users || mayCreateShared;
   const targetOverridden = value.target_override !== undefined || value.sni_override !== undefined;
   const needsRealityVerify = preset?.config.protocol === 'vless' && !serverName;
 
@@ -123,7 +180,7 @@ export default function PresetServiceEditor({
                 type="submit"
                 variant="primary"
                 form={formId}
-                disabled={!ready || !certificateReady}
+                disabled={!ready || !certificateReady || !sharedChoiceValid}
               >
                 {editing ? '更新草稿' : '加入草稿'}
               </Button>
@@ -141,7 +198,7 @@ export default function PresetServiceEditor({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (!ready || !preset) return;
+            if (!ready || !preset || !sharedChoiceValid) return;
             if (quic) {
               if (certSource === 'panel') {
                 if (!certificateReady) {
@@ -212,9 +269,10 @@ export default function PresetServiceEditor({
               engine={engine}
               value={value.preset_id ?? ''}
               onResolve={setPreset}
+              selectionIssue={selectionIssue}
               onSelect={(next) => {
                 setPreset(next);
-                const referenced = referenceService(value, next, nodeName);
+                const referenced = referenceService(value, next, nodeName, engine);
                 const plain = isPlainProxy(next.config.protocol);
                 setValue({
                   ...referenced,
@@ -228,6 +286,17 @@ export default function PresetServiceEditor({
               }}
             />
 
+            {supportsShared && (engine === 'xray' || administrator || value.shared_users) && (
+              <Checkbox
+                label="使用个人凭据共享入口"
+                description={sharedDescription}
+                checked={value.shared_users === true}
+                disabled={editing || (!mayCreateShared && !value.shared_users)}
+                onCheckedChange={(checked) =>
+                  setValue({ ...value, shared_users: checked === true })
+                }
+              />
+            )}
             <Input
               label="服务名称"
               value={value.name}

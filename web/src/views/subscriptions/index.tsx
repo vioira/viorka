@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
+import type { MemberSubscriptionLink } from '@/api/members';
 import {
   listSubscriptionRecoveries,
   listSubscriptionRules,
   listSubscriptionTemplates,
   type RecoveryStatus,
-  type SubscriptionIssued,
   type SubscriptionRule,
   type SubscriptionTemplate,
 } from '@/api/subscriptions';
@@ -19,7 +19,7 @@ import IssuedDialog from './components/IssuedDialog';
 import { isRecoveryPending, type SubscriptionsContextValue } from './context';
 
 const primaryTabs = [
-  { path: '/subscriptions', label: '订阅列表' },
+  { path: '/subscriptions', label: '订阅用户' },
   { path: '/subscriptions/rules', label: '分发规则' },
   { path: '/subscriptions/templates', label: '配置模板' },
   { path: '/subscriptions/recovery', label: '恢复核对', manageOnly: true },
@@ -39,7 +39,7 @@ export default function SubscriptionsLayout() {
   const [templates, setTemplates] = useState<SubscriptionTemplate[] | null>(null);
   const [templatesLoading, setTemplatesLoading] = useState(true);
   const [recoveryMap, setRecoveryMap] = useState<Map<string, RecoveryStatus> | null>(null);
-  const [issued, setIssued] = useState<SubscriptionIssued | null>(null);
+  const [issued, setIssued] = useState<MemberSubscriptionLink | null>(null);
 
   const rulesAbort = useRef<AbortController | null>(null);
   const templatesAbort = useRef<AbortController | null>(null);
@@ -157,7 +157,7 @@ export default function SubscriptionsLayout() {
     return count;
   }, [recoveryMap]);
 
-  const openIssued = useCallback((next: SubscriptionIssued) => {
+  const openIssued = useCallback((next: MemberSubscriptionLink) => {
     issuedReturnFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setIssued(next);

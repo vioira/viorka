@@ -29,6 +29,32 @@ export type ServiceItem = {
   draft_changed: boolean;
   relay_eligible: boolean;
   relays: RelayRoute[];
+  shared_users_capable: boolean;
+  shared_users_unsupported_reason?: string;
+  authorized_user_count: number;
+  confirmed_user_count: number;
+  pending_user_count: number;
+};
+export type ServiceGrantUser = {
+  user_id: string;
+  username: string;
+  email: string;
+  disabled: boolean;
+  shared_users: boolean;
+  grant_version: number;
+  observed_version: number;
+  status: string;
+  reason: string;
+  meter_sampled_at?: string;
+  meter_gap?: boolean;
+  used_bytes: number;
+};
+export type ServiceGrants = {
+  engine_id: string;
+  service_id: string;
+  shared_users_capable: boolean;
+  shared_users_unsupported_reason?: string;
+  items: ServiceGrantUser[];
 };
 type ServiceList = {
   items: ServiceItem[];
@@ -50,3 +76,9 @@ export const listProxyServices = (
   query: ServiceFilters & { after?: string; selected?: string },
   signal: AbortSignal,
 ) => apiRequest<ServiceList>('/proxy/services', { query, signal });
+
+export const listProxyServiceGrants = (engineId: string, serviceId: string, signal?: AbortSignal) =>
+  apiRequest<ServiceGrants>(
+    `/proxy/services/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/grants`,
+    { signal },
+  );

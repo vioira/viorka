@@ -93,12 +93,18 @@ func TestPostgresRepositories(t *testing.T) {
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"relay", TestRelayPublicationAndWithdrawal},
-		{"relay_binding_migration", TestRelayBindingTransportMigration},
+		{"relay_binding_transport", TestRelayBindingTransportConstraint},
 		{"member_quota_enforcement", TestMemberQuotaEnforcement},
 		{"dual_quota_counters", TestDualQuotaCounters},
+		{"shared_grant_quota_meters", TestSharedGrantQuotaMeters},
+		{"relay_admission_isolation", TestRealmAdmissionIsolation},
 		{"member_relay_export", TestMemberLandingRelayExport},
 		{"member_subscription_exclusive", TestMemberSubscriptionExclusiveServices},
 		{"member_allocations", TestMemberResourceAllocation},
+		{"personal_subscription", TestPersonalSubscriptionUniqueness},
+		{"member_cursor", TestMemberPaginationBeyondOldLimit},
+		{"member_assignment_timestamp", TestMemberSubscriptionAssignmentTime},
+		{"shared_subscription", TestPersonalSharedServiceDistribution},
 		{"proxy_services", TestProxyServices},
 		{"engine_presence", TestEnginePresenceScopesPeersAndAssignment},
 		{"reality_override", TestRealityOverrideRoundTripAndInheritance},
@@ -125,7 +131,6 @@ func TestPostgresRepositories(t *testing.T) {
 		{"offline_notifications", TestOfflineNotificationPreference},
 		{"offline_alert_policy", TestOfflineAlertPolicyChanges},
 		{"notification_rules", TestAlertIncidentAndOutbox},
-		{"notification_template_upgrade", TestUpgradeSavedAlertTemplates},
 		{"notification_delivery", TestAlertDeliveryRetriesAreIndependent},
 		{"notification_snapshot", TestRestoreClearsAlertSecretsAndPendingPush},
 		{"origin_migration", TestOriginConfirmationRequiresCurrentSessionAndTarget},
@@ -143,12 +148,12 @@ func TestPostgresRepositories(t *testing.T) {
 		{"engine_publish", TestEnginePublicationVersions},
 		{"reenrollment_verification", TestReenrollmentVerifiesEachEngine},
 		{"reenrollment_retry", TestReenrollmentFailedCheckRemainsUnknownAndRetries},
-		{"reenrollment_backfill", TestReenrollmentMigrationRepairsStaleObservations},
 		{"engine_apply", TestEngineApplicationRetainsLaterDraftAndDeletion},
 		{"engine_offline", TestEngineManualStopAndOffline},
 		{"engine_rotation", TestEngineCredentialRotationCannotBeUndoneByRestore},
 		{"engine_cipher", TestEngineCipherBindsResourceAndDetectsTampering},
 		{"engine_uninstall", TestEngineUninstallServiceChoices},
+		{"engine_reinstall_draft", TestEngineDraftSaveAfterReinstall},
 		{"engine_diagnostics", TestEngineDependencyDiagnostic},
 		{"engine_endpoint", TestPublicEndpointApplyDoesNotDispatch},
 		{"engine_summaries", TestNodeEngineSummariesRespectGrantsAndInstallation},
@@ -160,7 +165,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"certificate_expiry", TestCertificateExpiryUsesPublishedVersions},
 		{"certificate_scanner", TestCertificateScannerHistory},
 		{"certificate_versions", TestCertificateVersionStorage},
-		{"certificate_migration", TestCertificateMigrationRollback},
+		{"certificate_baseline", TestCertificateBaselineDefaults},
 		{"quic_inbounds", TestQUICPresetMixedEngineDeployment},
 		{"plain_proxy_inbound", TestPlainProxyPresetDeployment},
 		{"ss_inbound", TestShadowsocksPresetDeployment},
@@ -176,8 +181,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"outbound_delete", TestOutboundDeletionWaitsForAppliedRemoval},
 		{"outbound_concurrency", TestOutboundConcurrentUpdateSingleWinner},
 		{"subscriptions", TestSubscriptionTokenRulesAndBoundedAccess},
-		{"subscription_queries", TestSubscriptionSearchAndCandidateCursor},
-		{"subscription_clients_upgrade", TestSubscriptionClientsUpgrade},
+		{"subscription_queries", TestSubscriptionCandidateCursor},
 		{"subscription_template_impact", TestSubscriptionTemplateImpactAndRestore},
 		{"subscription_template_history", TestSubscriptionTemplateHistoryRetentionAndSnapshot},
 		{"subscription_permissions", TestSubscriptionPermissionsAreRechecked},
@@ -211,7 +215,10 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.db.Exec(`INSERT INTO engine_credentials(engine_id,encrypted) VALUES('sing',?); INSERT INTO subscriptions(id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','admin','backup',7890,'now','now'); INSERT INTO subscription_accesses(id,subscription_id,at,user_agent,rule_id,format,result) VALUES(100,'sub','now','','','mihomo','ok')`, encrypted); err != nil {
+	if _, err = s.db.Exec(`INSERT INTO engine_credentials(engine_id,encrypted) VALUES('sing',?);
+ INSERT INTO users(id,username,password_hash,role,created_at) VALUES('backup-member','backup-member','hash','member','now');
+ INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','backup-member','admin','backup',7890,'now','now');
+ INSERT INTO subscription_accesses(id,subscription_id,at,user_agent,rule_id,format,result) VALUES(100,'sub','now','','','mihomo','ok')`, encrypted); err != nil {
 		t.Fatal(err)
 	}
 	backups, err := settings.NewBackups(s.localPath, s, ValidateSnapshot)
@@ -235,6 +242,7 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 	if err := ValidateSnapshot(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
+	assertPostgresSnapshotSchemaParity(t, s.db, snapshot)
 	if err := PrepareRestoredSnapshot(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
@@ -297,11 +305,67 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 	if !errors.Is(constraint(err), auth.ErrConflict) {
 		t.Fatalf("foreign key classification: %v", err)
 	}
-	if _, err = s.db.Exec(`UPDATE schema_migrations SET sha256='modified' WHERE version='0001_init.up.sql'`); err != nil {
+	if _, err = s.db.Exec(`UPDATE schema_migrations SET sha256='modified' WHERE version='0001_accounts.up.sql'`); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.migratePostgres(ctx); err == nil || !strings.Contains(err.Error(), "modified") {
 		t.Fatalf("migration checksum: %v", err)
+	}
+}
+
+func assertPostgresSnapshotSchemaParity(t *testing.T, postgres *sql.DB, snapshot string) {
+	t.Helper()
+	sqlite, err := snapshotDB(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlite.Close()
+
+	type flags struct{ notNull, primaryKey bool }
+	columns := func(db *sql.DB, query string) map[[2]string]flags {
+		t.Helper()
+		rows, err := db.QueryContext(t.Context(), query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		out := map[[2]string]flags{}
+		for rows.Next() {
+			var table, column string
+			var f flags
+			if err := rows.Scan(&table, &column, &f.notNull, &f.primaryKey); err != nil {
+				t.Fatal(err)
+			}
+			out[[2]string{table, column}] = f
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	// SQLite reports INTEGER PRIMARY KEY rowid aliases as nullable in table_info.
+	want := columns(sqlite, `SELECT t.name, c.name,
+		c."notnull"=1 OR (c.pk=1 AND upper(c.type)='INTEGER' AND NOT EXISTS(
+			SELECT 1 FROM pragma_table_info(t.name) WHERE pk>1
+		)), c.pk>0
+		FROM sqlite_master t JOIN pragma_table_info(t.name) c
+		WHERE t.type='table' AND t.name NOT GLOB 'sqlite_*'`)
+	got := columns(postgres, `SELECT t.relname, c.attname, c.attnotnull, EXISTS(
+		SELECT 1 FROM pg_catalog.pg_index i
+		WHERE i.indrelid=t.oid AND i.indisprimary AND c.attnum=ANY(i.indkey)
+	)
+	FROM pg_catalog.pg_class t JOIN pg_catalog.pg_attribute c ON c.attrelid=t.oid
+	WHERE t.relnamespace=current_schema()::regnamespace AND t.relkind IN ('r','p')
+	  AND c.attnum>0 AND NOT c.attisdropped`)
+	for name, expected := range want {
+		if flags, exists := got[name]; !exists || flags != expected {
+			t.Errorf("PostgreSQL column %s.%s present=%t flags=%+v, want %+v", name[0], name[1], exists, flags, expected)
+		}
+	}
+	for name := range got {
+		if _, exists := want[name]; !exists {
+			t.Errorf("unexpected PostgreSQL column %s.%s", name[0], name[1])
+		}
 	}
 }
 

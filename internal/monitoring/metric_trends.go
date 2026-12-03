@@ -1,6 +1,7 @@
 package monitoring
 
 import (
+	v1 "github.com/vioira/viorka/protocol/v1"
 	"math/big"
 	"sort"
 	"strconv"
@@ -78,8 +79,31 @@ func bucketTrendValues(b Bucket) map[string]*float64 {
 			disk = ptr(float64(q.Uint64()))
 		}
 	}
+	memory, swap := meanPercent(b.RAMUsed, b.RAMTotal), meanPercent(b.SwapUsed, b.SwapTotal)
+	if len(b.Recovered) > 0 {
+		var memReplay, swapReplay, diskReplay Mean
+		add := func(target *Mean, stat *v1.TelemetryHistoryStat) {
+			if stat != nil {
+				*target = target.Merge(Mean{Sum: valuePtr(stat.Mean * float64(stat.Count)), Count: stat.Count})
+			}
+		}
+		for _, recovered := range b.Recovered {
+			add(&memReplay, recovered.Metrics.RamPercent)
+			add(&swapReplay, recovered.Metrics.SwapPercent)
+			add(&diskReplay, recovered.Metrics.DiskPercent)
+		}
+		if memory == nil {
+			memory = memReplay.Average()
+		}
+		if swap == nil {
+			swap = swapReplay.Average()
+		}
+		if disk == nil {
+			disk = diskReplay.Average()
+		}
+	}
 	return map[string]*float64{
-		"cpu": b.CPU.Average(), "memory": meanPercent(b.RAMUsed, b.RAMTotal), "swap": meanPercent(b.SwapUsed, b.SwapTotal),
+		"cpu": b.CPU.Average(), "memory": memory, "swap": swap,
 		"rx": b.NetInSpeed.Max, "tx": b.NetOutSpeed.Max, "tcp_sockets": b.TCPCount.Max, "udp_sockets": b.UDPCount.Max,
 		"load_one": b.Load1, "load_five": b.Load5, "load_fifteen": b.Load15, "disk": disk,
 		"disk_read": b.DiskIO.ReadSpeed.Max, "disk_write": b.DiskIO.WriteSpeed.Max, "processes": b.ProcessCount.Max,
@@ -137,7 +161,7 @@ func newMetricTrendWindows(history History, start, end time.Time, live bool, sam
 			for _, key := range spec.keys {
 				p.Values[key] = values[key]
 			}
-			p.Partial = spec.key == "disk_io" && b.DiskIO.Quality != 0
+			p.Partial = spec.key == "disk_io" && b.DiskIO.Quality != 0 || b.Quality&QualityHistoryReplay != 0 && b.Quality&QualityPartial != 0
 			w.points = append(w.points, p)
 		}
 		if fullLive {

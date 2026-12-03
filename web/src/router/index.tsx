@@ -1,4 +1,5 @@
-import { createBrowserRouter, Navigate, useLocation } from 'react-router';
+import { useLayoutEffect, useRef } from 'react';
+import { createBrowserRouter, Navigate, Outlet, useLocation } from 'react-router';
 import AuthenticatedLayout from '@/layouts/AuthenticatedLayout';
 import ProxyLayout from '@/layouts/ProxyLayout';
 import SectionLayout from '@/layouts/SectionLayout';
@@ -21,14 +22,12 @@ import PublicStatus from '@/views/public-status';
 import RelayRoutesPage from '@/views/relay-routes';
 import SettingsPage from '@/views/settings';
 import SubscriptionsLayout from '@/views/subscriptions';
-import SubscriptionEditPage from '@/views/subscriptions/SubscriptionEditPage';
+import MembersWorkbenchPage from '@/views/subscriptions/MembersWorkbenchPage';
 import SubscriptionRecoveryPage from '@/views/subscriptions/SubscriptionRecoveryPage';
 import SubscriptionRulesPage from '@/views/subscriptions/SubscriptionRulesPage';
-import SubscriptionsListPage from '@/views/subscriptions/SubscriptionsListPage';
 import SubscriptionTemplatesPage from '@/views/subscriptions/SubscriptionTemplatesPage';
 import TemplateWorkbenchPage from '@/views/subscriptions/TemplateWorkbenchPage';
 import TasksPage from '@/views/tasks';
-import TopologyPage from '@/views/topology';
 import UsersPage from '@/views/users';
 import { loginLoader, requireMember, requireSession, revalidateSession } from './auth-loaders';
 import { RouteError, RoutePending } from './RouteFeedback';
@@ -46,26 +45,29 @@ function editorHandle(backTo: string, backLabel: string): PanelRouteHandle {
 
 const presetEditor = editorHandle('/proxy/protocol-presets', '协议配置');
 const outboundEditor = editorHandle('/proxy/outbounds', '出口配置');
-const subscriptionEditor = editorHandle('/subscriptions', '订阅列表');
 const templateEditor = editorHandle('/subscriptions/templates', '配置模板');
 
-const legacyRoutes: Record<string, string> = {
-  'proxy-services': '/proxy/services',
-  'protocol-presets': '/proxy/protocol-presets',
-  outbounds: '/proxy/outbounds',
-  tasks: '/operations/tasks',
-  'audit-logs': '/operations/audit-logs',
-};
+function RootLayout() {
+  const { key, pathname } = useLocation();
+  const previousPathname = useRef(pathname);
 
-function LegacyRedirect() {
-  const { pathname, search, hash } = useLocation();
-  const [, root, ...rest] = pathname.split('/');
-  const suffix = rest.length ? `/${rest.join('/')}` : '';
-  return <Navigate to={`${legacyRoutes[root]}${suffix}${search}${hash}`} replace />;
+  useLayoutEffect(() => {
+    const { location, preventScrollReset } = router.state;
+    if (previousPathname.current === pathname || location.key !== key) return;
+    previousPathname.current = pathname;
+    if (preventScrollReset) return;
+
+    // The desktop console scrolls its main element. Other views scroll the document.
+    document.getElementById('panel-content')?.scrollTo({ top: 0, behavior: 'instant' });
+    window.scrollTo({ top: 0, behavior: 'instant' });
+  }, [key, pathname]);
+
+  return <Outlet />;
 }
 
 export const router = createBrowserRouter([
   {
+    Component: RootLayout,
     ErrorBoundary: RouteError,
     HydrateFallback: RoutePending,
     children: [
@@ -131,26 +133,11 @@ export const router = createBrowserRouter([
               { path: 'audit-logs', Component: AuditLogsPage },
             ],
           },
-          ...Object.keys(legacyRoutes).map((path) => ({
-            path: `${path}/*`,
-            Component: LegacyRedirect,
-          })),
-          { path: 'topology', Component: TopologyPage },
           {
             path: 'subscriptions',
             Component: SubscriptionsLayout,
             children: [
-              { index: true, Component: SubscriptionsListPage },
-              {
-                path: 'new',
-                Component: SubscriptionEditPage,
-                handle: subscriptionEditor,
-              },
-              {
-                path: ':subscriptionId/edit',
-                Component: SubscriptionEditPage,
-                handle: subscriptionEditor,
-              },
+              { index: true, Component: MembersWorkbenchPage },
               { path: 'rules', Component: SubscriptionRulesPage },
               { path: 'templates', Component: SubscriptionTemplatesPage },
               {

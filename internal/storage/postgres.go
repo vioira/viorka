@@ -107,7 +107,14 @@ func (s *Store) migratePostgres(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(763491120)`); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY,sha256 TEXT NOT NULL)`); err != nil {
+	var hasSchema bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(
+		SELECT 1 FROM pg_catalog.pg_class
+		WHERE relnamespace=current_schema()::regnamespace AND relname!='schema_migrations' AND relkind IN ('r','p','v','m','f','S')
+	)`).Scan(&hasSchema); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT NOT NULL PRIMARY KEY,sha256 TEXT NOT NULL)`); err != nil {
 		return err
 	}
 	files, err := migrations.PostgresFiles.ReadDir("postgres")
@@ -134,7 +141,7 @@ func (s *Store) migratePostgres(ctx context.Context) error {
 			rows.Close()
 			return err
 		}
-		if known[version] != hash {
+		if want, ok := known[version]; !ok || want != hash {
 			rows.Close()
 			return fmt.Errorf("unknown or modified PostgreSQL migration %s", version)
 		}
@@ -145,10 +152,15 @@ func (s *Store) migratePostgres(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, file := range files {
-		if applied[file.Name()] {
-			continue
+	if hasSchema && len(applied) == 0 {
+		return fmt.Errorf("PostgreSQL schema has no migration receipts; use a fresh schema or a snapshot from this schema")
+	}
+	for _, file := range files[:len(applied)] {
+		if !applied[file.Name()] {
+			return fmt.Errorf("PostgreSQL migration receipts are out of order: missing %s", file.Name())
 		}
+	}
+	for _, file := range files[len(applied):] {
 		data, err := migrations.PostgresFiles.ReadFile("postgres/" + file.Name())
 		if err != nil {
 			return err

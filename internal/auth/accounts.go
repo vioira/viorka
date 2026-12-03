@@ -22,9 +22,9 @@ type Invitation struct {
 	ExpiresAt time.Time `json:"expires_at"`
 }
 type AccountRepository interface {
-	CreateMember(context.Context, string, Account, string, AllocationInput) error
 	MemberAllocation(context.Context, string, string) (MemberAllocation, error)
 	UpdateMemberAllocation(context.Context, string, string, MemberEdit) (MemberAllocation, error)
+	SetMemberDisabled(context.Context, string, string, int64, bool) error
 	Accounts(context.Context, int, string) ([]Account, error)
 	ChangePassword(context.Context, string, string, string, string) error
 	LogoutAll(context.Context, string) error

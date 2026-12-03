@@ -1,4 +1,3 @@
-import { ApiError, apiRequest } from './client';
 import { isMetricTrends, type MetricTrends } from './metric-trends';
 import {
   isTelemetryControl,
@@ -46,12 +45,6 @@ export function isMonitoringSnapshot(v: unknown): v is MonitoringSnapshot {
 
   return v.latest === undefined;
 }
-export async function getMonitoring(id: string, signal?: AbortSignal): Promise<MonitoringSnapshot> {
-  const v = await apiRequest<unknown>(`/nodes/${encodeURIComponent(id)}/metrics`, { signal });
-  if (!isMonitoringSnapshot(v))
-    throw new ApiError('监控数据格式无效，请刷新重试。', 'invalid-response');
-  return v;
-}
 export function isStale(s: MonitoringSnapshot | undefined, now: number) {
   if (s?.telemetry) return telemetryStale(s.telemetry, 'fast', now, s.telemetry_control);
 
@@ -63,7 +56,7 @@ export function bytes(v: number | undefined) {
   const i = Math.min(units.length - 1, Math.max(0, Math.floor(Math.log10(Math.max(1, v)) / 3)));
   return `${(v / 1000 ** i).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
 }
-// Explicit REST refreshes must be able to supersede a disconnected SSE cache.
+// Explicit REST refreshes must be able to supersede a disconnected WebSocket cache.
 export function newerMonitoring(stream?: MonitoringSnapshot, rest?: MonitoringSnapshot) {
   if (!stream) return rest;
   if (!rest) return stream;

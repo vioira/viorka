@@ -109,8 +109,8 @@ func (t *telemetrySession) demandResult(e v1.Envelope, now time.Time) error {
 // connectivity and Agent acknowledgment. References alone never mean realtime.
 func (g *Gateway) TelemetryDemand(node string) monitoring.DemandState { return g.demands.State(node) }
 
-// demandError gates only WSS metrics. HTTP admission remains independent of
-// browser demand and survives management disconnect until session expiry.
+// demandError classifies the current realtime lease. Ordinary WSS reporting
+// remains available regardless of viewer demand.
 func (t *telemetrySession) demandError(now time.Time) string {
 	if !t.demand.enabled || t.demand.revision == 0 {
 		return "stale_demand"

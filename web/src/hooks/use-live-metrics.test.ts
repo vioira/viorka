@@ -44,7 +44,7 @@ import { useLiveMetrics } from './use-live-metrics';
 
 let doc: EventTarget & { hidden: boolean };
 let cleanup: (() => void) | undefined;
-function mount(scope = 'node=n') {
+function mount(scope = 'node=n&view=live') {
   // biome-ignore lint/correctness/useHookAtTopLevel: Execute the resource effect with substituted hooks.
   useLiveMetrics(scope);
   cleanup = h.effect?.() || undefined;
@@ -65,7 +65,7 @@ afterEach(() => {
 describe('metric subscription lifecycle', () => {
   it('pauses only demand when hidden and restores the same transport subscription', () => {
     mount();
-    expect(h.setMetrics).toHaveBeenLastCalledWith('node=n');
+    expect(h.setMetrics).toHaveBeenLastCalledWith('node=n&view=live');
     h.listener?.({ event: 'metrics', data: { reset: true, items: {}, removed_ids: [] } });
     expect(h.states.at(-1)).toBe('live');
     doc.hidden = true;
@@ -74,7 +74,7 @@ describe('metric subscription lifecycle', () => {
     expect(h.states.at(-1)).toBe('paused');
     doc.hidden = false;
     doc.dispatchEvent(new Event('visibilitychange'));
-    expect(h.setMetrics).toHaveBeenLastCalledWith('node=n');
+    expect(h.setMetrics).toHaveBeenLastCalledWith('node=n&view=live');
   });
   it('fences callbacks and removes demand after cleanup', () => {
     mount();

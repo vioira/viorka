@@ -10,14 +10,13 @@ import (
 )
 
 var (
-	ErrInvalid         = errors.New("invalid subscription")
-	ErrLinkUnavailable = errors.New("subscription link unavailable")
-	ErrConflict        = errors.New("subscription conflict")
-	ErrForbidden       = errors.New("subscription forbidden")
-	ErrNotFound        = errors.New("subscription not found")
-	ErrUnsupported     = errors.New("unsupported subscription client")
-	ErrTemplate        = errors.New("subscription template failed")
-	ErrNoServices      = errors.New("no eligible subscription services")
+	ErrInvalid     = errors.New("invalid subscription")
+	ErrConflict    = errors.New("subscription conflict")
+	ErrForbidden   = errors.New("subscription forbidden")
+	ErrNotFound    = errors.New("subscription not found")
+	ErrUnsupported = errors.New("unsupported subscription client")
+	ErrTemplate    = errors.New("subscription template failed")
+	ErrNoServices  = errors.New("no eligible subscription services")
 )
 
 const (
@@ -71,9 +70,12 @@ type ServiceRef struct {
 }
 
 type ServiceView struct {
-	EntryType   string `json:"entry_type"`
-	LandingName string `json:"landing_name,omitempty"`
-	VerifiedAt  string `json:"verified_at,omitempty"`
+	MeterSampledAt string `json:"meter_sampled_at,omitempty"`
+	SharedUsers    bool   `json:"shared_users,omitempty"`
+	GrantVersion   int64  `json:"grant_version,omitempty"`
+	EntryType      string `json:"entry_type"`
+	LandingName    string `json:"landing_name,omitempty"`
+	VerifiedAt     string `json:"verified_at,omitempty"`
 	ServiceRef
 	NodeName            string   `json:"node_name"`
 	Engine              string   `json:"engine"`
@@ -84,6 +86,7 @@ type ServiceView struct {
 	PublicHost          string   `json:"public_host"`
 	PublicPort          int      `json:"public_port"`
 	IncompatibleFormats []string `json:"incompatible_formats"`
+	SingBoxMinVersion   string   `json:"sing_box_min_version,omitempty"`
 }
 
 type AccessSummary struct {
@@ -92,18 +95,18 @@ type AccessSummary struct {
 	Result string `json:"result"`
 }
 type Subscription struct {
-	RelatedRelayNames []string       `json:"related_relay_names,omitempty"`
-	LastAccess        *AccessSummary `json:"last_access,omitempty"`
-	ID                string         `json:"id"`
-	Name              string         `json:"name"`
-	OwnerID           string         `json:"owner_id"`
-	CreatedAt         string         `json:"created_at"`
-	UpdatedAt         string         `json:"updated_at"`
-	RuleIDs           []string       `json:"rule_ids"`
-	Services          []ServiceView  `json:"services"`
-	Port              int            `json:"mihomo_port" minimum:"1" maximum:"65535"`
-	Version           int64          `json:"version"`
-	Revoked           bool           `json:"revoked"`
+	LastAccess *AccessSummary `json:"last_access,omitempty"`
+	ID         string         `json:"id"`
+	UserID     string         `json:"user_id"`
+	Name       string         `json:"name"`
+	OwnerID    string         `json:"owner_id"`
+	CreatedAt  string         `json:"created_at"`
+	UpdatedAt  string         `json:"updated_at"`
+	RuleIDs    []string       `json:"rule_ids"`
+	Services   []ServiceView  `json:"services"`
+	Port       int            `json:"mihomo_port" minimum:"1" maximum:"65535"`
+	Version    int64          `json:"version"`
+	Revoked    bool           `json:"revoked"`
 }
 
 type Edit struct {
@@ -142,7 +145,17 @@ type RestoreChange struct {
 	After    string `json:"after"`
 }
 
+type OrphanUser struct {
+	GrantID   string `json:"grant_id"`
+	ServiceID string `json:"service_id"`
+	Version   int64  `json:"version"`
+	Revoking  bool   `json:"revoking"`
+}
 type RestoreStatus struct {
+	OrphanCount     int          `json:"orphan_count,omitempty"`
+	OrphanScanState string       `json:"orphan_scan_state,omitempty"`
+	OrphanUsers     []OrphanUser `json:"orphan_users,omitempty"`
+
 	Changes          []RestoreChange  `json:"changes"`
 	EngineID         string           `json:"engine_id"`
 	EngineName       string           `json:"engine_name"`
@@ -168,7 +181,8 @@ type Rendered struct {
 // ClientNode contains only the client-side credential. The REALITY private key
 // remains in encrypted engine storage and must never be added to this type.
 type ClientNode struct {
-	Relay bool `json:"-"`
+	SharedUsers bool `json:"-"`
+	Relay       bool `json:"-"`
 	ServiceRef
 	Name          string
 	Engine        string
@@ -219,7 +233,7 @@ func ValidateRule(v RuleEdit) error {
 }
 
 func ValidateEdit(v Edit) error {
-	if !ValidName(v.Name) || v.Port < 1 || v.Port > 65535 || v.Version < 0 || len(v.RuleIDs) < 1 || len(v.RuleIDs) > MaxRules || len(v.Services) < 1 || len(v.Services) > MaxServices || len(v.Reselect) > MaxServices || (v.Version == 0 && len(v.Reselect) != 0) {
+	if !ValidName(v.Name) || v.Port < 1 || v.Port > 65535 || v.Version < 0 || len(v.RuleIDs) < 1 || len(v.RuleIDs) > MaxRules || len(v.Services) > MaxServices || len(v.Reselect) > MaxServices || (v.Version == 0 && len(v.Reselect) != 0) {
 		return ErrInvalid
 	}
 	ids := map[string]bool{}

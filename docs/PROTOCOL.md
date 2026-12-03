@@ -1,10 +1,10 @@
 # Agent 通信协议
 
-Panel 与 `viorka-agent` 之间采用 **HTTPS 引导与指标补传 + 主动出站 WSS 管理通道**。Wire Schema 的唯一权威定义位于 [`api/agent/v1/envelope.schema.json`](../api/agent/v1/envelope.schema.json)，固定引擎清单位于 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)，Telemetry v3 字段细节见 [`api/agent/v1/TELEMETRY_V3.md`](../api/agent/v1/TELEMETRY_V3.md)。
+Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均使用主动出站的 WSS 连接。Wire Schema 的唯一权威定义位于 [`api/agent/v1/envelope.schema.json`](../api/agent/v1/envelope.schema.json)，固定引擎清单位于 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)，Telemetry v3 字段细节见 [`api/agent/v1/TELEMETRY_V3.md`](../api/agent/v1/TELEMETRY_V3.md)。
 
 ## 传输端点一览
 
-注册、兼容注册、挑战与会话端点分别按来源 IP 限流，每条路由每个 IP 每分钟最多 600 次。指标上传使用独立的并发准入和节点配额，WSS 使用连接数和消息配额。指标上传和 WSS 均拒绝浏览器 `Origin` 头与 URL 查询串，指标上传另拒绝 Cookie。
+注册、兼容注册、挑战与会话端点分别按来源 IP 限流，每条路由每个 IP 每分钟最多 600 次。WSS 拒绝浏览器 `Origin` 头与 URL 查询串。遥测帧受独立接入额度约束。
 
 | 端点 | 鉴权 | 用途 |
 | --- | --- | --- |
@@ -12,7 +12,6 @@ Panel 与 `viorka-agent` 之间采用 **HTTPS 引导与指标补传 + 主动出�
 | `POST /api/v1/agents/enroll` | 单节点令牌 | 兼容单节点预建注册入口（请求体上限 3 MiB） |
 | `POST /api/v1/agents/challenge` | 节点 ID | 申请 1 分钟一次性签名挑战，并检查 Origin 迁移 |
 | `POST /api/v1/agents/session` | Ed25519 签名 | 验签换取 15 分钟 Bearer 会话令牌 |
-| `POST /api/v1/agents/metrics` | `Bearer` 会话令牌 | Telemetry v3 HTTP 批上报（上限 1 MiB，无须 WSS 在线） |
 | `GET /api/v1/agents/ws` | `Bearer` 会话令牌 | 持久化管理通道 WSS（每 Panel 上限 1024 条并发连接） |
 
 ## 批量自动注册 REST 契约
@@ -46,8 +45,8 @@ Panel 与 `viorka-agent` 之间采用 **HTTPS 引导与指标补传 + 主动出�
 
 - **Envelope 版本**：`1.0`，JSON 严格解码（拒绝未知字段、尾随内容与超过 16 层的嵌套）。
 - **帧大小限制**：默认文本帧上限 **64 KiB**；仅当活跃连接存在正在执行的 `engine.recover` 任务且 `correlation_id` 匹配其 `task.result` 时，放宽至 **128 KiB**（`MaxEngineRecoveryReplyBytes`）。
-- **并发与队列**：单 reader goroutine（入站缓冲 8 条，溢出即断开）+ 主循环单 writer（5 秒写超时）；入站限流 **120 条/分钟**（持有有效实时租约时的 `node.metrics.v3` 帧豁免该配额）。
-- **握手与心跳**：连接建立后 10 秒内必须发送 `system.hello`；服务端校验版本与能力（最多 32 项）后回复 `system.hello_ack`（`heartbeat_seconds: 30`）。主循环每秒检测超时（对照 `system_settings.heartbeat_timeout_seconds`，默认 60 秒）。
+- **并发与队列**：单 reader goroutine（入站缓冲 8 条，溢出即断开）+ 主循环单 writer（5 秒写超时）；入站限流 **120 条/分钟**（已激活会话的 `node.metrics.v3` 帧使用遥测入口配额）。
+- **握手与心跳**：连接建立后 10 秒内必须发送 `system.hello`；服务端校验版本与能力（最多 40 项）后回复 `system.hello_ack`（`heartbeat_seconds: 30`）。主循环每秒检测超时（对照 `system_settings.heartbeat_timeout_seconds`，默认 60 秒）。
 - **优雅停机关闭码**：Agent 收到停止信号时发送关闭码 `4001`，Panel 标记节点离线但不触发节点异常离线告警。
 
 ### Wire 消息类型
@@ -59,7 +58,7 @@ Panel 与 `viorka-agent` 之间采用 **HTTPS 引导与指标补传 + 主动出�
 | Agent → Panel | `node.heartbeat`、`node.inventory` | 心跳保活（含 `applied_origin`）与主机资产/地址/CPU 核数上报 |
 | Panel → Agent | `task.dispatch`、`engine.endpoints` | 下发类型化任务与已发布公网端点备份 |
 | Agent → Panel | `task.ack`、`task.result` | 任务接收回执与终态结果（按 `node_id`/`resource_id`/`task_id`/`attempt` 校验） |
-| 双向（Telemetry v3） | `node.telemetry.ready`、`node.telemetry.activated`、`node.settings.v3`、`node.settings.v3_result`、`node.metrics.v3`、`node.metrics.receipt`、`node.metrics.demand`、`node.metrics.demand_result` | 监控激活、配置下发与确认、WSS 实时批次上报、收据与实时需求租约 |
+| 双向（Telemetry v3） | `node.telemetry.ready`、`node.telemetry.activated`、`node.settings.v3`、`node.settings.v3_result`、`node.metrics.v3`、`node.metrics.receipt`、`node.metrics.demand`、`node.metrics.demand_result` | 监控激活、配置下发与确认、WSS 批次上报、收据与实时需求租约 |
 
 ## 能力协商清单
 
@@ -77,6 +76,9 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |
 | `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
+| `engine.user.xray.v1` | 固定 Xray 的 VLESS 个人身份增删与只读核对，协商后完整样本可附用户级上下行累计值 |
+| `engine.user.singbox.v1` | 固定 sing-box 1.14.4 的共享授权批次、计量读数及尾量确认 |
+| `engine.relay.admission.v1` | Linux 托管 Realm 的逐监听准入。目标可携带 `admission_blocked`，仅调整准入时使用 `relay_admission_only` |
 | `engine.relay.probe.v1` | Realm TCP 规则的本机监听与上游拨号探测 |
 | `engine.relay.udp.v1` | Realm 规则使用 `protocol=udp` 转发 Hysteria2 和 TUIC 流量 |
 | `agent.update.v1` | Linux `amd64`/`arm64` 签名自更新 |
@@ -88,6 +90,10 @@ QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v
 集中证书协议定义了能力 `engine.certificate.v1`、任务 `certificate.sync` 和 `certificate.inspect`。面板证书引用使用 `certificate_source=panel`、`certificate_version` 和叶子证书 DER 的 `certificate_sha256`。旧本地证书的下发省略这三个字段。Agent 宣告能力且 Panel 在 hello_ack 确认 `certificate_management` 后，才接受版本化证书任务。Panel 只向获授权的节点发送证书材料。同步按节点合并，并逐个校验运行中服务的本地 QUIC 握手。超时和快照恢复首先派发只读核对任务。
 
 SOCKS5 与 HTTP 明文代理分别使用 `engine.inbound.socks5.v1` 和 `engine.inbound.http.v1`。sing-box 和 Xray 的服务命令使用 `protocol=socks5` 或 `protocol=http`，携带服务独立的 `username` 和 `password`，监听 TCP 端口。仅向已协商对应能力的 Agent 下发。
+
+共享 Xray 入站在基础配置中携带 `shared_users=true`。日常开户使用 `engine.user.change`，绑定节点、引擎、已发布修订、服务、授权 ID 与授权版本。`ensure` 携带个人 UUID，`revoke` 撤销单个身份，`inspect` 核对节点账本与运行状态。回执的 `persistence_pending` 表示两者仍需调和。恢复所用 `engine.user.list` 按节点账本代次和游标分页，每页最多 64 个身份；返回服务、授权 ID、版本和状态。个人 UUID 仅通过任务下发和获准的订阅配置交付。
+
+sing-box 1.14.4 的 `engine.singbox.users` 批次绑定基础配置修订。`sync` 最多携带 96 项授权变更，批次 JSON 上限为 56 KiB，每项携带授权意图版本和凭据版本。`inspect` 携带批次 ID，核对已运行的配置，也可根据节点已落盘的撤销围栏完成中断的安全切换。结果确认已生效授权和实际计量基线，或列出安全回滚确认的撤销。活动读数随 Telemetry v3 携带意图版本、凭据版本、引擎修订及计数器代次。`collect` 获取冻结的退役计数器读数，Panel 在用量事务提交后用 `settle` 确认精确读数，Agent 据此清理对象。
 
 SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 Xray 接受 TCP SS 服务。命令携带服务级 `protocol=shadowsocks`、`method` 和 `password`，目标端口为 0，握手与 REALITY 字段为空。此前 VLESS 和 Realm 服务保留原有格式。
 

@@ -1,5 +1,6 @@
+import { ArrowUpRight } from 'lucide-react';
 import { useCallback } from 'react';
-import { useOutletContext } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { type Account, listUsers } from '@/api/users';
 import DataTable, { type DataColumn } from '@/components/data-table';
@@ -9,14 +10,13 @@ import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import AccountActions from './components/AccountActions';
 import InviteUser from './components/InviteUser';
-import MemberAllocationDrawer from './components/MemberAllocationDrawer';
 
 const roles = { admin: '管理员', operator: '操作员', viewer: '只读', member: '普通用户' };
 const permissions = [
-  ['普通用户 member', '查看分配给自己的中转隧道、订阅和流量额度。'],
-  ['管理员 admin', '管理用户、角色、注册令牌、系统设置与备份，执行节点检查。'],
-  ['操作员 operator', '查看节点、任务与通知，执行节点检查。'],
-  ['只读 viewer', '查看节点、任务与通知，不能执行节点操作。'],
+  ['管理员 admin', '管理团队角色、普通订阅用户、注册令牌、系统设置与备份，执行节点操作。'],
+  ['操作员 operator', '按节点授权查看与管理代理引擎、分发规则与任务。'],
+  ['只读 viewer', '查看节点、任务与监控状态，不能执行变更操作。'],
+  ['普通用户 member', '在“订阅用户”工作台统一管理，登录自助门户查看个人订阅与双额度。'],
 ];
 export default function UsersPage() {
   const session = useOutletContext<Session>();
@@ -34,7 +34,7 @@ export default function UsersPage() {
   });
   const [, setNotice] = useToastFeedback('success');
   const refreshAfterChange = async () => {
-    if (await accounts.refresh()) setNotice('用户列表已更新。');
+    if (await accounts.refresh()) setNotice('团队成员列表已更新。');
   };
   const columns: DataColumn<Account>[] = [
     {
@@ -71,15 +71,21 @@ export default function UsersPage() {
   ];
   return (
     <>
-      <div className="flex flex-wrap items-center justify-end gap-4">
-        {admin && (
-          <>
-            <InviteUser session={session} onCreated={refreshAfterChange} />
-            <MemberAllocationDrawer session={session} onSaved={refreshAfterChange} />
-          </>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        {admin ? (
+          <Link
+            to="/subscriptions"
+            className="inline-flex items-center gap-1 text-(length:--text-sm) font-medium text-accent hover:underline"
+          >
+            前往订阅工作台
+            <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />
+          </Link>
+        ) : (
+          <span />
         )}
+        {admin && <InviteUser session={session} onCreated={refreshAfterChange} />}
       </div>
-      <section aria-label="用户列表" className="v-card">
+      <section aria-label="团队成员列表" className="v-card">
         {admin ? (
           <>
             <DataTable
@@ -87,7 +93,7 @@ export default function UsersPage() {
               rows={accounts.items}
               columns={columns}
               rowKey="id"
-              caption="用户列表"
+              caption="团队成员列表"
               loading={accounts.loading}
               error={accounts.error}
               onRetry={accounts.retry}

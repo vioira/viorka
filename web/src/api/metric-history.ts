@@ -16,13 +16,6 @@ export type HistoryPoint = {
   source?: 'history' | 'live';
 };
 export type MetricHistory = { period_seconds: number; points: HistoryPoint[]; typed?: boolean };
-export const rangeSeconds: Record<HistoryRange, number> = {
-  '1h': 3600,
-  '6h': 21600,
-  '24h': 86400,
-  '2d': 172800,
-  '7d': 604800,
-};
 export async function getMetricHistory(
   id: string,
   range: HistoryRange | '10m',

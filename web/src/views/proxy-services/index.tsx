@@ -660,6 +660,41 @@ export default function ProxyServicesPage() {
                       </div>
 
                       <div className="flex items-center justify-between gap-2">
+                        <span className="shrink-0 text-text-secondary">客户授权</span>
+                        {row.engine.name === 'realm' ? (
+                          <span className="text-text-secondary">独享转发线路</span>
+                        ) : row.shared_users_capable ? (
+                          <button
+                            type="button"
+                            data-card-interactive="1"
+                            onClick={() => openInspector(row)}
+                            className="inline-flex items-center gap-1.5"
+                          >
+                            {row.authorized_user_count === 0 ? (
+                              <Badge size="sm" tone={row.runtime === '运行中' ? 'info' : 'neutral'}>
+                                {row.runtime === '运行中' ? '已监听 零客户' : '共享入口'}
+                              </Badge>
+                            ) : (
+                              <Badge
+                                size="sm"
+                                tone={row.pending_user_count > 0 ? 'warning' : 'success'}
+                                className="tabular-nums"
+                              >
+                                {row.confirmed_user_count} / {row.authorized_user_count} 人已确认
+                              </Badge>
+                            )}
+                          </button>
+                        ) : (
+                          <span
+                            className="truncate text-text-secondary"
+                            title={row.shared_users_unsupported_reason}
+                          >
+                            服务级凭据
+                          </span>
+                        )}
+                      </div>
+
+                      <div className="flex items-center justify-between gap-2">
                         <span className="shrink-0 text-text-secondary">关联中转</span>
                         {row.engine.name === 'realm' ? (
                           <span className="text-text-secondary">独立转发</span>
@@ -775,6 +810,7 @@ export default function ProxyServicesPage() {
 
       <ServiceInspectorDrawer
         service={relayDraftTarget ? null : selected}
+        session={session}
         canManage={canManage}
         revealing={revealing}
         retrying={retrying}
@@ -784,6 +820,7 @@ export default function ProxyServicesPage() {
         onManageNodeEngine={(row) => navigate(nodeEnginePath(row.node.id, row.engine.name))}
         onAddRelay={startAddRelay}
         onPublishRelay={(route) => setRelayReview(route)}
+        onGrantsChanged={() => setReload((value) => value + 1)}
         returnFocus={() => focusRef.current?.focus()}
       />
 

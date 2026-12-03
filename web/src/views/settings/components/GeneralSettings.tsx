@@ -253,10 +253,11 @@ function GeneralForm({
               aria-label={available ? '自动实时更新' : '自动实时更新，尚未读取'}
               disabled={!admin || !available}
               aria-disabled={!!pending || !admin || !available}
-              aria-busy={pending === 'sse'}
-              checked={current?.sse ?? false}
+              aria-busy={pending === 'realtime_updates'}
+              checked={current?.realtime_updates ?? false}
               onCheckedChange={(checked) =>
-                current && void persist({ ...current, sse: checked }, 'sse')
+                current &&
+                void persist({ ...current, realtime_updates: checked }, 'realtime_updates')
               }
             />
           </div>

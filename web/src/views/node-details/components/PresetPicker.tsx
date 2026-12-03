@@ -16,7 +16,14 @@ import { Tooltip } from '@/components/arc/tooltip/tooltip';
 
 export type InboundCapabilities = Pick<
   EngineRecord,
-  'hysteria2_capable' | 'tuic_capable' | 'certificate_capable' | 'socks5_capable' | 'http_capable'
+  | 'shared_users_capable'
+  | 'singbox_users_capable'
+  | 'singbox_metering'
+  | 'hysteria2_capable'
+  | 'tuic_capable'
+  | 'certificate_capable'
+  | 'socks5_capable'
+  | 'http_capable'
 >;
 export function presetIssue(
   preset: ProtocolPreset,
@@ -49,12 +56,14 @@ export default function PresetPicker({
   value,
   onSelect,
   onResolve,
+  selectionIssue,
 }: {
   engine: string;
   capabilities: InboundCapabilities;
   value: string;
   onSelect: (preset: ProtocolPreset) => void;
   onResolve: (preset: ProtocolPreset | null) => void;
+  selectionIssue?: (preset: ProtocolPreset) => string;
 }) {
   const { toast } = useToastStack();
   const [items, setItems] = useState<ProtocolPreset[] | null>(null);
@@ -102,8 +111,10 @@ export default function PresetPicker({
       void load(next);
     }
   }, [value, items, selected, next, loading, load]);
+  const issue = (preset: ProtocolPreset) =>
+    presetIssue(preset, engine, capabilities) || selectionIssue?.(preset) || '';
   const status = selected
-    ? presetIssue(selected, engine, capabilities)
+    ? issue(selected)
     : value && items?.length !== 0
       ? '引用配置尚未读取，请加载更多或刷新。'
       : '';
@@ -146,7 +157,7 @@ export default function PresetPicker({
             }
             disabled={items === null || items.length === 0}
             options={(items ?? []).map((preset) => {
-              const reason = presetIssue(preset, engine, capabilities);
+              const reason = issue(preset);
               return {
                 value: preset.id,
                 label: `${preset.config.name}（${protocolLabel(preset.config.protocol)} / ${transportLabel(preset.config)}）${reason ? ` 不可用：${reason}` : ''}`,
@@ -155,7 +166,7 @@ export default function PresetPicker({
             })}
             onValueChange={(id) => {
               const preset = items?.find((item) => item.id === id);
-              if (preset && !presetIssue(preset, engine, capabilities)) onSelect(preset);
+              if (preset && !issue(preset)) onSelect(preset);
             }}
           />
         </div>

@@ -50,23 +50,23 @@ func lockRecoveryNode(ctx context.Context, tx *sql.Tx, node string) error {
 	return nil
 }
 
-// Only the bookkeeping left by a rejected install and read-only checks is
-// disposable. Leave the task records intact when removing their engine links.
-func recoverySlot(ctx context.Context, tx *sql.Tx, node, name string) (string, error) {
-	var id string
-	var empty bool
-	err := tx.QueryRowContext(ctx, `SELECT e.id,e.ownership='managed' AND coalesce(e.version,'')='' AND e.observed_revision=0 AND e.status IN ('not_installed','unknown')
+// Only the bookkeeping left by a rejected install and read-only checks is disposable.
+// Use the same predicate when rendering the action and when replacing the slot.
+const recoverySlotAvailable = `e.ownership='managed' AND coalesce(e.version,'')='' AND e.observed_revision=0 AND e.status IN ('not_installed','unknown')
   AND NOT EXISTS(SELECT 1 FROM engine_drafts d WHERE d.engine_id=e.id AND (d.version!=0 OR coalesce(nullif(d.services_json,'null'),'[]')!='[]' OR d.routing_json!='null'))
   AND NOT EXISTS(SELECT 1 FROM engine_targets t WHERE t.engine_id=e.id)
   AND NOT EXISTS(SELECT 1 FROM engine_credentials c WHERE c.engine_id=e.id)
   AND NOT EXISTS(SELECT 1 FROM engine_port_reservations p WHERE p.engine_id=e.id)
-  AND NOT EXISTS(SELECT 1 FROM proxy_services p WHERE p.engine_id=e.id)
-  AND NOT EXISTS(SELECT 1 FROM relay_rules r WHERE r.engine_id=e.id)
+  AND NOT EXISTS(SELECT 1 FROM (` + relayBillingPaths + `) p JOIN relay_routes r ON r.id=p.id WHERE r.engine_id=e.id OR p.engine_id=e.id)
   AND NOT EXISTS(SELECT 1 FROM subscription_service_links l WHERE l.engine_id=e.id)
   AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id)
   AND NOT EXISTS(SELECT 1 FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=e.id AND
-    (o.active=1 OR NOT(o.operation='engine.inspect' AND t.state IN ('succeeded','failed','cancelled') OR o.operation='engine.install' AND t.state='failed' AND coalesce(json_extract(t.result_json,'$.error_code'),'')='engine_external')))
-  FROM engines e WHERE e.node_id=? AND e.name=?`, node, name).Scan(&id, &empty)
+    (o.active=1 OR NOT(o.operation='engine.inspect' AND t.state IN ('succeeded','failed','cancelled') OR o.operation='engine.install' AND t.state='failed' AND coalesce(json_extract(t.result_json,'$.error_code'),'')='engine_external')))`
+
+func recoverySlot(ctx context.Context, tx *sql.Tx, node, name string) (string, error) {
+	var id string
+	var empty bool
+	err := tx.QueryRowContext(ctx, `SELECT e.id,`+recoverySlotAvailable+` FROM engines e WHERE e.node_id=? AND e.name=?`, node, name).Scan(&id, &empty)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

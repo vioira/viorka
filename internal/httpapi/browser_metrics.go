@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
 )
@@ -227,4 +228,69 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 	}
 	m.next = time.Now().Add(interval)
 	return true
+}
+
+type MetricFrame struct {
+	Reset      bool                               `json:"reset"`
+	Items      map[string]monitoring.LiveSnapshot `json:"items"`
+	RemovedIDs []string                           `json:"removed_ids"`
+}
+
+type MetricSummaryFrame struct {
+	Reset      bool                                `json:"reset"`
+	Items      map[string]monitoring.MetricSummary `json:"items"`
+	RemovedIDs []string                            `json:"removed_ids"`
+}
+
+type metricScope struct {
+	node, view string
+	ids        []string // sorted, distinct list visible in the browser
+}
+
+func (q metricScope) contains(id string) bool {
+	if q.node != "" {
+		return id == q.node
+	}
+	_, found := slices.BinarySearch(q.ids, id)
+	return found
+}
+
+func parseMetricScope(r *http.Request) (metricScope, error) {
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return metricScope{}, auth.ErrInvalid
+	}
+	if ids, ok := q["id"]; ok {
+		if len(q) != 1 || len(ids) > monitoring.MaxNodes {
+			return metricScope{}, auth.ErrInvalid
+		}
+		slices.Sort(ids)
+		for i, id := range ids {
+			if id == "" || len(id) > 128 || (i > 0 && id == ids[i-1]) {
+				return metricScope{}, auth.ErrInvalid
+			}
+		}
+		return metricScope{ids: ids}, nil
+	}
+	if len(q) != 2 || len(q["node"]) != 1 || len(q["view"]) != 1 {
+		return metricScope{}, auth.ErrInvalid
+	}
+	node, view := q.Get("node"), q.Get("view")
+	if node == "" || len(node) > 128 || (view != "overview" && view != "live" && view != "history" && view != "settings") {
+		return metricScope{}, auth.ErrInvalid
+	}
+	return metricScope{node: node, view: view}, nil
+}
+func (a *api) metricNodes(ctx context.Context, q metricScope) ([]inventory.NodeState, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	ids := q.ids
+	if q.node != "" {
+		ids = []string{q.node}
+	}
+	nodes, err := a.Nodes.MetricNodeStates(ctx, ids)
+	if err == nil && q.node != "" && len(nodes) == 0 {
+		return nil, auth.ErrNotFound
+	}
+	return nodes, err
 }

@@ -34,9 +34,11 @@ type telemetrySession struct {
 	tcpProbeSettingsSupported        bool
 	tcpProbeSettingsUnsupported      bool
 	tcpProbeSupported                bool
+	userTraffic                      bool
 	serviceActivity                  bool
 	resourcesSupported               bool
 	slowUptimeSupported              bool
+	historyReplaySupported           bool
 	dailyTrafficSupported            bool
 	trafficSupported                 bool
 	demand                           telemetryDemandState
@@ -90,7 +92,7 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	var payload any = settings
 	if initial {
 		kind = "node.telemetry.ready"
-		payload = v1.TelemetryReady{ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
+		payload = v1.TelemetryReady{WebsocketOnly: true, HistoryReplay: t.historyReplaySupported, UserTraffic: t.userTraffic, ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
 	}
 	message := v1.Message(kind, t.node, auth.Random(), payload)
 	if err = send(message); err != nil {
@@ -127,7 +129,7 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 	if result.State != "applied" {
 		return nil
 	}
-	caps := monitoring.TelemetryCapabilities{ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, ICMPProbe: t.icmpProbes, TCPProbe: t.tcpProbeSupported, DailyTraffic: t.dailyTrafficSupported, SlowUptime: t.slowUptimeSupported}
+	caps := monitoring.TelemetryCapabilities{HistoryReplay: t.historyReplaySupported, UserTraffic: t.userTraffic, ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, ICMPProbe: t.icmpProbes, TCPProbe: t.tcpProbeSupported, DailyTraffic: t.dailyTrafficSupported, SlowUptime: t.slowUptimeSupported}
 	if err := t.ingress.Activate(t.node, auth.Hash(t.token), t.generation, t.expires, t.settings, time.Now(), caps); err != nil {
 		return err
 	}
@@ -146,18 +148,8 @@ func (t *telemetrySession) receive(ctx context.Context, a *auth.Agents, e v1.Env
 		return auth.ErrUnauthorized
 	}
 	now := time.Now()
-	if code := t.demandError(now); code != "" {
-		// This path is included in the management message budget; invalid
-		// leases cannot bypass rate limits by avoiding the shared ingress.
-		batch, err := v1.DecodeTelemetryBatch(e.Payload, t.node, now, t.settings.HttpReportSeconds, false, t.slowUptimeSupported)
-		if err != nil {
-			return err
-		}
-		reply := v1.Message("node.metrics.receipt", t.node, auth.Random(), v1.TelemetryReceipt{BatchID: batch.BatchID, State: "rejected", ErrorCode: code})
-		reply.CorrelationID = e.MessageID
-		return send(reply)
-	}
-	receipt, err := t.ingress.Receive(ctx, t.node, auth.Hash(t.token), t.generation, e.Payload, false, now)
+	realtime := t.demand.mode == "realtime" && t.demandError(now) == ""
+	receipt, err := t.ingress.ReceiveWebSocket(ctx, t.node, auth.Hash(t.token), t.generation, e.Payload, realtime, now)
 	if err != nil {
 		if receipt.BatchID == "" {
 			return err

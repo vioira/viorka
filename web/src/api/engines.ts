@@ -3,6 +3,7 @@ import { apiRequest } from './client';
 import { taskStates } from './node-tasks';
 import type { EngineRouting } from './outbounds';
 export interface EngineService {
+  shared_users?: boolean;
   protocol?: 'socks5' | 'http' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'udp';
   certificate_source?: 'local' | 'panel';
   certificate_id?: string;
@@ -31,6 +32,15 @@ export interface EngineDraft {
   updated_at: string;
 }
 export interface EngineRecord {
+  recovery_slot_available?: boolean;
+  shared_grants?: Record<
+    string,
+    { confirmed: number; pending: number; meter_pending?: number; withdraw_pending?: number }
+  >;
+  shared_users_capable?: boolean;
+  singbox_users_capable?: boolean;
+  singbox_metering?: boolean;
+  singbox_metering_drained?: boolean;
   realm_udp_capable?: boolean;
   socks5_capable?: boolean;
   http_capable?: boolean;
@@ -103,11 +113,17 @@ export const saveDraft = (id: string, draft: EngineDraft, session: Session) =>
     csrfToken: session.csrf_token,
     json: { version: draft.version, services: draft.services, routing: draft.routing },
   });
-export const installEngine = (node: string, name: string, key: string, session: Session) =>
+export const installEngine = (
+  node: string,
+  name: string,
+  key: string,
+  session: Session,
+  singboxMetering?: boolean,
+) =>
   apiRequest<{ id: string }>(`/nodes/${node}/engines`, {
     method: 'POST',
     csrfToken: session.csrf_token,
-    json: { name, idempotency_key: key, confirm: true },
+    json: { name, idempotency_key: key, confirm: true, singbox_metering: singboxMetering },
   });
 export const engineAction = (
   engine: EngineRecord,
@@ -120,6 +136,7 @@ export const engineAction = (
     restore_previous?: boolean;
     delete_services?: boolean;
     rotate_service_id?: string;
+    singbox_metering?: boolean;
   } = {},
 ) =>
   apiRequest<{ id?: string; local_only?: boolean }>(`/engines/${engine.id}/actions`, {

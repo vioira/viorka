@@ -11,11 +11,12 @@ import (
 
 type serviceNodeGrant struct {
 	proxy.ServiceNode
-	export bool
+	export        bool
+	sharedCapable bool
 }
 
 func serviceNodes(ctx context.Context, tx *sql.Tx, actor string, result *proxy.ServiceList) (map[string]serviceNodeGrant, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.state,coalesce(n.last_seen_at,''),
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.state,coalesce(n.last_seen_at,''),n.shared_users_capable,
 		u.role='admin' OR g.user_id IS NOT NULL,
 		u.role='admin' OR (u.role='operator' AND coalesce(g.can_manage,0)=1),
 		u.role='admin' OR coalesce(g.can_export,0)=1
@@ -29,7 +30,7 @@ func serviceNodes(ctx context.Context, tx *sql.Tx, actor string, result *proxy.S
 	for rows.Next() {
 		var n serviceNodeGrant
 		var readable bool
-		if err := rows.Scan(&n.ID, &n.Name, &n.State, &n.LastSeenAt, &readable, &n.CanManage, &n.export); err != nil {
+		if err := rows.Scan(&n.ID, &n.Name, &n.State, &n.LastSeenAt, &n.sharedCapable, &readable, &n.CanManage, &n.export); err != nil {
 			return nil, err
 		}
 		if !readable {
@@ -186,6 +187,7 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 			}
 			item := proxy.DescribeService(node.ServiceNode, e, svc, published[svc.ID], presetName, protocol)
 			item.RelayEligible = item.RelayEligible && node.export
+			item.SharedUsersCapable, item.SharedUsersUnsupportedReason = describeSharedCapability(node.sharedCapable, e, svc)
 			pending := slices.Contains([]string{"draft", "pending", "unpublished", "pending_delete"}, item.Configuration)
 			running := item.Runtime == "running"
 			attention := item.Runtime == "degraded" || e.SyncState == "failed" || node.State != "online" || e.LastError == "engine_external"
@@ -237,6 +239,20 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 				item.Relays = append(item.Relays, route)
 			}
 		}
+		var total, confirmed, pending int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*),
+			coalesce(sum(CASE WHEN g.id IS NOT NULL AND g.desired_present=1 AND g.observed_present=1 AND g.version=g.observed_version AND g.restore_pending=0 AND g.last_error='' THEN 1 ELSE 0 END),0),
+			coalesce(sum(CASE WHEN g.id IS NOT NULL AND g.desired_present=1 AND (g.observed_present=0 OR g.version!=g.observed_version OR g.restore_pending=1 OR g.last_error='grant_pending') THEN 1 ELSE 0 END),0)
+			FROM subscription_service_links l
+			JOIN subscriptions s ON s.id=l.subscription_id
+			JOIN users u ON u.id=s.user_id AND u.role='member' AND u.disabled=0
+			LEFT JOIN shared_user_grants g ON g.user_id=s.user_id AND g.engine_id=l.engine_id AND g.service_id=l.service_id AND g.linked=1
+			WHERE l.engine_id=? AND l.service_id=? AND l.invalidated=0`, item.Engine.ID, item.Service.ID).Scan(&total, &confirmed, &pending); err != nil {
+			return err
+		}
+		item.AuthorizedUserCount = total
+		item.ConfirmedUserCount = confirmed
+		item.PendingUserCount = pending
 		return nil
 	}
 	for i := range out.Items {

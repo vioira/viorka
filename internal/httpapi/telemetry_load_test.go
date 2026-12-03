@@ -1,11 +1,9 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"os"
@@ -44,12 +42,12 @@ func (c *telemetryLoadConn) Write(p []byte) (int, error) {
 // Fifty protocol clients, a real TLS router and SQLite. Resource observations
 // include the load generator in this process, NOT fifty real Agent collectors.
 // Fixed 3 waves preserve the actual R=60 wall interval; no accelerated timers.
-func TestTelemetryFiftyNodesHTTP(t *testing.T)     { testTelemetryFiftyNodes(t, false) }
-func TestTelemetryFiftyNodesRealtime(t *testing.T) { testTelemetryFiftyNodes(t, true) }
+func TestTelemetryFiftyNodesOrdinaryWSS(t *testing.T) { testTelemetryFiftyNodes(t, false) }
+func TestTelemetryFiftyNodesRealtime(t *testing.T)    { testTelemetryFiftyNodes(t, true) }
 func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
-	gate, channel, waves, interval, expectedFast := "VIORKA_TEST_LOAD_HTTP", "http", 3, 60*time.Second, uint64(6)
+	gate, channel, waves, interval, expectedFast := "VIORKA_TEST_LOAD_ORDINARY_WSS", "wss_ordinary", 3, 60*time.Second, uint64(6)
 	if realtime {
-		gate, channel, waves, interval, expectedFast = "VIORKA_TEST_LOAD_WSS", "wss", 121, time.Second, 121
+		gate, channel, waves, interval, expectedFast = "VIORKA_TEST_LOAD_WSS", "wss_realtime", 121, time.Second, 121
 	}
 	if os.Getenv(gate) != "1" {
 		t.Skip("set " + gate + "=1 and VIORKA_TEST_LOAD_OUTPUT")
@@ -117,7 +115,7 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 		}
 		defer conn.CloseNow()
 
-		send(tWriter{t, conn}, v1.Message("system.hello", node, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability}}))
+		send(tWriter{t, conn}, v1.Message("system.hello", node, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability, v1.TelemetryWebSocketCapability}}))
 		if receive(t, conn).Type != "system.hello_ack" {
 			t.Fatal("missing hello acknowledgement")
 		}
@@ -131,7 +129,7 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 		result.CorrelationID = ready.MessageID
 		send(tWriter{t, conn}, result)
 	}
-	// HTTP activation happens asynchronously in each gateway reader.
+	// Activation happens asynchronously in each gateway reader.
 	readyTick := time.NewTicker(10 * time.Millisecond)
 	defer readyTick.Stop()
 	for {
@@ -172,7 +170,7 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 			}
 		}
 	}
-	// Keep management heartbeats alive while HTTP reports independently.
+	// Keep management heartbeats alive between ordinary reports.
 	heartbeatCtx, stopHeartbeat := context.WithCancel(ctx)
 	heartbeatDone := make(chan struct{})
 	heartbeatErrors := make(chan error, 1)
@@ -292,81 +290,53 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 							full.Sequence = uint64(wave/60 + 1)
 							batch.Full = []*v1.TelemetryFull{&full}
 						}
-						before := time.Now()
-						requestCtx, stop := context.WithTimeout(ctx, 5*time.Second)
-						defer stop()
-						if wave%30 == 0 {
-							raw, _ := json.Marshal(v1.Message("node.heartbeat", p.node, auth.Random(), v1.Heartbeat{}))
-							if err := p.conn.Write(requestCtx, websocket.MessageText, raw); err != nil {
-								results <- outcome{err: err}
-								return
-							}
+					}
+					before := time.Now()
+					requestCtx, stop := context.WithTimeout(ctx, 5*time.Second)
+					defer stop()
+					if realtime && wave%30 == 0 {
+						raw, _ := json.Marshal(v1.Message("node.heartbeat", p.node, auth.Random(), v1.Heartbeat{}))
+						if err := p.conn.Write(requestCtx, websocket.MessageText, raw); err != nil {
+							results <- outcome{err: err}
+							return
 						}
-						message := v1.Message("node.metrics.v3", p.node, auth.Random(), batch)
-						raw, err := json.Marshal(message)
+					}
+					message := v1.Message("node.metrics.v3", p.node, auth.Random(), batch)
+					raw, err := json.Marshal(message)
+					if err != nil {
+						results <- outcome{err: err}
+						return
+					}
+					if err = p.conn.Write(requestCtx, websocket.MessageText, raw); err != nil {
+						results <- outcome{err: err}
+						return
+					}
+					for {
+						_, body, err := p.conn.Read(requestCtx)
 						if err != nil {
 							results <- outcome{err: err}
 							return
 						}
-						if err = p.conn.Write(requestCtx, websocket.MessageText, raw); err != nil {
+						var reply v1.Envelope
+						if err := json.Unmarshal(body, &reply); err != nil {
 							results <- outcome{err: err}
 							return
 						}
-						for {
-							_, body, err := p.conn.Read(requestCtx)
-							if err != nil {
+						if reply.Type == "node.metrics.demand" {
+							if err := ackTelemetryLoadDemand(requestCtx, p.conn, p.node, p.generation, reply); err != nil {
 								results <- outcome{err: err}
 								return
 							}
-							var reply v1.Envelope
-							if err := json.Unmarshal(body, &reply); err != nil {
-								results <- outcome{err: err}
-								return
-							}
-							if reply.Type == "node.metrics.demand" {
-								if err := ackTelemetryLoadDemand(requestCtx, p.conn, p.node, p.generation, reply); err != nil {
-									results <- outcome{err: err}
-									return
-								}
-								continue
-							}
-							var receipt v1.TelemetryReceipt
-							if reply.Type != "node.metrics.receipt" || reply.CorrelationID != message.MessageID || v1.DecodeTelemetry(reply.Payload, &receipt, false) != nil || receipt.AcceptedCount != uint64(1+len(batch.Full)) || receipt.DuplicateCount != 0 {
-								results <- outcome{err: fmt.Errorf("WSS receipt rejected: %s", receipt.ErrorCode)}
-								return
-							}
-							results <- outcome{time.Since(before).Seconds(), uint64(len(raw)), nil}
+							continue
+						}
+						var receipt v1.TelemetryReceipt
+						if reply.Type != "node.metrics.receipt" || reply.CorrelationID != message.MessageID || v1.DecodeTelemetry(reply.Payload, &receipt, false) != nil || receipt.AcceptedCount != uint64(len(batch.Fast)+len(batch.Full)) || receipt.DuplicateCount != 0 {
+							results <- outcome{err: fmt.Errorf("WSS receipt rejected: %s", receipt.ErrorCode)}
 							return
 						}
-					}
-					raw, err := json.Marshal(batch)
-					if err != nil {
-						results <- outcome{err: err}
+						results <- outcome{time.Since(before).Seconds(), uint64(len(raw)), nil}
 						return
 					}
-					requestCtx, stopRequest := context.WithTimeout(ctx, 10*time.Second)
-					defer stopRequest()
-					req, err := http.NewRequestWithContext(requestCtx, "POST", f.server.URL+"/api/v1/agents/metrics", bytes.NewReader(raw))
-					if err != nil {
-						results <- outcome{err: err}
-						return
-					}
-					req.Header.Set("Content-Type", "application/json")
-					req.Header.Set("Authorization", "Bearer "+p.token)
-					before := time.Now()
-					response, err := client.Do(req)
-					if err != nil {
-						results <- outcome{err: err}
-						return
-					}
-					body, readErr := io.ReadAll(io.LimitReader(response.Body, 16385))
-					response.Body.Close()
-					var receipt v1.TelemetryReceipt
-					if readErr != nil || response.StatusCode != 200 || json.Unmarshal(body, &receipt) != nil || receipt.AcceptedCount != 3 || receipt.DuplicateCount != 0 {
-						results <- outcome{err: fmt.Errorf("upload rejected status=%d", response.StatusCode)}
-						return
-					}
-					results <- outcome{time.Since(before).Seconds(), uint64(len(raw)), nil}
 				}(p)
 			}
 			wg.Wait()

@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -152,7 +151,7 @@ func TestTCPHistoryPartitionsResolutionAndConstraints(t *testing.T) {
 	bad := after
 	bad.Targets[0].Loss = 101
 	if err = s.SaveTelemetryHistory(ctx, []monitoring.NodeHistory{{Node: "n", TCPProbes: []monitoring.TCPHistoryPoint{bad}}}, boundary); err == nil {
-		t.Fatal("missing SQL constraint")
+		t.Fatal("invalid TCP observation accepted")
 	}
 	if err = s.RotateTelemetryHistory(ctx, boundary.Add(15*24*time.Hour)); err != nil {
 		t.Fatal(err)
@@ -162,16 +161,6 @@ func TestTCPHistoryPartitionsResolutionAndConstraints(t *testing.T) {
 		if err = s.db.QueryRow(`SELECT count(*) FROM ` + table).Scan(&count); err != nil || count != 0 {
 			t.Fatal(table, count, err)
 		}
-	}
-	down, err := os.ReadFile("../../migrations/0018_tcp_probe_history.down.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(string(down)); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(`SELECT * FROM tcp_probe_history`); err == nil {
-		t.Fatal("rollback left TCP table")
 	}
 }
 
@@ -215,20 +204,14 @@ func TestTCPHistoryWholeBatchReplacement(t *testing.T) {
 	next.Targets[0].Target = "third.example:443"
 	save(next)
 	save(point)
-	var target string
-	var second, third any
-	if err := s.db.QueryRow(`SELECT target_1,target_2,target_3 FROM tcp_probe_history WHERE node_id='n'`).Scan(&target, &second, &third); err != nil || target != "third.example:443" || second != nil || third != nil {
-		t.Fatal("stale columns after replacement", target, second, third, err)
-	}
 	h, err := s.TCPProbeHistory(ctx, "n", []string{"third.example:443"}, at.Add(-time.Second), at.Add(time.Minute), at.Add(time.Minute), 60)
 	if err != nil || len(h.Points) != 1 || len(h.Points[0].Targets) != 1 || h.Points[0].Targets[0].Target != "third.example:443" {
 		t.Fatal(h, err)
 	}
 	for _, query := range []string{
-		`UPDATE tcp_probe_history SET target_2='example.org:443'`,
-		`UPDATE tcp_probe_history SET loss_1=1.5`,
-		`UPDATE tcp_probe_history SET ping_1=-1,loss_1=0`,
-		`UPDATE tcp_probe_history SET target_2=target_1,ping_2=ping_1,loss_2=loss_1`,
+		`UPDATE tcp_probe_history SET targets_json='[]'`,
+		`UPDATE tcp_probe_history SET targets_json='{"target":"example.org:443"}'`,
+		`UPDATE tcp_probe_history SET targets_json='broken-json'`,
 	} {
 		if _, err := s.db.Exec(query); err == nil {
 			t.Fatal("invalid row accepted", query)

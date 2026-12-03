@@ -1,0 +1,9 @@
+# In-place management session renewal
+
+An Agent advertising `system.session.renewal.v1` can answer a renewal challenge on its existing authenticated WSS connection. Use this extension for management-only sessions or sessions where telemetry uses the same WSS connection exclusively. The bootstrap, reconnect and origin migration procedures remain based on the HTTPS challenge and session endpoints.
+
+- Panel sends `system.session.challenge` with a `nonce` containing 64 lowercase hexadecimal characters and an `expires_at` timestamp within the next minute. The envelope has no correlation ID or revision. Panel keeps one challenge per WSS session and consumes it when receiving its proof.
+- Agent sends `system.session.proof` with an Ed25519 `signature` encoded as padded standard Base64 and a correlation ID equal to the challenge message ID. Sign the newline-separated literal `viorka-agent-session-renewal-v1`, signed HTTPS origin, node ID, lowercase hex SHA-256 of the current session token, nonce, and expiration in UTC RFC3339Nano. The final line has no trailing newline.
+- Panel verifies the proof with the active node key and replaces the previous token hash with a new one only while the previous credential remains valid. Panel sends `system.session.renewed` with a fresh `token` and `expires_at`. The correlation ID equals the proof message ID. The new expiration follows the standard short session lifetime. Both peers update the in-place expiry timer. The telemetry binding keeps its existing generation, rates and monitoring series across renewal.
+
+Use authenticated WSS and strictly decode each payload. A failed renewal closes the session or lets its previous deadline expire. If a proof was sent and no valid result was received, Agent performs a fresh HTTPS challenge on reconnect. Do not log renewal tokens or signatures.

@@ -17,68 +17,11 @@ var privateNetworks = []string{
 	"::1/128", "fc00::/7", "fe80::/10",
 }
 
-// Compatible filters a published service before client selection and rendering.
-func Compatible(format string, n ClientNode) bool {
-	if n.Protocol != "vless" {
-		// Native INI policy lists have unquoted, comma-delimited fields.
-		if format == Surge || format == QuantumultX {
-			for _, field := range []string{n.Username, n.Password, n.UUID} {
-				if strings.TrimSpace(field) != field || strings.ContainsAny(field, ",#;\"\\") || strings.IndexFunc(field, unicode.IsControl) >= 0 {
-					return false
-				}
-			}
-		}
-		switch n.Protocol {
-		case "shadowsocks":
-			if n.Method == "2022-blake3-chacha20-poly1305" {
-				return format == Mihomo || format == SingBox || format == Generic
-			}
-			return true
-		case "http", "socks5":
-			return true
-		case "hysteria2":
-			return format != QuantumultX
-		case "tuic":
-			return format != Loon && format != QuantumultX
-		default:
-			return false
-		}
-	}
-	if n.Engine != "xray" {
-		return true
-	}
-	switch format {
-	case Mihomo:
-		return !xrayAtLeast(n.EngineVersion, [3]int{26, 7, 11})
-	case SingBox:
-		return !xrayAtLeast(n.EngineVersion, [3]int{26, 9, 8})
-	default:
-		return true
-	}
-}
-
-func xrayAtLeast(version string, want [3]int) bool {
-	parts := strings.Split(strings.TrimPrefix(version, "v"), ".")
-	if len(parts) != 3 {
-		return true // Unknown Xray versions are not advertised as compatible.
-	}
-	for i, part := range parts {
-		v, err := strconv.Atoi(part)
-		if err != nil || v < 0 {
-			return true
-		}
-		if v != want[i] {
-			return v > want[i]
-		}
-	}
-	return true
-}
-
 // Render generates a client configuration or a remote proxy list. All nodes must already
 // have passed resource authorization, publication, recovery and compatibility
 // checks. No private key or unrelated service credential is accepted.
 func Render(format string, port int, nodes []ClientNode) ([]byte, string, error) {
-	body, contentType, err := renderConfig(format, port, nodes)
+	body, contentType, err := renderConfig(ExportClient{format: format}, port, nodes)
 	if err != nil {
 		return nil, "", err
 	}
@@ -97,7 +40,8 @@ func finalizeConfig(format string, body []byte) ([]byte, error) {
 	return body, nil
 }
 
-func renderConfig(format string, port int, nodes []ClientNode) ([]byte, string, error) {
+func renderConfig(client ExportClient, port int, nodes []ClientNode) ([]byte, string, error) {
+	format := client.format
 	if !ValidFormat(format) || port < 1 || port > 65535 {
 		return nil, "", ErrInvalid
 	}
@@ -105,7 +49,7 @@ func renderConfig(format string, port int, nodes []ClientNode) ([]byte, string, 
 		return nil, "", ErrNoServices
 	}
 	for _, n := range nodes {
-		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || !n.validConnection() || !Compatible(format, n) {
+		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || !n.validConnection() || !client.Compatible(n) {
 			return nil, "", ErrInvalid
 		}
 	}
@@ -215,7 +159,7 @@ func renderClashYAML(format string, port int, nodes []ClientNode, names []string
 			continue
 		}
 		fmt.Fprintf(&b, "  - name: %s\n    type: vless\n    server: %s\n    port: %d\n    uuid: %s\n    network: tcp\n    udp: false\n    tls: true\n    %s: %s\n    client-fingerprint: chrome\n    flow: xtls-rprx-vision\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", yamlString(names[i]), yamlString(n.Host), n.Port, yamlString(n.UUID), sniKey, yamlString(n.ServerName), yamlString(n.PublicKey), yamlString(n.ShortID))
-		if format == Stash && requiresHybridKeyShare(n) {
+		if requiresHybridKeyShare(n) {
 			b.WriteString("      support-x25519mlkem768: true\n")
 		}
 	}

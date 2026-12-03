@@ -69,7 +69,7 @@ func (s *Store) CompareSubscriptionTemplate(ctx context.Context, actor, id, subs
 	if _, err = subscriptionActor(ctx, tx, owner, false); err != nil {
 		return out, err
 	}
-	services, err := s.subscriptionExportNodesTx(ctx, tx, subscriber, owner, current.Format)
+	services, err := s.subscriptionExportNodesTx(ctx, tx, subscriber, owner, subscription.NewExportClient(current.Format, request))
 	if err != nil {
 		return out, err
 	}

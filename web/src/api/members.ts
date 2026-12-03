@@ -1,0 +1,348 @@
+import type { Session } from './auth';
+import { apiRequest } from './client';
+import type {
+  ServiceRef,
+  SubscriptionFetchSummary,
+  SubscriptionFormat,
+  SubscriptionService,
+} from './subscriptions';
+
+export type MemberCategory = 'healthy' | 'attention' | 'quota' | 'inactive';
+
+export interface MemberCounts {
+  all: number;
+  healthy: number;
+  attention: number;
+  quota: number;
+  inactive: number;
+}
+
+export interface MemberGrantView extends SubscriptionService {
+  observed_version?: number;
+  used_bytes: number;
+}
+
+export interface MemberSubscriptionView {
+  id: string;
+  name: string;
+  revoked: boolean;
+  mihomo_port: number;
+  version: number;
+  rule_ids: string[];
+  created_at: string;
+  updated_at: string;
+  last_access?: SubscriptionFetchSummary;
+  services: MemberGrantView[];
+}
+
+export interface MemberRelaySummary {
+  id: string;
+  name: string;
+  public_host: string;
+  public_port: number;
+  landing_name?: string;
+  status?: string;
+  reason?: string;
+}
+
+export interface MemberSummary {
+  id: string;
+  username: string;
+  email: string;
+  disabled: boolean;
+  created_at: string;
+  version: number;
+  category: MemberCategory;
+  relay_quota: UserQuota;
+  subscription_quota: UserQuota;
+  relay_count: number;
+  has_subscription: boolean;
+  subscription_id?: string;
+  subscription_revoked?: boolean;
+  service_total: number;
+  service_available: number;
+  service_pending: number;
+  service_attention: number;
+  last_access?: SubscriptionFetchSummary;
+}
+
+export interface MemberList {
+  items: MemberSummary[];
+  counts: MemberCounts;
+  next_cursor: string;
+}
+
+export interface MemberDetail {
+  id: string;
+  username: string;
+  email: string;
+  disabled: boolean;
+  created_at: string;
+  version: number;
+  category: MemberCategory;
+  relay_quota: UserQuota;
+  subscription_quota: UserQuota;
+  relay_route_ids: string[];
+  relay_routes: MemberRelaySummary[];
+  subscription?: MemberSubscriptionView;
+}
+
+export interface MemberOnboardSubscription {
+  activate: boolean;
+  name?: string;
+  mihomo_port?: number;
+  rule_ids?: string[];
+  services?: ServiceRef[];
+}
+
+export interface MemberOnboardRequest {
+  username: string;
+  password: string;
+  email?: string;
+  relay_quota: QuotaPolicy;
+  subscription_quota: QuotaPolicy;
+  relay_route_ids?: string[];
+  subscription?: MemberOnboardSubscription;
+}
+
+export interface MemberOnboardResponse {
+  member: MemberDetail;
+  url?: string;
+  format_urls?: Partial<Record<SubscriptionFormat, string>>;
+}
+
+export interface MemberActivateSubscriptionRequest {
+  name?: string;
+  mihomo_port?: number;
+  rule_ids?: string[];
+  services?: ServiceRef[];
+}
+
+export interface MemberLockdownResponse {
+  member: MemberDetail;
+  url: string;
+  format_urls: Partial<Record<SubscriptionFormat, string>>;
+  rotated_count: number;
+}
+
+export const listMembers = (
+  query: string,
+  status: MemberCategory | 'all',
+  after: string,
+  limit: number,
+  signal: AbortSignal,
+) =>
+  apiRequest<MemberList>('/members', {
+    query: {
+      ...(query ? { q: query } : {}),
+      ...(status !== 'all' ? { status } : {}),
+      ...(after ? { after } : {}),
+      limit,
+    },
+    signal,
+  });
+
+export const getMember = (id: string, signal?: AbortSignal) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}`, { signal });
+
+export const onboardMember = (session: Session, input: MemberOnboardRequest) =>
+  apiRequest<MemberOnboardResponse>('/members', {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: input,
+  });
+
+export const setMemberStatus = (session: Session, id: string, version: number, disabled: boolean) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}/status`, {
+    method: 'PUT',
+    csrfToken: session.csrf_token,
+    json: { version, disabled },
+  });
+
+export const activateMemberSubscription = (
+  session: Session,
+  id: string,
+  input: MemberActivateSubscriptionRequest = {},
+) =>
+  apiRequest<MemberOnboardResponse>(`/members/${encodeURIComponent(id)}/subscription`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: input,
+  });
+
+export const lockdownMemberSubscription = (session: Session, id: string, version: number) =>
+  apiRequest<MemberLockdownResponse>(`/members/${encodeURIComponent(id)}/subscription/lockdown`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: { version },
+  });
+
+export const addMemberGrant = (session: Session, id: string, ref: ServiceRef) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}/grants`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: ref,
+  });
+
+export const removeMemberGrant = (
+  session: Session,
+  id: string,
+  engineId: string,
+  serviceId: string,
+) =>
+  apiRequest<MemberDetail>(
+    `/members/${encodeURIComponent(id)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}`,
+    {
+      method: 'DELETE',
+      csrfToken: session.csrf_token,
+    },
+  );
+
+export interface MemberAccessLog {
+  id: number;
+  at: string;
+  user_agent: string;
+  rule_id: string;
+  format: string;
+  result: string;
+}
+
+export interface MemberSubscriptionEdit {
+  name: string;
+  rule_ids: string[];
+  services: ServiceRef[];
+  mihomo_port: number;
+  version: number;
+}
+
+export type MemberSubscriptionLink = {
+  name: string;
+  url: string;
+  format_urls: Partial<Record<SubscriptionFormat, string>>;
+};
+
+export const listMemberServiceCandidates = (after: string, q: string, signal: AbortSignal) =>
+  apiRequest<{ items: SubscriptionService[]; next_cursor: string }>('/members/service-candidates', {
+    query: { after, limit: 20, q },
+    signal,
+  });
+
+export const updateMemberSubscription = (
+  session: Session,
+  id: string,
+  edit: MemberSubscriptionEdit,
+) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}/subscription`, {
+    method: 'PUT',
+    csrfToken: session.csrf_token,
+    json: edit,
+  });
+
+export const getMemberSubscriptionLink = (id: string, signal: AbortSignal) =>
+  apiRequest<MemberOnboardResponse>(`/members/${encodeURIComponent(id)}/subscription/link`, {
+    signal,
+  });
+
+export const changeMemberSubscriptionLink = (
+  session: Session,
+  id: string,
+  version: number,
+  action: 'rotate' | 'revoke',
+) =>
+  apiRequest<MemberOnboardResponse>(`/members/${encodeURIComponent(id)}/subscription/${action}`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: { version },
+  });
+
+export const listMemberSubscriptionAccess = (id: string, signal: AbortSignal) =>
+  apiRequest<{ items: MemberAccessLog[] }>(
+    `/members/${encodeURIComponent(id)}/subscription/access`,
+    {
+      signal,
+    },
+  );
+
+export const clearMemberSubscriptionAccess = (session: Session, id: string) =>
+  apiRequest(`/members/${encodeURIComponent(id)}/subscription/access`, {
+    method: 'DELETE',
+    csrfToken: session.csrf_token,
+    responseType: 'void',
+  });
+
+export const rotateMemberGrant = (
+  session: Session,
+  id: string,
+  engineId: string,
+  serviceId: string,
+  version: number,
+) =>
+  apiRequest(
+    `/members/${encodeURIComponent(id)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/rotate`,
+    {
+      method: 'POST',
+      csrfToken: session.csrf_token,
+      json: { version },
+      responseType: 'void',
+    },
+  );
+
+export interface QuotaPolicy {
+  limit_bytes: number;
+  reset_day: number;
+  expires_at: string;
+}
+
+export interface UserQuota extends QuotaPolicy {
+  used_bytes: number;
+  status: 'active' | 'exhausted' | 'expired';
+}
+
+export interface AllocationEdit {
+  relay_quota: QuotaPolicy;
+  subscription_quota: QuotaPolicy;
+  relay_route_ids: string[];
+}
+
+export interface MemberAllocation {
+  version: number;
+  relay_quota: UserQuota;
+  subscription_quota: UserQuota;
+  relay_route_ids: string[];
+  relay_routes: MemberRelaySummary[];
+  subscription?: {
+    id: string;
+    name: string;
+    revoked?: boolean;
+    url?: string;
+    format_urls?: Partial<Record<SubscriptionFormat, string>>;
+    services: {
+      id: string;
+      engine_id: string;
+      name: string;
+      node_name: string;
+      protocol?: string;
+      public_host?: string;
+      public_port?: number;
+      shared_users?: boolean;
+      grant_version?: number;
+      status: string;
+      reason?: string;
+      meter_sampled_at?: string;
+    }[];
+  };
+}
+
+export const saveMemberAllocation = (
+  session: Session,
+  id: string,
+  edit: AllocationEdit & { version: number },
+) =>
+  apiRequest<MemberAllocation>(`/members/${encodeURIComponent(id)}/allocation`, {
+    method: 'PUT',
+    csrfToken: session.csrf_token,
+    json: edit,
+  });
+
+export const getMemberAllocation = (signal: AbortSignal) =>
+  apiRequest<MemberAllocation>('/member', { signal });

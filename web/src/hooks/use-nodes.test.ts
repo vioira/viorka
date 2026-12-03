@@ -170,7 +170,7 @@ it('coalesces collection invalidations into one trailing read without cancelling
   expect(h.list).toHaveBeenCalledTimes(2);
   expect(render().nodes.map((n) => n.id)).toEqual(['n', 'new']);
 });
-it('loads via REST when the initial SSE cannot connect', async () => {
+it('loads via REST when the initial WebSocket cannot connect', async () => {
   h.connection.initialized = true;
   render();
   await vi.advanceTimersByTimeAsync(3000);

@@ -1,7 +1,7 @@
 import { Copy, Plus } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { Session } from '@/api/auth';
-import { inviteUser, type Role } from '@/api/users';
+import { inviteUser, type TeamRole } from '@/api/users';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
@@ -18,7 +18,7 @@ export default function InviteUser({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
-  const [role, setRole] = useState<Role>('operator');
+  const [role, setRole] = useState<TeamRole>('operator');
   const [pending, setPending] = useState(false);
   const [, setError] = useToastFeedback('error');
   const [link, setLink] = useState('');
@@ -123,7 +123,7 @@ export default function InviteUser({
             <SegmentedControl
               label="角色"
               value={role}
-              onValueChange={(value) => setRole(value as Role)}
+              onValueChange={(value) => setRole(value as TeamRole)}
               options={[
                 { value: 'operator', label: '操作员' },
                 { value: 'viewer', label: '只读' },

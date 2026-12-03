@@ -19,7 +19,7 @@ type Config struct {
 	PanelName               string   `json:"panel_name"`
 	PublicOrigin            string   `json:"public_origin"`
 	HeartbeatTimeoutSeconds int      `json:"heartbeat_timeout_seconds" minimum:"60" maximum:"3600" default:"60"`
-	SSE                     bool     `json:"sse"`
+	RealtimeUpdates         bool     `json:"realtime_updates"`
 	OfflineAlertMinutes     int      `json:"offline_alert_minutes" enum:"0,5,6,7,8,9,10,15,20,25,30,60"`
 	AutoBackup              bool     `json:"auto_backup"`
 }

@@ -74,7 +74,7 @@ func (r postgresRows) Next(values []driver.Value) error {
 func postgresSQL(query string) string {
 	if query == historyCurrentDDL || query == tcpHistoryDDL {
 		query = strings.NewReplacer(" INTEGER", " BIGINT", " REAL", " DOUBLE PRECISION",
-			") STRICT;", ");", "typeof(loss_1)='integer' AND ", "", "typeof(loss_2)='integer' AND ", "", "typeof(loss_3)='integer' AND ", "").Replace(query)
+			") STRICT;", ");").Replace(query)
 	}
 	var out strings.Builder
 	parameter := 0

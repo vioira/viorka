@@ -17,9 +17,12 @@ import (
 
 type EngineConnection = proxy.Connection
 
-// Queries using this predicate alias engine_operations as o. A historical
-// publication cannot supply credentials or reserve ports on a replacement OS.
-const currentInstallationOperation = `o.revision>(SELECT last_absent_revision FROM engines WHERE id=o.engine_id)`
+// Queries using this predicate alias engine_operations as o. Confirmed
+// uninstall tasks also fence publications for databases that did not record
+// the uninstall revision on the engine.
+const currentInstallationOperation = `o.revision>(SELECT last_absent_revision FROM engines WHERE id=o.engine_id)
+ AND NOT EXISTS(SELECT 1 FROM engine_operations u JOIN tasks ut ON ut.id=u.task_id
+ WHERE u.engine_id=o.engine_id AND u.operation='engine.uninstall' AND u.revision>=o.revision AND ut.state='succeeded')`
 
 func sameAppliedServices(a, b v1.EngineCommand) bool {
 	// Run intent and the installed version can change without changing the
@@ -120,7 +123,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		revision = observedRevision
 		credentials = map[string]engineCredential{}
 		for _, service := range observed.Command.Services {
-			v := proxy.Service{CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
+			v := proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
 			var host string
 			var port int
 			e := tx.QueryRowContext(ctx, `SELECT public_host,public_port FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=?`, id, service.ID).Scan(&host, &port)
@@ -170,7 +173,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 	connections := []EngineConnection{}
 	for _, service := range draft.Services {
 		wire := appliedServices[service.ID]
-		if wire == nil || !wire.Enabled || !service.Enabled || service.PendingDelete {
+		if wire == nil || wire.SharedUsers || service.SharedUsers || !wire.Enabled || !service.Enabled || service.PendingDelete {
 			continue
 		}
 		if service.PublicHost == "" {
@@ -234,14 +237,22 @@ func serviceConnectionURL(service proxy.Service, credential engineCredential) (u
 	if len(credential.ShortIDs) == 0 {
 		return url.URL{}, proxy.ErrConflict
 	}
-	keyBytes, err := base64.RawURLEncoding.DecodeString(credential.PrivateKey)
+	publicKey, err := realityPublicKey(credential.PrivateKey)
 	if err != nil {
 		return url.URL{}, err
+	}
+	query := url.Values{"encryption": {"none"}, "security": {"reality"}, "type": {"tcp"}, "flow": {"xtls-rprx-vision"}, "sni": {service.ServerName}, "fp": {"chrome"}, "pbk": {publicKey}, "sid": {credential.ShortIDs[0]}}
+	return url.URL{Scheme: "vless", User: url.User(credential.UUID), Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), RawQuery: query.Encode(), Fragment: service.Name}, nil
+}
+
+func realityPublicKey(privateKey string) (string, error) {
+	keyBytes, err := base64.RawURLEncoding.DecodeString(privateKey)
+	if err != nil {
+		return "", err
 	}
 	key, err := ecdh.X25519().NewPrivateKey(keyBytes)
 	if err != nil {
-		return url.URL{}, err
+		return "", err
 	}
-	query := url.Values{"encryption": {"none"}, "security": {"reality"}, "type": {"tcp"}, "flow": {"xtls-rprx-vision"}, "sni": {service.ServerName}, "fp": {"chrome"}, "pbk": {base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes())}, "sid": {credential.ShortIDs[0]}}
-	return url.URL{Scheme: "vless", User: url.User(credential.UUID), Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), RawQuery: query.Encode(), Fragment: service.Name}, nil
+	return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), nil
 }

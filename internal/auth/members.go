@@ -2,7 +2,6 @@ package auth
 
 import (
 	"context"
-	"net/mail"
 	"strings"
 	"time"
 	"unicode"
@@ -26,7 +25,6 @@ type AllocationInput struct {
 	RelayQuota        QuotaConfig `json:"relay_quota"`
 	SubscriptionQuota QuotaConfig `json:"subscription_quota"`
 	RelayRouteIDs     []string    `json:"relay_route_ids" maxItems:"100"`
-	SubscriptionIDs   []string    `json:"subscription_ids" maxItems:"100"`
 }
 
 type MemberEdit struct {
@@ -34,31 +32,45 @@ type MemberEdit struct {
 	AllocationInput
 }
 
-type MemberCreate struct {
-	Username string `json:"username" minLength:"1" maxLength:"64"`
-	Password string `json:"password" minLength:"12" maxLength:"72"`
-	Email    string `json:"email,omitempty" maxLength:"254"`
-	AllocationInput
+type MemberService struct {
+	SharedUsers    bool   `json:"shared_users,omitempty"`
+	EngineID       string `json:"engine_id"`
+	MeterSampledAt string `json:"meter_sampled_at,omitempty"`
+	GrantVersion   int64  `json:"grant_version,omitempty"`
+	ID             string `json:"id"`
+	Name           string `json:"name"`
+	NodeName       string `json:"node_name"`
+	Protocol       string `json:"protocol,omitempty"`
+	PublicHost     string `json:"public_host,omitempty"`
+	PublicPort     int    `json:"public_port,omitempty"`
+	Status         string `json:"status"`
+	Reason         string `json:"reason,omitempty"`
 }
 
 type MemberSubscription struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
-	URL  string `json:"url,omitempty"`
+	Services   []MemberService   `json:"services"`
+	ID         string            `json:"id"`
+	Name       string            `json:"name"`
+	Revoked    bool              `json:"revoked,omitempty"`
+	URL        string            `json:"url,omitempty"`
+	FormatURLs map[string]string `json:"format_urls,omitempty"`
 }
 type MemberRelay struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	PublicHost string `json:"public_host"`
-	PublicPort int    `json:"public_port"`
+	ID          string `json:"id"`
+	Name        string `json:"name"`
+	PublicHost  string `json:"public_host"`
+	PublicPort  int    `json:"public_port"`
+	LandingName string `json:"landing_name,omitempty"`
+	Status      string `json:"status,omitempty"`
+	Reason      string `json:"reason,omitempty"`
 }
 type MemberAllocation struct {
-	Version           int64                `json:"version"`
-	RelayQuota        MemberQuota          `json:"relay_quota"`
-	SubscriptionQuota MemberQuota          `json:"subscription_quota"`
-	RelayRouteIDs     []string             `json:"relay_route_ids"`
-	RelayRoutes       []MemberRelay        `json:"relay_routes"`
-	Subscriptions     []MemberSubscription `json:"subscriptions"`
+	Version           int64               `json:"version"`
+	RelayQuota        MemberQuota         `json:"relay_quota"`
+	SubscriptionQuota MemberQuota         `json:"subscription_quota"`
+	RelayRouteIDs     []string            `json:"relay_route_ids"`
+	RelayRoutes       []MemberRelay       `json:"relay_routes"`
+	Subscription      *MemberSubscription `json:"subscription,omitempty"`
 }
 
 func (v AllocationInput) Validate() error {
@@ -72,50 +84,17 @@ func (v AllocationInput) Validate() error {
 			}
 		}
 	}
-	for _, ids := range [][]string{v.RelayRouteIDs, v.SubscriptionIDs} {
-		if len(ids) > 100 {
+	if len(v.RelayRouteIDs) > 100 {
+		return ErrInvalid
+	}
+	seen := map[string]bool{}
+	for _, id := range v.RelayRouteIDs {
+		if id == "" || len(id) > 128 || seen[id] || strings.IndexFunc(id, unicode.IsControl) >= 0 {
 			return ErrInvalid
 		}
-		seen := map[string]bool{}
-		for _, id := range ids {
-			if id == "" || len(id) > 128 || seen[id] || strings.IndexFunc(id, unicode.IsControl) >= 0 {
-				return ErrInvalid
-			}
-			seen[id] = true
-		}
+		seen[id] = true
 	}
 	return nil
-}
-
-func (s *Service) CreateMember(ctx context.Context, actor string, input MemberCreate) (Account, error) {
-	name, email := strings.TrimSpace(input.Username), strings.TrimSpace(input.Email)
-	if name == "" || len(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(input.Password) < 12 || len(input.Password) > 72 || len(email) > 254 {
-		return Account{}, ErrInvalid
-	}
-	if email != "" {
-		a, err := mail.ParseAddress(email)
-		if err != nil || a.Address != email {
-			return Account{}, ErrInvalid
-		}
-	}
-	if err := input.AllocationInput.Validate(); err != nil {
-		return Account{}, err
-	}
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	case <-ctx.Done():
-		return Account{}, ctx.Err()
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(input.Password), bcrypt.DefaultCost)
-	if err != nil {
-		return Account{}, err
-	}
-	a := Account{ID: Random(), Username: name, Email: email, Role: "member", Status: "active"}
-	if err = s.repo.CreateMember(ctx, actor, a, string(hash), input.AllocationInput); err != nil {
-		return Account{}, err
-	}
-	return a, nil
 }
 
 func (s *Service) MemberAllocation(ctx context.Context, actor, id string) (MemberAllocation, error) {
@@ -130,4 +109,28 @@ func (s *Service) UpdateMemberAllocation(ctx context.Context, actor, id string, 
 		return MemberAllocation{}, err
 	}
 	return s.repo.UpdateMemberAllocation(ctx, actor, id, input)
+}
+
+func (s *Service) SetMemberDisabled(ctx context.Context, actor, id string, version int64, disabled bool) error {
+	if version < 1 || strings.TrimSpace(id) == "" {
+		return ErrInvalid
+	}
+	return s.repo.SetMemberDisabled(ctx, actor, id, version, disabled)
+}
+
+func (s *Service) HashMemberPassword(ctx context.Context, password string) (string, error) {
+	if len(password) < 12 || len(password) > 72 {
+		return "", ErrInvalid
+	}
+	select {
+	case s.slots <- struct{}{}:
+		defer func() { <-s.slots }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
+	if err != nil {
+		return "", err
+	}
+	return string(hash), nil
 }

@@ -64,7 +64,7 @@ func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub in
 		if err != nil {
 			return nil, err
 		}
-		f.page.Live = settings.SSE
+		f.page.Live = settings.RealtimeUpdates
 		displayTargets = settings.TCPProbeDisplayTargets
 	}
 	for i, entry := range pub.Nodes {

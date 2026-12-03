@@ -1,5 +1,4 @@
-import { ApiError, apiRequest } from './client';
-import type { HistoryRange } from './metric-history';
+import { ApiError } from './client';
 
 export type MetricTrendPoint = {
   id: string;
@@ -59,17 +58,6 @@ export function isMetricTrends(v: unknown): v is MetricTrends {
           ),
       ),
   );
-}
-export async function getMetricTrends(
-  id: string,
-  range: HistoryRange,
-  signal?: AbortSignal,
-): Promise<MetricTrendHistory> {
-  const value = await apiRequest<unknown>(`/nodes/${encodeURIComponent(id)}/metrics/trends`, {
-    signal,
-    query: { range },
-  });
-  return parseMetricTrendHistory(value);
 }
 export function parseMetricTrendHistory(value: unknown): MetricTrendHistory {
   if (!record(value) || !date(value.start) || !date(value.end) || !isMetricTrends(value.charts)) {

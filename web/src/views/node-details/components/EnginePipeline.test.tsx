@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@/api/auth';
 import type { EngineRecord } from '@/api/engines';
@@ -8,6 +9,7 @@ import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
 import EngineServiceTable from './EngineServiceTable';
 import { engineDraftChanges } from './engine-draft-diff';
+import { singboxMeteringBlock } from './SingboxMeteringControl';
 
 const session: Session = {
   user: { id: 'u1', username: 'admin', role: 'admin' },
@@ -53,6 +55,7 @@ describe('EnginePipeline', () => {
           engine={engine}
           session={session}
           online
+          recoveryState="ready"
           dirty={false}
           canEdit
           refresh={async () => {}}
@@ -84,6 +87,7 @@ describe('EnginePipeline', () => {
             engine={baseEngine}
             session={{ ...session, user: { ...session.user, role } }}
             online
+            recoveryState="ready"
             dirty={false}
             canEdit={false}
             refresh={async () => {}}
@@ -93,6 +97,35 @@ describe('EnginePipeline', () => {
       expect(html.includes('查看在线用户')).toBe(role === 'admin');
     },
   );
+
+  it.each([
+    ['未安装', { status: 'not_installed' }],
+    ['安装后尚未运行', { status: 'installed' }],
+    ['已停止', { status: 'stopped' }],
+    ['运行状态未知', { status: 'unknown' }],
+    ['归属冲突', { last_error: 'engine_external' }],
+    ['第三方实例', { ownership: 'external' }],
+    ['重注册尚待核对', { reenrollment_check: 'mismatch' }],
+    ['尚未发布', { published_draft: null, published_revision: 0 }],
+    ['发布修订尚未确认', { published_revision: 6 }],
+  ] satisfies [string, Partial<EngineRecord>][])('%s 时隐藏在线用户入口', (_, changes) => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ToastStackProvider>
+          <EngineRuntime
+            engine={{ ...baseEngine, ...changes }}
+            session={session}
+            online
+            recoveryState="ready"
+            dirty={false}
+            canEdit
+            refresh={async () => {}}
+          />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(html).not.toContain('查看在线用户');
+  });
 
   it('renders clean synced pipeline state', () => {
     const syncedEngine: EngineRecord = {
@@ -190,6 +223,9 @@ describe('引擎状态与操作边界', () => {
       desired_revision: 2,
       last_error: 'engine_external',
       sync_state: 'unpublished',
+      recovery_slot_available: true,
+      draft: { ...baseEngine.draft, version: 0 },
+      published_revision: 0,
       published_draft: null,
     };
     const html = renderToStaticMarkup(
@@ -198,6 +234,7 @@ describe('引擎状态与操作边界', () => {
           engine={engine}
           session={session}
           online
+          recoveryState="ready"
           dirty={false}
           canEdit
           refresh={async () => {}}
@@ -224,6 +261,45 @@ describe('引擎状态与操作边界', () => {
     expect(html).not.toContain('节点已确认 r0');
     expect(html).not.toContain('已同步');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>.*?审查并发布/s);
+  });
+  it.each([
+    ['面板已有草稿', false, 'ready', 'admin', false],
+    ['Agent 缺少恢复能力', true, 'unsupported', 'admin', false],
+    ['操作员', true, 'ready', 'operator', false],
+    ['可替换记录', true, 'ready', 'admin', true],
+    ['管理连接断开', true, 'disconnected', 'admin', true],
+  ] as const)('%s 时按资格展示托管恢复入口', (_, slot, recoveryState, role, visible) => {
+    const engine = {
+      ...baseEngine,
+      status: 'not_installed',
+      sync_state: 'unpublished',
+      version: slot ? '' : '1.14.4',
+      observed_revision: 0,
+      published_revision: 0,
+      published_draft: null,
+      draft: { ...baseEngine.draft, version: slot ? 0 : 2 },
+      recovery_slot_available: slot,
+    };
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineRuntime
+          engine={engine}
+          session={{ ...session, user: { ...session.user, role } }}
+          online
+          recoveryState={recoveryState}
+          dirty={false}
+          canEdit
+          refresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('安装引擎');
+    expect(html).not.toContain('查看在线用户');
+    const recovery = html
+      .match(/<button\b[^>]*>.*?<\/button>/gs)
+      ?.find((button) => button.includes('恢复托管引擎'));
+    expect(Boolean(recovery)).toBe(visible);
+    if (visible) expect(recovery?.includes('disabled')).toBe(recoveryState !== 'ready');
   });
   it.each(['unknown', 'degraded', 'not_installed'])('阻止 %s 状态执行变更', (status) => {
     expect(canOperateEngine({ ...baseEngine, status })).toBe(false);
@@ -258,6 +334,7 @@ describe('引擎状态与操作边界', () => {
           engine={baseEngine}
           session={session}
           online={false}
+          recoveryState="ready"
           dirty={false}
           canEdit
           refresh={async () => {}}
@@ -266,6 +343,7 @@ describe('引擎状态与操作边界', () => {
     );
     expect(html).toContain('节点离线，状态待确认');
     expect(html).not.toContain('运行中');
+    expect(html).toContain('查看在线用户');
   });
 });
 
@@ -284,6 +362,123 @@ describe('发布差异', () => {
     public_port: 443,
   };
   const published = { ...baseEngine.draft, services: [service] };
+  const meteringEngine = { ...baseEngine, version: '1.14.4', singbox_users_capable: true };
+
+  it('只为已安装 sing-box 的管理员显示计量开关，并反映确认后的状态', () => {
+    function runtime(engine: EngineRecord, role: Session['user']['role']) {
+      return renderToStaticMarkup(
+        <ToastStackProvider>
+          <EngineRuntime
+            engine={engine}
+            session={{ ...session, user: { ...session.user, role } }}
+            online
+            recoveryState="ready"
+            dirty={false}
+            canEdit
+            refresh={async () => {}}
+          />
+        </ToastStackProvider>,
+      );
+    }
+    const off = runtime(meteringEngine, 'admin');
+    expect(off).toMatch(/<button(?=[^>]*role="switch")(?=[^>]*aria-checked="false")/);
+    expect(off).toContain('未启用');
+    const on = runtime({ ...meteringEngine, singbox_metering: true }, 'admin');
+    expect(on).toMatch(
+      /<button(?=[^>]*role="switch")(?=[^>]*aria-checked="true")(?=[^>]*disabled)/,
+    );
+    expect(on).toContain('已启用');
+    expect(runtime(meteringEngine, 'operator')).not.toContain('role="switch"');
+    expect(runtime({ ...meteringEngine, name: 'xray' }, 'admin')).not.toContain(
+      '共享开户与按用户计量',
+    );
+  });
+
+  it('只在草稿未变且节点已确认配置时允许修改计量设置', () => {
+    const ready = {
+      ...meteringEngine,
+      observed_revision: 6,
+      draft: { ...baseEngine.draft, version: 30 },
+    };
+    expect(singboxMeteringBlock(ready, true, false)).toBe('');
+    expect(singboxMeteringBlock(ready, false, false)).toContain('在线');
+    expect(singboxMeteringBlock({ ...ready, singbox_users_capable: false }, true, false)).toContain(
+      '能力',
+    );
+    expect(singboxMeteringBlock(ready, true, true)).toContain('草稿');
+    expect(singboxMeteringBlock({ ...ready, draft: published }, true, false)).toContain('草稿');
+    expect(singboxMeteringBlock({ ...ready, sync_state: 'failed' }, true, false)).toContain('同步');
+    expect(singboxMeteringBlock({ ...ready, active_task_state: 'queued' }, true, false)).toContain(
+      '确认',
+    );
+  });
+
+  it('在共享授权和尾量结算完成且共享入口停用后才允许关闭计量', () => {
+    const sharedService = { ...service, shared_users: true };
+    const sharedDraft = { ...published, services: [sharedService] };
+    const engine = { ...meteringEngine, singbox_metering: true, singbox_metering_drained: true };
+    expect(
+      singboxMeteringBlock(
+        { ...engine, draft: sharedDraft, published_draft: sharedDraft },
+        true,
+        false,
+      ),
+    ).toContain('停用');
+    const stoppedDraft = { ...sharedDraft, services: [{ ...sharedService, enabled: false }] };
+    const stopped = { ...engine, draft: stoppedDraft, published_draft: stoppedDraft };
+    expect(
+      singboxMeteringBlock({ ...stopped, singbox_metering_drained: undefined }, true, false),
+    ).toContain('尾量');
+    expect(
+      singboxMeteringBlock({ ...stopped, singbox_metering_drained: false }, true, false),
+    ).toContain('尾量');
+    expect(singboxMeteringBlock(stopped, true, false)).toBe('');
+  });
+
+  it('分别展示共享用户已生效、待应用、待计量和待撤销数量', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineServiceTable
+          services={[{ ...service, shared_users: true }]}
+          meteredShared
+          sharedGrants={{
+            svc: { confirmed: 4, pending: 3, meter_pending: 2, withdraw_pending: 1 },
+          }}
+          managedRelay={() => false}
+          relayOptions={() => ({
+            enabled: false,
+            loaded: true,
+            relays: [],
+            onAdd() {},
+            onInspect() {},
+          })}
+          realm={false}
+          disabled
+          canReveal={false}
+          canRotate={false}
+          onUpdate={() => {}}
+          onEdit={() => {}}
+          onReveal={() => {}}
+          onRotate={() => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('已生效 4 人，待应用 3 人，待计量 2 人，待撤销 1 人');
+  });
+
+  it('发布审查显示真实凭据模式变更', () => {
+    const draft = { ...published, services: [{ ...service, shared_users: true }] };
+    expect(engineDraftChanges(draft, published)[0].fields).toEqual([
+      { label: '凭据模式', before: '服务凭据', after: '个人凭据' },
+    ]);
+    expect(
+      engineDraftChanges(
+        { ...published, services: [{ ...service, shared_users: false }] },
+        published,
+      ),
+    ).toEqual([]);
+  });
+
   it('已发布的 Shadowsocks 服务提供添加中转操作', () => {
     const html = renderToStaticMarkup(
       <ToastStackProvider>

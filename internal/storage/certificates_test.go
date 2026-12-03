@@ -174,44 +174,18 @@ func TestCertificateResultRejectedForExistingTasks(t *testing.T) {
 	}
 }
 
-func TestCertificateMigrationRollback(t *testing.T) {
+func TestCertificateBaselineDefaults(t *testing.T) {
 	s := testStore(t)
-	migration := "../../migrations/0044_certificates"
-	if s.postgres {
-		migration = "../../migrations/postgres/0023_certificates"
-	}
-	tx, err := s.db.BeginTx(context.Background(), nil)
-	if err != nil {
+	if _, err := s.db.Exec(`INSERT INTO nodes(id,name,kind,created_at) VALUES('edge','New node','vps',?)`, now()); err != nil {
 		t.Fatal(err)
 	}
-	defer tx.Rollback()
-	if _, err := tx.Exec(`INSERT INTO nodes(id,name,kind,certificate_capable,created_at) VALUES('edge','Existing node','vps',1,?)`, now()); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(`INSERT INTO certificate_alerts(id,kind,subject,state,title,message,updated_at) VALUES('test','certificate_expiring','edge','trigger','expiry','test',?)`, now()); err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range []string{migration + ".down.sql", migration + ".up.sql"} {
-		data, err := os.ReadFile(file)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = tx.Exec(string(data)); err != nil {
-			t.Fatalf("migration %s: %v", file, err)
-		}
-	}
-	var alerts, staged, queued int
-	if err := tx.QueryRow(`SELECT (SELECT count(*) FROM certificate_alerts),count(staged_version),count(queued_version) FROM certificate_deployments`).Scan(&alerts, &staged, &queued); err != nil || alerts != 0 || staged != 0 || queued != 0 {
-		t.Fatal("certificate alerts and deployment columns were not rebuilt", err)
-	}
-	var name string
 	var capable bool
-	if err := tx.QueryRow(`SELECT name,certificate_capable FROM nodes WHERE id='edge'`).Scan(&name, &capable); err != nil || name != "Existing node" || capable {
-		t.Fatal("legacy node was not preserved with safe defaults", err)
+	if err := s.db.QueryRow(`SELECT certificate_capable FROM nodes WHERE id='edge'`).Scan(&capable); err != nil || capable {
+		t.Fatal("unexpected node certificate default", capable, err)
 	}
 	var enabled bool
 	var daily, zone string
-	if err := tx.QueryRow(`SELECT enabled,daily_time,timezone FROM certificate_scan_settings WHERE id=1`).Scan(&enabled, &daily, &zone); err != nil || !enabled || daily != "03:30" || zone != "UTC" {
-		t.Fatal("scanner defaults were not restored", err)
+	if err := s.db.QueryRow(`SELECT enabled,daily_time,timezone FROM certificate_scan_settings WHERE id=1`).Scan(&enabled, &daily, &zone); err != nil || !enabled || daily != "03:30" || zone != "UTC" {
+		t.Fatal("unexpected certificate scanner defaults", enabled, daily, zone, err)
 	}
 }

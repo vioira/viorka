@@ -18,7 +18,7 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	for i := 0; i < 605; i++ {
 		batch.Fast[0].Sequence = uint64(i + 1)
 		batch.Fast[0].SampledAt = start.Add(time.Duration(i) * time.Second)
-		next, err := cache.prepare(batch, batch.Fast[0].SampledAt, settings, [3]uint64{})
+		next, err := cache.prepare(batch, batch.Fast[0].SampledAt, settings, [3]uint64{}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -61,7 +61,7 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	}
 	// Duplicate transport receipts update only overall receipt time, never add
 	// points or make a cached slow group a newly sampled observation.
-	next, err := cache.prepare(batch, now.Add(time.Second), settings, [3]uint64{})
+	next, err := cache.prepare(batch, now.Add(time.Second), settings, [3]uint64{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,7 +76,7 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	batch.RunID = "22222222-2222-4222-8222-222222222222"
 	batch.Fast[0].Sequence = 1
 	batch.Full[0].SampledAt = now
-	next, err = cache.prepare(batch, now.Add(2*time.Second), settings, [3]uint64{})
+	next, err = cache.prepare(batch, now.Add(2*time.Second), settings, [3]uint64{}, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ func TestListTCPProbeSnapshotHasIndependentFreshness(t *testing.T) {
 	batch.Full[0].TcpProbes = probe
 	receive := func(at time.Time) {
 		t.Helper()
-		entry, err := cache.prepare(batch, at, settings, [3]uint64{})
+		entry, err := cache.prepare(batch, at, settings, [3]uint64{}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -178,17 +178,17 @@ func TestTelemetryIngressLiveAdmissionAndNotification(t *testing.T) {
 		t.Fatal(err)
 	}
 	ingress.live.bytes = telemetryLiveBudget
-	if _, err = ingress.Receive(ctx, batch.NodeID, session, "", raw, true, now); !errors.Is(err, ErrTelemetryOverloaded) {
+	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, true, now); !errors.Is(err, ErrTelemetryOverloaded) {
 		t.Fatalf("unbounded cache: %v", err)
 	}
 	if recorder.nodes[batch.NodeID] != nil || ingress.bindings[batch.NodeID].run != "" || notifications != 0 {
 		t.Fatal("cache rejection mutated history")
 	}
 	ingress.live.bytes = 0
-	if _, err = ingress.Receive(ctx, batch.NodeID, session, "", raw, true, now); err != nil {
+	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, false, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ingress.Receive(ctx, batch.NodeID, session, "generation", raw, false, now.Add(time.Second)); err != nil {
+	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, true, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	live, err := ingress.Live(batch.NodeID, now.Add(time.Second), Cursor{}, false, false)
@@ -206,6 +206,73 @@ func TestTelemetryIngressLiveAdmissionAndNotification(t *testing.T) {
 }
 
 type liveRestoreRepo struct{ telemetryMemoryRepo }
+
+func TestUserTrafficPagesAdvanceReceiptWithoutReplacingHost(t *testing.T) {
+	batch, at := ingressFixture(t)
+	batch.Fast = []*v1.TelemetryFast{}
+	batch.PublicIp = []*v1.TelemetryPublicIP{}
+	at = batch.Full[0].SampledAt
+	repo := &liveRestoreRepo{}
+	settings := v1.DefaultTelemetrySettings()
+	const session = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	newIngress := func(now time.Time) (*TelemetryRecorder, *TelemetryIngress) {
+		t.Helper()
+		recorder, err := NewTelemetryRecorder(t.Context(), repo, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ingress := NewTelemetryIngress(recorder)
+		if err = ingress.Activate(batch.NodeID, session, "gen", now.Add(time.Hour), settings, now, TelemetryCapabilities{UserTraffic: true}); err != nil {
+			t.Fatal(err)
+		}
+		return recorder, ingress
+	}
+	ingest := func(ingress *TelemetryIngress, full *v1.TelemetryFull, now time.Time) v1.TelemetryReceipt {
+		t.Helper()
+		batch.Full = []*v1.TelemetryFull{full}
+		raw, err := json.Marshal(batch)
+		if err != nil {
+			t.Fatal(err)
+		}
+		receipt, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, true, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return receipt
+	}
+	host := batch.Full[0]
+	recorder, ingress := newIngress(at)
+	ingest(ingress, host, at)
+	if err := recorder.Flush(t.Context(), at, true); err != nil {
+		t.Fatal(err)
+	}
+	next := at.Add(30 * time.Second)
+	meter := &v1.TelemetryFull{Sequence: host.Sequence + 1, SampledAt: next, Errors: []string{}, UserTrafficOnly: true,
+		UserTraffic: []*v1.TelemetryEngineUserTraffic{{
+			EngineID: "engine", ServiceID: "service", GrantID: "grant", Version: 1, Generation: "0123456789abcdef0123456789abcdef",
+		}}}
+	if receipt := ingest(ingress, meter, next); receipt.AcceptedCount != 1 {
+		t.Fatal("meter page did not advance the full watermark", receipt)
+	}
+	view, err := ingress.Live(batch.NodeID, next, Cursor{}, false, false)
+	if err != nil || view.Full == nil || !view.Full.SampledAt.Equal(at) || len(view.Points) != 1 {
+		t.Fatalf("meter page changed host telemetry: %+v, %v", view, err)
+	}
+	if err := recorder.Flush(t.Context(), next, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.commits) != 2 || len(repo.commits[1][0].Buckets) != 0 {
+		t.Fatal("meter page created a host history bucket")
+	}
+	_, restored := newIngress(next)
+	if receipt := ingest(restored, host, next); receipt.DuplicateCount != 1 {
+		t.Fatal("cached host sample should remain a duplicate", receipt)
+	}
+	view, err = restored.Live(batch.NodeID, next, Cursor{}, false, false)
+	if err != nil || view.Full == nil || !view.Full.SampledAt.Equal(at) || len(view.Points) != 0 {
+		t.Fatalf("cached host restoration emitted a point or lost the snapshot: %+v, %v", view, err)
+	}
+}
 
 func (r *liveRestoreRepo) RestoreTelemetryHistory(context.Context, time.Time) ([]NodeHistory, error) {
 	if len(r.commits) == 0 {
@@ -243,7 +310,7 @@ func TestTelemetryLiveRestoredWatermarksDoNotReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.Receive(ctx, batch.NodeID, session, "", raw, true, now); err != nil {
+		if _, err = s.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, false, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -292,7 +359,7 @@ func TestTelemetryFullLivePointsKeepCadenceAndGaps(t *testing.T) {
 	settings := v1.DefaultTelemetrySettings()
 	receive := func() TelemetryLiveSnapshot {
 		t.Helper()
-		next, err := cache.prepare(batch, now, settings, [3]uint64{})
+		next, err := cache.prepare(batch, now, settings, [3]uint64{}, 0)
 		if err != nil {
 			t.Fatal(err)
 		}

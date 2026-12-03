@@ -27,6 +27,9 @@ func (s *TelemetryIngress) LiveTrendHistory(node string, start, end time.Time, s
 	if n := r.nodes[node]; n != nil {
 		for _, b := range n.data.Buckets {
 			if b.Start >= from && b.Start < until {
+				for _, replay := range buckets[b.Start].Recovered {
+					b.Merge(ProjectHistoryReplay(node, replay))
+				}
 				buckets[b.Start] = b
 			}
 		}

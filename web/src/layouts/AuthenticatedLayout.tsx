@@ -106,13 +106,13 @@ export default function AuthenticatedLayout() {
     <RealtimeProvider
       csrf={session.csrf_token}
       node={node}
-      enabled={panelSettings?.settings.sse ?? (settingsError ? false : null)}
+      enabled={panelSettings?.settings.realtime_updates ?? (settingsError ? false : null)}
     >
       <AgentUpdateNotifications />
       <PanelLayout
         session={session}
         panelName={panelSettings?.settings.panel_name}
-        realtime={panelSettings?.settings.sse ?? false}
+        realtime={panelSettings?.settings.realtime_updates ?? false}
         username={session.user.username}
         role={session.user.role}
         pending={pending}

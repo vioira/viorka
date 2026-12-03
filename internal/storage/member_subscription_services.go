@@ -8,21 +8,24 @@ import (
 	"github.com/vioira/viorka/internal/subscription"
 )
 
-// A published service currently has one inbound credential. Its bytes and
-// peers can only be attributed to an account if every subscription using it
-// belongs to that account including access through its Realm entries.
+// A dedicated service has a single exported credential and billing owner.
+// Shared listeners isolate accounts using confirmed per-user authorizations.
 func validateMemberSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID string) error {
 	var conflict bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM member_subscriptions m
-		JOIN subscription_service_links l ON l.subscription_id=m.subscription_id
+		SELECT 1 FROM subscriptions s
+		JOIN subscription_service_links l ON l.subscription_id=s.id
 		LEFT JOIN engines e ON e.id=l.engine_id AND e.node_id=l.node_id
-		WHERE m.user_id=? AND l.invalidated=0 AND (
-			e.id IS NULL OR e.name NOT IN ('sing-box','xray') OR
+		WHERE s.user_id=? AND l.invalidated=0 AND (
+			e.id IS NULL OR e.name NOT IN ('sing-box','xray','realm') OR
+			(e.name='realm' AND EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=l.service_id AND r.quota_user_id IS NOT NULL)) OR
+			(e.name='xray' AND EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id)
+			 AND NOT EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id AND sh.service_id=l.service_id)) OR
+			(e.name IN ('sing-box','xray') AND NOT EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id AND sh.service_id=l.service_id) AND
 			EXISTS(SELECT 1 FROM subscription_service_links other
-				LEFT JOIN member_subscriptions om ON om.subscription_id=other.subscription_id
+				JOIN subscriptions os ON os.id=other.subscription_id
 				WHERE other.invalidated=0 AND other.engine_id=l.engine_id AND other.service_id=l.service_id
-				AND (om.user_id IS NULL OR om.user_id!=m.user_id))
+				AND os.user_id!=s.user_id))
 		))`, userID).Scan(&conflict)
 	if err == nil && conflict {
 		return subscription.ErrConflict
@@ -35,21 +38,14 @@ func validateMemberSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID strin
 
 func validateSubscriptionAssignmentTx(ctx context.Context, tx *sql.Tx, id string) error {
 	var member string
-	err := tx.QueryRowContext(ctx, `SELECT user_id FROM member_subscriptions WHERE subscription_id=?`, id).Scan(&member)
+	err := tx.QueryRowContext(ctx, `SELECT user_id FROM subscriptions WHERE id=?`, id).Scan(&member)
 	if err == nil {
 		return validateMemberSubscriptionsTx(ctx, tx, member)
 	}
 	if err != sql.ErrNoRows {
 		return err
 	}
-	var conflict bool
-	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_service_links l
-		JOIN quota_subscription_services q ON q.engine_id=l.engine_id AND q.service_id=l.service_id
-		WHERE l.subscription_id=? AND l.invalidated=0)`, id).Scan(&conflict)
-	if err == nil && conflict {
-		return subscription.ErrConflict
-	}
-	return err
+	return nil
 }
 
 const relayBillingPaths = `SELECT r.id,r.landing_engine_id AS engine_id,r.landing_service_id AS service_id FROM relay_routes r WHERE r.deleted=0
@@ -60,8 +56,8 @@ const relayBillingPaths = `SELECT r.id,r.landing_engine_id AS engine_id,r.landin
 			 WHERE applied.route_id=r.id AND task.state='succeeded'))`
 
 const relayLandingOwners = `SELECT paths.id,q.engine_id,q.service_id,q.user_id,q.assigned_at
-	FROM (` + relayBillingPaths + `) paths JOIN quota_subscription_services q
-	ON q.engine_id=paths.engine_id AND q.service_id=paths.service_id`
+	FROM (` + relayBillingPaths + `) paths JOIN relay_routes r ON r.id=paths.id JOIN quota_subscription_services q
+	ON q.engine_id=paths.engine_id AND q.service_id=paths.service_id AND r.quota_user_id=q.user_id`
 
 // A draft must retain the serving path's billing owner until withdrawal or
 // replacement is confirmed. The target can differ from the confirmed path.

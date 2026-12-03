@@ -20,6 +20,75 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+func guardSingboxEngineAction(ctx context.Context, tx *sql.Tx, e proxy.Engine, a EngineAction) error {
+	wantsMetering := a.SingboxMetering != nil && *a.SingboxMetering
+	if (e.SingboxMetering || wantsMetering) && !e.SingboxUsersCapable {
+		return proxy.ErrUnavailable
+	}
+	if !e.SingboxMetering || a.Operation == "engine.inspect" {
+		return nil
+	}
+	if a.Operation == "engine.uninstall" {
+		return proxy.ErrConflict
+	}
+	// The engine revision cannot move before an ambiguous mutation has been
+	// reconciled on the same base configuration.
+	var pending bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_user_jobs WHERE engine_id=? AND action='sync' AND reconciled=0)`, e.ID).Scan(&pending); err != nil {
+		return err
+	}
+	if pending {
+		return proxy.ErrConflict
+	}
+	if a.SingboxMetering != nil && !wantsMetering {
+		return guardSingboxGrantsDrained(ctx, tx, e.ID, "")
+	}
+	return nil
+}
+
+func guardSingboxGrantsDrained(ctx context.Context, tx *sql.Tx, engine, service string) error {
+	pending, err := singboxGrantsPending(ctx, tx, engine, service)
+	if err != nil {
+		return err
+	}
+	if pending {
+		return proxy.ErrConflict
+	}
+	return nil
+}
+
+func singboxGrantsPending(ctx context.Context, q engineQuery, engine, service string) (bool, error) {
+	var pending bool
+	err := q.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_user_grants WHERE engine_id=? AND (?='' OR service_id=?)
+		AND (observed_present=1 OR desired_present=1 OR restore_pending=1 OR (linked=1 AND observed_version!=version)))
+		OR EXISTS(SELECT 1 FROM singbox_grant_meters WHERE engine_id=? AND (?='' OR service_id=?)
+		AND (active=1 OR (retired=1 AND settled=0)))
+		OR EXISTS(SELECT 1 FROM singbox_user_jobs WHERE engine_id=? AND action='sync' AND reconciled=0)`, engine, service, service, engine, service, service, engine).Scan(&pending)
+	return pending, err
+}
+
+func guardSingboxListenerChanges(ctx context.Context, tx *sql.Tx, engine string, previous, next []*v1.EngineService) error {
+	byID := make(map[string]*v1.EngineService, len(next))
+	for _, svc := range next {
+		byID[svc.ID] = svc
+	}
+	for _, prior := range previous {
+		if !prior.SharedUsers {
+			continue
+		}
+		target := byID[prior.ID]
+		if target != nil && (!target.SharedUsers || target.Protocol != prior.Protocol || target.Method != prior.Method) {
+			return proxy.ErrConflict
+		}
+		if prior.Enabled && (target == nil || !target.Enabled) {
+			if err := guardSingboxGrantsDrained(ctx, tx, engine, prior.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 type EngineAction = proxy.Action
 type engineCredential struct {
 	Protocol   string   `json:"protocol,omitempty"`
@@ -100,7 +169,7 @@ func (s *Store) EngineAction(ctx context.Context, actor, id string, a EngineActi
 	return s.engineAction(ctx, actor, "", "", id, a)
 }
 func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, a EngineAction) (scheduler.Task, error) {
-	if a.Operation == v1.EngineRecoverOperation || (a.IncludeConfig || a.RecoveryCheck) && a.Operation != "engine.inspect" || a.IncludeConfig && a.RecoveryCheck || a.DeleteServices && a.Operation != "engine.uninstall" || !v1.EngineOperation(a.Operation) || len(a.IdempotencyKey) < 1 || len(a.IdempotencyKey) > 128 || !a.Confirm || a.DraftVersion < 0 {
+	if a.Operation == v1.EngineUserOperation || a.Operation == v1.EngineSingboxUserOperation || a.Operation == v1.EngineRecoverOperation || (a.IncludeConfig || a.RecoveryCheck) && a.Operation != "engine.inspect" || a.IncludeConfig && a.RecoveryCheck || a.DeleteServices && a.Operation != "engine.uninstall" || !v1.EngineOperation(a.Operation) || len(a.IdempotencyKey) < 1 || len(a.IdempotencyKey) > 128 || !a.Confirm || a.DraftVersion < 0 {
 		return scheduler.Task{}, proxy.ErrInvalid
 	}
 	requestJSON, _ := json.Marshal(a)
@@ -122,7 +191,10 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	if err = engineAccess(ctx, tx, actor, node, true); err != nil {
 		return scheduler.Task{}, err
 	}
-	if a.Operation == "engine.install" || a.Operation == "engine.upgrade" || a.Operation == "engine.uninstall" {
+	if a.SingboxMetering != nil && (name != "sing-box" || a.Operation != "engine.install" && a.Operation != "engine.apply") {
+		return scheduler.Task{}, proxy.ErrInvalid
+	}
+	if a.Operation == "engine.install" || a.Operation == "engine.upgrade" || a.Operation == "engine.uninstall" || a.SingboxMetering != nil {
 		var role string
 		if err = tx.QueryRowContext(ctx, `SELECT role FROM users WHERE id=?`, actor).Scan(&role); err != nil {
 			return scheduler.Task{}, err
@@ -224,6 +296,17 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		}
 	}
 	cmd := v1.EngineCommand{IncludeConfig: a.IncludeConfig, RecoveryCheck: a.RecoveryCheck, Name: name, Version: a.Version, Revision: uint64(e.DesiredRevision + 1), RunIntent: e.RunIntent, AllowUnreachable: a.AllowUnreachable, Services: []*v1.EngineService{}}
+	if name == "sing-box" && (e.SingboxMetering || a.SingboxMetering != nil) {
+		if err = guardSingboxEngineAction(ctx, tx, e, a); err != nil {
+			return scheduler.Task{}, err
+		}
+		if a.Operation == "engine.install" || a.Operation == "engine.apply" {
+			cmd.SingboxMetering = e.SingboxMetering
+			if a.SingboxMetering != nil {
+				cmd.SingboxMetering = *a.SingboxMetering
+			}
+		}
+	}
 	if a.Operation == "engine.start" {
 		cmd.RunIntent = "running"
 	}
@@ -291,6 +374,14 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			if v.PendingDelete {
 				continue
 			}
+			if name == "sing-box" && v.SharedUsers && !cmd.SingboxMetering {
+				if v.Enabled {
+					return scheduler.Task{}, proxy.ErrConflict
+				}
+				// Keep the disabled shared slot in the Panel's port reservations.
+				// It has no native listener or service-wide fallback credential.
+				continue
+			}
 			cred := credentials[v.ID]
 			var shortIDs []string
 			if v.PresetID != "" {
@@ -306,7 +397,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				e.Draft.Services[i] = v
 			}
 			if v.ID == a.RotateServiceID {
-				if name == "realm" {
+				if name == "realm" || v.SharedUsers {
 					return scheduler.Task{}, proxy.ErrInvalid
 				}
 				cred = engineCredential{}
@@ -341,8 +432,18 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			if len(shortIDs) > 0 {
 				cred.ShortIDs = shortIDs
 			}
+			if v.SharedUsers {
+				if name == "xray" && (!e.SharedUsersCapable || e.Version != v1.EngineVersion("xray")) ||
+					name == "sing-box" && (!cmd.SingboxMetering || !e.SingboxUsersCapable || !v1.SingboxSharedServiceSupported(v.Protocol, v.Method)) {
+					return scheduler.Task{}, proxy.ErrUnavailable
+				}
+				cred.UUID, cred.Username = "", ""
+				if v.Protocol != "shadowsocks" || v1.ShadowsocksKeySize(v.Method) <= 0 {
+					cred.Password = ""
+				}
+			}
 			credentials[v.ID] = cred
-			service := &v1.EngineService{CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Username: cred.Username, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
+			service := &v1.EngineService{SharedUsers: v.SharedUsers, CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Username: cred.Username, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
 			if v.CertificateSource == "panel" {
 				if err = bindPanelCertificate(ctx, tx, e, v, service); err != nil {
 					return scheduler.Task{}, err
@@ -441,6 +542,10 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if err := cmd.Validate(a.Operation); err != nil {
 		return "", proxy.ErrInvalid
 	}
+	requiresSingbox, err := requiresSingboxUserRuntime(ctx, tx, id, cmd)
+	if err != nil {
+		return "", err
+	}
 	payload, err := json.Marshal(cmd)
 	if err != nil {
 		return "", err
@@ -476,7 +581,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

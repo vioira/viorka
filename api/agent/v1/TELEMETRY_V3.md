@@ -1,6 +1,6 @@
 # Telemetry v3 contract
 
-Current contract revision: 2026-11-15 (bounded replay behavior; wire Schema unchanged). Schema and generated models are synchronized between Panel and Agent. Telemetry v3 is the only implemented monitoring protocol and is enabled by default; explicit startup disable does not restore retired monitoring.
+Current contract revision 2026-12-03 adds WSS-only reporting and separate user metering pages. Schema and generated models are synchronized between Panel and Agent. Telemetry v3 is the only implemented monitoring protocol and is enabled by default; explicit startup disable does not restore retired monitoring.
 
 ## Negotiation and compatibility
 
@@ -19,16 +19,21 @@ Agents that advertise `node.telemetry.activation.v1` receive `activation_ack: tr
 | node.metrics.demand | TelemetryDemand | Panel to Agent |
 | node.metrics.demand_result | TelemetryDemandResult | Agent to Panel |
 
-Runtime endpoint fixed by this contract: POST `/api/v1/agents/metrics`,
-JSON TelemetryBatch body and TelemetryReceipt response. The route, generated OpenAPI and production assembly share the same ingress. Bearer session
-authentication, origin/TLS validation and identity revocation are shared with WSS.
-No Cookie or URL credentials; management WSS need not currently be online after
-capability negotiation. No independent challenge on every POST.
+The Agent advertises `node.telemetry.wss.v1` to use the management WSS for
+ordinary and realtime uploads. A supporting Panel sets `websocket_only: true`
+in Ready. Ordinary reporting is admitted without a viewer lease. The lease
+changes sampling frequency, and metering pages can be sent with independent
+bounded pacing. The active session cannot submit a separate HTTP upload.
+If the WSS closes, the Agent continues bounded collection and replays after
+activation on the next connection.
+The wire and REST mode value `http` still denotes ordinary sampling for
+compatibility, including when the samples are carried over WSS. Alert windows
+use the ordinary fast sampling cadence unless a realtime lease is active.
 
 ## Sampling and validation
 
 C is an integer 1–60 (default 30), R 30–180 (default 60), W 1–5 (default 2).
-C is independent of R, including C>R. HTTP uses C for fast and R for full/POST;
+C is independent of R, including C>R. Ordinary WSS uses C for fast and R for full and reporting;
 realtime uses W for fast/send, with full still on R. IP refresh is 600 seconds.
 On cold start, the Agent schedules one additional fast observation one second after the first network counter reading.
 A regular or realtime observation can supply that second reading. The additional sample is sent on the existing reporting schedule. Ordinary management reconnects retain the run's network baseline.
@@ -155,6 +160,25 @@ already deduplicate them. An older Panel's trend renderer may retain obsolete ga
 markers until a refresh; deploy the Panel trend fix to repair live gaps. An older
 Agent with the updated Panel remains accepted but still drops failed windows;
 upgrading the Panel alone does not provide offline replay.
+
+### Offline history replay
+
+Agents advertising `node.telemetry.history.v1` can send independent `history`
+batches after the Panel confirms `history_replay` in `node.telemetry.ready`.
+A history batch contains at most 16 UTC five-minute buckets and uses the same
+authenticated WSS envelope and receipt. Its ordinary sample arrays are empty.
+Each finalized bucket carries the original first and last observation times,
+quality flags, and per-metric count, minimum, maximum and mean.
+
+An Agent can retain at most 144 buckets and approximately twelve hours of
+summaries. A sample once selected for raw transmission is excluded from
+compaction so a lost raw receipt cannot count it again. The Panel commits each
+immutable bucket before acknowledging it and deduplicates retries across
+restarts. Storage allows one immutable summary per node and five-minute start.
+A retry must have the same Agent run ID and content. Historical chart queries
+project the summary at its last observed
+time. Live samples, alerts, monthly and daily traffic, and individual user
+counters continue through their existing admission paths.
 
 ## Demand and errors
 
@@ -341,3 +365,9 @@ Panel 按注册代次隔离日账本：重新注册后，新 Agent 的日累计�
 A Linux Agent can advertise `node.resources.v1`. A supporting Panel enables `resources` in `node.telemetry.ready`. The full group may then include `resources.agent_rss_bytes` and the independent cgroup v2 budgets `memory` (bytes) and `pids` (kernel tasks, including threads). Each budget samples `current` at the same visible cgroup as its lowest finite `max`. When all visible levels are unlimited, it reports the local current value and omits `max`. Unavailable controllers or unreadable limits omit the budget. Private cgroup namespaces can hide outer limits.
 
 `scope` is `node` for a group shared with PID 1 of the visible PID namespace, `service` for an Agent systemd service group, and `group` for other subgroups. `node_memory` and `node_pids` retain a wider finite node quota when a subgroup has a tighter limit. The fast RAM series retains the system view from procfs. On reconnect to a peer without the extension, the Agent strips resource data from replayed full samples.
+
+## 个人订阅用量
+
+Linux Agent 声明 `engine.user.xray.v1`，Panel 在本次 `node.telemetry.ready` 返回 `user_traffic=true` 后，完整样本可携带 `user_traffic`。每个条目包含 `engine_id`、`service_id`、`grant_id`、凭据 `version`、计数代次 `generation` 和用户的累计 `uplink`、`downlink` 字节。每个完整样本最多 96 条，已撤销版本与新版本可并存。计量续页使用 `user_traffic_only=true`，共享完整组的递增序号并保留计数快照的采样时间。计量页只携带用户计数，Panel 为它推进接收水位并提交额度数据，主机快照和历史采样仍按原周期更新。采集失败时省略对应读数。Panel 在 WebSocket 和 HTTP 两种上报路径均检查协商状态，用户级读数只进入私有额度仓储。
+
+Linux Agent 也可通过 `engine.user.singbox.v1` 协商 `user_traffic`。sing-box 条目使用 `version` 表示授权意图版本，并同时携带 `credential_version` 与 `engine_revision`。Panel 按授权和计数代次提交累计读数，计数器重建造成的缺测区间记为未知。撤销和轮换后的冻结尾量通过 `engine.singbox.users` 的 `collect` 读取，用量事务提交后再用 `settle` 确认。

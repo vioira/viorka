@@ -1,5 +1,5 @@
 import { Check, type LucideIcon, Settings2 } from 'lucide-react';
-import { type ReactNode, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -14,6 +14,7 @@ export default function EngineOperation({
   onOpenChange,
   returnFocus,
   variant = 'secondary',
+  confirmVariant = 'primary',
   icon: Icon = Settings2,
 }: {
   children?: (locked: boolean) => ReactNode;
@@ -21,6 +22,7 @@ export default function EngineOperation({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   variant?: 'primary' | 'secondary';
+  confirmVariant?: 'primary' | 'danger';
   title: string;
   icon?: LucideIcon;
   description: string;
@@ -29,12 +31,20 @@ export default function EngineOperation({
   onDone: () => Promise<void>;
 }) {
   const { toast } = useToastStack();
+  const formId = useId();
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
-  const setOpen = onOpenChange ?? setLocalOpen;
+  function setOpen(value: boolean) {
+    if (controlledOpen === undefined) setLocalOpen(value);
+    onOpenChange?.(value);
+  }
   const [busy, setBusy] = useState(false);
   const key = useRef<string | null>(null);
   const locked = useRef(false);
+  const submit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    void execute();
+  };
   async function execute() {
     if (locked.current || disabled) return;
     locked.current = true;
@@ -71,7 +81,7 @@ export default function EngineOperation({
     >
       {controlledOpen === undefined && (
         <DialogTrigger asChild>
-          <Button variant={variant} disabled={disabled || busy}>
+          <Button type="button" variant={variant} disabled={disabled || busy}>
             <Icon size={16} aria-hidden="true" />
             {title}
           </Button>
@@ -90,19 +100,30 @@ export default function EngineOperation({
         }
         footer={
           <>
+            {!children && <form id={formId} hidden onSubmit={submit} />}
             <DialogClose asChild>
-              <Button variant="secondary" disabled={busy}>
+              <Button type="button" variant="secondary" disabled={busy}>
                 取消操作
               </Button>
             </DialogClose>
-            <Button loading={busy} disabled={busy || disabled} onClick={() => void execute()}>
+            <Button
+              type="submit"
+              form={formId}
+              variant={confirmVariant}
+              loading={busy}
+              disabled={busy || disabled}
+            >
               <Check size={16} aria-hidden="true" />
               确认{title}
             </Button>
           </>
         }
       >
-        {children?.(busy || key.current !== null)}
+        {children && (
+          <form id={formId} onSubmit={submit}>
+            {children(busy || key.current !== null)}
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

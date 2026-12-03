@@ -25,32 +25,34 @@ type Node struct {
 }
 
 type NodeMetadata struct {
-	CertificateCapable bool              `json:"certificate_capable"`
-	CPUCores           *int              `json:"cpu_cores,omitempty" minimum:"1" maximum:"65536"`
-	Categories         []NodeCategory    `json:"categories,omitempty"`
-	UptimeSeconds      *float64          `json:"uptime_seconds,omitempty"`
-	UptimeSampledAt    *string           `json:"uptime_sampled_at,omitempty" format:"date-time"`
-	Billing            Billing           `json:"billing"`
-	OriginMigration    string            `json:"origin_migration,omitempty" enum:"pending,confirmed,upgrade_required"`
-	Engines            *[]EngineSummary  `json:"engines,omitempty"`
-	Location           Location          `json:"location"`
-	Inventory          *v1.NodeInventory `json:"inventory,omitempty"`
-	ID                 string            `json:"id"`
-	Domain             string            `json:"domain,omitempty" maxLength:"253"`
-	Name               string            `json:"name"`
-	Kind               string            `json:"kind"`
-	State              string            `json:"state"`
-	LastSeenAt         string            `json:"last_seen_at"`
-	OS                 string            `json:"os"`
-	Arch               string            `json:"arch"`
-	AgentVersion       string            `json:"agent_version"`
+	RecoveryState       string            `json:"engine_recovery_state" enum:"unsupported,disconnected,ready" doc:"节点执行托管引擎恢复的可用状态"`
+	CertificateCapable  bool              `json:"certificate_capable"`
+	SingboxUsersCapable bool              `json:"singbox_users_capable"`
+	CPUCores            *int              `json:"cpu_cores,omitempty" minimum:"1" maximum:"65536"`
+	Categories          []NodeCategory    `json:"categories,omitempty"`
+	UptimeSeconds       *float64          `json:"uptime_seconds,omitempty"`
+	UptimeSampledAt     *string           `json:"uptime_sampled_at,omitempty" format:"date-time"`
+	Billing             Billing           `json:"billing"`
+	OriginMigration     string            `json:"origin_migration,omitempty" enum:"pending,confirmed,upgrade_required"`
+	Engines             *[]EngineSummary  `json:"engines,omitempty"`
+	Location            Location          `json:"location"`
+	Inventory           *v1.NodeInventory `json:"inventory,omitempty"`
+	ID                  string            `json:"id"`
+	Domain              string            `json:"domain,omitempty" maxLength:"253"`
+	Name                string            `json:"name"`
+	Kind                string            `json:"kind"`
+	State               string            `json:"state"`
+	LastSeenAt          string            `json:"last_seen_at"`
+	OS                  string            `json:"os"`
+	Arch                string            `json:"arch"`
+	AgentVersion        string            `json:"agent_version"`
 }
 type NodeState struct {
 	ID, State string
 }
 
 type Repository interface {
-	MetricNodeStates(context.Context, string, []string) ([]NodeState, error)
+	MetricNodeStates(context.Context, []string) ([]NodeState, error)
 	SaveNodeBilling(context.Context, string, string, BillingUpdate) (Billing, error)
 	RenameNode(context.Context, string, string, string, string) error
 	Nodes(context.Context, int, string) ([]Node, error)

@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"path/filepath"
 	"testing"
@@ -10,7 +9,6 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/monitoring"
-	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -175,54 +173,5 @@ func TestDailyTrafficReenrollmentStartsIndependentLedger(t *testing.T) {
 	rows, err = restored.DailyTraffic(ctx, e.ID, start, start.Add(24*time.Hour))
 	if err != nil || len(rows) != 1 || rows[0].RXBytes != current.RXBytes {
 		t.Fatal(rows, err)
-	}
-}
-
-func TestDailyTrafficMigrationKeepsPreRegistrationRecords(t *testing.T) {
-	ctx := context.Background()
-	path := filepath.Join(t.TempDir(), "previous.db")
-	db, err := sql.Open("sqlite", path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	files, err := migrations.Files.ReadDir(".")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, file := range files {
-		if file.Name() >= "0022_daily_traffic_generations.up.sql" {
-			continue
-		}
-		raw, _ := migrations.Files.ReadFile(file.Name())
-		if _, err := db.Exec(string(raw)); err != nil {
-			t.Fatal(file.Name(), err)
-		}
-	}
-	if _, err := db.Exec(`INSERT INTO nodes(id,name,kind,created_at,enrollment_used_at) VALUES('old','old','vps','2026-11-16T00:00:00.000000000Z','2026-11-16T05:49:25.000000000Z'),('current','current','vps','2026-11-16T00:00:00.000000000Z','2026-11-16T01:00:00.000000000Z')`); err != nil {
-		t.Fatal(err)
-	}
-	for _, node := range []string{"old", "current"} {
-		if _, err := db.Exec(`INSERT INTO node_daily_traffic VALUES(?,1794787200000,1794873600000,1342834751,1313089455,1794800385287,425,2)`, node); err != nil {
-			t.Fatal(err)
-		}
-	}
-	raw, _ := migrations.Files.ReadFile("0022_daily_traffic_generations.up.sql")
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tx.Exec(string(raw)); err != nil {
-		t.Fatal(err)
-	}
-	if err := tx.Commit(); err != nil {
-		t.Fatal(err)
-	}
-	defer db.Close()
-	for node, want := range map[string]string{"old": "", "current": "2026-11-16T01:00:00.000000000Z"} {
-		var registration string
-		var rx int64
-		if err := db.QueryRow(`SELECT registration_at,rx_bytes FROM node_daily_traffic WHERE node_id=?`, node).Scan(&registration, &rx); err != nil || registration != want || rx != 1342834751 {
-			t.Fatal(node, registration, rx, err)
-		}
 	}
 }

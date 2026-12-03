@@ -4,19 +4,18 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 
 ## 采集与传输架构
 
-实现位于 `internal/monitoring/`、`internal/gateway/telemetry*.go` 与 `internal/httpapi/agent_metrics.go`：
+实现位于 `internal/monitoring/` 与 `internal/gateway/telemetry*.go`。
 
-- **双出口共享接入（`TelemetryIngress`）**：
-  - **无实时订阅（HTTP POST）**：Agent 向 `POST /api/v1/agents/metrics` 批量提交（上限 **1 MiB**，要求非压缩 `application/json` 与 15 分钟 Bearer 令牌，禁止 Cookie/`Origin`/查询串）；即使管理 WSS 断线，只要会话未过期仍可持续上报。HTTP 入口设 8 路并发读取 + 56 个等待槽（250 ms 超时返回 `503 overloaded`）。
-  - **有效实时订阅（WSS）**：当控制台或公开状态页打开实时视图时，网关通过 `node.metrics.demand` 授予 **90 秒**租约（每 30 秒续租，最后一个观看者离开后保留 **15 秒**宽限期）；Agent 按已应用的 1–5 秒间隔通过 `node.metrics.v3` 推送（单帧上限 **64 KiB**）。
-- **共享防护与去重**：
-  - 每节点共享令牌桶：`16 req/s`（突发 32）与 `1 MiB/s`（突发 2 MiB）；全局最多 8 路并发 JSON 解析、支持 1024 节点。
+- **管理 WSS 接入**。普通和实时采样通过同一条连接发送 `node.metrics.v3`，单帧上限 64 KiB。断线期间 Agent 在有限缓存内保留待确认样本，重连并激活后补传。
+- **实时订阅**。控制台或公开状态页有观看者时，网关通过 `node.metrics.demand` 授予 90 秒租约，每 30 秒续租。最后一位观看者离开后保留 15 秒宽限期。Agent 按配置的 1–5 秒间隔发送实时数据。
+- **限流与去重**。
+  - 每节点最多 16 次接入/秒，突发 32 次及 2 MiB。全局最多 8 路并发 JSON 解析，网关最多承载 1024 条 Agent 连接。
   - 按 `run_id`（10 分钟内最多 4 个）与分组单调序号（`fast`、`full`、`public_ip`）去重，位点持久化于 `metric_ingest_checkpoints`。
   - 批上限：单批最多 `300` 条 `fast`、`8` 条 `full`、`2` 条 `public_ip`、`16` 条 `daily_traffic`。
 
 ### 监控设置下发与激活
 
-- 节点建连且协商 `node.telemetry.v3` 后，Panel 立即下发 `node.telemetry.ready`（携带 `session_generation`、监控设置、TCP 探测目标、日流量配置、激活确认与慢速运行时长标志），等待最多 30 秒接收 `node.settings.v3_result`；协商 `node.telemetry.activation.v1` 时回复 `node.telemetry.activated`。
+- 节点建连且同时协商 `node.telemetry.v3` 和 `node.telemetry.wss.v1` 后，Panel 立即下发 `node.telemetry.ready`（携带 `session_generation`、监控设置、TCP 探测目标、日流量配置、激活确认与慢速运行时长标志），等待最多 30 秒接收 `node.settings.v3_result`；协商 `node.telemetry.activation.v1` 时回复 `node.telemetry.activated`。
 - `GET /api/v1/nodes` 的每个节点通过可选的 `metrics` 返回列表指标摘要，列表订阅使用相同结构。摘要包含资源用量、账期流量和选中的 TCP 探测结果。只需节点资料时可传 `metrics=false`，服务端会跳过指标读取。遥测设置、设备明细及完整监控快照可通过 `GET /api/v1/nodes/{id}/metrics` 获取。
 - 管理员通过 `PUT /api/v1/nodes/{id}/telemetry-settings` 调整上报周期、WSS 间隔、网卡过滤及账期流量配置；状态通过 `GET /api/v1/nodes/{id}/telemetry-settings/status` 观测。
 

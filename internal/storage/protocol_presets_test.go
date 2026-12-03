@@ -273,7 +273,7 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 			if err != nil || strings.Contains(string(public), wire.Password) || strings.Contains(string(public), "ss://") {
 				t.Fatal("candidate contains a credential")
 			}
-			_, token, err := s.SaveSubscription(ctx, "admin", "", subscription.Edit{Name: "SS", Port: 7890, RuleIDs: []string{"generic"}, Services: []subscription.ServiceRef{views[0].ServiceRef}})
+			_, token, err := createTestSub(ctx, s, "admin", subscription.Edit{Name: "SS", Port: 7890, RuleIDs: []string{"generic"}, Services: []subscription.ServiceRef{views[0].ServiceRef}})
 			if err != nil {
 				t.Fatal(err)
 			}

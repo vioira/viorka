@@ -58,25 +58,14 @@ viorka-agent (节点守护进程)
 | `internal/storage` | SQLite / PostgreSQL 统一存储、短事务、`.engine-key` 静态加密、快照导出/校验/恢复 |
 | `protocol/v1` | `api/agent/v1/envelope.schema.json` 生成的 Go 模型、内嵌 `engine-releases.json` 与语义校验 |
 
-### 占位与未接入包
-
-以下目录当前**不包含可运行业务代码**，请勿描述为已实现模块：
-
-- `internal/orchestrator/doc.go`：占位说明，实际引擎目标与任务编排在 `internal/storage/engine_*.go` 与 `internal/gateway/`。
-- `internal/telemetry/doc.go`：占位说明，实际监控接入与聚合在 `internal/monitoring/`。
-- `internal/platform/events/doc.go`：占位说明，实际进程内事件广播在 `internal/realtime/`。
-- `internal/domain/models.go`：早期模型定义，当前未被任何包引用。
-
 ## 前端模块与实时通道
 
 前端位于 `web/`，采用 React 19 + TypeScript strict + Vite 8 + React Router 8 + Tailwind CSS 4 + Arc UI（`@uiarc`）：
 
 - **构建托管**：前后端分离构建，Go 服务通过 `VIORKA_WEB_DIR`（默认 `web/dist`）直接托管静态资源，不嵌入 Go 二进制。
-- **已接入控制台页面（18 个路由视图）**：总览（`/`）、节点列表与详情（`/nodes`、`/nodes/:nodeId`）、代理服务/中转线路/协议预设/共享出口（`/proxy/*`）、订阅/规则/模板/恢复核对（`/subscriptions/*`）、任务中心与审计日志（`/operations/*`）、用户与角色（`/users`）、通知与告警（`/notification-settings`，管理员）、系统设置（`/settings`）、登录与邀请接受（`/login`、`/accept-invitation`）及匿名公开状态页（`/status/:nodeId?`）。
-- **未接入页面**：`/topology` 仅渲染占位空状态，侧边栏导航已隐藏。
+- **Web 页面**：总览（`/`）、节点列表与详情（`/nodes`、`/nodes/:nodeId`）、代理服务/中转线路/协议预设/共享出口（`/proxy/*`）、订阅用户/规则/模板/恢复核对（`/subscriptions/*`）、成员门户（`/member`）、任务中心与审计日志（`/operations/*`）、用户与角色（`/users`）、通知与告警（`/notification-settings`，管理员）、系统设置（`/settings`）、登录与邀请接受（`/login`、`/accept-invitation`）及匿名公开状态页（`/status/:nodeId?`）。
 - **实时通道分工**：
-  - 已登录控制台统一使用 `GET /api/v1/ws`（子协议 `viorka.browser.v1`），在同一条连接上复用 43 个白名单 JSON RPC 与业务/总览/任务/历史/实时指标订阅。
-  - `GET /api/v1/events` 与 `GET /api/v1/metrics/events` SSE 接口继续保留供兼容调用方使用。
+  - 已登录控制台统一使用 `GET /api/v1/ws`（子协议 `viorka.browser.v1`），在同一条连接上复用 白名单 JSON RPC 与业务/总览/任务/历史/实时指标订阅。
   - 公开状态页 `/status` 使用独立匿名 SSE `GET /api/v1/status/events`。
 
 ## 后台工作循环与优雅关闭

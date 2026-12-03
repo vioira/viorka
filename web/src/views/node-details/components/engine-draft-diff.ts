@@ -70,6 +70,13 @@ export function engineDraftChanges(
     const before = oldServices.find((service) => service.id === id);
     const after = nextServices.find((service) => service.id === id);
     const changed = fields(before, after, serviceFields);
+    if (Boolean(before?.shared_users) !== Boolean(after?.shared_users)) {
+      changed.push({
+        label: '凭据模式',
+        before: before ? (before.shared_users ? '个人凭据' : '服务凭据') : '无',
+        after: after ? (after.shared_users ? '个人凭据' : '服务凭据') : '无',
+      });
+    }
     if (changed.length)
       changes.push({
         id: `service-${id}`,

@@ -82,7 +82,7 @@ function snapshot(t = telemetry()): LiveSnapshot {
   };
 }
 const frame = (s: LiveSnapshot) => ({ reset: false, items: { n: s }, removed_ids: [] });
-describe('telemetry REST/SSE contract', () => {
+describe('telemetry REST and WebSocket contract', () => {
   it('accepts exact decimal counters, C greater than R, and empty negotiation snapshots', () => {
     expect(isMonitoringSnapshot(snapshot())).toBe(true);
     expect(

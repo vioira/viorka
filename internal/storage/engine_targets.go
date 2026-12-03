@@ -55,6 +55,18 @@ func digestJSON(v any) string {
 	return hex.EncodeToString(h[:])
 }
 
+func requiresRelayAdmission(cmd v1.EngineCommand) bool {
+	if cmd.RelayAdmissionOnly {
+		return true
+	}
+	for _, service := range cmd.Services {
+		if service.AdmissionBlocked {
+			return true
+		}
+	}
+	return false
+}
+
 func requiresSSInbound(cmd v1.EngineCommand) bool { return requiresInbound(cmd, "shadowsocks") }
 func requiresInbound(cmd v1.EngineCommand, protocol string) bool {
 	for _, s := range cmd.Services {
@@ -73,7 +85,43 @@ func requiresShadowsocks(cmd v1.EngineCommand) bool {
 	return false
 }
 
+func requiresSingboxUserRuntime(ctx context.Context, tx *sql.Tx, engine string, c v1.EngineCommand) (bool, error) {
+	if c.Name != "sing-box" {
+		return false, nil
+	}
+	if c.SingboxMetering || c.UsesSharedUsers() {
+		return true, nil
+	}
+	var enabled bool
+	err := tx.QueryRowContext(ctx, `SELECT singbox_metering FROM engines WHERE id=?`, engine).Scan(&enabled)
+	return enabled, err
+}
+
 func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, revisionRecord bool) error {
+	requiresSingbox, err := requiresSingboxUserRuntime(ctx, tx, t.ID, t.Command)
+	if err != nil {
+		return err
+	}
+	if requiresSingbox && !t.recovered {
+		prior, err := s.readTarget(ctx, tx, t.ID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err == nil && prior.Command.SingboxMetering {
+			if err = guardSingboxListenerChanges(ctx, tx, t.ID, prior.Command.Services, t.Command.Services); err != nil {
+				return err
+			}
+		}
+	}
+	if t.Command.UsesSharedUsers() {
+		for _, service := range t.Command.Services {
+			if service.SharedUsers {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO shared_user_services(engine_id,service_id) VALUES(?,?) ON CONFLICT DO NOTHING`, t.ID, service.ID); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	if !t.preserveCertificates && !t.recovered {
 		if err := maskPublishedCommand(ctx, tx, &t); err != nil {
 			return err
@@ -137,7 +185,7 @@ func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, rev
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_targets(engine_id,revision,command_encrypted,public_snapshot,credential_encrypted,updated_by,sync_error,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET revision=excluded.revision,command_encrypted=excluded.command_encrypted,public_snapshot=excluded.public_snapshot,credential_encrypted=excluded.credential_encrypted,updated_by=excluded.updated_by,sync_error=excluded.sync_error,requires_ss_outbound=excluded.requires_ss_outbound,requires_ss_inbound=excluded.requires_ss_inbound,requires_hysteria2=excluded.requires_hysteria2,requires_tuic=excluded.requires_tuic,requires_socks5=excluded.requires_socks5,requires_http=excluded.requires_http,requires_realm_udp=excluded.requires_realm_udp,requires_certificate=excluded.requires_certificate`, t.ID, t.Revision, command, string(snapshot), credentials, t.Actor, t.Error, requiresShadowsocks(t.Command), requiresSSInbound(t.Command), requiresInbound(t.Command, "hysteria2"), requiresInbound(t.Command, "tuic"), requiresInbound(t.Command, "socks5"), requiresInbound(t.Command, "http"), requiresInbound(t.Command, "udp"), t.Command.UsesPanelCertificate()); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_targets(engine_id,revision,command_encrypted,public_snapshot,credential_encrypted,updated_by,sync_error,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET revision=excluded.revision,command_encrypted=excluded.command_encrypted,public_snapshot=excluded.public_snapshot,credential_encrypted=excluded.credential_encrypted,updated_by=excluded.updated_by,sync_error=excluded.sync_error,requires_ss_outbound=excluded.requires_ss_outbound,requires_ss_inbound=excluded.requires_ss_inbound,requires_hysteria2=excluded.requires_hysteria2,requires_tuic=excluded.requires_tuic,requires_socks5=excluded.requires_socks5,requires_http=excluded.requires_http,requires_realm_udp=excluded.requires_realm_udp,requires_certificate=excluded.requires_certificate,requires_shared_users=excluded.requires_shared_users,requires_relay_admission=excluded.requires_relay_admission,requires_singbox_users=excluded.requires_singbox_users`, t.ID, t.Revision, command, string(snapshot), credentials, t.Actor, t.Error, requiresShadowsocks(t.Command), requiresSSInbound(t.Command), requiresInbound(t.Command, "hysteria2"), requiresInbound(t.Command, "tuic"), requiresInbound(t.Command, "socks5"), requiresInbound(t.Command, "http"), requiresInbound(t.Command, "udp"), t.Command.UsesPanelCertificate(), t.Command.Name == "xray" && t.Command.UsesSharedUsers(), requiresRelayAdmission(t.Command), requiresSingbox); err != nil {
 		return err
 	}
 	if revisionRecord {
@@ -158,7 +206,7 @@ func checkTargetPorts(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 	if err := checkUDPPublicEndpoints(ctx, tx, t.ID, t.Draft); err != nil {
 		return err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT engine_id,service_id,listen_host,listen_port,network FROM engine_port_reservations WHERE node_id=? UNION ALL SELECT '',id,listen_host,listen_port,'tcp' FROM proxy_services WHERE node_id=? UNION ALL SELECT '',id,listen_host,listen_port,'tcp' FROM relay_rules WHERE source_node_id=?`, t.Node, t.Node, t.Node)
+	rows, err := tx.QueryContext(ctx, `SELECT engine_id,service_id,listen_host,listen_port,network FROM engine_port_reservations WHERE node_id=?`, t.Node)
 	if err != nil {
 		return err
 	}
@@ -194,7 +242,7 @@ func reserveTarget(ctx context.Context, tx *sql.Tx, t engineTarget) error {
 // reconcileEngineTargets runs only inside the authenticated online gateway claim.
 // There is at most one active operation per engine. Offline edits create no tasks.
 func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT t.engine_id FROM engine_targets t JOIN engines e ON e.id=t.engine_id JOIN nodes n ON n.id=e.node_id WHERE e.node_id=? AND n.state='online' AND n.engine_capable=1 AND (t.requires_socks5=0 OR n.socks5_capable=1) AND (t.requires_realm_udp=0 OR n.realm_udp_capable=1) AND (t.requires_http=0 OR n.http_capable=1) AND (t.requires_certificate=0 OR n.certificate_capable=1) AND (t.requires_hysteria2=0 OR n.hysteria2_capable=1) AND (t.requires_tuic=0 OR n.tuic_capable=1) AND (t.requires_ss_inbound=0 OR n.ss_inbound_capable=1) AND (t.requires_ss_outbound=0 OR n.ss_outbound_capable=1) AND n.os='linux' AND e.ownership='managed' AND t.revision>e.observed_revision AND t.sync_error='' AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched') AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) ORDER BY e.id LIMIT 3`, node)
+	rows, err := tx.QueryContext(ctx, `SELECT t.engine_id FROM engine_targets t JOIN engines e ON e.id=t.engine_id JOIN nodes n ON n.id=e.node_id WHERE e.node_id=? AND n.state='online' AND n.engine_capable=1 AND (t.requires_socks5=0 OR n.socks5_capable=1) AND (t.requires_realm_udp=0 OR n.realm_udp_capable=1) AND (t.requires_http=0 OR n.http_capable=1) AND (t.requires_certificate=0 OR n.certificate_capable=1) AND (t.requires_hysteria2=0 OR n.hysteria2_capable=1) AND (t.requires_tuic=0 OR n.tuic_capable=1) AND (t.requires_ss_inbound=0 OR n.ss_inbound_capable=1) AND (t.requires_ss_outbound=0 OR n.ss_outbound_capable=1) AND (t.requires_shared_users=0 OR n.shared_users_capable=1) AND (t.requires_singbox_users=0 OR n.singbox_users_capable=1) AND (t.requires_relay_admission=0 OR n.relay_admission_capable=1) AND n.os='linux' AND e.ownership='managed' AND t.revision>e.observed_revision AND t.sync_error='' AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched') AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) AND NOT EXISTS(SELECT 1 FROM singbox_user_jobs j WHERE j.engine_id=e.id AND j.action='sync' AND j.reconciled=0) ORDER BY e.id LIMIT 3`, node)
 	if err != nil {
 		return false, err
 	}
@@ -263,7 +311,7 @@ func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node str
 		if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,'engine.apply',?,?,'queued','{}',?,?,?,10)`, task, node, "sync-"+task, t.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 			return false, err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate) SELECT ?,engine_id,-1,command_encrypted,public_snapshot,credential_encrypted,'engine.apply',revision,'{}',requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate FROM engine_targets WHERE engine_id=?`, task, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users) SELECT ?,engine_id,-1,command_encrypted,public_snapshot,credential_encrypted,'engine.apply',revision,'{}',requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users FROM engine_targets WHERE engine_id=?`, task, id); err != nil {
 			return false, err
 		}
 		if err = audit(ctx, tx, t.Actor, "engine.sync", "engine", id); err != nil {

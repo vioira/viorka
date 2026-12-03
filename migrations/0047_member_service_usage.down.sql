@@ -1,1 +1,0 @@
-DROP VIEW quota_subscription_services;

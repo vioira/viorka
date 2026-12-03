@@ -26,7 +26,6 @@ import (
 	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/scheduler"
 	"github.com/vioira/viorka/internal/settings"
-	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 const Version = "0.3.3"
@@ -64,8 +63,6 @@ type api struct {
 	subscriptionStart   time.Time
 	subscriptionCount   int
 	streams             chan struct{}
-	metricUploads       chan struct{}
-	metricUploadWaiters chan struct{}
 }
 
 func (a *api) activeOrigin() string {
@@ -89,7 +86,7 @@ func NewRouter(d Dependencies) http.Handler {
 	a := &api{probeSlots: make(chan struct{}, 16), Dependencies: d, status: statusCache{
 		build: make(chan struct{}, 1), readers: make(chan struct{}, 32),
 		streams: make(chan struct{}, 64), historySlots: make(chan struct{}, 4),
-	}, streams: make(chan struct{}, 128), metricUploads: make(chan struct{}, 8), metricUploadWaiters: make(chan struct{}, 56)}
+	}, streams: make(chan struct{}, 128)}
 	m := http.NewServeMux()
 	registerRoutes(a, m, newOpenAPI())
 	if d.Web != nil {
@@ -177,7 +174,6 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	routes.handle("POST /api/v1/agents/enroll", "enrollAgent", "", 201, EnrollRequest{}, EnrollResponse{}, a.enroll)
 	routes.handle("POST /api/v1/agents/challenge", "agentChallenge", "", 200, ChallengeRequest{}, auth.Challenge{}, a.challenge)
 	routes.handle("POST /api/v1/agents/session", "agentSession", "", 200, AgentSessionRequest{}, auth.AgentSession{}, a.agentSession)
-	routes.handle("POST /api/v1/agents/metrics", "agentMetrics", "agent", 200, v1.TelemetryBatch{}, v1.TelemetryReceipt{}, a.agentMetrics)
 	routes.handle("GET /api/v1/agents/ws", "agentWebSocket", "agent", 101, nil, nil, func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.RawQuery != "" || r.Header.Get("Origin") != "" {
 			fail(w, 403, "forbidden", "Agent 接口不接受浏览器或查询参数")
@@ -238,11 +234,9 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 		}
 		writeJSON(w, 200, taskResponse(v))
 	}))
-	a.registerMetricEvents(routes)
 	routes.handle("GET /api/v1/ws", "browserWebSocket", "viewer", 101, nil, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
 		a.browserSocket(w, r, session, commands)
 	}))
-	routes.handle("GET /api/v1/events", "events", "viewer", 200, nil, nil, a.user("viewer", a.events))
 	m.HandleFunc("/api/", a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		fail(w, 404, "not_found", "接口不存在")
 	}))
@@ -254,7 +248,7 @@ func secureHandler(m http.Handler) http.Handler {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.Header().Set("Referrer-Policy", "no-referrer")
 		w.Header().Set("Cache-Control", "no-store")
-		if r.URL.Path != "/api/v1/status/events" && r.URL.Path != "/api/v1/ws" && r.URL.Path != "/api/v1/events" && r.URL.Path != "/api/v1/metrics/events" && r.URL.Path != "/api/v1/agents/ws" {
+		if r.URL.Path != "/api/v1/status/events" && r.URL.Path != "/api/v1/ws" && r.URL.Path != "/api/v1/agents/ws" {
 			timeout := 10 * time.Second
 			if r.URL.Path == "/api/v1/backups" && r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && (r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/download")) {
 				timeout = 3 * time.Minute
@@ -546,6 +540,10 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "relay_landing_changed", "落地服务的已确认连接已变化，请重新读取")
 	case errors.Is(err, proxy.ErrRelayMapping):
 		fail(w, 409, "relay_mapping_conflict", "该公网端口已有相同传输协议的映射，请检查入口地址和端口")
+	case errors.Is(err, proxy.ErrRelayAdmissionPending):
+		fail(w, 409, "relay_admission_pending", "入口节点尚未确认上一项变更，请核对 Realm 运行状态后重新分配线路。")
+	case errors.Is(err, proxy.ErrRelayAdmissionUnavailable):
+		fail(w, 409, "relay_admission_unavailable", "入口 Agent 缺少逐线路准入能力，请升级 Agent 并检查节点防火墙权限后重新分配。")
 	case errors.Is(err, proxy.ErrRealmUDPUnavailable):
 		fail(w, 409, "realm_udp_unavailable", "入口节点缺少 Realm UDP 转发能力，请检查 Agent 版本和节点 UDP 配置")
 	case errors.Is(err, proxy.ErrRelayRule):

@@ -50,7 +50,7 @@ func TestSettingsPersistConflictAndPermissions(t *testing.T) {
 	f := setup(t, "admin")
 	enableSettings(t, f)
 	value := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200)
-	if !value.Settings.SSE || value.Settings.HeartbeatTimeoutSeconds != 60 {
+	if !value.Settings.RealtimeUpdates || value.Settings.HeartbeatTimeoutSeconds != 60 {
 		t.Fatal(value)
 	}
 	for _, seconds := range []int{0, 59, 3601} {
@@ -213,7 +213,10 @@ func TestSettingsCSRFAndNodeCreation(t *testing.T) {
 		t.Fatal(list)
 	}
 	expectStatus(t, f.request("DELETE", "/api/v1/nodes/"+enrollment.ID+"/enrollment-token", nil, true), 204)
-	v.Settings.SSE = false
+	v.Settings.RealtimeUpdates = false
 	decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", v.Settings, true), 200)
-	expectStatus(t, f.request("GET", "/api/v1/events", nil, true), 409)
+	saved := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200)
+	if saved.Settings.RealtimeUpdates {
+		t.Fatal("real-time switch was not persisted")
+	}
 }

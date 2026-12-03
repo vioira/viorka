@@ -52,8 +52,13 @@ func (s *Store) queueReenrollmentCheck(ctx context.Context, tx *sql.Tx, node str
 // draft (including preset and endpoint metadata) when the checked command
 // matches it. An unexpected or pending configuration requires explicit review.
 func (s *Store) confirmReenrolledEngine(ctx context.Context, tx *sql.Tx, id string, snapshot *v1.EngineRecovery) error {
-	target, err := s.readTarget(ctx, tx, id)
 	command := snapshot.Command
+	if command.Name == "sing-box" && command.UsesSharedUsers() {
+		// A base match cannot certify the private per-user ledger across an
+		// enrollment replacement. Keep the observation fenced for review.
+		return nil
+	}
+	target, err := s.readTarget(ctx, tx, id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		if len(command.Services) > 0 || len(command.Outbounds) > 0 || command.Routing != nil {
@@ -66,7 +71,7 @@ func (s *Store) confirmReenrolledEngine(ctx context.Context, tx *sql.Tx, id stri
 			return nil
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?) WHERE id=?`, command.Version, command.RunIntent, command.Revision, command.Revision, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),singbox_metering=? WHERE id=?`, command.Version, command.RunIntent, command.Revision, command.Revision, command.SingboxMetering, id); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM subscription_restore_engines WHERE engine_id=? AND reason='reenrollment'`, id)

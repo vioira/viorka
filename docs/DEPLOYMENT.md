@@ -71,7 +71,7 @@ ports:
 反向代理必须满足：
 
 - 透传 `Host`、`Authorization` 与 WebSocket `Upgrade` / `Connection` 头；
-- 对 `/api/v1/events`、`/api/v1/metrics/events`、`/api/v1/status/events` 关闭响应缓冲（`proxy_buffering off`）；
+- 对 `/api/v1/status/events` 关闭响应缓冲（`proxy_buffering off`）；
 - **禁止记录敏感路径与凭据**：不得将 `/api/v1/subscription-links/` 完整路径、查询参数、`Authorization` 或 `Cookie` 写入访问日志。
 
 ## 裸机运行

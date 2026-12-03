@@ -1,4 +1,4 @@
-import { Download, Play, ScanSearch, Square } from 'lucide-react';
+import { Play, ScanSearch, Square } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -9,19 +9,22 @@ import {
   engineRuntimeStatus,
   engineSyncError,
 } from '@/api/engines';
-import { nodeTime } from '@/api/nodes';
+import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import EngineConfigurationViewer from './EngineConfigurationViewer';
+import EngineInstallOperation from './EngineInstallOperation';
 import EngineOperation from './EngineOperation';
 import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
+import SingboxMeteringControl from './SingboxMeteringControl';
 
 export default function EngineRuntime({
   engine,
   session,
   online,
+  recoveryState,
   dirty,
   canEdit,
   active = true,
@@ -30,6 +33,7 @@ export default function EngineRuntime({
   engine: EngineRecord;
   session: Session;
   online: boolean;
+  recoveryState: EngineRecoveryState;
   dirty: boolean;
   canEdit: boolean;
   active?: boolean;
@@ -48,6 +52,16 @@ export default function EngineRuntime({
   const needsInspection =
     engine.last_error === 'engine_external' ||
     (!canOperateEngine(engine) && engine.status !== 'not_installed');
+  const canViewPresence =
+    active &&
+    session.user.role === 'admin' &&
+    engine.ownership === 'managed' &&
+    !engine.reenrollment_check &&
+    engine.last_error !== 'engine_external' &&
+    (engine.status === 'running' || engine.status === 'degraded') &&
+    !!engine.published_draft &&
+    engine.published_revision > 0 &&
+    engine.published_revision === engine.observed_revision;
   const actions = [
     {
       title: '核对引擎',
@@ -135,9 +149,7 @@ export default function EngineRuntime({
 
         {/* Right: Actions */}
         <div className="flex flex-wrap items-center gap-2">
-          {active && session.user.role === 'admin' && engine.ownership === 'managed' && (
-            <EnginePresence engine={engine} online={online} />
-          )}
+          {canViewPresence && <EnginePresence engine={engine} online={online} />}
           {needsInspection ? (
             <EngineOperation
               title="核对引擎"
@@ -148,9 +160,9 @@ export default function EngineRuntime({
               onDone={refresh}
             />
           ) : engine.status === 'not_installed' ? (
-            <EngineOperation
+            <EngineInstallOperation
+              name={engine.name}
               title="安装引擎"
-              icon={Download}
               description="下载固定版本并校验摘要，第三方同类实例会阻止安装。安装完成不代表已启动。"
               disabled={
                 !online ||
@@ -159,7 +171,10 @@ export default function EngineRuntime({
                 engine.sync_state === 'syncing' ||
                 engine.last_error === 'engine_external'
               }
-              run={(key) => engineAction(engine, 'engine.install', key, session)}
+              capable={engine.singbox_users_capable === true}
+              run={(key, metering) =>
+                engineAction(engine, 'engine.install', key, session, { singbox_metering: metering })
+              }
               onDone={refresh}
             />
           ) : (
@@ -180,16 +195,15 @@ export default function EngineRuntime({
               onDone={refresh}
             />
           )}
-          {!engine.reenrollment_check &&
-            session.user.role === 'admin' &&
-            engine.ownership === 'managed' &&
-            (engine.last_error === 'engine_external' || engine.status === 'not_installed') && (
+          {session.user.role === 'admin' &&
+            recoveryState !== 'unsupported' &&
+            engine.recovery_slot_available && (
               <EngineRecovery
                 node={engine.node_id}
                 name={engine.name}
                 session={session}
-                online={online}
-                disabled={dirty || engine.sync_state === 'syncing'}
+                online={recoveryState === 'ready'}
+                disabled={dirty}
                 refresh={refresh}
               />
             )}
@@ -223,6 +237,18 @@ export default function EngineRuntime({
           </div>
         </div>
       </div>
+
+      {engine.name === 'sing-box' &&
+        engine.ownership === 'managed' &&
+        engine.status !== 'not_installed' && (
+          <SingboxMeteringControl
+            engine={engine}
+            session={session}
+            online={online}
+            dirty={dirty}
+            refresh={refresh}
+          />
+        )}
 
       {action && (
         <EngineOperation

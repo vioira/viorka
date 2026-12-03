@@ -26,7 +26,6 @@ export const navigationGroups = [
       { label: '总览', icon: LayoutGrid, path: '/' },
       { label: '节点', icon: Server, path: '/nodes' },
       { label: '代理', icon: Waypoints, path: '/proxy' },
-      // { label: '拓扑与中转', icon: Network, path: '/topology' },
       { label: '订阅', icon: Rss, path: '/subscriptions' },
     ],
   },

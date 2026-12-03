@@ -39,7 +39,7 @@ func TestTelemetryIngressAtomicAdmissionAndDualChannelDedup(t *testing.T) {
 	session := strings.Repeat("a", 64)
 	settings := v1.DefaultTelemetrySettings()
 	raw, _ := json.Marshal(b)
-	if _, err = s.Receive(ctx, b.NodeID, session, "", raw, true, now); !errors.Is(err, ErrTelemetrySession) {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-1", raw, true, now); !errors.Is(err, ErrTelemetrySession) {
 		t.Fatal("unnegotiated upload", err)
 	}
 	if err = s.Activate(b.NodeID, session, "generation-1", now.Add(time.Hour), settings, now); err != nil {
@@ -50,17 +50,17 @@ func TestTelemetryIngressAtomicAdmissionAndDualChannelDedup(t *testing.T) {
 	one := uint64(1)
 	b.Full[0].Processes = &one
 	invalid, _ := json.Marshal(b)
-	if _, err = s.Receive(ctx, b.NodeID, session, "", invalid, true, now); err == nil {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-1", invalid, false, now); err == nil {
 		t.Fatal("bad late group accepted")
 	}
 	if recorder.nodes[b.NodeID] != nil || s.bindings[b.NodeID].run != "" {
 		t.Fatal("invalid batch mutated state")
 	}
-	reply, err := s.Receive(ctx, b.NodeID, session, "", raw, true, now)
+	reply, err := s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-1", raw, false, now)
 	if err != nil || reply.AcceptedCount != 2 || reply.DuplicateCount != 0 {
 		t.Fatal(reply, err)
 	}
-	reply, err = s.Receive(ctx, b.NodeID, session, "generation-1", raw, false, now)
+	reply, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-1", raw, true, now)
 	if err != nil || reply.AcceptedCount != 0 || reply.DuplicateCount != 2 {
 		t.Fatal("cross-channel duplicate", reply, err)
 	}
@@ -75,23 +75,23 @@ func TestTelemetryIngressAtomicAdmissionAndDualChannelDedup(t *testing.T) {
 	if err = s.Activate(b.NodeID, session, "generation-2", now.Add(time.Hour), settings, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = s.Receive(ctx, b.NodeID, session, "generation-1", raw, false, now); !errors.Is(err, ErrTelemetrySession) {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-1", raw, false, now); !errors.Is(err, ErrTelemetrySession) {
 		t.Fatal(err)
 	}
-	if _, err = s.Receive(ctx, b.NodeID, session, "", raw, true, now); err != nil {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-2", raw, false, now); err != nil {
 		t.Fatal(err)
 	}
 	b.Full[0].Processes = nil
 	b.RunID = "22222222-2222-4222-8222-222222222222"
 	other, _ := json.Marshal(b)
-	if _, err = s.Receive(ctx, b.NodeID, session, "", other, true, now); !errors.Is(err, ErrTelemetryRun) {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-2", other, true, now); !errors.Is(err, ErrTelemetryRun) {
 		t.Fatal("run switched inside session", err)
 	}
-	if _, err = s.Receive(ctx, b.NodeID, session, "", raw, true, now.Add(time.Hour)); !errors.Is(err, ErrTelemetrySession) {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-2", raw, true, now.Add(time.Hour)); !errors.Is(err, ErrTelemetrySession) {
 		t.Fatal("expired", err)
 	}
 	s.Forget(b.NodeID)
-	if _, err = s.Receive(ctx, b.NodeID, session, "", raw, true, now); !errors.Is(err, ErrTelemetrySession) {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation-2", raw, true, now); !errors.Is(err, ErrTelemetrySession) {
 		t.Fatal("forgotten", err)
 	}
 }
@@ -110,20 +110,20 @@ func TestTelemetryIngressSharedBudgetAndCancellation(t *testing.T) {
 	}
 	// Malformed requests consume the same budget through either channel.
 	for i := 0; i < 32; i++ {
-		if _, err = s.Receive(ctx, b.NodeID, session, "generation", []byte("{}"), i%2 == 0, now); err == nil || errors.Is(err, ErrTelemetryRate) {
+		if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation", []byte("{}"), i%2 == 0, now); err == nil || errors.Is(err, ErrTelemetryRate) {
 			t.Fatal(i, err)
 		}
 	}
 	raw, _ := json.Marshal(b)
-	if _, err = s.Receive(ctx, b.NodeID, session, "", raw, true, now); !errors.Is(err, ErrTelemetryRate) {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation", raw, true, now); !errors.Is(err, ErrTelemetryRate) {
 		t.Fatal(err)
 	}
-	if _, err = s.Receive(ctx, b.NodeID, session, "", raw, true, now.Add(time.Second)); err != nil {
+	if _, err = s.ReceiveWebSocket(ctx, b.NodeID, session, "generation", raw, false, now.Add(time.Second)); err != nil {
 		t.Fatal("budget recovery", err)
 	}
 	cancelled, cancel := context.WithCancel(ctx)
 	cancel()
-	if _, err = s.Receive(cancelled, b.NodeID, session, "", raw, true, now); !errors.Is(err, context.Canceled) {
+	if _, err = s.ReceiveWebSocket(cancelled, b.NodeID, session, "generation", raw, true, now); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 }
@@ -145,7 +145,7 @@ func TestTCPProbeNegotiationAndSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, http := range []bool{true, false} {
-		if _, err := s.Receive(ctx, b.NodeID, session, "g", raw, http, now); err == nil {
+		if _, err := s.ReceiveWebSocket(ctx, b.NodeID, session, "g", raw, http, now); err == nil {
 			t.Fatal("unnegotiated TCP probe accepted")
 		}
 	}
@@ -155,7 +155,7 @@ func TestTCPProbeNegotiationAndSnapshot(t *testing.T) {
 	if err := s.Activate(b.NodeID, session, "g", now.Add(time.Hour), settings, now, TelemetryCapabilities{TCPProbe: true}); err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := s.Receive(ctx, b.NodeID, session, "g", raw, true, now)
+	receipt, err := s.ReceiveWebSocket(ctx, b.NodeID, session, "g", raw, false, now)
 	if err != nil || receipt.State != "accepted" {
 		t.Fatalf("probe not accepted: %+v %v", receipt, err)
 	}
@@ -189,7 +189,7 @@ func TestTelemetryIngressRejectionDiagnosticsAreBounded(t *testing.T) {
 	value["secret-property"] = "secret-value"
 	raw, _ = json.Marshal(value)
 	for _, offset := range []time.Duration{0, time.Second, time.Minute} {
-		if _, err := ingress.Receive(ctx, b.NodeID, session, "", raw, true, now.Add(offset)); !errors.Is(err, v1.ErrTelemetryPayload) {
+		if _, err := ingress.ReceiveWebSocket(ctx, b.NodeID, session, "generation", raw, true, now.Add(offset)); !errors.Is(err, v1.ErrTelemetryPayload) {
 			t.Fatal(err)
 		}
 	}
@@ -222,12 +222,12 @@ func TestScopedResourceNegotiation(t *testing.T) {
 	}
 	activate(false)
 	for _, http := range []bool{true, false} {
-		if _, err := s.Receive(t.Context(), b.NodeID, session, "g", raw, http, now); !errors.Is(err, v1.ErrTelemetryPayload) {
+		if _, err := s.ReceiveWebSocket(t.Context(), b.NodeID, session, "g", raw, http, now); !errors.Is(err, v1.ErrTelemetryPayload) {
 			t.Fatal(err)
 		}
 	}
 	activate(true)
-	receipt, err := s.Receive(t.Context(), b.NodeID, session, "g", raw, true, now)
+	receipt, err := s.ReceiveWebSocket(t.Context(), b.NodeID, session, "g", raw, false, now)
 	if err != nil || receipt.State != "accepted" {
 		t.Fatal(receipt, err)
 	}

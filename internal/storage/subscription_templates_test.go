@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 
@@ -43,7 +42,7 @@ func TestSubscriptionTemplatesDefaultsAndReferences(t *testing.T) {
 			t.Fatal("Loon conditional replacement missing")
 		}
 	}
-	_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	_, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +84,8 @@ func TestSubscriptionTemplatesDefaultsAndReferences(t *testing.T) {
 	}
 	edit.Name = "custom"
 	edit.RuleIDs = []string{rule.ID}
-	_, customToken, err := s.SaveSubscription(ctx, "admin", "", edit)
+	edit.Services = []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "two"}}
+	_, customToken, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestSubscriptionTemplateCRUDAndFailureLogging(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	itemSub, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	itemSub, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,55 +141,5 @@ func TestSubscriptionTemplateCRUDAndFailureLogging(t *testing.T) {
 	access, err := s.SubscriptionAccess(ctx, "admin", itemSub.ID)
 	if err != nil || len(access) != 1 || access[0].Result != "unavailable" {
 		t.Fatalf("failure not recorded: %v %v", access, err)
-	}
-}
-
-func TestSubscriptionClientsUpgrade(t *testing.T) {
-	ctx := context.Background()
-	s, edit := publishedSubscriptionFixture(t)
-	item, _, err := s.SaveSubscription(ctx, "admin", "", edit)
-	if err != nil {
-		t.Fatal(err)
-	}
-	migration := "../../migrations/0049_subscription_clients"
-	if s.postgres {
-		migration = "../../migrations/postgres/0028_subscription_clients"
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer tx.Rollback()
-	apply := func(suffix string) {
-		t.Helper()
-		data, err := os.ReadFile(migration + suffix)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := tx.ExecContext(ctx, string(data)); err != nil {
-			t.Fatalf("%s: %v", suffix, err)
-		}
-	}
-	apply(".down.sql")
-	if _, err = tx.ExecContext(ctx, `
-		UPDATE subscription_templates SET name='Surge 默认模板',version=2 WHERE id='mihomo';
-		UPDATE subscription_rules SET name='Surge',version=2 WHERE id='mihomo';
-		INSERT INTO subscription_template_history(template_id,version,name,body,replacements_json,script,archived_at)
-		SELECT id,1,'legacy',body,replacements_json,script,'before upgrade' FROM subscription_templates WHERE id='mihomo';
-	`); err != nil {
-		t.Fatal(err)
-	}
-	apply(".up.sql")
-	var linked, history, oldRules, oldTemplates, seeded int
-	err = tx.QueryRowContext(ctx, `SELECT
-		(SELECT count(*) FROM subscription_rule_links WHERE subscription_id=? AND rule_id IN ('mihomo','sing-box')),
-		(SELECT count(*) FROM subscription_template_history WHERE template_id='mihomo' AND name='legacy'),
-		(SELECT count(*) FROM subscription_rules WHERE id='mihomo' AND name='Surge' AND version=2),
-		(SELECT count(*) FROM subscription_templates WHERE id='mihomo' AND name='Surge 默认模板' AND version=2),
-		(SELECT count(*) FROM subscription_rules r JOIN subscription_templates t ON t.id=r.template_id
-		 WHERE r.enabled=1 AND t.builtin=1 AND r.name='Surge (2)' AND t.name='Surge 默认模板 (2)' AND t.format='surge')`,
-		item.ID).Scan(&linked, &history, &oldRules, &oldTemplates, &seeded)
-	if err != nil || linked != 2 || history != 1 || oldRules != 1 || oldTemplates != 1 || seeded != 1 {
-		t.Fatalf("linked=%d history=%d oldRules=%d oldTemplates=%d seeded=%d: %v", linked, history, oldRules, oldTemplates, seeded, err)
 	}
 }

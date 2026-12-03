@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/proxy"
 )
 
 // Full reports can be buffered for up to three minutes. A finite cap requires
@@ -35,14 +36,59 @@ func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock 
 		if err = rows.Scan(&id, &disabled, &limit, &used, &day, &period, &expiry, &lastReading); err != nil {
 			return nil, err
 		}
-		if period < quotaPeriodStart(clock, day) {
+		start := quotaPeriodStart(clock, day)
+		if period < start {
 			used = 0
 		}
-		if disabled || quotaStatus(limit, used, expiry, clock) != "active" || (limit > 0 && lastReading < at(clock.Add(-quotaMeterMaxAge))) {
+		if disabled || quotaStatus(limit, used, expiry, clock) != "active" || (limit > 0 && lastReading < max(start, at(clock.Add(-quotaMeterMaxAge)))) {
 			blocked[id] = true
 		}
 	}
-	return blocked, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	// Realm only meters its dedicated entry. A member with a matching
+	// landing authorization must also have subscription quota for that path.
+	// Keep shared landing listeners available to their other customers.
+	links, err := tx.QueryContext(ctx, `SELECT DISTINCT r.id,g.id,g.user_id FROM relay_routes r
+	JOIN (`+relayBillingPaths+`) p ON p.id=r.id JOIN shared_user_grants g ON g.engine_id=p.engine_id AND g.service_id=p.service_id
+	WHERE r.engine_id=? AND r.quota_user_id=g.user_id AND g.linked=1 AND r.deleted=0`, engine)
+	if err != nil {
+		return nil, err
+	}
+	type dependency struct{ route, grant, user string }
+	var dependencies []dependency
+	for links.Next() {
+		var d dependency
+		if err = links.Scan(&d.route, &d.grant, &d.user); err != nil {
+			links.Close()
+			return nil, err
+		}
+		dependencies = append(dependencies, d)
+	}
+	err = links.Err()
+	links.Close()
+	if err != nil {
+		return nil, err
+	}
+	for _, d := range dependencies {
+		allowed, err := sharedGrantExportQuotaAllows(ctx, tx, d.grant, d.user, clock)
+		if err != nil {
+			return nil, err
+		}
+		if !allowed {
+			blocked[d.route] = true
+		}
+	}
+	detached, err := memberResourceIDs(ctx, tx, `SELECT id FROM relay_routes WHERE engine_id=? AND deleted=0 AND quota_drain_user_id IS NOT NULL`, engine)
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range detached {
+		blocked[id] = true
+	}
+	return blocked, nil
 }
 
 func savedQuotaMasks(ctx context.Context, tx *sql.Tx, engine string) (map[string]bool, error) {
@@ -72,7 +118,15 @@ func applyQuotaMask(target *engineTarget, blocked map[string]bool) bool {
 	}
 	changed := false
 	for _, service := range target.Command.Services {
-		enabled := intended[service.ID] && !blocked[service.ID]
+		enabled := intended[service.ID]
+		if target.Command.Name == "realm" {
+			if service.AdmissionBlocked != blocked[service.ID] {
+				service.AdmissionBlocked = blocked[service.ID]
+				changed = true
+			}
+		} else {
+			enabled = enabled && !blocked[service.ID]
+		}
 		if service.Enabled != enabled {
 			service.Enabled = enabled
 			changed = true
@@ -100,6 +154,9 @@ func storeQuotaMasks(ctx context.Context, tx *sql.Tx, engine string, revision in
 	}
 	for id := range after {
 		if !before[id] {
+			if _, err := tx.ExecContext(ctx, `UPDATE relay_routes SET quota_apply_revision=? WHERE id=? AND engine_id=? AND deleted=0`, revision, id, engine); err != nil {
+				return err
+			}
 			if _, err := tx.ExecContext(ctx, `INSERT INTO quota_service_masks(engine_id,service_id) VALUES(?,?)`, engine, id); err != nil {
 				return err
 			}
@@ -109,6 +166,18 @@ func storeQuotaMasks(ctx context.Context, tx *sql.Tx, engine string, revision in
 }
 
 func maskPublishedCommand(ctx context.Context, tx *sql.Tx, target *engineTarget) error {
+	if target.Command.Name == "realm" {
+		var unsupported bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes n WHERE n.id=? AND n.relay_admission_capable=0
+			AND (EXISTS(SELECT 1 FROM relay_routes r WHERE r.engine_id=? AND (r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND r.deleted=0)
+			  OR EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=?)))`, target.Node, target.ID, target.ID).Scan(&unsupported); err != nil {
+			return err
+		}
+		if unsupported {
+			return proxy.ErrRelayAdmissionUnavailable
+		}
+	}
+
 	blocked, err := blockedQuotaServices(ctx, tx, target.ID, time.Now())
 	if err != nil {
 		return err
@@ -126,6 +195,7 @@ func maskPublishedCommand(ctx context.Context, tx *sql.Tx, target *engineTarget)
 func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string, clock time.Time) error {
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.desired_revision FROM engines e JOIN engine_targets t ON t.engine_id=e.id
 	WHERE e.node_id=? AND e.ownership='managed' AND e.status IN ('installed','running','stopped')
+	AND (e.name!='realm' OR (t.revision=e.observed_revision AND e.desired_revision=e.observed_revision AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=e.node_id AND n.relay_admission_capable=1)))
 	AND (EXISTS(SELECT 1 FROM (`+quotaBindings+`) b WHERE b.engine_id=e.id) OR EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id))
 	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
 	AND NOT EXISTS(SELECT 1 FROM engine_operations o JOIN tasks k ON k.id=o.task_id WHERE o.engine_id=e.id AND (o.active=1 OR k.state='queued'))`, node)
@@ -174,6 +244,7 @@ func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string
 			}
 			t.Revision = e.revision + 1
 			t.preserveCertificates = true
+			t.Command.RelayAdmissionOnly = t.Command.Name == "realm"
 			if err = s.writeTarget(ctx, tx, t, true); err != nil {
 				return err
 			}

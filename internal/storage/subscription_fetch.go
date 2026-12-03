@@ -46,8 +46,7 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 	// Rendering runs outside the transaction. A rotation, revocation, or
 	// deletion that committed in the meantime invalidates this download.
 	inserted, err := tx.ExecContext(ctx, `INSERT INTO subscription_accesses(subscription_id,at,user_agent,rule_id,format,result)
-		SELECT s.id,?,?,?,?,? FROM subscriptions s WHERE s.id=? AND s.token_hash IS NOT NULL
-		AND (s.token_hash=? OR EXISTS(SELECT 1 FROM member_subscriptions m WHERE m.subscription_id=s.id AND m.token_hash=?))`, now(), userAgent, rule, format, result, id, tokenHash, tokenHash)
+		SELECT s.id,?,?,?,?,? FROM subscriptions s WHERE s.id=? AND s.token_hash=?`, now(), userAgent, rule, format, result, id, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -64,7 +63,7 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 
 // FetchSubscription authenticates the independent bearer token and checks the
 // owner's current authorization for every selected, still-existing service in
-// one transaction. User-Agent selects a format and never grants access.
+// one transaction. User-Agent affects format selection and compatibility only.
 func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, override string, params ...map[string]string) (subscription.Rendered, error) {
 	var out subscription.Rendered
 	if len(token) != 64 || len(override) > 32 {
@@ -81,9 +80,7 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	tokenHash := auth.Hash(token)
 	var id, owner string
 	var port int
-	err = tx.QueryRowContext(ctx, `SELECT id,owner_id,mihomo_port FROM subscriptions WHERE token_hash=?
-		UNION ALL SELECT s.id,s.owner_id,s.mihomo_port FROM member_subscriptions m JOIN subscriptions s ON s.id=m.subscription_id
-		WHERE m.token_hash=? AND s.token_hash IS NOT NULL`, tokenHash, tokenHash).Scan(&id, &owner, &port)
+	err = tx.QueryRowContext(ctx, `SELECT id,owner_id,mihomo_port FROM subscriptions WHERE token_hash=?`, tokenHash).Scan(&id, &owner, &port)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, subscription.ErrNotFound
 	}
@@ -128,7 +125,12 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 		// The rule permits this format but did not match the User-Agent.
 		ruleID = ""
 	}
-	nodes, err := s.subscriptionExportNodesTx(ctx, tx, id, owner, format)
+	request := subscription.TemplateRequest{UserAgent: userAgent}
+	if len(params) > 0 {
+		request.Params = params[0]
+	}
+	client := subscription.NewExportClient(format, request)
+	nodes, err := s.subscriptionExportNodesTx(ctx, tx, id, owner, client)
 	if errors.Is(err, subscription.ErrForbidden) {
 		return finish("forbidden", subscription.ErrForbidden)
 	}
@@ -153,10 +155,6 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
-	request := subscription.TemplateRequest{UserAgent: userAgent, Params: map[string]string{}}
-	if len(params) > 0 {
-		request.Params = params[0]
-	}
 	out, renderErr := subscription.RenderTemplate(ctx, template, port, nodes, request)
 	result := "ok"
 	if renderErr != nil {
@@ -170,25 +168,17 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	// A route may be stopped or switched while a template script renders.
 	// Fence that download against the owner's current ordered endpoints.
 	if renderErr == nil {
-		var relaySelected bool
-		if err = logTx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_service_links l JOIN engines e ON e.id=l.engine_id WHERE l.subscription_id=? AND e.name='realm')`, id).Scan(&relaySelected); err != nil {
-			return subscription.Rendered{}, err
+		var current []subscription.ClientNode
+		_, err = subscriptionActor(ctx, logTx, owner, false)
+		if err == nil {
+			current, err = s.subscriptionExportNodesTx(ctx, logTx, id, owner, client)
 		}
-		if relaySelected || slices.ContainsFunc(nodes, func(n subscription.ClientNode) bool { return n.Relay }) {
-			var current []subscription.ClientNode
-			_, err = subscriptionActor(ctx, logTx, owner, false)
-			if err == nil {
-				current, err = s.subscriptionExportNodesTx(ctx, logTx, id, owner, format)
-			}
-			if errors.Is(err, subscription.ErrForbidden) {
-				renderErr = err
-				result = "forbidden"
-			} else if err != nil {
-				return subscription.Rendered{}, err
-			} else if !slices.Equal(current, nodes) {
-				renderErr = subscription.ErrNoServices
-				result = "no_services"
-			}
+		if errors.Is(err, subscription.ErrForbidden) {
+			renderErr, result = err, "forbidden"
+		} else if err != nil {
+			return subscription.Rendered{}, err
+		} else if !slices.Equal(current, nodes) {
+			renderErr, result = subscription.ErrNoServices, "no_services"
 		}
 	}
 	if err = checkMemberDownload(ctx, logTx, id); err != nil {
@@ -216,7 +206,7 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 // Both downloads and template comparisons resolve the owner's published services
 // under the same node permissions and client compatibility rules. Callers first
 // verify that the subscription owner can still manage subscriptions.
-func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, owner, format string) ([]subscription.ClientNode, error) {
+func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, owner string, client subscription.ExportClient) ([]subscription.ClientNode, error) {
 	refs, err := subscriptionRefsTx(ctx, tx, id)
 	if err != nil {
 		return nil, err
@@ -242,14 +232,14 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 	}
 	nodes := make([]subscription.ClientNode, 0, len(refs))
 	for _, ref := range refs {
-		view, node, err := s.subscriptionServiceTx(ctx, tx, owner, ref.ref, ref.invalidated)
+		view, node, err := s.subscriptionServiceTx(ctx, tx, owner, id, ref.ref, ref.invalidated)
 		if err != nil {
 			return nil, err
 		}
 		if view.Status == "forbidden" {
 			return nil, subscription.ErrForbidden
 		}
-		if node != nil && subscription.Compatible(format, *node) {
+		if node != nil && client.Compatible(*node) {
 			nodes = append(nodes, *node)
 		}
 	}
@@ -260,7 +250,7 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 // The subscription owner must still have export access to both endpoints.
 func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner string, nodes []subscription.ClientNode) ([]subscription.ClientNode, error) {
 	var member string
-	err := tx.QueryRowContext(ctx, `SELECT user_id FROM member_subscriptions WHERE subscription_id=?`, id).Scan(&member)
+	err := tx.QueryRowContext(ctx, `SELECT user_id FROM subscriptions WHERE id=?`, id).Scan(&member)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nodes, nil
 	}
@@ -274,10 +264,10 @@ func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner st
 	if blocked {
 		return nodes, nil
 	}
-	ids, err := memberResourceIDs(ctx, tx, `SELECT DISTINCT r.id FROM member_subscriptions m JOIN subscription_service_links l ON l.subscription_id=m.subscription_id AND l.invalidated=0
-	JOIN (`+relayLandingOwners+`) q ON q.engine_id=l.engine_id AND q.service_id=l.service_id AND q.user_id=m.user_id
-	JOIN relay_routes r ON r.id=q.id
-	WHERE m.subscription_id=? AND r.deleted=0 AND r.stopped_at='' AND r.target_revision>0 AND (r.quota_user_id IS NULL OR r.quota_user_id=m.user_id) ORDER BY r.id`, id)
+	ids, err := memberResourceIDs(ctx, tx, `SELECT DISTINCT r.id FROM subscriptions s JOIN subscription_service_links l ON l.subscription_id=s.id AND l.invalidated=0
+	JOIN (`+relayBillingPaths+`) paths ON paths.engine_id=l.engine_id AND paths.service_id=l.service_id
+	JOIN relay_routes r ON r.id=paths.id
+	WHERE s.id=? AND r.deleted=0 AND r.stopped_at='' AND r.target_revision>0 AND r.quota_user_id=s.user_id ORDER BY r.id`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -303,6 +293,12 @@ func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner st
 		i, ok := direct[landingKey{r.ServingPath.LandingEngineID, r.ServingPath.LandingServiceID}]
 		if !ok {
 			continue
+		}
+		if node.SharedUsers {
+			if !nodes[i].SharedUsers || node.Protocol != nodes[i].Protocol {
+				continue
+			}
+			node.UUID, node.Username, node.Password = nodes[i].UUID, nodes[i].Username, nodes[i].Password
 		}
 		node.Name += "（中转）"
 		nodes = append(nodes, *node)

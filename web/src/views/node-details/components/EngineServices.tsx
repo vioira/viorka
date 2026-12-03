@@ -12,12 +12,13 @@ import {
   installEngine,
   listEngines,
 } from '@/api/engines';
+import type { EngineRecoveryState } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import { useBrowserSocket, useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useRelays } from '@/views/relay-routes/components/use-relays';
-import EngineOperation from './EngineOperation';
+import EngineInstallOperation from './EngineInstallOperation';
 import EnginePanel from './EnginePanel';
 import EngineRecovery from './EngineRecovery';
 import EngineSidebar from './EngineSidebar';
@@ -27,12 +28,16 @@ export default function EngineServices({
   publicHost,
   nodeName,
   online,
+  recoveryState,
+  singboxUsersCapable,
   visible = true,
 }: {
   nodeId: string;
   publicHost: string;
   nodeName: string;
   online: boolean;
+  recoveryState: EngineRecoveryState;
+  singboxUsersCapable: boolean;
   visible?: boolean;
 }) {
   const session = useOutletContext<Session>();
@@ -281,6 +286,7 @@ export default function EngineServices({
                     nodeName={nodeName}
                     session={session}
                     online={online}
+                    recoveryState={recoveryState}
                     relays={engineRelays}
                     relaysLoaded={allRelays !== null}
                     relaysLoading={relaysLoading}
@@ -328,20 +334,24 @@ export default function EngineServices({
                     }
                     action={
                       <div className="flex flex-wrap justify-center gap-2">
-                        <EngineOperation
+                        <EngineInstallOperation
+                          name={name}
                           title={`安装 ${name}`}
                           variant="primary"
                           description={`将为本节点下载并安装官方固定版本的 ${name} 托管实例，并校验摘要。同类第三方实例存在时会拒绝安装；没有服务时保持停止。`}
                           disabled={!online || session.user.role !== 'admin'}
-                          run={(key) => installEngine(nodeId, name, key, session)}
+                          capable={singboxUsersCapable}
+                          run={(key, metering) =>
+                            installEngine(nodeId, name, key, session, metering)
+                          }
                           onDone={refresh}
                         />
-                        {session.user.role === 'admin' && (
+                        {session.user.role === 'admin' && recoveryState !== 'unsupported' && (
                           <EngineRecovery
                             node={nodeId}
                             name={name}
                             session={session}
-                            online={online}
+                            online={recoveryState === 'ready'}
                             refresh={refresh}
                           />
                         )}

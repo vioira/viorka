@@ -17,13 +17,14 @@ func TestSubscriptionTemplateImpactAndRestore(t *testing.T) {
 	if err := s.SetEngineGrant(ctx, "admin", "node", proxy.Grant{UserID: "operator", CanExport: true}); err != nil {
 		t.Fatal(err)
 	}
-	sub, _, err := s.SaveSubscription(ctx, "operator", "", edit)
+	sub, _, err := createTestSub(ctx, s, "operator", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	edit.Name = "unrelated"
 	edit.RuleIDs = []string{"sing-box"}
-	unrelated, _, err := s.SaveSubscription(ctx, "admin", "", edit)
+	edit.Services = []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "two"}}
+	unrelated, _, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}

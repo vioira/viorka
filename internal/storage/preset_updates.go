@@ -38,6 +38,7 @@ func (s *Store) PreviewProtocolPreset(ctx context.Context, actor, id string, edi
 }
 
 func canonicalCommand(c v1.EngineCommand) string {
+	c.RelayAdmissionOnly = false
 	c.Revision = 0
 	c.Services = append([]*v1.EngineService{}, c.Services...)
 	for i, service := range c.Services {

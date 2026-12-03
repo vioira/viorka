@@ -8,7 +8,6 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
-	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -43,7 +42,7 @@ func TestReenrollmentVerifiesEachEngine(t *testing.T) {
 		replyEngine(t, s, apply, "running")
 		original[id] = apply.Engine
 	}
-	item, token, err := s.SaveSubscription(ctx, "admin", "", subscription.Edit{Name: "test", Port: 7890, RuleIDs: []string{"mihomo"}, Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "sing"}}})
+	item, token, err := createTestSub(ctx, s, "admin", subscription.Edit{Name: "test", Port: 7890, RuleIDs: []string{"mihomo"}, Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "sing"}}})
 	if err != nil || item.ID == "" {
 		t.Fatal(err)
 	}
@@ -173,52 +172,5 @@ func TestReenrollmentFailedCheckRemainsUnknownAndRetries(t *testing.T) {
 	e, err = s.Engine(ctx, "admin", "sing")
 	if err != nil || e.ReenrollmentCheck != "" || e.LastError != "" || e.Status != "not_installed" {
 		t.Fatal(e, err)
-	}
-}
-
-func TestReenrollmentMigrationRepairsStaleObservations(t *testing.T) {
-	s := engineFixture(t)
-	ctx := context.Background()
-	old, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.stop", Confirm: true, IdempotencyKey: "legacy"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// Simulate the previous schema with a reset followed by a successful
-	// observation for xray and a newer backup recovery pending for realm.
-	if _, err = s.db.Exec(`ALTER TABLE subscription_restore_engines DROP COLUMN reason;
- ALTER TABLE engines DROP COLUMN last_absent_revision;
- INSERT INTO audit_logs(id,action,resource_type,resource_id,actor_id,created_at) VALUES('reset','node.enrollment.reset','node','node','admin','2026-01-02');
- UPDATE engines SET status='running',observed_at='2026-01-01';
- UPDATE engines SET observed_at='2026-01-03' WHERE id='xray';
- INSERT INTO subscription_restore_engines(engine_id,restored_at,state) VALUES('realm','2026-01-03','pending');`); err != nil {
-		t.Fatal(err)
-	}
-	files, migration := migrations.Files, "0030_engine_reenrollment.up.sql"
-	if s.postgres {
-		files, migration = migrations.PostgresFiles, "postgres/0009_engine_reenrollment.up.sql"
-	}
-	sql, err := files.ReadFile(migration)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = s.db.Exec(string(sql)); err != nil {
-		t.Fatal(err)
-	}
-	task, err := s.Task(ctx, old.ID)
-	if err != nil || task.State != "failed" {
-		t.Fatal(task, err)
-	}
-	for _, id := range []string{"realm", "xray", "sing"} {
-		e, err := s.Engine(ctx, "admin", id)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if id == "sing" && (e.ReenrollmentCheck != "pending" || e.Status != "unknown") || id != "sing" && e.ReenrollmentCheck != "" {
-			t.Fatal(e)
-		}
-	}
-	d, err := s.ClaimEngines(ctx, "node")
-	if err != nil || d == nil || d.ResourceID != "sing" || !d.Engine.RecoveryCheck {
-		t.Fatal(d, err)
 	}
 }

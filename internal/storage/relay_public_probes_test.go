@@ -44,7 +44,7 @@ func TestRelayPublicProbeSubscriptionGate(t *testing.T) {
 	}
 	passPublicProbe(t, s, r)
 	edit.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
-	_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	_, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}

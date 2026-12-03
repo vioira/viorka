@@ -12,6 +12,7 @@ import (
 
 type proxyServiceRepository interface {
 	ProxyServices(context.Context, string, proxy.ServiceListQuery) (proxy.ServiceList, error)
+	ProxyServiceGrants(context.Context, string, string, string) (proxy.ServiceGrants, error)
 }
 
 func validServiceKey(value string) bool {
@@ -49,6 +50,21 @@ func (a *api) registerProxyServices(routes routeRegistry) {
 			problem(w, err)
 			return
 		}
+		writeJSON(w, 200, result)
+	}))
+
+	routes.handle("GET /api/v1/proxy/services/{engine_id}/{service_id}/grants", "listProxyServiceGrants", "admin", 200, nil, proxy.ServiceGrants{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		repo, ok := a.Nodes.(proxyServiceRepository)
+		if !ok {
+			problem(w, proxy.ErrUnavailable)
+			return
+		}
+		result, err := repo.ProxyServiceGrants(r.Context(), session.User.ID, r.PathValue("engine_id"), r.PathValue("service_id"))
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, result)
 	}))
 }

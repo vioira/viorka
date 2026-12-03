@@ -457,6 +457,45 @@ func TestEngineUninstallServiceChoices(t *testing.T) {
 	}
 }
 
+func TestEngineDraftSaveAfterReinstall(t *testing.T) {
+	for _, mode := range []string{"recorded", "legacy"} {
+		t.Run(mode, func(t *testing.T) {
+			s := engineFixture(t)
+			ctx := context.Background()
+			draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{sampleService("old", 8443)}})
+			replyEngine(t, s, actionEngine(t, s, "sing", "apply", "engine.apply", draft.Version), "running")
+			if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{
+				Operation: "engine.uninstall", DraftVersion: draft.Version, IdempotencyKey: "uninstall", Confirm: true, DeleteServices: true,
+			}); err != nil {
+				t.Fatal(err)
+			}
+			uninstall := claimSync(t, s)
+			replyEngine(t, s, uninstall, "not_installed")
+			if mode == "legacy" {
+				if _, err := s.db.Exec(`UPDATE engines SET last_absent_revision=0 WHERE id='sing'`); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				var absent uint64
+				if err := s.db.QueryRow(`SELECT last_absent_revision FROM engines WHERE id='sing'`).Scan(&absent); err != nil || absent != uninstall.Engine.Revision {
+					t.Fatalf("last absent revision = %d, want %d: %v", absent, uninstall.Engine.Revision, err)
+				}
+			}
+			draft = engineAt(t, s, "sing").Draft
+			replyEngine(t, s, actionEngine(t, s, "sing", "reinstall", "engine.install", draft.Version), "installed")
+			draft.Services = []proxy.Service{sampleService("new", 8443)}
+			saved := saveEngine(t, s, "sing", draft)
+			if len(saved.Services) != 1 || saved.Services[0].ID != "new" || saved.Version != draft.Version+1 {
+				t.Fatalf("unexpected draft after reinstall: %+v", saved)
+			}
+			replyEngine(t, s, actionEngine(t, s, "sing", "publish-new", "engine.apply", saved.Version), "running")
+			if _, err := s.SaveEngineDraft(ctx, "admin", "sing", proxy.Draft{Version: saved.Version}); !errors.Is(err, proxy.ErrConflict) {
+				t.Fatalf("published service lost protection after reinstall: %v", err)
+			}
+		})
+	}
+}
+
 func TestEngineDependencyDiagnostic(t *testing.T) {
 	s := engineFixture(t)
 	ctx := context.Background()

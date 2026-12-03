@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { RecoveryStatus } from '@/api/subscriptions';
-import { accessResultTone, serviceRefKey, unavailableReasonLabel } from './components/service-meta';
+import {
+  accessResultTone,
+  grantStatusBadge,
+  serviceRefKey,
+  unavailableReasonLabel,
+} from './components/service-meta';
 import { isRecoveryPending } from './context';
 
 const baseRecovery: RecoveryStatus = {
@@ -94,5 +99,11 @@ describe('subscription service metadata helpers', () => {
     expect(accessResultTone('other')).toBe('neutral');
     expect(unavailableReasonLabel('restore_verification_required')).toBe('等待恢复核对');
     expect(unavailableReasonLabel('unknown_reason')).toBe('服务不可用');
+  });
+
+  it('distinguishes meter, pause, and node confirmation states', () => {
+    expect(grantStatusBadge('pending', 'grant_meter_stale', '可导出').label).toBe('等待计量');
+    expect(grantStatusBadge('unavailable', 'grant_suspended', '可导出').label).toBe('已暂停');
+    expect(grantStatusBadge('pending', 'grant_pending', '可导出').label).toBe('待确认');
   });
 });

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -51,7 +52,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		d := proxy.Draft{Version: 1, Services: []proxy.Service{}, UpdatedBy: actor, UpdatedAt: now()}
 		credentials := map[string]engineCredential{}
 		for _, service := range c.Services {
-			d.Services = append(d.Services, proxy.Service{CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName})
+			d.Services = append(d.Services, proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName})
 			if c.Name != "realm" {
 				credentials[service.ID] = engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
 			}
@@ -130,7 +131,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		if item.Unconfigured {
 			status = "installed"
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision,observed_at) VALUES(?,?,?,?,'managed',?,?,?,?,?)`, item.EngineID, node, c.Name, c.Version, status, c.RunIntent, c.Revision, c.Revision, now()); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision,observed_at,singbox_metering) VALUES(?,?,?,?,'managed',?,?,?,?,?,?)`, item.EngineID, node, c.Name, c.Version, status, c.RunIntent, c.Revision, c.Revision, now(), c.SingboxMetering); err != nil {
 			return err
 		}
 		services, err := json.Marshal(d.Services)
@@ -161,6 +162,21 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 			}
 			if err = reserveTarget(ctx, tx, target); err != nil {
 				return err
+			}
+			// A recovered installation can have customers created after the
+			// backup, even when the engine itself is missing from the Panel.
+			if c.Name == "sing-box" && c.UsesSharedUsers() {
+				if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id,restored_at,state,observed_revision,requested_by) VALUES(?,?,'mismatch',?,?)`, item.EngineID, now(), c.Revision, actor); err != nil {
+					return err
+				}
+			}
+			if c.Name == "xray" && c.UsesSharedUsers() {
+				if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id,restored_at,state,observed_revision,requested_by) VALUES(?,?,'matched',?,?)`, item.EngineID, now(), c.Revision, actor); err != nil {
+					return err
+				}
+				if err = restartSharedRecoveryScan(ctx, tx, item.EngineID, time.Time{}); err != nil {
+					return err
+				}
 			}
 		}
 		if err = audit(ctx, tx, actor, "engine.recover", "engine", item.EngineID); err != nil {

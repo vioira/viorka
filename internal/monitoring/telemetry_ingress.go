@@ -17,10 +17,13 @@ var ErrTelemetrySession = errors.New("telemetry session is not negotiated")
 var ErrTelemetryRate = errors.New("telemetry admission rate exceeded")
 
 type TelemetryCapabilities struct {
-	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime, Resources, ServiceActivity bool
+	HistoryReplay                                                                          bool
+	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime, Resources, ServiceActivity, UserTraffic bool
 }
 
 type telemetryBinding struct {
+	historyReplay            bool
+	userTraffic              bool
 	serviceActivity          bool
 	resources                bool
 	slowUptime               bool
@@ -101,6 +104,8 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		if settings.Revision < old.settings.Revision || (settings.Revision == old.settings.Revision && !reflect.DeepEqual(settings, old.settings)) {
 			return ErrTelemetrySession
 		}
+		old.historyReplay = capabilities.HistoryReplay
+		old.userTraffic = capabilities.UserTraffic
 		old.serviceActivity = capabilities.ServiceActivity
 		old.resources = capabilities.Resources
 		old.slowUptime = capabilities.SlowUptime
@@ -116,7 +121,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 	if len(s.bindings) >= MaxNodes && s.bindings[node] == nil {
 		return ErrTelemetryOverloaded
 	}
-	s.bindings[node] = &telemetryBinding{serviceActivity: capabilities.ServiceActivity, resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
+	s.bindings[node] = &telemetryBinding{historyReplay: capabilities.HistoryReplay, userTraffic: capabilities.UserTraffic, serviceActivity: capabilities.ServiceActivity, resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
 	changed = true
 	return nil
 }
@@ -130,10 +135,9 @@ func (s *TelemetryIngress) Forget(node string) {
 	s.mu.Unlock()
 }
 
-// Receive returns a receipt only after a batch ID has been safely decoded.
-// HTTP uses an empty generation; WSS must use its server-owned generation.
-// Rate budgets are shared across transports, including malformed attempts.
-func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generation string, raw []byte, http bool, now time.Time) (v1.TelemetryReceipt, error) {
+// ReceiveWebSocket admits an authenticated management frame. Both cadences use
+// the same frame limit, session generation, and admission budget.
+func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, generation string, raw []byte, realtime bool, now time.Time) (v1.TelemetryReceipt, error) {
 	reason := ""
 	defer func() {
 		if reason == "" {
@@ -147,7 +151,7 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 		}
 		s.mu.Unlock()
 		if log {
-			slog.WarnContext(ctx, "Telemetry batch rejected", "node_id", node, "http", http, "reason", reason)
+			slog.WarnContext(ctx, "Telemetry batch rejected", "node_id", node, "reason", reason)
 		}
 	}()
 
@@ -155,16 +159,12 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	limit := v1.TelemetryMaxFrameBytes
-	if http {
-		limit = v1.TelemetryMaxBodyBytes
-	}
-	if len(raw) > limit {
+	if len(raw) > v1.TelemetryMaxFrameBytes {
 		return empty, v1.ErrTelemetryPayload
 	}
 	s.mu.Lock()
 	b := s.bindings[node]
-	if b == nil || b.session != session || !b.expires.After(now) || (!http && b.generation != generation) {
+	if b == nil || b.session != session || !b.expires.After(now) || b.generation != generation {
 		s.mu.Unlock()
 		return empty, ErrTelemetrySession
 	}
@@ -190,7 +190,7 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 	default:
 		return empty, ErrTelemetryOverloaded
 	}
-	batch, err := v1.DecodeTelemetryBatch(raw, node, now, settings.HttpReportSeconds, http, slowUptime)
+	batch, err := v1.DecodeTelemetryBatch(raw, node, now, settings.HttpReportSeconds, false, slowUptime)
 	if err != nil {
 		reason = "decode"
 		var validation *v1.TelemetryValidationError
@@ -210,13 +210,17 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 	}()
 	// Decode happens outside the lock. A superseding session/settings exchange
 	// must not let this already-in-flight request mutate history afterward.
-	if s.bindings[node] != b || b.generation != gen || b.slowUptime != slowUptime || !reflect.DeepEqual(b.settings, settings) || !b.expires.After(now) {
+	if s.bindings[node] != b || b.session != session || b.generation != gen || b.slowUptime != slowUptime || !reflect.DeepEqual(b.settings, settings) || !b.expires.After(now) {
 		return reply, ErrTelemetrySession
 	}
 	if err = ctx.Err(); err != nil {
 		return reply, err
 	}
 	for _, full := range batch.Full {
+		if full.UserTraffic != nil && !b.userTraffic {
+			reason = "user_traffic_not_negotiated"
+			return reply, v1.ErrTelemetryPayload
+		}
 		if full.ServiceActivity != nil && !b.serviceActivity {
 			reason = "service_activity_not_negotiated"
 			return reply, v1.ErrTelemetryPayload
@@ -245,8 +249,29 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 	if b.run != "" && b.run != batch.RunID {
 		return reply, ErrTelemetryRun
 	}
-	floor := s.recorder.watermarks(node, batch.RunID)
-	next, err := s.live.prepare(batch, now, settings, floor)
+	if len(batch.History) != 0 {
+		if !b.historyReplay {
+			reason = "history_replay_not_negotiated"
+			reply.ErrorCode = "invalid_batch"
+			return reply, v1.ErrTelemetryPayload
+		}
+		received, err := s.receiveHistoryReplay(ctx, b, batch, now)
+		if err != nil {
+			switch {
+			case errors.Is(err, ErrTelemetryOverloaded):
+				reply.ErrorCode = "overloaded"
+			case errors.Is(err, v1.ErrTelemetryPayload):
+				reply.ErrorCode = "invalid_batch"
+			}
+			return reply, err
+		}
+		if received.AcceptedCount > 0 {
+			notify = s.notify
+		}
+		return received, nil
+	}
+	floor, hostAt := s.recorder.watermarks(node, batch.RunID)
+	next, err := s.live.prepare(batch, now, settings, floor, hostAt)
 	if err != nil {
 		reply.ErrorCode = "overloaded"
 		return reply, err
@@ -276,13 +301,13 @@ func (s *TelemetryIngress) Receive(ctx context.Context, node, session, generatio
 		}
 	}
 	onAccepted := func() error {
-		if b.serviceActivity && s.serviceUsage != nil && len(batch.Full) > 0 {
+		if (b.serviceActivity || b.userTraffic) && s.serviceUsage != nil && len(batch.Full) > 0 {
 			if err := s.serviceUsage.RecordServiceUsage(ctx, node, batch.Full, floor[1]); err != nil {
 				return err
 			}
 		}
 		if s.alertEvaluator != nil {
-			if err := s.alertEvaluator.EvaluateAlerts(ctx, batch, settings, http, floor, now, &b.windows); err != nil {
+			if err := s.alertEvaluator.EvaluateAlerts(ctx, batch, settings, !realtime, floor, now, &b.windows); err != nil {
 				return err
 			}
 		}

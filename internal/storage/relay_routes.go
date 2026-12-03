@@ -47,44 +47,64 @@ const runningRelayLanding = `e.status='running' AND e.run_intent='running' AND E
 func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit proxy.RelayEdit) (relayPath, subscription.ClientNode, error) {
 	var path relayPath
 	var node subscription.ClientNode
-	connections, err := s.engineConnectionsTx(ctx, tx, actor, edit.LandingEngineID, true)
+	var e subscriptionEngine
+	var running bool
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,
+		(`+runningRelayLanding+`)
+		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running)
+	if errors.Is(err, sql.ErrNoRows) {
+		return path, node, auth.ErrNotFound
+	}
 	if err != nil {
 		return path, node, err
 	}
-	var e subscriptionEngine
-	var running bool
-	err = tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,
-		(`+runningRelayLanding+`)
-		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running)
-	if err != nil {
+	if err = subscriptionExportAccessTx(ctx, tx, actor, e.NodeID); errors.Is(err, subscription.ErrForbidden) {
+		return path, node, proxy.ErrForbidden
+	} else if err != nil {
 		return path, node, err
 	}
 	if !running {
 		return path, node, proxy.ErrConflict
 	}
-	for _, c := range connections {
-		if c.ServiceID != edit.LandingServiceID {
-			continue
+	shared, err := s.sharedEndpointTx(ctx, tx, e, edit.LandingServiceID)
+	if err != nil {
+		return path, node, err
+	}
+	var listen proxy.Endpoint
+	var name string
+	if shared != nil {
+		if shared.view.Status != "available" {
+			return path, node, proxy.ErrRelayLanding
 		}
-		_, client, err := subscriptionConnection(e, c)
+		node, listen, name, edit.LandingRevision = shared.node, shared.listen, shared.view.ServiceName, shared.revision
+	} else {
+		connections, err := s.engineConnectionsTx(ctx, tx, actor, edit.LandingEngineID, true)
 		if err != nil {
 			return path, node, err
 		}
-		ip, _ := netip.ParseAddr(client.Host)
-		if edit.EngineID != "" && (ip.Unmap().IsLoopback() || strings.EqualFold(client.Host, "localhost")) {
-			var sameNode bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engines WHERE id=? AND node_id=?)`, edit.EngineID, e.NodeID).Scan(&sameNode); err != nil {
-				return path, node, err
-			}
-			if !sameNode {
-				return path, node, proxy.ErrRelayLanding
-			}
+		idx := slices.IndexFunc(connections, func(c EngineConnection) bool { return c.ServiceID == edit.LandingServiceID })
+		if idx < 0 {
+			return path, node, proxy.ErrRelayLanding
 		}
-		edit.LandingRevision = c.Revision
-		path = relayPath{RelayPath: proxy.RelayPath{RelayEdit: edit, Dial: proxy.Endpoint{Host: client.Host, Port: client.Port}, LandingListen: c.Listen, LandingName: c.Name, LandingProtocol: client.Protocol}, Fingerprint: s.relayFingerprint(client, c.Listen)}
-		return path, client, nil
+		conn := connections[idx]
+		_, node, err = subscriptionConnection(e, conn)
+		if err != nil {
+			return path, node, err
+		}
+		listen, name, edit.LandingRevision = conn.Listen, conn.Name, conn.Revision
 	}
-	return path, node, proxy.ErrRelayLanding
+	ip, _ := netip.ParseAddr(node.Host)
+	if edit.EngineID != "" && (ip.Unmap().IsLoopback() || strings.EqualFold(node.Host, "localhost")) {
+		var sameNode bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engines WHERE id=? AND node_id=?)`, edit.EngineID, e.NodeID).Scan(&sameNode); err != nil {
+			return path, node, err
+		}
+		if !sameNode {
+			return path, node, proxy.ErrRelayLanding
+		}
+	}
+	path = relayPath{RelayPath: proxy.RelayPath{RelayEdit: edit, Dial: proxy.Endpoint{Host: node.Host, Port: node.Port}, LandingListen: listen, LandingName: name, LandingProtocol: node.Protocol}, Fingerprint: s.relayFingerprint(node, listen)}
+	return path, node, nil
 }
 
 func (s *Store) relayFingerprint(n subscription.ClientNode, listen proxy.Endpoint) string {

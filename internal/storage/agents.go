@@ -139,6 +139,45 @@ func (s *Store) ConsumeChallenge(ctx context.Context, id string, verify func(str
 	}
 	return node, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node, AgentSessionChanged: true})
 }
+
+// RotateAgentSession replaces the old credential only while the originating
+// identity and bearer are still valid. A concurrent reset or renewal wins.
+func (s *Store) RotateAgentSession(ctx context.Context, node, previous, next string, expiry time.Time, verify func(key, origin string) bool) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var key, origin string
+	err = tx.QueryRowContext(ctx, `SELECT c.public_key,s.signed_origin FROM agent_sessions s
+ JOIN agent_credentials c ON c.node_id=s.node_id JOIN nodes n ON n.id=s.node_id
+ WHERE s.token_hash=? AND s.node_id=? AND s.expires_at>? AND c.status='active' AND n.state!='disabled'`, previous, node, now()).Scan(&key, &origin)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.ErrUnauthorized
+	}
+	if err != nil {
+		return err
+	}
+	if !verify(key, origin) {
+		return auth.ErrUnauthorized
+	}
+	result, err := tx.ExecContext(ctx, `UPDATE agent_sessions SET token_hash=?,expires_at=?
+ WHERE token_hash=? AND node_id=? AND signed_origin=? AND expires_at>? AND expires_at<? AND EXISTS (
+ SELECT 1 FROM agent_credentials c JOIN nodes n ON n.id=c.node_id WHERE c.node_id=? AND c.public_key=? AND c.status='active' AND n.state!='disabled'
+ )`, next, at(expiry), previous, node, origin, now(), at(expiry), node, key)
+	if err != nil {
+		return err
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n != 1 {
+		return auth.ErrUnauthorized
+	}
+	return tx.Commit()
+}
+
 func (s *Store) AgentSession(ctx context.Context, hash string) (string, time.Time, error) {
 	var node, expiry, credential, state string
 	err := s.db.QueryRowContext(ctx, `SELECT s.node_id,s.expires_at,c.status,n.state FROM agent_sessions s JOIN nodes n ON n.id=s.node_id JOIN agent_credentials c ON c.node_id=n.id WHERE s.token_hash=?`, hash).Scan(&node, &expiry, &credential, &state)

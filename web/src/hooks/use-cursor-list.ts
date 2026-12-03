@@ -6,15 +6,19 @@ export const cursorListPageSizes = [10, 20, 50];
 
 type Request = { cursor: Cursor; pageSize: number };
 type Result<T> = Request & { items: T[]; nextCursor: string };
+type Fetch<T> = (after: string, signal: AbortSignal, limit: number) => Promise<T>;
+type CursorSource<T> =
+  | { fetchItems: Fetch<T[]>; fetchPage?: never }
+  | { fetchPage: Fetch<{ items: T[]; nextCursor: string }>; fetchItems?: never };
 
 export function useCursorList<T extends { id: string }>({
   enabled,
   fetchItems,
+  fetchPage,
   defaultPageSize,
   errorMessage,
-}: {
+}: CursorSource<T> & {
   enabled: boolean;
-  fetchItems: (after: string, signal: AbortSignal, limit: number) => Promise<T[]>;
   defaultPageSize: number;
   errorMessage: string;
 }) {
@@ -39,14 +43,15 @@ export function useCursorList<T extends { id: string }>({
       setLoading(true);
       setError('');
       try {
-        const items = await fetchItems(
-          request.cursor.after,
-          controller.signal,
-          request.pageSize + 1,
-        );
+        const page = fetchPage
+          ? await fetchPage(request.cursor.after, controller.signal, request.pageSize)
+          : pageWithLookahead(
+              await fetchItems(request.cursor.after, controller.signal, request.pageSize + 1),
+              request.pageSize,
+            );
         if (controller.signal.aborted) return false;
         committed.current = request;
-        setResult({ ...request, ...pageWithLookahead(items, request.pageSize) });
+        setResult({ ...request, ...page });
         return true;
       } catch (cause) {
         if (!controller.signal.aborted)
@@ -59,7 +64,7 @@ export function useCursorList<T extends { id: string }>({
         }
       }
     },
-    [fetchItems, errorMessage],
+    [fetchItems, fetchPage, errorMessage],
   );
 
   const refresh = useCallback(
@@ -70,10 +75,13 @@ export function useCursorList<T extends { id: string }>({
       }),
     [defaultPageSize, load],
   );
+  const retry = useCallback(() => {
+    if (lastRequest.current) void load(lastRequest.current);
+  }, [load]);
   useEffect(() => {
     if (!enabled) return;
     live.current = true;
-    void refresh();
+    void refresh(true);
     return () => {
       live.current = false;
       active.current?.abort();
@@ -99,9 +107,7 @@ export function useCursorList<T extends { id: string }>({
         void load({ cursor: firstCursor, pageSize: size });
     },
     refresh,
-    retry: () => {
-      if (lastRequest.current) void load(lastRequest.current);
-    },
+    retry,
     reset: () => {
       active.current?.abort();
       active.current = null;

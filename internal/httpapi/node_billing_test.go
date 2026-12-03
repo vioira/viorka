@@ -33,7 +33,7 @@ func TestNodeBillingAPI(t *testing.T) {
 		{"price": "-1", "currency": "USD", "period_months": 1}, {"price": "0.1", "currency": "JPY", "period_months": 1},
 		{"price": "3.000", "currency": "EUR", "period_months": 1}, {"price": "3", "currency": "AAA", "period_months": 1},
 		{"price": "1", "currency": "CNY", "period_months": 13}, {"price": 0.1, "currency": "EUR", "period_months": 1},
-		{"expires_at": "2026-10-01T02:03:04Z"}, {"expires_at": "2026-10-01T02:03"}, {"price": "92233720368547758.08", "currency": "USD", "period_months": 1},
+		{"expires_at": "2026-10-01T02:03:00Z"}, {"expires_on": "2026-10-01"}, {"price": "92233720368547758.08", "currency": "USD", "period_months": 1},
 	} {
 		bad["expected_revision"] = 1
 		put(bad, 400)
@@ -51,9 +51,9 @@ func TestNodeBillingAPI(t *testing.T) {
 	if b.Price == nil || *b.Price != "0" || *b.PeriodMonths != 60 {
 		t.Fatal(b)
 	}
-	put(map[string]any{"expected_revision": rev, "expires_at": "2020-02-29T06:00:00+08:00"}, 200)
+	put(map[string]any{"expected_revision": rev, "expires_on": "2020-02-29", "time_zone": "Asia/Shanghai"}, 200)
 	b = read()
-	if b.Price != nil || b.PeriodMonths != nil || b.Currency != "" || b.ExpiresAt == nil || *b.ExpiresAt != "2020-02-28T22:00:00Z" {
+	if b.Price != nil || b.PeriodMonths != nil || b.Currency != "" || b.ExpiresAt == nil || *b.ExpiresAt != "2020-02-29T15:59:59Z" {
 		t.Fatal(b)
 	}
 	put(map[string]any{"expected_revision": rev + 1}, 200)

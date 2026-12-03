@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -46,27 +47,41 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatal("claim apply", err)
 	}
 	reply(apply, "running")
-	edit := subscription.Edit{Name: "客户端", Port: 7890, RuleIDs: []string{"mihomo", "sing-box", "shadowrocket", "quantumult-x", "surge", "stash"}, Services: []subscription.ServiceRef{{NodeID: node, EngineID: install.ResourceID, ServiceID: "selected"}}}
-	expectStatus(t, f.request("POST", "/api/v1/subscriptions", edit, false), 401)
-	res := f.request("POST", "/api/v1/subscriptions", edit, true)
+	onboard := subscription.MemberOnboardRequest{
+		Username:          "subuser",
+		Password:          "subuser-strong-password",
+		RelayQuota:        auth.QuotaConfig{ResetDay: 1},
+		SubscriptionQuota: auth.QuotaConfig{ResetDay: 1},
+		Subscription: &subscription.MemberOnboardSubscription{
+			Activate: true,
+			Name:     "客户端",
+			Port:     7890,
+			RuleIDs:  []string{"mihomo", "sing-box", "shadowrocket", "quantumult-x", "surge", "stash"},
+			Services: []subscription.ServiceRef{{NodeID: node, EngineID: install.ResourceID, ServiceID: "selected"}},
+		},
+	}
+	expectStatus(t, f.request("POST", "/api/v1/members", onboard, false), 401)
+	res := f.request("POST", "/api/v1/members", onboard, true)
 	if res.StatusCode != 201 || res.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("create %d: %s", res.StatusCode, read(res))
 	}
-	var issued SubscriptionIssuedResponse
-	if err := json.NewDecoder(res.Body).Decode(&issued); err != nil {
+	var onboarded subscription.MemberOnboardResponse
+	if err := json.NewDecoder(res.Body).Decode(&onboarded); err != nil {
 		t.Fatal(err)
 	}
 	res.Body.Close()
-	manageLink := "/api/v1/subscriptions/" + issued.Subscription.ID + "/link"
+	issued := onboarded
+	manage := "/api/v1/members/" + issued.Member.ID + "/subscription"
+	manageLink := manage + "/link"
 	expectStatus(t, f.request("GET", manageLink, nil, false), 401)
-	readLink := func(want SubscriptionIssuedResponse) {
+	readLink := func(want subscription.MemberOnboardResponse) {
 		t.Helper()
 		res := f.request("GET", manageLink, nil, true)
 		if res.Header.Get("Cache-Control") != "no-store" {
 			t.Fatal("link response allows caching")
 		}
-		got := decodeResponse[SubscriptionIssuedResponse](t, res, 200)
-		if got.URL != want.URL || got.FormatURLs["sing-box"] != want.FormatURLs["sing-box"] || got.Subscription.Version != want.Subscription.Version {
+		got := decodeResponse[subscription.MemberOnboardResponse](t, res, 200)
+		if got.URL != want.URL || got.FormatURLs["sing-box"] != want.FormatURLs["sing-box"] || got.Member.Subscription.Version != want.Member.Subscription.Version {
 			t.Fatal("reading changed the issued link or revision")
 		}
 	}
@@ -131,8 +146,8 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, get(link.Path, "unknown"), 406)
 	expectStatus(t, get(link.Path+"?format=loon", "unknown"), 406)
 	expectStatus(t, get(link.Path+"?format=mihomo&format=sing-box", "unknown"), 400)
-	expectStatus(t, f.request("POST", "/api/v1/subscriptions/"+issued.Subscription.ID+"/rotate", SubscriptionVersionRequest{Version: issued.Subscription.Version + 1}, true), 409)
-	rotated := decodeResponse[SubscriptionIssuedResponse](t, f.request("POST", "/api/v1/subscriptions/"+issued.Subscription.ID+"/rotate", SubscriptionVersionRequest{Version: issued.Subscription.Version}, true), 200)
+	expectStatus(t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version + 1}, true), 409)
+	rotated := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version}, true), 200)
 	expectStatus(t, get(link.Path, "Clash-Verge/2"), 404)
 	readLink(rotated)
 	newLink, err := url.Parse(rotated.URL)
@@ -140,20 +155,30 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 200)
-	expectStatus(t, f.request("POST", "/api/v1/subscriptions/"+issued.Subscription.ID+"/revoke", SubscriptionVersionRequest{Version: rotated.Subscription.Version}, true), 200)
+	expectStatus(t, f.request("POST", manage+"/revoke", SubscriptionVersionRequest{Version: rotated.Member.Subscription.Version}, true), 200)
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 404)
 	expectStatus(t, f.request("GET", manageLink, nil, true), 404)
-	expectStatus(t, f.request("GET", "/api/v1/subscriptions?status=unknown", nil, true), 400)
-	expectStatus(t, f.request("GET", "/api/v1/subscriptions?status=all&status=revoked", nil, true), 400)
-	expectStatus(t, f.request("GET", "/api/v1/subscriptions/candidates?after=not-valid", nil, true), 400)
+	access := decodeResponse[SubscriptionAccessResponse](t, f.request("GET", manage+"/access", nil, true), 200)
+	if len(access.Items) == 0 {
+		t.Fatal("expected subscription access records")
+	}
+	expectStatus(t, f.request("DELETE", manage+"/access", nil, true), 204)
+	access = decodeResponse[SubscriptionAccessResponse](t, f.request("GET", manage+"/access", nil, true), 200)
+	if len(access.Items) != 0 {
+		t.Fatalf("access records not cleared: %+v", access.Items)
+	}
+	expectStatus(t, f.request("GET", "/api/v1/subscriptions/"+issued.Member.Subscription.ID+"/link", nil, true), 404)
+	expectStatus(t, f.request("GET", "/api/v1/members?status=unknown", nil, true), 400)
+	expectStatus(t, f.request("GET", "/api/v1/members?status=all&status=inactive", nil, true), 400)
+	expectStatus(t, f.request("GET", "/api/v1/members/service-candidates?after=not-valid", nil, true), 400)
 }
 
 func TestSubscriptionHTTPViewerPermissions(t *testing.T) {
 	f := setup(t, "viewer")
-	expectStatus(t, f.request("GET", "/api/v1/subscriptions/sample/link", nil, true), 403)
+	expectStatus(t, f.request("GET", "/api/v1/members/sample/subscription/link", nil, true), 403)
 	expectStatus(t, f.request("GET", "/api/v1/subscription-rules", nil, true), 200)
-	expectStatus(t, f.request("GET", "/api/v1/subscriptions", nil, true), 200)
-	expectStatus(t, f.request("POST", "/api/v1/subscriptions", subscription.Edit{}, true), 403)
+	expectStatus(t, f.request("GET", "/api/v1/members", nil, true), 403)
+	expectStatus(t, f.request("POST", "/api/v1/members", subscription.MemberOnboardRequest{}, true), 403)
 	expectStatus(t, f.request("POST", "/api/v1/subscription-rules", subscription.RuleEdit{}, true), 403)
 	expectStatus(t, f.request("GET", "/api/v1/subscription-recovery", nil, true), 403)
 }

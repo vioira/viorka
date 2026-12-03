@@ -12,6 +12,7 @@ import (
 const (
 	QualityPartial uint64 = 1 << iota
 	QualityMixedFilter
+	QualityHistoryReplay
 )
 
 func valuePtr[T any](v T) *T { return &v }
@@ -254,6 +255,7 @@ func (b *Bucket) mergeDisk(d DiskBucket) {
 // Merge combines disjoint observations for a coarser query, preserving each
 // field's own count and each latest-value group's original timestamp.
 func (b *Bucket) Merge(other Bucket) {
+	b.Recovered = append(b.Recovered, other.Recovered...)
 	b.UpdatedAt = max(b.UpdatedAt, other.UpdatedAt)
 	b.FastCount += other.FastCount
 	b.FullCount += other.FullCount

@@ -1,12 +1,11 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -21,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -30,8 +30,8 @@ import (
 // path. No module replacement or test-only Agent implementation is used.
 func TestTelemetryAgentProcess(t *testing.T)                 { testTelemetryAgentProcess(t, false, 0) }
 func TestTelemetryAgentProcessManagementOutage(t *testing.T) { testTelemetryAgentProcess(t, true, 0) }
-func TestTelemetryAgentProcessLostPOSTResponse(t *testing.T) {
-	testTelemetryAgentProcessFault(t, false, 0, processFault{loseResponse: true})
+func TestTelemetryAgentProcessSingleWebSocket(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{singleWebSocket: true})
 }
 func testTelemetryAgentProcess(t *testing.T, outage bool, soak time.Duration) {
 	testTelemetryAgentProcessFault(t, outage, soak, processFault{})
@@ -48,10 +48,6 @@ func TestTelemetryAgentProcessLostWSSReceipt(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{loseWSSReceipt: true})
 }
 
-func TestTelemetryAgentProcessScheduledSessionRefresh(t *testing.T) {
-	testTelemetryAgentProcessFault(t, false, 0, processFault{shortSession: true})
-}
-
 func TestTelemetryAgentProcessExpandedProbes(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{expandedProbes: true})
 }
@@ -60,7 +56,7 @@ func TestTelemetryAgentProcessICMPProbes(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{icmpProbes: true})
 }
 
-type processFault struct{ loseResponse, refuseUploads, steadyBatch, loseWSSReceipt, shortSession, expandedProbes, icmpProbes bool }
+type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket bool }
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
 	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
@@ -72,18 +68,15 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), soak+8*time.Minute)
 	defer cancel()
-	type acceptedPOST struct {
+	type acceptedFrame struct {
 		batch   v1.TelemetryBatch
 		receipt v1.TelemetryReceipt
 		at      time.Time
 	}
-	accepted := make(chan acceptedPOST, 2)
+	accepted := make(chan acceptedFrame, 64)
 	var posts atomic.Uint64
 	var sessionsIssued atomic.Uint64
-	var refreshedAt atomic.Int64
-	var earlyPosts atomic.Uint64
-	settingsHeld := make(chan struct{})
-	releaseSettings := make(chan struct{})
+	var renewals atomic.Uint64
 	var refusing atomic.Bool
 	refusals := make(chan time.Time, 4)
 	var refusalCount atomic.Uint64
@@ -93,7 +86,16 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	var closeSocket context.CancelFunc
 	var observedMu sync.Mutex
 	observed := map[uint64]time.Time{}
-	observe := func(batch v1.TelemetryBatch) {
+	observe := func(batch v1.TelemetryBatch, receipt v1.TelemetryReceipt) {
+		if fault.steadyBatch || fault.loseWSSReceipt {
+			select {
+			case accepted <- acceptedFrame{batch, receipt, time.Now()}:
+			default:
+			}
+		}
+		if !fault.loseWSSReceipt {
+			return
+		}
 		observedMu.Lock()
 		defer observedMu.Unlock()
 		for _, sample := range batch.Fast {
@@ -107,26 +109,38 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			observed[sample.Sequence] = sample.SampledAt
 		}
 	}
+	relay := fault.loseWSSReceipt || fault.steadyBatch || fault.refuseUploads || fault.singleWebSocket
 	receiptProxy := &telemetryReceiptProxy{lost: make(chan lostTelemetryReceipt, 1), accepted: observe}
-	if fault.shortSession {
-		var firstResult sync.Once
-		receiptProxy.beforeSettingsResult = func(ctx context.Context, connection uint64) {
-			if connection != 2 {
-				return
-			}
-			firstResult.Do(func() { close(settingsHeld) })
-			select {
-			case <-releaseSettings:
-			case <-ctx.Done():
+	if fault.singleWebSocket {
+		receiptProxy.panelFrame = func(e v1.Envelope) {
+			if e.Type == v1.SessionRenewedType {
+				renewals.Add(1)
 			}
 		}
 	}
-	f := setupConfiguredMiddleware(t, "admin", true, func(next http.Handler) http.Handler {
-		if fault.loseWSSReceipt || fault.shortSession {
+	if fault.refuseUploads {
+		receiptProxy.rejectMetrics = func(v1.TelemetryBatch) string {
+			if !refusing.Load() {
+				return ""
+			}
+			refusalCount.Add(1)
+			select {
+			case refusals <- time.Now():
+			default:
+			}
+			return "overloaded"
+		}
+	}
+	var f *fixture
+	f = setupConfiguredMiddleware(t, "admin", true, func(next http.Handler) http.Handler {
+		if relay {
 			next = receiptProxy.wrap(t, next)
 		}
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if (fault.shortSession || soak > 0) && r.URL.Path == "/api/v1/agents/session" {
+			if r.URL.Path == "/api/v1/agents/metrics" {
+				posts.Add(1)
+			}
+			if (fault.singleWebSocket || soak > 0) && r.URL.Path == "/api/v1/agents/session" {
 				response := httptest.NewRecorder()
 				next.ServeHTTP(response, r)
 				if response.Code != 200 {
@@ -140,78 +154,23 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 					w.WriteHeader(500)
 					return
 				}
-				// Only shorten the first client-side lifetime. Signatures, credentials and
-				// replacement session issuance still use the real authentication service.
 				issued := sessionsIssued.Add(1)
-				if issued == 2 {
-					refreshedAt.Store(time.Now().UnixNano())
-				}
-				if issued == 1 && fault.shortSession {
-					// With R=30s, leave enough time for the initial POST and realtime samples.
-					result["expires_at"] = time.Now().Add(70 * time.Second).UTC().Format(time.RFC3339Nano)
+				if issued == 1 && fault.singleWebSocket {
+					// Set a short real expiry in the isolated SQLite fixture so both
+					// ends exercise renewal before the ordinary reporting interval.
+					expiry := time.Now().Add(45 * time.Second).UTC().Format(time.RFC3339Nano)
+					token, ok := result["token"].(string)
+					if !ok || shortenSessionFixture(r.Context(), f.dbPath, token, expiry) != nil {
+						t.Error("could not shorten initial fixture session")
+						w.WriteHeader(http.StatusInternalServerError)
+						return
+					}
+					result["expires_at"] = expiry
 				}
 				for k, values := range response.Header() {
 					w.Header()[k] = values
 				}
 				_ = json.NewEncoder(w).Encode(result)
-				return
-			}
-			if fault.shortSession && r.URL.Path == "/api/v1/agents/metrics" && sessionsIssued.Load() >= 2 {
-				select {
-				case <-releaseSettings:
-				default:
-					earlyPosts.Add(1)
-				}
-			}
-			if refusing.Load() && r.URL.Path == "/api/v1/agents/metrics" {
-				refusalCount.Add(1)
-				select {
-				case refusals <- time.Now():
-				default:
-				}
-				w.Header().Set("Content-Type", "application/json")
-				w.Header().Set("Retry-After", "30")
-				w.WriteHeader(http.StatusServiceUnavailable)
-				_, _ = io.WriteString(w, `{"code":"overloaded","message":"isolated test refusal"}`)
-				return
-			}
-			if (fault.loseResponse || fault.steadyBatch || fault.loseWSSReceipt || fault.shortSession) && r.URL.Path == "/api/v1/agents/metrics" && (posts.Add(1) <= 2 || fault.loseWSSReceipt) {
-				at := time.Now()
-				raw, err := io.ReadAll(io.LimitReader(r.Body, (1<<20)+1))
-				if err != nil || len(raw) > 1<<20 {
-					t.Error("invalid test upload", err)
-					http.Error(w, "invalid upload", 400)
-					return
-				}
-				var batch v1.TelemetryBatch
-				if err := json.Unmarshal(raw, &batch); err != nil {
-					t.Error(err)
-					http.Error(w, "invalid upload", 400)
-					return
-				}
-				r.Body = io.NopCloser(bytes.NewReader(raw))
-				response := httptest.NewRecorder()
-				next.ServeHTTP(response, r)
-				var receipt v1.TelemetryReceipt
-				if response.Code != 200 || json.Unmarshal(response.Body.Bytes(), &receipt) != nil || receipt.Validate(uint64(len(batch.Fast)+len(batch.Full)+len(batch.PublicIp))) != nil || (receipt.AcceptedCount == 0 && !fault.shortSession) {
-					t.Error("captured upload has no valid acceptance receipt", response.Code, response.Body.String())
-				}
-				if fault.loseWSSReceipt {
-					observe(batch)
-				}
-				if posts.Load() <= 2 {
-					accepted <- acceptedPOST{batch: batch, receipt: receipt, at: at}
-				}
-				if fault.loseResponse && posts.Load() == 1 {
-					// Abort only after the real authenticated ingress has accepted the batch.
-					// net/http closes the connection (or resets HTTP/2), delivering no receipt.
-					panic(http.ErrAbortHandler)
-				}
-				for k, values := range response.Header() {
-					w.Header()[k] = values
-				}
-				w.WriteHeader(response.Code)
-				_, _ = w.Write(response.Body.Bytes())
 				return
 			}
 			if r.URL.Path != "/api/v1/agents/ws" {
@@ -273,6 +232,9 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	cfg := filepath.Join(dir, "agent.json")
 	bootstrap := map[string]any{"panel_url": f.server.URL, "node_name": "process-fixture", "state_dir": filepath.Join(dir, "state"), "ca_file": ca, "telemetry_v3": true}
+	if fault.singleWebSocket {
+		bootstrap["engine"] = "realm"
+	}
 	if fault.steadyBatch {
 		bootstrap["network_filter"] = map[string][]string{"include": {"lo"}}
 	}
@@ -339,7 +301,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			}
 		}
 	}
-	httpSnapshot := await("HTTP observation without viewers", func(v monitoring.LiveSnapshot) bool {
+	ordinarySnapshot := await("ordinary observation without viewers", func(v monitoring.LiveSnapshot) bool {
 		return v.Telemetry != nil && v.Telemetry.Fast != nil && v.TelemetryControl.Mode == "http"
 	})
 	if expected := os.Getenv("VIORKA_TEST_CGROUP_MEMORY_MAX"); expected != "" {
@@ -359,8 +321,8 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			return true
 		})
 	}
-	run := httpSnapshot.Telemetry.RunID
-	if run == "" || httpSnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
+	run := ordinarySnapshot.Telemetry.RunID
+	if run == "" || ordinarySnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
 	}
 	if fault.expandedProbes || fault.icmpProbes {
@@ -388,7 +350,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		return
 	}
 	if fault.steadyBatch {
-		var first acceptedPOST
+		var first acceptedFrame
 		select {
 		case first = <-accepted:
 		case <-ctx.Done():
@@ -477,7 +439,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 				if result.State == "failed" {
 					t.Fatal("task failed during refusal", result.ErrorCode)
 				}
-				if v.Sequence != httpSnapshot.Sequence {
+				if v.Sequence != ordinarySnapshot.Sequence {
 					t.Fatal("refused metrics unexpectedly accepted")
 				}
 				return result.State == "succeeded" && len(result.Result) > 0
@@ -485,73 +447,14 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		}
 		refusing.Store(false)
 		recovered := await("metrics recover after third refusal backoff", func(v monitoring.LiveSnapshot) bool {
-			return v.Telemetry != nil && v.Sequence > httpSnapshot.Sequence
+			return v.Telemetry != nil && v.Sequence > ordinarySnapshot.Sequence
 		})
 		elapsed := time.Since(previousRefusal)
 		if elapsed < 119*time.Second || refusalCount.Load() != 3 || recovered.Telemetry.RunID != run {
 			t.Fatal("refusal ladder/reset/run invariant", elapsed, refusalCount.Load())
 		}
-		t.Logf("three HTTP refusals with three successful tasks; third-refusal recovery after %s, sequence %d -> %d", elapsed, httpSnapshot.Sequence, recovered.Sequence)
-		httpSnapshot = recovered
-	}
-	if fault.loseResponse {
-		getPOST := func() acceptedPOST {
-			t.Helper()
-			select {
-			case p := <-accepted:
-				return p
-			case <-ctx.Done():
-				t.Fatal("missing accepted POST after response loss")
-				return acceptedPOST{}
-			}
-		}
-		first, second := getPOST(), getPOST()
-		if len(first.batch.Fast) < 2 || len(second.batch.Fast) < len(first.batch.Fast) {
-			t.Fatalf("failed window not replayed: first=%d second=%d", len(first.batch.Fast), len(second.batch.Fast))
-		}
-		if second.batch.RunID != first.batch.RunID || second.batch.Fast[0].Sequence != first.batch.Fast[0].Sequence || !second.batch.Fast[0].SampledAt.Equal(first.batch.Fast[0].SampledAt) {
-			t.Fatal("recovery did not replay original identity")
-		}
-		if second.receipt.DuplicateCount < uint64(len(first.batch.Fast)) {
-			t.Fatal("replay did not deduplicate accepted samples", second.receipt)
-		}
-		for i, sample := range first.batch.Fast {
-			replay := second.batch.Fast[i]
-			if replay.Sequence != sample.Sequence || !replay.SampledAt.Equal(sample.SampledAt) {
-				t.Fatal("replay changed original prefix", i)
-			}
-		}
-		// Allow one second for local request scheduling; the configured R is 30s.
-		if elapsed := second.at.Sub(first.at); elapsed < 29*time.Second {
-			t.Fatal("POST retry bypassed R", elapsed)
-		}
-		if err := f.recorder.Flush(ctx, time.Now(), true); err != nil {
-			t.Fatal(err)
-		}
-		now := time.Now()
-		history, err := f.store.TelemetryHistory(ctx, enrollment.ID, now.Add(-5*time.Minute), now.Add(time.Minute), now, 30)
-		if err != nil {
-			t.Fatal(err)
-		}
-		expected := map[int64]bool{}
-		for _, batch := range []v1.TelemetryBatch{first.batch, second.batch} {
-			for _, sample := range batch.Fast {
-				expected[sample.SampledAt.Unix()/30*30] = true
-			}
-		}
-		count := uint64(len(history))
-		for _, bucket := range history {
-			if !expected[bucket.Start] {
-				t.Fatal("unexpected persisted bucket", bucket.Start)
-			}
-		}
-		if count != uint64(len(expected)) {
-			t.Fatalf("accepted samples lost or counted twice: count=%d", count)
-		}
-		httpSnapshot = await("HTTP recovered after lost receipt", func(v monitoring.LiveSnapshot) bool {
-			return v.Telemetry != nil && v.Sequence >= second.batch.Fast[0].Sequence
-		})
-		t.Logf("accepted POST response lost: %d original points, next POST replay starts at sequence %d after %s; persisted count=%d", len(first.batch.Fast), second.batch.Fast[0].Sequence, second.at.Sub(first.at), count)
+		t.Logf("three WSS refusals with three successful tasks; third-refusal recovery after %s, sequence %d -> %d", elapsed, ordinarySnapshot.Sequence, recovered.Sequence)
+		ordinarySnapshot = recovered
 	}
 	demand, err := f.gate.SubscribeTelemetry([]string{enrollment.ID})
 	if err != nil {
@@ -559,14 +462,13 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	defer func() { demand.Close(time.Now()) }()
 	realtime := await("acknowledged realtime with new sample", func(v monitoring.LiveSnapshot) bool {
-		return v.Telemetry != nil && v.TelemetryControl.Mode == "realtime" && v.Sequence > httpSnapshot.Sequence
+		return v.Telemetry != nil && v.TelemetryControl.Mode == "realtime" && v.Sequence > ordinarySnapshot.Sequence
 	})
 	if realtime.Telemetry.RunID != run {
 		t.Fatal("mode switch reset run")
 	}
-	// Linux process acceptance uses the actual procfs. Legacy Agents still supply
-	// fast uptime; the negotiated slow path must survive the switch to WSS.
-	if runtime.GOOS == "linux" && httpSnapshot.Telemetry.Fast.UptimeSeconds == nil {
+	// Linux process acceptance uses actual procfs across both sampling rates.
+	if runtime.GOOS == "linux" && ordinarySnapshot.Telemetry.Fast.UptimeSeconds == nil {
 		await("persisted host uptime after mode switch", func(v monitoring.LiveSnapshot) bool {
 			asset, err := f.store.Node(ctx, enrollment.ID)
 			if err != nil {
@@ -574,7 +476,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			}
 			return asset.UptimeSeconds != nil && *asset.UptimeSeconds > 0 && asset.UptimeSampledAt != nil
 		})
-		t.Log("read Linux host uptime from the node after HTTP to WSS transition")
+		t.Log("read Linux host uptime after realtime starts")
 	}
 	if fault.loseWSSReceipt {
 		receiptProxy.armed.Store(true)
@@ -598,6 +500,19 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if err != nil || duplicate.ID != task.ID {
 		t.Fatal("task idempotency changed during telemetry")
 	}
+	if fault.singleWebSocket {
+		if posts.Load() != 0 || receiptProxy.connections.Load() != 1 || sessionsIssued.Load() != 1 || renewals.Load() != 1 {
+			t.Fatalf("expected one WSS, one HTTPS bootstrap, one in-place renewal and no HTTP uploads: upgrades=%d bootstrap=%d renewals=%d uploads=%d", receiptProxy.connections.Load(), sessionsIssued.Load(), renewals.Load(), posts.Load())
+		}
+		if runtime.GOOS == "linux" {
+			stats, err := readSoakProcess(command.Process.Pid)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Logf("Agent after renewal: RSS=%d bytes, FDs=%d, socket FDs=%d", stats.RSSBytes, stats.FDs, stats.SocketFDs)
+		}
+		return
+	}
 	if fault.loseWSSReceipt {
 		var lost lostTelemetryReceipt
 		select {
@@ -605,116 +520,32 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		case <-ctx.Done():
 			t.Fatal("no accepted WSS receipt dropped")
 		}
-		get := func() acceptedPOST {
-			t.Helper()
+		if len(lost.batch.Fast) == 0 {
+			t.Fatal("dropped frame did not contain fast samples")
+		}
+		first := lost.batch.Fast[0]
+		var replay acceptedFrame
+		for replay.batch.BatchID == "" {
 			select {
-			case p := <-accepted:
-				return p
+			case candidate := <-accepted:
+				if candidate.at.Before(lost.at) || candidate.receipt.DuplicateCount == 0 || len(candidate.batch.Fast) == 0 || candidate.batch.Fast[0].Sequence != first.Sequence {
+					continue
+				}
+				replay = candidate
 			case <-ctx.Done():
-				t.Fatal("missing HTTP fallback after WSS receipt timeout")
-				return acceptedPOST{}
+				t.Fatal("missing original prefix on WSS after the receipt was lost")
 			}
 		}
-		baseline, fallback := get(), get()
-		if len(lost.batch.Fast) == 0 || len(fallback.batch.Fast) < len(lost.batch.Fast) {
-			t.Fatal("fallback lost failed WSS window")
+		if replay.batch.RunID != lost.batch.RunID || !replay.batch.Fast[0].SampledAt.Equal(first.SampledAt) || replay.receipt.DuplicateCount < uint64(len(lost.batch.Fast)) {
+			t.Fatal("WSS replay changed identity or counted a frame twice", replay.receipt)
 		}
-		last := lost.batch.Fast[len(lost.batch.Fast)-1]
-		latest := fallback.batch.Fast[len(fallback.batch.Fast)-1]
-		if fallback.batch.RunID != lost.batch.RunID || fallback.batch.Fast[0].Sequence != lost.batch.Fast[0].Sequence || !fallback.batch.Fast[0].SampledAt.Equal(lost.batch.Fast[0].SampledAt) {
-			t.Fatal("fallback did not replay original identity")
-		}
-		if fallback.receipt.DuplicateCount < uint64(len(lost.batch.Fast)) {
-			t.Fatal("WSS replay counted twice", fallback.receipt)
-		}
-		for i, sample := range lost.batch.Fast {
-			replay := fallback.batch.Fast[i]
-			if replay.Sequence != sample.Sequence || !replay.SampledAt.Equal(sample.SampledAt) {
-				t.Fatal("WSS replay changed original prefix", i)
-			}
-		}
-		if fallback.at.Sub(baseline.at) < 29*time.Second || fallback.at.Before(lost.at) {
-			t.Fatal("fallback bypassed HTTP R")
-		}
-		recovered := await("WSS resumes after fallback receipt", func(v monitoring.LiveSnapshot) bool {
+		await("fresh metrics on WSS after replay", func(v monitoring.LiveSnapshot) bool {
 			if v.Telemetry == nil || v.Telemetry.Fast == nil {
 				return false
 			}
 			seq, err := strconv.ParseUint(v.Telemetry.Fast.Sequence, 10, 64)
-			return err == nil && seq > latest.Sequence && v.TelemetryControl.Mode == "realtime"
+			return err == nil && seq > lost.batch.Fast[len(lost.batch.Fast)-1].Sequence
 		})
-		if recovered.Telemetry.RunID != run {
-			t.Fatal("fallback reset run")
-		}
-		t.Logf("dropped accepted WSS sequence %d receipt; HTTP replay through sequence %d after %s since prior POST; realtime resumed", last.Sequence, latest.Sequence, fallback.at.Sub(baseline.at))
-	}
-	if fault.shortSession {
-		select {
-		case <-settingsHeld:
-		case err := <-done:
-			stopped = true
-			t.Fatalf("Agent exited before renewed telemetry settings reached the relay: %v", err)
-		case <-time.After(time.Minute):
-			t.Fatal("renewed telemetry settings did not reach the relay")
-		}
-		// The old Agent sends its reconnect POST during this window. Keep the
-		// management handshake intact and delay only the settings result.
-		select {
-		case <-time.After(time.Second):
-		case <-ctx.Done():
-			t.Fatal(ctx.Err())
-		}
-		close(releaseSettings)
-		if early := earlyPosts.Load(); early != 0 {
-			t.Fatalf("received %d metric POSTs before Panel could activate the renewed session", early)
-		}
-		get := func() acceptedPOST {
-			t.Helper()
-			select {
-			case p := <-accepted:
-				return p
-			case <-time.After(10 * time.Second):
-				t.Fatal("no HTTP probe after session refresh")
-				return acceptedPOST{}
-			}
-		}
-		first, probe := get(), get()
-		// A negotiated reconnect intentionally clears the old POST interval;
-		// explicit server throttles remain covered by Agent scheduler tests.
-		refreshed := time.Unix(0, refreshedAt.Load())
-		if !probe.at.After(first.at) || probe.at.Before(refreshed) || probe.at.Sub(refreshed) > 30*time.Second || probe.batch.RunID != run || len(probe.batch.Fast) == 0 {
-			t.Fatal("session refresh did not promptly restore original run", probe.at.Sub(refreshed), len(probe.batch.Fast))
-		}
-		latest := probe.batch.Fast[len(probe.batch.Fast)-1].Sequence
-		recovered := await("existing viewer resumes realtime after session refresh", func(v monitoring.LiveSnapshot) bool {
-			if v.Telemetry == nil || v.Telemetry.Fast == nil || v.TelemetryControl.Mode != "realtime" {
-				return false
-			}
-			seq, err := strconv.ParseUint(v.Telemetry.Fast.Sequence, 10, 64)
-			return err == nil && seq > latest
-		})
-		elapsed := time.Since(time.Unix(0, refreshedAt.Load()))
-		if elapsed > 10*time.Second {
-			t.Fatal("session refresh recovery exceeded 10 seconds", elapsed)
-		}
-		if recovered.Telemetry.RunID != run || sessionsIssued.Load() != 2 {
-			t.Fatal("refresh duplicated sessions or reset run", sessionsIssued.Load())
-		}
-		task, err := tasks.Create(ctx, "user", enrollment.ID, "node.inspect", "after-scheduled-refresh")
-		if err != nil {
-			t.Fatal(err)
-		}
-		await("task after scheduled refresh", func(v monitoring.LiveSnapshot) bool {
-			result, err := tasks.Get(ctx, task.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if result.State == "failed" {
-				t.Fatal(result.ErrorCode)
-			}
-			return result.State == "succeeded" && len(result.Result) > 0
-		})
-		t.Logf("scheduled credential refresh: no HTTP probe before activation, reconnect HTTP probe sequence %d accepted, same run and original viewer realtime recovered in %s; task succeeded", latest, elapsed)
 	}
 	if outage {
 		socketMu.Lock()
@@ -725,32 +556,21 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		}
 		closeSocket()
 		socketMu.Unlock()
-		disconnected := await("management handler drains before HTTP baseline", func(v monitoring.LiveSnapshot) bool {
-			node, err := f.store.Node(ctx, enrollment.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return node.State == "online" && denied.Load() > 0 && v.TelemetryControl != nil && v.TelemetryControl.Mode == "http"
+		disconnected := await("management connection fails during outage", func(v monitoring.LiveSnapshot) bool {
+			return denied.Load() > 0 && v.TelemetryControl != nil && v.TelemetryControl.Mode != "realtime"
 		})
-		// This fixture has no app background loop. Advance its expiry clock to
-		// test HTTP ingestion after the heartbeat grace window independently.
-		if err := f.store.ExpireOffline(ctx, time.Now().Add(301*time.Second)); err != nil {
-			t.Fatal(err)
-		}
 		beforeOutage := disconnected.Sequence
-		offline := await("fresh HTTP observations while management unavailable", func(v monitoring.LiveSnapshot) bool {
-			node, err := f.store.Node(ctx, enrollment.ID)
-			if err != nil {
-				t.Fatal(err)
-			}
-			return node.State == "offline" && denied.Load() > 0 && v.Telemetry != nil && v.TelemetryControl.Mode == "http" && v.Sequence > beforeOutage
-		})
-		if offline.Telemetry.RunID != run {
-			t.Fatal("management outage reset run")
+		select {
+		case <-time.After(5 * time.Second):
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		}
+		if snapshot := read(); snapshot.Sequence != beforeOutage || posts.Load() != 0 {
+			t.Fatal("independent metrics transport active during outage", snapshot.Sequence, beforeOutage, posts.Load())
 		}
 		blocked.Store(false)
 		recovered := await("management reconnect restores existing viewer demand", func(v monitoring.LiveSnapshot) bool {
-			return v.Telemetry != nil && v.TelemetryControl.Mode == "realtime" && v.Sequence > offline.Sequence
+			return v.Telemetry != nil && v.TelemetryControl.Mode == "realtime" && v.Sequence > beforeOutage
 		})
 		if recovered.Telemetry.RunID != run {
 			t.Fatal("management reconnect reset run")
@@ -769,17 +589,17 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			}
 			return result.State == "succeeded" && len(result.Result) > 0
 		})
-		t.Logf("management outage: HTTP sequence %d, recovered WSS sequence %d, rejected reconnect attempts %d", offline.Sequence, recovered.Sequence, denied.Load())
+		t.Logf("management outage: last sequence %d, recovered WSS sequence %d, rejected reconnect attempts %d", beforeOutage, recovered.Sequence, denied.Load())
 	}
 	demand.Close(time.Now())
 	graceEnded := await("last viewer grace expires", func(v monitoring.LiveSnapshot) bool {
 		return v.TelemetryControl != nil && v.TelemetryControl.Mode == "http"
 	})
-	after := await("HTTP resumes without replaying live samples", func(v monitoring.LiveSnapshot) bool {
+	after := await("ordinary reports resume on WSS", func(v monitoring.LiveSnapshot) bool {
 		return v.Telemetry != nil && v.Sequence > graceEnded.Sequence && v.TelemetryControl.Mode == "http"
 	})
 	if after.Telemetry.RunID != run {
-		t.Fatal("HTTP resumption reset run")
+		t.Fatal("ordinary reporting reset run")
 	}
 	if soak > 0 {
 		runTelemetrySoak(t, ctx, f, enrollment.ID, run, command.Process.Pid, soak, sessionsIssued.Load)
@@ -797,7 +617,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		t.Fatal("Agent shutdown timed out")
 	}
 	// The relay only forwards data frames; it drops close codes.
-	if !fault.loseWSSReceipt && !fault.shortSession {
+	if !relay {
 		// Wait only for the Panel handler to commit, well below the heartbeat timeout.
 		stopDeadline := time.Now().Add(3 * time.Second)
 		for {
@@ -816,12 +636,6 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 
 	}
 
-	if fault.shortSession {
-		output, err := os.ReadFile(logPath)
-		if err != nil || !strings.Contains(string(output), "reason=session_rotation") {
-			t.Fatal("scheduled disconnect reason missing", err, string(output))
-		}
-	}
 	if usage, ok := command.ProcessState.SysUsage().(*syscall.Rusage); ok {
 		rss := usage.Maxrss
 		if runtime.GOOS == "linux" {
@@ -847,14 +661,34 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		var total uint64
 		for _, row := range rows {
 			if counts[row.Start] == 0 {
-				t.Fatalf("fallback SQLite bucket count=%d want=%d at=%d", uint64(0), counts[row.Start], row.Start)
+				t.Fatalf("WSS SQLite bucket count=%d want=%d at=%d", uint64(0), counts[row.Start], row.Start)
 			}
 			total += counts[row.Start]
 		}
 		if total != uint64(len(observed)) {
-			t.Fatalf("fallback SQLite total=%d unique accepted fast=%d", total, len(observed))
+			t.Fatalf("WSS SQLite total=%d unique accepted fast=%d", total, len(observed))
 		}
-		t.Logf("HTTP/WSS accepted unique fast identities=%d; SQLite bucket membership matches after shutdown", total)
+		t.Logf("WSS accepted unique fast identities=%d; SQLite bucket membership matches after shutdown", total)
 	}
-	t.Logf("real Agent process: HTTP -> WSS -> HTTP, run stable, sequences %d < %d < %d", httpSnapshot.Sequence, realtime.Sequence, after.Sequence)
+	if posts.Load() != 0 {
+		t.Fatal("Agent attempted retired HTTP upload", posts.Load())
+	}
+	t.Logf("real Agent process: ordinary -> realtime -> ordinary, run stable, sequences %d < %d < %d", ordinarySnapshot.Sequence, realtime.Sequence, after.Sequence)
+}
+
+func shortenSessionFixture(ctx context.Context, database, token, expiry string) error {
+	db, err := sql.Open("sqlite", database+"?_pragma=busy_timeout(3000)")
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	result, err := db.ExecContext(ctx, "UPDATE agent_sessions SET expires_at=? WHERE token_hash=?", expiry, auth.Hash(token))
+	if err != nil {
+		return err
+	}
+	changed, err := result.RowsAffected()
+	if err != nil || changed != 1 {
+		return fmt.Errorf("session fixture update count %d: %v", changed, err)
+	}
+	return nil
 }

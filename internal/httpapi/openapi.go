@@ -80,6 +80,12 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	if strings.Contains(path, "{id}") {
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "id", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
 	}
+	if strings.Contains(path, "{engine_id}") {
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "engine_id", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
+	}
+	if strings.Contains(path, "{service_id}") {
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "service_id", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
+	}
 	errors := []int{}
 	if role == "agent" {
 		op.Security = []map[string][]string{{"agentBearer": {}}}
@@ -186,21 +192,16 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 403, 404, 406, 409, 429, 503)
 		op.Parameters = append(op.Parameters,
 			&huma.Param{Name: "token", In: "path", Required: true, Description: "Independent secret bearer token; never log or cache the full URL", Schema: &huma.Schema{Type: "string"}},
-			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: formats}})
-		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent only selects a format; the path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store."
-	case "listSubscriptions", "listRelayLandings", "listSubscriptionCandidates", "listSubscriptionRecoveries":
+			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: formats}},
+			&huma.Param{Name: "client_version", In: "query", Description: "sing-box core version to use when the User-Agent does not include one", Schema: &huma.Schema{Type: "string"}})
+		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent selects the format and indicates client compatibility. The path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store."
+	case "listRelayLandings", "listMemberServiceCandidates", "listSubscriptionRecoveries":
 		errors = append(errors, 400, 404, 409)
-		maximum := float64(100)
-		if id == "listRelayLandings" || id == "listSubscriptionCandidates" || id == "listSubscriptionRecoveries" {
-			maximum = 20
-		}
+		maximum := float64(20)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: maximum, Minimum: ptrFloat(1), Maximum: &maximum}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Send next_cursor as after to request the next page."
 		if id != "listSubscriptionRecoveries" {
 			op.Parameters = append(op.Parameters, &huma.Param{Name: "q", In: "query", Description: "Case-insensitive search before pagination", Schema: &huma.Schema{Type: "string"}})
-		}
-		if id == "listSubscriptions" {
-			op.Parameters = append(op.Parameters, &huma.Param{Name: "status", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"all", "attention", "revoked"}}})
 		}
 	case "listTemplateAffectedSubscriptions":
 		errors = append(errors, 400, 404)
@@ -216,9 +217,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "listSubscriptionRules", "testSubscriptionRules", "createSubscriptionRule", "updateSubscriptionRule", "deleteSubscriptionRule":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
-	case "getSubscriptionLink", "getSubscription", "createSubscription", "updateSubscription", "rotateSubscription", "revokeSubscription", "deleteSubscription", "listSubscriptionAccess", "clearSubscriptionAccess":
+	case "getMemberSubscriptionLink", "rotateMemberSubscription", "revokeMemberSubscription":
 		errors = append(errors, 400, 404, 409)
-		op.Description += "Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
+		op.Description += "Manage the personal subscription download link. Rotation and revocation use the current subscription version. Revocation leaves downloaded service credentials active."
 	case "getSubscriptionRecovery", "checkSubscriptionRecovery", "adoptSubscriptionRecovery", "confirmSubscriptionEndpoint":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
@@ -240,7 +241,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Atomically update the supplied settings. Node type updates compare expected_kind. A domain update compares expected_domain and accepts an empty string to clear the default public hostname. Billing and telemetry use their respective revisions. Omitted groups are preserved. Only telemetry changes notify the Agent. Up to 30 TCP probe targets. Request body limit is 64 KiB."
 	case "saveNodeBilling":
 		errors = append(errors, 404, 409)
-		op.Description += "Replace rental billing using the billing revision. Supply expires_on and time_zone for local 23:59:59, legacy expires_at for a minute-precision instant, or keep_expiry to preserve it. Omission clears the expiry. JPY accepts integers, CNY/USD/EUR accept up to two fractional digits. Expiry has no operational effect."
+		op.Description += "Replace rental billing using the billing revision. Supply expires_on and time_zone for local 23:59:59, or keep_expiry to preserve it. Omission clears the expiry. JPY accepts integers, CNY/USD/EUR accept up to two fractional digits. Expiry has no operational effect."
 	case "renameNode":
 		errors = append(errors, 404, 409)
 		op.Description += "Compare expected_name before changing the display name. Does not change hostname, credentials or node ID."
@@ -316,10 +317,30 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "saveSettings":
 		errors = append(errors, 400, 404, 409, 429)
 		op.Description += "Up to 30 global TCP probe targets. List views default to the first three targets per node. Select up to eight addresses in tcp_probe_display_targets. An empty array hides all lines in lists. Request body limit is 64 KiB."
-	case "createMember", "updateMemberAllocation":
+	case "revokeRecoveryOrphanUser":
+		errors = append(errors, 400, 404, 409)
+		op.Description += "Select one identity from a completed node inventory. Requires node management and export permission, the observed grant version and explicit confirmation. The response records the intent. Node confirmation removes the item."
+	case "rotateMemberGrant":
+		errors = append(errors, 400, 404, 409)
+		op.Description += "Rotate the member’s credential for this shared service. The current grant version is required. Export resumes after the node confirms the new credential."
+	case "listMembers":
+		errors = append(errors, 400)
+		op.Parameters = append(op.Parameters,
+			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive substring search across username and email", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "status", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"all", "healthy", "attention", "quota", "inactive"}}},
+			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}},
+			&huma.Param{Name: "after", In: "query", Description: "Exclusive member cursor returned as next_cursor", Schema: &huma.Schema{Type: "string"}})
+		op.Description += "Lists ordinary members with personal subscription summaries and dual quotas. Search and status filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members. An unknown cursor returns 400."
+	case "onboardMember", "getMember", "setMemberStatus", "activateMemberSubscription", "lockdownMemberSubscription", "addMemberGrant", "removeMemberGrant", "updateMemberSubscription", "deleteMemberSubscription", "listMemberSubscriptionAccess", "clearMemberSubscriptionAccess":
+		errors = append(errors, 400, 404, 409)
+		op.Description += "Administrator-only unified member and personal subscription lifecycle operation."
+	case "listProxyServiceGrants":
+		errors = append(errors, 400, 404)
+		op.Description += "Lists members authorized on a managed proxy service along with per-user credential versions and metering freshness."
+	case "updateMemberAllocation":
 		errors = append(errors, 404, 409)
-		op.Description += "Saves the account allocation atomically. Relay and subscription usage have separate byte limits and UTC monthly reset days. A zero limit is unlimited. Expiry dates are inclusive. Allocated subscriptions require exclusive direct services."
-	case "getMemberAllocation", "getMyAllocation":
+		op.Description += "Updates a member’s dual quotas and exclusive relay assignments atomically. Relay and subscription usage have separate byte limits and UTC monthly reset days. A zero limit is unlimited. Expiry dates are inclusive."
+	case "getMyAllocation":
 		errors = append(errors, 404)
 	case "inviteUser", "removeUser", "changeUserRole", "createBackup", "restoreBackup", "cancelRestore":
 		errors = append(errors, 400, 404, 409, 429)
@@ -358,9 +379,6 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			errors = append(errors, 409)
 		}
 		op.Description += "Telemetry v3 desired settings and revision space. Retired Agent settings endpoints are not available. C=1..60 (default 30), R=30..180 (default 60), W=1..5 (default 2). C and R are independent, including C>R. PUT requires the current revision and returns the incremented revision; application remains pending until the Agent confirms. Saving does not enable v3 capability. History uses fixed 30-second buckets. Query parameters are rejected."
-	case "agentMetrics":
-		errors = append(errors, 409, 429)
-		op.Description = "Telemetry v3: maximum 1048576-byte uncompressed application/json body, no query, Origin or Cookie. Requires bearer authentication and completed v3 negotiation; management WSS may be offline. Receipt acknowledges in-memory metric admission; daily_traffic_acks additionally confirm committed daily records when node.traffic.daily.v1 is negotiated. 401 distinguishes session_expired from permanent session_invalid/identity_revoked/node_disabled. 409 means unsupported_protocol or stale_session. 429 rate_limited and 503 overloaded include Retry-After seconds. Rejections with a decoded batch ID return TelemetryReceipt; other failures return the standard error object. Strict validation follows api/agent/v1/envelope.schema.json TelemetryBatch, including cross-field rules."
 	case "agentSession":
 		errors = append(errors, 401, 429, 503)
 		op.Description = "Consumes a challenge once and returns a 15-minute bearer token."
@@ -371,7 +389,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Returns persisted node inventory and the latest monitoring summary. Offline metrics are marked stale. No credentials or complete configuration are returned."
 	case "deleteNode":
 		errors = append(errors, 400, 404, 409)
-		op.Description += "Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for engines, services, relay references, revisions or deployments. Missing nodes return 404."
+		op.Description += "Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for observed engines, active relay references or non-engine revisions. Missing nodes return 404."
 	case "overview":
 		errors = append(errors, 400, 503)
 		op.Description = "首页真实统计。节点及任务沿用实例级读取权限，代理服务及配置提醒按节点引擎授权过滤。成功率沿用任务中心近 24 小时口径。关注事项最多 10 条。"
@@ -433,30 +451,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}}})
 		op.Description += "Display-ready historical charts, each at most 120 points. Panel computes means, peaks, latest values, missing buckets and per-chart periods. Seven days uses 5040-second buckets. No client aggregation or truncation is required. start and end delimit the closed query window; each chart period_seconds describes its buckets."
-	case "metricEvents":
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "view", In: "query", Description: "Only with node: overview (CPU, memory, filesystem), live (all groups and every new point), history (all current groups without points), settings (applied settings and billing traffic). Initial/reset frames replace state; subsequent frames omit unchanged fast/full/public_ip/settings groups, which clients retain. Non-sliding merge windows are two seconds for live and five seconds for other views. Omitting view preserves the full legacy stream.", Schema: &huma.Schema{Type: "string", Enum: []any{"overview", "live", "history", "settings"}}})
-		schema(MetricSummaryFrame{})
-		errors = append(errors, 400, 404, 409, 429)
-		response.Content = map[string]*huma.MediaType{"text/event-stream": {Schema: &huma.Schema{Type: "string"}}}
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "node", In: "query", Description: "One node ID for complete metrics and up to 600 points from the last ten minutes. Use exactly one scope: node, through, or repeated id.", Schema: &huma.Schema{Type: "string"}}, &huma.Param{Name: "through", In: "query", Description: "Inclusive ascending node ID range from the start of the list, at most 1024 nodes. Sends MetricSummaryFrame with received_at, expires_at, nullable cpu and memory percentages, daily_traffic decimal-string counters, traffic_billing_mode, traffic_expires_at and nullable tcp_probes with sampled_at and expires_at. Initial snapshot is immediate; subsequent changes are coalesced over non-sliding five-second windows. Timestamps use UTC.", Schema: &huma.Schema{Type: "string"}})
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "id", In: "query", Description: "Explicit visible node IDs for a list summary. Repeat the key once per distinct ID (up to 1024).", Schema: &huma.Schema{Type: "array", Items: &huma.Schema{Type: "string"}}})
-
-		op.Description += "SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through and id scopes each item is the MetricSummary used by the node list; for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
-	case "events":
-		errors = append(errors, 429, 409)
-		response.Content = map[string]*huma.MediaType{"text/event-stream": {Schema: &huma.Schema{Type: "string"}}}
-		op.Description += "SSE sends an initial notification snapshot {items}, then ready. Durable changes trigger notifications {items, removed_ids} or change {kind, node_id?, node?}. Kinds: node (current node metadata and authorized installed engine name/version summaries), nodes (membership invalidation), tasks (task_id when one task changes), engines (engine_id and authorized summary when one engine changes), history, telemetry_settings (desired revision), telemetry_settings_result, settings. Subscribe before loading REST snapshots; ready on reconnect/overflow requires resynchronization. No Last-Event-ID replay; latest 100 notifications retained. Agent heartbeats only persist last_seen_at and do not emit node changes. State and engine changes remain immediate. Comment heartbeats every 15 seconds only revalidate access/settings, never poll business data. closed ends disabled or invalid-session streams. Each write has a five-second deadline; streams and pending changes are bounded."
 	}
 	for _, code := range errors {
 		op.Responses[strconv.Itoa(code)] = &huma.Response{Description: http.StatusText(code), Content: map[string]*huma.MediaType{"application/json": {Schema: schema(ErrorResponse{})}}}
-	}
-	if id == "agentMetrics" {
-		for _, code := range []string{"400", "409", "429", "503"} {
-			op.Responses[code].Content["application/json"].Schema = &huma.Schema{OneOf: []*huma.Schema{schema(ErrorResponse{}), schema(v1.TelemetryReceipt{})}}
-		}
-		for _, code := range []string{"429", "503"} {
-			op.Responses[code].Headers = map[string]*huma.Param{"Retry-After": {Schema: &huma.Schema{Type: "string"}, Description: "Minimum retry delay in seconds for rate_limited/overloaded"}}
-		}
 	}
 
 	r.doc.AddOperation(op)
@@ -467,18 +464,26 @@ func operationSummary(id string) string {
 	return map[string]string{
 		"listCertificates": "List certificate metadata", "getCertificate": "Read certificate versions and scoped deployments", "createCertificate": "Import a certificate and private key", "previewCertificateVersion": "Validate a certificate version and its impact", "uploadCertificateVersion": "Save a confirmed certificate version", "deleteCertificate": "Delete an unused certificate", "setCertificateGrants": "Replace certificate node grants", "deployCertificate": "Select a certificate deployment target", "reconcileCertificateNode": "Request node certificate reconciliation", "getCertificateScanner": "Read certificate scanner settings and history", "updateCertificateScanner": "Set daily certificate scan schedule", "runCertificateScan": "Scan the certificate import directory",
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
-		"checkRealityTarget":    "Check a REALITY TLS handshake target",
-		"realityProbeOptions":   "List REALITY candidates and available probe nodes",
-		"listProxyServices":     "List proxy services and associated relay routes",
-		"listSubscriptionRules": "List client application rules", "testSubscriptionRules": "Test client application rules", "createSubscriptionRule": "Create client application rule", "updateSubscriptionRule": "Update client application rule", "deleteSubscriptionRule": "Delete client application rule",
+		"checkRealityTarget":         "Check a REALITY TLS handshake target",
+		"realityProbeOptions":        "List REALITY candidates and available probe nodes",
+		"listProxyServices":          "List proxy services and associated relay routes",
+		"listProxyServiceGrants":     "List members authorized on a proxy service",
+		"listMembers":                "List ordinary members and personal subscription summaries",
+		"onboardMember":              "Create an ordinary user and optionally activate personal subscription",
+		"getMember":                  "Read unified member workspace details",
+		"setMemberStatus":            "Enable or disable an ordinary user account",
+		"activateMemberSubscription": "Activate a personal subscription for an ordinary user",
+		"lockdownMemberSubscription": "Atomically rotate subscription link and all shared service credentials",
+		"addMemberGrant":             "Link a service to an ordinary user's personal subscription",
+		"removeMemberGrant":          "Unlink a service from an ordinary user's personal subscription",
+		"listSubscriptionRules":      "List client application rules", "testSubscriptionRules": "Test client application rules", "createSubscriptionRule": "Create client application rule", "updateSubscriptionRule": "Update client application rule", "deleteSubscriptionRule": "Delete client application rule",
 		"listTemplateAffectedSubscriptions": "List subscriptions affected by a template", "compareSubscriptionTemplate": "Compare redacted template output", "listSubscriptionTemplateHistory": "List previous template versions", "getSubscriptionTemplateVersion": "Read a previous template version", "restoreSubscriptionTemplateVersion": "Restore a previous template version",
-		"listSubscriptionCandidates": "List published services available for subscription", "listSubscriptions": "List subscriptions", "getSubscription": "Get subscription", "getSubscriptionLink": "Read the active subscription link", "createSubscription": "Create subscription and issue link", "updateSubscription": "Update subscription", "rotateSubscription": "Rotate subscription link", "revokeSubscription": "Revoke subscription link", "deleteSubscription": "Delete subscription", "listSubscriptionAccess": "List recent subscription accesses", "clearSubscriptionAccess": "Clear recent subscription accesses", "downloadSubscription": "Download client configuration",
-		"listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",
-		"metricEvents": "Subscribe to scoped live node metrics",
-		"listTasks":    "List instance tasks", "taskSummary": "Get task center summary",
+		"listMemberServiceCandidates": "List selectable published services and shared-service drafts", "getMemberSubscriptionLink": "Read the active subscription link", "updateMemberSubscription": "Update personal subscription", "rotateMemberSubscription": "Rotate subscription link", "revokeMemberSubscription": "Revoke subscription link", "deleteMemberSubscription": "Delete personal subscription", "listMemberSubscriptionAccess": "List recent subscription accesses", "clearMemberSubscriptionAccess": "Clear recent subscription accesses", "downloadSubscription": "Download client configuration",
+		"rotateMemberGrant": "Rotate one member credential for a shared service", "revokeRecoveryOrphanUser": "Request revocation of one node-only identity", "listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",
+		"listTasks": "List instance tasks", "taskSummary": "Get task center summary",
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
-		"createMember": "Create an ordinary user with allocated resources", "getMemberAllocation": "Read a member’s quotas and assignments", "updateMemberAllocation": "Update a member’s quotas and assignments", "getMyAllocation": "Read own quotas, relay endpoints and subscription links", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
+		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMyAllocation": "Read own quotas, relay endpoints and subscription links", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
 		"listAuditLogs": "List audit logs (admin only)", "health": "Process liveness", "ready": "SQLite readiness", "version": "Product version",
 		"login": "Log in", "session": "Get current session", "logout": "Log out",
 		"resetEnrollment": "Reset node identity while preserving history",

@@ -1,15 +1,19 @@
 import { AlertCircle, ArrowUpRight, Link2, RefreshCw } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import type { Session } from '@/api/auth';
 import { engineSyncError } from '@/api/engines';
 import { isPlainProxy, isQuicProtocol } from '@/api/protocol-presets';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { StatusIndicator } from '@/components/node-status';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import ServiceRelays from '@/views/relay-routes/components/ServiceRelays';
 import { endpoint, type ServiceRow } from '../service-data';
+import ServiceGrantsPanel from './ServiceGrantsPanel';
 
 const serviceStatusColors: Record<string, string> = {
   运行中: 'text-success',
@@ -32,6 +36,7 @@ export function ServiceStatus({ value }: { value: string }) {
 
 export default function ServiceInspectorDrawer({
   service,
+  session,
   canManage,
   revealing,
   retrying,
@@ -41,9 +46,11 @@ export default function ServiceInspectorDrawer({
   onManageNodeEngine,
   onAddRelay,
   onPublishRelay,
+  onGrantsChanged,
   returnFocus,
 }: {
   service: ServiceRow | null;
+  session: Session;
   canManage: boolean;
   revealing: boolean;
   retrying: boolean;
@@ -53,9 +60,17 @@ export default function ServiceInspectorDrawer({
   onManageNodeEngine: (row: ServiceRow) => void;
   onAddRelay: (row: ServiceRow) => void;
   onPublishRelay: (route: RelayRoute) => void;
+  onGrantsChanged: () => void;
   returnFocus: () => void;
 }) {
   const row = useDrawerItem(service);
+  const isAdmin = session.user.role === 'admin';
+  const [drawerTab, setDrawerTab] = useState<'overview' | 'grants'>('overview');
+  const serviceId = service?.id;
+
+  useEffect(() => {
+    if (serviceId) setDrawerTab('overview');
+  }, [serviceId]);
   const canConnect = Boolean(
     row &&
       row.engine.name !== 'realm' &&
@@ -125,197 +140,226 @@ export default function ServiceInspectorDrawer({
       >
         {row && (
           <div className="space-y-6">
-            <div className="flex flex-wrap items-center justify-between gap-3 border-b-[1px] border-border-subtle pb-4">
-              <div className="flex flex-wrap items-center gap-4">
-                <ServiceStatus value={row.runtime} />
-                <ServiceStatus value={row.configuration} />
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                {canConnect && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="secondary"
-                    loading={revealing}
-                    disabled={revealing}
-                    onClick={() => onRevealConnections(row)}
-                  >
-                    <Link2 size={16} strokeWidth={1.75} aria-hidden="true" />
-                    连接信息
-                  </Button>
-                )}
-                {canRetry && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    loading={retrying}
-                    disabled={retrying}
-                    onClick={() => onRetrySync(row)}
-                  >
-                    <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-                    重试同步
-                  </Button>
-                )}
-              </div>
-            </div>
-
-            {row.engine.sync_state === 'failed' && syncErrorText && (
-              <section
-                aria-label="同步失败原因"
-                className="space-y-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-muted p-3.5"
-              >
-                <div className="flex items-center gap-2 text-(length:--text-xs) font-medium text-danger">
-                  <AlertCircle size={15} strokeWidth={1.75} aria-hidden="true" />
-                  <span>同步失败</span>
-                </div>
-                <p className="text-(length:--text-xs) leading-relaxed text-text-secondary wrap-anywhere">
-                  {syncErrorText}
-                </p>
-              </section>
-            )}
-
-            {row.engine.name !== 'realm' && (
-              <ServiceRelays
-                key={row.id}
-                engine={row.engine.id}
-                service={row.service.id}
-                canManage={canManage}
-                published={row.relay_eligible}
-                initialRoutes={row.relays}
-                onAddRelay={() => onAddRelay(row)}
-                onPublishRelay={onPublishRelay}
+            {isAdmin && row.engine.name !== 'realm' && (
+              <SegmentedControl
+                label="服务详情视角"
+                value={drawerTab}
+                onValueChange={(value) => setDrawerTab(value as 'overview' | 'grants')}
+                options={[
+                  { value: 'overview', label: '入口与参数' },
+                  { value: 'grants', label: `授权客户 (${row.authorized_user_count})` },
+                ]}
               />
             )}
 
-            <section aria-label="流量路径" className="space-y-2.5">
-              <div className="flex items-center justify-between gap-2">
-                <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
-                  流量路径（草稿地址）
-                </h3>
-                {row.draft_changed && (
-                  <Badge tone="warning" size="sm">
-                    发布后生效
-                  </Badge>
-                )}
-              </div>
-              <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">公网入口</dt>
-                  <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
-                    {endpoint(row.service.public_host, row.service.public_port)}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">节点监听</dt>
-                  <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
-                    {endpoint(row.service.listen_host, row.service.listen_port)}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                    {isPlainProxy(row.service.protocol) || row.service.protocol === 'shadowsocks'
-                      ? '加密方式'
-                      : isQuicProtocol(row.service.protocol)
-                        ? '证书标识'
-                        : row.engine.name === 'realm'
-                          ? '转发目标'
-                          : '握手目标'}
-                  </dt>
-                  <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
-                    {isPlainProxy(row.service.protocol)
-                      ? '明文'
-                      : row.service.protocol === 'shadowsocks'
-                        ? row.service.method
-                        : isQuicProtocol(row.service.protocol)
-                          ? row.service.certificate_id
-                          : endpoint(row.service.target_host, row.service.target_port)}
-                  </dd>
-                </div>
-              </dl>
-            </section>
-
-            <section aria-label="协议与参数继承" className="space-y-2.5">
-              <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
-                协议与参数继承
-              </h3>
-              <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">协议类型</dt>
-                  <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
-                    {row.protocol}
-                  </dd>
-                </div>
-                <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                  <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">协议预设</dt>
-                  <dd className="text-(length:--text-xs) text-right wrap-anywhere">
-                    {row.service.preset_id ? (
-                      <Link
-                        to={`/proxy/protocol-presets/${encodeURIComponent(row.service.preset_id)}/edit`}
-                        className="font-medium text-accent hover:underline"
+            {drawerTab === 'grants' && isAdmin ? (
+              <ServiceGrantsPanel row={row} session={session} onChanged={onGrantsChanged} />
+            ) : (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3 border-b-[1px] border-border-subtle pb-4">
+                  <div className="flex flex-wrap items-center gap-4">
+                    <ServiceStatus value={row.runtime} />
+                    <ServiceStatus value={row.configuration} />
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    {canConnect && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        loading={revealing}
+                        disabled={revealing}
+                        onClick={() => onRevealConnections(row)}
                       >
-                        {row.preset_name || row.service.preset_id}
-                      </Link>
-                    ) : (
-                      <span className="text-text-secondary">未引用预设</span>
+                        <Link2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                        连接信息
+                      </Button>
                     )}
-                  </dd>
+                    {canRetry && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        loading={retrying}
+                        disabled={retrying}
+                        onClick={() => onRetrySync(row)}
+                      >
+                        <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                        重试同步
+                      </Button>
+                    )}
+                  </div>
                 </div>
-                {row.service.preset_id && (
-                  <>
+
+                {row.engine.sync_state === 'failed' && syncErrorText && (
+                  <section
+                    aria-label="同步失败原因"
+                    className="space-y-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-muted p-3.5"
+                  >
+                    <div className="flex items-center gap-2 text-(length:--text-xs) font-medium text-danger">
+                      <AlertCircle size={15} strokeWidth={1.75} aria-hidden="true" />
+                      <span>同步失败</span>
+                    </div>
+                    <p className="text-(length:--text-xs) leading-relaxed text-text-secondary wrap-anywhere">
+                      {syncErrorText}
+                    </p>
+                  </section>
+                )}
+
+                {row.engine.name !== 'realm' && (
+                  <ServiceRelays
+                    key={row.id}
+                    engine={row.engine.id}
+                    service={row.service.id}
+                    canManage={canManage}
+                    published={row.relay_eligible}
+                    initialRoutes={row.relays}
+                    onAddRelay={() => onAddRelay(row)}
+                    onPublishRelay={onPublishRelay}
+                  />
+                )}
+
+                <section aria-label="流量路径" className="space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
+                      流量路径（草稿地址）
+                    </h3>
+                    {row.draft_changed && (
+                      <Badge tone="warning" size="sm">
+                        发布后生效
+                      </Badge>
+                    )}
+                  </div>
+                  <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
                     <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                        监听端口策略
+                        公网入口
                       </dt>
-                      <dd className="text-(length:--text-xs) tabular-nums text-foreground text-right">
-                        {row.service.port_override
-                          ? `节点独立覆盖（${row.service.port_override}）`
-                          : `继承预设默认值（${row.service.listen_port}）`}
+                      <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
+                        {endpoint(row.service.public_host, row.service.public_port)}
                       </dd>
                     </div>
-                    {row.service.protocol !== 'shadowsocks' &&
-                      !isPlainProxy(row.service.protocol) && (
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                        节点监听
+                      </dt>
+                      <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
+                        {endpoint(row.service.listen_host, row.service.listen_port)}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                        {isPlainProxy(row.service.protocol) ||
+                        row.service.protocol === 'shadowsocks'
+                          ? '加密方式'
+                          : isQuicProtocol(row.service.protocol)
+                            ? '证书标识'
+                            : row.engine.name === 'realm'
+                              ? '转发目标'
+                              : '握手目标'}
+                      </dt>
+                      <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
+                        {isPlainProxy(row.service.protocol)
+                          ? '明文'
+                          : row.service.protocol === 'shadowsocks'
+                            ? row.service.method
+                            : isQuicProtocol(row.service.protocol)
+                              ? row.service.certificate_id
+                              : endpoint(row.service.target_host, row.service.target_port)}
+                      </dd>
+                    </div>
+                  </dl>
+                </section>
+
+                <section aria-label="协议与参数继承" className="space-y-2.5">
+                  <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
+                    协议与参数继承
+                  </h3>
+                  <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                        协议类型
+                      </dt>
+                      <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
+                        {row.protocol}
+                      </dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                      <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                        协议预设
+                      </dt>
+                      <dd className="text-(length:--text-xs) text-right wrap-anywhere">
+                        {row.service.preset_id ? (
+                          <Link
+                            to={`/proxy/protocol-presets/${encodeURIComponent(row.service.preset_id)}/edit`}
+                            className="font-medium text-accent hover:underline"
+                          >
+                            {row.preset_name || row.service.preset_id}
+                          </Link>
+                        ) : (
+                          <span className="text-text-secondary">未引用预设</span>
+                        )}
+                      </dd>
+                    </div>
+                    {row.service.preset_id && (
+                      <>
                         <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                           <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                            SNI 策略
+                            监听端口策略
                           </dt>
-                          <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
-                            {row.service.sni_override
-                              ? `节点独立覆盖（${row.service.sni_override}）`
-                              : '继承预设默认值'}
+                          <dd className="text-(length:--text-xs) tabular-nums text-foreground text-right">
+                            {row.service.port_override
+                              ? `节点独立覆盖（${row.service.port_override}）`
+                              : `继承预设默认值（${row.service.listen_port}）`}
                           </dd>
                         </div>
-                      )}
-                  </>
-                )}
-              </dl>
-            </section>
+                        {row.service.protocol !== 'shadowsocks' &&
+                          !isPlainProxy(row.service.protocol) && (
+                            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                              <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                                SNI 策略
+                              </dt>
+                              <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
+                                {row.service.sni_override
+                                  ? `节点独立覆盖（${row.service.sni_override}）`
+                                  : '继承预设默认值'}
+                              </dd>
+                            </div>
+                          )}
+                      </>
+                    )}
+                  </dl>
+                </section>
 
-            <section aria-label="版本状态" className="space-y-2.5">
-              <h3 className="text-(length:--text-xs) font-medium text-text-secondary">版本状态</h3>
-              <dl className="grid grid-cols-3 divide-x-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background text-center">
-                <div className="px-2 py-2.5">
-                  <dt className="text-(length:--text-xs) text-text-secondary">草稿</dt>
-                  <dd className="mt-0.5 text-(length:--text-sm) font-medium tabular-nums">
-                    v{row.engine.draft_version}
-                  </dd>
-                </div>
-                <div className="px-2 py-2.5">
-                  <dt className="text-(length:--text-xs) text-text-secondary">期望目标</dt>
-                  <dd className="mt-0.5 text-(length:--text-sm) font-medium tabular-nums">
-                    r{row.engine.desired_revision}
-                  </dd>
-                </div>
-                <div className="px-2 py-2.5">
-                  <dt className="text-(length:--text-xs) text-text-secondary">Agent 实测</dt>
-                  <dd className="mt-0.5 text-(length:--text-sm) font-medium tabular-nums">
-                    r{row.engine.observed_revision}
-                  </dd>
-                </div>
-              </dl>
-              <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
-                运行状态依据已发布配置与引擎上报，不含外部连通性验证。
-              </p>
-            </section>
+                <section aria-label="版本状态" className="space-y-2.5">
+                  <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
+                    版本状态
+                  </h3>
+                  <dl className="grid grid-cols-3 divide-x-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background text-center">
+                    <div className="px-2 py-2.5">
+                      <dt className="text-(length:--text-xs) text-text-secondary">草稿</dt>
+                      <dd className="mt-0.5 text-(length:--text-sm) font-medium tabular-nums">
+                        v{row.engine.draft_version}
+                      </dd>
+                    </div>
+                    <div className="px-2 py-2.5">
+                      <dt className="text-(length:--text-xs) text-text-secondary">期望目标</dt>
+                      <dd className="mt-0.5 text-(length:--text-sm) font-medium tabular-nums">
+                        r{row.engine.desired_revision}
+                      </dd>
+                    </div>
+                    <div className="px-2 py-2.5">
+                      <dt className="text-(length:--text-xs) text-text-secondary">Agent 实测</dt>
+                      <dd className="mt-0.5 text-(length:--text-sm) font-medium tabular-nums">
+                        r{row.engine.observed_revision}
+                      </dd>
+                    </div>
+                  </dl>
+                  <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
+                    运行状态依据已发布配置与引擎上报，不含外部连通性验证。
+                  </p>
+                </section>
+              </>
+            )}
           </div>
         )}
       </DrawerContent>

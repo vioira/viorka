@@ -25,7 +25,7 @@ func publishedSubscriptionFixture(t *testing.T) (*Store, subscription.Edit) {
 func TestSubscriptionTokenRulesAndBoundedAccess(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	item, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	item, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil || len(token) != 64 || item.Revoked || len(item.Services) != 1 || item.Services[0].Status != "available" {
 		t.Fatalf("create: %+v %q %v", item, token, err)
 	}
@@ -103,13 +103,13 @@ func TestSubscriptionTokenRulesAndBoundedAccess(t *testing.T) {
 func TestSubscriptionPermissionsAreRechecked(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	if _, _, err := s.SaveSubscription(ctx, "operator", "", edit); !errors.Is(err, subscription.ErrForbidden) {
+	if _, _, err := createTestSub(ctx, s, "operator", edit); !errors.Is(err, subscription.ErrForbidden) {
 		t.Fatalf("operator without export permission: %v", err)
 	}
 	if err := s.SetEngineGrant(ctx, "admin", "node", proxy.Grant{UserID: "operator", CanExport: true}); err != nil {
 		t.Fatal(err)
 	}
-	item, token, err := s.SaveSubscription(ctx, "operator", "", edit)
+	item, token, err := createTestSub(ctx, s, "operator", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,12 +130,13 @@ func TestSubscriptionPermissionsAreRechecked(t *testing.T) {
 func TestSubscriptionSharedRuleRequiresCurrentImpactConfirmation(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	_, firstToken, err := s.SaveSubscription(ctx, "admin", "", edit)
+	_, firstToken, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
 	edit.Name = "平板"
-	_, secondToken, err := s.SaveSubscription(ctx, "admin", "", edit)
+	edit.Services = []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "two"}}
+	_, secondToken, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +179,7 @@ func TestSubscriptionSharedRuleRequiresCurrentImpactConfirmation(t *testing.T) {
 func TestSubscriptionRetainsPublishedServicesWhenStopped(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	_, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	_, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -194,7 +195,7 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	edit.Services = append(edit.Services, subscription.ServiceRef{NodeID: "node", EngineID: "sing", ServiceID: "two"})
-	item, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	item, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -280,7 +281,7 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 func TestSubscriptionNodeDeletionPermanentlyInvalidatesSelections(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	item, token, err := s.SaveSubscription(ctx, "admin", "", edit)
+	item, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -296,40 +297,9 @@ func TestSubscriptionNodeDeletionPermanentlyInvalidatesSelections(t *testing.T) 
 	}
 }
 
-func TestSubscriptionSearchAndCandidateCursor(t *testing.T) {
+func TestSubscriptionCandidateCursor(t *testing.T) {
 	ctx := context.Background()
-	s, edit := publishedSubscriptionFixture(t)
-	var ids []string
-	for _, name := range []string{"Shared_Apple", "Shared_pear", "Other", "SharedXWildcard"} {
-		edit.Name = name
-		item, _, err := s.SaveSubscription(ctx, "admin", "", edit)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ids = append(ids, item.ID)
-	}
-	page, next, err := s.Subscriptions(ctx, "admin", "", 1, "SHARED_", "all")
-	if err != nil || len(page) != 1 || next == "" {
-		t.Fatalf("first page: %+v %q %v", page, next, err)
-	}
-	last, end, err := s.Subscriptions(ctx, "admin", next, 1, "shared_", "all")
-	if err != nil || len(last) != 1 || last[0].ID == page[0].ID || end != "" {
-		t.Fatalf("last page: %+v %q %v", last, end, err)
-	}
-	if _, err = s.RotateSubscription(ctx, "admin", ids[1], 1, true); err != nil {
-		t.Fatal(err)
-	}
-	revoked, _, err := s.Subscriptions(ctx, "admin", "", 1, "", "revoked")
-	if err != nil || len(revoked) != 1 || revoked[0].ID != ids[1] {
-		t.Fatalf("revoked: %+v %v", revoked, err)
-	}
-	if _, err = s.db.ExecContext(ctx, `UPDATE subscription_service_links SET invalidated=1 WHERE subscription_id=?`, ids[2]); err != nil {
-		t.Fatal(err)
-	}
-	attention, _, err := s.Subscriptions(ctx, "admin", "", 1, "", "attention")
-	if err != nil || len(attention) != 1 || attention[0].ID != ids[2] {
-		t.Fatalf("attention: %+v %v", attention, err)
-	}
+	s, _ := publishedSubscriptionFixture(t)
 	candidates, cursor, err := s.SubscriptionCandidates(ctx, "admin", "", 1, "VLESS")
 	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "one" || cursor == "" {
 		t.Fatalf("initial candidates: %+v %q %v", candidates, cursor, err)

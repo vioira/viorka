@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -10,28 +11,368 @@ import (
 	"github.com/vioira/viorka/internal/subscription"
 )
 
+type memberWorkbenchRepository interface {
+	Members(context.Context, string, string, string, string, int) (subscription.MemberList, error)
+	MemberDetail(context.Context, string, string) (subscription.MemberDetail, error)
+	OnboardMember(context.Context, string, string, subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error)
+	ActivateMemberSubscription(context.Context, string, string, subscription.MemberActivateSubscriptionRequest) (subscription.MemberOnboardResponse, error)
+	AddMemberGrant(context.Context, string, string, subscription.ServiceRef) (subscription.MemberDetail, error)
+	RemoveMemberGrant(context.Context, string, string, string, string) (subscription.MemberDetail, error)
+	LockdownMemberSubscription(context.Context, string, string, int64) (subscription.MemberOnboardResponse, int, error)
+	SubscriptionCandidates(context.Context, string, string, int, string) ([]subscription.ServiceView, string, error)
+	UpdateMemberSubscription(context.Context, string, string, subscription.Edit) (subscription.MemberDetail, error)
+	MemberSubscriptionLink(context.Context, string, string) (subscription.MemberOnboardResponse, error)
+	RotateMemberSubscription(context.Context, string, string, int64, bool) (subscription.MemberOnboardResponse, error)
+	DeleteMemberSubscription(context.Context, string, string, int64) error
+	MemberSubscriptionAccess(context.Context, string, string) ([]subscription.Access, error)
+	ClearMemberSubscriptionAccess(context.Context, string, string) error
+	RotateMemberGrant(context.Context, string, string, string, string, int64) error
+}
+
 func memberProblem(w http.ResponseWriter, err error) {
 	if errors.Is(err, subscription.ErrConflict) || errors.Is(err, auth.ErrConflict) {
-		fail(w, 409, "member_conflict", "请刷新后检查用户名、分配版本和资源归属。订阅须使用独享的直连服务，中转隧道只能分配给一位用户。")
+		fail(w, 409, "member_conflict", "请刷新后检查用户名、分配版本和资源归属。个人订阅和独享中转线路各自只能分配给一位用户。")
 		return
 	}
 	subscriptionProblem(w, err)
 }
 
+func qualifySubscriptionLinks(origin string, path *string, formats map[string]string) {
+	if *path == "" {
+		return
+	}
+	prefix := strings.TrimRight(origin, "/")
+	*path = prefix + *path
+	for format, link := range formats {
+		formats[format] = prefix + link
+	}
+}
+
 func (a *api) registerMembers(routes routeRegistry) {
-	routes.handle("POST /api/v1/users", "createMember", "admin", 201, auth.MemberCreate{}, auth.Account{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		var input auth.MemberCreate
-		if !decode(w, r, &input) {
+	workbench := func(w http.ResponseWriter) (memberWorkbenchRepository, bool) {
+		repo, ok := a.Nodes.(memberWorkbenchRepository)
+		if !ok {
+			problem(w, auth.ErrNotFound)
+		}
+		return repo, ok
+	}
+
+	routes.handle("GET /api/v1/members", "listMembers", "admin", 200, nil, subscription.MemberList{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
 			return
 		}
-		account, err := a.Auth.CreateMember(r.Context(), s.User.ID, input)
+		limit, after, err := subscriptionPage(r, 100, "q", "status")
 		if err != nil {
 			memberProblem(w, err)
 			return
 		}
-		writeJSON(w, 201, account)
+		q := r.URL.Query()
+		if q.Get("limit") == "" {
+			limit = 50
+		}
+		list, err := repo.Members(r.Context(), s.User.ID, q.Get("q"), q.Get("status"), after, limit)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, list)
 	}))
-	routes.handle("PUT /api/v1/users/{id}/allocation", "updateMemberAllocation", "admin", 200, auth.MemberEdit{}, auth.MemberAllocation{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+
+	routes.handle("POST /api/v1/members", "onboardMember", "admin", 201, subscription.MemberOnboardRequest{}, subscription.MemberOnboardResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberOnboardRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		origin := a.activeOrigin()
+		if input.Subscription != nil && input.Subscription.Activate && !settings.ValidOrigin(origin) {
+			subscriptionProblem(w, subscription.ErrConflict)
+			return
+		}
+		hash, err := a.Auth.HashMemberPassword(r.Context(), input.Password)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		resp, err := repo.OnboardMember(r.Context(), s.User.ID, hash, input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		qualifySubscriptionLinks(origin, &resp.URL, resp.FormatURLs)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 201, resp)
+	}))
+
+	routes.handle("GET /api/v1/members/{id}", "getMember", "admin", 200, nil, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		detail, err := repo.MemberDetail(r.Context(), s.User.ID, r.PathValue("id"))
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("PUT /api/v1/members/{id}/status", "setMemberStatus", "admin", 200, subscription.MemberStatusRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberStatusRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		if err := a.Auth.SetMemberDisabled(r.Context(), s.User.ID, r.PathValue("id"), input.Version, input.Disabled); err != nil {
+			memberProblem(w, err)
+			return
+		}
+		detail, err := repo.MemberDetail(r.Context(), s.User.ID, r.PathValue("id"))
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("POST /api/v1/members/{id}/subscription", "activateMemberSubscription", "admin", 201, subscription.MemberActivateSubscriptionRequest{}, subscription.MemberOnboardResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberActivateSubscriptionRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		origin := a.activeOrigin()
+		if !settings.ValidOrigin(origin) {
+			subscriptionProblem(w, subscription.ErrConflict)
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		resp, err := repo.ActivateMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		qualifySubscriptionLinks(origin, &resp.URL, resp.FormatURLs)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 201, resp)
+	}))
+
+	routes.handle("POST /api/v1/members/{id}/subscription/lockdown", "lockdownMemberSubscription", "admin", 200, subscription.MemberLockdownRequest{}, subscription.MemberLockdownResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberLockdownRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		origin := a.activeOrigin()
+		if !settings.ValidOrigin(origin) {
+			subscriptionProblem(w, subscription.ErrConflict)
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		resp, rotatedCount, err := repo.LockdownMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input.Version)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		qualifySubscriptionLinks(origin, &resp.URL, resp.FormatURLs)
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, subscription.MemberLockdownResponse{
+			Member:       resp.Member,
+			URL:          resp.URL,
+			FormatURLs:   resp.FormatURLs,
+			RotatedCount: rotatedCount,
+		})
+	}))
+
+	routes.handle("POST /api/v1/members/{id}/grants", "addMemberGrant", "admin", 200, subscription.MemberGrantAddRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberGrantAddRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		detail, err := repo.AddMemberGrant(r.Context(), s.User.ID, r.PathValue("id"), input.ServiceRef)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("DELETE /api/v1/members/{id}/grants/{engine_id}/{service_id}", "removeMemberGrant", "admin", 200, nil, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		detail, err := repo.RemoveMemberGrant(r.Context(), s.User.ID, r.PathValue("id"), r.PathValue("engine_id"), r.PathValue("service_id"))
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("GET /api/v1/members/service-candidates", "listMemberServiceCandidates", "operator", 200, nil, SubscriptionServicesResponse{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		limit, after, err := subscriptionPage(r, 20, "q")
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		items, next, err := repo.SubscriptionCandidates(r.Context(), s.User.ID, after, limit, r.URL.Query().Get("q"))
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, SubscriptionServicesResponse{Items: items, NextCursor: next})
+	}))
+
+	routes.handle("PUT /api/v1/members/{id}/subscription", "updateMemberSubscription", "admin", 200, subscription.Edit{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.Edit
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		detail, err := repo.UpdateMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("DELETE /api/v1/members/{id}/subscription", "deleteMemberSubscription", "admin", 204, SubscriptionVersionRequest{}, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input SubscriptionVersionRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		if err := repo.DeleteMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input.Version); err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	routes.handle("GET /api/v1/members/{id}/subscription/link", "getMemberSubscriptionLink", "admin", 200, nil, subscription.MemberOnboardResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		origin := a.activeOrigin()
+		if !settings.ValidOrigin(origin) {
+			memberProblem(w, subscription.ErrConflict)
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		resp, err := repo.MemberSubscriptionLink(r.Context(), s.User.ID, r.PathValue("id"))
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		qualifySubscriptionLinks(origin, &resp.URL, resp.FormatURLs)
+		writeJSON(w, 200, resp)
+	}))
+
+	for _, route := range []struct {
+		path, operation string
+		revoke          bool
+	}{
+		{"rotate", "rotateMemberSubscription", false},
+		{"revoke", "revokeMemberSubscription", true},
+	} {
+		routes.handle("POST /api/v1/members/{id}/subscription/"+route.path, route.operation, "admin", 200, SubscriptionVersionRequest{}, subscription.MemberOnboardResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+			var input SubscriptionVersionRequest
+			if !decode(w, r, &input) {
+				return
+			}
+			origin := a.activeOrigin()
+			if !route.revoke && !settings.ValidOrigin(origin) {
+				memberProblem(w, subscription.ErrConflict)
+				return
+			}
+			repo, ok := workbench(w)
+			if !ok {
+				return
+			}
+			resp, err := repo.RotateMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input.Version, route.revoke)
+			if err != nil {
+				memberProblem(w, err)
+				return
+			}
+			qualifySubscriptionLinks(origin, &resp.URL, resp.FormatURLs)
+			writeJSON(w, 200, resp)
+		}))
+	}
+
+	routes.handle("GET /api/v1/members/{id}/subscription/access", "listMemberSubscriptionAccess", "admin", 200, nil, SubscriptionAccessResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		items, err := repo.MemberSubscriptionAccess(r.Context(), s.User.ID, r.PathValue("id"))
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, SubscriptionAccessResponse{Items: items})
+	}))
+
+	routes.handle("DELETE /api/v1/members/{id}/subscription/access", "clearMemberSubscriptionAccess", "admin", 204, nil, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		if err := repo.ClearMemberSubscriptionAccess(r.Context(), s.User.ID, r.PathValue("id")); err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	routes.handle("POST /api/v1/members/{id}/grants/{engine_id}/{service_id}/rotate", "rotateMemberGrant", "admin", 204, SubscriptionVersionRequest{}, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input SubscriptionVersionRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		if err := repo.RotateMemberGrant(r.Context(), s.User.ID, r.PathValue("id"), r.PathValue("engine_id"), r.PathValue("service_id"), input.Version); err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	routes.handle("PUT /api/v1/members/{id}/allocation", "updateMemberAllocation", "admin", 200, auth.MemberEdit{}, auth.MemberAllocation{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var input auth.MemberEdit
 		if !decode(w, r, &input) {
 			return
@@ -41,14 +382,7 @@ func (a *api) registerMembers(routes routeRegistry) {
 			memberProblem(w, err)
 			return
 		}
-		writeJSON(w, 200, allocation)
-	}))
-	routes.handle("GET /api/v1/users/{id}/allocation", "getMemberAllocation", "admin", 200, nil, auth.MemberAllocation{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		allocation, err := a.Auth.MemberAllocation(r.Context(), s.User.ID, r.PathValue("id"))
-		if err != nil {
-			memberProblem(w, err)
-			return
-		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, allocation)
 	}))
 	routes.handle("GET /api/v1/member", "getMyAllocation", "member", 200, nil, auth.MemberAllocation{}, a.user("member", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
@@ -58,16 +392,14 @@ func (a *api) registerMembers(routes routeRegistry) {
 			return
 		}
 		origin := a.activeOrigin()
-		for i := range allocation.Subscriptions {
-			link := &allocation.Subscriptions[i]
-			if link.URL != "" {
-				if !settings.ValidOrigin(origin) {
-					memberProblem(w, auth.ErrConflict)
-					return
-				}
-				link.URL = strings.TrimRight(origin, "/") + link.URL
+		if link := allocation.Subscription; link != nil && link.URL != "" {
+			if !settings.ValidOrigin(origin) {
+				memberProblem(w, auth.ErrConflict)
+				return
 			}
+			qualifySubscriptionLinks(origin, &link.URL, link.FormatURLs)
 		}
+		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, allocation)
 	}))
 }

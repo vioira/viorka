@@ -13,7 +13,7 @@ import (
 func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner string, ref subscription.ServiceRef) (subscription.ServiceView, *subscription.ClientNode, error) {
 	view := subscription.ServiceView{ServiceRef: ref, Engine: "realm", EntryType: "relay", Status: "unavailable", IncompatibleFormats: []string{}}
 	var matches bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_routes r JOIN engines e ON e.id=r.engine_id WHERE r.id=? AND e.id=? AND e.node_id=? AND r.deleted=0 AND NOT EXISTS(SELECT 1 FROM (`+relayBillingBindings+`) b WHERE b.service_id=r.id))`, ref.ServiceID, ref.EngineID, ref.NodeID).Scan(&matches); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_routes r JOIN engines e ON e.id=r.engine_id WHERE r.id=? AND e.id=? AND e.node_id=? AND r.deleted=0 AND r.quota_user_id IS NULL AND r.quota_drain_user_id IS NULL)`, ref.ServiceID, ref.EngineID, ref.NodeID).Scan(&matches); err != nil {
 		return view, nil, err
 	}
 	if !matches {
@@ -44,21 +44,25 @@ func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner strin
 		view.Protocol = "vless" // Existing routes predate the landing_protocol field.
 	}
 	view.PublicHost, view.PublicPort = path.Public.Host, path.Public.Port
+	if node != nil && node.SharedUsers {
+		view.Reason = "exclusive_relay_required"
+		return view, nil, nil
+	}
 	if node == nil {
 		view.Reason = r.Reason
 		return view, nil, nil
 	}
 	view.Status = "available"
 	view.VerifiedAt = r.VerifiedAt
-	view.IncompatibleFormats = incompatibleSubscriptionFormats(*node)
+	describeSubscriptionFormats(&view, *node)
 	return view, node, nil
 }
 
-func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine) ([]subscription.ServiceView, error) {
+func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine, landingsOnly bool) ([]subscription.ServiceView, error) {
 	views := []subscription.ServiceView{}
 	if e.Name != "realm" {
 		connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID, true)
-		if err != nil {
+		if err != nil && !errors.Is(err, proxy.ErrConflict) && !errors.Is(err, proxy.ErrInvalid) && !errors.Is(err, auth.ErrNotFound) {
 			return nil, err
 		}
 		for _, c := range connections {
@@ -68,9 +72,25 @@ func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, ow
 			}
 			views = append(views, view)
 		}
+		ids, err := memberResourceIDs(ctx, tx, `SELECT k.service_id FROM shared_user_services k JOIN engines e ON e.id=k.engine_id
+			LEFT JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN engine_targets t ON t.engine_id=e.id
+			WHERE k.engine_id=? AND (EXISTS(SELECT 1 FROM json_each(d.services_json) j WHERE json_extract(j.value,'$.id')=k.service_id)
+			OR EXISTS(SELECT 1 FROM json_each(t.public_snapshot,'$.services') j WHERE json_extract(j.value,'$.id')=k.service_id)) ORDER BY k.service_id`, e.ID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			shared, err := s.sharedEndpointTx(ctx, tx, e, id)
+			if err != nil {
+				return nil, err
+			}
+			if shared != nil && shared.view.Status != "invalid" && (!landingsOnly || shared.view.Status == "available") {
+				views = append(views, shared.view)
+			}
+		}
 		return views, nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM relay_routes r WHERE engine_id=? AND target_revision>0 AND stopped_at='' AND deleted=0 AND NOT EXISTS(SELECT 1 FROM (`+relayBillingBindings+`) b WHERE b.service_id=r.id) ORDER BY id LIMIT 32`, e.ID)
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM relay_routes r WHERE engine_id=? AND target_revision>0 AND stopped_at='' AND deleted=0 AND r.quota_user_id IS NULL AND r.quota_drain_user_id IS NULL ORDER BY id LIMIT 32`, e.ID)
 	if err != nil {
 		return nil, err
 	}

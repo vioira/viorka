@@ -507,7 +507,7 @@ func TestRealityOverrideRoundTripAndInheritance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, token, err := s.SaveSubscription(ctx, "admin", "", subscription.Edit{Name: "REALITY", Port: 7890, RuleIDs: []string{"mihomo", "sing-box", loon.ID}, Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "service"}}})
+	_, token, err := createTestSub(ctx, s, "admin", subscription.Edit{Name: "REALITY", Port: 7890, RuleIDs: []string{"mihomo", "sing-box", loon.ID}, Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "service"}}})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -54,7 +54,7 @@ func TestNodeUptimeSessionAndReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = ingress.Receive(ctx, node, token, "g", raw, false, now); !errors.Is(err, expect) {
+		if _, err = ingress.ReceiveWebSocket(ctx, node, token, "g", raw, false, now); !errors.Is(err, expect) {
 			t.Fatalf("receive: %v, want %v", err, expect)
 		}
 	}

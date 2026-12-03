@@ -46,7 +46,11 @@ const reasonLabels: Record<string, string> = {
   public_failed: '公网检测失败',
   probe_unavailable: '探测点不可用',
   disabled: '已停止分发',
-  quota_suspended: '用户额度已暂停',
+  quota_suspended: '已限制该线路的新连接',
+  relay_unassigned_pending: '已解除分配，等待节点限制新连接',
+  relay_unassigned: '已解除分配，节点已限制新连接',
+  quota_suspending: '等待节点限制该线路的新连接',
+  relay_admission_unavailable: '节点缺少逐线路准入能力',
   restore_verification_required: '等待恢复核对',
 };
 

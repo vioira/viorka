@@ -32,10 +32,25 @@ func TestManagedRecoveryReplacesRejectedInstallAndPreservesConnections(t *testin
 	if err = s.Online(ctx, replacement, hello); err != nil {
 		t.Fatal(err)
 	}
+	if node, err := s.Node(ctx, replacement); err != nil || node.RecoveryState != "unsupported" {
+		t.Fatalf("node advertises recovery without negotiated capability: %+v, %v", node, err)
+	}
 	if _, err = s.StartManagedRecovery(ctx, "admin", replacement, "sing-box", "preview"); !errors.Is(err, proxy.ErrRecoveryUnsupported) {
 		t.Fatal(err)
 	}
 	hello.Capabilities = append(hello.Capabilities, v1.EngineRecoveryCapability)
+	if err = s.Online(ctx, replacement, hello); err != nil {
+		t.Fatal(err)
+	}
+	if node, err := s.Node(ctx, replacement); err != nil || node.RecoveryState != "ready" {
+		t.Fatalf("node did not expose negotiated recovery capability: %+v, %v", node, err)
+	}
+	if err = s.ManagementDisconnected(ctx, replacement); err != nil {
+		t.Fatal(err)
+	}
+	if node, err := s.Node(ctx, replacement); err != nil || node.RecoveryState != "disconnected" {
+		t.Fatalf("node still advertises ready after management disconnect: %+v, %v", node, err)
+	}
 	if err = s.Online(ctx, replacement, hello); err != nil {
 		t.Fatal(err)
 	}
@@ -51,6 +66,9 @@ func TestManagedRecoveryReplacesRejectedInstallAndPreservesConnections(t *testin
 	failed := v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "failed", ErrorCode: "engine_external", Engine: &v1.EngineResult{Name: d.Engine.Name, Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "unknown", ErrorCode: "engine_external"}}
 	if err = s.Reply(ctx, replacement, "task.result", failed); err != nil {
 		t.Fatal(err)
+	}
+	if engine, err := s.Engine(ctx, "admin", d.ResourceID); err != nil || !engine.RecoverySlotFree {
+		t.Fatalf("rejected install slot should be replaceable: %+v, %v", engine, err)
 	}
 
 	task, err := s.StartManagedRecovery(ctx, "admin", replacement, "sing-box", "preview")
@@ -124,6 +142,9 @@ func TestManagedRecoveryRefusesChangedOrForeignRecords(t *testing.T) {
 			case "draft":
 				if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,ownership,status) VALUES('new','other','realm','managed','not_installed'); INSERT INTO engine_drafts(engine_id,version,updated_at) VALUES('new',1,'now')`); err != nil {
 					t.Fatal(err)
+				}
+				if engine, err := s.Engine(ctx, "admin", "new"); err != nil || engine.RecoverySlotFree {
+					t.Fatalf("saved draft must block replacement: %+v, %v", engine, err)
 				}
 				want = proxy.ErrRecoveryOccupied
 			case "expired":

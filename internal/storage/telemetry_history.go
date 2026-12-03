@@ -37,6 +37,9 @@ func (s *Store) RotateTelemetryHistory(ctx context.Context, now time.Time) error
 	if err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM metrics_history_replay WHERE bucket_start<?`, now.Add(-168*time.Hour).Unix()-300); err != nil {
+		return err
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
@@ -357,6 +360,14 @@ func (s *Store) TelemetryHistory(ctx context.Context, node string, start, end, n
 		if err != nil {
 			return nil, err
 		}
+		replay, err := loadHistoryReplay(ctx, tx, node, from, until)
+		if err != nil {
+			return nil, err
+		}
+		if len(replay) > 0 {
+			rows = append(rows, replay...)
+			sort.SliceStable(rows, func(i, j int) bool { return rows[i].Start < rows[j].Start })
+		}
 		for _, row := range rows {
 			at := row.Start / int64(period) * int64(period)
 			if len(out) == 0 || out[len(out)-1].Start != at {
@@ -476,7 +487,7 @@ func (s *Store) RestoreTelemetryHistory(ctx context.Context, now time.Time) ([]m
 func historyReadSize(rows []monitoring.Bucket) int {
 	size := 0
 	for _, b := range rows {
-		size += 2048 + 2*(len(b.Node)+len(b.FilterRevision)+len(b.TrafficFilterRevision))
+		size += 2048 + 2*(len(b.Node)+len(b.FilterRevision)+len(b.TrafficFilterRevision)) + 8192*len(b.Recovered)
 	}
 	return size
 }

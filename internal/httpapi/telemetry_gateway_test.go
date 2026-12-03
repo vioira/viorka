@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 
@@ -19,7 +18,12 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
+func TestAgentMetricsPOSTRetired(t *testing.T) {
+	f := setup(t, "admin")
+	expectStatus(t, f.request("POST", "/api/v1/agents/metrics", nil, true), 404)
+}
+
+func TestTelemetryWSSOrdinaryThenRealtimeDedup(t *testing.T) {
 	f := setup(t, "admin")
 	node, key := f.enroll()
 	token := f.token(node, key)
@@ -39,7 +43,7 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.CloseNow()
-	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{OS: "linux", ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability, v1.EngineServiceActivityCapability, "node.inventory.v1"}}))
+	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{OS: "linux", ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability, v1.TelemetryWebSocketCapability, v1.EngineServiceActivityCapability, "node.inventory.v1"}}))
 	if e := receive(t, c); e.Type != "system.hello_ack" {
 		t.Fatal(e.Type)
 	}
@@ -65,21 +69,6 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 	batch.Full[0].SampledAt = now
 	peerCount := uint64(1)
 	batch.Full[0].ServiceActivity = []*v1.TelemetryEngineServiceActivity{{EngineID: "e1", ServiceID: "s1", Revision: 1, PeerCount: &peerCount, Peers: []string{"192.0.2.11"}}}
-	post := func() (int, string) {
-		t.Helper()
-		raw, _ := json.Marshal(batch)
-		req, _ := http.NewRequestWithContext(ctx, "POST", server.URL+"/api/v1/agents/metrics", strings.NewReader(string(raw)))
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Authorization", "Bearer "+token)
-		res, err := server.Client().Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return res.StatusCode, read(res)
-	}
-	if status, body := post(); status != 409 {
-		t.Fatal("upload enabled before applied", status, body)
-	}
 	result := v1.Message("node.settings.v3_result", node, auth.Random(), v1.TelemetrySettingsResult{Revision: settings.Settings.Revision, AppliedRevision: settings.Settings.Revision, State: "applied"})
 	result.CorrelationID = ready.MessageID
 	send(tWriter{t, c}, result)
@@ -87,8 +76,8 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 	send(tWriter{t, c}, message)
 	response := receive(t, c)
 	var receipt v1.TelemetryReceipt
-	if response.Type != "node.metrics.receipt" || v1.DecodeTelemetry(response.Payload, &receipt, false) != nil || receipt.State != "rejected" || receipt.ErrorCode != "stale_demand" || receipt.AcceptedCount != 0 {
-		t.Fatal("WSS admitted without lease", response, receipt)
+	if response.Type != "node.metrics.receipt" || v1.DecodeTelemetry(response.Payload, &receipt, false) != nil || receipt.State != "accepted" || receipt.AcceptedCount != 2 {
+		t.Fatal("ordinary WSS was rejected without a viewer lease", response, receipt)
 	}
 	subscription, err := f.gate.SubscribeTelemetry([]string{node})
 	if err != nil {
@@ -106,7 +95,7 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 	send(tWriter{t, c}, message)
 	response = receive(t, c)
 	receipt = v1.TelemetryReceipt{}
-	if response.Type != "node.metrics.receipt" || response.CorrelationID != message.MessageID || v1.DecodeTelemetry(response.Payload, &receipt, false) != nil || receipt.AcceptedCount != 2 {
+	if response.Type != "node.metrics.receipt" || response.CorrelationID != message.MessageID || v1.DecodeTelemetry(response.Payload, &receipt, false) != nil || receipt.DuplicateCount != 2 {
 		t.Fatal(response, receipt)
 	}
 	activity, err := ingress.ServiceActivity(node, time.Now())
@@ -125,9 +114,7 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 	if err != nil || persisted.Inventory == nil || persisted.Inventory.OSName != inventory.OSName {
 		t.Fatal("asset inventory was lost", err)
 	}
-	if status, body := post(); status != 200 || json.Unmarshal([]byte(body), &receipt) != nil || receipt.DuplicateCount != 2 {
-		t.Fatal(status, body)
-	}
+
 	next := *settings.Settings
 	next.CollectionSeconds = 60
 	next.HttpReportSeconds = 30
@@ -151,35 +138,32 @@ func TestTelemetryWSSReadyAndHTTPDedup(t *testing.T) {
 		t.Fatal(history, err)
 	}
 	c.CloseNow()
-	// Management disconnect does not revoke the negotiated bearer upload path.
-	if status, body := post(); status != 200 {
-		t.Fatal(status, body)
-	}
+
 }
 
-func TestTelemetrySSEScopeActivatesGatewayLease(t *testing.T) {
+func TestBrowserMetricScopeActivatesGatewayLease(t *testing.T) {
 	f := setup(t, "admin")
 	node, key := f.enroll()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	recorder, err := monitoring.NewTelemetryRecorder(ctx, f.store, time.Now())
 	if err != nil {
 		t.Fatal(err)
 	}
 	f.gate.ConfigureTelemetry(monitoring.NewTelemetryIngress(recorder))
-	first := f.request("GET", "/api/v1/metrics/events?node="+node, nil, true)
-	defer first.Body.Close()
-	firstReader := bufio.NewReader(first.Body)
-	metricFrame(t, firstReader)
-	second := f.request("GET", "/api/v1/metrics/events?node="+node, nil, true)
-	defer second.Body.Close()
-	metricFrame(t, bufio.NewReader(second.Body))
+	subscribe := func() *websocket.Conn {
+		conn := browserTestSocket(t, f)
+		browserSend(t, conn, browserMessage{Type: "subscribe", Enabled: true, Scope: "node=" + node + "&view=live", Generation: 1})
+		readBrowserMetrics(t, conn)
+		return conn
+	}
+	first, second := subscribe(), subscribe()
 	c, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(f.server.URL, "https")+"/api/v1/agents/ws", &websocket.DialOptions{HTTPClient: f.server.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + f.token(node, key)}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer c.CloseNow()
-	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability}}))
+	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, Capabilities: []string{v1.TelemetryCapability, v1.TelemetryWebSocketCapability}}))
 	if receive(t, c).Type != "system.hello_ack" {
 		t.Fatal("missing hello ack")
 	}
@@ -194,7 +178,7 @@ func TestTelemetrySSEScopeActivatesGatewayLease(t *testing.T) {
 	command := receive(t, c)
 	var demand v1.TelemetryDemand
 	if command.Type != "node.metrics.demand" || v1.DecodeTelemetry(command.Payload, &demand, false) != nil || demand.Validate(settings.SessionGeneration) != nil || !demand.Enabled || demand.DemandRevision != 1 {
-		t.Fatalf("SSE did not activate lease: %+v", command)
+		t.Fatalf("WebSocket did not activate lease: %+v", command)
 	}
 	if f.gate.TelemetryDemand(node).References != 2 {
 		t.Fatal("scope references changed during negotiation")
@@ -202,12 +186,12 @@ func TestTelemetrySSEScopeActivatesGatewayLease(t *testing.T) {
 	waitMode := func(want string) {
 		t.Helper()
 		for i := 0; i < 5; i++ {
-			value := metricFrame(t, firstReader).Items[node]
+			value := readBrowserMetrics(t, first).Items[node]
 			if value.TelemetryControl != nil && value.TelemetryControl.Mode == want {
 				return
 			}
 		}
-		t.Fatalf("SSE did not show %s", want)
+		t.Fatalf("WebSocket did not show %s", want)
 	}
 	waitMode("pending")
 	receipt := v1.Message("node.metrics.demand_result", node, auth.Random(), v1.TelemetryDemandResult{SessionGeneration: settings.SessionGeneration, DemandRevision: demand.DemandRevision, LeaseID: demand.LeaseID, State: "applied", Mode: "realtime"})
@@ -233,17 +217,17 @@ func TestTelemetrySSEScopeActivatesGatewayLease(t *testing.T) {
 			}
 			select {
 			case <-ctx.Done():
-				t.Fatalf("SSE references=%d want=%d", state.References, want)
+				t.Fatalf("WebSocket references=%d want=%d", state.References, want)
 			case <-tick.C:
 			}
 		}
 	}
-	first.Body.Close()
+	first.CloseNow()
 	if state := awaitReferences(1); !state.GraceUntil.IsZero() {
 		t.Fatal("closing one viewer started final-viewer grace", state)
 	}
-	second.Body.Close()
+	second.CloseNow()
 	if state := awaitReferences(0); !state.GraceUntil.After(time.Now()) || state.GraceUntil.After(time.Now().Add(15*time.Second)) {
-		t.Fatal("last real SSE did not enter bounded grace", state)
+		t.Fatal("last real WebSocket did not enter bounded grace", state)
 	}
 }

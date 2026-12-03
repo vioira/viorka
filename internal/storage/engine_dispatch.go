@@ -37,20 +37,34 @@ func (s *Store) ClaimEngineInboundsWithCertificates(ctx context.Context, node st
 }
 
 type engineSessionCapabilities struct {
-	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP bool
+	engineProfile                                                                                                                       string
+	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
 }
 
 func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabilities []string, certificates bool) (*v1.TaskDispatch, error) {
+	profile := ""
+	for _, name := range []string{"realm", "sing-box", "xray"} {
+		if slices.Contains(capabilities, "engine.profile."+name+".v1") {
+			if profile != "" {
+				return nil, auth.ErrInvalid
+			}
+			profile = name
+		}
+	}
 	return s.claimEngine(ctx, node, engineSessionCapabilities{
-		ssOutbound:   slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
-		realmUDP:     slices.Contains(capabilities, v1.RealmUDPCapability),
-		relayProbe:   slices.Contains(capabilities, v1.RelayProbeCapability),
-		ssInbound:    slices.Contains(capabilities, v1.ShadowsocksInboundCapability),
-		hysteria2:    slices.Contains(capabilities, v1.Hysteria2Capability),
-		tuic:         slices.Contains(capabilities, v1.TUICCapability),
-		socks5:       slices.Contains(capabilities, v1.SOCKS5InboundCapability),
-		http:         slices.Contains(capabilities, v1.HTTPInboundCapability),
-		certificates: certificates,
+		engineProfile:  profile,
+		relayAdmission: slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
+		sharedUsers:    slices.Contains(capabilities, v1.EngineUserCapability),
+		singboxUsers:   slices.Contains(capabilities, v1.EngineSingboxUserCapability),
+		ssOutbound:     slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
+		realmUDP:       slices.Contains(capabilities, v1.RealmUDPCapability),
+		relayProbe:     slices.Contains(capabilities, v1.RelayProbeCapability),
+		ssInbound:      slices.Contains(capabilities, v1.ShadowsocksInboundCapability),
+		hysteria2:      slices.Contains(capabilities, v1.Hysteria2Capability),
+		tuic:           slices.Contains(capabilities, v1.TUICCapability),
+		socks5:         slices.Contains(capabilities, v1.SOCKS5InboundCapability),
+		http:           slices.Contains(capabilities, v1.HTTPInboundCapability),
+		certificates:   certificates,
 	})
 }
 
@@ -77,11 +91,59 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	if err != nil {
 		return nil, err
 	}
+	if caps.singboxUsers {
+		batch, err := s.claimSingboxUsers(ctx, tx, node)
+		if err != nil {
+			return nil, err
+		}
+		if batch != nil {
+			return batch, s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: batch.TaskID})
+		}
+	}
 	var d v1.TaskDispatch
 	var encrypted, deadline string
 	var attempt uint64
-	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1 AND (o.requires_certificate=0 OR (?=1 AND n.certificate_capable=1)) AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1)) AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1)) AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1)) AND (o.requires_tuic=0 OR (n.tuic_capable=1 AND ?=1)) AND (o.requires_socks5=0 OR (n.socks5_capable=1 AND ?=1)) AND (o.requires_realm_udp=0 OR (n.realm_udp_capable=1 AND ?=1)) AND (o.requires_http=0 OR (n.http_capable=1 AND ?=1)) AND (?=1 OR NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id)) AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update')) AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?) AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
+	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(
+ SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
+ WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1
+ AND (?='' OR o.operation IN ('engine.recover','engine.stop','engine.uninstall') OR EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.name=?))
+ AND (o.requires_shared_users=0 OR (n.shared_users_capable=1 AND ?=1))
+ AND (o.requires_singbox_users=0 OR (n.singbox_users_capable=1 AND ?=1))
+ AND (o.operation='engine.inspect' OR NOT EXISTS(SELECT 1 FROM singbox_user_jobs b WHERE b.engine_id=o.engine_id AND b.action='sync' AND b.reconciled=0))
+ AND (o.operation!='engine.start' OR o.requires_singbox_users=0 OR NOT EXISTS(SELECT 1 FROM shared_user_grants g
+   WHERE g.engine_id=o.engine_id AND (g.restore_pending=1 OR
+     ((g.observed_present=1 OR EXISTS(SELECT 1 FROM singbox_grant_meters m WHERE m.grant_id=g.id AND m.active=1))
+      AND (g.version!=g.observed_version OR g.desired_present!=g.observed_present)))))
+ AND ((o.requires_relay_admission=0 AND (o.operation!='engine.apply' OR NOT EXISTS(SELECT 1 FROM relay_routes r
+   WHERE r.engine_id=o.engine_id AND (r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND r.deleted=0)))
+   OR (n.relay_admission_capable=1 AND ?=1))
+ AND (o.requires_certificate=0 OR (?=1 AND n.certificate_capable=1))
+ AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1))
+ AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1))
+ AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1))
+ AND (o.requires_tuic=0 OR (n.tuic_capable=1 AND ?=1))
+ AND (o.requires_socks5=0 OR (n.socks5_capable=1 AND ?=1))
+ AND (o.requires_realm_udp=0 OR (n.realm_udp_capable=1 AND ?=1))
+ AND (o.requires_http=0 OR (n.http_capable=1 AND ?=1))
+ AND (?=1 OR NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id))
+ AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id
+   AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update'))
+ AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?)
+ AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1
+ ) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.engineProfile, caps.engineProfile, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
 	if errors.Is(err, sql.ErrNoRows) {
+		if caps.sharedUsers {
+			grant, err := s.claimSharedUser(ctx, tx, node)
+			if grant == nil && err == nil {
+				grant, err = s.claimSharedRecovery(ctx, tx, node)
+			}
+			if err != nil {
+				return nil, err
+			}
+			if grant != nil {
+				return grant, s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: grant.TaskID})
+			}
+		}
 		if changed || checkQueued {
 			return nil, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node}, realtime.Change{Kind: "engines", NodeID: node}, realtime.Change{Kind: "tasks", NodeID: node})
 		}
@@ -139,6 +201,33 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		return err
 	}
 	defer tx.Rollback()
+	var singboxJob bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_user_jobs WHERE task_id=?)`, v.TaskID).Scan(&singboxJob); err != nil {
+		return err
+	}
+	if singboxJob {
+		return s.replySingboxUsers(ctx, tx, node, kind, v)
+	}
+	if v.Engine != nil && v.Engine.SingboxUsers != nil {
+		return auth.ErrInvalid
+	}
+	var shared bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_user_jobs WHERE task_id=?)`, v.TaskID).Scan(&shared); err != nil {
+		return err
+	}
+	if shared {
+		return s.replySharedUser(ctx, tx, node, kind, v)
+	}
+	var recoveryJob bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_recovery_jobs WHERE task_id=?)`, v.TaskID).Scan(&recoveryJob); err != nil {
+		return err
+	}
+	if recoveryJob {
+		return s.replySharedRecovery(ctx, tx, node, kind, v)
+	}
+	if v.Engine != nil && (v.Engine.UserState != nil || v.Engine.UserPage != nil) {
+		return auth.ErrInvalid
+	}
 	var state, id, name, operation, encrypted, creds, snapshot, request string
 	var revision, attempt uint64
 	var draftVersion int64
@@ -300,7 +389,15 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		} else if _, err = tx.ExecContext(ctx, `UPDATE engines SET observed_at=?,observed_revision=?,version=?,status=?,run_intent=? WHERE id=? AND observed_revision<?`, now(), revision, result.Version, result.Status, command.RunIntent, id, revision); err != nil {
 			return err
 		}
+		if name == "sing-box" && (operation == "engine.install" || operation == "engine.apply" || operation == "engine.uninstall") {
+			if _, err := tx.ExecContext(ctx, `UPDATE engines SET singbox_metering=? WHERE id=? AND observed_revision=?`, operation != "engine.uninstall" && command.SingboxMetering, id, revision); err != nil {
+				return err
+			}
+		}
 		if operation == "engine.uninstall" {
+			if _, err = tx.ExecContext(ctx, `UPDATE engines SET last_absent_revision=? WHERE id=? AND last_absent_revision<?`, revision, id, revision); err != nil {
+				return err
+			}
 			if _, err = tx.ExecContext(ctx, `UPDATE subscription_service_links SET invalidated=1 WHERE node_id=? AND engine_id=?`, node, id); err != nil {
 				return err
 			}
@@ -334,7 +431,11 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 			// Only clean pending deletion when the draft itself has not changed since submission.
 			var current int64
 			if err = tx.QueryRowContext(ctx, `SELECT version FROM engine_drafts WHERE engine_id=?`, id).Scan(&current); err != nil {
-				return err
+				if !errors.Is(err, sql.ErrNoRows) || draftVersion != 0 || len(command.Services) != 0 {
+					return err
+				}
+				current = -1
+				err = nil
 			}
 			if current == draftVersion && revision == command.Revision {
 				var targetRevision int64
@@ -408,6 +509,22 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 			return err
 		}
 	} else if operation == "engine.apply" {
+		if command.RelayAdmissionOnly {
+			// Preserve the immutable operation as issued. The confirmed target
+			// describes state and must never replay a past one-shot operation.
+			command.RelayAdmissionOnly = false
+			raw, err := json.Marshal(command)
+			if err != nil {
+				return err
+			}
+			sealed, err := s.sealEngine(id, raw)
+			if err != nil {
+				return err
+			}
+			if _, err = tx.ExecContext(ctx, `UPDATE engine_targets SET command_encrypted=?,requires_relay_admission=? WHERE engine_id=? AND revision=?`, sealed, requiresRelayAdmission(command), id, revision); err != nil {
+				return err
+			}
+		}
 		if _, err = tx.ExecContext(ctx, `UPDATE engine_targets SET sync_error='' WHERE engine_id=? AND revision=?`, id, revision); err != nil {
 			return err
 		}

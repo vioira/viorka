@@ -47,18 +47,19 @@ func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscript
 	}
 	node.ServiceRef = subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
 	node.Name, node.Engine, node.EngineVersion = e.NodeName+" / "+c.Name, e.Name, e.Version
-	view := subscription.ServiceView{EntryType: "direct", ServiceRef: node.ServiceRef, NodeName: e.NodeName, Engine: e.Name, Protocol: node.Protocol, ServiceName: c.Name, Status: "available", PublicHost: node.Host, PublicPort: node.Port, IncompatibleFormats: incompatibleSubscriptionFormats(node)}
+	view := subscription.ServiceView{EntryType: "direct", ServiceRef: node.ServiceRef, NodeName: e.NodeName, Engine: e.Name, Protocol: node.Protocol, ServiceName: c.Name, Status: "available", PublicHost: node.Host, PublicPort: node.Port}
+	describeSubscriptionFormats(&view, node)
 	return view, node, nil
 }
 
-func incompatibleSubscriptionFormats(node subscription.ClientNode) []string {
-	formats := []string{}
+func describeSubscriptionFormats(view *subscription.ServiceView, node subscription.ClientNode) {
+	view.IncompatibleFormats = []string{}
+	view.SingBoxMinVersion = node.SingBoxMinVersion()
 	for _, format := range subscription.Formats() {
 		if !subscription.Compatible(format, node) {
-			formats = append(formats, format)
+			view.IncompatibleFormats = append(view.IncompatibleFormats, format)
 		}
 	}
-	return formats
 }
 
 // SubscriptionCandidates counts matching services, with an opaque cursor over
@@ -124,7 +125,7 @@ func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limi
 			return nil, "", err
 		}
 		for _, e := range engines {
-			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e)
+			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e, landingsOnly)
 			if errors.Is(err, proxy.ErrConflict) || errors.Is(err, proxy.ErrInvalid) || errors.Is(err, auth.ErrNotFound) {
 				continue
 			}
@@ -159,7 +160,7 @@ func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limi
 
 // subscriptionServiceTx returns an explicit state for previously selected
 // services. It never substitutes an unpublished draft or a historic credential.
-func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner string, ref subscription.ServiceRef, invalidated bool) (subscription.ServiceView, *subscription.ClientNode, error) {
+func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, subscriptionID string, ref subscription.ServiceRef, invalidated bool) (subscription.ServiceView, *subscription.ClientNode, error) {
 	view := subscription.ServiceView{EntryType: "direct", ServiceRef: ref, Status: "unavailable", IncompatibleFormats: []string{}}
 
 	e, err := subscriptionEngineTx(ctx, tx, ref)
@@ -186,6 +187,13 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner str
 		return view, nil, nil
 	} else if err != nil {
 		return view, nil, err
+	}
+	shared, err := s.sharedEndpointTx(ctx, tx, e, ref.ServiceID)
+	if err != nil {
+		return view, nil, err
+	}
+	if shared != nil {
+		return s.personalSharedNode(ctx, tx, subscriptionID, shared)
 	}
 	var recovery string
 	err = tx.QueryRowContext(ctx, `SELECT state FROM subscription_restore_engines WHERE engine_id=?`, e.ID).Scan(&recovery)

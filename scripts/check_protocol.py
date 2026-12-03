@@ -80,6 +80,48 @@ reply_schema.validate(reply)
 assert not reply_schema.is_valid(dict(reply, state='accepted')), 'ACK accepted certificate observations'
 assert not reply_schema.is_valid(dict(reply, certificate_inspect_result=dict(certificates=[], privkey_pem='key'))), 'reply accepted private material'
 
+# Shared access tasks and recovery pages must keep credentials confined to ensure.
+user = dict(service_id='svc', grant_id='grant', version=4)
+engine = dict(name='xray', version='26.10.31', revision=3, run_intent='running',
+              allow_unreachable=False, services=[])
+user_task = dict(base, operation='engine.user.change', resource_kind='engine', resource_id='engine', config_sha256='a' * 64,
+                 engine=dict(engine, user_change=dict(user, action='revoke')))
+list_task = dict(user_task, operation='engine.user.list', engine=dict(engine, user_list={}))
+dispatch_schema.validate(user_task)
+dispatch_schema.validate(list_task)
+for invalid in (dict(user_task, operation='engine.apply'),
+                dict(user_task, engine=dict(engine, user_change=dict(user, action='ensure'))),
+                dict(user_task, engine=dict(engine, user_change=dict(user, action='inspect', uuid='00000000-0000-4000-8000-000000000000'))),
+                dict(list_task, engine=dict(engine, user_list=dict(after='grant')))):
+    assert not dispatch_schema.is_valid(invalid), 'invalid shared user command was accepted'
+page_schema = Draft202012Validator({'$ref': '#/$defs/EngineUserPage', '$defs': schema['$defs']})
+page = dict(generation='a' * 32, grants=[dict(user, present=True)])
+page_schema.validate(page)
+assert not page_schema.is_valid(dict(page, grants=[dict(user, present=True, uuid='sensitive')]))
+assert not page_schema.is_valid(dict(page, grants=page['grants'] * 65))
+assert not engine_schema.is_valid(dict(engine, relay_admission_only=True))
+
+# sing-box batches fence a published revision and separate intent from credential versions.
+singbox = dict(engine, name='sing-box', version='1.14.4')
+change = dict(user, credential_version=2, action='ensure', username='alice', password='fixture')
+batch = dict(batch_id='a' * 32, action='sync', changes=[change])
+singbox_task = dict(user_task, operation='engine.singbox.users', engine=dict(singbox, singbox_users=batch))
+dispatch_schema.validate(singbox_task)
+dispatch_schema.validate(dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch_id='a' * 32, action='inspect'))))
+for invalid in (
+    dict(singbox_task, operation='engine.apply'),
+    dict(singbox_task, engine=dict(singbox, revision=0, singbox_users=batch)),
+    dict(singbox_task, engine=dict(singbox, version='1.14.3', singbox_users=batch)),
+    dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, action='inspect'))),
+    dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, changes=[dict(change, action='revoke')]))),
+    dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, changes=[change]*97))),
+):
+    assert not dispatch_schema.is_valid(invalid), 'invalid sing-box batch was accepted'
+plain_service = dict(udp, protocol='socks5', target_host='', target_port=0, shared_users=True)
+engine_schema.validate(dict(singbox, singbox_metering=True, services=[plain_service]))
+assert not engine_schema.is_valid(dict(singbox, services=[plain_service]))
+assert not engine_schema.is_valid(dict(singbox, singbox_metering=True, services=[dict(plain_service, password='fixture')]))
+
 # Legacy proxy.apply example remains valid schema, but is not an authorized M0 operation.
 assert json.loads((root/'api/agent/v1/examples/task.dispatch.json').read_text())['payload']['operation']=='proxy.apply'
 print(f'Agent envelope and typed payload schemas: {len(examples)} examples OK')

@@ -6,7 +6,6 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
-	"github.com/vioira/viorka/internal/realtime"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -14,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/migrations"
 	_ "modernc.org/sqlite"
 )
@@ -104,15 +104,17 @@ func stamp(t time.Time) string                  { return t.UTC().Format(time.RFC
 func now() string           { return at(time.Now()) }
 func at(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
 func (s *Store) migrate(ctx context.Context, path string) error {
-	var legacyHistory int
-	if err := s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='metric_rollups'`).Scan(&legacyHistory); err != nil {
+	var hasReceipts, hasSchema bool
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'),
+		EXISTS(SELECT 1 FROM sqlite_master WHERE name!='schema_migrations' AND name NOT GLOB 'sqlite_*')`).Scan(&hasReceipts, &hasSchema); err != nil {
 		return err
 	}
-	if legacyHistory != 0 {
-		return fmt.Errorf("legacy monitoring database is unsupported; use a new isolated test database; existing data has not been reset")
+	if hasSchema && !hasReceipts {
+		return fmt.Errorf("database schema has no migration receipts; use a fresh database or a snapshot from this schema")
 	}
 
-	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT PRIMARY KEY, sha256 TEXT NOT NULL)`); err != nil {
+	if _, err := s.db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations(version TEXT NOT NULL PRIMARY KEY, sha256 TEXT NOT NULL)`); err != nil {
 		return fmt.Errorf("migration metadata: %w", err)
 	}
 	files, err := migrations.Files.ReadDir(".")
@@ -139,12 +141,7 @@ func (s *Store) migrate(ctx context.Context, path string) error {
 			rows.Close()
 			return err
 		}
-		// Local databases may have recorded the original development filename.
-		// The SQL checksum must still match; do not replay or rewrite its history.
-		if name == "0002_m0.up.sql" {
-			name = "0002_auth_and_task_leases.up.sql"
-		}
-		if known[name] != hash {
+		if want, ok := known[name]; !ok || want != hash {
 			rows.Close()
 			return fmt.Errorf("unknown or modified migration %s", name)
 		}
@@ -155,20 +152,24 @@ func (s *Store) migrate(ctx context.Context, path string) error {
 	if err != nil {
 		return err
 	}
-	var existingTables int
-	if err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name!='schema_migrations'`).Scan(&existingTables); err != nil {
-		return err
+	if hasSchema && len(applied) == 0 {
+		return fmt.Errorf("database schema has no migration receipts; use a fresh database or a snapshot from this schema")
 	}
-	if existingTables > 0 && len(applied) < len(known) {
+	for _, file := range files[:len(applied)] {
+		if !applied[file.Name()] {
+			return fmt.Errorf("database migration receipts are out of order: missing %s", file.Name())
+		}
+	}
+	if hasSchema && len(applied) < len(files) {
 		if err = s.Backup(ctx, path+".before-"+time.Now().UTC().Format("20060102T150405.000000000")+".bak"); err != nil {
 			return err
 		}
 	}
-	for _, f := range files {
-		if applied[f.Name()] {
-			continue
+	for _, f := range files[len(applied):] {
+		b, err := migrations.Files.ReadFile(f.Name())
+		if err != nil {
+			return err
 		}
-		b, _ := migrations.Files.ReadFile(f.Name())
 		tx, e := s.db.BeginTx(ctx, nil)
 		if e != nil {
 			return e

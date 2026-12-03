@@ -114,7 +114,7 @@ export default function PanelLayout({
             onNavigate={async (path) => {
               await navigate(path);
               setMenuOpen(false);
-              document.getElementById('panel-content')?.focus();
+              document.getElementById('panel-content')?.focus({ preventScroll: true });
             }}
           />
           <div className="mt-auto flex shrink-0 justify-center px-4 pb-5 pt-3" aria-busy={pending}>
@@ -221,7 +221,7 @@ export default function PanelLayout({
               return;
             }
             await navigate(path);
-            document.getElementById('panel-content')?.focus();
+            document.getElementById('panel-content')?.focus({ preventScroll: true });
           }}
           onOpenMenu={() => setMenuOpen(true)}
         />

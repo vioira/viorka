@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -46,7 +47,7 @@ func engineAccess(ctx context.Context, q engineQuery, actor, node string, manage
 	return nil
 }
 
-const engineColumns = `(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
+const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
  WHEN n.state='online' AND (n.engine_capable=0 OR n.os!='linux' OR n.arch NOT IN ('amd64','arm64')) THEN 'unsupported'
  WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'pending' END
  FROM subscription_restore_engines r JOIN nodes n ON n.id=e.node_id LEFT JOIN tasks t ON t.id=r.task_id
@@ -58,7 +59,7 @@ const engineColumns = `(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.RealmUDPCapable, &e.CertificateCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}
@@ -116,7 +117,7 @@ func (s *Store) Engines(ctx context.Context, actor, node string) ([]proxy.Engine
 		return nil, err
 	}
 	for i := range items {
-		if err = resolveDraftReferences(ctx, s.db, &items[i].Draft); err != nil {
+		if err = s.readEngineDetails(ctx, &items[i]); err != nil {
 			return nil, err
 		}
 	}
@@ -130,11 +131,82 @@ func (s *Store) Engine(ctx context.Context, actor, id string) (proxy.Engine, err
 	if err = engineAccess(ctx, s.db, actor, e.NodeID, false); err != nil {
 		return proxy.Engine{}, err
 	}
-	if err = resolveDraftReferences(ctx, s.db, &e.Draft); err != nil {
+	if err = s.readEngineDetails(ctx, &e); err != nil {
 		return proxy.Engine{}, err
 	}
 	return e, nil
 }
+func (s *Store) readEngineDetails(ctx context.Context, engine *proxy.Engine) error {
+	if err := resolveDraftReferences(ctx, s.db, &engine.Draft); err != nil {
+		return err
+	}
+	if engine.Name != "xray" && !engine.SingboxMetering {
+		return nil
+	}
+	if engine.Name == "sing-box" && engine.SingboxMetering {
+		return s.readSingboxGrantDetails(ctx, engine)
+	}
+	// Count only identities attached to a personal subscription. A quota
+	// suspension confirmed by the node is neither an active nor a pending grant.
+	rows, err := s.db.QueryContext(ctx, `SELECT svc.service_id,
+ count(CASE WHEN g.desired_present=1 AND g.observed_present=1 AND g.observed_version=g.version AND g.observed_revision=? AND g.restore_pending=0 AND g.last_error='' THEN 1 END),
+ count(CASE WHEN g.id IS NOT NULL AND (g.version!=g.observed_version OR g.desired_present!=g.observed_present OR g.observed_revision!=? OR g.restore_pending=1 OR g.last_error!='') THEN 1 END)
+ FROM shared_user_services svc LEFT JOIN shared_user_grants g ON g.engine_id=svc.engine_id AND g.service_id=svc.service_id AND g.linked=1
+ WHERE svc.engine_id=? GROUP BY svc.service_id`, engine.ObservedRevision, engine.ObservedRevision, engine.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	engine.SharedGrants = make(map[string]proxy.SharedGrantCount)
+	for rows.Next() {
+		var service string
+		var count proxy.SharedGrantCount
+		if err := rows.Scan(&service, &count.Confirmed, &count.Pending); err != nil {
+			return err
+		}
+		engine.SharedGrants[service] = count
+	}
+	return rows.Err()
+}
+
+func (s *Store) readSingboxGrantDetails(ctx context.Context, engine *proxy.Engine) error {
+	pending, err := singboxGrantsPending(ctx, s.db, engine.ID, "")
+	if err != nil {
+		return err
+	}
+	engine.SingboxMeteringDrained = !pending
+	rows, err := s.db.QueryContext(ctx, `WITH grant_state AS (
+	 SELECT svc.service_id, g.linked=1 AND g.desired_present=1 AS wanted,
+	   g.observed_present=1 AND g.observed_version=g.version AND g.observed_revision=? AND g.restore_pending=0 AND g.last_error='' AS applied,
+	   m.sampled_at>=? AS measured,
+	   (g.observed_present=1 AND (g.desired_present=0 OR g.linked=0)) OR EXISTS (
+	      SELECT 1 FROM singbox_grant_meters tail WHERE tail.grant_id=g.id AND tail.retired=1 AND tail.settled=0) AS withdrawing
+	 FROM shared_user_services svc
+	 LEFT JOIN shared_user_grants g ON g.engine_id=svc.engine_id AND g.service_id=svc.service_id
+	 LEFT JOIN singbox_grant_meters m ON m.grant_id=g.id AND m.active=1 AND m.credential_version=g.credential_version AND m.intent_version=g.version AND m.base_revision=?
+	 WHERE svc.engine_id=?
+	)
+	SELECT service_id, count(CASE WHEN wanted AND applied AND measured THEN 1 END),
+	 count(CASE WHEN wanted AND NOT applied THEN 1 END),
+	 count(CASE WHEN wanted AND applied AND NOT coalesce(measured,false) THEN 1 END),
+	 count(CASE WHEN withdrawing THEN 1 END) FROM grant_state GROUP BY service_id`,
+		engine.ObservedRevision, at(time.Now().Add(-quotaMeterMaxAge)), engine.ObservedRevision, engine.ID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	engine.SharedGrants = make(map[string]proxy.SharedGrantCount)
+	for rows.Next() {
+		var service string
+		var count proxy.SharedGrantCount
+		if err := rows.Scan(&service, &count.Confirmed, &count.Pending, &count.MeterPending, &count.WithdrawPending); err != nil {
+			return err
+		}
+		engine.SharedGrants[service] = count
+	}
+	return rows.Err()
+}
+
 func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.Draft) (proxy.Draft, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -199,6 +271,9 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	if err = proxy.ValidateDraft(e.Name, d); err != nil {
 		return proxy.Draft{}, err
 	}
+	if err = recordSharedModes(ctx, tx, actor, e, d); err != nil {
+		return proxy.Draft{}, err
+	}
 	if d.Routing != nil {
 		command := v1.EngineCommand{Name: e.Name}
 		for _, service := range d.Services {
@@ -256,8 +331,7 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		}
 		reserved = append(reserved, old)
 	}
-	// Check the shared reservation space, including legacy proxy/relay listeners.
-	rows, err := tx.QueryContext(ctx, `SELECT listen_host,listen_port,network FROM engine_port_reservations WHERE node_id=? AND engine_id!=? UNION ALL SELECT listen_host,listen_port,'tcp' FROM proxy_services WHERE node_id=? UNION ALL SELECT listen_host,listen_port,'tcp' FROM relay_rules WHERE source_node_id=?`, e.NodeID, id, e.NodeID, e.NodeID)
+	rows, err := tx.QueryContext(ctx, `SELECT listen_host,listen_port,network FROM engine_port_reservations WHERE node_id=? AND engine_id!=?`, e.NodeID, id)
 	if err != nil {
 		return proxy.Draft{}, err
 	}

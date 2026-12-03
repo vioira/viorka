@@ -11,7 +11,7 @@ it('keeps missing telemetry unknown and rejects retired payloads', () => {
   expect(bytes(0)).toBe('0 B');
   expect(bytes(undefined)).toBe('未知');
 });
-it('allows a newer REST refresh to supersede disconnected SSE', () => {
+it('allows a newer REST refresh to supersede disconnected WebSocket', () => {
   const newer = { ...snapshot, received_at: '2026-11-03T00:01:00Z' };
   expect(newerMonitoring(snapshot, newer)).toBe(newer);
   expect(newerMonitoring(newer, snapshot)).toBe(newer);

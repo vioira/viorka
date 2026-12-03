@@ -105,7 +105,8 @@ func (s *Store) openPayload(aad, encoded string) ([]byte, error) {
 func checkSecretTables(ctx context.Context, db *sql.DB, tableQuery string) error {
 	for _, check := range []struct{ table, query, name string }{
 		{"alert_channels", "SELECT EXISTS(SELECT 1 FROM alert_channels WHERE secret_encrypted!='')", "notification"},
-		{"member_subscriptions", "SELECT EXISTS(SELECT 1 FROM member_subscriptions WHERE token_encrypted!='')", "member subscription"},
+		{"shared_user_grants", "SELECT EXISTS(SELECT 1 FROM shared_user_grants WHERE credential_encrypted!='')", "shared grant"},
+		{"config_revisions", "SELECT EXISTS(SELECT 1 FROM config_revisions WHERE resource_kind='shared_user' AND desired_json!='')", "shared grant revision"},
 		{"certificate_versions", "SELECT EXISTS(SELECT 1 FROM certificate_versions WHERE privkey_encrypted!='')", "certificate"},
 	} {
 		var exists bool

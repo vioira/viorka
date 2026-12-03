@@ -82,6 +82,7 @@ func setupConfiguredMiddleware(t *testing.T, role string, telemetryEnabled bool,
 		ingress = monitoring.NewTelemetryIngress(recorder)
 		ingress.ConfigureDailyTraffic(s)
 		ingress.ConfigureUptime(s)
+		ingress.ConfigureServiceUsage(s)
 		gate.ConfigureTelemetry(ingress)
 	}
 
@@ -348,31 +349,10 @@ func TestForgedNodeAndTLSMismatch(t *testing.T) {
 		t.Fatal("untrusted TLS accepted")
 	}
 }
-func TestSSERequiresSessionAndStopsOnLogout(t *testing.T) {
+func TestRetiredPrivateEventRoutes(t *testing.T) {
 	f := setup(t, "admin")
-	res := f.request("GET", "/api/v1/events", nil, false)
-	if res.StatusCode != 401 {
-		t.Fatal(read(res))
-	}
-	res.Body.Close()
-	res = f.request("GET", "/api/v1/events", nil, true)
-	defer res.Body.Close()
-	buf := make([]byte, len("event: snapshot\ndata: {}\n\n"))
-	if _, err := io.ReadFull(res.Body, buf); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(buf), "snapshot") {
-		t.Fatal(string(buf))
-	}
-	if err := f.users.Logout(context.Background(), f.cookie.Value); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() { _, err := io.Copy(io.Discard, res.Body); done <- err }()
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("SSE kept revoked session")
+	for _, path := range []string{"/api/v1/events", "/api/v1/metrics/events"} {
+		expectStatus(t, f.request("GET", path, nil, true), 404)
 	}
 }
 

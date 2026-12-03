@@ -34,7 +34,7 @@ func TestPrivateServiceActivityNegotiationHistoryAndExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = ingress.Receive(t.Context(), batch.NodeID, session, "gen", raw, http, now)
+		_, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, http, now)
 		return err
 	}
 	activate(false)
@@ -88,5 +88,49 @@ func TestPrivateServiceActivityNegotiationHistoryAndExpiry(t *testing.T) {
 	reset, err := ingress.ServiceActivity(batch.NodeID, now)
 	if err != nil || len(reset.Services) != 0 {
 		t.Fatal(reset, err)
+	}
+}
+
+func TestUserTrafficRequiresNegotiationAndStaysPrivate(t *testing.T) {
+	batch, now := ingressFixture(t)
+	recorder, err := NewTelemetryRecorder(t.Context(), &telemetryMemoryRepo{}, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress := NewTelemetryIngress(recorder)
+	session := strings.Repeat("a", 64)
+	const grant = "private-grant"
+	batch.Full[0].UserTraffic = []*v1.TelemetryEngineUserTraffic{{
+		EngineID: "xray", ServiceID: "entry", GrantID: grant, Version: 1, Generation: strings.Repeat("b", 32), Uplink: 100, Downlink: 72,
+	}}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, capable := range []bool{false, true} {
+		if err := ingress.Activate(batch.NodeID, session, "gen", now.Add(time.Hour), v1.DefaultTelemetrySettings(), now, TelemetryCapabilities{UserTraffic: capable}); err != nil {
+			t.Fatal(err)
+		}
+		if !capable {
+			for _, http := range []bool{false, true} {
+				if _, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, http, now); !errors.Is(err, v1.ErrTelemetryPayload) {
+					t.Fatalf("unnegotiated upload over http=%t: %v", http, err)
+				}
+			}
+			continue
+		}
+		if _, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, true, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, summary := range []bool{false, true} {
+		view, err := ingress.Live(batch.NodeID, now, Cursor{}, false, summary)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out, err := json.Marshal(view)
+		if err != nil || strings.Contains(string(out), grant) || strings.Contains(string(out), "user_traffic") {
+			t.Fatalf("unexpected private meter in live view: %v", err)
+		}
 	}
 }

@@ -1,6 +1,3 @@
-import type { Session } from './auth';
-import { ApiError, apiRequest } from './client';
-
 export const billingPeriods = {
   1: '月',
   3: '季',
@@ -39,21 +36,4 @@ export function isNodeBilling(value: unknown): value is NodeBilling {
     billingCurrencies.includes(b.currency) &&
     (b.currency === 'JPY' ? /^\d+$/ : /^\d+(\.\d{1,2})?$/).test(b.price)
   );
-}
-
-export async function saveNodeBilling(
-  id: string,
-  update: Omit<NodeBilling, 'revision'> & { expected_revision: number },
-  session: Session,
-  signal?: AbortSignal,
-) {
-  const result = await apiRequest<unknown>(`/nodes/${encodeURIComponent(id)}/billing`, {
-    method: 'PUT',
-    csrfToken: session.csrf_token,
-    json: update,
-    signal,
-  });
-  if (!isNodeBilling(result))
-    throw new ApiError('费用配置响应无效，请重新读取。', 'invalid-response');
-  return result;
 }

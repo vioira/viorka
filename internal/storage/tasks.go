@@ -90,7 +90,16 @@ func (s *Store) NextAgentTaskDeadline(ctx context.Context, node string, after ti
  SELECT min(lease_until) AS due FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?
  UNION ALL SELECT min(deadline_at) FROM tasks WHERE node_id=? AND state IN ('queued','dispatched','accepted','running') AND deadline_at>?
  UNION ALL SELECT min(next_retry_at) FROM certificate_deployments WHERE node_id=? AND active_task_id='' AND attempts<10 AND next_retry_at>?
- ) AS wakeups`, node, cutoff, node, cutoff, node, cutoff).Scan(&due)
+ UNION ALL SELECT min(g.next_check) FROM shared_user_grants g JOIN engines e ON e.id=g.engine_id JOIN nodes n ON n.id=e.node_id
+ WHERE e.node_id=? AND ((e.name='xray' AND n.shared_users_capable=1) OR (e.name='sing-box' AND n.singbox_users_capable=1 AND e.singbox_metering=1))
+ AND g.restore_pending=0 AND g.next_check>? AND
+ (g.linked=1 OR g.observed_present=1 OR g.observed_version!=g.version)
+ UNION ALL SELECT min(j.next_check) FROM singbox_user_jobs j JOIN engines e ON e.id=j.engine_id JOIN nodes n ON n.id=e.node_id
+ WHERE e.node_id=? AND n.singbox_users_capable=1 AND j.action='sync' AND j.reconciled=0 AND j.next_check>?
+ UNION ALL SELECT min(p.next_check) FROM singbox_meter_collection p JOIN engines e ON e.id=p.engine_id JOIN nodes n ON n.id=e.node_id
+ WHERE e.node_id=? AND n.singbox_users_capable=1 AND p.next_check>?
+ AND EXISTS(SELECT 1 FROM singbox_grant_meters m WHERE m.engine_id=e.id AND m.retired=1 AND m.settled=0)
+ ) AS wakeups`, node, cutoff, node, cutoff, node, cutoff, node, cutoff, node, cutoff, node, cutoff).Scan(&due)
 	if err != nil || !due.Valid {
 		return time.Time{}, err
 	}

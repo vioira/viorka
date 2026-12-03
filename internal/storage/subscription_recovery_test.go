@@ -19,7 +19,7 @@ func restoredSubscriptionFixture(t *testing.T) (*Store, subscription.Subscriptio
 	t.Helper()
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	item, _, err := s.SaveSubscription(ctx, "admin", "", edit)
+	item, _, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}

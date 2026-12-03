@@ -59,7 +59,7 @@ type telemetryLiveCache struct {
 func newTelemetryLiveCache() *telemetryLiveCache {
 	return &telemetryLiveCache{entries: map[string]telemetryLiveEntry{}}
 }
-func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, settings v1.TelemetrySettings, floor [3]uint64) (telemetryLiveEntry, error) {
+func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, settings v1.TelemetrySettings, floor [3]uint64, persistedHostAt int64) (telemetryLiveEntry, error) {
 	old, exists := c.entries[batch.NodeID]
 	if !exists && len(c.entries) >= MaxNodes {
 		return telemetryLiveEntry{}, ErrTelemetryOverloaded
@@ -119,7 +119,13 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 		}
 	}
 	for _, sample := range batch.Full {
-		if sample.Sequence >= floor[1] && sample.Sequence > next.groupSequence[1] {
+		if sample.UserTrafficOnly {
+			continue
+		}
+		// After restart the durable full watermark can belong to a meter page.
+		// Restore the actual last host observation without adding a chart point.
+		restoreHost := snapshot.Full == nil && persistedHostAt != 0 && sample.SampledAt.UnixMilli() == persistedHostAt
+		if (sample.Sequence >= floor[1] || restoreHost) && sample.Sequence > next.groupSequence[1] {
 			next.groupSequence[1] = sample.Sequence
 			snapshot.Full = telemetryFullView(sample)
 			snapshot.FullReceivedAt = now
@@ -258,11 +264,15 @@ func telemetryFastValues(f *v1.TelemetryFast) map[string]float64 {
 }
 
 // Durable history watermarks also fence the ephemeral live cache after restart.
-func (r *TelemetryRecorder) watermarks(node, run string) [3]uint64 {
+func (r *TelemetryRecorder) watermarks(node, run string) ([3]uint64, int64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out [3]uint64
+	var hostAt int64
 	if n := r.nodes[node]; n != nil {
+		if n.data.System != nil {
+			hostAt = n.data.System.SampledAt
+		}
 		for _, c := range n.data.Checkpoints {
 			if c.RunID != run {
 				continue
@@ -277,7 +287,7 @@ func (r *TelemetryRecorder) watermarks(node, run string) [3]uint64 {
 			}
 		}
 	}
-	return out
+	return out, hostAt
 }
 
 // Control status reports acknowledgment separately from viewer demand and data

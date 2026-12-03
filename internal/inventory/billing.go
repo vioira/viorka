@@ -19,29 +19,25 @@ type Billing struct {
 	ExpiresAt    *string `json:"expires_at,omitempty" format:"date-time"`
 }
 type BillingUpdate struct {
-	ExpectedRevision int64      `json:"expected_revision" minimum:"1"`
-	Price            *string    `json:"price,omitempty" maxLength:"22"`
-	Currency         string     `json:"currency,omitempty" enum:"CNY,USD,EUR,JPY"`
-	PeriodMonths     *int       `json:"period_months,omitempty" enum:"1,3,6,12,24,36,48,60"`
-	ExpiresAt        *time.Time `json:"expires_at,omitempty" doc:"Legacy explicit expiry, precise to the minute."`
-	ExpiresOn        *string    `json:"expires_on,omitempty" format:"date" doc:"Rental expiry date. Resolved at 23:59:59 in time_zone."`
-	TimeZone         string     `json:"time_zone,omitempty" maxLength:"128" doc:"IANA time zone for expires_on."`
-	KeepExpiry       bool       `json:"keep_expiry,omitempty" doc:"Preserve the stored instant when updating fees only."`
+	ExpectedRevision int64   `json:"expected_revision" minimum:"1"`
+	Price            *string `json:"price,omitempty" maxLength:"22"`
+	Currency         string  `json:"currency,omitempty" enum:"CNY,USD,EUR,JPY"`
+	PeriodMonths     *int    `json:"period_months,omitempty" enum:"1,3,6,12,24,36,48,60"`
+	ExpiresOn        *string `json:"expires_on,omitempty" format:"date" doc:"Rental expiry date. Resolved at 23:59:59 in time_zone."`
+	TimeZone         string  `json:"time_zone,omitempty" maxLength:"128" doc:"IANA time zone for expires_on."`
+	KeepExpiry       bool    `json:"keep_expiry,omitempty" doc:"Preserve the stored instant when updating fees only."`
 }
 
 var decimalPrice = regexp.MustCompile(`^[0-9]{1,19}(\.[0-9]{1,2})?$`)
 
 func (v BillingUpdate) ExpiryInstant() (*time.Time, error) {
 	if v.ExpiresOn == nil {
-		if v.TimeZone != "" || (v.KeepExpiry && v.ExpiresAt != nil) {
+		if v.TimeZone != "" {
 			return nil, auth.ErrInvalid
 		}
-		if t := v.ExpiresAt; t != nil && (t.UTC().Year() < 1 || t.UTC().Year() > 9999 || t.Second() != 0 || t.Nanosecond() != 0) {
-			return nil, auth.ErrInvalid
-		}
-		return v.ExpiresAt, nil
+		return nil, nil
 	}
-	if v.KeepExpiry || v.ExpiresAt != nil || v.TimeZone == "" || v.TimeZone == "Local" || len(v.TimeZone) > 128 {
+	if v.KeepExpiry || v.TimeZone == "" || v.TimeZone == "Local" || len(v.TimeZone) > 128 {
 		return nil, auth.ErrInvalid
 	}
 	loc, err := time.LoadLocation(v.TimeZone)

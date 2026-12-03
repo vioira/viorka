@@ -25,21 +25,10 @@ func TestMetricListScopeAndCurrentDays(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, "UPDATE nodes SET state='disabled' WHERE id='b'"); err != nil {
 		t.Fatal(err)
 	}
-	for _, scope := range []struct {
-		through string
-		ids     []string
-	}{
-		{"", []string{"b", "missing", "a"}},
-		{"b", nil},
-	} {
-		rows, err := s.MetricNodeStates(ctx, scope.through, scope.ids)
-		if err != nil {
-			t.Fatal(err)
-		}
-		want := []inventory.NodeState{{ID: "a", State: "pending"}, {ID: "b", State: "disabled"}}
-		if !slices.Equal(rows, want) {
-			t.Fatal(rows)
-		}
+	rows, err := s.MetricNodeStates(ctx, []string{"b", "missing", "a"})
+	want := []inventory.NodeState{{ID: "a", State: "pending"}, {ID: "b", State: "disabled"}}
+	if err != nil || !slices.Equal(rows, want) {
+		t.Fatal(rows, err)
 	}
 	local := time.FixedZone("UTC+8", 8*60*60)
 	midnight := time.Date(2026, 11, 14, 0, 0, 0, 0, local)

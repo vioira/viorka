@@ -54,9 +54,15 @@ func MaskTemplateNodes(nodes []ClientNode) []ClientNode {
 		preview.ServiceRef = node.ServiceRef
 		preview.Name = node.Name
 		preview.Protocol, preview.Method = node.Protocol, node.Method
+		preview.SharedUsers = node.SharedUsers
 		preview.Username, preview.Password = "example-user", "example-password"
 		if size := v1.ShadowsocksKeySize(node.Method); size > 0 {
-			preview.Password = base64.StdEncoding.EncodeToString(make([]byte, size))
+			key := make([]byte, size)
+			preview.Password = base64.StdEncoding.EncodeToString(key)
+			if node.usesShadowsocksIdentityHeader() {
+				key[0] = 1
+				preview.Password += ":" + base64.StdEncoding.EncodeToString(key)
+			}
 		}
 		preview.Engine = node.Engine
 		preview.EngineVersion = node.EngineVersion

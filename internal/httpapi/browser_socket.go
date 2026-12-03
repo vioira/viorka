@@ -97,7 +97,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
 		value, err := a.Settings.Get(checkCtx)
-		return err == nil && value.SSE
+		return err == nil && value.RealtimeUpdates
 	}
 	actor := session.User.ID
 	metrics := browserMetrics{a: a}

@@ -295,7 +295,7 @@ func TestBrowserMetricsFiltersCachedTCPProbes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if receipt, err := ingress.Receive(ctx, node, session, "g", raw, true, now); err != nil || receipt.State != "accepted" {
+	if receipt, err := ingress.ReceiveWebSocket(ctx, node, session, "g", raw, false, now); err != nil || receipt.State != "accepted" {
 		t.Fatal(receipt, err)
 	}
 	c := browserTestSocket(t, f)

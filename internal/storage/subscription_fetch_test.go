@@ -12,7 +12,7 @@ import (
 func TestSubscriptionFinalAccessAfterRotation(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	item, original, err := s.SaveSubscription(ctx, "admin", "", edit)
+	item, original, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
 		t.Fatal(err)
 	}

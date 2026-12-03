@@ -117,9 +117,14 @@ func TestStreamingAndSecurityContracts(t *testing.T) {
 	if _, ok := ws.Security[0]["agentBearer"]; !ok || ws.Responses["101"] == nil {
 		t.Fatal("missing WebSocket handshake contract")
 	}
-	events := doc.Paths["/api/v1/events"].Get
+	events := doc.Paths["/api/v1/status/events"].Get
 	if events.Responses["200"].Content["text/event-stream"] == nil {
 		t.Fatal("missing SSE media type")
+	}
+	for _, retired := range []string{"/api/v1/events", "/api/v1/metrics/events"} {
+		if doc.Paths[retired] != nil {
+			t.Fatal("retired event path remains documented", retired)
+		}
 	}
 	task := doc.Paths["/api/v1/nodes/{id}/tasks"].Post
 	if _, ok := task.Security[0]["cookieAuth"]; !ok {

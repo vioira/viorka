@@ -50,7 +50,7 @@ func (s *Store) SubscriptionRecoveries(ctx context.Context, actor, after string,
 	}
 	items := make([]subscription.RestoreStatus, 0, len(ids))
 	for _, id := range ids {
-		v, err := s.SubscriptionRecovery(ctx, actor, id)
+		v, err := s.subscriptionRecovery(ctx, actor, id, false)
 		if err != nil {
 			return nil, "", err
 		}
@@ -89,6 +89,11 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	if e.Ownership != "managed" || e.Name != observed.Command.Name {
 		return subscription.ErrConflict
 	}
+	if observed.Command.Name == "sing-box" && observed.Command.UsesSharedUsers() {
+		// Base configuration alone cannot prove the credentials in a node's
+		// local ledger after the Panel was restored from an older backup.
+		return subscription.ErrConflict
+	}
 	oldTarget, err := s.readTarget(ctx, tx, id)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
@@ -98,10 +103,11 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 		return err
 	}
 	command := *observed.Command
+	command.RelayAdmissionOnly = false
 	draft := proxy.Draft{Version: e.Draft.Version, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
 	credentials := map[string]engineCredential{}
 	for _, service := range command.Services {
-		v := proxy.Service{CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
+		v := proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
 		for _, old := range oldTarget.Draft.Services {
 			if old.ID == service.ID {
 				v.PublicHost, v.PublicPort = old.PublicHost, old.PublicPort
@@ -113,7 +119,12 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 				break
 			}
 		}
-		if savedMasks[service.ID] && service.Enabled {
+		if command.Name == "realm" && service.AdmissionBlocked && !savedMasks[service.ID] {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO quota_service_masks(engine_id,service_id) VALUES(?,?) ON CONFLICT DO NOTHING`, id, service.ID); err != nil {
+				return err
+			}
+		}
+		if savedMasks[service.ID] && service.Enabled && !service.AdmissionBlocked {
 			// This authenticated observation supersedes the snapshot. A still-
 			// exhausted allocation must submit a fresh disable revision.
 			if _, err := tx.ExecContext(ctx, `DELETE FROM quota_service_masks WHERE engine_id=? AND service_id=?`, id, service.ID); err != nil {
@@ -216,7 +227,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	if err = s.writeTarget(ctx, tx, target, false); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,status=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),observed_at=? WHERE id=? AND node_id=?`, command.Version, observed.Status, command.RunIntent, command.Revision, command.Revision, now(), id, node); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,status=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),observed_at=?,singbox_metering=? WHERE id=? AND node_id=?`, command.Version, observed.Status, command.RunIntent, command.Revision, command.Revision, now(), command.SingboxMetering, id, node); err != nil {
 		return err
 	}
 	// Invalidate a draft that was loaded before adoption without replacing it.
@@ -237,6 +248,11 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE subscription_restore_engines SET state='matched',reason=CASE WHEN reason='reenrollment' THEN 'restore' ELSE reason END,observed_revision=?,draft_needs_review=? WHERE engine_id=?`, command.Revision, needsReview, id); err != nil {
 		return err
+	}
+	if command.Name == "xray" && (e.SharedUsersCapable || command.UsesSharedUsers()) {
+		if err = restartSharedRecoveryScan(ctx, tx, id, time.Time{}); err != nil {
+			return err
+		}
 	}
 	return audit(ctx, tx, actor, "subscription.recovery.adopt", "engine", id)
 }
@@ -271,6 +287,9 @@ func recoveryAccessTx(ctx context.Context, tx *sql.Tx, actor, engine string, exp
 }
 
 func (s *Store) SubscriptionRecovery(ctx context.Context, actor, engine string) (subscription.RestoreStatus, error) {
+	return s.subscriptionRecovery(ctx, actor, engine, true)
+}
+func (s *Store) subscriptionRecovery(ctx context.Context, actor, engine string, includeOrphans bool) (subscription.RestoreStatus, error) {
 	var view subscription.RestoreStatus
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -299,6 +318,9 @@ func (s *Store) SubscriptionRecovery(ctx context.Context, actor, engine string) 
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return view, err
 		}
+	}
+	if err = readSharedRecoveryScan(ctx, tx, engine, includeOrphans, &view); err != nil {
+		return view, err
 	}
 	view.Services = []subscription.RestoreService{}
 	view.Changes = []subscription.RestoreChange{}
@@ -494,6 +516,9 @@ func (s *Store) ConfirmSubscriptionEndpoint(ctx context.Context, actor, engine, 
 }
 
 func (s *Store) matchRestoredEngine(ctx context.Context, tx *sql.Tx, recoveryActor, node, id string, observed *v1.EngineRecovery) error {
+	if observed.Command.Name == "sing-box" && observed.Command.UsesSharedUsers() {
+		return nil
+	}
 	// Only an identical last successful command can be adopted without a
 	// separate review. A pending target from the snapshot is never applied.
 	var baselineSealed string

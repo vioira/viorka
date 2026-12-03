@@ -68,7 +68,7 @@
           "items": {
             "type": "string"
           },
-          "maxItems": 32,
+          "maxItems": 40,
           "description": "engine.certificate.v1 declares support for certificate.sync, certificate.inspect and versioned panel certificates."
         },
         "os": {
@@ -221,7 +221,10 @@
                   "engine.uninstall",
                   "engine.apply",
                   "engine.inspect",
-                  "engine.recover"
+                  "engine.recover",
+                  "engine.user.change",
+                  "engine.user.list",
+                  "engine.singbox.users"
                 ]
               }
             }
@@ -423,6 +426,91 @@
               "required": [
                 "certificate_inspect"
               ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "engine.user.change"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "required": [
+                  "user_change"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "engine": {
+                "not": {
+                  "required": [
+                    "user_change"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "engine.user.list"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "required": [
+                  "user_list"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "engine": {
+                "not": {
+                  "required": [
+                    "user_list"
+                  ]
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "operation": {
+                "const": "engine.singbox.users"
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "engine": {
+                "required": [
+                  "singbox_users"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "engine": {
+                "properties": {
+                  "singbox_users": false
+                }
+              }
             }
           }
         }
@@ -1232,6 +1320,18 @@
             "$ref": "#/$defs/TelemetryEngineServiceActivity"
           },
           "maxItems": 96
+        },
+        "user_traffic_only": {
+          "type": "boolean",
+          "const": true,
+          "description": "A user counter observation on the full sequence. Excludes host observations."
+        },
+        "user_traffic": {
+          "type": "array",
+          "maxItems": 96,
+          "items": {
+            "$ref": "#/$defs/TelemetryEngineUserTraffic"
+          }
         }
       },
       "required": [
@@ -1338,6 +1438,14 @@
             "$ref": "#/$defs/TelemetryDailyTraffic"
           },
           "maxItems": 16
+        },
+        "history": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/TelemetryHistoryBucket"
+          },
+          "minItems": 1,
+          "maxItems": 16
         }
       },
       "required": [
@@ -1369,6 +1477,11 @@
               "minItems": 1
             }
           }
+        },
+        {
+          "required": [
+            "history"
+          ]
         }
       ]
     },
@@ -1619,6 +1732,10 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "websocket_only": {
+          "type": "boolean",
+          "description": "Requires node.telemetry.wss.v1. Normal and realtime reports share the management connection."
+        },
         "session_generation": {
           "type": "string",
           "minLength": 1,
@@ -1655,6 +1772,12 @@
         "service_activity": {
           "type": "boolean",
           "description": "Enables engine.service.activity.v1 for this telemetry session."
+        },
+        "user_traffic": {
+          "type": "boolean"
+        },
+        "history_replay": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -1865,6 +1988,12 @@
           "not": {
             "pattern": "[^!-~]|:"
           }
+        },
+        "shared_users": {
+          "type": "boolean"
+        },
+        "admission_blocked": {
+          "type": "boolean"
         }
       },
       "allOf": [
@@ -1893,8 +2022,7 @@
             },
             "then": {
               "required": [
-                "method",
-                "password"
+                "method"
               ],
               "properties": {
                 "target_host": {
@@ -1930,12 +2058,72 @@
                 "required": [
                   "certificate_id"
                 ]
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "shared_users"
+                    ],
+                    "properties": {
+                      "shared_users": {
+                        "const": true
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "method": {
+                        "not": {
+                          "const": "2022-blake3-chacha20-poly1305"
+                        }
+                      }
+                    }
+                  }
+                },
+                {
+                  "if": {
+                    "allOf": [
+                      {
+                        "required": [
+                          "shared_users"
+                        ],
+                        "properties": {
+                          "shared_users": {
+                            "const": true
+                          }
+                        }
+                      },
+                      {
+                        "properties": {
+                          "method": {
+                            "not": {
+                              "enum": [
+                                "2022-blake3-aes-128-gcm",
+                                "2022-blake3-aes-256-gcm"
+                              ]
+                            }
+                          }
+                        }
+                      }
+                    ]
+                  },
+                  "then": {
+                    "properties": {
+                      "password": false
+                    }
+                  },
+                  "else": {
+                    "required": [
+                      "password"
+                    ]
+                  }
+                }
+              ]
             },
             "else": {
               "required": [
-                "certificate_id",
-                "password"
+                "certificate_id"
               ],
               "not": {
                 "required": [
@@ -1960,11 +2148,27 @@
                 }
               },
               "if": {
-                "properties": {
-                  "protocol": {
-                    "const": "tuic"
+                "allOf": [
+                  {
+                    "properties": {
+                      "protocol": {
+                        "const": "tuic"
+                      }
+                    }
+                  },
+                  {
+                    "not": {
+                      "required": [
+                        "shared_users"
+                      ],
+                      "properties": {
+                        "shared_users": {
+                          "const": true
+                        }
+                      }
+                    }
                   }
-                }
+                ]
               },
               "then": {
                 "properties": {
@@ -1979,7 +2183,31 @@
                     "const": ""
                   }
                 }
-              }
+              },
+              "allOf": [
+                {
+                  "if": {
+                    "required": [
+                      "shared_users"
+                    ],
+                    "properties": {
+                      "shared_users": {
+                        "const": true
+                      }
+                    }
+                  },
+                  "then": {
+                    "properties": {
+                      "password": false
+                    }
+                  },
+                  "else": {
+                    "required": [
+                      "password"
+                    ]
+                  }
+                }
+              ]
             }
           }
         },
@@ -2033,10 +2261,6 @@
             }
           },
           "then": {
-            "required": [
-              "username",
-              "password"
-            ],
             "properties": {
               "target_host": {
                 "const": ""
@@ -2064,6 +2288,38 @@
               },
               "method": false,
               "certificate_id": false
+            },
+            "if": {
+              "required": [
+                "shared_users"
+              ],
+              "properties": {
+                "shared_users": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "not": {
+                "anyOf": [
+                  {
+                    "required": [
+                      "username"
+                    ]
+                  },
+                  {
+                    "required": [
+                      "password"
+                    ]
+                  }
+                ]
+              }
+            },
+            "else": {
+              "required": [
+                "username",
+                "password"
+              ]
             }
           },
           "else": {
@@ -2170,6 +2426,25 @@
               "certificate_id": false
             }
           }
+        },
+        {
+          "if": {
+            "required": [
+              "shared_users"
+            ],
+            "properties": {
+              "shared_users": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "uuid": {
+                "const": ""
+              }
+            }
+          }
         }
       ]
     },
@@ -2239,6 +2514,22 @@
         },
         "relay_probe": {
           "$ref": "#/$defs/RelayProbe"
+        },
+        "user_change": {
+          "$ref": "#/$defs/EngineUserChange"
+        },
+        "relay_admission_only": {
+          "type": "boolean"
+        },
+        "user_list": {
+          "$ref": "#/$defs/EngineUserList"
+        },
+        "singbox_metering": {
+          "type": "boolean",
+          "description": "Opt in to per-user sing-box metering. Default disabled."
+        },
+        "singbox_users": {
+          "$ref": "#/$defs/EngineSingboxUserBatch"
         }
       },
       "if": {
@@ -2275,7 +2566,278 @@
             }
           }
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "user_change"
+            ]
+          },
+          "then": {
+            "properties": {
+              "name": {
+                "const": "xray"
+              },
+              "version": {
+                "const": "26.10.31"
+              },
+              "allow_unreachable": {
+                "const": false
+              },
+              "run_intent": {
+                "const": "running"
+              },
+              "services": {
+                "maxItems": 0
+              },
+              "revision": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "routing"
+                  ]
+                },
+                {
+                  "required": [
+                    "outbounds"
+                  ]
+                },
+                {
+                  "required": [
+                    "relay_probe"
+                  ]
+                },
+                {
+                  "required": [
+                    "include_config"
+                  ]
+                },
+                {
+                  "required": [
+                    "recovery_check"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "name": {
+                "not": {
+                  "const": "realm"
+                }
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "relay_admission_only": {
+                "const": false
+              },
+              "services": {
+                "items": {
+                  "properties": {
+                    "admission_blocked": {
+                      "const": false
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "user_list"
+            ]
+          },
+          "then": {
+            "properties": {
+              "name": {
+                "const": "xray"
+              },
+              "version": {
+                "const": "26.10.31"
+              },
+              "services": {
+                "maxItems": 0
+              },
+              "allow_unreachable": {
+                "const": false
+              },
+              "run_intent": {
+                "const": "running"
+              }
+            },
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "routing"
+                  ]
+                },
+                {
+                  "required": [
+                    "outbounds"
+                  ]
+                },
+                {
+                  "required": [
+                    "relay_probe"
+                  ]
+                },
+                {
+                  "required": [
+                    "include_config"
+                  ]
+                },
+                {
+                  "required": [
+                    "recovery_check"
+                  ]
+                },
+                {
+                  "required": [
+                    "user_change"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "singbox_metering"
+            ],
+            "properties": {
+              "singbox_metering": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "name": {
+                "const": "sing-box"
+              },
+              "version": {
+                "const": "1.14.4"
+              }
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "services": {
+                "contains": {
+                  "required": [
+                    "shared_users"
+                  ],
+                  "properties": {
+                    "shared_users": {
+                      "const": true
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "then": {
+            "oneOf": [
+              {
+                "properties": {
+                  "name": {
+                    "const": "xray"
+                  },
+                  "version": {
+                    "const": "26.10.31"
+                  },
+                  "services": {
+                    "items": {
+                      "if": {
+                        "required": [
+                          "shared_users"
+                        ],
+                        "properties": {
+                          "shared_users": {
+                            "const": true
+                          }
+                        }
+                      },
+                      "then": {
+                        "properties": {
+                          "protocol": false
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              {
+                "required": [
+                  "singbox_metering"
+                ],
+                "properties": {
+                  "name": {
+                    "const": "sing-box"
+                  },
+                  "version": {
+                    "const": "1.14.4"
+                  },
+                  "singbox_metering": {
+                    "const": true
+                  }
+                }
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "singbox_users"
+            ]
+          },
+          "then": {
+            "properties": {
+              "name": {
+                "const": "sing-box"
+              },
+              "version": {
+                "const": "1.14.4"
+              },
+              "revision": {
+                "minimum": 1
+              },
+              "allow_unreachable": {
+                "const": false
+              },
+              "services": {
+                "maxItems": 0
+              },
+              "singbox_metering": {
+                "const": false
+              },
+              "outbounds": {
+                "maxItems": 0
+              },
+              "routing": false
+            }
+          }
+        }
+      ]
     },
     "EngineResult": {
       "type": "object",
@@ -2337,8 +2899,47 @@
         },
         "relay_probe": {
           "$ref": "#/$defs/RelayProbeResult"
+        },
+        "user_state": {
+          "$ref": "#/$defs/EngineUserState"
+        },
+        "user_page": {
+          "$ref": "#/$defs/EngineUserPage"
+        },
+        "singbox_users": {
+          "$ref": "#/$defs/EngineSingboxBatchResult"
         }
-      }
+      },
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "singbox_users"
+            ]
+          },
+          "then": {
+            "properties": {
+              "name": {
+                "const": "sing-box"
+              },
+              "version": {
+                "const": "1.14.4"
+              },
+              "revision": {
+                "minimum": 1
+              },
+              "error_code": {
+                "const": ""
+              },
+              "user_state": false,
+              "user_page": false,
+              "configuration": false,
+              "recovery": false,
+              "relay_probe": false
+            }
+          }
+        }
+      ]
     },
     "EngineOutbound": {
       "type": "object",
@@ -3837,6 +4438,769 @@
             ]
           }
         }
+      ]
+    },
+    "EngineUserChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "ensure",
+            "revoke",
+            "inspect"
+          ]
+        },
+        "uuid": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "service_id",
+        "grant_id",
+        "version",
+        "action"
+      ],
+      "if": {
+        "properties": {
+          "action": {
+            "const": "ensure"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "uuid"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "uuid"
+          ]
+        }
+      }
+    },
+    "EngineUserState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "persistence_pending": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "service_id",
+        "grant_id",
+        "version",
+        "present"
+      ],
+      "if": {
+        "properties": {
+          "present": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "version": {
+            "minimum": 1
+          }
+        }
+      }
+    },
+    "TelemetryEngineUserTraffic": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "engine_id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9_.:-]*$"
+        },
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "uplink": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "downlink": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "credential_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "engine_revision": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        }
+      },
+      "required": [
+        "engine_id",
+        "service_id",
+        "grant_id",
+        "version",
+        "generation",
+        "uplink",
+        "downlink"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "credential_version"
+            ]
+          },
+          "then": {
+            "required": [
+              "engine_revision"
+            ]
+          }
+        },
+        {
+          "if": {
+            "required": [
+              "engine_revision"
+            ]
+          },
+          "then": {
+            "required": [
+              "credential_version"
+            ]
+          }
+        }
+      ]
+    },
+    "EngineUserList": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "after": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      },
+      "required": [],
+      "if": {
+        "required": [
+          "after"
+        ]
+      },
+      "then": {
+        "required": [
+          "generation"
+        ]
+      },
+      "else": {
+        "not": {
+          "required": [
+            "generation"
+          ]
+        }
+      }
+    },
+    "EngineUserPage": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "grants": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/EngineUserState"
+          },
+          "maxItems": 64
+        },
+        "next_after": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{32}$"
+        }
+      },
+      "required": [
+        "grants",
+        "generation"
+      ]
+    },
+    "EngineSingboxUserBatch": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "sync",
+            "inspect",
+            "collect",
+            "settle"
+          ]
+        },
+        "changes": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 96,
+          "items": {
+            "$ref": "#/$defs/EngineSingboxGrantChange"
+          }
+        },
+        "settled": {
+          "type": "array",
+          "minItems": 1,
+          "maxItems": 96,
+          "items": {
+            "$ref": "#/$defs/EngineSingboxCounter"
+          }
+        }
+      },
+      "required": [
+        "batch_id",
+        "action"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "sync"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "changes"
+            ]
+          },
+          "else": {
+            "properties": {
+              "changes": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "action": {
+                "const": "settle"
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "settled"
+            ]
+          },
+          "else": {
+            "properties": {
+              "settled": false
+            }
+          }
+        }
+      ]
+    },
+    "EngineSingboxGrantChange": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "credential_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "action": {
+          "type": "string",
+          "enum": [
+            "ensure",
+            "revoke"
+          ]
+        },
+        "username": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 255,
+          "not": {
+            "pattern": "[^!-~]|:"
+          }
+        },
+        "password": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "uuid": {
+          "type": "string",
+          "format": "uuid"
+        }
+      },
+      "required": [
+        "service_id",
+        "grant_id",
+        "version",
+        "credential_version",
+        "action"
+      ],
+      "if": {
+        "properties": {
+          "action": {
+            "const": "ensure"
+          }
+        }
+      },
+      "then": {
+        "anyOf": [
+          {
+            "required": [
+              "uuid"
+            ]
+          },
+          {
+            "required": [
+              "password"
+            ]
+          }
+        ]
+      },
+      "else": {
+        "not": {
+          "anyOf": [
+            {
+              "required": [
+                "username"
+              ]
+            },
+            {
+              "required": [
+                "password"
+              ]
+            },
+            {
+              "required": [
+                "uuid"
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "EngineSingboxCounter": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "credential_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "generation": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "uplink": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "downlink": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775807
+        },
+        "missing": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "service_id",
+        "grant_id",
+        "credential_version",
+        "generation",
+        "uplink",
+        "downlink"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "required": [
+              "missing"
+            ],
+            "properties": {
+              "missing": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "uplink": {
+                "const": 0
+              },
+              "downlink": {
+                "const": 0
+              }
+            }
+          }
+        }
+      ]
+    },
+    "EngineSingboxGrantState": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "service_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "grant_id": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,64}$"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "credential_version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9007199254740991
+        },
+        "present": {
+          "type": "boolean"
+        },
+        "meter": {
+          "$ref": "#/$defs/EngineSingboxCounter"
+        }
+      },
+      "required": [
+        "service_id",
+        "grant_id",
+        "version",
+        "credential_version",
+        "present"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "present": {
+                "const": true
+              }
+            }
+          },
+          "then": {
+            "required": [
+              "meter"
+            ]
+          },
+          "else": {
+            "properties": {
+              "meter": false
+            }
+          }
+        }
+      ]
+    },
+    "EngineSingboxBatchResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "batch_id": {
+          "type": "string",
+          "pattern": "^[a-f0-9]{32}$"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "applied",
+            "rolled_back",
+            "absent",
+            "pending",
+            "collected",
+            "settled"
+          ]
+        },
+        "grants": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 96,
+          "items": {
+            "$ref": "#/$defs/EngineSingboxGrantState"
+          }
+        },
+        "counters": {
+          "type": "array",
+          "minItems": 0,
+          "maxItems": 96,
+          "items": {
+            "$ref": "#/$defs/EngineSingboxCounter"
+          }
+        }
+      },
+      "required": [
+        "batch_id",
+        "state"
+      ],
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "enum": [
+                  "applied",
+                  "rolled_back"
+                ]
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "grants": false
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "state": {
+                "const": "collected"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "counters": false
+            }
+          }
+        }
+      ]
+    },
+    "TelemetryHistoryBucket": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "start": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9223372036854775
+        },
+        "first_sampled_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "last_sampled_at": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "fast_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "full_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1024
+        },
+        "quality": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 7
+        },
+        "metrics": {
+          "$ref": "#/$defs/TelemetryHistoryMetrics"
+        }
+      },
+      "required": [
+        "start",
+        "first_sampled_at",
+        "last_sampled_at",
+        "fast_count",
+        "full_count",
+        "quality",
+        "metrics"
+      ]
+    },
+    "TelemetryHistoryMetrics": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "cpu": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "ram_used": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "swap_used": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "net_in_speed": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "net_out_speed": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "tcp_count": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "udp_count": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "process_count": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "load_1": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "load_5": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "load_15": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_read_speed": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_write_speed": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_read_iops": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_write_iops": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_await": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_util": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "ram_percent": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "swap_percent": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        },
+        "disk_percent": {
+          "$ref": "#/$defs/TelemetryHistoryStat"
+        }
+      },
+      "required": []
+    },
+    "TelemetryHistoryStat": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 1024
+        },
+        "min": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1e+20
+        },
+        "max": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1e+20
+        },
+        "mean": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1e+20
+        }
+      },
+      "required": [
+        "count",
+        "min",
+        "max",
+        "mean"
       ]
     }
   }

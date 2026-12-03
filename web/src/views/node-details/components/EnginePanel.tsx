@@ -11,6 +11,7 @@ import {
   engineConnections,
   saveDraft,
 } from '@/api/engines';
+import type { EngineRecoveryState } from '@/api/nodes';
 import { hasPublishedRelayLanding, type RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -57,6 +58,7 @@ export default function EnginePanel({
   active,
   session,
   online,
+  recoveryState,
   relays,
   relaysLoaded,
   relaysLoading,
@@ -70,6 +72,7 @@ export default function EnginePanel({
   active: boolean;
   session: Session;
   online: boolean;
+  recoveryState: EngineRecoveryState;
   relays: RelayRoute[];
   relaysLoaded: boolean;
   relaysLoading: boolean;
@@ -274,6 +277,7 @@ export default function EnginePanel({
           engine={engine}
           session={session}
           online={online}
+          recoveryState={recoveryState}
           dirty={dirty || saving}
           canEdit={canEdit}
           refresh={refreshAll}
@@ -452,6 +456,8 @@ export default function EnginePanel({
               </div>
             </div>
             <EngineServiceTable
+              sharedGrants={engine.shared_grants}
+              meteredShared={engine.name === 'sing-box'}
               services={realm && relaysLoaded ? manualRealmServices : draft.services}
               managedRelay={(id) => realm && managedRelayIds.has(id)}
               relayOptions={(service) => {
@@ -550,6 +556,7 @@ export default function EnginePanel({
         <PresetServiceEditor
           nodeId={engine.node_id}
           csrfToken={session.csrf_token}
+          administrator={session.user.role === 'admin'}
           capabilities={engine}
           nodeName={nodeName}
           key={selected.id}

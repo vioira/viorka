@@ -282,7 +282,7 @@ func TestLiveNetworkTrendRegularCadenceAndMissingSample(t *testing.T) {
 			sample.Sequence = uint64(step + 1)
 			sample.SampledAt = start.Add(time.Duration(step) * interval)
 			sample.ElapsedSeconds = (interval - time.Microsecond).Seconds()
-			entry, err := cache.prepare(batch, sample.SampledAt, settings, [3]uint64{})
+			entry, err := cache.prepare(batch, sample.SampledAt, settings, [3]uint64{}, 0)
 			if err != nil {
 				t.Fatal(err)
 			}

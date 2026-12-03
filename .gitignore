@@ -23,6 +23,7 @@
 # 前端依赖
 node_modules/
 /web/dist/
+*.tsbuildinfo
 .pnpm-store
 .cert
 

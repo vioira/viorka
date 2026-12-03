@@ -23,7 +23,7 @@ it('sends revision and CSRF and preserves concurrent update failures', async () 
     panel_name: 'Test',
     public_origin: 'https://panel.example.com',
     heartbeat_timeout_seconds: 60,
-    sse: true,
+    realtime_updates: true,
     offline_alert_minutes: 5,
     auto_backup: true,
   };

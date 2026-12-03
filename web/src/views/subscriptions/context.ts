@@ -1,11 +1,7 @@
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
-import type {
-  RecoveryStatus,
-  SubscriptionIssued,
-  SubscriptionRule,
-  SubscriptionTemplate,
-} from '@/api/subscriptions';
+import type { MemberSubscriptionLink } from '@/api/members';
+import type { RecoveryStatus, SubscriptionRule, SubscriptionTemplate } from '@/api/subscriptions';
 
 export interface SubscriptionsContextValue {
   session: Session;
@@ -20,11 +16,16 @@ export interface SubscriptionsContextValue {
   reloadRules: () => Promise<void>;
   reloadTemplates: () => Promise<void>;
   reloadRecoverySummary: () => Promise<void>;
-  openIssued: (issued: SubscriptionIssued) => void;
+  openIssued: (issued: MemberSubscriptionLink) => void;
 }
 
 export function isRecoveryPending(item: RecoveryStatus): boolean {
-  if (item.state !== 'matched') return true;
+  if (
+    item.state !== 'matched' ||
+    item.orphan_scan_state === 'scanning' ||
+    (item.orphan_count ?? 0) > 0
+  )
+    return true;
   return item.services.some(
     (service) => service.enabled && service.change !== 'removed' && !service.confirmed,
   );

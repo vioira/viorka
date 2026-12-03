@@ -68,7 +68,24 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	}
 	var count int
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count); e != nil {
-		return e
+		return fmt.Errorf("incompatible snapshot schema: %w", e)
+	}
+	if count != len(files) {
+		return fmt.Errorf("incompatible snapshot schema")
+	}
+	for _, file := range files {
+		data, err := migrations.Files.ReadFile(file.Name())
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		var hash string
+		if err = db.QueryRowContext(ctx, `SELECT sha256 FROM schema_migrations WHERE version=?`, file.Name()).Scan(&hash); err != nil {
+			return fmt.Errorf("incompatible snapshot migration %s: %w", file.Name(), err)
+		}
+		if hash != hex.EncodeToString(sum[:]) {
+			return fmt.Errorf("snapshot migration checksum mismatch: %s", file.Name())
+		}
 	}
 	var publication, category int64
 	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1`).Scan(&publication, &category); e != nil {
@@ -84,8 +101,21 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return err
 	}
 	var invalidLink bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE token_hash IS NULL AND token_encrypted!='')`).Scan(&invalidLink); e != nil || invalidLink {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions
+		WHERE (token_hash IS NULL AND token_encrypted!='') OR
+		      (token_hash IS NOT NULL AND (length(token_hash)!=64 OR token_encrypted='')))`).Scan(&invalidLink); e != nil || invalidLink {
 		return fmt.Errorf("invalid subscription token storage in snapshot")
+	}
+	var validPersonalIndex bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM pragma_index_list('subscriptions') i
+		WHERE "unique"=1 AND partial=0
+		AND (SELECT count(*) FROM pragma_index_info(i.name))=1
+		AND EXISTS(SELECT 1 FROM pragma_index_info(i.name) WHERE name='user_id'))
+		AND NOT EXISTS(SELECT 1 FROM subscriptions s JOIN users u ON u.id=s.user_id WHERE u.role!='member')`).Scan(&validPersonalIndex); e != nil {
+		return fmt.Errorf("validate personal subscription ownership: %w", e)
+	}
+	if !validPersonalIndex {
+		return errors.New("invalid personal subscription ownership in snapshot")
 	}
 	rows, e = db.QueryContext(ctx, `SELECT DISTINCT agent_update_proxy FROM nodes WHERE agent_update_proxy!=''`)
 	if e != nil {
@@ -107,15 +137,32 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return err
 	}
 	rows.Close()
+	var invalidGrant bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_user_grants g JOIN users u ON u.id=g.user_id
+	JOIN engines eng ON eng.id=g.engine_id WHERE eng.name NOT IN ('xray','sing-box') OR u.role!='member' OR (g.linked=1 AND g.credential_encrypted='')
+	OR typeof(g.credential_version)!='integer' OR g.credential_version<1 OR g.credential_version>g.version) OR EXISTS(
+	SELECT 1 FROM shared_user_jobs j JOIN tasks t ON t.id=j.task_id JOIN shared_user_grants g ON g.id=j.grant_id JOIN engines eng ON eng.id=g.engine_id
+	WHERE eng.name!='xray' OR t.node_id!=eng.node_id OR t.task_type!='engine.user.change' OR j.version>g.version)
+	OR EXISTS(SELECT 1 FROM shared_grant_quota_cursors c JOIN shared_user_grants g ON g.id=c.grant_id WHERE c.user_id!=g.user_id OR c.version>g.version)
+	OR EXISTS(SELECT 1 FROM singbox_user_jobs j JOIN tasks t ON t.id=j.task_id JOIN engines eng ON eng.id=j.engine_id
+	WHERE eng.name!='sing-box' OR t.node_id!=eng.node_id OR t.task_type!='engine.singbox.users')
+	OR EXISTS(SELECT 1 FROM singbox_grant_meters m JOIN engines eng ON eng.id=m.engine_id
+	LEFT JOIN shared_user_grants g ON g.id=m.grant_id WHERE eng.name!='sing-box' OR (g.id IS NOT NULL AND
+	(g.user_id!=m.user_id OR g.engine_id!=m.engine_id OR g.service_id!=m.service_id OR g.credential_version<m.credential_version OR g.version<m.intent_version)))`).Scan(&invalidGrant); e != nil {
+		return fmt.Errorf("validate shared grants: %w", e)
+	}
+	if invalidGrant {
+		return fmt.Errorf("invalid shared grant ownership or job in snapshot")
+	}
 	var invalidUpdates int
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE agent_update_delivery NOT IN (0,1) OR agent_auto_update NOT IN (0,1) OR agent_update_capable NOT IN (0,1) OR agent_management_connected NOT IN (0,1)`).Scan(&invalidUpdates); e != nil || invalidUpdates > 0 {
 		return fmt.Errorf("invalid Agent update policy in snapshot")
 	}
 	var invalidEngineCapabilities bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")
 	}
-	for _, table := range []string{"user_quotas", "service_quota_cursors", "quota_service_masks", "member_subscriptions", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
+	for _, table := range []string{"singbox_user_jobs", "singbox_grant_meters", "singbox_meter_collection", "shared_recovery_scans", "shared_recovery_jobs", "shared_recovery_orphans", "shared_grant_quota_cursors", "shared_user_jobs", "shared_user_grants", "shared_user_services", "user_quotas", "service_quota_cursors", "quota_service_masks", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
 		var exists int
 		if e = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&exists); e != nil {
 			return e
@@ -133,23 +180,6 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	}
 	if err := validateSnapshotCertificates(ctx, db); err != nil {
 		return err
-	}
-	if count != len(files) {
-		return fmt.Errorf("incompatible snapshot schema")
-	}
-	for _, file := range files {
-		data, e := migrations.Files.ReadFile(file.Name())
-		if e != nil {
-			return e
-		}
-		sum := sha256.Sum256(data)
-		var hash string
-		if e = db.QueryRowContext(ctx, `SELECT sha256 FROM schema_migrations WHERE version=? OR (?='0002_auth_and_task_leases.up.sql' AND version='0002_m0.up.sql')`, file.Name(), file.Name()).Scan(&hash); e != nil {
-			return e
-		}
-		if hash != hex.EncodeToString(sum[:]) {
-			return fmt.Errorf("snapshot schema mismatch")
-		}
 	}
 	return nil
 }
@@ -203,32 +233,19 @@ func validateSnapshotTCPProbes(ctx context.Context, db *sql.DB) error {
 			return errors.New("invalid snapshot TCP settings")
 		}
 	}
-	// Older slots have typed SQL constraints. Validate the new variable-length tail
-	// together with their addresses, including duplicate detection across slots.
-	rows, err := db.QueryContext(ctx, `SELECT target_1,target_2,target_3,extra_targets FROM tcp_probe_history WHERE json_array_length(extra_targets)>0
- UNION ALL SELECT target_1,target_2,target_3,extra_targets FROM tcp_probe_history_old WHERE json_array_length(extra_targets)>0`)
+	rows, err := db.QueryContext(ctx, `SELECT targets_json FROM tcp_probe_history
+ UNION ALL SELECT targets_json FROM tcp_probe_history_old`)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var first, second, third, raw string
-		if err := rows.Scan(&first, &second, &third, &raw); err != nil {
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
 			return err
 		}
-		var tail []*v1.TelemetryTCPProbe
-		if err := json.Unmarshal([]byte(raw), &tail); err != nil {
-			return err
-		}
-		if err := v1.ValidateTCPProbeResults(tail); err != nil {
+		if _, err := decodeTCPObservations(raw); err != nil {
 			return fmt.Errorf("invalid snapshot TCP history: %w", err)
-		}
-		addresses := []string{first, second, third}
-		for _, probe := range tail {
-			addresses = append(addresses, probe.Target)
-		}
-		if err := v1.ValidateTCPProbeTargets(addresses); err != nil {
-			return fmt.Errorf("invalid snapshot TCP history targets: %w", err)
 		}
 	}
 	return rows.Err()
@@ -263,11 +280,18 @@ func PrepareRestoredSnapshot(ctx context.Context, path string) error {
 		return e
 	}
 	defer tx.Rollback()
-	_, e = tx.ExecContext(ctx, `DELETE FROM alert_deliveries; DELETE FROM alert_states; UPDATE alert_channels SET secret_encrypted='',last_state='',last_at='',last_detail=''; UPDATE nodes SET socks5_capable=0,http_capable=0,certificate_capable=0,agent_update_delivery=0,agent_management_connected=0,agent_auto_update=0,agent_update_capable=0, outage_since=NULL,offline_alert_since=NULL; UPDATE backup_policy SET enabled=0,s3_json=json_set(s3_json,'$.enabled',json('false')),secret_encrypted='',revision=revision+1; UPDATE system_settings SET auto_backup=0,revision=revision+1; UPDATE node_registration_tokens SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE revoked_at IS NULL; DELETE FROM web_sessions; DELETE FROM agent_sessions; DELETE FROM agent_challenges; DELETE FROM user_invitations; UPDATE nodes SET enrollment_revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE enrollment_token_hash IS NOT NULL AND enrollment_revoked_at IS NULL; UPDATE nodes SET state='offline' WHERE state='online'; UPDATE tasks SET state='failed',last_error='Panel database restored' WHERE state IN ('queued','dispatched','accepted','running'); UPDATE managed_engine_recoveries SET snapshot_encrypted='' WHERE snapshot_encrypted!=''; UPDATE engine_operations SET active=0 WHERE task_id IN (SELECT id FROM tasks WHERE state='failed' AND last_error='Panel database restored'); UPDATE subscriptions SET token_hash=NULL,token_encrypted='',version=version+1; UPDATE member_subscriptions SET token_hash=NULL,token_encrypted=''; DELETE FROM subscription_restore_endpoints; DELETE FROM subscription_restore_engines; INSERT INTO subscription_restore_engines(engine_id,restored_at,state) SELECT id,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'pending' FROM engines WHERE ownership='managed';`)
+	_, e = tx.ExecContext(ctx, `DELETE FROM alert_deliveries; DELETE FROM alert_states; UPDATE alert_channels SET secret_encrypted='',last_state='',last_at='',last_detail=''; UPDATE nodes SET socks5_capable=0,http_capable=0,certificate_capable=0,agent_update_delivery=0,agent_management_connected=0,agent_auto_update=0,agent_update_capable=0, outage_since=NULL,offline_alert_since=NULL; UPDATE backup_policy SET enabled=0,s3_json=json_set(s3_json,'$.enabled',json('false')),secret_encrypted='',revision=revision+1; UPDATE system_settings SET auto_backup=0,revision=revision+1; UPDATE node_registration_tokens SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE revoked_at IS NULL; DELETE FROM web_sessions; DELETE FROM agent_sessions; DELETE FROM agent_challenges; DELETE FROM user_invitations; UPDATE nodes SET enrollment_revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE enrollment_token_hash IS NOT NULL AND enrollment_revoked_at IS NULL; UPDATE nodes SET state='offline' WHERE state='online'; UPDATE tasks SET state='failed',last_error='Panel database restored' WHERE state IN ('queued','dispatched','accepted','running'); UPDATE managed_engine_recoveries SET snapshot_encrypted='' WHERE snapshot_encrypted!=''; UPDATE engine_operations SET active=0 WHERE task_id IN (SELECT id FROM tasks WHERE state='failed' AND last_error='Panel database restored'); UPDATE subscriptions SET token_hash=NULL,token_encrypted='',version=version+1; DELETE FROM subscription_restore_endpoints; DELETE FROM subscription_restore_engines; INSERT INTO subscription_restore_engines(engine_id,restored_at,state) SELECT id,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'pending' FROM engines WHERE ownership='managed';`)
 	if e != nil {
 		return e
 	}
 	epoch := now()
+	if _, e = tx.ExecContext(ctx, `UPDATE shared_user_grants SET restore_pending=linked, observed_version=0, observed_revision=0, observed_present=0, next_check='',
+		last_error=CASE WHEN linked=0 THEN 'verify_restored_version' ELSE 'restore_verification_required' END;
+		UPDATE shared_user_grants SET restore_pending=1,last_error='restore_verification_required' WHERE engine_id IN (SELECT id FROM engines WHERE name='sing-box');
+		UPDATE singbox_grant_meters SET active=0;
+		DELETE FROM shared_recovery_scans; UPDATE nodes SET shared_users_capable=0,relay_admission_capable=0,singbox_users_capable=0; DELETE FROM shared_grant_quota_cursors; DELETE FROM service_quota_cursors`); e != nil {
+		return e
+	}
 	if _, e = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state='restore_pending',active_task_id='',attempts=0,staged_version=0,desired_version=coalesce(nullif(queued_version,0),desired_version),queued_version=0,
  observed_version=0,observed_leaf_sha256='',service_results_json='[]',last_error_code='',last_error_message='',next_retry_at='',updated_at=?`, epoch); e != nil {
 		return e

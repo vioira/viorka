@@ -98,22 +98,61 @@ func TestXrayClientCompatibilityBoundary(t *testing.T) {
 	n := sampleNode()
 	n.Engine = "xray"
 	for _, tc := range []struct {
-		version string
-		mihomo  bool
-		singbox bool
-	}{{"26.7.10", true, true}, {"26.7.11", false, true}, {"26.9.7", false, true}, {"26.9.8", false, false}, {"26.10.31", false, false}, {"unknown", false, false}} {
-		n.EngineVersion = tc.version
-		if got := Compatible(SingBox, n); got != tc.singbox {
-			t.Fatalf("version %s allowed=%v", tc.version, got)
-		}
-		if got := Compatible(Mihomo, n); got != tc.mihomo {
-			t.Fatalf("Mihomo version %s allowed=%v", tc.version, got)
-		}
+		version      string
+		mihomo       bool
+		hybrid       bool
+		singBoxFloor string
+	}{
+		{"26.7.10", true, false, ""},
+		{"26.7.11", false, false, ""},
+		{"26.9.7", false, false, ""},
+		{"26.9.8", true, true, "1.14.5"},
+		{"26.10.31", true, true, "1.14.5"},
+		{"unknown", false, false, ""},
+	} {
+		t.Run(tc.version, func(t *testing.T) {
+			n.EngineVersion = tc.version
+			body, _, err := Render(Mihomo, 7890, []ClientNode{n})
+			if got := err == nil; got != tc.mihomo {
+				t.Fatalf("Mihomo eligibility = %v, want %v: %v", got, tc.mihomo, err)
+			}
+			if got := strings.Contains(string(body), "support-x25519mlkem768: true"); got != tc.hybrid {
+				t.Fatalf("Mihomo hybrid key share = %v, want %v", got, tc.hybrid)
+			}
+			if got := n.SingBoxMinVersion(); got != tc.singBoxFloor {
+				t.Fatalf("sing-box minimum = %q, want %q", got, tc.singBoxFloor)
+			}
+		})
+	}
+}
+
+func TestSingBoxRealityClientVersion(t *testing.T) {
+	n := sampleNode()
+	n.Engine, n.EngineVersion = "xray", "26.10.31"
+	for _, tc := range []struct {
+		userAgent   string
+		versionHint string
+		allowed     bool
+	}{
+		{"sing-box/1.14.4", "", false},
+		{"sing-box/1.14.5", "", true},
+		{"SFA (sing-box 1.14.5; language en_US)", "", true},
+		{"SFM/1.14.5 (100; sing-box 1.14.4)", "1.14.5", false},
+		{"SFM/1.14.4 (100; sing-box v1.14.10+build)", "", true},
+		{"sing-box/1.14.5-rc.1", "", false},
+		{"sing-box/1.14.5.1", "", false},
+		{"SFA/1.14.5 (sing-box)", "", false},
+		{"browser", "1.14.5", true},
+		{"browser", "1.14.4", false},
+	} {
+		t.Run(tc.userAgent+"/"+tc.versionHint, func(t *testing.T) {
+			request := TemplateRequest{UserAgent: tc.userAgent, Params: map[string]string{"client_version": tc.versionHint}}
+			if got := NewExportClient(SingBox, request).Compatible(n); got != tc.allowed {
+				t.Fatalf("allowed = %v, want %v", got, tc.allowed)
+			}
+		})
 	}
 	if _, _, err := Render(SingBox, 7890, []ClientNode{n}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("incompatible node accepted: %v", err)
-	}
-	if _, _, err := Render(Mihomo, 7890, []ClientNode{n}); !errors.Is(err, ErrInvalid) {
-		t.Fatalf("incompatible Mihomo node accepted: %v", err)
+		t.Fatalf("modern Xray node rendered without a client version: %v", err)
 	}
 }

@@ -1,7 +1,7 @@
 import { KeyRound, Pencil, Trash2, Undo2, Waypoints } from 'lucide-react';
 import { useId } from 'react';
 import { Link } from 'react-router';
-import type { EngineService } from '@/api/engines';
+import type { EngineRecord, EngineService } from '@/api/engines';
 import { isPlainProxy, isQuicProtocol, protocolLabel } from '@/api/protocol-presets';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
@@ -14,8 +14,23 @@ import { relayRoutePath, summarizeServiceRelays } from '@/components/proxy/relay
 const endpoint = (host: string, port: number) =>
   `${host.includes(':') && !host.startsWith('[') ? `[${host}]` : host}:${port}`;
 
+function sharedGrantStatus(
+  grants: NonNullable<EngineRecord['shared_grants']>[string] | undefined,
+  metered: boolean,
+) {
+  if (!grants) return '个人凭据';
+  if (!metered) return `个人凭据，已确认 ${grants.confirmed} 人，待核对 ${grants.pending} 人`;
+  const labels = ['个人凭据', `已生效 ${grants.confirmed} 人`];
+  if (grants.pending) labels.push(`待应用 ${grants.pending} 人`);
+  if (grants.meter_pending) labels.push(`待计量 ${grants.meter_pending} 人`);
+  if (grants.withdraw_pending) labels.push(`待撤销 ${grants.withdraw_pending} 人`);
+  return labels.join('，');
+}
+
 export default function EngineServiceTable({
   services,
+  sharedGrants,
+  meteredShared = false,
   managedRelay,
   relayOptions,
   realm,
@@ -36,6 +51,8 @@ export default function EngineServiceTable({
     onInspect: (trigger: HTMLElement | null) => void;
   };
   services: EngineService[];
+  sharedGrants?: EngineRecord['shared_grants'];
+  meteredShared?: boolean;
   realm: boolean;
   disabled: boolean;
   canReveal: boolean;
@@ -60,6 +77,11 @@ export default function EngineServiceTable({
           {!realm && (
             <div className="flex flex-wrap items-center gap-1.5 text-(length:--text-xs) text-text-secondary">
               <span>{protocolLabel(service.protocol ?? 'vless')}</span>
+              {service.shared_users && (
+                <span className="tabular-nums">
+                  {sharedGrantStatus(sharedGrants?.[service.id], meteredShared)}
+                </span>
+              )}
               {service.preset_id && (
                 <Badge size="sm" tone="neutral">
                   预设
@@ -227,7 +249,7 @@ export default function EngineServiceTable({
                 variant="ghost"
                 size="sm"
                 aria-label={`查看 ${service.name} 的连接信息`}
-                disabled={!canReveal || service.pending_delete}
+                disabled={service.shared_users || !canReveal || service.pending_delete}
                 onClick={(event) => onReveal(service.id, event.currentTarget)}
               >
                 连接信息
@@ -257,7 +279,7 @@ export default function EngineServiceTable({
                       {
                         label: '更换凭证',
                         icon: <KeyRound size={16} aria-hidden="true" />,
-                        disabled: !canRotate || service.pending_delete,
+                        disabled: service.shared_users || !canRotate || service.pending_delete,
                         onSelect: () => onRotate(service, menuTrigger()),
                       },
                     ]

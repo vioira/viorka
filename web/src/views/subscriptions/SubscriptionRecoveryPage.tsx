@@ -21,6 +21,7 @@ import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useServerEvent } from '@/hooks/realtime';
 import RecoveryChanges from './components/RecoveryChanges';
+import RecoveryOrphans from './components/RecoveryOrphans';
 import { useDialogFocus } from './components/useDialogFocus';
 import { isRecoveryPending, useSubscriptionsContext } from './context';
 
@@ -37,6 +38,8 @@ function recoveryStage(item: RecoveryStatus): { label: string; tone: BadgeTone }
   if (activeStates.has(item.task_state)) return { label: '核对中', tone: 'info' };
   if (item.state === 'mismatch') return { label: '配置不一致', tone: 'warning' };
   if (item.state === 'matched') {
+    if (item.orphan_scan_state === 'scanning') return { label: '正在核对身份', tone: 'info' };
+    if (item.orphan_count) return { label: `${item.orphan_count} 个节点独有身份`, tone: 'warning' };
     if (item.runtime_status === 'not_installed') return { label: '节点未安装', tone: 'neutral' };
     const unconfirmed = item.services.filter(
       (service) => service.enabled && service.change !== 'removed' && !service.confirmed,
@@ -603,6 +606,15 @@ export default function SubscriptionRecoveryPage() {
                   </div>
                 )}
               </section>
+
+              {active.orphan_scan_state && (
+                <RecoveryOrphans
+                  key={active.engine_id}
+                  engine={active}
+                  session={session}
+                  onRefresh={() => refreshRow(active.engine_id)}
+                />
+              )}
 
               {/* Step 2: Inline Public Endpoint Confirmation */}
               <section

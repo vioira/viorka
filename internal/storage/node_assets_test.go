@@ -2,7 +2,6 @@ package storage
 
 import (
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -33,8 +32,8 @@ func TestNodeAssetsPersistAndRestore(t *testing.T) {
 	updateUptime(time.Minute, 99999, false, false)
 	updateUptime(11*time.Minute, 0, false, true)
 	price, months := "900719925474099.17", 12
-	expiry := start.Add(-time.Hour)
-	update := inventory.BillingUpdate{ExpectedRevision: 1, Price: &price, Currency: "USD", PeriodMonths: &months, ExpiresAt: &expiry}
+	expiry := start.Add(-time.Hour).Format(time.DateOnly)
+	update := inventory.BillingUpdate{ExpectedRevision: 1, Price: &price, Currency: "USD", PeriodMonths: &months, ExpiresOn: &expiry, TimeZone: "UTC"}
 	if _, err := s.SaveNodeBilling(ctx, "missing-user", "n", update); err == nil {
 		t.Fatal("billing survived audit failure")
 	}
@@ -91,13 +90,7 @@ func TestNodeAssetsPersistAndRestore(t *testing.T) {
 			t.Fatal(err)
 		}
 		assertAssets(s)
-		down, err := os.ReadFile("../../migrations/postgres/0006_node_assets.down.sql")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err = s.db.Exec(string(down)); err != nil {
-			t.Fatal(err)
-		}
+
 	}
 }
 

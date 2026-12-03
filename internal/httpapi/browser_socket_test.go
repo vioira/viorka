@@ -38,7 +38,12 @@ func browserSend(t *testing.T, c *websocket.Conn, m browserMessage) {
 }
 func browserReceive(t *testing.T, c *websocket.Conn, event, id string) browserFrame {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	return browserReceiveWithin(t, c, event, id, 3*time.Second)
+}
+
+func browserReceiveWithin(t *testing.T, c *websocket.Conn, event, id string, timeout time.Duration) browserFrame {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), timeout)
 	defer cancel()
 	for {
 		_, b, err := c.Read(ctx)
@@ -53,6 +58,25 @@ func browserReceive(t *testing.T, c *websocket.Conn, event, id string) browserFr
 			return frame
 		}
 	}
+}
+
+func decodeBrowserData(t *testing.T, frame browserFrame, dst any) {
+	t.Helper()
+	raw, err := json.Marshal(frame.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, dst); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func readBrowserMetrics(t *testing.T, c *websocket.Conn) MetricFrame {
+	t.Helper()
+	var metrics MetricFrame
+	// The metrics batch can wait five seconds plus the socket's one-second tick.
+	decodeBrowserData(t, browserReceiveWithin(t, c, "metrics", "", 8*time.Second), &metrics)
+	return metrics
 }
 func TestBrowserSocketRequestsAndMetricSwitch(t *testing.T) {
 	f := setup(t, "admin")

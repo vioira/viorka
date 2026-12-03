@@ -16,10 +16,10 @@ import (
 func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string, forExport bool) (proxy.RelayRoute, *subscription.ClientNode, error) {
 	var r proxy.RelayRoute
 	var draftRaw, pathRaw, operation, landingNode, status, syncError string
-	var isolated bool
+	var isolated, admissionUnavailable, savedBlock, detached bool
 	var confirmed, absent, quotaRevision int64
 	var verifyAfter, reportedStatus string
-	err := tx.QueryRowContext(ctx, `SELECT r.confirmed_revision,r.quota_apply_revision,e.last_absent_revision,r.verify_after,n.state='online',coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,(n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched') FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id JOIN engines l ON l.id=r.landing_engine_id LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision LEFT JOIN tasks t ON t.id=p.task_id LEFT JOIN engine_targets et ON et.engine_id=e.id WHERE r.id=? AND r.deleted=0`, id).Scan(&confirmed, &quotaRevision, &absent, &verifyAfter, &r.Online, &reportedStatus, &r.ID, &r.EntryNode, &r.EntryName, &draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.ObservedAt, &r.StoppedAt, &status, &landingNode, &r.ProbeCapable, &pathRaw, &operation, &r.TaskID, &r.TaskState, &r.TaskAt, &r.ErrorCode, &syncError, &isolated)
+	err := tx.QueryRowContext(ctx, `SELECT r.quota_drain_user_id IS NOT NULL, ((r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND n.relay_admission_capable=0),EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id),r.confirmed_revision,r.quota_apply_revision,e.last_absent_revision,r.verify_after,n.state='online',coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,(n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched') FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id JOIN engines l ON l.id=r.landing_engine_id LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision LEFT JOIN tasks t ON t.id=p.task_id LEFT JOIN engine_targets et ON et.engine_id=e.id WHERE r.id=? AND r.deleted=0`, id).Scan(&detached, &admissionUnavailable, &savedBlock, &confirmed, &quotaRevision, &absent, &verifyAfter, &r.Online, &reportedStatus, &r.ID, &r.EntryNode, &r.EntryName, &draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.ObservedAt, &r.StoppedAt, &status, &landingNode, &r.ProbeCapable, &pathRaw, &operation, &r.TaskID, &r.TaskState, &r.TaskAt, &r.ErrorCode, &syncError, &isolated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil, auth.ErrNotFound
 	}
@@ -119,8 +119,19 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	if err != nil {
 		return r, nil, err
 	}
+	if admissionUnavailable {
+		r.Reason = "relay_admission_unavailable"
+		return r, nil, nil
+	}
 	if blocked[id] {
-		r.Reason = "quota_suspended"
+		pending, confirmed := "quota_suspending", "quota_suspended"
+		if detached {
+			pending, confirmed = "relay_unassigned_pending", "relay_unassigned"
+		}
+		r.Reason = pending
+		if savedBlock && quotaRevision > 0 && r.ObservedRevision >= quotaRevision && syncError == "" && !isolated {
+			r.Reason = confirmed
+		}
 		return r, nil, nil
 	}
 	if isolated {
@@ -168,7 +179,7 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 		}
 	}
 	for _, svc := range target.Command.Services {
-		if svc.ID == id && !svc.Enabled {
+		if svc.ID == id && (!svc.Enabled || svc.AdmissionBlocked) {
 			r.Reason = "quota_suspended"
 			return r, nil, nil
 		}

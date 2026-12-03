@@ -20,11 +20,14 @@ type lostTelemetryReceipt struct {
 	at    time.Time
 }
 type telemetryReceiptProxy struct {
+	rejectMetrics        func(v1.TelemetryBatch) string
 	armed                atomic.Bool
 	lost                 chan lostTelemetryReceipt
-	accepted             func(v1.TelemetryBatch)
+	accepted             func(v1.TelemetryBatch, v1.TelemetryReceipt)
 	connections          atomic.Uint64
 	beforeSettingsResult func(context.Context, uint64)
+	agentFrame           func(v1.Envelope) bool
+	panelFrame           func(v1.Envelope)
 }
 
 // Relay actual management frames through the real Gateway, with optional
@@ -66,11 +69,26 @@ func (p *telemetryReceiptProxy) wrap(t *testing.T, next http.Handler) http.Handl
 					return
 				}
 				var e v1.Envelope
-				if json.Unmarshal(raw, &e) == nil && e.Type == "node.metrics.v3" {
+				decoded := json.Unmarshal(raw, &e) == nil
+				if decoded && p.agentFrame != nil && p.agentFrame(e) {
+					continue
+				}
+				if decoded && e.Type == "node.metrics.v3" {
 					var batch v1.TelemetryBatch
 					if err := json.Unmarshal(e.Payload, &batch); err != nil {
 						t.Error(err)
 						return
+					}
+					if p.rejectMetrics != nil {
+						if code := p.rejectMetrics(batch); code != "" {
+							reply := v1.Message("node.metrics.receipt", e.NodeID, "fixture-rejection", v1.TelemetryReceipt{BatchID: batch.BatchID, State: "rejected", ErrorCode: code})
+							reply.CorrelationID = e.MessageID
+							payload, err := json.Marshal(reply)
+							if err != nil || downstream.Write(ctx, websocket.MessageText, payload) != nil {
+								return
+							}
+							continue
+						}
 					}
 					mu.Lock()
 					last, lastID = batch, e.MessageID
@@ -91,7 +109,11 @@ func (p *telemetryReceiptProxy) wrap(t *testing.T, next http.Handler) http.Handl
 				return
 			}
 			var e v1.Envelope
-			if json.Unmarshal(raw, &e) == nil && e.Type == "node.metrics.receipt" {
+			decoded := json.Unmarshal(raw, &e) == nil
+			if decoded && p.panelFrame != nil {
+				p.panelFrame(e)
+			}
+			if decoded && e.Type == "node.metrics.receipt" {
 				var receipt v1.TelemetryReceipt
 				if json.Unmarshal(e.Payload, &receipt) == nil && receipt.State == "accepted" {
 					mu.Lock()
@@ -106,7 +128,7 @@ func (p *telemetryReceiptProxy) wrap(t *testing.T, next http.Handler) http.Handl
 						return
 					}
 					if p.accepted != nil {
-						p.accepted(batch)
+						p.accepted(batch, receipt)
 					}
 					if receipt.AcceptedCount > 0 && p.armed.CompareAndSwap(true, false) {
 						p.lost <- lostTelemetryReceipt{batch: batch, at: time.Now()}

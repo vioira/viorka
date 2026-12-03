@@ -81,9 +81,6 @@ function NodePage({ id }: { id: string }) {
           <TabsTrigger value="engines" disabled={!node}>
             引擎与服务
           </TabsTrigger>
-          {/* <TabsTrigger value="ports" disabled>
-            端口映射（未接入）
-          </TabsTrigger> */}
           <TabsTrigger value="metrics" disabled={!node}>
             指标
           </TabsTrigger>
@@ -118,6 +115,8 @@ function NodePage({ id }: { id: string }) {
               nodeName={node.name}
               publicHost={defaultPublicHost(node)}
               online={node.state === 'online'}
+              recoveryState={node.engine_recovery_state ?? 'unsupported'}
+              singboxUsersCapable={node.singbox_users_capable === true}
             />
           )}
         </TabsContent>

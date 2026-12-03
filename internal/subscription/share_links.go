@@ -13,10 +13,6 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func requiresHybridKeyShare(n ClientNode) bool {
-	return n.Protocol == "vless" && n.Engine == "xray" && xrayAtLeast(n.EngineVersion, [3]int{26, 9, 8})
-}
-
 func (n ClientNode) validConnection() bool {
 	if !proxy.ValidHost(n.Host) || n.Port < 1 || n.Port > 65535 {
 		return false
@@ -25,6 +21,13 @@ func (n ClientNode) validConnection() bool {
 	case "vless":
 		return n.UUID != "" && proxy.ValidHost(n.ServerName) && n.PublicKey != "" && n.ShortID != ""
 	case "shadowsocks":
+		if n.usesShadowsocksIdentityHeader() {
+			server, user, pair := strings.Cut(n.Password, ":")
+			return pair && server != user && v1.ValidShadowsocksPassword(n.Method, server) && v1.ValidShadowsocksPassword(n.Method, user)
+		}
+		if n.SharedUsers && n.Method == "2022-blake3-chacha20-poly1305" {
+			return false
+		}
 		return v1.ValidShadowsocksPassword(n.Method, n.Password)
 	case "http", "socks5":
 		return n.Username != "" && n.Password != ""
@@ -32,6 +35,13 @@ func (n ClientNode) validConnection() bool {
 		return n.Password != "" && proxy.ValidHost(n.ServerName) && (n.Protocol == "hysteria2" || n.UUID != "")
 	}
 	return false
+}
+
+// Shared endpoint metadata can precede decryption of the client's credentials.
+// Parsed SIP002 links carry the identity PSK and user PSK in the password alone.
+func (n ClientNode) usesShadowsocksIdentityHeader() bool {
+	return n.Protocol == "shadowsocks" && (n.Method == "2022-blake3-aes-128-gcm" || n.Method == "2022-blake3-aes-256-gcm") &&
+		(n.SharedUsers || strings.Contains(n.Password, ":"))
 }
 
 // ParseClientLink reads Panel-generated client credentials and validates the
@@ -97,7 +107,14 @@ func (n ClientNode) shareLink(name string) string {
 			q.Set("support-x25519mlkem768", "true")
 		}
 	case "shadowsocks":
-		u.Scheme, u.User = "ss", proxy.ShadowsocksUserInfo(n.Method, n.Password)
+		u.Scheme = "ss"
+		if n.usesShadowsocksIdentityHeader() {
+			// SIP002 requires percent encoding for AEAD-2022 userinfo. In
+			// particular, url.UserPassword leaves the base64 '+' unescaped.
+			authority := strings.TrimPrefix(u.String(), "ss://")
+			return "ss://" + n.Method + ":" + url.QueryEscape(n.Password) + "@" + authority
+		}
+		u.User = proxy.ShadowsocksUserInfo(n.Method, n.Password)
 	case "http", "socks5":
 		u.User = url.UserPassword(n.Username, n.Password)
 	case "hysteria2":
@@ -120,9 +137,10 @@ func renderShareLinks(nodes []ClientNode, names []string) []byte {
 	return []byte(strings.Join(links, "\n"))
 }
 
-func validateShareLinks(body []byte) error {
+func validateShareLinks(format string, body []byte) error {
 	for line := range bytes.SplitSeq(bytes.TrimSpace(body), []byte("\n")) {
-		if _, err := ParseClientLink(string(bytes.TrimSuffix(line, []byte("\r")))); err != nil {
+		node, err := ParseClientLink(string(bytes.TrimSuffix(line, []byte("\r"))))
+		if err != nil || (node.usesShadowsocksIdentityHeader() && !Compatible(format, node)) {
 			return fmt.Errorf("%w: 订阅包含无效的节点链接", ErrInvalid)
 		}
 	}

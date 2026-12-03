@@ -115,7 +115,6 @@ func TestResetEnrollmentPreservesHistoryAndRollsBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, q := range []string{
-		`INSERT INTO node_addresses(id,node_id,kind,address) VALUES('address',?,'hostname','example.test')`,
 		`INSERT INTO config_revisions(id,node_id,resource_kind,resource_id,revision,sha256,desired_json,created_at) VALUES('revision',?,'proxy','service',1,'hash','{"preserved":true}','now')`,
 	} {
 		if _, err = s.db.Exec(q, e.ID); err != nil {
@@ -145,7 +144,7 @@ func TestResetEnrollmentPreservesHistoryAndRollsBack(t *testing.T) {
 	if _, err = s.Enroll(ctx, auth.Hash(renewed.Token), "new-key"); err != nil {
 		t.Fatal(err)
 	}
-	for _, table := range []string{"node_addresses", "config_revisions", "metrics_history", "tasks"} {
+	for _, table := range []string{"config_revisions", "metrics_history", "tasks"} {
 		var count int
 		if err = s.db.QueryRow(`SELECT count(*) FROM `+table+` WHERE node_id=?`, e.ID).Scan(&count); err != nil || count != 1 {
 			t.Fatal(table, count, err)
