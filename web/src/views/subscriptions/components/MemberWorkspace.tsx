@@ -99,7 +99,7 @@ function QuotaProgress({ quota }: { quota: UserQuota }) {
   return (
     <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)">
       <div
-        className="h-full rounded-full transition-all duration-200"
+        className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-(--duration-standard)"
         style={{ width: `${pct}%`, backgroundColor: color }}
       />
     </div>
@@ -625,8 +625,8 @@ export default function MemberWorkspace({
       case 'disable':
         return {
           title: `禁用用户 ${member.username}？`,
-          description: `立即禁止该用户拉取订阅，结束登录会话，并提交个人凭据撤销。${hasBatchedGrants ? restartImpact : ''}`,
-          label: '确认禁用账号',
+          description: `立即停止该用户的订阅访问，并提交个人凭据撤销。${hasBatchedGrants ? restartImpact : ''}`,
+          label: '确认禁用用户',
           danger: true,
         };
       case 'rotate-grant':
@@ -650,15 +650,16 @@ export default function MemberWorkspace({
         return {
           title: sub?.revoked ? '签发新订阅链接？' : '仅轮换订阅链接？',
           description: sub?.revoked
-            ? `将为 ${member.username} 签发新订阅链接并恢复配置拉取。`
-            : '旧下载链接立即失效。注意：客户端已经保存的入站凭据仍可连接，如需彻底阻断泄露请使用“泄露一键止损”。',
+            ? `将为 ${member.username} 签发新链接，恢复门户访问与配置拉取。`
+            : '旧链接立即失效。客户端已保存的入站凭据仍可连接，如需一并轮换请使用“泄露一键止损”。',
           label: sub?.revoked ? '签发新链接' : '确认仅轮换链接',
           danger: false,
         };
       case 'revoke-link':
         return {
           title: '吊销订阅链接？',
-          description: '立即阻断后续配置拉取，保留用户当前关联的服务。已下载的节点凭据仍可能连接。',
+          description:
+            '立即停止门户访问与配置拉取，保留用户已关联的服务。客户端已保存的节点凭据仍可能连接。',
           label: '确认吊销链接',
           danger: true,
         };
@@ -1250,13 +1251,13 @@ export default function MemberWorkspace({
                       个人订阅链接
                     </h3>
                     <Badge size="sm" tone={sub.revoked ? 'warning' : 'success'}>
-                      {sub.revoked ? '已吊销，禁止拉取' : '有效令牌'}
+                      {sub.revoked ? '已吊销' : '有效令牌'}
                     </Badge>
                   </div>
 
                   {sub.revoked ? (
                     <p className="text-(length:--text-xs) text-text-secondary">
-                      订阅链接当前处于吊销状态，点击下方“签发新链接”即可恢复配置拉取。
+                      签发新链接以恢复门户访问与配置拉取。
                     </p>
                   ) : loadingLink && !currentUrl ? (
                     <InitialSkeleton label="正在读取个人订阅链接" lines={2} />
@@ -1317,6 +1318,12 @@ export default function MemberWorkspace({
                         </Button>
                       </div>
 
+                      {selectedFormat === 'auto' && (
+                        <p className="text-(length:--text-xs) text-text-secondary">
+                          在浏览器打开链接可查看订阅与额度。
+                        </p>
+                      )}
+
                       {showQr && (
                         <div className="flex flex-wrap items-center gap-4 rounded-(--radius-control) border-[1px] border-border bg-background p-4">
                           <div className="rounded-(--radius-control) border-[1px] border-border bg-white p-2.5">
@@ -1353,7 +1360,7 @@ export default function MemberWorkspace({
                       安全响应与凭据轮换
                     </h3>
                     <p className="text-(length:--text-xs) text-text-secondary">
-                      下载令牌与代理入站凭据相互独立，请按实际泄露范围选择对应操作。
+                      订阅链接与代理入站凭据可分别轮换。
                     </p>
                   </div>
 
@@ -1364,7 +1371,7 @@ export default function MemberWorkspace({
                           {sub.revoked ? '签发新链接' : '仅轮换订阅链接'}
                         </p>
                         <p className="text-(length:--text-xs) text-text-secondary">
-                          立即作废旧下载令牌，不改动客户端已保存的节点凭据。
+                          立即作废旧链接，客户端已保存的节点凭据仍可能连接。
                         </p>
                       </div>
                       <Button
@@ -1385,7 +1392,7 @@ export default function MemberWorkspace({
                           吊销订阅链接
                         </p>
                         <p className="text-(length:--text-xs) text-text-secondary">
-                          暂停后续配置拉取，保留用户当前的服务关联关系。
+                          停止门户访问与配置拉取，保留用户已关联的服务。
                         </p>
                       </div>
                       <Button

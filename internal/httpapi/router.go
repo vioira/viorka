@@ -128,8 +128,8 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 		writeJSON(w, 200, VersionResponse{Product: "Viorka", Version: Version, Stage: "m0"})
 	})
 	routes.handle("POST /api/v1/auth/login", "login", "", 200, LoginRequest{}, auth.Session{}, a.login)
-	routes.handle("GET /api/v1/auth/session", "session", "member", 200, nil, auth.Session{}, a.user("member", func(w http.ResponseWriter, r *http.Request, s auth.Session) { writeJSON(w, 200, s) }))
-	routes.handle("POST /api/v1/auth/logout", "logout", "member", 204, nil, nil, a.user("member", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+	routes.handle("GET /api/v1/auth/session", "session", "viewer", 200, nil, auth.Session{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) { writeJSON(w, 200, s) }))
+	routes.handle("POST /api/v1/auth/logout", "logout", "viewer", 204, nil, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		c, _ := r.Cookie("viorka_session")
 		if err := a.Auth.Logout(r.Context(), c.Value); err != nil {
 			problem(w, err)
@@ -277,7 +277,7 @@ func (a *api) user(role string, next func(http.ResponseWriter, *http.Request, au
 			problem(w, err)
 			return
 		}
-		rank := map[string]int{"member": 0, "viewer": 1, "operator": 2, "admin": 3}
+		rank := map[string]int{"viewer": 1, "operator": 2, "admin": 3}
 		actual, known := rank[s.User.Role]
 		minimum, recognized := rank[role]
 		if !known || !recognized || actual < minimum {

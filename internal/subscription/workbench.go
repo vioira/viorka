@@ -1,6 +1,7 @@
 package subscription
 
 import (
+	"encoding/hex"
 	"net/url"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -85,7 +86,6 @@ type MemberOnboardSubscription struct {
 
 type MemberOnboardRequest struct {
 	Username          string                     `json:"username" minLength:"1" maxLength:"64"`
-	Password          string                     `json:"password" minLength:"12" maxLength:"72"`
 	Email             string                     `json:"email,omitempty" maxLength:"254"`
 	RelayQuota        auth.QuotaConfig           `json:"relay_quota"`
 	SubscriptionQuota auth.QuotaConfig           `json:"subscription_quota"`
@@ -124,6 +124,14 @@ type MemberLockdownResponse struct {
 	URL          string            `json:"url"`
 	FormatURLs   map[string]string `json:"format_urls"`
 	RotatedCount int               `json:"rotated_count"`
+}
+
+func ValidToken(token string) bool {
+	if len(token) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(token)
+	return err == nil
 }
 
 // DownloadLinks returns relative links for the current enabled distribution rules.

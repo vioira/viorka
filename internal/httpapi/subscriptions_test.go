@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/url"
+	"path"
 	"strings"
 	"testing"
 
@@ -49,7 +50,6 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	reply(apply, "running")
 	onboard := subscription.MemberOnboardRequest{
 		Username:          "subuser",
-		Password:          "subuser-strong-password",
 		RelayQuota:        auth.QuotaConfig{ResetDay: 1},
 		SubscriptionQuota: auth.QuotaConfig{ResetDay: 1},
 		Subscription: &subscription.MemberOnboardSubscription{
@@ -89,6 +89,50 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	link, err := url.Parse(issued.URL)
 	if err != nil || link.RawQuery != "" || !strings.HasPrefix(link.Path, "/api/v1/subscription-links/") || issued.FormatURLs["sing-box"] == "" {
 		t.Fatalf("issued links: %+v %v", issued, err)
+	}
+	client := *f.server.Client()
+	client.CheckRedirect = func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
+	for _, tc := range []struct {
+		name, query, accept, mode, dest string
+		want                            int
+	}{
+		{name: "browser", accept: "text/html,application/xhtml+xml,*/*;q=0.8", mode: "navigate", dest: "document", want: 302},
+		{name: "legacy browser", accept: "text/html", want: 302},
+		{name: "browser background fetch", accept: "text/html", mode: "cors", dest: "empty", want: 200},
+		{name: "browser explicit format", query: "?format=sing-box", accept: "text/html", mode: "navigate", dest: "document", want: 200},
+		{name: "client rejects html", accept: "text/html;q=0,application/yaml", want: 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req, err := http.NewRequest(http.MethodGet, f.server.URL+link.Path+tc.query, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("User-Agent", "Clash-Verge/2")
+			req.Header.Set("Accept", tc.accept)
+			if tc.mode != "" {
+				req.Header.Set("Sec-Fetch-Mode", tc.mode)
+				req.Header.Set("Sec-Fetch-Dest", tc.dest)
+			}
+			res, err := client.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			expectStatus(t, res, tc.want)
+			if tc.want == 302 && (res.Header.Get("Location") != "/member#token="+path.Base(link.Path) ||
+				res.Header.Get("Cache-Control") != "private, no-store" || res.Header.Get("Referrer-Policy") != "no-referrer" || len(res.Cookies()) != 0) {
+				t.Fatal("browser navigation did not receive a private, sessionless portal redirect")
+			}
+		})
+	}
+	portalResponse := f.request("GET", link.Path+"/portal", nil, false)
+	if portalResponse.Header.Get("Cache-Control") != "private, no-store" ||
+		portalResponse.Header.Get("Referrer-Policy") != "no-referrer" || len(portalResponse.Cookies()) != 0 {
+		t.Fatal("portal response must be private and sessionless")
+	}
+	portal := decodeResponse[auth.MemberPortal](t, portalResponse, 200)
+	if portal.Username != onboard.Username || portal.Subscription == nil || portal.Subscription.URL != issued.URL ||
+		len(portal.Subscription.Services) != 1 || portal.Subscription.Services[0].Name != "测试服务" {
+		t.Fatal("portal must display the issued member's subscription and service")
 	}
 	get := func(path, ua string) *http.Response {
 		t.Helper()
@@ -157,6 +201,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 200)
 	expectStatus(t, f.request("POST", manage+"/revoke", SubscriptionVersionRequest{Version: rotated.Member.Subscription.Version}, true), 200)
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 404)
+	expectStatus(t, f.request("GET", newLink.Path+"/portal", nil, false), 404)
 	expectStatus(t, f.request("GET", manageLink, nil, true), 404)
 	access := decodeResponse[SubscriptionAccessResponse](t, f.request("GET", manage+"/access", nil, true), 200)
 	if len(access.Items) == 0 {

@@ -78,7 +78,7 @@ describe('EnginePipeline', () => {
     expect(canOperateEngine(engine)).toBe(false);
   });
 
-  it.each(['admin', 'operator', 'viewer', 'member'] as const)(
+  it.each(['admin', 'operator', 'viewer'] as const)(
     'limits the online users drawer for role %s',
     (role) => {
       const html = renderToStaticMarkup(

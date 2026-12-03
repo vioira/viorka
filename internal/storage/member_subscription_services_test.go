@@ -14,7 +14,7 @@ import (
 func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
-	if _, err := s.db.Exec(`UPDATE users SET role='member' WHERE id='viewer'`); err != nil {
+	if _, err := s.db.Exec(`UPDATE users SET role='member',password_hash=NULL WHERE id='viewer'`); err != nil {
 		t.Fatal(err)
 	}
 	item, _, err := createSubForExistingMember(ctx, s, "admin", "viewer", edit)
@@ -100,7 +100,7 @@ func TestMemberLandingRelayExport(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = sub
-	allocation, err := s.MemberAllocation(ctx, "admin", "alice")
+	allocation, err := s.MemberDetail(ctx, "admin", "alice")
 	if err != nil || len(allocation.RelayRoutes) != 0 || len(allocation.RelayRouteIDs) != 0 {
 		t.Fatal(allocation, err)
 	}

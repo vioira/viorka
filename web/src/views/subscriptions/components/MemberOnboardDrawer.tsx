@@ -12,7 +12,6 @@ import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import { PasswordField } from '@/components/arc/password-field/password-field';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
@@ -40,7 +39,7 @@ export default function MemberOnboardDrawer({ session, rules, onCreated }: Props
       <DrawerTrigger asChild>
         <Button>
           <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
-          新建用户并开通
+          新建订阅用户
         </Button>
       </DrawerTrigger>
       {open && (
@@ -73,7 +72,6 @@ function OnboardContent({
 
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
   const [subQuota, setSubQuota] = useState(() => quotaDraft());
   const [showRelayQuota, setShowRelayQuota] = useState(false);
   const [relayQuota, setRelayQuota] = useState(() => quotaDraft());
@@ -108,18 +106,8 @@ function OnboardContent({
   async function submit() {
     if (saving) return;
     const trimmedName = username.trim();
-    const pwdBytes = new TextEncoder().encode(password).length;
     if (!trimmedName) {
       toast({ id: 'onboard-validate', type: 'error', title: '请填写用户名' });
-      return;
-    }
-    if (pwdBytes < 12 || pwdBytes > 72) {
-      toast({
-        id: 'onboard-validate',
-        type: 'error',
-        title: '初始密码长度无效',
-        description: '密码需为 12 到 72 字节。',
-      });
       return;
     }
     setSaving(true);
@@ -128,7 +116,6 @@ function OnboardContent({
       const response = await onboardMember(session, {
         username: trimmedName,
         email: email.trim(),
-        password,
         subscription_quota: quotaPolicy(subQuota),
         relay_quota: quotaPolicy(relayQuota),
         subscription: activateNow
@@ -144,7 +131,6 @@ function OnboardContent({
             }
           : { activate: false },
       });
-      setPassword('');
       onCreated(response);
     } catch (error) {
       toast({
@@ -162,15 +148,15 @@ function OnboardContent({
     <DrawerContent
       side="right"
       className="w-[min(560px,100vw)]!"
-      title="新建普通用户并开通订阅"
-      description="一步完成账号、额度与共享服务在线开户，无需预先创建游离订阅。"
+      title="新建订阅用户"
+      description="用户可凭个人订阅链接查看订阅与额度。"
       footer={
         <div className="flex w-full items-center justify-end gap-2">
           <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>
             取消
           </Button>
           <Button type="submit" form={formId} loading={saving}>
-            {activateNow ? '创建并开通订阅' : '仅创建账号'}
+            {activateNow ? '创建用户并开通订阅' : '创建用户'}
           </Button>
         </div>
       }
@@ -183,36 +169,22 @@ function OnboardContent({
         }}
       >
         <fieldset disabled={saving} className="min-w-0 space-y-6">
-          <section className="space-y-3.5" aria-label="账号信息">
-            <h3 className="text-(length:--text-xs) font-medium text-text-secondary">账号信息</h3>
-            <div className="grid gap-3.5 sm:grid-cols-2">
-              <Input
-                label="用户名"
-                required
-                autoComplete="off"
-                maxLength={64}
-                placeholder="例如 alice"
-                value={username}
-                onChange={(e) => setUsername(e.target.value)}
-              />
-              <Input
-                label="邮箱（可选）"
-                type="email"
-                autoComplete="off"
-                maxLength={254}
-                placeholder="alice@example.com"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-              />
-            </div>
-            <PasswordField
-              label="初始密码"
+          <section className="grid gap-3 sm:grid-cols-2" aria-label="用户信息">
+            <Input
+              label="用户名"
               required
-              autoComplete="new-password"
-              description="12 到 72 字节，用于普通用户登录自助门户。"
-              messages={{ showPassword: '显示密码', hidePassword: '隐藏密码' }}
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
+              autoComplete="off"
+              maxLength={64}
+              value={username}
+              onChange={(e) => setUsername(e.target.value)}
+            />
+            <Input
+              label="邮箱（可选）"
+              type="email"
+              autoComplete="off"
+              maxLength={254}
+              value={email}
+              onChange={(e) => setEmail(e.target.value)}
             />
           </section>
 
@@ -246,7 +218,7 @@ function OnboardContent({
           >
             <Checkbox
               label="立即开通个人订阅并关联服务"
-              description="取消勾选则仅创建账号，稍后可在工作台一键开通。"
+              description="也可稍后在工作台开通。"
               checked={activateNow}
               onCheckedChange={(v) => setActivateNow(v === true)}
             />

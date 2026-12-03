@@ -30,16 +30,16 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 ## 令牌、权限与访问记录
 
-- **公开拉取入口**：`GET /api/v1/subscription-links/{token}`（可选 `?format=<上表格式标识>`），无须会话 Cookie，全局限流 **600 req/min**，响应头强制 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
-- **凭证保管**：64 位十六进制随机 Bearer 令牌，数据库同时保存 SHA-256 哈希（用于拉取鉴权）与 `.engine-key` 密文（用于 `GET /api/v1/members/{id}/subscription/link` 再次复制链接）。支持立即轮换（`rotate`）或吊销（`revoke`），但不撤回客户端已下载的节点凭据。
+- **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载和门户读取共用 **600 req/min** 全局限流，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
+- **凭证保管**。64 位十六进制随机 Bearer 令牌以 SHA-256 哈希和 `.engine-key` 密文保存。管理员可通过 `GET /api/v1/members/{id}/subscription/link` 再次复制链接。轮换（`rotate`）或吊销（`revoke`）立即使旧链接失效。客户端已经保存的节点凭据需单独撤销。
 - **实时权限复核**：管理员通过成员工作台管理个人订阅，成员通过自己的门户访问链接。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。
 - **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/members/{id}/subscription/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。
 
 ## 为普通用户分配订阅与中转
 
-管理员通过 `POST /api/v1/members` 创建普通用户，可同时开通个人订阅、设置额度并关联服务。稍后开通使用 `POST /api/v1/members/{id}/subscription`，更新额度和独享中转分配使用 `PUT /api/v1/members/{id}/allocation`。一个账号至多拥有一份个人订阅，每份订阅只属于该账号。成员列表使用 `q`、`status` 和 `after` 查询与翻页。
+管理员通过 `POST /api/v1/members` 创建无密码的订阅用户，可同时开通个人订阅、设置额度并关联服务。稍后开通使用 `POST /api/v1/members/{id}/subscription`，更新额度和独享中转分配使用 `PUT /api/v1/members/{id}/allocation`。一个账号至多拥有一份个人订阅，每份订阅只属于该账号。成员列表使用 `q`、`status` 和 `after` 查询与翻页。
 
-普通用户在 `/member` 查看个人订阅的服务状态、等待原因、已有的最近计量时间与两类本期用量，复制自己的下载链接。没有可导出条目时，已识别客户端收到 `subscription_no_services`。其余服务正常时，某一条授权等待节点确认仅影响该条目。
+持有有效订阅链接的用户可在 `/member` 查看服务状态、等待原因、最近计量时间和两类本期用量，并复制下载链接。额度耗尽、到期或暂无节点时，门户仍可打开。用户禁用或链接失效后，门户数据接口返回 `404`。没有可导出条目时，已识别客户端收到 `subscription_no_services`。其余服务正常时，某一条授权等待节点确认仅影响该条目。
 
 ### 共享 Xray VLESS REALITY
 

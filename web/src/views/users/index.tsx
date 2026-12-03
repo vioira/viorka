@@ -11,12 +11,11 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import AccountActions from './components/AccountActions';
 import InviteUser from './components/InviteUser';
 
-const roles = { admin: '管理员', operator: '操作员', viewer: '只读', member: '普通用户' };
+const roles = { admin: '管理员', operator: '操作员', viewer: '只读' };
 const permissions = [
   ['管理员 admin', '管理团队角色、普通订阅用户、注册令牌、系统设置与备份，执行节点操作。'],
   ['操作员 operator', '按节点授权查看与管理代理引擎、分发规则与任务。'],
   ['只读 viewer', '查看节点、任务与监控状态，不能执行变更操作。'],
-  ['普通用户 member', '在“订阅用户”工作台统一管理，登录自助门户查看个人订阅与双额度。'],
 ];
 export default function UsersPage() {
   const session = useOutletContext<Session>();

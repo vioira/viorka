@@ -37,27 +37,33 @@ func (s *Store) UpdateMemberAllocation(ctx context.Context, actor, id string, in
 	if err = audit(ctx, tx, actor, "member.allocate", "user", id); err != nil {
 		return out, err
 	}
-	out, err = s.memberAllocationTx(ctx, tx, id, false)
+	out, err = s.memberAllocationTx(ctx, tx, id, "")
 	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit()
 }
 
-func (s *Store) MemberAllocation(ctx context.Context, actor, id string) (auth.MemberAllocation, error) {
-	var out auth.MemberAllocation
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) MemberPortal(ctx context.Context, token string) (auth.MemberPortal, error) {
+	var out auth.MemberPortal
+	if !subscription.ValidToken(token) {
+		return out, subscription.ErrNotFound
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
 	}
 	defer tx.Rollback()
-	self := actor == id
-	if !self {
-		if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
-			return out, err
-		}
+	var id string
+	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username FROM subscriptions s JOIN users u ON u.id=s.user_id
+		WHERE s.token_hash=? AND u.role='member' AND u.disabled=0`, auth.Hash(token)).Scan(&id, &out.Username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, subscription.ErrNotFound
 	}
-	out, err = s.memberAllocationTx(ctx, tx, id, self)
+	if err != nil {
+		return out, err
+	}
+	out.MemberAllocation, err = s.memberAllocationTx(ctx, tx, id, token)
 	if err != nil {
 		return out, err
 	}
@@ -87,7 +93,7 @@ func memberQuotasTx(ctx context.Context, tx *sql.Tx, memberID string) (relay, su
 	return relay, sub, nil
 }
 
-func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id string, self bool) (auth.MemberAllocation, error) {
+func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token string) (auth.MemberAllocation, error) {
 	out := auth.MemberAllocation{RelayRoutes: []auth.MemberRelay{}, RelayRouteIDs: []string{}}
 	if err := tx.QueryRowContext(ctx, `SELECT allocation_version FROM users WHERE id=? AND role='member' AND disabled=0`, id).Scan(&out.Version); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -114,27 +120,21 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id string, s
 	out.RelayRouteIDs, out.RelayRoutes = ids, relays
 
 	var sub auth.MemberSubscription
-	var encrypted, manager string
-	var revoked bool
-	err = tx.QueryRowContext(ctx, `SELECT id,name,owner_id,token_hash IS NULL,token_encrypted FROM subscriptions WHERE user_id=?`, id).
-		Scan(&sub.ID, &sub.Name, &manager, &revoked, &encrypted)
+	var manager string
+	err = tx.QueryRowContext(ctx, `SELECT id,name,owner_id,token_hash IS NULL FROM subscriptions WHERE user_id=?`, id).
+		Scan(&sub.ID, &sub.Name, &manager, &sub.Revoked)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, nil
 	}
 	if err != nil {
 		return out, err
 	}
-	sub.Revoked = revoked
-	if self && !revoked {
-		token, err := s.openEngine("subscription:"+sub.ID, encrypted)
-		if err != nil {
-			return out, err
-		}
+	if token != "" {
 		rules, err := subscriptionRulesTx(ctx, tx, sub.ID)
 		if err != nil {
 			return out, err
 		}
-		sub.URL, sub.FormatURLs = subscription.DownloadLinks(string(token), rules)
+		sub.URL, sub.FormatURLs = subscription.DownloadLinks(token, rules)
 	}
 	refs, err := subscriptionRefsTx(ctx, tx, sub.ID)
 	if err != nil {

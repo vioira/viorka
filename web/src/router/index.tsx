@@ -29,7 +29,7 @@ import SubscriptionTemplatesPage from '@/views/subscriptions/SubscriptionTemplat
 import TemplateWorkbenchPage from '@/views/subscriptions/TemplateWorkbenchPage';
 import TasksPage from '@/views/tasks';
 import UsersPage from '@/views/users';
-import { loginLoader, requireMember, requireSession, revalidateSession } from './auth-loaders';
+import { loginLoader, requireSession, revalidateSession } from './auth-loaders';
 import { RouteError, RoutePending } from './RouteFeedback';
 
 export interface PanelRouteHandle {
@@ -72,7 +72,7 @@ export const router = createBrowserRouter([
     HydrateFallback: RoutePending,
     children: [
       { path: '/status/:nodeId?', Component: PublicStatus },
-      { path: '/member', loader: requireMember, Component: MemberPage },
+      { path: '/member', Component: MemberPage },
       { path: '/login', loader: loginLoader, Component: LoginPage },
       { path: '/accept-invitation', Component: AcceptInvitationPage },
       {

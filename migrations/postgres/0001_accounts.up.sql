@@ -1,7 +1,7 @@
 CREATE TABLE users (
   id TEXT NOT NULL,
   username TEXT NOT NULL,
-  password_hash TEXT NOT NULL,
+  password_hash TEXT,
   role TEXT DEFAULT 'admin' NOT NULL,
   created_at TEXT NOT NULL,
   email TEXT DEFAULT '' NOT NULL,
@@ -9,6 +9,7 @@ CREATE TABLE users (
   allocation_version BIGINT DEFAULT 0 NOT NULL,
   CONSTRAINT users_allocation_version_check CHECK ((allocation_version >= 0)),
   CONSTRAINT users_disabled_check CHECK ((disabled IN ((0)::bigint, (1)::bigint))),
+  CONSTRAINT users_password_role_check CHECK ((role = 'member') = (password_hash IS NULL)),
   CONSTRAINT users_role_check CHECK ((role IN ('admin', 'operator', 'viewer', 'member'))),
   CONSTRAINT users_pkey PRIMARY KEY (id),
   CONSTRAINT users_username_key UNIQUE (username)

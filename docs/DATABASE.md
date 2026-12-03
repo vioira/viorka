@@ -28,6 +28,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - 两套 SQL 按相同的表组和依赖顺序定义建库基线。主键非空、外键、索引和种子数据随表定义。计量视图在依赖的订阅和共享授权表之后创建。
 - 此开发期基线从空 SQLite 文件或空 PostgreSQL schema 初始化。旧库和旧快照会因基线校验失败而被拒绝，应用不会自行重置数据。
 - 已执行迁移的 SHA-256 校验和记录在 `schema_migrations(version, sha256)`，每次启动与快照校验均核对摘要，防止漂移。
+- 建库基线要求订阅用户的 `users.password_hash` 为 `NULL`，控制台角色必须有密码哈希。
 
 ## 静态加密密钥（`.engine-key`）
 

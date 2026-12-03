@@ -26,7 +26,7 @@ func singboxDispatchFixture(t *testing.T) *Store {
 	for _, query := range []string{
 		`UPDATE nodes SET singbox_users_capable=1 WHERE id='node'`,
 		`UPDATE engines SET singbox_metering=1,status='running',run_intent='running',desired_revision=5,observed_revision=5 WHERE id='sing'`,
-		`UPDATE users SET role='member' WHERE id IN ('viewer','operator')`,
+		`UPDATE users SET role='member',password_hash=NULL WHERE id IN ('viewer','operator')`,
 		`INSERT INTO user_quotas(user_id,kind,limit_bytes,reset_day) VALUES('viewer','subscription',10000,1),('operator','subscription',10000,1)`,
 	} {
 		if _, err := tx.ExecContext(ctx, query); err != nil {

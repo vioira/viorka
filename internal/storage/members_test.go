@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/subscription"
@@ -18,9 +19,9 @@ func TestPersonalSubscriptionUniqueness(t *testing.T) {
 	if _, _, err := createTestMember(ctx, s, "admin", "alice", "alice", allocation, nil); err != nil {
 		t.Fatal(err)
 	}
-	view, err := s.MemberAllocation(ctx, "alice", "alice")
-	if err != nil || view.Subscription != nil {
-		t.Fatalf("account without subscription: %+v, %v", view.Subscription, err)
+	detail, err := s.MemberDetail(ctx, "admin", "alice")
+	if err != nil || detail.Subscription != nil {
+		t.Fatalf("account without subscription: %+v, %v", detail.Subscription, err)
 	}
 	first, token, err := createSubForExistingMember(ctx, s, "admin", "alice", subscription.Edit{Name: "first", Port: 7890, RuleIDs: []string{"mihomo"}})
 	if err != nil {
@@ -34,8 +35,8 @@ func TestPersonalSubscriptionUniqueness(t *testing.T) {
 		t.Fatalf("unique index on subscriptions(user_id) did not reject duplicate: %v", err)
 	}
 	// Single token matches between admin link read and member portal
-	view, err = s.MemberAllocation(ctx, "alice", "alice")
-	if err != nil || view.Subscription == nil || strings.TrimPrefix(view.Subscription.URL, "/api/v1/subscription-links/") != token {
+	view, err := s.MemberPortal(ctx, token)
+	if err != nil || view.Username != "alice" || view.Subscription == nil || strings.TrimPrefix(view.Subscription.URL, "/api/v1/subscription-links/") != token {
 		t.Fatalf("member portal token mismatch: %+v, %v", view.Subscription, err)
 	}
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); !errors.Is(err, subscription.ErrNoServices) {
@@ -46,6 +47,50 @@ func TestPersonalSubscriptionUniqueness(t *testing.T) {
 	}
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); !errors.Is(err, subscription.ErrNotFound) {
 		t.Fatal("deleted subscription still accepts downloads", err)
+	}
+	if _, err = s.MemberPortal(ctx, token); !errors.Is(err, subscription.ErrNotFound) {
+		t.Fatal("deleted subscription still opens the portal", err)
+	}
+}
+
+func TestMemberPortalAndConsoleCredentials(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	creation, err := s.OnboardMember(ctx, "admin", subscription.MemberOnboardRequest{
+		Username:          "alice",
+		SubscriptionQuota: auth.QuotaConfig{ExpiresAt: "2000-01-01"},
+		Subscription:      &subscription.MemberOnboardSubscription{Activate: true, Port: 7890},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberID := creation.Member.ID
+	if _, err = s.db.ExecContext(ctx, `UPDATE users SET password_hash='hash' WHERE id=?`, memberID); !errors.Is(constraint(err), auth.ErrConflict) {
+		t.Fatal("member accepted a console password", err)
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE users SET password_hash=NULL WHERE id='admin'`); !errors.Is(constraint(err), auth.ErrConflict) {
+		t.Fatal("console account accepted a missing password", err)
+	}
+	if _, err = s.UserByName(ctx, "alice"); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatal("member visible to password login", err)
+	}
+	if _, err = s.UserByID(ctx, memberID); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatal("member visible to Passkey login", err)
+	}
+	session := auth.Session{User: auth.User{ID: memberID, Role: "member"}, ExpiresAt: time.Now().Add(time.Hour)}
+	if err = s.SaveSession(ctx, auth.Hash(auth.Random()), session); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatal("member could create a console session", err)
+	}
+	token := strings.TrimPrefix(creation.URL, "/api/v1/subscription-links/")
+	portal, err := s.MemberPortal(ctx, token)
+	if err != nil || portal.Username != "alice" || portal.SubscriptionQuota.Status != "expired" || portal.Subscription == nil || portal.Subscription.URL != creation.URL || len(portal.Subscription.Services) != 0 {
+		t.Fatalf("expired subscription portal: %+v, %v", portal, err)
+	}
+	if _, err = s.RotateMemberSubscription(ctx, "admin", memberID, creation.Member.Subscription.Version, true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.MemberPortal(ctx, token); !errors.Is(err, subscription.ErrNotFound) {
+		t.Fatal("revoked token still opens the portal", err)
 	}
 }
 
@@ -65,12 +110,12 @@ func TestMemberResourceAllocation(t *testing.T) {
 	if _, _, err = createTestMember(ctx, s, "admin", "bob", "bob", v, nil); !errors.Is(err, auth.ErrConflict) {
 		t.Fatalf("shared exclusive relay assignment: %v", err)
 	}
-	if _, err = s.UserByName(ctx, "bob"); !errors.Is(err, auth.ErrUnauthorized) {
+	if _, err = s.MemberDetail(ctx, "admin", "bob"); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("partially created member: %v", err)
 	}
-	tokenFor := func(id string) string {
+	linkFor := func(token string) string {
 		t.Helper()
-		view, err := s.MemberAllocation(ctx, id, id)
+		view, err := s.MemberPortal(ctx, token)
 		if err != nil || view.Subscription == nil {
 			t.Fatal(view, err)
 		}
@@ -80,7 +125,7 @@ func TestMemberResourceAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if token != ownerToken || tokenFor("alice") != token || len(token) != 64 {
+	if token != ownerToken || linkFor(token) != token || len(token) != 64 {
 		t.Fatal("single personal subscription token mismatch")
 	}
 	fetch := func(token string, want error) {
@@ -90,14 +135,14 @@ func TestMemberResourceAllocation(t *testing.T) {
 			t.Fatalf("fetch error: got %v want %v", err, want)
 		}
 	}
-	view, err := s.MemberAllocation(ctx, "admin", "alice")
-	if err != nil || view.Subscription.URL != "" || view.Version != 1 || len(view.RelayRoutes) != 1 || view.RelayRoutes[0].Name != route.Draft.Name {
-		t.Fatal(view, err)
+	detail, err := s.MemberDetail(ctx, "admin", "alice")
+	if err != nil || detail.Version != 1 || len(detail.RelayRoutes) != 1 || detail.RelayRoutes[0].Name != route.Draft.Name {
+		t.Fatal(detail, err)
 	}
 	change := auth.MemberEdit{Version: 1, AllocationInput: v}
 	change.RelayQuota.ExpiresAt = "2020-01-01"
-	view, err = s.UpdateMemberAllocation(ctx, "admin", "alice", change)
-	if err != nil || view.RelayQuota.Status != "expired" || view.SubscriptionQuota.Status != "active" || tokenFor("alice") != token {
+	view, err := s.UpdateMemberAllocation(ctx, "admin", "alice", change)
+	if err != nil || view.Subscription.URL != "" || view.RelayQuota.Status != "expired" || view.SubscriptionQuota.Status != "active" || linkFor(token) != token {
 		t.Fatal(view, err)
 	}
 	fetch(token, nil)
@@ -114,7 +159,8 @@ func TestMemberResourceAllocation(t *testing.T) {
 	}
 	defer snapshot.Close()
 	var restoredSafe bool
-	if err = snapshot.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND user_id='alice' AND token_hash IS NULL AND token_encrypted='')`, sub.ID).Scan(&restoredSafe); err != nil || !restoredSafe {
+	if err = snapshot.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions s JOIN users u ON u.id=s.user_id
+		WHERE s.id=? AND s.user_id='alice' AND s.token_hash IS NULL AND s.token_encrypted='' AND u.password_hash IS NULL)`, sub.ID).Scan(&restoredSafe); err != nil || !restoredSafe {
 		t.Fatalf("restored subscription retained credentials or lost ownership: %v", err)
 	}
 	if _, err = s.UpdateMemberAllocation(ctx, "admin", "alice", change); !errors.Is(err, auth.ErrConflict) {
@@ -136,7 +182,10 @@ func TestMemberResourceAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetch(token, subscription.ErrNotFound)
-	if tokenFor("alice") != newToken {
+	if _, err = s.MemberPortal(ctx, token); !errors.Is(err, subscription.ErrNotFound) {
+		t.Fatal("rotated token still opens the portal", err)
+	}
+	if linkFor(newToken) != newToken {
 		t.Fatal("member portal did not observe rotated single token")
 	}
 	fetch(newToken, nil)
@@ -148,6 +197,9 @@ func TestMemberResourceAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetch(newToken, subscription.ErrForbidden)
+	if _, err = s.MemberPortal(ctx, newToken); !errors.Is(err, subscription.ErrNotFound) {
+		t.Fatal("disabled member can still open the portal", err)
+	}
 	// Disabled member's exclusive relay can be reclaimed by bob
 	if _, _, err = createTestMember(ctx, s, "admin", "bob", "bob", v, nil); err != nil {
 		t.Fatal("failed to reclaim disabled member's relay", err)
@@ -164,7 +216,7 @@ func TestMemberPaginationBeyondOldLimit(t *testing.T) {
 	defer tx.Rollback()
 	for i := range 202 {
 		id := fmt.Sprintf("member-%03d", i)
-		if _, err = tx.ExecContext(ctx, `INSERT INTO users(id,username,email,password_hash,role,created_at,allocation_version) VALUES(?,?,'','hash','member','2024-01-01T00:00:00.000Z',1)`, id, id); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO users(id,username,role,created_at,allocation_version) VALUES(?,?,'member','2024-01-01T00:00:00.000Z',1)`, id, id); err != nil {
 			t.Fatal(err)
 		}
 	}

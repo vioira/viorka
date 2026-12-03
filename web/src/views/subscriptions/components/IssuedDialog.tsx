@@ -12,7 +12,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useDialogFocus } from './useDialogFocus';
 
 const importHelp: Record<'auto' | SubscriptionFormat, string> = {
-  auto: '在客户端粘贴订阅链接。若无法识别客户端，请选择对应的导入格式。',
+  auto: '在浏览器打开链接可查看订阅与额度。导入客户端时可选择对应格式。',
   mihomo: '在 Mihomo / Clash 客户端新建远程配置，粘贴此链接并更新配置。',
   'sing-box': '在 sing-box 客户端新建远程配置文件，填入此 URL 后保存并更新。',
   loon: '在 Loon 中添加远程配置，将此链接填入配置 URL。',
@@ -97,7 +97,7 @@ export default function IssuedDialog({
               />
               <p className="text-(length:--text-sm)">{importHelp[link.value]}</p>
               <p className="text-(length:--text-xs) text-text-secondary">
-                链接包含访问凭证。轮换或吊销后，旧链接立即停止更新，但已下载的节点配置仍可能使用。
+                链接包含访问凭证。轮换或吊销后，旧链接立即失效，已下载的节点配置仍可能使用。
               </p>
             </div>
             <div className="flex shrink-0 flex-col items-center gap-2 self-center sm:self-start">

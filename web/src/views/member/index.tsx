@@ -1,12 +1,11 @@
 import { QrCode, RefreshCw } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import QRCode from 'react-qr-code';
-import { useLoaderData, useNavigate } from 'react-router';
-import { logout } from '@/api/auth';
-import { ApiError } from '@/api/client';
+import { useLocation } from 'react-router';
 import type { UserQuota } from '@/api/members';
 import { bytes } from '@/api/monitoring';
 import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
+import AppearanceSwitch from '@/components/AppearanceSwitch';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
@@ -14,14 +13,11 @@ import { Input } from '@/components/arc/input/input';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { quotaStatus } from '@/components/member-quota-fields';
 import { endpointText } from '@/components/proxy/relay-meta';
-import { useToastFeedback } from '@/hooks/use-toast-feedback';
-import ChangePasswordDialog from '@/layouts/ChangePasswordDialog';
-import type { requireMember } from '@/router/auth-loaders';
 import {
   grantStatusBadge,
   unavailableReasonLabel,
 } from '@/views/subscriptions/components/service-meta';
-import { useMemberAllocation } from './use-member-allocation';
+import { useMemberPortal } from './use-member-portal';
 
 function QuotaCard({
   title,
@@ -57,11 +53,11 @@ function QuotaCard({
       </p>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)">
         <div
-          className="h-full rounded-full transition-all duration-200"
+          className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-(--duration-standard)"
           style={{ width: `${pct}%`, backgroundColor: barColor }}
         />
       </div>
-      <p className="text-(length:--text-xs) text-text-secondary">
+      <p className="text-(length:--text-xs) tabular-nums text-text-secondary">
         每月 {quota.reset_day} 日 UTC 00:00（北京时间 08:00）重置，短月取月末。
         {quota.expires_at ? `有效至 ${quota.expires_at}（含当天）。` : '长期有效。'}
       </p>
@@ -71,28 +67,15 @@ function QuotaCard({
 }
 
 export default function MemberPage() {
-  const session = useLoaderData<typeof requireMember>();
-  const { data, loading, refresh } = useMemberAllocation();
-  const passwordButton = useRef<HTMLButtonElement>(null);
-  const [passwordOpen, setPasswordOpen] = useState(false);
-  const [signingOut, setSigningOut] = useState(false);
+  const { hash } = useLocation();
+  const token = /^#token=([0-9a-f]{64})$/.exec(hash)?.[1];
+  return <MemberPortalView key={token} token={token} />;
+}
+
+function MemberPortalView({ token }: { token?: string }) {
+  const { data, invalidLink, loading, refresh } = useMemberPortal(token);
   const [selectedFormat, setSelectedFormat] = useState<'auto' | SubscriptionFormat>('auto');
   const [showQr, setShowQr] = useState(false);
-  const [, reportError] = useToastFeedback('error');
-  const navigate = useNavigate();
-
-  async function signOut() {
-    setSigningOut(true);
-    try {
-      await logout(session);
-      await navigate('/login', { replace: true });
-    } catch (e) {
-      if (e instanceof ApiError && e.status === 401) await navigate('/login', { replace: true });
-      else reportError(e instanceof Error ? e.message : '退出未完成，请重试。');
-    } finally {
-      setSigningOut(false);
-    }
-  }
 
   const sub = data?.subscription;
   const activeUrl = sub?.url
@@ -109,30 +92,30 @@ export default function MemberPage() {
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="min-w-0">
           <h1 className="font-title text-(length:--text-2xl) font-medium">我的服务</h1>
-          <p className="break-all text-(length:--text-sm) text-text-secondary">
-            {session.user.username}
-          </p>
+          {data && (
+            <p className="break-all text-(length:--text-sm) text-text-secondary">{data.username}</p>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <Button type="button" variant="secondary" loading={loading} onClick={refresh}>
-            <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-            刷新状态
-          </Button>
-          <Button
-            type="button"
-            variant="secondary"
-            ref={passwordButton}
-            onClick={() => setPasswordOpen(true)}
-          >
-            修改密码
-          </Button>
-          <Button type="button" variant="secondary" loading={signingOut} onClick={signOut}>
-            退出登录
-          </Button>
+          <AppearanceSwitch />
+          {token && (
+            <Button type="button" variant="secondary" loading={loading} onClick={refresh}>
+              <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+              刷新状态
+            </Button>
+          )}
         </div>
       </header>
 
-      {!data && loading && <InitialSkeleton label="正在读取分配的服务" lines={6} />}
+      {!data && loading && <InitialSkeleton label="正在读取订阅状态" lines={6} />}
+
+      {invalidLink && !loading && (
+        <p role="status" className="text-(length:--text-sm) text-text-secondary">
+          {token
+            ? '订阅链接已失效，请向管理员获取当前链接。'
+            : '请使用管理员提供的订阅链接打开此页面。'}
+        </p>
+      )}
 
       {data && (
         <>
@@ -164,6 +147,7 @@ export default function MemberPage() {
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
+                      aria-pressed={selectedFormat === 'auto'}
                       onClick={() => setSelectedFormat('auto')}
                       className={`rounded-(--radius-control) border-[1px] px-2.5 py-1 text-(length:--text-xs) transition-colors ${
                         selectedFormat === 'auto'
@@ -179,6 +163,7 @@ export default function MemberPage() {
                         <button
                           key={fmt.value}
                           type="button"
+                          aria-pressed={active}
                           onClick={() => setSelectedFormat(fmt.value)}
                           className={`rounded-(--radius-control) border-[1px] px-2.5 py-1 text-(length:--text-xs) transition-colors ${
                             active
@@ -208,6 +193,7 @@ export default function MemberPage() {
                     type="button"
                     size="sm"
                     variant="secondary"
+                    aria-expanded={showQr}
                     onClick={() => setShowQr((v) => !v)}
                   >
                     <QrCode size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -281,7 +267,7 @@ export default function MemberPage() {
                           <p className="break-all text-(length:--text-sm) font-medium text-foreground">
                             {service.node_name} / {service.name || service.id}
                           </p>
-                          <p className="text-(length:--text-xs) text-text-secondary">
+                          <p className="text-(length:--text-xs) tabular-nums text-text-secondary">
                             {service.status === 'available'
                               ? '已生效，可导出'
                               : unavailableReasonLabel(service.reason ?? '')}
@@ -324,7 +310,7 @@ export default function MemberPage() {
                           <p className="break-all text-(length:--text-sm) font-medium text-foreground">
                             {r.name || r.id}
                           </p>
-                          <p className="font-mono text-(length:--text-xs) tabular-nums text-text-secondary">
+                          <p className="wrap-anywhere font-mono text-(length:--text-xs) tabular-nums text-text-secondary">
                             {r.public_host && r.public_port
                               ? endpointText({ host: r.public_host, port: r.public_port })
                               : '尚无可用入口'}
@@ -353,13 +339,6 @@ export default function MemberPage() {
           </section>
         </>
       )}
-
-      <ChangePasswordDialog
-        session={session}
-        open={passwordOpen}
-        onOpenChange={setPasswordOpen}
-        returnFocus={passwordButton}
-      />
     </main>
   );
 }

@@ -100,6 +100,16 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if err := validateSnapshotTCPProbes(ctx, db); err != nil {
 		return err
 	}
+	var invalidUserCredentials bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE (role='member') != (password_hash IS NULL))
+		OR EXISTS(SELECT 1 FROM users u WHERE u.role='member' AND (
+			EXISTS(SELECT 1 FROM web_sessions WHERE user_id=u.id) OR
+			EXISTS(SELECT 1 FROM passkeys WHERE user_id=u.id)))`).Scan(&invalidUserCredentials); e != nil {
+		return fmt.Errorf("validate snapshot user credentials: %w", e)
+	}
+	if invalidUserCredentials {
+		return errors.New("invalid user credentials in snapshot")
+	}
 	var invalidLink bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions
 		WHERE (token_hash IS NULL AND token_encrypted!='') OR

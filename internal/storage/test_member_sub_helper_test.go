@@ -25,9 +25,9 @@ func createTestMember(ctx context.Context, s *Store, actor, id, username string,
 	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
 		return subscription.Subscription{}, "", err
 	}
-	res, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,email,password_hash,role,created_at,allocation_version)
-		SELECT ?,?,?,'hash','member',?,1 WHERE NOT EXISTS(SELECT 1 FROM user_invitations WHERE username=? AND expires_at>?)`,
-		id, username, "", now(), username, now())
+	res, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,role,created_at,allocation_version)
+		SELECT ?,?,'member',?,1 WHERE NOT EXISTS(SELECT 1 FROM user_invitations WHERE username=? AND expires_at>?)`,
+		id, username, now(), username, now())
 	if err != nil {
 		return subscription.Subscription{}, "", constraint(err)
 	}
@@ -74,7 +74,7 @@ func createTestSub(ctx context.Context, s *Store, actor string, edit subscriptio
 	}
 	memberID := auth.Random()
 	memberName := "m-" + memberID[:10]
-	if _, err = tx.ExecContext(ctx, `INSERT INTO users(id,username,email,password_hash,role,created_at,allocation_version) VALUES(?,?,'','hash','member',?,1)`, memberID, memberName, now()); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO users(id,username,role,created_at,allocation_version) VALUES(?,?,'member',?,1)`, memberID, memberName, now()); err != nil {
 		return subscription.Subscription{}, "", err
 	}
 	t := time.Now().UTC()

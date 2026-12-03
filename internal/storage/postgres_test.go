@@ -102,6 +102,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"member_subscription_exclusive", TestMemberSubscriptionExclusiveServices},
 		{"member_allocations", TestMemberResourceAllocation},
 		{"personal_subscription", TestPersonalSubscriptionUniqueness},
+		{"member_portal_credentials", TestMemberPortalAndConsoleCredentials},
 		{"member_cursor", TestMemberPaginationBeyondOldLimit},
 		{"member_assignment_timestamp", TestMemberSubscriptionAssignmentTime},
 		{"shared_subscription", TestPersonalSharedServiceDistribution},
@@ -216,7 +217,7 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err = s.db.Exec(`INSERT INTO engine_credentials(engine_id,encrypted) VALUES('sing',?);
- INSERT INTO users(id,username,password_hash,role,created_at) VALUES('backup-member','backup-member','hash','member','now');
+ INSERT INTO users(id,username,role,created_at) VALUES('backup-member','backup-member','member','now');
  INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','backup-member','admin','backup',7890,'now','now');
  INSERT INTO subscription_accesses(id,subscription_id,at,user_agent,rule_id,format,result) VALUES(100,'sub','now','','','mihomo','ok')`, encrypted); err != nil {
 		t.Fatal(err)

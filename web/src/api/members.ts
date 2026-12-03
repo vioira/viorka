@@ -97,7 +97,6 @@ export interface MemberOnboardSubscription {
 
 export interface MemberOnboardRequest {
   username: string;
-  password: string;
   email?: string;
   relay_quota: QuotaPolicy;
   subscription_quota: QuotaPolicy;
@@ -333,6 +332,10 @@ export interface MemberAllocation {
   };
 }
 
+export interface MemberPortal extends MemberAllocation {
+  username: string;
+}
+
 export const saveMemberAllocation = (
   session: Session,
   id: string,
@@ -344,5 +347,8 @@ export const saveMemberAllocation = (
     json: edit,
   });
 
-export const getMemberAllocation = (signal: AbortSignal) =>
-  apiRequest<MemberAllocation>('/member', { signal });
+export const getMemberPortal = (token: string, signal: AbortSignal) =>
+  apiRequest<MemberPortal>(`/subscription-links/${encodeURIComponent(token)}/portal`, {
+    credentials: 'omit',
+    signal,
+  });

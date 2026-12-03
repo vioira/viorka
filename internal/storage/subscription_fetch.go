@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/hex"
 	"errors"
 	"regexp"
 	"slices"
@@ -66,10 +65,7 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 // one transaction. User-Agent affects format selection and compatibility only.
 func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, override string, params ...map[string]string) (subscription.Rendered, error) {
 	var out subscription.Rendered
-	if len(token) != 64 || len(override) > 32 {
-		return out, subscription.ErrNotFound
-	}
-	if _, err := hex.DecodeString(token); err != nil {
+	if !subscription.ValidToken(token) || len(override) > 32 {
 		return out, subscription.ErrNotFound
 	}
 	tx, err := s.db.BeginTx(ctx, nil)

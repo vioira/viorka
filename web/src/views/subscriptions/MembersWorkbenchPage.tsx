@@ -321,9 +321,7 @@ export default function MembersWorkbenchPage() {
             variant={filtered ? 'no-results' : 'empty'}
             title={filtered ? '没有匹配的订阅用户' : '尚未创建订阅用户'}
             description={
-              filtered
-                ? '请调整搜索词或切换上方状态筛选。'
-                : '点击“新建用户并开通”即可一步建立普通用户、额度与个人订阅。'
+              filtered ? '请调整搜索词或切换上方状态筛选。' : '新建用户时可配置额度并开通个人订阅。'
             }
             action={
               filtered ? (

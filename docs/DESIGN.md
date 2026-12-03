@@ -282,12 +282,11 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 ### 5.3 表面二：成员端门户（`/member`）
 
-- **定位**：终端成员自助查看个人订阅链接、客户端格式、二维码、流量额度与直连/独享中转服务状态的极简门户，直接挂载于根路由，不引入管理员侧栏与底部 Dock。
+- **定位**。成员用个人订阅链接直接打开门户，查看客户端格式、二维码、流量额度及直连和独享中转服务状态。页面使用根路由的独立布局。
 - **标准布局**：
   - 单列居中 `<main className="mx-auto min-h-svh max-w-3xl space-y-6 p-6">`，纯 `bg-background` 画布（无 `--workspace-wash`）。
-  - 流式 `<header>`：左侧 `<h1>`（`font-title text-(length:--text-2xl) font-medium`）与成员用户名；右侧操作组（`AppearanceSwitch`、刷新、修改密码、退出登录）。
+  - 流式 `<header>` 左侧显示 `<h1>`（`font-title text-(length:--text-2xl) font-medium`）和成员用户名，右侧显示 `AppearanceSwitch` 与刷新状态。
   - 主体全部采用 `.v-card` 纵向堆叠：订阅链接与二维码卡 → 双列额度卡（`sm:grid-cols-2`）→ 服务状态明细卡。
-  - > 当前 `/member` 尚未接入 `AppearanceSwitch`，已列入第 7 节待补齐清单。
 
 ### 5.4 表面三：公开状态页（`/status` 与 `/status/:nodeId`）
 
@@ -393,9 +392,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 ### P2：跨表面与壳层一致性类
 
 6. **独立全屏编辑器壳层分裂**：`web/src/views/subscriptions/components/EditorWorkspace.tsx` 未对齐 `web/src/components/proxy/ProxyWorkbench.tsx`——移动端未隐藏页内返回按钮（与顶栏 `ArrowLeft` 重复），桌面端 `#panel-header` 未输出可点击二级面包屑。
-7. **非控制台表面缺少外观控制与壳层对齐**：
-   - `web/src/views/member/index.tsx` 缺少 `AppearanceSwitch`。
-   - `web/src/views/accept-invitation/index.tsx` 为无边框裸页，缺少居中卡片、`--workspace-wash` 与 `AppearanceSwitch`。
+7. **邀请接受页缺少外观控制与壳层对齐**。 `web/src/views/accept-invitation/index.tsx` 为无边框裸页，缺少居中卡片、`--workspace-wash` 与 `AppearanceSwitch`。
 8. **通知与告警页 Tabs 未接入 `PageTabsList` 与 URL 同步**：`web/src/views/notification-settings/index.tsx` 使用普通 `TabsList` 与本地 state，刷新丢失当前标签。
 9. **页面标题中点残留**：`web/index.html:24` 仍为 `<title>Viorka · by Vioira</title>`（`web/src/` 内已清零）。
 10. **Arc 组件残留少量英文无障碍/回退文案**：`web/src/components/arc/toast-stack/toast-stack.tsx` 内部 `typeLabels` 与关闭按钮 `aria-label`，以及 `notification-center.tsx:236` 回退文案尚未中文化。
@@ -406,7 +403,6 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 12. **零散非令牌字号/圆角与 `transition-all`**：
     - `views/public-status/`（`StatusOverview.tsx`、`NodeCard.tsx`、`RenewalReminder.tsx`）等处存在少量 `rounded-2xl` / `rounded-[14px]` / 原始字号类及 2 处 `tracking-wider`（`StatusOverview.tsx:65,190`）。
     - `views/login/index.tsx` 使用硬编码 `rounded-[30px]` 与定制断点 `min-[800px]:`。
-    - `views/member/index.tsx:60` 与 `views/subscriptions/components/MemberWorkspace.tsx:102` 残留 2 处 `transition-all` 进度条（应改用 `UsageBar` 或 `transition-[width]`）。
     - `layouts/PanelNavigation.tsx:141` 内联覆写 6 个主题变量（属于激活滑块特殊实现，后续可抽象为专用导航变体）。
 13. **剪贴板写法未收口**：11 个文件仍直接调用裸 `navigator.clipboard.writeText`，缺少降级保护，应逐步收敛到 `CopyButton` / `useCopyFeedback`。
 14. **历史空目录与分页不统一**：`web/src/components/arc/card/`、`web/src/components/config-inspector/`、`web/src/components/discard-changes/` 为 0 文件空目录；部分资源列表（协议预设、出口配置、证书、恢复核对）仍使用「加载更多」而非统一 `Pagination`。

@@ -5,8 +5,6 @@ import (
 	"strings"
 	"time"
 	"unicode"
-
-	"golang.org/x/crypto/bcrypt"
 )
 
 type QuotaConfig struct {
@@ -73,6 +71,11 @@ type MemberAllocation struct {
 	Subscription      *MemberSubscription `json:"subscription,omitempty"`
 }
 
+type MemberPortal struct {
+	Username string `json:"username"`
+	MemberAllocation
+}
+
 func (v AllocationInput) Validate() error {
 	for _, quota := range []QuotaConfig{v.RelayQuota, v.SubscriptionQuota} {
 		if quota.LimitBytes < 0 || quota.LimitBytes > 9007199254740991 || quota.ResetDay < 1 || quota.ResetDay > 31 {
@@ -97,10 +100,6 @@ func (v AllocationInput) Validate() error {
 	return nil
 }
 
-func (s *Service) MemberAllocation(ctx context.Context, actor, id string) (MemberAllocation, error) {
-	return s.repo.MemberAllocation(ctx, actor, id)
-}
-
 func (s *Service) UpdateMemberAllocation(ctx context.Context, actor, id string, input MemberEdit) (MemberAllocation, error) {
 	if input.Version < 1 {
 		return MemberAllocation{}, ErrInvalid
@@ -116,21 +115,4 @@ func (s *Service) SetMemberDisabled(ctx context.Context, actor, id string, versi
 		return ErrInvalid
 	}
 	return s.repo.SetMemberDisabled(ctx, actor, id, version, disabled)
-}
-
-func (s *Service) HashMemberPassword(ctx context.Context, password string) (string, error) {
-	if len(password) < 12 || len(password) > 72 {
-		return "", ErrInvalid
-	}
-	select {
-	case s.slots <- struct{}{}:
-		defer func() { <-s.slots }()
-	case <-ctx.Done():
-		return "", ctx.Err()
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcrypt.DefaultCost)
-	if err != nil {
-		return "", err
-	}
-	return string(hash), nil
 }

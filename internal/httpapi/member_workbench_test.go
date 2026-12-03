@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"net/url"
 	"testing"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -14,7 +15,6 @@ func TestMemberWorkbenchLifecycle(t *testing.T) {
 	// 1. Onboard member without activating subscription first
 	onboardIdle := subscription.MemberOnboardRequest{
 		Username:          "emma",
-		Password:          "emma-strong-password",
 		Email:             "emma@example.com",
 		SubscriptionQuota: auth.QuotaConfig{LimitBytes: 100_000_000_000, ResetDay: 1},
 		RelayQuota:        auth.QuotaConfig{ResetDay: 1},
@@ -33,7 +33,6 @@ func TestMemberWorkbenchLifecycle(t *testing.T) {
 	// 3. Onboard second member with immediate activation
 	onboardActive := subscription.MemberOnboardRequest{
 		Username:          "alice",
-		Password:          "alice-strong-password",
 		Email:             "alice@example.com",
 		SubscriptionQuota: auth.QuotaConfig{LimitBytes: 200_000_000_000, ResetDay: 5},
 		RelayQuota:        auth.QuotaConfig{ResetDay: 5},
@@ -42,6 +41,14 @@ func TestMemberWorkbenchLifecycle(t *testing.T) {
 	resActive := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", "/api/v1/members", onboardActive, true), 201)
 	if resActive.Member.Subscription == nil || resActive.URL == "" || resActive.Member.Category != "healthy" {
 		t.Fatalf("unexpected active onboard: %+v", resActive)
+	}
+	portalPath := func(rawURL string) string {
+		t.Helper()
+		link, err := url.Parse(rawURL)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return link.Path + "/portal"
 	}
 
 	// 4. List members and verify counts & filters
@@ -68,6 +75,7 @@ func TestMemberWorkbenchLifecycle(t *testing.T) {
 	if !disabled.Disabled || disabled.Category != "inactive" || disabled.Version != resActive.Member.Version+1 {
 		t.Fatalf("expected disabled member: %+v", disabled)
 	}
+	expectStatus(t, f.request("GET", portalPath(resActive.URL), nil, false), 404)
 	enabled := decodeResponse[subscription.MemberDetail](t, f.request("PUT", "/api/v1/members/"+resActive.Member.ID+"/status", subscription.MemberStatusRequest{
 		Version:  disabled.Version,
 		Disabled: false,
@@ -84,18 +92,19 @@ func TestMemberWorkbenchLifecycle(t *testing.T) {
 		t.Fatalf("expected rotated lockdown url: old=%q new=%q", resActive.URL, lockdown.URL)
 	}
 
-	// 7. Member self-service portal includes format_urls
-	loginRes := f.request("POST", "/api/v1/auth/login", map[string]string{"username": "alice", "password": "alice-strong-password"}, false)
-	memberSess := decodeResponse[auth.Session](t, loginRes, 200)
-	memberCookie := loginRes.Cookies()[0]
-	f.session, f.cookie = memberSess, memberCookie
-	portal := decodeResponse[auth.MemberAllocation](t, f.request("GET", "/api/v1/member", nil, true), 200)
-	if portal.Subscription == nil || portal.Subscription.URL != lockdown.URL || len(portal.Subscription.FormatURLs) == 0 {
+	// 7. Each link authorizes its own portal. No admin session is needed.
+	expectStatus(t, f.request("GET", portalPath(resActive.URL), nil, false), 404)
+	portal := decodeResponse[auth.MemberPortal](t, f.request("GET", portalPath(lockdown.URL), nil, false), 200)
+	if portal.Username != "alice" || portal.SubscriptionQuota.ResetDay != 5 || portal.Subscription == nil ||
+		portal.Subscription.URL != lockdown.URL || len(portal.Subscription.FormatURLs) == 0 {
 		t.Fatalf("expected member portal with updated url & format_urls: %+v", portal.Subscription)
 	}
-	// Member cannot access admin workbench routes
-	expectStatus(t, f.request("GET", "/api/v1/members", nil, true), 403)
-	expectStatus(t, f.request("GET", "/api/v1/proxy/services/eng1/svc1/grants", nil, true), 403)
+	other := decodeResponse[auth.MemberPortal](t, f.request("GET", portalPath(activated.URL), nil, true), 200)
+	if other.Username != "emma" || other.SubscriptionQuota.LimitBytes != onboardIdle.SubscriptionQuota.LimitBytes {
+		t.Fatal("portal did not use the link's member")
+	}
+	expectStatus(t, f.request("GET", portalPath(lockdown.URL)+"?member_id="+resIdle.Member.ID, nil, false), 400)
+	expectStatus(t, f.request("GET", "/api/v1/members", nil, false), 401)
 }
 
 func TestProxyServiceGrantsEndpointValidation(t *testing.T) {

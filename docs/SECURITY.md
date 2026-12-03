@@ -17,7 +17,7 @@
 - **会话 Cookie**：`viorka_session` 为 64 位十六进制随机令牌，数据库仅存 SHA-256 哈希，TTL 12 小时；设置 `HttpOnly`、`SameSite=Strict`，HTTPS 公开地址启用 `Secure`。支持多端并发会话、单会话注销与全部注销，记录每个会话最多 100 个来源 IP。
 - **CSRF 与 Origin 校验**：所有非 `GET`/`HEAD` 已认证请求必须匹配精确 Origin（`active_origin` 或 `VIORKA_ALLOWED_ORIGINS`）并通过恒定时间 `X-CSRF-Token` 校验（失败返回 `403 csrf_rejected`）。
 - **通行密钥（WebAuthn / Passkey）**：要求安全上下文（`https://` 或 `http://localhost`），RP ID 为 `active_origin` 主机名（不包含 `VIORKA_ALLOWED_ORIGINS`），强制 `UserVerification=required` 与 `ResidentKey=required`，单用户上限 20 枚。注册须先验证当前密码并绑定当前会话，仪式 Cookie（`viorka_webauthn_{register,login}`）5 分钟单次有效；登录检查 `CloneWarning`。
-- 普通用户由管理员直接创建。个人页通过 `GET /api/v1/member` 按当前会话读取资源，控制台 API、浏览器 WebSocket 与私有事件流均要求 `viewer` 或更高权限。
+- 订阅用户由管理员直接创建，无密码与控制台会话。成员页通过 `GET /api/v1/subscription-links/{token}/portal` 按链接令牌读取对应成员的资源。控制台 API、浏览器 WebSocket 与私有事件流均要求 `viewer` 或更高权限。
 - **邀请机制**：仅管理员可签发邀请，64 位十六进制单次令牌存 SHA-256 哈希，有效期 24 小时。
 
 ## 角色与节点级授权
@@ -26,7 +26,6 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 
 | 角色 | 实例权限范围 |
 | --- | --- |
-| `member` | 普通用户仅可查看自己的额度、隧道入口和关联订阅链接，管理自己的密码和登录状态 |
 | `viewer` | 只读查看节点、指标、任务、总览、自己创建的订阅、应用规则/模板列表、站内通知；被授予 `can_export` 的节点可导出连接信息 |
 | `operator` | 继承 `viewer`，可执行 `node.inspect`、管理协议预设与共享出口、管理自己的订阅与订阅恢复；对被授予 `can_manage` 的节点可编辑/发布引擎与中转 |
 | `admin` | 全实例管理：用户/邀请、节点增删/改名/计费/监控设置/流量校准/吊销/重注册、批量令牌、Agent 更新、节点引擎授权、订阅规则/模板、公开状态页、告警设置、备份恢复、审计日志 |
@@ -38,8 +37,8 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 
 - **安全响应头**：全站响应设置 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
 - **请求时限与体积上限**：普通请求超时 10 秒（备份操作 3 分钟，流式/WS 独立控制）；HTTP 服务器设置 `ReadHeaderTimeout=5s`、`IdleTimeout=60s`、`MaxHeaderBytes=16 KiB`、`TLS MinVersion=1.2`。JSON 解码强制 `application/json`、`DisallowUnknownFields()` 并拒绝尾随内容；请求体默认上限 `16 KiB`（模板 `1 MiB`、Agent 注册 `3 MiB`、引擎草稿 `8 MiB`）。
-- **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅公开拉取全局限流 `600 req/min`。
-- **公开与匿名入口**：仅健康检查、OpenAPI 文档、登录/邀请/Passkey 登录、Agent 引导、公开状态页（默认关闭）与带 Bearer 令牌的订阅拉取接口无须会话 Cookie；其余 `/api/v1/*` 默认拒绝未认证访问。
+- **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅拉取与成员门户读取共用全局限流 `600 req/min`。
+- **公开与匿名入口**。健康检查、OpenAPI 文档、登录/邀请/Passkey 登录、Agent 引导、公开状态页（默认关闭）及带 Bearer 令牌的订阅和成员门户接口无须会话 Cookie。其余 `/api/v1/*` 默认拒绝未认证访问。
 
 ## Agent 身份、会话与吊销
 

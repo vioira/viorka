@@ -13,7 +13,7 @@ import (
 
 func (s *Store) UserByID(ctx context.Context, id string) (auth.User, error) {
 	var u auth.User
-	e := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role FROM users WHERE id=? AND disabled=0`, id).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
+	e := s.db.QueryRowContext(ctx, `SELECT id,username,password_hash,role FROM users WHERE id=? AND disabled=0 AND role!='member'`, id).Scan(&u.ID, &u.Username, &u.PasswordHash, &u.Role)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = auth.ErrUnauthorized
 	}

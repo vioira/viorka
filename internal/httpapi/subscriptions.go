@@ -3,15 +3,18 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"mime"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/scheduler"
+	"github.com/vioira/viorka/internal/settings"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
@@ -20,6 +23,7 @@ type subscriptionRepository interface {
 	SaveSubscriptionRule(context.Context, string, string, subscription.RuleEdit) (subscription.Rule, error)
 	DeleteSubscriptionRule(context.Context, string, string, int64) error
 	FetchSubscription(context.Context, string, string, string, ...map[string]string) (subscription.Rendered, error)
+	MemberPortal(context.Context, string) (auth.MemberPortal, error)
 	SubscriptionRecoveries(context.Context, string, string, int) ([]subscription.RestoreStatus, string, error)
 	SubscriptionRecovery(context.Context, string, string) (subscription.RestoreStatus, error)
 	AdoptSubscriptionRecovery(context.Context, string, string, string, bool) error
@@ -131,6 +135,32 @@ func (a *api) allowSubscription(w http.ResponseWriter) bool {
 		return false
 	}
 	return true
+}
+
+func subscriptionBrowserNavigation(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.URL.RawQuery != "" {
+		return false
+	}
+	mode, dest := r.Header.Get("Sec-Fetch-Mode"), r.Header.Get("Sec-Fetch-Dest")
+	if mode != "" || dest != "" {
+		return mode == "navigate" && dest == "document"
+	}
+	for _, value := range r.Header.Values("Accept") {
+		for mediaRange := range strings.SplitSeq(value, ",") {
+			mediaType, params, err := mime.ParseMediaType(mediaRange)
+			if err != nil || mediaType != "text/html" {
+				continue
+			}
+			quality, ok := params["q"]
+			if !ok {
+				return true
+			}
+			if q, err := strconv.ParseFloat(quality, 64); err == nil && q > 0 && q <= 1 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (a *api) registerSubscriptions(routes routeRegistry) {
@@ -333,12 +363,29 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 	}))
 	routes.handle("GET /api/v1/subscription-links/{token}", "downloadSubscription", "", 200, nil, nil, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Set("Referrer-Policy", "no-referrer")
+		w.Header().Add("Vary", "Accept, Sec-Fetch-Mode, Sec-Fetch-Dest")
+		token := r.PathValue("token")
+		if subscriptionBrowserNavigation(r) {
+			if !subscription.ValidToken(token) {
+				subscriptionProblem(w, subscription.ErrNotFound)
+				return
+			}
+			// The portal API authorizes the bearer token. The fragment keeps it
+			// out of the SPA document request and supports reloading the page.
+			w.Header().Set("Location", "/member#token="+token)
+			w.WriteHeader(http.StatusFound)
+			return
+		}
 		if !a.allowSubscription(w) {
 			return
 		}
+		query, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			subscriptionProblem(w, subscription.ErrInvalid)
+			return
+		}
 		params := map[string]string{}
-		for key, values := range r.URL.Query() {
+		for key, values := range query {
 			if len(values) != 1 {
 				subscriptionProblem(w, subscription.ErrInvalid)
 				return
@@ -355,7 +402,7 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		result, err := repo.FetchSubscription(r.Context(), r.PathValue("token"), r.UserAgent(), r.URL.Query().Get("format"), params)
+		result, err := repo.FetchSubscription(r.Context(), token, r.UserAgent(), query.Get("format"), params)
 		if err != nil {
 			subscriptionProblem(w, err)
 			return
@@ -364,5 +411,33 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(200)
 		_, _ = w.Write(result.Body)
+	})
+	routes.handle("GET /api/v1/subscription-links/{token}/portal", "getMemberPortal", "", 200, nil, auth.MemberPortal{}, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !a.allowSubscription(w) {
+			return
+		}
+		if r.URL.RawQuery != "" {
+			subscriptionProblem(w, subscription.ErrInvalid)
+			return
+		}
+		repo, ok := repository(w)
+		if !ok {
+			return
+		}
+		portal, err := repo.MemberPortal(r.Context(), r.PathValue("token"))
+		if err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		origin := a.activeOrigin()
+		if !settings.ValidOrigin(origin) {
+			subscriptionProblem(w, subscription.ErrConflict)
+			return
+		}
+		if link := portal.Subscription; link != nil {
+			qualifySubscriptionLinks(origin, &link.URL, link.FormatURLs)
+		}
+		writeJSON(w, 200, portal)
 	})
 }

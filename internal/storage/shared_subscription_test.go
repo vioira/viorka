@@ -38,7 +38,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		v, err := s.MemberAllocation(ctx, name, name)
+		v, err := s.MemberPortal(ctx, token)
 		if err != nil || v.Subscription == nil || len(v.Subscription.Services) != 1 || v.Subscription.Services[0].Status != "pending" {
 			t.Fatal("missing pending service", err)
 		}
@@ -267,9 +267,9 @@ func TestPersonalSharedServiceQuotaStatus(t *testing.T) {
 		if svc := detail.Subscription.Services[0]; svc.Status != status || svc.Reason != reason {
 			t.Fatalf("workbench status = %s/%s, want %s/%s", svc.Status, svc.Reason, status, reason)
 		}
-		member, err := s.MemberAllocation(ctx, "alice", "alice")
+		member, err := s.MemberPortal(ctx, token)
 		if detail.Disabled {
-			if !errors.Is(err, auth.ErrNotFound) {
+			if !errors.Is(err, subscription.ErrNotFound) {
 				t.Fatal("disabled member can still read their service", err)
 			}
 		} else {

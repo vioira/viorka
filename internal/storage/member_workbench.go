@@ -360,21 +360,13 @@ func (s *Store) SetMemberDisabled(ctx context.Context, actor, id string, version
 	} else if n != 1 {
 		return auth.ErrConflict
 	}
-	if disabled {
-		if _, err = tx.ExecContext(ctx, `UPDATE login_history SET ended_at=?,end_reason='account_disabled' WHERE user_id=? AND ended_at=''`, now(), id); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=?`, id); err != nil {
-			return err
-		}
-	}
 	if err = s.syncMemberGrants(ctx, tx); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, actor, action, "user", id); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return s.commitChanges(tx, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }
 
 func defaultEnabledRulesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
@@ -495,7 +487,7 @@ func (s *Store) createAndBindMemberSubTx(ctx context.Context, tx *sql.Tx, actor,
 	return subID, secret, nil
 }
 
-func (s *Store) OnboardMember(ctx context.Context, actor, passwordHash string, req subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error) {
+func (s *Store) OnboardMember(ctx context.Context, actor string, req subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error) {
 	var out subscription.MemberOnboardResponse
 	name, email := strings.TrimSpace(req.Username), strings.TrimSpace(req.Email)
 	if name == "" || len(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(email) > 254 {
@@ -531,9 +523,9 @@ func (s *Store) OnboardMember(ctx context.Context, actor, passwordHash string, r
 		return out, err
 	}
 	memberID := auth.Random()
-	res, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,email,password_hash,role,created_at,allocation_version)
-		SELECT ?,?,?,?,'member',?,1 WHERE NOT EXISTS(SELECT 1 FROM user_invitations WHERE username=? AND expires_at>?)`,
-		memberID, name, email, passwordHash, now(), name, now())
+	res, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,email,role,created_at,allocation_version)
+		SELECT ?,?,?,'member',?,1 WHERE NOT EXISTS(SELECT 1 FROM user_invitations WHERE username=? AND expires_at>?)`,
+		memberID, name, email, now(), name, now())
 	if err != nil {
 		return out, constraint(err)
 	}

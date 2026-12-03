@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
   changeMemberSubscriptionLink,
+  getMemberPortal,
   listMembers,
   rotateMemberGrant,
   updateMemberSubscription,
@@ -34,6 +35,21 @@ it('sends search and filter together with the opaque member cursor', async () =>
   await expect(
     listMembers('older member', 'attention', 'opaque+cursor', 20, controller.signal),
   ).resolves.toEqual(page);
+  expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('loads a member portal using the subscription token without session cookies', async () => {
+  const token = 'a'.repeat(64);
+  const portal = { username: 'alice', relay_routes: [] };
+  const fetch = vi.fn(async (request: Request) => {
+    expect(new URL(request.url).pathname).toBe(`/api/v1/subscription-links/${token}/portal`);
+    expect(request.credentials).toBe('omit');
+    expect(request.headers.has('X-CSRF-Token')).toBe(false);
+    return Response.json(portal);
+  });
+  vi.stubGlobal('fetch', fetch);
+
+  await expect(getMemberPortal(token, new AbortController().signal)).resolves.toEqual(portal);
   expect(fetch).toHaveBeenCalledOnce();
 });
 

@@ -14,7 +14,7 @@ import (
 type memberWorkbenchRepository interface {
 	Members(context.Context, string, string, string, string, int) (subscription.MemberList, error)
 	MemberDetail(context.Context, string, string) (subscription.MemberDetail, error)
-	OnboardMember(context.Context, string, string, subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error)
+	OnboardMember(context.Context, string, subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error)
 	ActivateMemberSubscription(context.Context, string, string, subscription.MemberActivateSubscriptionRequest) (subscription.MemberOnboardResponse, error)
 	AddMemberGrant(context.Context, string, string, subscription.ServiceRef) (subscription.MemberDetail, error)
 	RemoveMemberGrant(context.Context, string, string, string, string) (subscription.MemberDetail, error)
@@ -94,12 +94,7 @@ func (a *api) registerMembers(routes routeRegistry) {
 			subscriptionProblem(w, subscription.ErrConflict)
 			return
 		}
-		hash, err := a.Auth.HashMemberPassword(r.Context(), input.Password)
-		if err != nil {
-			memberProblem(w, err)
-			return
-		}
-		resp, err := repo.OnboardMember(r.Context(), s.User.ID, hash, input)
+		resp, err := repo.OnboardMember(r.Context(), s.User.ID, input)
 		if err != nil {
 			memberProblem(w, err)
 			return
@@ -381,23 +376,6 @@ func (a *api) registerMembers(routes routeRegistry) {
 		if err != nil {
 			memberProblem(w, err)
 			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, 200, allocation)
-	}))
-	routes.handle("GET /api/v1/member", "getMyAllocation", "member", 200, nil, auth.MemberAllocation{}, a.user("member", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		allocation, err := a.Auth.MemberAllocation(r.Context(), s.User.ID, s.User.ID)
-		if err != nil {
-			memberProblem(w, err)
-			return
-		}
-		origin := a.activeOrigin()
-		if link := allocation.Subscription; link != nil && link.URL != "" {
-			if !settings.ValidOrigin(origin) {
-				memberProblem(w, auth.ErrConflict)
-				return
-			}
-			qualifySubscriptionLinks(origin, &link.URL, link.FormatURLs)
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, allocation)

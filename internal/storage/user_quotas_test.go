@@ -52,7 +52,7 @@ func TestMemberQuotaEnforcement(t *testing.T) {
 		}
 	}
 	clock := time.Now()
-	exec(`UPDATE users SET role='member' WHERE id='viewer'`)
+	exec(`UPDATE users SET role='member',password_hash=NULL WHERE id='viewer'`)
 	exec(`INSERT INTO user_quotas(user_id,kind,limit_bytes,period_start) VALUES('viewer','relay',100,?),('viewer','subscription',200,?)`, quotaPeriodStart(clock, 1), quotaPeriodStart(clock, 1))
 	exec(`UPDATE relay_routes SET quota_user_id='viewer',quota_assigned_at=? WHERE id=?`, at(clock.Add(-time.Minute)), r.ID)
 	sub, _, err := createSubForExistingMember(ctx, s, "admin", "viewer", edit)
@@ -171,7 +171,7 @@ func TestDualQuotaCounters(t *testing.T) {
 	}
 	check := func(subscription, relay int64) {
 		t.Helper()
-		usage, err := s.MemberAllocation(ctx, "admin", "member")
+		usage, err := s.MemberDetail(ctx, "admin", "member")
 		if err != nil || usage.SubscriptionQuota.UsedBytes != subscription || usage.RelayQuota.UsedBytes != relay {
 			t.Fatalf("usage subscription=%d relay=%d err=%v", usage.SubscriptionQuota.UsedBytes, usage.RelayQuota.UsedBytes, err)
 		}
@@ -260,7 +260,7 @@ func TestSharedGrantQuotaMeters(t *testing.T) {
 		}
 	}
 	exec(`UPDATE engines SET desired_revision=1,observed_revision=1 WHERE id='xray'`)
-	exec(`UPDATE users SET role='member' WHERE id IN ('viewer','operator')`)
+	exec(`UPDATE users SET role='member',password_hash=NULL WHERE id IN ('viewer','operator')`)
 	exec(`INSERT INTO shared_user_services(engine_id,service_id) VALUES('xray','one')`)
 	exec(`INSERT INTO user_quotas(user_id,kind,limit_bytes,reset_day,period_start) VALUES('viewer','subscription',500,31,'2026-01-31'),('operator','subscription',500,31,'2026-01-31')`)
 	exec(`INSERT INTO shared_user_grants(id,user_id,engine_id,service_id,version,credential_encrypted,linked,desired_present,observed_version,observed_revision)
@@ -433,7 +433,7 @@ func TestRealmAdmissionIsolation(t *testing.T) {
 	exec(`UPDATE nodes SET relay_admission_capable=1 WHERE id='other'`)
 	update := func(user string, routes ...string) error {
 		t.Helper()
-		view, err := s.MemberAllocation(ctx, "admin", user)
+		view, err := s.MemberDetail(ctx, "admin", user)
 		if err != nil {
 			return err
 		}
@@ -461,7 +461,7 @@ func TestRealmAdmissionIsolation(t *testing.T) {
 	if err = update("alice"); err != nil {
 		t.Fatal(err)
 	}
-	view, err := s.MemberAllocation(ctx, "alice", "alice")
+	view, err := s.MemberDetail(ctx, "admin", "alice")
 	if err != nil || len(view.RelayRoutes) != 0 {
 		t.Fatalf("removed entry still visible: %v", err)
 	}

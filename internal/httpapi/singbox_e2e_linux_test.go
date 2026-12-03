@@ -163,7 +163,7 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	ref := subscription.ServiceRef{NodeID: enrollment.ID, EngineID: engineID, ServiceID: serviceID}
 	onboard := func(name string) subscription.MemberOnboardResponse {
 		return decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", "/api/v1/members", subscription.MemberOnboardRequest{
-			Username: name, Password: "synthetic-test-password", RelayQuota: auth.QuotaConfig{ResetDay: 1},
+			Username: name, RelayQuota: auth.QuotaConfig{ResetDay: 1},
 			SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, Subscription: &subscription.MemberOnboardSubscription{Activate: true},
 		}, true), 201)
 	}

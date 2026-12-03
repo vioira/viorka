@@ -1,12 +1,13 @@
 CREATE TABLE users (
   id TEXT NOT NULL PRIMARY KEY,
   username TEXT NOT NULL UNIQUE,
-  password_hash TEXT NOT NULL,
+  password_hash TEXT,
   role TEXT NOT NULL DEFAULT 'admin' CHECK(role IN ('admin','operator','viewer','member')),
   created_at TEXT NOT NULL,
   email TEXT NOT NULL DEFAULT '',
   disabled INTEGER NOT NULL DEFAULT 0 CHECK(disabled IN (0,1)),
-  allocation_version BIGINT NOT NULL DEFAULT 0 CHECK(allocation_version>=0)
+  allocation_version BIGINT NOT NULL DEFAULT 0 CHECK(allocation_version>=0),
+  CONSTRAINT users_password_role_check CHECK ((role = 'member') = (password_hash IS NULL))
 );
 
 CREATE INDEX users_member_created ON users(created_at DESC, id DESC) WHERE role = 'member';

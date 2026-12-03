@@ -1,6 +1,6 @@
 import type { Session } from './auth';
 import { apiRequest } from './client';
-export type TeamRole = Exclude<Session['user']['role'], 'member'>;
+export type TeamRole = Session['user']['role'];
 export type Account = {
   id: string;
   username: string;

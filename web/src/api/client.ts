@@ -25,6 +25,7 @@ interface RequestOptions {
   query?: Record<string, string | number | boolean | undefined>;
   headers?: HeadersInit;
   csrfToken?: string;
+  credentials?: RequestCredentials;
   signal?: AbortSignal;
   timeoutMs?: number;
 }
@@ -85,6 +86,7 @@ export async function apiRequest<T>(
     json,
     query,
     csrfToken,
+    credentials,
     signal,
     timeoutMs = 12000,
     responseType,
@@ -101,7 +103,7 @@ export async function apiRequest<T>(
   }
 
   const operation = browserOperation(method, path);
-  if (transport && operation) {
+  if (transport && operation && credentials !== 'omit') {
     const result = await transport(
       operation.method,
       {
@@ -122,6 +124,7 @@ export async function apiRequest<T>(
       json,
       searchParams,
       headers,
+      credentials,
       signal,
       timeout: timeoutMs,
       totalTimeout: timeoutMs,

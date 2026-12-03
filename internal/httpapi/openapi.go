@@ -16,7 +16,7 @@ import (
 
 func newOpenAPI() *huma.OpenAPI {
 	return &huma.OpenAPI{OpenAPI: "3.1.0", Info: &huma.Info{Title: "Viorka M0 API", Version: Version,
-		Description: "Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. Credentials must not be placed in URLs except the independent subscription bearer token in the download path; never put secrets in query strings or logs."},
+		Description: "Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. Subscription downloads and member portals use an independent bearer token in the path. Keep credentials out of query strings and logs."},
 		Components: &huma.Components{Schemas: huma.NewMapRegistry("#/components/schemas/", func(t reflect.Type, hint string) string {
 			name := huma.DefaultSchemaNamer(t, hint)
 			if t.PkgPath() == "github.com/vioira/viorka/internal/alerts" {
@@ -85,6 +85,13 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	}
 	if strings.Contains(path, "{service_id}") {
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "service_id", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
+	}
+	if strings.Contains(path, "/subscription-links/{token}") {
+		op.Parameters = append(op.Parameters, &huma.Param{
+			Name: "token", In: "path", Required: true,
+			Description: "Secret subscription bearer token. Keep the full URL private.",
+			Schema:      &huma.Schema{Type: "string", Pattern: "^[0-9a-f]{64}$"},
+		})
 	}
 	errors := []int{}
 	if role == "agent" {
@@ -191,10 +198,16 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 		errors = append(errors, 400, 403, 404, 406, 409, 429, 503)
 		op.Parameters = append(op.Parameters,
-			&huma.Param{Name: "token", In: "path", Required: true, Description: "Independent secret bearer token; never log or cache the full URL", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: formats}},
 			&huma.Param{Name: "client_version", In: "query", Description: "sing-box core version to use when the User-Agent does not include one", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent selects the format and indicates client compatibility. The path token authenticates the request. The owner and node export permissions are rechecked for each request. Responses are no-store."
+		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent selects the format and indicates client compatibility. The path token authenticates the request. The owner and node export permissions are rechecked for each download. Browser document navigation to a link without query parameters opens the member portal. Responses are no-store."
+		op.Responses["302"] = &huma.Response{
+			Description: "Open the member portal with the bearer token in the URL fragment",
+			Headers:     map[string]*huma.Param{"Location": {Schema: &huma.Schema{Type: "string"}}},
+		}
+	case "getMemberPortal":
+		errors = append(errors, 400, 404, 409, 429, 503)
+		op.Description += "Reads the member's subscription links, quotas and assigned service status using the path token. Revoked or rotated links and disabled members return 404. Quota expiration and exhaustion remain visible in the snapshot. Responses are no-store."
 	case "listRelayLandings", "listMemberServiceCandidates", "listSubscriptionRecoveries":
 		errors = append(errors, 400, 404, 409)
 		maximum := float64(20)
@@ -340,8 +353,6 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "updateMemberAllocation":
 		errors = append(errors, 404, 409)
 		op.Description += "Updates a member’s dual quotas and exclusive relay assignments atomically. Relay and subscription usage have separate byte limits and UTC monthly reset days. A zero limit is unlimited. Expiry dates are inclusive."
-	case "getMyAllocation":
-		errors = append(errors, 404)
 	case "inviteUser", "removeUser", "changeUserRole", "createBackup", "restoreBackup", "cancelRestore":
 		errors = append(errors, 400, 404, 409, 429)
 	case "changePassword":
@@ -483,7 +494,7 @@ func operationSummary(id string) string {
 		"listTasks": "List instance tasks", "taskSummary": "Get task center summary",
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
-		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMyAllocation": "Read own quotas, relay endpoints and subscription links", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
+		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMemberPortal": "Read the member portal by subscription token", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
 		"listAuditLogs": "List audit logs (admin only)", "health": "Process liveness", "ready": "SQLite readiness", "version": "Product version",
 		"login": "Log in", "session": "Get current session", "logout": "Log out",
 		"resetEnrollment": "Reset node identity while preserving history",
