@@ -172,7 +172,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")
 	}
-	for _, table := range []string{"singbox_user_jobs", "singbox_grant_meters", "singbox_meter_collection", "shared_recovery_scans", "shared_recovery_jobs", "shared_recovery_orphans", "shared_grant_quota_cursors", "shared_user_jobs", "shared_user_grants", "shared_user_services", "user_quotas", "service_quota_cursors", "quota_service_masks", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
+	for _, table := range []string{"member_tags", "member_tag_bindings", "singbox_user_jobs", "singbox_grant_meters", "singbox_meter_collection", "shared_recovery_scans", "shared_recovery_jobs", "shared_recovery_orphans", "shared_grant_quota_cursors", "shared_user_jobs", "shared_user_grants", "shared_user_services", "user_quotas", "service_quota_cursors", "quota_service_masks", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
 		var exists int
 		if e = db.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?", table).Scan(&exists); e != nil {
 			return e
@@ -180,6 +180,11 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		if exists != 1 {
 			return fmt.Errorf("missing snapshot table %s", table)
 		}
+	}
+	var invalidMemberTags bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM member_tags WHERE tone NOT IN ('neutral','success','info','warning','danger'))
+		OR EXISTS(SELECT 1 FROM member_tag_bindings b JOIN users u ON u.id=b.user_id WHERE u.role!='member')`).Scan(&invalidMemberTags); e != nil || invalidMemberTags {
+		return fmt.Errorf("invalid member tag metadata in snapshot")
 	}
 	var invalidTransport bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE transport NOT IN ('tcp','udp'))`).Scan(&invalidTransport); e != nil || invalidTransport {

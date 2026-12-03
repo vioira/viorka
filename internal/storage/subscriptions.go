@@ -181,11 +181,8 @@ func (s *Store) updateSubscriptionTx(ctx context.Context, tx *sql.Tx, actor, id 
 		if err != nil {
 			return err
 		}
-		if view.Status == "forbidden" {
-			return subscription.ErrForbidden
-		}
-		if !selectableSubscriptionService(view) {
-			return subscription.ErrConflict
+		if err = validateMemberServiceSelectionTx(ctx, tx, current.UserID, view); err != nil {
+			return err
 		}
 		old.invalidated = false
 		old.assignedAt = now()
@@ -200,8 +197,10 @@ func (s *Store) updateSubscriptionTx(ctx context.Context, tx *sql.Tx, actor, id 
 		if view.Status == "forbidden" {
 			return subscription.ErrForbidden
 		}
-		if !selectableSubscriptionService(view) && !present {
-			return subscription.ErrConflict
+		if !present {
+			if err = validateMemberServiceSelectionTx(ctx, tx, current.UserID, view); err != nil {
+				return err
+			}
 		}
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE subscriptions SET name=?,mihomo_port=?,version=version+1,updated_at=? WHERE id=? AND version=?`, edit.Name, edit.Port, now(), id, edit.Version)

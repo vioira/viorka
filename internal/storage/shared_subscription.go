@@ -87,15 +87,17 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 		v.Reason = "restore_verification_required"
 	case e.Name == "sing-box" && !supported:
 		v.Reason = "shared_users_unsupported"
+	case e.Name == "sing-box" && !selected.Enabled:
+		v.Reason = "service_disabled"
 	case !online:
 		v.Reason = "node_offline"
 	case !supported:
 		v.Reason = "shared_users_unsupported"
 	case !published:
 		v.Reason = "service_unpublished"
-	case engine.RunIntent != "running" || !selected.Enabled:
+	case e.Name == "xray" && (engine.RunIntent != "running" || !selected.Enabled):
 		v.Reason = "service_disabled"
-	case engine.Status != "running" || engine.SyncState != "synced" || engine.ObservedRevision != engine.PublishedRevision:
+	case engine.RunIntent != "running" || engine.Status != "running" || engine.SyncState != "synced" || engine.ObservedRevision != engine.PublishedRevision:
 		v.Reason = "service_unavailable"
 	case !proxy.ValidHost(v.PublicHost) || v.PublicPort == 0:
 		v.Reason = "public_endpoint_required"

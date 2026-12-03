@@ -112,3 +112,86 @@ func TestProxyServiceGrantsEndpointValidation(t *testing.T) {
 	expectStatus(t, f.request("GET", "/api/v1/proxy/services/missing-engine/missing-svc/grants", nil, true), 404)
 	_ = proxy.ServiceGrants{}
 }
+
+func TestMemberTagsHTTPFlow(t *testing.T) {
+	f := setup(t, "admin")
+
+	// 1. Create tags
+	tagA := decodeResponse[subscription.MemberTag](t, f.request("POST", "/api/v1/member-tags", subscription.MemberTagEdit{
+		Name: "核心团队",
+		Tone: "success",
+	}, true), 201)
+	tagB := decodeResponse[subscription.MemberTag](t, f.request("POST", "/api/v1/member-tags", subscription.MemberTagEdit{
+		Name: "待续费",
+		Tone: "warning",
+	}, true), 201)
+	expectStatus(t, f.request("POST", "/api/v1/member-tags", subscription.MemberTagEdit{
+		Name: "核心团队",
+		Tone: "info",
+	}, true), 409)
+	expectStatus(t, f.request("POST", "/api/v1/member-tags", subscription.MemberTagEdit{
+		Name: "bad-tone",
+		Tone: "magenta",
+	}, true), 400)
+
+	// 2. Onboard members with and without tags
+	m1 := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", "/api/v1/members", subscription.MemberOnboardRequest{
+		Username:          "tag-alice",
+		SubscriptionQuota: auth.QuotaConfig{ResetDay: 1},
+		RelayQuota:        auth.QuotaConfig{ResetDay: 1},
+		TagIDs:            []string{tagA.ID},
+	}, true), 201)
+	if len(m1.Member.Tags) != 1 || m1.Member.Tags[0].ID != tagA.ID {
+		t.Fatalf("expected tag on onboarded member: %+v", m1.Member.Tags)
+	}
+	m2 := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", "/api/v1/members", subscription.MemberOnboardRequest{
+		Username:          "tag-bob",
+		SubscriptionQuota: auth.QuotaConfig{ResetDay: 1},
+		RelayQuota:        auth.QuotaConfig{ResetDay: 1},
+	}, true), 201)
+
+	// 3. Batch add tagB to both, then query by tags / tag_mode / untagged / keyword
+	batchRes := decodeResponse[subscription.MemberBatchTagsResponse](t, f.request("POST", "/api/v1/members/batch-tags", subscription.MemberBatchTagsRequest{
+		MemberIDs: []string{m1.Member.ID, m2.Member.ID},
+		AddTagIDs: []string{tagB.ID},
+	}, true), 200)
+	if batchRes.UpdatedCount != 2 {
+		t.Fatalf("unexpected batch updated count: %+v", batchRes)
+	}
+	allMode := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?tags="+tagA.ID+","+tagB.ID+"&tag_mode=all", nil, true), 200)
+	if len(allMode.Items) != 1 || allMode.Items[0].ID != m1.Member.ID {
+		t.Fatalf("unexpected all-mode filter result: %+v", allMode)
+	}
+	anyMode := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?tags="+tagA.ID+","+tagB.ID+"&tag_mode=any", nil, true), 200)
+	if len(anyMode.Items) != 2 {
+		t.Fatalf("unexpected any-mode filter result: %+v", anyMode)
+	}
+	expectStatus(t, f.request("GET", "/api/v1/members?tags="+tagA.ID+"&untagged=true", nil, true), 400)
+
+	// 4. Replace tags on m2 to empty, verify untagged filter
+	updatedM2 := decodeResponse[subscription.MemberDetail](t, f.request("PUT", "/api/v1/members/"+m2.Member.ID+"/tags", subscription.MemberTagsUpdateRequest{
+		TagIDs: []string{},
+	}, true), 200)
+	if len(updatedM2.Tags) != 0 {
+		t.Fatalf("expected empty tags on m2: %+v", updatedM2.Tags)
+	}
+	untagged := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?untagged=true", nil, true), 200)
+	if len(untagged.Items) != 1 || untagged.Items[0].ID != m2.Member.ID {
+		t.Fatalf("unexpected untagged result: %+v", untagged)
+	}
+
+	// 5. Update tag, list tags, delete tag
+	renamed := decodeResponse[subscription.MemberTag](t, f.request("PATCH", "/api/v1/member-tags/"+tagA.ID, subscription.MemberTagEdit{
+		Name: "核心研发",
+		Tone: "info",
+	}, true), 200)
+	if renamed.Name != "核心研发" || renamed.Tone != "info" || renamed.MemberCount != 1 {
+		t.Fatalf("unexpected renamed tag: %+v", renamed)
+	}
+	tagList := decodeResponse[subscription.MemberTagList](t, f.request("GET", "/api/v1/member-tags", nil, true), 200)
+	if len(tagList.Items) != 2 {
+		t.Fatalf("unexpected tag list: %+v", tagList)
+	}
+	expectStatus(t, f.request("DELETE", "/api/v1/member-tags/"+tagB.ID, nil, true), 204)
+	expectStatus(t, f.request("DELETE", "/api/v1/member-tags/"+tagB.ID, nil, true), 404)
+}

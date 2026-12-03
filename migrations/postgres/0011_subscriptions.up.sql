@@ -139,7 +139,7 @@ CREATE TABLE subscription_rules (
 INSERT INTO subscription_rules (id, name, template_id, conditions_json, position, version, enabled) VALUES
   ('mihomo', 'mihomo', 'mihomo', '[{"kind":"contains","pattern":"clash.meta"},{"kind":"contains","pattern":"clash-verge"}]', 100, 1, 1),
   ('sing-box', 'sing-box', 'sing-box', '[{"kind":"contains","pattern":"sing-box"}]', 200, 1, 1),
-  ('loon', 'loon', 'loon', '[]', 300, 1, 0),
+  ('loon', 'loon', 'loon', '[{"kind":"regex","pattern":"^Loon(/[^[:space:]]+)?([[:space:]]|$)"}]', 300, 1, 1),
   ('shadowrocket', 'Shadowrocket', 'shadowrocket', '[{"kind":"contains","pattern":"Shadowrocket"}]', 400, 1, 1),
   ('quantumult-x', 'Quantumult X', 'quantumult-x', '[{"kind":"contains","pattern":"Quantumult X"},{"kind":"contains","pattern":"Quantumult%20X"},{"kind":"contains","pattern":"QuantumultX"}]', 500, 1, 1),
   ('surge', 'Surge', 'surge', '[{"kind":"contains","pattern":"Surge"}]', 600, 1, 1),

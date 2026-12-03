@@ -120,6 +120,80 @@ func TestSingboxPublicationAndPersonalCredentialGate(t *testing.T) {
 	}
 }
 
+func TestStoppedSingboxSharedServiceAcceptsMultipleMembers(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability, v1.SOCKS5InboundCapability}
+	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+		t.Fatal(err)
+	}
+	applyAction := func(action proxy.Action, status string) {
+		t.Helper()
+		action.Confirm = true
+		task, err := s.EngineAction(ctx, "admin", "sing", action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+		if err != nil || d == nil || d.TaskID != task.ID {
+			t.Fatalf("%s not dispatched: %v", action.Operation, err)
+		}
+		replyEngine(t, s, d, status)
+	}
+	on := true
+	applyAction(proxy.Action{Operation: "engine.apply", IdempotencyKey: "enable-meter", SingboxMetering: &on}, "running")
+	shared := proxy.Service{ID: "shared-socks", Name: "Shared SOCKS", Protocol: "socks5", SharedUsers: true,
+		Enabled: true, ListenHost: "127.0.0.1", ListenPort: 1080, PublicHost: "example.org", PublicPort: 1080}
+	disabled := shared
+	disabled.ID, disabled.Name, disabled.Enabled, disabled.ListenPort, disabled.PublicPort = "disabled", "Disabled SOCKS", false, 1081, 1081
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{shared, disabled}})
+	applyAction(proxy.Action{Operation: "engine.apply", IdempotencyKey: "publish-shared", DraftVersion: draft.Version}, "running")
+	applyAction(proxy.Action{Operation: "engine.stop", IdempotencyKey: "stop-shared"}, "stopped")
+
+	onboard := func(name, serviceID string) (subscription.MemberOnboardResponse, error) {
+		return s.OnboardMember(ctx, "admin", subscription.MemberOnboardRequest{
+			Username: name,
+			Subscription: &subscription.MemberOnboardSubscription{Activate: true, RuleIDs: []string{subscription.Generic},
+				Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: serviceID}}},
+		})
+	}
+	var grants []string
+	for _, name := range []string{"alice", "bob"} {
+		member, err := onboard(name, shared.ID)
+		if err != nil {
+			t.Fatalf("assign stopped shared service to %s: %v", name, err)
+		}
+		if member.Member.Subscription == nil {
+			t.Fatalf("missing subscription for %s", name)
+		}
+		services := member.Member.Subscription.Services
+		if len(services) != 1 || !services[0].SharedUsers || services[0].Status != "pending" || services[0].Reason != "service_unavailable" {
+			t.Fatalf("expected pending shared service for %s: %+v", name, services)
+		}
+		var grant, sealed string
+		if err = s.db.QueryRowContext(ctx, `SELECT id,credential_encrypted FROM shared_user_grants WHERE user_id=? AND engine_id='sing' AND service_id=? AND linked=1`, member.Member.ID, shared.ID).Scan(&grant, &sealed); err != nil {
+			t.Fatal(err)
+		}
+		credential, err := s.openSingboxGrantCredential(grant, sealed)
+		if err != nil || credential.Username == "" || credential.Password == "" {
+			t.Fatalf("missing personal credential for %s: %v", name, err)
+		}
+		grants = append(grants, credential.Username)
+	}
+	if grants[0] == grants[1] {
+		t.Fatal("members got the same login")
+	}
+	if _, err := onboard("carol", disabled.ID); !errors.Is(err, subscription.ErrConflict) {
+		t.Fatalf("disabled shared service accepted a new member: %v", err)
+	}
+	if err := s.Offline(ctx, "node"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := onboard("carol", disabled.ID); !errors.Is(err, subscription.ErrConflict) {
+		t.Fatalf("disabled shared service accepted a new member while offline: %v", err)
+	}
+}
+
 func TestSingboxSnapshotAndReenrollmentFencePersonalGrants(t *testing.T) {
 	s := singboxDispatchFixture(t)
 	ctx := t.Context()

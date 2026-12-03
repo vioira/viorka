@@ -56,7 +56,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 			Activate: true,
 			Name:     "客户端",
 			Port:     7890,
-			RuleIDs:  []string{"mihomo", "sing-box", "shadowrocket", "quantumult-x", "surge", "stash"},
+			RuleIDs:  []string{"mihomo", "sing-box", "loon", "shadowrocket", "quantumult-x", "surge", "stash"},
 			Services: []subscription.ServiceRef{{NodeID: node, EngineID: install.ResourceID, ServiceID: "selected"}},
 		},
 	}
@@ -70,6 +70,32 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	res.Body.Close()
+	t.Run("dedicated service assignment conflict", func(t *testing.T) {
+		second := onboard
+		second.Username = "second-member"
+		checkConflict := func() {
+			t.Helper()
+			problem := decodeResponse[ErrorResponse](t, f.request("POST", "/api/v1/members", second, true), 409)
+			if problem.Code != "member_conflict" || !strings.Contains(problem.Message, "使用个人凭据共享入口") {
+				t.Fatalf("expected actionable proxy service ownership conflict: %+v", problem)
+			}
+		}
+		checkConflict()
+		for _, op := range []struct{ name, status string }{{"engine.stop", "stopped"}, {"engine.start", "running"}} {
+			task, err := f.store.EngineAction(ctx, "user", install.ResourceID, proxy.Action{Operation: op.name, IdempotencyKey: op.name, Confirm: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			d, err := f.store.ClaimEngines(ctx, node)
+			if err != nil || d == nil || d.TaskID != task.ID {
+				t.Fatalf("claim %s: %v", op.name, err)
+			}
+			reply(d, op.status)
+			if op.status == "stopped" {
+				checkConflict()
+			}
+		}
+	})
 	issued := onboarded
 	manage := "/api/v1/members/" + issued.Member.ID + "/subscription"
 	manageLink := manage + "/link"
@@ -157,6 +183,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	}
 	res.Body.Close()
 	for _, client := range []struct{ format, ua, mime, marker string }{
+		{"loon", "Loon/3.3.1 (iOS)", "text/plain", " = VLESS,example.net,443,"},
 		{"shadowrocket", "Shadowrocket/2", "text/plain", "vless://"},
 		{"quantumult-x", "Quantumult%20X/1", "text/plain", "vless="},
 		{"surge", "Surge iOS/6", "text/plain", "vless"},
@@ -188,7 +215,6 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	}
 	expectStatus(t, get(link.Path+"?format=generic", "Shadowrocket"), 406)
 	expectStatus(t, get(link.Path, "unknown"), 406)
-	expectStatus(t, get(link.Path+"?format=loon", "unknown"), 406)
 	expectStatus(t, get(link.Path+"?format=mihomo&format=sing-box", "unknown"), 400)
 	expectStatus(t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version + 1}, true), 409)
 	rotated := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version}, true), 200)

@@ -22,6 +22,7 @@ import PublicStatus from '@/views/public-status';
 import RelayRoutesPage from '@/views/relay-routes';
 import SettingsPage from '@/views/settings';
 import SubscriptionsLayout from '@/views/subscriptions';
+import MemberDetailPage from '@/views/subscriptions/MemberDetailPage';
 import MembersWorkbenchPage from '@/views/subscriptions/MembersWorkbenchPage';
 import SubscriptionRecoveryPage from '@/views/subscriptions/SubscriptionRecoveryPage';
 import SubscriptionRulesPage from '@/views/subscriptions/SubscriptionRulesPage';
@@ -138,6 +139,15 @@ export const router = createBrowserRouter([
             Component: SubscriptionsLayout,
             children: [
               { index: true, Component: MembersWorkbenchPage },
+              {
+                path: 'members/:memberId',
+                Component: MemberDetailPage,
+                handle: {
+                  headerBreadcrumb: true,
+                  backTo: '/subscriptions',
+                  backLabel: '订阅用户',
+                } satisfies PanelRouteHandle,
+              },
               { path: 'rules', Component: SubscriptionRulesPage },
               { path: 'templates', Component: SubscriptionTemplatesPage },
               {

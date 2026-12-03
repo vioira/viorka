@@ -4,6 +4,7 @@ import type { Session } from '@/api/auth';
 import {
   listMemberServiceCandidates,
   type MemberOnboardResponse,
+  type MemberTag,
   onboardMember,
 } from '@/api/members';
 import type { SubscriptionRule, SubscriptionService } from '@/api/subscriptions';
@@ -16,16 +17,18 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import QuotaFields, { quotaDraft, quotaPolicy } from '@/components/member-quota-fields';
+import { memberTagPillClass } from './member-tag-meta';
 import { serviceRefKey, unavailableReasonLabel } from './service-meta';
 import { useSubscriptionPages } from './useSubscriptionPages';
 
 interface Props {
   session: Session;
   rules: SubscriptionRule[] | null;
+  tags: MemberTag[];
   onCreated: (response: MemberOnboardResponse) => void;
 }
 
-export default function MemberOnboardDrawer({ session, rules, onCreated }: Props) {
+export default function MemberOnboardDrawer({ session, rules, tags, onCreated }: Props) {
   const [open, setOpen] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -46,6 +49,7 @@ export default function MemberOnboardDrawer({ session, rules, onCreated }: Props
         <OnboardContent
           session={session}
           rules={rules}
+          tags={tags}
           saving={saving}
           setSaving={setSaving}
           onClose={() => setOpen(false)}
@@ -62,6 +66,7 @@ export default function MemberOnboardDrawer({ session, rules, onCreated }: Props
 function OnboardContent({
   session,
   rules,
+  tags,
   saving,
   setSaving,
   onClose,
@@ -72,6 +77,7 @@ function OnboardContent({
 
   const [username, setUsername] = useState('');
   const [email, setEmail] = useState('');
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [subQuota, setSubQuota] = useState(() => quotaDraft());
   const [showRelayQuota, setShowRelayQuota] = useState(false);
   const [relayQuota, setRelayQuota] = useState(() => quotaDraft());
@@ -118,6 +124,7 @@ function OnboardContent({
         email: email.trim(),
         subscription_quota: quotaPolicy(subQuota),
         relay_quota: quotaPolicy(relayQuota),
+        tag_ids: selectedTagIds.length ? selectedTagIds : undefined,
         subscription: activateNow
           ? {
               activate: true,
@@ -187,6 +194,39 @@ function OnboardContent({
               onChange={(e) => setEmail(e.target.value)}
             />
           </section>
+
+          {tags.length > 0 && (
+            <section
+              className="space-y-2.5 border-t-[1px] border-border-subtle pt-5"
+              aria-label="用户标签"
+            >
+              <span className="block text-(length:--text-xs) font-medium text-foreground">
+                用户标签（可选）
+              </span>
+              <div className="flex flex-wrap gap-1.5">
+                {tags.map((tag) => {
+                  const selected = selectedTagIds.includes(tag.id);
+                  return (
+                    <button
+                      key={tag.id}
+                      type="button"
+                      aria-pressed={selected}
+                      onClick={() =>
+                        setSelectedTagIds((prev) =>
+                          prev.includes(tag.id)
+                            ? prev.filter((id) => id !== tag.id)
+                            : [...prev, tag.id],
+                        )
+                      }
+                      className={`inline-flex items-center rounded-full border-[1px] px-2.5 py-1 text-(length:--text-xs) transition-colors ${memberTagPillClass(tag.tone, selected)} ${selected ? '' : 'opacity-70 hover:opacity-100'}`}
+                    >
+                      {tag.name}
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
 
           <section
             className="space-y-4 border-t-[1px] border-border-subtle pt-5"

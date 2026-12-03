@@ -17,6 +17,29 @@ CREATE TABLE users (
 
 CREATE INDEX users_member_created ON users(created_at DESC, id DESC) WHERE role = 'member';
 
+CREATE TABLE member_tags (
+  id TEXT NOT NULL,
+  name TEXT NOT NULL,
+  tone TEXT DEFAULT 'neutral' NOT NULL,
+  created_at TEXT NOT NULL,
+  CONSTRAINT member_tags_name_check CHECK (((length(name) >= 1) AND (length(name) <= 32))),
+  CONSTRAINT member_tags_tone_check CHECK ((tone IN ('neutral', 'success', 'info', 'warning', 'danger'))),
+  CONSTRAINT member_tags_pkey PRIMARY KEY (id)
+);
+
+CREATE UNIQUE INDEX idx_member_tags_name_lower ON member_tags (lower(name));
+
+CREATE TABLE member_tag_bindings (
+  user_id TEXT NOT NULL,
+  tag_id TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  CONSTRAINT member_tag_bindings_pkey PRIMARY KEY (user_id, tag_id),
+  CONSTRAINT member_tag_bindings_tag_id_fkey FOREIGN KEY (tag_id) REFERENCES member_tags(id) ON DELETE CASCADE,
+  CONSTRAINT member_tag_bindings_user_id_fkey FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+CREATE INDEX idx_member_tag_bindings_tag ON member_tag_bindings (tag_id, user_id);
+
 CREATE TABLE user_invitations (
   id TEXT NOT NULL,
   token_hash TEXT NOT NULL,

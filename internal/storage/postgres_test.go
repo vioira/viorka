@@ -106,6 +106,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"member_cursor", TestMemberPaginationBeyondOldLimit},
 		{"member_assignment_timestamp", TestMemberSubscriptionAssignmentTime},
 		{"shared_subscription", TestPersonalSharedServiceDistribution},
+		{"singbox_stopped_shared_subscription", TestStoppedSingboxSharedServiceAcceptsMultipleMembers},
 		{"proxy_services", TestProxyServices},
 		{"engine_presence", TestEnginePresenceScopesPeersAndAssignment},
 		{"reality_override", TestRealityOverrideRoundTripAndInheritance},

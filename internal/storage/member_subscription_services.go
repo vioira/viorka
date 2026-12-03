@@ -10,30 +10,58 @@ import (
 
 // A dedicated service has a single exported credential and billing owner.
 // Shared listeners isolate accounts using confirmed per-user authorizations.
+const dedicatedSubscriptionServiceAssigned = `NOT EXISTS(SELECT 1 FROM shared_user_services sh
+		WHERE sh.engine_id=l.engine_id AND sh.service_id=l.service_id) AND
+	EXISTS(SELECT 1 FROM subscription_service_links other JOIN subscriptions os ON os.id=other.subscription_id
+		WHERE other.invalidated=0 AND other.engine_id=l.engine_id AND other.service_id=l.service_id AND os.user_id!=l.user_id)`
+
 func validateMemberSubscriptionsTx(ctx context.Context, tx *sql.Tx, userID string) error {
-	var conflict bool
-	err := tx.QueryRowContext(ctx, `SELECT EXISTS(
-		SELECT 1 FROM subscriptions s
+	var conflict, dedicatedAssigned bool
+	err := tx.QueryRowContext(ctx, `WITH links AS (
+		SELECT l.engine_id,l.service_id,s.user_id,e.name AS engine_name FROM subscriptions s
 		JOIN subscription_service_links l ON l.subscription_id=s.id
 		LEFT JOIN engines e ON e.id=l.engine_id AND e.node_id=l.node_id
-		WHERE s.user_id=? AND l.invalidated=0 AND (
-			e.id IS NULL OR e.name NOT IN ('sing-box','xray','realm') OR
-			(e.name='realm' AND EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=l.service_id AND r.quota_user_id IS NOT NULL)) OR
-			(e.name='xray' AND EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id)
-			 AND NOT EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id AND sh.service_id=l.service_id)) OR
-			(e.name IN ('sing-box','xray') AND NOT EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id AND sh.service_id=l.service_id) AND
-			EXISTS(SELECT 1 FROM subscription_service_links other
-				JOIN subscriptions os ON os.id=other.subscription_id
-				WHERE other.invalidated=0 AND other.engine_id=l.engine_id AND other.service_id=l.service_id
-				AND os.user_id!=s.user_id))
-		))`, userID).Scan(&conflict)
-	if err == nil && conflict {
-		return subscription.ErrConflict
-	}
+		WHERE s.user_id=? AND l.invalidated=0
+	)
+	SELECT EXISTS(SELECT 1 FROM links l WHERE
+		l.engine_name IS NULL OR l.engine_name NOT IN ('sing-box','xray','realm') OR
+		(l.engine_name='realm' AND EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=l.service_id AND r.quota_user_id IS NOT NULL)) OR
+		(l.engine_name='xray' AND EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id)
+		 AND NOT EXISTS(SELECT 1 FROM shared_user_services sh WHERE sh.engine_id=l.engine_id AND sh.service_id=l.service_id))),
+	EXISTS(SELECT 1 FROM links l WHERE l.engine_name IN ('sing-box','xray') AND `+dedicatedSubscriptionServiceAssigned+`)`, userID).Scan(&conflict, &dedicatedAssigned)
 	if err != nil {
 		return err
 	}
+	if conflict {
+		return subscription.ErrConflict
+	}
+	if dedicatedAssigned {
+		return subscription.ErrDedicatedServiceAssigned
+	}
 	return validateRelayBilling(ctx, tx, "", userID)
+}
+
+func validateMemberServiceSelectionTx(ctx context.Context, tx *sql.Tx, memberID string, view subscription.ServiceView) error {
+	if view.Status == "forbidden" {
+		return subscription.ErrForbidden
+	}
+	if selectableSubscriptionService(view) {
+		return nil
+	}
+	// A stopped dedicated listener has no connection to export and retains
+	// its existing assignment.
+	if view.Reason == "service_unavailable" && (view.Engine == "sing-box" || view.Engine == "xray") {
+		var assigned bool
+		err := tx.QueryRowContext(ctx, `WITH links(engine_id,service_id,user_id) AS (VALUES(?,?,?))
+		SELECT `+dedicatedSubscriptionServiceAssigned+` FROM links l`, view.EngineID, view.ServiceID, memberID).Scan(&assigned)
+		if err != nil {
+			return err
+		}
+		if assigned {
+			return subscription.ErrDedicatedServiceAssigned
+		}
+	}
+	return subscription.ErrConflict
 }
 
 func validateSubscriptionAssignmentTx(ctx context.Context, tx *sql.Tx, id string) error {

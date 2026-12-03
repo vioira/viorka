@@ -226,7 +226,7 @@ export default function ServiceGrantsPanel({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Link
-                      to={`/subscriptions?member=${encodeURIComponent(item.user_id)}`}
+                      to={`/subscriptions/members/${encodeURIComponent(item.user_id)}`}
                       className="truncate text-(length:--text-sm) font-medium text-accent hover:underline"
                     >
                       {item.username}

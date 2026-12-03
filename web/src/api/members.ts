@@ -9,6 +9,41 @@ import type {
 
 export type MemberCategory = 'healthy' | 'attention' | 'quota' | 'inactive';
 
+export type MemberTagTone = 'neutral' | 'success' | 'info' | 'warning' | 'danger';
+
+export interface MemberTag {
+  id: string;
+  name: string;
+  tone: MemberTagTone;
+  member_count?: number;
+  created_at?: string;
+}
+
+export interface MemberTagList {
+  items: MemberTag[];
+}
+
+export interface MemberTagEdit {
+  name: string;
+  tone: MemberTagTone;
+}
+
+export interface MemberTagFilter {
+  tagIds?: string[];
+  tagMode?: 'any' | 'all';
+  untagged?: boolean;
+}
+
+export interface MemberBatchTagsRequest {
+  member_ids: string[];
+  add_tag_ids?: string[];
+  remove_tag_ids?: string[];
+}
+
+export interface MemberBatchTagsResponse {
+  updated_count: number;
+}
+
 export interface MemberCounts {
   all: number;
   healthy: number;
@@ -64,6 +99,7 @@ export interface MemberSummary {
   service_pending: number;
   service_attention: number;
   last_access?: SubscriptionFetchSummary;
+  tags: MemberTag[];
 }
 
 export interface MemberList {
@@ -85,6 +121,7 @@ export interface MemberDetail {
   relay_route_ids: string[];
   relay_routes: MemberRelaySummary[];
   subscription?: MemberSubscriptionView;
+  tags: MemberTag[];
 }
 
 export interface MemberOnboardSubscription {
@@ -101,6 +138,7 @@ export interface MemberOnboardRequest {
   relay_quota: QuotaPolicy;
   subscription_quota: QuotaPolicy;
   relay_route_ids?: string[];
+  tag_ids?: string[];
   subscription?: MemberOnboardSubscription;
 }
 
@@ -130,15 +168,64 @@ export const listMembers = (
   after: string,
   limit: number,
   signal: AbortSignal,
-) =>
-  apiRequest<MemberList>('/members', {
+  tagFilter?: MemberTagFilter,
+) => {
+  const tagIds = tagFilter?.tagIds?.filter(Boolean) ?? [];
+  return apiRequest<MemberList>('/members', {
     query: {
       ...(query ? { q: query } : {}),
       ...(status !== 'all' ? { status } : {}),
+      ...(tagFilter?.untagged
+        ? { untagged: 'true' }
+        : tagIds.length > 0
+          ? {
+              tags: tagIds.join(','),
+              ...(tagFilter?.tagMode === 'all' ? { tag_mode: 'all' } : {}),
+            }
+          : {}),
       ...(after ? { after } : {}),
       limit,
     },
     signal,
+  });
+};
+
+export const listMemberTags = (signal?: AbortSignal) =>
+  apiRequest<MemberTagList>('/member-tags', { signal });
+
+export const createMemberTag = (session: Session, input: MemberTagEdit) =>
+  apiRequest<MemberTag>('/member-tags', {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: input,
+  });
+
+export const updateMemberTag = (session: Session, id: string, input: MemberTagEdit) =>
+  apiRequest<MemberTag>(`/member-tags/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    csrfToken: session.csrf_token,
+    json: input,
+  });
+
+export const deleteMemberTag = (session: Session, id: string) =>
+  apiRequest(`/member-tags/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    csrfToken: session.csrf_token,
+    responseType: 'void',
+  });
+
+export const setMemberTags = (session: Session, id: string, tagIds: string[]) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}/tags`, {
+    method: 'PUT',
+    csrfToken: session.csrf_token,
+    json: { tag_ids: tagIds },
+  });
+
+export const batchUpdateMemberTags = (session: Session, input: MemberBatchTagsRequest) =>
+  apiRequest<MemberBatchTagsResponse>('/members/batch-tags', {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: input,
   });
 
 export const getMember = (id: string, signal?: AbortSignal) =>

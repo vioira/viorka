@@ -42,7 +42,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 
 | 基线文件 | 领域 | 表 |
 | --- | --- | --- |
-| `0001_accounts.up.sql` | 账号、认证与审计（用户角色、会话、邀请、登录安全与审计） | `users`、`user_invitations`、`web_sessions`、`login_history`、`login_ips`、`passkeys`、`webauthn_challenges`、`audit_logs` |
+| `0001_accounts.up.sql` | 账号、成员标签、认证与审计 | `users`、`member_tags`、`member_tag_bindings`、`user_invitations`、`web_sessions`、`login_history`、`login_ips`、`passkeys`、`webauthn_challenges`、`audit_logs` |
 | `0002_nodes.up.sql` | 节点与登记（节点、Agent 身份和会话、登记令牌及 NAT 端口映射） | `nodes`、`agent_credentials`、`agent_challenges`、`agent_sessions`、`node_registration_tokens`、`node_registrations`、`port_allocations` |
 | `0003_tasks.up.sql` | 任务与更新（持久任务与 Agent Release 缓存） | `tasks`、`agent_release_assets` |
 | `0004_engines.up.sql` | 引擎、预设与出口（加密目标、端口预留、操作、历史修订及共享出口） | `engines`、`engine_credentials`、`engine_drafts`、`engine_node_grants`、`engine_port_reservations`、`engine_operations`、`engine_targets`、`engine_recovery_metadata`、`config_revisions`、`managed_engine_recoveries`、`outbound_configs`、`protocol_presets` |

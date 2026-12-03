@@ -223,19 +223,19 @@ func TestMemberPaginationBeyondOldLimit(t *testing.T) {
 	if err = tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
-	result, err := s.Members(ctx, "admin", "", "inactive", "", 100)
+	result, err := s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", Limit: 100})
 	if err != nil || len(result.Items) != 100 || result.Counts.All != 202 || result.Counts.Inactive != 202 || result.NextCursor != "member-102" {
 		t.Fatalf("unexpected first page: size=%d counts=%+v cursor=%q err=%v", len(result.Items), result.Counts, result.NextCursor, err)
 	}
-	result, err = s.Members(ctx, "admin", "", "inactive", result.NextCursor, 100)
+	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", After: result.NextCursor, Limit: 100})
 	if err != nil || len(result.Items) != 100 || result.Counts.All != 202 || result.NextCursor != "member-002" {
 		t.Fatalf("unexpected second page: size=%d counts=%+v cursor=%q err=%v", len(result.Items), result.Counts, result.NextCursor, err)
 	}
-	result, err = s.Members(ctx, "admin", "", "inactive", result.NextCursor, 100)
+	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", After: result.NextCursor, Limit: 100})
 	if err != nil || len(result.Items) != 2 || result.Items[1].ID != "member-000" || result.NextCursor != "" {
 		t.Fatalf("unexpected last page: %+v err=%v", result, err)
 	}
-	result, err = s.Members(ctx, "admin", "MEMBER-000", "all", "", 1)
+	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Query: "MEMBER-000", Status: "all", Limit: 1})
 	if err != nil || len(result.Items) != 1 || result.Items[0].ID != "member-000" || result.Counts.All != 202 {
 		t.Fatalf("old member missing from search: %+v err=%v", result, err)
 	}

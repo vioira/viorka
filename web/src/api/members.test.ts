@@ -1,10 +1,16 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import {
+  batchUpdateMemberTags,
   changeMemberSubscriptionLink,
+  createMemberTag,
+  deleteMemberTag,
   getMemberPortal,
   listMembers,
+  listMemberTags,
   rotateMemberGrant,
+  setMemberTags,
   updateMemberSubscription,
+  updateMemberTag,
 } from './members';
 
 const session = {
@@ -82,5 +88,51 @@ it('uses the member ID and correct optimistic version for link and grant writes'
     ['PUT', '/api/v1/members/m/subscription', 'csrf'],
     ['POST', '/api/v1/members/m/subscription/revoke', 'csrf'],
     ['POST', '/api/v1/members/m/grants/e/s/rotate', 'csrf'],
+  ]);
+});
+
+it('sends member tag filters and executes tag CRUD and batch endpoints with CSRF', async () => {
+  const requests: Request[] = [];
+  vi.stubGlobal('fetch', async (request: Request) => {
+    requests.push(request.clone());
+    if (request.method === 'DELETE') return new Response(null, { status: 204 });
+    return Response.json({ items: [], updated_count: 2 });
+  });
+
+  const signal = new AbortController().signal;
+  await listMembers('', 'all', '', 20, signal, { tagIds: ['t1', 't2'], tagMode: 'all' });
+  await listMembers('', 'all', '', 20, signal, { untagged: true });
+  await listMemberTags(signal);
+  await createMemberTag(session, { name: 'VIP', tone: 'info' });
+  await updateMemberTag(session, 't1', { name: '核心', tone: 'success' });
+  await setMemberTags(session, 'm1', ['t1']);
+  await batchUpdateMemberTags(session, {
+    member_ids: ['m1', 'm2'],
+    add_tag_ids: ['t1'],
+    remove_tag_ids: ['t2'],
+  });
+  await deleteMemberTag(session, 't2');
+
+  const urls = requests.map((r) => new URL(r.url));
+  expect(Object.fromEntries(urls[0].searchParams)).toEqual({
+    tags: 't1,t2',
+    tag_mode: 'all',
+    limit: '20',
+  });
+  expect(Object.fromEntries(urls[1].searchParams)).toEqual({
+    untagged: 'true',
+    limit: '20',
+  });
+  expect(
+    requests
+      .slice(2)
+      .map((r) => [r.method, new URL(r.url).pathname, r.headers.get('X-CSRF-Token')]),
+  ).toEqual([
+    ['GET', '/api/v1/member-tags', null],
+    ['POST', '/api/v1/member-tags', 'csrf'],
+    ['PATCH', '/api/v1/member-tags/t1', 'csrf'],
+    ['PUT', '/api/v1/members/m1/tags', 'csrf'],
+    ['POST', '/api/v1/members/batch-tags', 'csrf'],
+    ['DELETE', '/api/v1/member-tags/t2', 'csrf'],
   ]);
 });

@@ -1,14 +1,28 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { listMembers, type MemberCategory, type MemberCounts } from '@/api/members';
+import {
+  listMembers,
+  type MemberCategory,
+  type MemberCounts,
+  type MemberTagFilter,
+} from '@/api/members';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useCursorList } from './use-cursor-list';
 
-export function useMemberList(enabled: boolean, query: string, status: MemberCategory | 'all') {
+export function useMemberList(
+  enabled: boolean,
+  query: string,
+  status: MemberCategory | 'all',
+  tagFilter?: MemberTagFilter,
+) {
   const [search, setSearch] = useState(query.trim());
   const [counts, setCounts] = useState<MemberCounts>();
   const errorId = useId();
   const { toast, dismiss } = useToastStack();
   const pendingSearch = search !== query.trim();
+
+  const untagged = tagFilter?.untagged ?? false;
+  const tagMode = tagFilter?.tagMode ?? 'any';
+  const tagIdsCsv = (tagFilter?.tagIds ?? []).filter(Boolean).join(',');
 
   useEffect(() => {
     if (!pendingSearch) return;
@@ -18,11 +32,16 @@ export function useMemberList(enabled: boolean, query: string, status: MemberCat
 
   const fetchPage = useCallback(
     async (after: string, signal: AbortSignal, limit: number) => {
-      const page = await listMembers(search, status, after, limit, signal);
+      const parsedFilter: MemberTagFilter | undefined = untagged
+        ? { untagged: true }
+        : tagIdsCsv
+          ? { tagIds: tagIdsCsv.split(','), tagMode }
+          : undefined;
+      const page = await listMembers(search, status, after, limit, signal, parsedFilter);
       if (!signal.aborted) setCounts(page.counts);
       return { items: page.items, nextCursor: page.next_cursor };
     },
-    [search, status],
+    [search, status, tagIdsCsv, tagMode, untagged],
   );
   const page = useCursorList({
     enabled,

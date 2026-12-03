@@ -103,7 +103,7 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	}
 	defer controlDB.Close()
 	if _, err = controlDB.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision)
-		VALUES(?,?,'sing-box','1.14.4','managed','installed','stopped',1,1)`, engineID, enrollment.ID); err != nil {
+		VALUES(?,?,'sing-box','1.14.4','managed','installed','running',1,1)`, engineID, enrollment.ID); err != nil {
 		t.Fatal(err)
 	}
 	stopAgent := startSingboxE2EAgent(t, ctx, agent, conf)
@@ -152,7 +152,9 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 		Version: readEngine().Draft.Version, Services: []proxy.Service{svc},
 	}, true), 200)
 	act(proxy.Action{Operation: "engine.apply", IdempotencyKey: "publish-shared", DraftVersion: draft.Version})
-	act(proxy.Action{Operation: "engine.start", IdempotencyKey: "start-empty"})
+	if engine := readEngine(); engine.Status != "running" || engine.RunIntent != "running" {
+		t.Fatal("publishing the first enabled shared service did not start the configured engine")
+	}
 	if err := exec.CommandContext(ctx, "/usr/sbin/nft", "list", "table", "inet", "viorka_singbox_meter").Run(); err == nil {
 		t.Fatal("meter rules appeared before first grant")
 	}
@@ -164,21 +166,15 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	onboard := func(name string) subscription.MemberOnboardResponse {
 		return decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", "/api/v1/members", subscription.MemberOnboardRequest{
 			Username: name, RelayQuota: auth.QuotaConfig{ResetDay: 1},
-			SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}, Subscription: &subscription.MemberOnboardSubscription{Activate: true},
+			SubscriptionQuota: auth.QuotaConfig{ResetDay: 1},
+			Subscription:      &subscription.MemberOnboardSubscription{Activate: true, Services: []subscription.ServiceRef{ref}},
 		}, true), 201)
 	}
-	alice, bob := onboard("alice"), onboard("bob")
 	// Submit both authorization changes while the management socket is absent.
 	// The real proxy and its ordinary supervisor remain running independently.
 	stopAgent()
 	await("management disconnect", func() bool { return !connected() })
-	for _, person := range []subscription.MemberOnboardResponse{alice, bob} {
-		result := f.request("POST", "/api/v1/members/"+person.Member.ID+"/grants", subscription.MemberGrantAddRequest{ServiceRef: ref}, true)
-		if result.StatusCode != 200 {
-			t.Fatalf("add shared grant: %d %s", result.StatusCode, read(result))
-		}
-		result.Body.Close()
-	}
+	alice, bob := onboard("alice"), onboard("bob")
 	before := singboxE2ERestarts(t)
 	if err := os.WriteFile(filepath.Join(singboxE2ESupervisor, "lose-next-restart-result"), nil, 0600); err != nil {
 		t.Fatal(err)
@@ -328,7 +324,7 @@ func seedSingboxE2E(t *testing.T, binary, id string) {
 		ID        string           `json:"engine_id"`
 		Installed bool             `json:"installed"`
 		Command   v1.EngineCommand `json:"command"`
-	}{id, true, v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{}}})
+	}{id, true, v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 1, RunIntent: "running", Services: []*v1.EngineService{}}})
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), state, 0600); err != nil {
 		t.Fatal(err)
 	}

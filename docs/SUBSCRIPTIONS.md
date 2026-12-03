@@ -62,7 +62,8 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 ### 应用规则（`/api/v1/subscription-rules`）
 
 - 管理员维护按 `position` 排序的全局规则，每条规则含最多 32 个忽略大小写的 `contains` 或 `regex` User-Agent 条件，并绑定 `template_id`（输出格式由模板决定）。
-- 内置规则按客户端 UA 匹配。Loon 初始停用；Shadowrocket、Quantumult X、Surge、Stash 初始启用。「通用」规则初始位于优先级末尾，选中后会接收未命中其他已选规则的请求。
+- 内置规则按客户端 UA 匹配。Loon、Shadowrocket、Quantumult X、Surge、Stash 在新建数据库时默认启用。Loon 匹配以 `Loon` 或 `Loon/<版本>` 为首个标识的 UA，覆盖 iOS 和 macOS 资源下载。[Loon 官方更新日志](https://nsloon.app/Loon4Mac/changelog.html)
+- 「通用」规则初始位于优先级末尾，选中后会接收未命中其他已选规则的请求。
 - 支持通过 `POST /api/v1/subscription-rules/test` 测试 UA 匹配；显式 `?format=` 仅在订阅已选中且启用的对应格式规则存在时生效。
 
 ### 模板渲染与 Goja 沙箱（`/api/v1/subscription-templates`）

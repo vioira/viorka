@@ -12,7 +12,7 @@ import (
 )
 
 type memberWorkbenchRepository interface {
-	Members(context.Context, string, string, string, string, int) (subscription.MemberList, error)
+	Members(context.Context, string, subscription.MemberListQuery) (subscription.MemberList, error)
 	MemberDetail(context.Context, string, string) (subscription.MemberDetail, error)
 	OnboardMember(context.Context, string, subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error)
 	ActivateMemberSubscription(context.Context, string, string, subscription.MemberActivateSubscriptionRequest) (subscription.MemberOnboardResponse, error)
@@ -27,9 +27,19 @@ type memberWorkbenchRepository interface {
 	MemberSubscriptionAccess(context.Context, string, string) ([]subscription.Access, error)
 	ClearMemberSubscriptionAccess(context.Context, string, string) error
 	RotateMemberGrant(context.Context, string, string, string, string, int64) error
+	MemberTags(context.Context, string) (subscription.MemberTagList, error)
+	CreateMemberTag(context.Context, string, subscription.MemberTagEdit) (subscription.MemberTag, error)
+	UpdateMemberTag(context.Context, string, string, subscription.MemberTagEdit) (subscription.MemberTag, error)
+	DeleteMemberTag(context.Context, string, string) error
+	SetMemberTags(context.Context, string, string, []string) (subscription.MemberDetail, error)
+	BatchUpdateMemberTags(context.Context, string, subscription.MemberBatchTagsRequest) (subscription.MemberBatchTagsResponse, error)
 }
 
 func memberProblem(w http.ResponseWriter, err error) {
+	if errors.Is(err, subscription.ErrDedicatedServiceAssigned) {
+		fail(w, 409, "member_conflict", "此代理服务使用服务级凭据，已分配给另一位订阅用户。如需共用入口，请新建服务并勾选「使用个人凭据共享入口」。")
+		return
+	}
 	if errors.Is(err, subscription.ErrConflict) || errors.Is(err, auth.ErrConflict) {
 		fail(w, 409, "member_conflict", "请刷新后检查用户名、分配版本和资源归属。个人订阅和独享中转线路各自只能分配给一位用户。")
 		return
@@ -62,7 +72,7 @@ func (a *api) registerMembers(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		limit, after, err := subscriptionPage(r, 100, "q", "status")
+		limit, after, err := subscriptionPage(r, 100, "q", "status", "tags", "tag_mode", "untagged")
 		if err != nil {
 			memberProblem(w, err)
 			return
@@ -71,7 +81,35 @@ func (a *api) registerMembers(routes routeRegistry) {
 		if q.Get("limit") == "" {
 			limit = 50
 		}
-		list, err := repo.Members(r.Context(), s.User.ID, q.Get("q"), q.Get("status"), after, limit)
+		var tagIDs []string
+		if rawTags := strings.TrimSpace(q.Get("tags")); rawTags != "" {
+			for _, part := range strings.Split(rawTags, ",") {
+				if trimmed := strings.TrimSpace(part); trimmed != "" {
+					tagIDs = append(tagIDs, trimmed)
+				}
+			}
+		}
+		untagged := false
+		if rawUntagged := q.Get("untagged"); rawUntagged != "" {
+			switch rawUntagged {
+			case "true", "1":
+				untagged = true
+			case "false", "0":
+				untagged = false
+			default:
+				memberProblem(w, subscription.ErrInvalid)
+				return
+			}
+		}
+		list, err := repo.Members(r.Context(), s.User.ID, subscription.MemberListQuery{
+			Query:    q.Get("q"),
+			Status:   q.Get("status"),
+			TagIDs:   tagIDs,
+			TagMode:  q.Get("tag_mode"),
+			Untagged: untagged,
+			After:    after,
+			Limit:    limit,
+		})
 		if err != nil {
 			memberProblem(w, err)
 			return
@@ -379,5 +417,103 @@ func (a *api) registerMembers(routes routeRegistry) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, allocation)
+	}))
+
+	routes.handle("GET /api/v1/member-tags", "listMemberTags", "admin", 200, nil, subscription.MemberTagList{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		list, err := repo.MemberTags(r.Context(), s.User.ID)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, list)
+	}))
+
+	routes.handle("POST /api/v1/member-tags", "createMemberTag", "admin", 201, subscription.MemberTagEdit{}, subscription.MemberTag{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberTagEdit
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		tag, err := repo.CreateMemberTag(r.Context(), s.User.ID, input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 201, tag)
+	}))
+
+	routes.handle("PATCH /api/v1/member-tags/{id}", "updateMemberTag", "admin", 200, subscription.MemberTagEdit{}, subscription.MemberTag{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberTagEdit
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		tag, err := repo.UpdateMemberTag(r.Context(), s.User.ID, r.PathValue("id"), input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, tag)
+	}))
+
+	routes.handle("DELETE /api/v1/member-tags/{id}", "deleteMemberTag", "admin", 204, nil, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		if err := repo.DeleteMemberTag(r.Context(), s.User.ID, r.PathValue("id")); err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+
+	routes.handle("PUT /api/v1/members/{id}/tags", "setMemberTags", "admin", 200, subscription.MemberTagsUpdateRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberTagsUpdateRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		detail, err := repo.SetMemberTags(r.Context(), s.User.ID, r.PathValue("id"), input.TagIDs)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("POST /api/v1/members/batch-tags", "batchUpdateMemberTags", "admin", 200, subscription.MemberBatchTagsRequest{}, subscription.MemberBatchTagsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input subscription.MemberBatchTagsRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		res, err := repo.BatchUpdateMemberTags(r.Context(), s.User.ID, input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, res)
 	}))
 }

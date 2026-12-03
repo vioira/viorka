@@ -17,6 +17,8 @@ var (
 	ErrUnsupported = errors.New("unsupported subscription client")
 	ErrTemplate    = errors.New("subscription template failed")
 	ErrNoServices  = errors.New("no eligible subscription services")
+
+	ErrDedicatedServiceAssigned = fmt.Errorf("dedicated proxy service already assigned: %w", ErrConflict)
 )
 
 const (

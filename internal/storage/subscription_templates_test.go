@@ -21,6 +21,11 @@ func TestSubscriptionTemplatesDefaultsAndReferences(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ ua, want string }{
+		{"Loon/3.3.1 (iOS)", subscription.Loon},
+		{"Loon/991 CFNetwork/3896.100.1.1.1 Darwin/27.0.0 Platform/macOS", subscription.Loon},
+		{"loon", subscription.Loon},
+		{"LoonDownloader/1", subscription.Generic},
+		{"Balloon/1", subscription.Generic},
 		{"Quantumult%20X/1", subscription.QuantumultX},
 		{"UnknownClient/1", subscription.Generic},
 	} {

@@ -40,9 +40,9 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 节点服务列表显示分配给个人订阅的已确认及待核对身份数，订阅详情显示单个授权的状态和计量时间。管理员在订阅详情中轮换某人某个服务的凭据。撤销生效后新认证会被拒绝，先前已认证的长连接可自然结束。同一 Xray 进程中的共享入口和依赖整引擎配置发布来执行个人配额的独享入口不能混用；分配或保存时会校验冲突。[个人订阅与共享代理服务](USER_SUBSCRIPTION_SERVICES_DESIGN.md)
 
-固定版 sing-box 1.14.4 的共享开户与按用户计量默认关闭。节点具备 `engine.user.singbox.v1` 时，管理员可在安装或引擎设置中启用。启用会检查打标权限、连接跟踪和 nftables 计数器映射。新建服务可选择个人凭据，覆盖 VLESS REALITY、Hysteria2、TUIC v5、SOCKS5、HTTP、传统 Shadowsocks TCP 和 SS2022 两种 AES 方法。SS2022 ChaCha20 沿用服务级凭据。SOCKS5、HTTP 和 Shadowsocks 共享入口在零授权时保留端口预留并暂停监听。
+固定版 sing-box 1.14.4 的共享开户与按用户计量默认关闭。节点具备 `engine.user.singbox.v1` 时，管理员可在安装或引擎设置中启用。启用会检查打标权限、连接跟踪和 nftables 计数器映射。要让多位订阅用户共用同一入口，添加服务时勾选「使用个人凭据共享入口」。凭据模式随入口创建确定。VLESS REALITY、Hysteria2、TUIC v5、SOCKS5、HTTP、传统 Shadowsocks TCP 和 SS2022 两种 AES 方法支持个人凭据。SS2022 ChaCha20 使用服务级凭据。SOCKS5、HTTP 和 Shadowsocks 共享入口在零授权时保留端口预留并暂停监听。
 
-同实例的认证名单变更合批应用，每批实际变更重启一次。该实例上的现有代理连接会断开。Panel 在确认授权和计量基线后提供个人凭据，撤销提交后即停止分发。计量使用出口 IP 报文字节。关闭前需撤销现有授权并等待尾量结算，再停用已发布共享入口。 [双仓实测复现](../scripts/sharedsingboxtest/README.md)
+关联订阅用户会登记该入口的授权。引擎处于管理员停止状态时，可为已启用的共享入口关联用户，随后由管理员启动引擎。运行中实例的认证名单变更合批应用，每批实际变更重启一次，该实例上的现有代理连接会断开。Panel 在确认授权和计量基线后提供个人凭据，撤销提交后即停止分发。计量使用出口 IP 报文字节。关闭前需撤销现有授权并等待尾量结算，再停用已发布共享入口。 [双仓实测复现](../scripts/sharedsingboxtest/README.md)
 
 ## 协议预设
 

@@ -33,7 +33,7 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 		t.Fatal("missing dedicated service relay action", err)
 	}
 	edit.Name = "another"
-	if _, _, err = createTestSub(ctx, s, "admin", edit); !errors.Is(err, subscription.ErrConflict) {
+	if _, _, err = createTestSub(ctx, s, "admin", edit); !errors.Is(err, subscription.ErrDedicatedServiceAssigned) || !errors.Is(err, subscription.ErrConflict) {
 		t.Fatalf("sharing an assigned service: %v", err)
 	}
 	edit.Services[0].ServiceID = "two"
@@ -55,6 +55,11 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 	var id string
 	if err = s.db.QueryRow(`SELECT service_id FROM quota_subscription_services WHERE user_id='viewer'`).Scan(&id); err != nil || id != "two" {
 		t.Fatalf("bound service = %q: %v", id, err)
+	}
+	stop := actionEngine(t, s, "sing", "stop-exclusive", "engine.stop", 0)
+	replyEngine(t, s, stop, "stopped")
+	if _, _, err = createTestSub(ctx, s, "admin", edit); !errors.Is(err, subscription.ErrDedicatedServiceAssigned) {
+		t.Fatalf("stopped service lost its existing assignment: %v", err)
 	}
 }
 

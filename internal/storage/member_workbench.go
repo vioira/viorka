@@ -88,7 +88,7 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 }
 
 func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string) (subscription.MemberDetail, error) {
-	out := subscription.MemberDetail{RelayRouteIDs: []string{}, RelayRoutes: []auth.MemberRelay{}}
+	out := subscription.MemberDetail{RelayRouteIDs: []string{}, RelayRoutes: []auth.MemberRelay{}, Tags: []subscription.MemberTag{}}
 	if err := tx.QueryRowContext(ctx, `SELECT id,username,email,disabled,created_at,allocation_version FROM users WHERE id=? AND role='member'`, id).
 		Scan(&out.ID, &out.Username, &out.Email, &out.Disabled, &out.CreatedAt, &out.Version); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -97,6 +97,10 @@ func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string
 		return out, err
 	}
 	var err error
+	out.Tags, err = memberTagsForUserTx(ctx, tx, id)
+	if err != nil {
+		return out, err
+	}
 	out.RelayQuota, out.SubscriptionQuota, err = memberQuotasTx(ctx, tx, id)
 	if err != nil {
 		return out, err
@@ -163,12 +167,72 @@ func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string
 	return out, nil
 }
 
-func (s *Store) Members(ctx context.Context, actor, query, status, after string, limit int) (subscription.MemberList, error) {
+func matchesMemberTags(memberTags []subscription.MemberTag, filterTagIDs []string, mode string, untagged bool) bool {
+	if untagged {
+		return len(memberTags) == 0
+	}
+	if len(filterTagIDs) == 0 {
+		return true
+	}
+	if len(memberTags) == 0 {
+		return false
+	}
+	have := make(map[string]bool, len(memberTags))
+	for _, t := range memberTags {
+		have[t.ID] = true
+	}
+	if mode == "all" {
+		for _, want := range filterTagIDs {
+			if !have[want] {
+				return false
+			}
+		}
+		return true
+	}
+	for _, want := range filterTagIDs {
+		if have[want] {
+			return true
+		}
+	}
+	return false
+}
+
+func matchesMemberKeyword(username, email string, tags []subscription.MemberTag, keyword string) bool {
+	if keyword == "" {
+		return true
+	}
+	if strings.Contains(strings.ToLower(username+" "+email), keyword) {
+		return true
+	}
+	for _, t := range tags {
+		if strings.Contains(strings.ToLower(t.Name), keyword) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Store) Members(ctx context.Context, actor string, filter subscription.MemberListQuery) (subscription.MemberList, error) {
 	out := subscription.MemberList{Items: []subscription.MemberSummary{}}
+	status := filter.Status
 	if status == "" {
 		status = "all"
 	}
-	if !validSubscriptionSearch(query) || len(after) > 128 || !validSubscriptionSearch(after) || limit < 1 || limit > 100 || !slices.Contains([]string{"all", "healthy", "attention", "quota", "inactive"}, status) {
+	tagMode := filter.TagMode
+	if tagMode == "" {
+		tagMode = "any"
+	}
+	query, after, limit := filter.Query, filter.After, filter.Limit
+	tagIDs, err := normalizeTagIDList(filter.TagIDs, subscription.MaxMemberTagsPerUser)
+	if err != nil {
+		return out, subscription.ErrInvalid
+	}
+	if filter.Untagged && len(tagIDs) > 0 {
+		return out, subscription.ErrInvalid
+	}
+	if !validSubscriptionSearch(query) || len(after) > 128 || !validSubscriptionSearch(after) || limit < 1 || limit > 100 ||
+		!slices.Contains([]string{"all", "healthy", "attention", "quota", "inactive"}, status) ||
+		!slices.Contains([]string{"any", "all"}, tagMode) {
 		return out, subscription.ErrInvalid
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -177,6 +241,10 @@ func (s *Store) Members(ctx context.Context, actor, query, status, after string,
 	}
 	defer tx.Rollback()
 	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
+		return out, err
+	}
+	tagsByUser, err := allMemberTagsMapTx(ctx, tx)
+	if err != nil {
 		return out, err
 	}
 	var afterCreated string
@@ -230,6 +298,11 @@ func (s *Store) Members(ctx context.Context, actor, query, status, after string,
 			if !m.HasSubscription {
 				m.SubscriptionRevoked = false
 			}
+			if list := tagsByUser[m.ID]; len(list) > 0 {
+				m.Tags = list
+			} else {
+				m.Tags = []subscription.MemberTag{}
+			}
 			batch = append(batch, rec)
 		}
 		if err == nil {
@@ -243,7 +316,8 @@ func (s *Store) Members(ctx context.Context, actor, query, status, after string,
 			item := rec.summary
 			candidate := out.NextCursor == "" &&
 				(after == "" || item.CreatedAt < afterCreated || (item.CreatedAt == afterCreated && item.ID < after)) &&
-				strings.Contains(strings.ToLower(item.Username+" "+item.Email), keyword)
+				matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
+				matchesMemberTags(item.Tags, tagIDs, tagMode, filter.Untagged)
 			item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, 0, 0)
 			if item.Category == "healthy" || (item.HasSubscription && candidate && (status == "all" || status == item.Category)) {
 				refs, err := subscriptionRefsTx(ctx, tx, item.SubscriptionID)
@@ -440,11 +514,8 @@ func (s *Store) createAndBindMemberSubTx(ctx context.Context, tx *sql.Tx, actor,
 		if err != nil {
 			return "", "", err
 		}
-		if view.Status == "forbidden" {
-			return "", "", subscription.ErrForbidden
-		}
-		if !selectableSubscriptionService(view) {
-			return "", "", subscription.ErrConflict
+		if err = validateMemberServiceSelectionTx(ctx, tx, memberID, view); err != nil {
+			return "", "", err
 		}
 	}
 
@@ -536,6 +607,11 @@ func (s *Store) OnboardMember(ctx context.Context, actor string, req subscriptio
 	}
 	if err = s.setMemberAllocationTx(ctx, tx, memberID, alloc); err != nil {
 		return out, err
+	}
+	if len(req.TagIDs) > 0 {
+		if err = setMemberTagsTx(ctx, tx, memberID, req.TagIDs); err != nil {
+			return out, err
+		}
 	}
 	var token string
 	if req.Subscription != nil && req.Subscription.Activate {
@@ -643,11 +719,8 @@ func (s *Store) AddMemberGrant(ctx context.Context, actor, memberID string, ref 
 		if err != nil {
 			return out, err
 		}
-		if view.Status == "forbidden" {
-			return out, subscription.ErrForbidden
-		}
-		if !selectableSubscriptionService(view) {
-			return out, subscription.ErrConflict
+		if err = validateMemberServiceSelectionTx(ctx, tx, memberID, view); err != nil {
+			return out, err
 		}
 		var exists bool
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_service_links WHERE subscription_id=? AND node_id=? AND engine_id=? AND service_id=? AND invalidated=0)`,

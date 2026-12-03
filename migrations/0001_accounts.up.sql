@@ -12,6 +12,24 @@ CREATE TABLE users (
 
 CREATE INDEX users_member_created ON users(created_at DESC, id DESC) WHERE role = 'member';
 
+CREATE TABLE member_tags (
+  id TEXT NOT NULL PRIMARY KEY,
+  name TEXT NOT NULL CHECK(length(name)>=1 AND length(name)<=32),
+  tone TEXT NOT NULL DEFAULT 'neutral' CHECK(tone IN ('neutral','success','info','warning','danger')),
+  created_at TEXT NOT NULL
+) STRICT;
+
+CREATE UNIQUE INDEX idx_member_tags_name_lower ON member_tags(lower(name));
+
+CREATE TABLE member_tag_bindings (
+  user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  tag_id TEXT NOT NULL REFERENCES member_tags(id) ON DELETE CASCADE,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY(user_id,tag_id)
+) STRICT;
+
+CREATE INDEX idx_member_tag_bindings_tag ON member_tag_bindings(tag_id,user_id);
+
 CREATE TABLE user_invitations (
   id TEXT NOT NULL PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,

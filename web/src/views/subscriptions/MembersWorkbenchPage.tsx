@@ -1,43 +1,51 @@
-import { AlertTriangle, ArrowRight, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  CheckSquare,
+  ChevronRight,
+  Copy,
+  Plus,
+  QrCode,
+  RefreshCw,
+  Tags,
+} from 'lucide-react';
+import { useEffect, useMemo, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
-  getMember,
+  activateMemberSubscription,
+  getMemberSubscriptionLink,
   type MemberCategory,
-  type MemberDetail,
   type MemberSummary,
+  type MemberTagFilter,
 } from '@/api/members';
 import { bytes } from '@/api/monitoring';
-import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
+import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { type LensItem, LensStrip } from '@/components/card-kit';
+import {
+  CardGridSkeleton,
+  type LensItem,
+  LensStrip,
+  shouldHandleCardClick,
+} from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
-import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
 import { useServerEvent } from '@/hooks/realtime';
 import { cursorListPageSizes } from '@/hooks/use-cursor-list';
 import { useMemberList } from '@/hooks/use-member-list';
+import { useMemberTags } from '@/hooks/use-member-tags';
+import BatchMemberTagBar from './components/BatchMemberTagBar';
 import MemberOnboardDrawer from './components/MemberOnboardDrawer';
-import MemberWorkspace from './components/MemberWorkspace';
+import MemberQuickQrDialog from './components/MemberQuickQrDialog';
+import MemberTagManagerDrawer from './components/MemberTagManagerDrawer';
+import MemberTagPopover from './components/MemberTagPopover';
+import { memberStatusBadge, memberTagPillClass } from './components/member-tag-meta';
 import { useSubscriptionsContext } from './context';
 
 type LensKey = 'all' | MemberCategory;
-
-function memberBadge(item: MemberSummary): { label: string; tone: BadgeTone } {
-  if (item.disabled) return { label: '账号禁用', tone: 'danger' };
-  if (!item.has_subscription) return { label: '未开通订阅', tone: 'neutral' };
-  if (item.subscription_revoked) return { label: '链接已吊销', tone: 'warning' };
-  if (item.subscription_quota.status === 'exhausted')
-    return { label: '订阅额度耗尽', tone: 'danger' };
-  if (item.subscription_quota.status === 'expired') return { label: '已到期', tone: 'danger' };
-  if (item.service_pending > 0)
-    return { label: `${item.service_pending} 项待确认`, tone: 'warning' };
-  if (item.service_attention > 0)
-    return { label: `${item.service_attention} 项异常`, tone: 'danger' };
-  return { label: '正常', tone: 'success' };
-}
 
 function MiniQuotaBar({
   label,
@@ -54,15 +62,21 @@ function MiniQuotaBar({
   const color =
     status !== 'active' ? 'var(--danger)' : pct >= 85 ? 'var(--warning)' : 'var(--accent)';
   return (
-    <div className="space-y-1">
+    <div className="space-y-1.5">
       <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
         <span className="text-text-secondary">{label}</span>
-        <span className="tabular-nums text-foreground">
-          {bytes(used)} / {limit ? bytes(limit) : '不限量'}
+        <span className="font-medium tabular-nums text-foreground">
+          {bytes(used)}
+          <span className="ml-1 font-normal text-text-secondary">
+            / {limit ? bytes(limit) : '不限量'}
+          </span>
         </span>
       </div>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)">
-        <div className="h-full rounded-full" style={{ width: `${pct}%`, backgroundColor: color }} />
+        <div
+          className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-(--duration-standard)"
+          style={{ width: `${limit ? pct : used > 0 ? 15 : 0}%`, backgroundColor: color }}
+        />
       </div>
     </div>
   );
@@ -82,6 +96,16 @@ export default function MembersWorkbenchPage() {
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToastStack();
+  const { copy } = useCopyFeedback();
+
+  // Redirect legacy ?member=<id> links to the dedicated member detail sub-page.
+  const legacyMemberId = searchParams.get('member');
+  useEffect(() => {
+    if (!legacyMemberId) return;
+    void navigate(`/subscriptions/members/${encodeURIComponent(legacyMemberId)}`, {
+      replace: true,
+    });
+  }, [legacyMemberId, navigate]);
 
   const initialLens = searchParams.get('status');
   const lens: LensKey =
@@ -91,59 +115,45 @@ export default function MembersWorkbenchPage() {
     initialLens === 'inactive'
       ? initialLens
       : 'all';
-  const selectedId = searchParams.get('member') ?? '';
 
-  const [query, setQuery] = useState('');
-  const list = useMemberList(isAdmin, query, lens);
-  const filtered = Boolean(query.trim()) || lens !== 'all';
-  const [detail, setDetail] = useState<MemberDetail | null>(null);
-  const [loadingDetail, setLoadingDetail] = useState(false);
-  const [mobileDetailOpen, setMobileDetailOpen] = useState(Boolean(selectedId));
-  const [reloadTick, setReloadTick] = useState(0);
+  const untagged = searchParams.get('untagged') === '1' || searchParams.get('untagged') === 'true';
+  const selectedTagIds = useMemo(() => {
+    if (untagged) return [];
+    const raw = searchParams.get('tags') ?? '';
+    return raw
+      .split(',')
+      .map((id) => id.trim())
+      .filter(Boolean);
+  }, [searchParams, untagged]);
+  const tagMode: 'any' | 'all' = searchParams.get('tag_mode') === 'all' ? 'all' : 'any';
 
-  const detailAbort = useRef<AbortController | null>(null);
-
-  const effectiveSelectedId = selectedId || list.items[0]?.id || '';
-
-  function reloadList(fromFirst = false) {
-    void list.refresh(fromFirst);
-    setReloadTick((value) => value + 1);
-  }
-
-  const loadDetail = useCallback(
-    async (id: string) => {
-      if (!isAdmin || !id) {
-        setDetail(null);
-        return;
-      }
-      detailAbort.current?.abort();
-      const controller = new AbortController();
-      detailAbort.current = controller;
-      setLoadingDetail(true);
-      try {
-        const result = await getMember(id, controller.signal);
-        if (!controller.signal.aborted) setDetail(result);
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          toast({
-            id: `member-detail-${id}`,
-            type: 'error',
-            title: '未能读取用户工作台',
-            description: error instanceof Error ? error.message : '请刷新重试。',
-          });
-        }
-      } finally {
-        if (!controller.signal.aborted) setLoadingDetail(false);
-      }
-    },
-    [isAdmin, toast],
+  const tagFilter = useMemo<MemberTagFilter>(
+    () => ({ tagIds: selectedTagIds, tagMode, untagged }),
+    [selectedTagIds, tagMode, untagged],
   );
 
-  useEffect(() => {
-    void reloadTick;
-    void loadDetail(effectiveSelectedId);
-    return () => detailAbort.current?.abort();
-  }, [effectiveSelectedId, loadDetail, reloadTick]);
+  const [query, setQuery] = useState('');
+  const list = useMemberList(isAdmin, query, lens, tagFilter);
+  const tagCatalog = useMemberTags(isAdmin);
+  const allTags = tagCatalog.tags ?? [];
+
+  const [batchMode, setBatchMode] = useState(false);
+  const [batchSelectedIds, setBatchSelectedIds] = useState<string[]>([]);
+  const [qrMember, setQrMember] = useState<{ id: string; username: string } | null>(null);
+  const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
+
+  const filtered = Boolean(query.trim()) || lens !== 'all' || selectedTagIds.length > 0 || untagged;
+  const rows = list.items;
+
+  const visibleSelectedMembers = useMemo(() => {
+    const selectedSet = new Set(batchSelectedIds);
+    return rows.filter((item) => selectedSet.has(item.id));
+  }, [batchSelectedIds, rows]);
+
+  function reloadAll(fromFirst = false) {
+    void list.refresh(fromFirst);
+    void tagCatalog.refresh();
+  }
 
   useServerEvent(
     (event) => {
@@ -152,7 +162,7 @@ export default function MembersWorkbenchPage() {
         event.type === 'ready' ||
         (event.type === 'change' && ['engines', 'tasks', 'recovery'].includes(event.change.kind))
       ) {
-        reloadList();
+        void list.refresh();
       }
     },
     isAdmin
@@ -176,16 +186,124 @@ export default function MembersWorkbenchPage() {
     );
   }
 
-  function selectMember(id: string) {
+  function updateTagParams(nextIds: string[], nextUntagged: boolean, nextMode = tagMode) {
     setSearchParams(
       (prev) => {
         const params = new URLSearchParams(prev);
-        params.set('member', id);
+        if (nextUntagged) {
+          params.set('untagged', '1');
+          params.delete('tags');
+          params.delete('tag_mode');
+        } else {
+          params.delete('untagged');
+          if (nextIds.length > 0) {
+            params.set('tags', nextIds.join(','));
+            if (nextIds.length > 1 && nextMode === 'all') params.set('tag_mode', 'all');
+            else params.delete('tag_mode');
+          } else {
+            params.delete('tags');
+            params.delete('tag_mode');
+          }
+        }
         return params;
       },
       { replace: true },
     );
-    setMobileDetailOpen(true);
+  }
+
+  function toggleTagFilter(tagId: string) {
+    const next = selectedTagIds.includes(tagId)
+      ? selectedTagIds.filter((id) => id !== tagId)
+      : [...selectedTagIds, tagId];
+    updateTagParams(next, false);
+  }
+
+  function clearAllFilters() {
+    setQuery('');
+    setSearchParams(
+      (prev) => {
+        const params = new URLSearchParams(prev);
+        params.delete('status');
+        params.delete('tags');
+        params.delete('tag_mode');
+        params.delete('untagged');
+        return params;
+      },
+      { replace: true },
+    );
+  }
+
+  function openMemberDetail(item: MemberSummary) {
+    void navigate(`/subscriptions/members/${encodeURIComponent(item.id)}`);
+  }
+
+  async function quickCopyLink(item: MemberSummary) {
+    if (busyMemberId || !item.has_subscription || item.subscription_revoked || item.disabled)
+      return;
+    setBusyMemberId(item.id);
+    const controller = new AbortController();
+    try {
+      const res = await getMemberSubscriptionLink(item.id, controller.signal);
+      if (!res.url) throw new Error('订阅链接响应缺少链接。');
+      if (await copy(res.url)) {
+        toast({
+          id: 'copy-sub-link',
+          type: 'success',
+          title: `已复制 ${item.username} 的个人订阅链接`,
+        });
+      } else {
+        toast({
+          id: 'copy-sub-link',
+          type: 'error',
+          title: '未能复制订阅链接',
+          description: '请点击二维码按钮或进入配置页手动复制。',
+        });
+      }
+    } catch (error) {
+      toast({
+        id: `member-quick-copy-${item.id}`,
+        type: 'error',
+        title: '未能读取订阅链接',
+        description: error instanceof Error ? error.message : '请刷新重试。',
+      });
+    } finally {
+      setBusyMemberId(null);
+    }
+  }
+
+  async function quickActivateSubscription(item: MemberSummary) {
+    if (busyMemberId || item.has_subscription || item.disabled) return;
+    setBusyMemberId(item.id);
+    try {
+      const enabledRuleIds = (rules ?? []).filter((r) => r.enabled).map((r) => r.id);
+      const res = await activateMemberSubscription(session, item.id, {
+        mihomo_port: 7890,
+        rule_ids: enabledRuleIds.length ? enabledRuleIds : undefined,
+      });
+      reloadAll();
+      if (res.member.subscription && res.url) {
+        openIssued({
+          name: res.member.subscription.name,
+          url: res.url,
+          format_urls: res.format_urls ?? {},
+        });
+      } else {
+        toast({
+          id: `activate-sub-${item.id}`,
+          type: 'success',
+          title: `已为 ${item.username} 开通个人订阅`,
+        });
+      }
+    } catch (error) {
+      toast({
+        id: `activate-sub-${item.id}`,
+        type: 'error',
+        title: '未能开通个人订阅',
+        description: error instanceof Error ? error.message : '请先确认已有启用的分发规则。',
+      });
+    } finally {
+      setBusyMemberId(null);
+    }
   }
 
   const counts = list.counts ?? { all: 0, healthy: 0, attention: 0, quota: 0, inactive: 0 };
@@ -206,8 +324,6 @@ export default function MembersWorkbenchPage() {
     },
     { key: 'inactive', label: '未开通或已停用', count: counts.inactive },
   ];
-
-  const rows = list.items;
 
   if (!isAdmin) {
     return (
@@ -254,66 +370,178 @@ export default function MembersWorkbenchPage() {
         onChange={setLens}
       />
 
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="min-w-48 flex-1 sm:max-w-72">
-          <SearchField
-            label="搜索订阅用户"
-            hideLabel
-            placeholder="搜索用户名或邮箱"
-            value={query}
-            onValueChange={setQuery}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <Button
-            type="button"
-            variant="secondary"
-            loading={list.loading}
-            disabled={list.loading}
-            onClick={() => {
-              reloadList();
-              if (!rules) void reloadRules();
-              void reloadTemplates();
-              void reloadRecoverySummary();
-            }}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新
-          </Button>
-          <MemberOnboardDrawer
-            session={session}
-            rules={rules}
-            onCreated={(res) => {
-              selectMember(res.member.id);
-              setDetail(res.member);
-              reloadList(true);
-              if (res.member.subscription && res.url) {
-                openIssued({
-                  name: res.member.subscription.name,
-                  url: res.url,
-                  format_urls: res.format_urls ?? {},
+      {/* Toolbar */}
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-48 flex-1 sm:max-w-72">
+            <SearchField
+              label="搜索订阅用户"
+              hideLabel
+              placeholder="搜索用户名、邮箱或标签"
+              value={query}
+              onValueChange={setQuery}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              variant={batchMode ? 'primary' : 'secondary'}
+              disabled={!list.loaded || rows.length === 0}
+              onClick={() => {
+                setBatchMode((prev) => {
+                  if (prev) setBatchSelectedIds([]);
+                  return !prev;
                 });
-              } else {
-                toast({
-                  id: `member-onboard-${res.member.id}`,
-                  type: 'success',
-                  title: `已创建用户 ${res.member.username}`,
-                });
-              }
-            }}
-          />
+              }}
+            >
+              <CheckSquare size={15} strokeWidth={1.75} aria-hidden="true" />
+              {batchMode ? '退出批量' : '批量打标'}
+            </Button>
+
+            <MemberTagManagerDrawer
+              session={session}
+              tags={allTags}
+              loading={tagCatalog.loading}
+              onChanged={() => reloadAll()}
+              onFilterByTag={(tagId) => updateTagParams([tagId], false)}
+            />
+
+            <Button
+              type="button"
+              variant="secondary"
+              loading={list.loading}
+              disabled={list.loading}
+              onClick={() => {
+                reloadAll();
+                if (!rules) void reloadRules();
+                void reloadTemplates();
+                void reloadRecoverySummary();
+              }}
+            >
+              <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+              刷新
+            </Button>
+
+            <MemberOnboardDrawer
+              session={session}
+              rules={rules}
+              tags={allTags}
+              onCreated={(res) => {
+                reloadAll(true);
+                if (res.member.subscription && res.url) {
+                  openIssued({
+                    name: res.member.subscription.name,
+                    url: res.url,
+                    format_urls: res.format_urls ?? {},
+                  });
+                } else {
+                  toast({
+                    id: `member-onboard-${res.member.id}`,
+                    type: 'success',
+                    title: `已创建用户 ${res.member.username}`,
+                  });
+                }
+              }}
+            />
+          </div>
         </div>
+
+        {/* Tag Filter Strip */}
+        {(allTags.length > 0 || untagged || selectedTagIds.length > 0) && (
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex shrink-0 items-center gap-1.5 text-(length:--text-xs) text-text-secondary">
+              <Tags size={14} strokeWidth={1.75} aria-hidden="true" />
+              标签筛选
+            </span>
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {allTags.map((tag) => {
+                const active = !untagged && selectedTagIds.includes(tag.id);
+                return (
+                  <button
+                    key={tag.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleTagFilter(tag.id)}
+                    className={`inline-flex items-center gap-1.5 rounded-full border-[1px] px-2.5 py-1 text-(length:--text-xs) transition-colors ${memberTagPillClass(tag.tone, active)}`}
+                  >
+                    <span>{tag.name}</span>
+                    {typeof tag.member_count === 'number' && (
+                      <span className="tabular-nums opacity-75">{tag.member_count}</span>
+                    )}
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                aria-pressed={untagged}
+                onClick={() => updateTagParams([], !untagged)}
+                className={`inline-flex items-center rounded-full border-[1px] px-2.5 py-1 text-(length:--text-xs) transition-colors ${
+                  untagged
+                    ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
+                    : 'border-dashed border-border text-text-secondary hover:text-foreground'
+                }`}
+              >
+                无标签
+              </button>
+            </div>
+
+            {selectedTagIds.length > 1 && !untagged && (
+              <div
+                role="group"
+                aria-label="多标签匹配方式"
+                className="inline-flex items-center rounded-(--radius-control) border-[1px] border-border bg-surface p-0.5 text-(length:--text-xs)"
+              >
+                <button
+                  type="button"
+                  aria-pressed={tagMode === 'any'}
+                  onClick={() => updateTagParams(selectedTagIds, false, 'any')}
+                  className={`rounded-[10px] px-2 py-0.5 transition-colors ${
+                    tagMode === 'any'
+                      ? 'bg-(--accent-subtle) font-medium text-foreground'
+                      : 'text-text-secondary hover:text-foreground'
+                  }`}
+                >
+                  匹配任一
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={tagMode === 'all'}
+                  onClick={() => updateTagParams(selectedTagIds, false, 'all')}
+                  className={`rounded-[10px] px-2 py-0.5 transition-colors ${
+                    tagMode === 'all'
+                      ? 'bg-(--accent-subtle) font-medium text-foreground'
+                      : 'text-text-secondary hover:text-foreground'
+                  }`}
+                >
+                  匹配全部
+                </button>
+              </div>
+            )}
+
+            {(selectedTagIds.length > 0 || untagged) && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => updateTagParams([], false)}
+              >
+                清除标签
+              </Button>
+            )}
+          </div>
+        )}
       </div>
 
+      {/* Main Card Grid */}
       {!list.loaded && list.loading ? (
-        <div className="v-card">
-          <InitialSkeleton label="正在读取订阅用户" lines={6} />
-        </div>
+        <CardGridSkeleton count={6} cols="3col" label="正在读取订阅用户" />
       ) : !list.loaded ? (
         <div className="v-card">
           <EmptyStates headingLevel={3} compact variant="unknown" title="订阅用户尚未读取" />
         </div>
-      ) : rows.length === 0 && list.page === 1 && !list.hasNext && !selectedId ? (
+      ) : rows.length === 0 && list.page === 1 && !list.hasNext ? (
         <div className="v-card">
           <EmptyStates
             headingLevel={3}
@@ -321,17 +549,13 @@ export default function MembersWorkbenchPage() {
             variant={filtered ? 'no-results' : 'empty'}
             title={filtered ? '没有匹配的订阅用户' : '尚未创建订阅用户'}
             description={
-              filtered ? '请调整搜索词或切换上方状态筛选。' : '新建用户时可配置额度并开通个人订阅。'
+              filtered
+                ? '请调整搜索词、状态筛选或标签条件。'
+                : '新建用户时可配置额度、标签并开通个人订阅。'
             }
             action={
               filtered ? (
-                <Button
-                  variant="secondary"
-                  onClick={() => {
-                    setQuery('');
-                    setLens('all');
-                  }}
-                >
+                <Button variant="secondary" onClick={clearAllFilters}>
                   清除筛选
                 </Button>
               ) : undefined
@@ -339,136 +563,262 @@ export default function MembersWorkbenchPage() {
           />
         </div>
       ) : (
-        <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-12">
-          {/* Left Master List */}
-          <section
-            aria-label="订阅用户列表"
-            className={`min-w-0 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-surface lg:col-span-5 ${
-              mobileDetailOpen ? 'hidden lg:block' : 'block'
-            }`}
+        <section aria-label="订阅用户列表" className="min-w-0 space-y-4">
+          <div
+            className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+            aria-busy={list.loading}
           >
-            <ul className="divide-y divide-border-subtle" aria-busy={list.loading}>
-              {rows.length === 0 && (
-                <li className="p-4 text-(length:--text-sm) text-text-secondary">
-                  此页暂无匹配的订阅用户
-                </li>
-              )}
-              {rows.map((item) => {
-                const active = item.id === effectiveSelectedId;
-                const badgeInfo = memberBadge(item);
-                return (
-                  <li key={item.id}>
-                    <button
-                      type="button"
-                      onClick={() => selectMember(item.id)}
-                      className={`w-full space-y-3 border-l-2 p-4 text-left transition-colors ${
-                        active
-                          ? 'border-l-accent bg-(--accent-subtle)'
-                          : 'border-l-transparent hover:bg-surface-muted/40'
-                      }`}
-                    >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <span className="truncate text-(length:--text-sm) font-medium text-foreground">
-                              {item.username}
-                            </span>
-                            {item.relay_count > 0 && (
-                              <span className="text-(length:--text-xs) text-text-secondary">
-                                含 {item.relay_count} 条独享中转
-                              </span>
-                            )}
+            {rows.map((item) => {
+              const badgeInfo = memberStatusBadge(item);
+              const memberTags = item.tags ?? [];
+              const visibleTags = memberTags.slice(0, 3);
+              const overflowTagCount = Math.max(0, memberTags.length - 3);
+              const selectedBatch = batchSelectedIds.includes(item.id);
+              const showRelayBar = item.relay_count > 0 || item.relay_quota.limit_bytes > 0;
+              const canCopyLink =
+                item.has_subscription && !item.subscription_revoked && !item.disabled;
+              const isItemBusy = busyMemberId === item.id;
+
+              return (
+                <article
+                  key={item.id}
+                  data-card="member"
+                  onClick={(event) => {
+                    if (shouldHandleCardClick(event)) {
+                      if (batchMode) {
+                        setBatchSelectedIds((prev) =>
+                          prev.includes(item.id)
+                            ? prev.filter((id) => id !== item.id)
+                            : [...prev, item.id],
+                        );
+                      } else {
+                        openMemberDetail(item);
+                      }
+                    }
+                  }}
+                  className={`flex min-w-0 cursor-pointer flex-col justify-between rounded-(--radius-surface) border-[1px] p-4 transition-colors sm:p-5 ${
+                    selectedBatch
+                      ? 'border-(--table-row-selected-border) bg-(--table-row-selected)'
+                      : 'border-border bg-surface hover:border-border-strong hover:bg-surface-muted/25'
+                  }`}
+                >
+                  <div className="space-y-3.5">
+                    {/* Card Header */}
+                    <div className="flex items-start justify-between gap-2.5">
+                      <div className="flex min-w-0 flex-1 items-start gap-2.5">
+                        {batchMode && (
+                          <div className="pt-0.5" data-card-interactive="1">
+                            <Checkbox
+                              aria-label={`选择用户 ${item.username}`}
+                              checked={selectedBatch}
+                              onCheckedChange={(checked) =>
+                                setBatchSelectedIds((prev) =>
+                                  checked === true
+                                    ? prev.includes(item.id)
+                                      ? prev
+                                      : [...prev, item.id]
+                                    : prev.filter((id) => id !== item.id),
+                                )
+                              }
+                            />
                           </div>
-                          <p className="truncate text-(length:--text-xs) text-text-secondary">
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <button
+                            type="button"
+                            data-card-interactive="1"
+                            onClick={() => openMemberDetail(item)}
+                            className="block max-w-full truncate text-left text-(length:--text-base) font-medium text-foreground hover:text-accent hover:underline"
+                          >
+                            {item.username}
+                          </button>
+                          <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">
                             {item.email || '未填写邮箱'}
                           </p>
                         </div>
-                        <Badge size="sm" tone={badgeInfo.tone} className="shrink-0">
-                          {badgeInfo.label}
-                        </Badge>
                       </div>
+                      <Badge size="sm" pill tone={badgeInfo.tone} className="shrink-0">
+                        {badgeInfo.label}
+                      </Badge>
+                    </div>
 
-                      <div className="space-y-2">
+                    {/* Tag Row */}
+                    <div
+                      className="flex min-h-6 flex-wrap items-center gap-1.5"
+                      data-card-interactive="1"
+                    >
+                      {visibleTags.map((tag) => {
+                        const active = !untagged && selectedTagIds.includes(tag.id);
+                        return (
+                          <button
+                            key={tag.id}
+                            type="button"
+                            title={`按标签「${tag.name}」筛选`}
+                            onClick={() => toggleTagFilter(tag.id)}
+                            className={`inline-flex max-w-36 truncate rounded-full border-[1px] px-2 py-0.5 text-(length:--text-xs) transition-colors ${memberTagPillClass(tag.tone, active)}`}
+                          >
+                            {tag.name}
+                          </button>
+                        );
+                      })}
+                      {overflowTagCount > 0 && (
+                        <span className="text-(length:--text-xs) tabular-nums text-text-secondary">
+                          +{overflowTagCount}
+                        </span>
+                      )}
+                      <MemberTagPopover
+                        session={session}
+                        memberId={item.id}
+                        memberName={item.username}
+                        memberTags={memberTags}
+                        allTags={allTags}
+                        onUpdated={(detail) => {
+                          list.updateItems((prev) =>
+                            prev.map((row) =>
+                              row.id === detail.id ? { ...row, tags: detail.tags } : row,
+                            ),
+                          );
+                        }}
+                        onCatalogChanged={() => void tagCatalog.refresh()}
+                      />
+                    </div>
+
+                    {/* Quota Block */}
+                    <div className="space-y-2.5 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/45 p-3">
+                      <MiniQuotaBar
+                        label="订阅额度"
+                        used={item.subscription_quota.used_bytes}
+                        limit={item.subscription_quota.limit_bytes}
+                        status={item.subscription_quota.status}
+                      />
+                      {showRelayBar && (
                         <MiniQuotaBar
-                          label="订阅额度"
-                          used={item.subscription_quota.used_bytes}
-                          limit={item.subscription_quota.limit_bytes}
-                          status={item.subscription_quota.status}
+                          label="中转额度"
+                          used={item.relay_quota.used_bytes}
+                          limit={item.relay_quota.limit_bytes}
+                          status={item.relay_quota.status}
                         />
-                        {(item.relay_count > 0 || item.relay_quota.limit_bytes > 0) && (
-                          <MiniQuotaBar
-                            label="中转额度"
-                            used={item.relay_quota.used_bytes}
-                            limit={item.relay_quota.limit_bytes}
-                            status={item.relay_quota.status}
-                          />
-                        )}
-                      </div>
-
-                      <div className="flex items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-2.5 text-(length:--text-xs) text-text-secondary">
-                        <span className="tabular-nums">
-                          {item.has_subscription
-                            ? `服务 ${item.service_available} / ${item.service_total} 可用`
-                            : '尚未开通个人订阅'}
-                        </span>
-                        <span className="tabular-nums">
-                          {item.last_access
-                            ? `最近拉取 ${new Date(item.last_access.at).toLocaleDateString()}`
-                            : '暂无拉取'}
+                      )}
+                      <div className="flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-1.5 text-(length:--text-xs) tabular-nums text-text-secondary">
+                        <span>重置日 每月 {item.subscription_quota.reset_day} 日</span>
+                        <span>
+                          {item.subscription_quota.expires_at
+                            ? `到期 ${item.subscription_quota.expires_at}`
+                            : '长期有效'}
                         </span>
                       </div>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            {(list.hasNext || list.page > 1) && (
-              <div className="border-t border-border-subtle px-3 py-2">
-                <Pagination
-                  label="订阅用户分页"
-                  page={list.page}
-                  hasNext={list.hasNext}
-                  busy={list.loading}
-                  onPageChange={list.goToPage}
-                  pageSize={{
-                    value: list.pageSize,
-                    options: cursorListPageSizes,
-                    onChange: list.changePageSize,
-                  }}
-                />
-              </div>
-            )}
-          </section>
+                    </div>
+                  </div>
 
-          {/* Right Detail Workspace */}
-          <section
-            aria-label="用户订阅工作台"
-            className={`min-w-0 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-surface lg:col-span-7 ${
-              mobileDetailOpen ? 'block' : 'hidden lg:block'
-            }`}
-          >
-            {detail && detail.id === effectiveSelectedId ? (
-              <MemberWorkspace
-                key={detail.id}
-                member={detail}
-                rules={rules}
-                session={session}
-                onUpdated={(next) => setDetail(next)}
-                onReloadList={reloadList}
-                onBackMobile={() => setMobileDetailOpen(false)}
+                  {/* Card Footer */}
+                  <div
+                    className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-3"
+                    data-card-interactive="1"
+                  >
+                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary">
+                      <span>
+                        {item.has_subscription
+                          ? `服务 ${item.service_available}/${item.service_total} 可用`
+                          : '尚未开通订阅'}
+                      </span>
+                      {item.relay_count > 0 && <span>独享中转 {item.relay_count}</span>}
+                      <span>
+                        {item.last_access
+                          ? `拉取 ${new Date(item.last_access.at).toLocaleDateString()}`
+                          : '暂无拉取'}
+                      </span>
+                    </div>
+
+                    <div className="flex shrink-0 items-center gap-1">
+                      {canCopyLink ? (
+                        <>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            loading={isItemBusy}
+                            disabled={busyMemberId !== null}
+                            aria-label={`复制 ${item.username} 的个人订阅链接`}
+                            onClick={() => void quickCopyLink(item)}
+                          >
+                            <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <span className="hidden sm:inline">链接</span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            aria-label={`查看 ${item.username} 的订阅二维码`}
+                            onClick={() => setQrMember({ id: item.id, username: item.username })}
+                          >
+                            <QrCode size={14} strokeWidth={1.75} aria-hidden="true" />
+                          </Button>
+                        </>
+                      ) : !item.has_subscription && !item.disabled ? (
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          loading={isItemBusy}
+                          disabled={busyMemberId !== null}
+                          onClick={() => void quickActivateSubscription(item)}
+                        >
+                          <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
+                          开通订阅
+                        </Button>
+                      ) : null}
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        onClick={() => openMemberDetail(item)}
+                      >
+                        配置
+                        <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
+          </div>
+
+          {(list.hasNext || list.page > 1) && (
+            <div className="pt-1">
+              <Pagination
+                label="订阅用户分页"
+                page={list.page}
+                hasNext={list.hasNext}
+                busy={list.loading}
+                onPageChange={list.goToPage}
+                pageSize={{
+                  value: list.pageSize,
+                  options: cursorListPageSizes,
+                  onChange: list.changePageSize,
+                }}
               />
-            ) : loadingDetail ? (
-              <div className="p-5">
-                <InitialSkeleton label="正在读取用户工作台" lines={6} />
-              </div>
-            ) : (
-              <div className="p-10 text-center text-(length:--text-sm) text-text-secondary">
-                请选择左侧订阅用户查看详情。
-              </div>
-            )}
-          </section>
-        </div>
+            </div>
+          )}
+        </section>
       )}
+
+      {batchMode && (
+        <BatchMemberTagBar
+          session={session}
+          selectedMembers={visibleSelectedMembers}
+          visibleCount={rows.length}
+          allTags={allTags}
+          onSelectAllVisible={() => setBatchSelectedIds(rows.map((r) => r.id))}
+          onClearSelection={() => setBatchSelectedIds([])}
+          onExitBatchMode={() => {
+            setBatchMode(false);
+            setBatchSelectedIds([]);
+          }}
+          onApplied={() => reloadAll()}
+        />
+      )}
+
+      <MemberQuickQrDialog member={qrMember} onClose={() => setQrMember(null)} />
     </div>
   );
 }

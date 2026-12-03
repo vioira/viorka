@@ -151,7 +151,9 @@ export function LensStrip<T extends string>({
       <div
         role="group"
         aria-label={label}
-        className="hidden grid-cols-4 gap-1.5 rounded-(--radius-surface) border-[1px] border-border bg-[color-mix(in_oklab,var(--surface-muted)_70%,var(--background))] p-1.5 sm:grid"
+        className={`hidden gap-1.5 rounded-(--radius-surface) border-[1px] border-border bg-[color-mix(in_oklab,var(--surface-muted)_70%,var(--background))] p-1.5 sm:grid ${
+          items.length === 5 ? 'sm:grid-cols-3 lg:grid-cols-5' : 'grid-cols-4'
+        }`}
       >
         {items.map((item) => {
           const active = activeKey === item.key;

@@ -9,6 +9,7 @@ import styles from './tooltip.module.css';
 
 export interface TooltipProps {
   content: ReactNode;
+  contentClassName?: string;
   openOnClick?: boolean;
   anchorOffset?: number;
   children: ReactElement;
@@ -122,7 +123,14 @@ function TooltipText({ text }: { text: string }) {
   );
 }
 
-export function Tooltip({ content, children, side = 'top', openOnClick = false, anchorOffset }: TooltipProps) {
+export function Tooltip({
+  content,
+  contentClassName = '',
+  children,
+  side = 'top',
+  openOnClick = false,
+  anchorOffset,
+}: TooltipProps) {
   const isWarm = useSyncExternalStore(warmth.subscribe, warmth.get, () => false);
   // Controlled so the instant flag lands in the same render that mounts the content (Radix reports uncontrolled changes a frame late).
   const [open, setOpen] = useState(false);
@@ -162,7 +170,7 @@ export function Tooltip({ content, children, side = 'top', openOnClick = false, 
         <TooltipPrimitive.Portal>
           <TooltipPrimitive.Content
             ref={contentRef}
-            className={styles.tooltip}
+            className={`${styles.tooltip} ${contentClassName}`}
             data-instant={instant || undefined}
             side={side}
             sideOffset={8}

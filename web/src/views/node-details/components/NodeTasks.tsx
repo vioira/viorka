@@ -196,12 +196,12 @@ export default function NodeTasks({ id }: { id: string }) {
               ),
             },
             {
-              key: 'deadline_at',
-              label: '截止时间',
+              key: 'created_at',
+              label: '创建时间',
               width: 192,
               render: (_, task) => (
                 <span className="whitespace-nowrap text-text-secondary">
-                  <TaskTime value={task.deadline_at} />
+                  <TaskTime value={task.created_at} />
                 </span>
               ),
             },

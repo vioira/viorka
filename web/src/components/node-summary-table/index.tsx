@@ -483,8 +483,9 @@ function NodeCard({
                     {addressDetails.length > 1 && (
                       <Tooltip
                         openOnClick
+                        contentClassName="w-max max-w-(--radix-tooltip-content-available-width)!"
                         content={
-                          <ul className="space-y-0.5 font-mono text-(length:--text-xs) tabular-nums">
+                          <ul className="space-y-0.5 overflow-x-auto whitespace-nowrap font-mono text-(length:--text-xs) tabular-nums">
                             {addressDetails.map((line) => (
                               <li key={line}>{line}</li>
                             ))}

@@ -339,11 +339,19 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "listMembers":
 		errors = append(errors, 400)
 		op.Parameters = append(op.Parameters,
-			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive substring search across username and email", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive substring search across username, email, and bound tag names", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "status", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"all", "healthy", "attention", "quota", "inactive"}}},
+			&huma.Param{Name: "tags", In: "query", Description: "Comma-separated member tag IDs to filter by", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "tag_mode", In: "query", Description: "Whether to match any or all specified tags", Schema: &huma.Schema{Type: "string", Enum: []any{"any", "all"}}},
+			&huma.Param{Name: "untagged", In: "query", Description: "When true, return only members without tags (mutually exclusive with tags)", Schema: &huma.Schema{Type: "boolean"}},
 			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}},
 			&huma.Param{Name: "after", In: "query", Description: "Exclusive member cursor returned as next_cursor", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Lists ordinary members with personal subscription summaries and dual quotas. Search and status filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members. An unknown cursor returns 400."
+		op.Description += "Lists ordinary members with personal subscription summaries, dual quotas, and tags. Search, status, and tag filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members. An unknown cursor returns 400."
+	case "listMemberTags":
+		op.Description += "Lists all subscription member tags with live member counts."
+	case "createMemberTag", "updateMemberTag", "deleteMemberTag", "setMemberTags", "batchUpdateMemberTags":
+		errors = append(errors, 400, 404, 409)
+		op.Description += "Administrator-only member tag management operation."
 	case "onboardMember", "getMember", "setMemberStatus", "activateMemberSubscription", "lockdownMemberSubscription", "addMemberGrant", "removeMemberGrant", "updateMemberSubscription", "deleteMemberSubscription", "listMemberSubscriptionAccess", "clearMemberSubscriptionAccess":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Administrator-only unified member and personal subscription lifecycle operation."
@@ -480,6 +488,12 @@ func operationSummary(id string) string {
 		"listProxyServices":          "List proxy services and associated relay routes",
 		"listProxyServiceGrants":     "List members authorized on a proxy service",
 		"listMembers":                "List ordinary members and personal subscription summaries",
+		"listMemberTags":             "List member tags and bound member counts",
+		"createMemberTag":            "Create a member tag with semantic tone",
+		"updateMemberTag":            "Rename a member tag or change its semantic tone",
+		"deleteMemberTag":            "Delete a member tag and remove its bindings",
+		"setMemberTags":              "Replace the tags assigned to an ordinary member",
+		"batchUpdateMemberTags":      "Batch add or remove tags across multiple ordinary members",
 		"onboardMember":              "Create an ordinary user and optionally activate personal subscription",
 		"getMember":                  "Read unified member workspace details",
 		"setMemberStatus":            "Enable or disable an ordinary user account",
