@@ -22,6 +22,7 @@ export type ServiceItem = {
     | 'observed_revision'
   > & { draft_version: number };
   service: EngineService;
+  published_endpoint?: { host: string; port: number };
   protocol: string;
   preset_name: string;
   runtime: 'unknown' | 'running' | 'degraded' | 'stopped' | 'unpublished';

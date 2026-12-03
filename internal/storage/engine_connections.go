@@ -95,7 +95,8 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 	var raw, sealed, commandSealed string
 	var revision int64
 	err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot,o.credential_encrypted,o.command_encrypted,o.revision FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1`, id).Scan(&raw, &sealed, &commandSealed, &revision)
-	if errors.Is(err, sql.ErrNoRows) && recoveryErr == nil && observedRevision > 0 {
+	hasObservation := recoveryErr == nil && observedSealed != "" && observedRevision > 0
+	if errors.Is(err, sql.ErrNoRows) && hasObservation {
 		err = nil // The post-restore authenticated observation is the source.
 	} else if errors.Is(err, sql.ErrNoRows) {
 		// Enrollment recovery has a confirmed snapshot but no fabricated task.
@@ -110,7 +111,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 	var draft proxy.Draft
 	var credentials map[string]engineCredential
 	var applied v1.EngineCommand
-	if recoveryErr == nil && observedRevision >= revision {
+	if hasObservation && observedRevision >= revision {
 		observedRaw, err := s.openEngine(id, observedSealed)
 		if err != nil {
 			return nil, err

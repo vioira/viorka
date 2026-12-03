@@ -99,6 +99,32 @@ func TestSubscriptionRecoveryMatchAndEndpointConfirmation(t *testing.T) {
 	if err != nil || status.State != "matched" || status.ObservedRevision != int64(actual.Revision) || status.DraftNeedsReview || len(status.Services) != 2 {
 		t.Fatalf("recovery status: %+v %v", status, err)
 	}
+	if service := status.Services[0]; service.ListenPort != 8443 || service.PublicHost != "example.net" || service.PublicPort != 443 {
+		t.Fatalf("wrong listener or stored endpoint: %+v", service)
+	}
+	for _, tc := range []struct {
+		name, domain, inventory, want string
+	}{
+		{"domain", "node.example.net", `{"public_ipv4":"198.51.100.10","public_ipv6":"2001:db8::10"}`, "node.example.net"},
+		{"IPv4", "", `{"public_ipv4":"198.51.100.10","public_ipv6":"2001:db8::10"}`, "198.51.100.10"},
+		{"IPv6", "", `{"public_ipv4":"","public_ipv6":"2001:db8::10"}`, "2001:db8::10"},
+		{"missing address", "", "", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := s.db.Exec(`UPDATE nodes SET domain=?,inventory_json=nullif(?,'') WHERE id='node'`, tc.domain, tc.inventory); err != nil {
+				t.Fatal(err)
+			}
+			items, _, err := s.SubscriptionRecoveries(ctx, "admin", "", 20)
+			if err != nil || len(items) == 0 {
+				t.Fatalf("list recovery items: %+v %v", items, err)
+			}
+			for _, item := range items {
+				if item.NodePublicHost != tc.want {
+					t.Fatalf("node address suggestion: got %q, want %q", item.NodePublicHost, tc.want)
+				}
+			}
+		})
+	}
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); !errors.Is(err, subscription.ErrNoServices) {
 		t.Fatalf("unconfirmed endpoint exported: %v", err)
 	}
@@ -127,11 +153,12 @@ func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
 	d := recoveryDispatch(t, s)
 	actual.Revision = d.Engine.Revision + 10
 	actual.Services[0].Uuid = "bf000d23-0752-40b4-affe-68f7707a9661"
+	actual.Services[0].ListenPort = 8843
 	if err := s.Reply(ctx, "node", "task.result", recoveryReply(d, &actual)); err != nil {
 		t.Fatal(err)
 	}
 	status, err := s.SubscriptionRecovery(ctx, "admin", "sing")
-	if err != nil || status.State != "mismatch" || !status.Services[0].CredentialsChanged {
+	if err != nil || status.State != "mismatch" || !status.Services[0].CredentialsChanged || status.Services[0].ListenPort != 8843 {
 		t.Fatalf("mismatch not presented: %+v %v", status, err)
 	}
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); !errors.Is(err, subscription.ErrNoServices) {
@@ -147,7 +174,7 @@ func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
 		t.Fatal(err)
 	}
 	status, err = s.SubscriptionRecovery(ctx, "admin", "sing")
-	if err != nil || status.State != "matched" || !status.DraftNeedsReview {
+	if err != nil || status.State != "matched" || !status.DraftNeedsReview || len(status.Services) == 0 || status.Services[0].ListenPort != 8843 {
 		t.Fatalf("adoption did not preserve review requirement: %+v %v", status, err)
 	}
 	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: 1, IdempotencyKey: "stale", Confirm: true}); !errors.Is(err, proxy.ErrConflict) {

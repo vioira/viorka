@@ -30,7 +30,9 @@ export function serviceRow(item: ServiceItem) {
   return {
     ...item,
     name: service.name,
-    endpoint: directEndpoint,
+    endpoint: item.published_endpoint?.host
+      ? endpoint(item.published_endpoint.host, item.published_endpoint.port)
+      : directEndpoint,
     runtime: runtimeLabels[item.runtime],
     configuration: configLabels[item.configuration],
   };

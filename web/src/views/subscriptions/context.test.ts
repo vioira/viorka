@@ -14,6 +14,7 @@ const baseRecovery: RecoveryStatus = {
   engine_name: 'xray',
   node_id: 'node-1',
   node_name: 'HK-Edge-01',
+  node_public_host: '',
   node_state: 'online',
   runtime_status: 'running',
   state: 'matched',
@@ -39,6 +40,7 @@ describe('subscription recovery pending invariant', () => {
           {
             id: 'svc-1',
             name: 'HK-Vision',
+            listen_port: 8443,
             public_host: 'hk.example.net',
             public_port: 443,
             change: 'unchanged',
@@ -57,6 +59,7 @@ describe('subscription recovery pending invariant', () => {
           {
             id: 'svc-1',
             name: 'HK-Vision',
+            listen_port: 8443,
             public_host: 'hk.example.net',
             public_port: 443,
             change: 'unchanged',
@@ -67,6 +70,7 @@ describe('subscription recovery pending invariant', () => {
           {
             id: 'svc-removed',
             name: 'Old',
+            listen_port: 9443,
             public_host: '',
             public_port: 0,
             change: 'removed',
@@ -77,6 +81,7 @@ describe('subscription recovery pending invariant', () => {
           {
             id: 'svc-disabled',
             name: 'Disabled',
+            listen_port: 10443,
             public_host: '',
             public_port: 0,
             change: 'unchanged',

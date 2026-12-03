@@ -302,7 +302,9 @@ func (s *Store) subscriptionRecovery(ctx context.Context, actor, engine string, 
 	}
 	view.EngineID, view.NodeID = engine, node
 	var currentObservedRevision int64
-	if err = tx.QueryRowContext(ctx, `SELECT e.name,e.status,n.name,n.state,e.observed_revision FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, engine).Scan(&view.EngineName, &view.RuntimeStatus, &view.NodeName, &view.NodeState, &currentObservedRevision); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT e.name,e.status,n.name,n.state,e.observed_revision,
+             coalesce(nullif(n.domain,''),nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'')
+             FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, engine).Scan(&view.EngineName, &view.RuntimeStatus, &view.NodeName, &view.NodeState, &currentObservedRevision, &view.NodePublicHost); err != nil {
 		return view, err
 	}
 	var sealed string
@@ -336,7 +338,7 @@ func (s *Store) subscriptionRecovery(ctx context.Context, actor, engine string, 
 			if service.PendingDelete {
 				continue
 			}
-			entry := subscription.RestoreService{ID: service.ID, Name: service.Name, Enabled: service.Enabled, PublicHost: service.PublicHost, PublicPort: service.PublicPort, Change: "unchanged"}
+			entry := subscription.RestoreService{ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenPort: service.ListenPort, PublicHost: service.PublicHost, PublicPort: service.PublicPort, Change: "unchanged"}
 			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=? AND public_host=? AND public_port=?)`, engine, entry.ID, entry.PublicHost, entry.PublicPort).Scan(&entry.Confirmed); err != nil {
 				return view, err
 			}
@@ -356,7 +358,7 @@ func (s *Store) subscriptionRecovery(ctx context.Context, actor, engine string, 
 		view.Changes = recoveryChanges(target.Command, *observed.Command)
 		seen := map[string]bool{}
 		for _, service := range observed.Command.Services {
-			entry := subscription.RestoreService{ID: service.ID, Name: service.Name, Enabled: service.Enabled}
+			entry := subscription.RestoreService{ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenPort: int(service.ListenPort)}
 			entry.Change = "added"
 			seen[service.ID] = true
 			for _, old := range target.Draft.Services {
@@ -382,7 +384,7 @@ func (s *Store) subscriptionRecovery(ctx context.Context, actor, engine string, 
 		}
 		for _, old := range target.Draft.Services {
 			if !seen[old.ID] {
-				view.Services = append(view.Services, subscription.RestoreService{ID: old.ID, Name: old.Name, PublicHost: old.PublicHost, PublicPort: old.PublicPort, Change: "removed", Enabled: old.Enabled})
+				view.Services = append(view.Services, subscription.RestoreService{ID: old.ID, Name: old.Name, ListenPort: old.ListenPort, PublicHost: old.PublicHost, PublicPort: old.PublicPort, Change: "removed", Enabled: old.Enabled})
 			}
 		}
 	}

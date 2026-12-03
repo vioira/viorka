@@ -700,8 +700,8 @@ export default function SubscriptionRecoveryPage() {
                                   setEditingEndpoint({
                                     engineId: active.engine_id,
                                     serviceId: service.id,
-                                    host: service.public_host,
-                                    port: service.public_port ? String(service.public_port) : '',
+                                    host: service.public_host || active.node_public_host || '',
+                                    port: String(service.public_port || service.listen_port || ''),
                                   })
                                 }
                               >

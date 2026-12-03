@@ -221,26 +221,40 @@ export default function ServiceInspectorDrawer({
                 <section aria-label="流量路径" className="space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
-                      流量路径（草稿地址）
+                      流量路径
                     </h3>
                     {row.draft_changed && (
                       <Badge tone="warning" size="sm">
-                        发布后生效
+                        草稿未发布
                       </Badge>
                     )}
                   </div>
                   <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
+                    {row.published_endpoint && (
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                        <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                          已发布公网入口
+                        </dt>
+                        <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
+                          {endpoint(row.published_endpoint.host, row.published_endpoint.port)}
+                        </dd>
+                      </div>
+                    )}
+                    {(!row.published_endpoint ||
+                      row.published_endpoint.host !== row.service.public_host ||
+                      row.published_endpoint.port !== row.service.public_port) && (
+                      <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
+                        <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                          草稿公网入口
+                        </dt>
+                        <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
+                          {endpoint(row.service.public_host, row.service.public_port)}
+                        </dd>
+                      </div>
+                    )}
                     <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                       <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                        公网入口
-                      </dt>
-                      <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
-                        {endpoint(row.service.public_host, row.service.public_port)}
-                      </dd>
-                    </div>
-                    <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-                      <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                        节点监听
+                        草稿监听
                       </dt>
                       <dd className="font-mono text-(length:--text-xs) tabular-nums text-foreground wrap-anywhere text-right">
                         {endpoint(row.service.listen_host, row.service.listen_port)}

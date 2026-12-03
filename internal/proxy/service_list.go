@@ -38,6 +38,7 @@ type ServiceListItem struct {
 	Node                         ServiceNode   `json:"node"`
 	Engine                       ServiceEngine `json:"engine"`
 	Service                      Service       `json:"service"`
+	PublishedEndpoint            *Endpoint     `json:"published_endpoint,omitempty" doc:"最近发布的公网入口目标"`
 	Protocol                     string        `json:"protocol"`
 	PresetName                   string        `json:"preset_name"`
 	Runtime                      string        `json:"runtime" enum:"unknown,running,degraded,stopped,unpublished"`
@@ -103,6 +104,9 @@ func DescribeService(node ServiceNode, e Engine, svc Service, published *Service
 		},
 		Runtime: "unknown", Relays: []RelayRoute{},
 	}
+	if published != nil {
+		r.PublishedEndpoint = &Endpoint{Host: published.PublicHost, Port: published.PublicPort}
+	}
 	if node.State == "online" && e.LastError != "engine_external" {
 		switch {
 		case published == nil:
@@ -141,5 +145,8 @@ func (r ServiceListItem) MatchesSearch(keyword string) bool {
 		return true
 	}
 	endpoint := net.JoinHostPort(r.Service.PublicHost, strconv.Itoa(r.Service.PublicPort))
+	if r.PublishedEndpoint != nil {
+		endpoint += " " + net.JoinHostPort(r.PublishedEndpoint.Host, strconv.Itoa(r.PublishedEndpoint.Port))
+	}
 	return strings.Contains(strings.ToLower(strings.Join([]string{r.Service.ID, r.Service.Name, r.Node.Name, endpoint, r.Protocol, r.PresetName}, " ")), keyword)
 }

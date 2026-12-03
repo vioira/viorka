@@ -120,6 +120,26 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		if err := s.ConfirmSubscriptionEndpoint(ctx, "admin", "new-engine", svc.ID, "", 0, "recovered.example", 11443, true); err != nil {
+			t.Fatal(err)
+		}
+		items, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, item := range items {
+			if item.EngineID == "new-engine" && item.ServiceID == svc.ID {
+				found = item.PublicHost == "recovered.example" && item.PublicPort == 11443
+			}
+		}
+		if !found {
+			t.Fatal("confirmed recovered endpoint missing from candidates")
+		}
+		list, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Search: "recovered.example", Limit: 20})
+		if err != nil || len(list.Items) != 1 || list.Items[0].PublishedEndpoint == nil || list.Items[0].PublishedEndpoint.Host != "recovered.example" || list.Items[0].Service.PublicHost != "" {
+			t.Fatal("expected confirmed endpoint alongside unchanged recovery draft", err)
+		}
 		caps := []string{v1.EngineCapability, v1.EngineRecoveryCapability, v1.EngineUserCapability}
 		if err = s.Online(ctx, node, v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
 			t.Fatal(err)

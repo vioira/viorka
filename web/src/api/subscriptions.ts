@@ -70,6 +70,7 @@ export interface SubscriptionFetchSummary {
 export interface RecoveryService {
   id: string;
   name: string;
+  listen_port: number;
   public_host: string;
   public_port: number;
   change: 'added' | 'changed' | 'removed' | 'unchanged';
@@ -92,6 +93,7 @@ export interface RecoveryStatus {
   engine_name: string;
   node_id: string;
   node_name: string;
+  node_public_host: string;
   node_state: string;
   runtime_status: string;
   state: 'pending' | 'matched' | 'mismatch';

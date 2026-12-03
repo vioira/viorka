@@ -130,6 +130,7 @@ type Access struct {
 type RestoreService struct {
 	ID                 string `json:"id"`
 	Name               string `json:"name"`
+	ListenPort         int    `json:"listen_port"`
 	PublicHost         string `json:"public_host"`
 	PublicPort         int    `json:"public_port"`
 	Change             string `json:"change"`
@@ -161,6 +162,7 @@ type RestoreStatus struct {
 	EngineName       string           `json:"engine_name"`
 	NodeID           string           `json:"node_id"`
 	NodeName         string           `json:"node_name"`
+	NodePublicHost   string           `json:"node_public_host"`
 	NodeState        string           `json:"node_state"`
 	RuntimeStatus    string           `json:"runtime_status"`
 	State            string           `json:"state"`

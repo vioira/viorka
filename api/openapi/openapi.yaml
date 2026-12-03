@@ -5514,6 +5514,9 @@ components:
           type: boolean
         id:
           type: string
+        listen_port:
+          format: int64
+          type: integer
         name:
           type: string
         public_host:
@@ -5524,6 +5527,7 @@ components:
       required:
         - id
         - name
+        - listen_port
         - public_host
         - public_port
         - change
@@ -5551,6 +5555,8 @@ components:
         node_id:
           type: string
         node_name:
+          type: string
+        node_public_host:
           type: string
         node_state:
           type: string
@@ -5588,6 +5594,7 @@ components:
         - engine_name
         - node_id
         - node_name
+        - node_public_host
         - node_state
         - runtime_status
         - state
@@ -6103,6 +6110,9 @@ components:
           type: string
         protocol:
           type: string
+        published_endpoint:
+          $ref: "#/components/schemas/Endpoint"
+          description: 最近发布的公网入口目标
         relay_eligible:
           type: boolean
         relays:
