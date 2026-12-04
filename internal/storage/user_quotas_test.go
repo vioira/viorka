@@ -275,7 +275,7 @@ func TestSharedGrantQuotaMeters(t *testing.T) {
 		}
 		defer tx.Rollback()
 		sample := &v1.TelemetryEngineUserTraffic{EngineID: "xray", ServiceID: "one", GrantID: id, Version: version, Generation: generation, Uplink: up, Downlink: down}
-		if err = recordGrantUsage(ctx, tx, node, sample, when, when); err != nil {
+		if _, err = recordGrantUsage(ctx, tx, node, sample, when, when); err != nil {
 			t.Fatal(err)
 		}
 		if err = tx.Commit(); err != nil {

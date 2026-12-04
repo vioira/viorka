@@ -5,12 +5,17 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/gateway"
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/realtime"
+	"github.com/vioira/viorka/internal/storage"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -78,6 +83,60 @@ func TestRegistrationRestoresEngineSnapshot(t *testing.T) {
 	var pushed v1.EngineEndpointBackup
 	if msg.Type != "engine.endpoints" || msg.NodeID != registered.NodeID || v1.Decode(msg.Payload, &pushed) != nil || !pushed.Matches(snapshot.EngineID, *snapshot.Command) || len(pushed.Endpoints) != 1 || *pushed.Endpoints[0] != *snapshot.EndpointBackup.Endpoints[0] {
 		t.Fatal("missing registered endpoint on negotiated WSS connection")
+	}
+}
+
+type gatewayEndpointRepo struct {
+	*storage.Store
+	claimMarkers chan string
+}
+
+func (r *gatewayEndpointRepo) ClaimNodeOperations(_ context.Context, node string, _, _, _, _ bool) (*v1.TaskDispatch, error) {
+	select {
+	case marker := <-r.claimMarkers:
+		attempt := uint64(1)
+		return &v1.TaskDispatch{TaskID: marker, IdempotencyKey: marker, Operation: "node.inspect", ResourceKind: "node", ResourceID: node, DeadlineAt: time.Now().Add(time.Minute), Attempt: &attempt}, nil
+	default:
+		return nil, nil
+	}
+}
+
+func (r *gatewayEndpointRepo) EngineEndpointBackups(context.Context, string) ([]v1.EngineEndpointBackup, error) {
+	return []v1.EngineEndpointBackup{{EngineID: "realm", Name: "realm", CommandSHA256: strings.Repeat("a", 64), Endpoints: []*v1.EnginePublicEndpoint{}}}, nil
+}
+
+func TestQuotaMeterEventClaimsWithoutSyncingEndpoints(t *testing.T) {
+	f := setup(t, "admin")
+	node, key := f.enroll()
+	token := f.token(node, key)
+	repo := &gatewayEndpointRepo{Store: f.store, claimMarkers: make(chan string, 1)}
+	gate := gateway.New(repo, f.agents)
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		gate.Serve(w, req, token, node, time.Now().Add(time.Minute))
+	}))
+	defer server.Close()
+	defer gate.Close()
+	client := *f
+	client.server = server
+	conn := client.socket(node, token, v1.EngineEndpointsCapability)
+	if frame := receive(t, conn); frame.Type != "engine.endpoints" {
+		t.Fatalf("initial message = %s, want engine.endpoints", frame.Type)
+	}
+
+	checkClaim := func(marker string, quotaMeterChanged bool) {
+		t.Helper()
+		repo.claimMarkers <- marker
+		repo.Events().Publish(realtime.Change{Kind: "engines", NodeID: node, EngineID: "xray", QuotaMeterChanged: quotaMeterChanged})
+		if frame := receive(t, conn); frame.Type != "task.dispatch" || frame.CorrelationID != marker {
+			t.Fatalf("message = %s (%s), want task.dispatch (%s)", frame.Type, frame.CorrelationID, marker)
+		}
+	}
+	// Each tick sends a claimed task before endpoint backups. A backup sent on
+	// the quota tick would arrive before the marker for the configuration tick.
+	checkClaim("quota-recheck", true)
+	checkClaim("engine-change-recheck", false)
+	if frame := receive(t, conn); frame.Type != "engine.endpoints" {
+		t.Fatalf("message after engine change = %s, want engine.endpoints", frame.Type)
 	}
 }
 

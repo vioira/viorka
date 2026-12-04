@@ -63,22 +63,24 @@ export default function PresetFields({
             {protocolLabel(value.protocol)}
           </Badge>
         ) : (
-          <Select
-            label="入口协议"
-            hideLabel
-            value={value.protocol}
-            onValueChange={(protocol) =>
-              patch({ protocol: protocol as PresetConfig['protocol'], server_name: '' })
-            }
-            options={[
-              { value: 'vless', label: 'VLESS' },
-              { value: 'hysteria2', label: 'Hysteria2' },
-              { value: 'tuic', label: 'TUIC v5' },
-              { value: 'shadowsocks', label: 'Shadowsocks (SS)' },
-              { value: 'socks5', label: protocolLabel('socks5') },
-              { value: 'http', label: protocolLabel('http') },
-            ]}
-          />
+          <div className="w-48">
+            <Select
+              label="入口协议"
+              hideLabel
+              value={value.protocol}
+              onValueChange={(protocol) =>
+                patch({ protocol: protocol as PresetConfig['protocol'], server_name: '' })
+              }
+              options={[
+                { value: 'vless', label: 'VLESS' },
+                { value: 'hysteria2', label: 'Hysteria2' },
+                { value: 'tuic', label: 'TUIC v5' },
+                { value: 'shadowsocks', label: 'Shadowsocks (SS)' },
+                { value: 'socks5', label: protocolLabel('socks5') },
+                { value: 'http', label: protocolLabel('http') },
+              ]}
+            />
+          </div>
         )}
       </div>
       <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_9.5rem]">

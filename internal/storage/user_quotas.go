@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"math"
+	"slices"
 	"time"
 
+	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -88,6 +90,7 @@ const quotaBindings = `SELECT engine_id,service_id,user_id,assigned_at,'relay' A
 
 func (s *Store) RecordServiceUsage(ctx context.Context, node string, samples []*v1.TelemetryFull, afterSequence uint64) error {
 	var tx *sql.Tx
+	var changes []realtime.Change
 	for _, sample := range samples {
 		if sample == nil || sample.Sequence <= afterSequence || (len(sample.ServiceActivity) == 0 && len(sample.UserTraffic) == 0) {
 			continue
@@ -118,13 +121,20 @@ func (s *Store) RecordServiceUsage(ctx context.Context, node string, samples []*
 				}
 				continue
 			}
-			if err := recordGrantUsage(ctx, tx, node, item, sample.SampledAt, time.Now()); err != nil {
+			changed, err := recordGrantUsage(ctx, tx, node, item, sample.SampledAt, time.Now())
+			if err != nil {
 				return err
+			}
+			if changed {
+				change := realtime.Change{Kind: "engines", NodeID: node, EngineID: item.EngineID, QuotaMeterChanged: true}
+				if !slices.Contains(changes, change) {
+					changes = append(changes, change)
+				}
 			}
 		}
 	}
 	if tx != nil {
-		return tx.Commit()
+		return s.commitChanges(tx, changes...)
 	}
 	return nil
 }
@@ -191,57 +201,59 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 // recordGrantUsage accepts measurements for an identity on its owning node only
 // after the matching application or inspection has been confirmed. A retired
 // identity that already has a baseline can still carry authenticated sessions.
-func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineUserTraffic, sampled, clock time.Time) error {
+func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineUserTraffic, sampled, clock time.Time) (bool, error) {
 	var user, period string
-	var version, used int64
+	var version, used, limit int64
+	var current bool
 	var day int
-	err := tx.QueryRowContext(ctx, `SELECT g.user_id,g.observed_version,q.period_start,q.reset_day,q.used_bytes
+	err := tx.QueryRowContext(ctx, `SELECT g.user_id,g.observed_version,q.period_start,q.reset_day,q.used_bytes,q.limit_bytes,
+ g.linked=1 AND g.version=g.observed_version
 	 FROM shared_user_grants g JOIN engines e ON e.id=g.engine_id
 	 JOIN user_quotas q ON q.user_id=g.user_id AND q.kind='subscription'
 	 WHERE g.id=? AND g.engine_id=? AND g.service_id=? AND e.node_id=? AND e.name='xray' AND e.version=? AND e.ownership='managed'
 	 AND g.restore_pending=0 AND g.observed_revision=e.observed_revision AND g.observed_revision>0
 	 AND g.observed_version>=? AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')`,
-		item.GrantID, item.EngineID, item.ServiceID, node, v1.EngineVersion("xray"), item.Version).Scan(&user, &version, &period, &day, &used)
+		item.GrantID, item.EngineID, item.ServiceID, node, v1.EngineVersion("xray"), item.Version).Scan(&user, &version, &period, &day, &used, &limit, &current)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	start := quotaPeriodStart(clock, day)
 	when := at(sampled)
 	if when < start || sampled.After(clock.Add(time.Minute)) {
-		return nil
+		return false, nil
 	}
 	var prevEpoch, prevSample string
 	var up, down int64
 	err = tx.QueryRowContext(ctx, `SELECT generation,sampled_at,uplink,downlink FROM shared_grant_quota_cursors
 	 WHERE grant_id=? AND user_id=? AND version=? ORDER BY sampled_at DESC LIMIT 1`, item.GrantID, user, item.Version).Scan(&prevEpoch, &prevSample, &up, &down)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, err
 	}
 	if when <= prevSample {
-		return nil
+		return false, nil
 	}
 	curUp, curDown := int64(item.Uplink), int64(item.Downlink)
 	var deltaUp, deltaDown int64
 	switch {
 	case prevEpoch == item.Generation:
 		if curUp < up || curDown < down {
-			return nil
+			return false, nil
 		}
 		deltaUp, deltaDown = curUp-up, curDown-down
 	case uint64(version) != item.Version:
 		// An earlier authorization may only advance its already known counter.
-		return nil
+		return false, nil
 	case prevEpoch != "":
 		var retired bool
 		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_grant_quota_cursors WHERE grant_id=? AND version=? AND generation=?)`, item.GrantID, item.Version, item.Generation).Scan(&retired); err != nil {
-			return err
+			return false, err
 		}
 		if retired {
-			return nil
+			return false, nil
 		}
 		// This Engine generation identifies a newly created Xray process. Its
 		// per-user counters begin at zero, independent of the previous process.
@@ -250,17 +262,33 @@ func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.Tel
 	if period < start {
 		used = 0
 	}
+	previousUsed := used
 	if prevSample >= start {
 		used += min(deltaUp, math.MaxInt64-used)
 		used += min(deltaDown, math.MaxInt64-used)
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, used, start, user); err != nil {
-		return err
+		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO shared_grant_quota_cursors(grant_id,user_id,version,generation,uplink,downlink,sampled_at)
 	VALUES(?,?,?,?,?,?,?) ON CONFLICT(grant_id,version,generation) DO UPDATE SET uplink=excluded.uplink,downlink=excluded.downlink,sampled_at=excluded.sampled_at`,
 		item.GrantID, user, item.Version, item.Generation, curUp, curDown, when)
-	return err
+	if err != nil {
+		return false, err
+	}
+	// Browser subscribers need a new snapshot when a meter opens the current
+	// version's freshness gate or the account crosses its traffic limit.
+	cutoff := max(start, at(clock.Add(-quotaMeterMaxAge)))
+	fresh := current && uint64(version) == item.Version && prevSample < cutoff && when >= cutoff
+	if fresh && limit > 0 && used < limit {
+		// A baseline for an absent identity can enable its first ensure. The
+		// post-commit event wakes the gateway; let that claim recheck it now.
+		_, err = tx.ExecContext(ctx, `UPDATE shared_user_grants SET next_check='' WHERE id=? AND desired_present=0 AND observed_present=0 AND last_error='' AND next_check!=''`, item.GrantID)
+		if err != nil {
+			return false, err
+		}
+	}
+	return limit > 0 && (fresh || previousUsed < limit && used >= limit), nil
 }
 
 // During a version transition a confirmed meter for the preceding version can

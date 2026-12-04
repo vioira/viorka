@@ -401,7 +401,8 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			nextClaim = time.Time{}
 			for _, change := range batch {
 				checkSession = checkSession || change.AgentSessionChanged
-				if change.Kind == "engines" {
+				// Quota readings can unblock claims without changing published endpoints.
+				if change.Kind == "engines" && !change.QuotaMeterChanged {
 					nextEndpointSync = time.Time{}
 				}
 			}

@@ -12,6 +12,7 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/subscription"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
@@ -302,18 +303,44 @@ func TestPersonalSharedServiceQuotaStatus(t *testing.T) {
 	}
 	checkStatus("pending", "grant_meter_stale", subscription.ErrNoServices)
 	initial := reply("revoke")
+	f.claim(t, "") // The gateway already checked and scheduled a later retry.
 	record(initial, 0)
 	checkStatus("pending", "grant_pending", subscription.ErrNoServices)
-	active := reply("ensure")
-	checkStatus("pending", "grant_meter_stale", subscription.ErrNoServices)
+	active := f.claim(t, "ensure")
+	// A periodic read may race the task result. Only a post-confirmation
+	// sample can establish the new version's export baseline.
 	record(active, 0)
+	if err := s.Reply(ctx, "node", "task.result", sharedSuccess(active)); err != nil {
+		t.Fatal(err)
+	}
+	checkStatus("pending", "grant_meter_stale", subscription.ErrNoServices)
+	events := s.Events().Subscribe(func(c realtime.Change) bool {
+		return c.Kind == "engines" && c.EngineID == active.ResourceID && c.NodeID == "node"
+	})
+	defer events.Close()
+	checkNotification := func(want bool) {
+		t.Helper()
+		changes, reset := events.Drain()
+		if reset || (len(changes) > 0) != want {
+			t.Fatalf("meter notification = %v, reset = %v, want notification %v", changes, reset, want)
+		}
+		if want && (len(changes) != 1 || !changes[0].QuotaMeterChanged) {
+			t.Fatalf("want one quota meter change, got %+v", changes)
+		}
+	}
+	record(active, 0)
+	checkNotification(true)
+	record(active, 0)
+	checkNotification(false)
 	checkStatus("available", "", nil)
 	if _, err := s.db.ExecContext(ctx, `UPDATE shared_grant_quota_cursors SET sampled_at=? WHERE grant_id=? AND version=?`, at(time.Now().Add(-11*time.Minute)), active.Engine.UserChange.GrantID, active.Engine.UserChange.Version); err != nil {
 		t.Fatal(err)
 	}
 	checkStatus("pending", "grant_meter_stale", subscription.ErrNoServices)
 	record(active, 0)
+	checkNotification(true)
 	record(active, 1000)
+	checkNotification(true)
 	checkStatus("unavailable", "grant_suspended", subscription.ErrForbidden)
 	detail, err := s.MemberDetail(ctx, "admin", "alice")
 	if err != nil {
