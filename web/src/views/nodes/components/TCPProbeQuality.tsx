@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react';
+import { ArrowRight, RefreshCw } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import {
   latestTCPProbe,
@@ -30,6 +30,8 @@ export default function TCPProbeQuality({
   telemetry,
   now,
   compact = false,
+  onDetails,
+  onConfigure,
 }: {
   id: string;
   active: boolean;
@@ -37,6 +39,7 @@ export default function TCPProbeQuality({
   now: number;
   compact?: boolean;
   onDetails?: () => void;
+  onConfigure?: () => void;
 }) {
   const Heading = compact ? 'h2' : 'h3';
   const [view, setView] = useState<'blocks' | 'line'>('blocks');
@@ -68,14 +71,19 @@ export default function TCPProbeQuality({
 
   return (
     <section className="v-card min-w-0 space-y-4" aria-label="线路质量">
-      <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <Heading className="v-card-title">线路质量</Heading>
-        <div className="flex items-center gap-2">
-          <span className="text-(length:--text-xs) text-text-secondary">
-            {compact ? '' : '最近 '}
-            {tcpRanges[displayedRange].label}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-baseline gap-2">
+          <Heading className="v-card-title">线路质量</Heading>
+          <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
+            最近 {tcpRanges[displayedRange].label}
           </span>
         </div>
+        {compact && onDetails && (
+          <Button variant="ghost" size="sm" onClick={onDetails}>
+            查看历史
+            <ArrowRight size={14} aria-hidden="true" />
+          </Button>
+        )}
       </div>
       {!compact && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
@@ -131,7 +139,19 @@ export default function TCPProbeQuality({
           <InitialSkeleton label="正在读取 延迟探测目标" className="min-h-64" />
         )
       ) : !targets.length ? (
-        <EmptyStates headingLevel={3} variant="unconfigured" title="尚未配置 延迟探测目标" />
+        <EmptyStates
+          headingLevel={3}
+          compact={compact}
+          variant="unconfigured"
+          title="尚未配置 延迟探测目标"
+          action={
+            onConfigure ? (
+              <Button variant="secondary" size="sm" onClick={onConfigure}>
+                配置探测目标
+              </Button>
+            ) : undefined
+          }
+        />
       ) : !compact && view === 'line' ? (
         <div className="min-w-0 space-y-4">
           <ProbeLineChart
@@ -146,23 +166,32 @@ export default function TCPProbeQuality({
           />
         </div>
       ) : (
-        <ul className="space-y-4">
-          {targets.map((target, index) => {
-            const name = config?.names?.[index] || target;
-            const probe = tcpHistorySummary(blockHistory, target);
-            return (
-              <TCPProbeRow
-                key={target}
-                name={name}
-                ping={latestTCPProbe(points, target)?.ping}
-                loss={probe?.loss}
-                slots={tcpHistoryBlocks(blockHistory, target, displayedRange, end)}
-                period={period}
-                loaded={!!result}
-              />
-            );
-          })}
-        </ul>
+        <div className="min-w-0 space-y-2.5">
+          <div
+            aria-hidden="true"
+            className="grid grid-cols-2 gap-x-4 text-(length:--text-xs) text-text-muted"
+          >
+            <span>线路与延迟</span>
+            <span className="text-right">丢包率</span>
+          </div>
+          <ul className="space-y-4">
+            {targets.map((target, index) => {
+              const name = config?.names?.[index] || target;
+              const probe = tcpHistorySummary(blockHistory, target);
+              return (
+                <TCPProbeRow
+                  key={target}
+                  name={name}
+                  ping={latestTCPProbe(points, target)?.ping}
+                  loss={probe?.loss}
+                  slots={tcpHistoryBlocks(blockHistory, target, displayedRange, end)}
+                  period={period}
+                  loaded={!!result}
+                />
+              );
+            })}
+          </ul>
+        </div>
       )}
     </section>
   );

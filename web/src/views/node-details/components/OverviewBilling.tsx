@@ -1,7 +1,11 @@
+import { ArrowRight } from 'lucide-react';
 import { billingPeriods, type NodeBilling } from '@/api/node-billing';
-import { nodeExpiry } from '@/utils/node-assets';
+import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
+import { Button } from '@/components/arc/button/button';
+import { nodeExpiry, nodeExpiryCompact } from '@/utils/node-assets';
 
 const symbols = { CNY: '¥', USD: '$', EUR: '€', JPY: 'JP¥' };
+const DAY_MS = 86_400_000;
 
 function feeAmounts(billing: NodeBilling) {
   const { price, currency, period_months: months } = billing;
@@ -21,45 +25,110 @@ function feeAmounts(billing: NodeBilling) {
   return { total: amount(1), monthly: amount(months), daily: amount(months * 30), months };
 }
 
-export default function OverviewBilling({ billing, now }: { billing?: NodeBilling; now: number }) {
+function expiryMeta(
+  billing: NodeBilling | undefined,
+  now: number,
+): { badge?: { tone: BadgeTone; label: string }; valueClass: string } {
+  if (!billing?.expires_at || now <= 0) return { valueClass: 'text-foreground' };
+  const target = Date.parse(billing.expires_at);
+  if (!Number.isFinite(target)) return { valueClass: 'text-foreground' };
+  const diff = target - now;
+  if (diff <= 0) {
+    return {
+      badge: { tone: 'danger', label: nodeExpiryCompact(billing, now) },
+      valueClass: 'text-(--status-negative-text)',
+    };
+  }
+  if (diff <= 7 * DAY_MS) {
+    return {
+      badge: { tone: 'warning', label: nodeExpiryCompact(billing, now) },
+      valueClass: 'text-(--status-warning-text)',
+    };
+  }
+  if (diff <= 30 * DAY_MS) {
+    return {
+      badge: { tone: 'neutral', label: nodeExpiryCompact(billing, now) },
+      valueClass: 'text-foreground',
+    };
+  }
+  return { valueClass: 'text-foreground' };
+}
+
+export default function OverviewBilling({
+  billing,
+  now,
+  onEdit,
+}: {
+  billing?: NodeBilling;
+  now: number;
+  onEdit?: () => void;
+}) {
   const fee = billing && feeAmounts(billing);
   const empty = billing ? '免费' : '尚未读取';
-  const columns = [
-    {
-      label: '每期资费',
-      value: fee?.total ?? empty,
-      unit: fee && billingPeriods[fee.months],
-      detail: fee && `每 ${fee.months} 个月结算一次`,
-    },
-    {
-      label: '折合月付成本',
-      value: fee?.monthly ?? empty,
-      unit: fee && '月',
-      detail: fee && `约 ${fee.daily} / 天`,
-    },
-    { label: '租约到期时间', value: nodeExpiry(billing, now) },
-  ];
+  const expiry = expiryMeta(billing, now);
+
   return (
-    <section aria-label="费用与续期" className="v-card">
-      <dl className="grid min-w-0 gap-4 sm:grid-cols-3">
-        {columns.map(({ label, value, unit, detail }) => (
-          <div key={label} className="min-w-0">
-            <dt className="text-(length:--text-sm) text-text-secondary">{label}</dt>
+    <section aria-label="费用与续期" className="v-card space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          <h2 className="v-card-title">费用与续期</h2>
+          {expiry.badge && (
+            <Badge tone={expiry.badge.tone} pill>
+              {expiry.badge.label}
+            </Badge>
+          )}
+        </div>
+        {onEdit && (
+          <Button variant="ghost" size="sm" onClick={onEdit}>
+            编辑账期
+            <ArrowRight size={14} aria-hidden="true" />
+          </Button>
+        )}
+      </div>
+
+      <dl className="space-y-3">
+        <div className="grid min-w-0 grid-cols-2 gap-3">
+          <div className="min-w-0">
+            <dt className="text-(length:--text-xs) text-text-secondary">每期资费</dt>
             <dd className="mt-1 flex flex-wrap items-baseline gap-x-1">
               <span className="wrap-anywhere text-(length:--text-lg) font-medium text-foreground tabular-nums">
-                {value}
+                {fee?.total ?? empty}
               </span>
-              {unit && (
-                <span className="text-(length:--text-sm) text-text-secondary">/ {unit}</span>
+              {fee && (
+                <span className="text-(length:--text-xs) text-text-secondary">
+                  / {billingPeriods[fee.months]}
+                </span>
               )}
             </dd>
-            {detail && (
-              <dd className="mt-1 text-(length:--text-xs) text-text-secondary tabular-nums">
-                {detail}
+            {fee && (
+              <dd className="mt-0.5 text-(length:--text-xs) text-text-secondary tabular-nums">
+                每 {fee.months} 个月结算一次
               </dd>
             )}
           </div>
-        ))}
+
+          <div className="min-w-0">
+            <dt className="text-(length:--text-xs) text-text-secondary">折合月付成本</dt>
+            <dd className="mt-1 flex flex-wrap items-baseline gap-x-1">
+              <span className="wrap-anywhere text-(length:--text-lg) font-medium text-foreground tabular-nums">
+                {fee?.monthly ?? empty}
+              </span>
+              {fee && <span className="text-(length:--text-xs) text-text-secondary">/ 月</span>}
+            </dd>
+            {fee && (
+              <dd className="mt-0.5 text-(length:--text-xs) text-text-secondary tabular-nums">
+                约 {fee.daily} / 天
+              </dd>
+            )}
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 border-t border-border-subtle pt-3">
+          <dt className="text-(length:--text-xs) text-text-secondary">租约到期时间</dt>
+          <dd className={`text-(length:--text-sm) font-medium tabular-nums ${expiry.valueClass}`}>
+            {nodeExpiry(billing, now, true)}
+          </dd>
+        </div>
       </dl>
     </section>
   );

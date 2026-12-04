@@ -19,6 +19,7 @@ import {
 } from '@/api/telemetry';
 import { billableTraffic, defaultTrafficSettings } from '@/api/traffic';
 import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
+import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Sparkline } from '@/components/arc/sparkline/sparkline';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
@@ -114,21 +115,130 @@ function ResourceSparkline({
     </div>
   );
 }
-function BudgetRow({ budget, quantity }: { budget?: CgroupBudget; quantity: 'memory' | 'pids' }) {
+type BudgetItem = {
+  key: string;
+  label: string;
+  current: string;
+  limit?: string;
+  unbounded?: boolean;
+  percent?: number;
+};
+
+function formatCounter(value: string) {
+  return /^\d+$/.test(value) ? BigInt(value).toLocaleString('zh-CN') : value;
+}
+
+function toBudgetItem(
+  key: string,
+  budget: CgroupBudget | undefined,
+  quantity: 'memory' | 'pids',
+): BudgetItem | null {
   if (!budget) return null;
-  const scope = { node: '节点', service: 'Agent 服务', group: 'Agent 所在控制组' }[budget.scope];
-  const format = quantity === 'memory' ? decimalBytes : (value: string) => value;
+  const scope = { node: '节点', service: 'Agent 服务', group: 'Agent 控制组' }[budget.scope];
+  const format = quantity === 'memory' ? decimalBytes : formatCounter;
+  const max = budget.max;
+  return {
+    key,
+    label: `${scope}${quantity === 'memory' ? '内存' : ' PID'}`,
+    current: format(budget.current),
+    limit: max !== undefined ? format(max) : undefined,
+    unbounded: max === undefined,
+    percent: max !== undefined ? (decimalPercent(budget.current, max) ?? undefined) : undefined,
+  };
+}
+
+export function OverviewResourceBudgets({
+  telemetry,
+  now,
+}: {
+  telemetry?: TelemetrySnapshot;
+  now: number;
+}) {
+  const resources = telemetry?.full?.resources;
+  if (!resources) return null;
+
+  const items = [
+    toBudgetItem('node-memory', resources.node_memory, 'memory'),
+    toBudgetItem('memory', resources.memory, 'memory'),
+    toBudgetItem('node-pids', resources.node_pids, 'pids'),
+    toBudgetItem('pids', resources.pids, 'pids'),
+    resources.agent_rss_bytes !== undefined
+      ? {
+          key: 'agent-rss',
+          label: 'Agent RSS',
+          current: decimalBytes(resources.agent_rss_bytes),
+        }
+      : null,
+  ].filter((item): item is BudgetItem => item !== null);
+
+  if (items.length === 0) return null;
+
+  const stale = telemetryStale(telemetry, 'full', now);
+  const gridClass =
+    items.length <= 1
+      ? 'sm:grid-cols-1'
+      : items.length === 2 || items.length === 4
+        ? 'sm:grid-cols-2'
+        : 'sm:grid-cols-2 md:grid-cols-3';
+
   return (
-    <div>
-      <dt>
-        {scope}
-        {quantity === 'memory' ? '内存' : ' PID'}
-      </dt>
-      <dd className="text-foreground tabular-nums">
-        {format(budget.current)} /{' '}
-        {budget.max === undefined ? '可见层级无限额' : format(budget.max)}
-      </dd>
-    </div>
+    <section
+      aria-label="控制组与 Agent 资源"
+      className="min-w-0 space-y-2.5 rounded-(--radius-surface) border-[1px] border-border bg-surface px-4 py-3 sm:px-4 sm:py-3.5"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-(length:--text-sm) font-medium text-foreground">控制组与 Agent 资源</h2>
+        {stale && (
+          <Badge tone="warning" pill>
+            资源采样已过期
+          </Badge>
+        )}
+      </div>
+
+      <dl
+        className={`divide-y-[1px] divide-border-subtle sm:grid sm:gap-2 sm:divide-y-0 ${gridClass}`}
+      >
+        {items.map((item) => (
+          <div
+            key={item.key}
+            className="min-w-0 py-2 first:pt-0 last:pb-0 sm:flex sm:flex-col sm:justify-between sm:rounded-(--radius-control) sm:bg-surface-muted/45 sm:px-3 sm:py-2 sm:first:pt-2 sm:last:pb-2"
+          >
+            <div className="flex flex-wrap items-baseline justify-between gap-x-2.5 gap-y-0.5 sm:block">
+              <dt className="text-(length:--text-xs) text-text-secondary">{item.label}</dt>
+              <dd className="flex flex-wrap items-baseline justify-end gap-x-1.5 tabular-nums sm:mt-0.5 sm:justify-between">
+                <span className="inline-flex flex-wrap items-baseline gap-x-1">
+                  <span className="text-(length:--text-sm) font-medium text-foreground">
+                    {item.current}
+                  </span>
+                  {item.limit && (
+                    <span className="text-(length:--text-xs) text-text-secondary">
+                      / {item.limit}
+                    </span>
+                  )}
+                </span>
+                {item.percent !== undefined ? (
+                  <span className="hidden text-(length:--text-xs) text-text-secondary sm:inline">
+                    {item.percent.toFixed(1)}%
+                  </span>
+                ) : item.unbounded ? (
+                  <span className="text-(length:--text-xs) text-text-muted">可见层级无限额</span>
+                ) : null}
+              </dd>
+            </div>
+            {item.percent !== undefined && (
+              <div className="mt-1.5 flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <UsageBar value={item.percent} label={`${item.label}使用率`} />
+                </div>
+                <span className="shrink-0 text-(length:--text-xs) text-text-secondary tabular-nums sm:hidden">
+                  {item.percent.toFixed(1)}%
+                </span>
+              </div>
+            )}
+          </div>
+        ))}
+      </dl>
+    </section>
   );
 }
 
@@ -136,12 +246,11 @@ export default function OverviewResources({
   telemetry,
   cpuPoints,
   memoryPoints,
-  now,
 }: {
   telemetry?: TelemetrySnapshot;
   cpuPoints: HistoryPoint[];
   memoryPoints: HistoryPoint[];
-  now: number;
+  now?: number;
 }) {
   const fast = telemetry?.fast;
   const full = telemetry?.full;
@@ -275,27 +384,6 @@ export default function OverviewResources({
           <span className="text-(length:--text-xs) text-text-secondary">等待有效流量数据</span>
         )}
       </Resource>
-      {full?.resources && (
-        <div className="col-span-full border-t border-border pt-4 text-(length:--text-sm) text-text-secondary">
-          {telemetry && telemetryStale(telemetry, 'full', now) && (
-            <p className="mb-2">资源采样已过期</p>
-          )}
-          <dl className="flex flex-wrap gap-x-8 gap-y-3">
-            <BudgetRow budget={full.resources.node_memory} quantity="memory" />
-            <BudgetRow budget={full.resources.memory} quantity="memory" />
-            <BudgetRow budget={full.resources.node_pids} quantity="pids" />
-            <BudgetRow budget={full.resources.pids} quantity="pids" />
-            {full.resources.agent_rss_bytes !== undefined && (
-              <div>
-                <dt>Agent RSS</dt>
-                <dd className="text-foreground tabular-nums">
-                  {decimalBytes(full.resources.agent_rss_bytes)}
-                </dd>
-              </div>
-            )}
-          </dl>
-        </div>
-      )}
     </div>
   );
 }

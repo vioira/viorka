@@ -1,183 +1,190 @@
-import { ArrowRight, Globe, RefreshCw } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
-import { engineNames, engineRuntimeStatus } from '@/api/engines';
-import { type NodeRecord, nodeKind, nodeState, nodeTime, originMigrationLabels } from '@/api/nodes';
-import { telemetryStale } from '@/api/telemetry';
+import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, Pause, Play } from 'lucide-react';
+import { useState } from 'react';
+import { Link } from 'react-router';
+import type { MetricTrend } from '@/api/metric-trends';
+import { type NodeRecord, nodeTime, originMigrationLabels } from '@/api/nodes';
+import { type TelemetryFast, telemetryStale } from '@/api/telemetry';
+import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
-import { Tooltip } from '@/components/arc/tooltip/tooltip';
+import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
+import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { NodeOSLabel } from '@/components/node-os-icon';
-import { nodeUptime } from '@/utils/node-assets';
+import { nodeLastSeenCompact, nodeUptime } from '@/utils/node-assets';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { MetricPlot } from '@/views/nodes/components/MetricTrend';
-import { metricCharts } from '@/views/nodes/components/metric-chart';
+import { bitsPerSecond, metricCharts } from '@/views/nodes/components/metric-chart';
 import TCPProbeQuality from '@/views/nodes/components/TCPProbeQuality';
 import { useOverviewData } from '../use-overview-data';
 import OverviewBilling from './OverviewBilling';
-import OverviewResources from './OverviewResources';
+import OverviewEngines from './OverviewEngines';
+import OverviewIdentity from './OverviewIdentity';
+import OverviewResources, { OverviewResourceBudgets } from './OverviewResources';
 
 const [networkChart] = metricCharts().filter((chart) => chart.key === 'network');
-const time = (at: string) =>
-  new Date(at).toLocaleTimeString('zh-CN', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
+
+function networkRate(fast: TelemetryFast | undefined, direction: 'rx' | 'tx') {
+  const key = direction === 'rx' ? 'rx_bytes_per_second' : 'tx_bytes_per_second';
+  if (
+    !fast ||
+    fast.errors.includes('network_unavailable') ||
+    fast.errors.includes('unsupported_platform') ||
+    !fast.interfaces.length ||
+    fast.interfaces.some(
+      (item) =>
+        item[key] === undefined ||
+        item.quality.includes('unknown') ||
+        item.quality.includes('partial'),
+    )
+  ) {
+    return undefined;
+  }
+  return fast.interfaces.reduce((sum, item) => sum + (item[key] ?? 0), 0);
+}
+
+type FrozenNetworkSnapshot = {
+  trend: MetricTrend;
+  rx?: number;
+  tx?: number;
+  tcp?: string;
+  udp?: string;
+};
 
 export default function NodeOverview({
   node,
+  loading = false,
+  missing = false,
+  admin = false,
   now,
   onRefresh,
   onSelectTab,
 }: {
   node: NodeRecord | null;
+  loading?: boolean;
+  missing?: boolean;
+  admin?: boolean;
   now: number;
   onRefresh: () => Promise<void>;
-  onSelectTab: (tab: string) => void;
+  onSelectTab: (tab: string, extra?: Record<string, string | null>) => void;
 }) {
   const [refreshing, setRefreshing] = useState(false);
-  const { history, engines, forbidden, loading, refresh } = useOverviewData(node?.id ?? '');
-  const telemetry = node?.monitoring?.telemetry;
-  const control = node?.monitoring?.telemetry_control;
-  const stale =
-    node?.state !== 'online' || !telemetry || telemetryStale(telemetry, 'fast', now, control);
-  const sampledAt = telemetry?.fast?.sampled_at;
-  const group = node?.categories?.find((c) => c.kind === 'group');
-  const tags = node?.categories?.filter((c) => c.kind === 'tag') ?? [];
-  const fields: [string, ReactNode][] = [
-    ['节点类型', node ? nodeKind(node.kind) : '未知'],
-    [
-      '所属分组',
-      !node ? (
-        '尚未读取'
-      ) : group ? (
-        <span key="group" className="inline-flex items-center gap-1.5">
-          <span>{group.name}</span>
-          {group.shared && (
-            <Globe size={12} className="shrink-0 text-success" aria-label="在公开状态页展示" />
-          )}
-        </span>
-      ) : (
-        <span key="group" className="text-text-secondary">
-          未分组
-        </span>
-      ),
-    ],
-    [
-      '节点标签',
-      !node ? (
-        '尚未读取'
-      ) : tags.length > 0 ? (
-        <div key="tags" className="flex flex-wrap items-center gap-1.5">
-          {tags.map((tag) => (
-            <span
-              key={tag.id}
-              className="inline-flex items-center gap-1 rounded-full border-[1px] border-border bg-surface-muted px-2 py-0.5 text-(length:--text-xs) text-text-secondary"
+  const [frozenNetwork, setFrozenNetwork] = useState<FrozenNetworkSnapshot | null>(null);
+  const { toast } = useToastStack();
+  const { state: idCopyState, copy: copyId } = useCopyFeedback();
+  const {
+    history,
+    engines,
+    forbidden,
+    loading: overviewLoading,
+    refresh,
+  } = useOverviewData(node?.id ?? '');
+
+  async function handleRefresh() {
+    setRefreshing(true);
+    refresh();
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
+  async function handleCopyNodeId(nodeId: string) {
+    const ok = await copyId(nodeId, 'node-id');
+    toast({
+      id: 'overview-copy-node-id',
+      type: ok ? 'success' : 'error',
+      title: ok ? '已复制节点 ID' : '未能复制节点 ID',
+      description: ok ? nodeId : '请手动选择并复制节点 ID。',
+    });
+  }
+
+  if (missing) {
+    return (
+      <section className="v-card" aria-label="节点不可用">
+        <EmptyStates
+          headingLevel={2}
+          variant="not-found"
+          title="节点不存在或已被移除"
+          action={
+            <Link
+              to="/nodes"
+              className="inline-flex min-h-(--control-height-md) items-center justify-center rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-4 text-(length:--text-sm) font-medium text-foreground transition-colors duration-(--duration-fast) hover:bg-(--button-secondary-hover)"
             >
-              <span>{tag.name}</span>
-              {tag.shared && (
-                <Globe size={12} className="shrink-0 text-success" aria-label="在公开状态页展示" />
-              )}
-            </span>
-          ))}
+              返回节点列表
+            </Link>
+          }
+        />
+      </section>
+    );
+  }
+
+  if (!node) {
+    if (loading) {
+      return (
+        <div className="node-overview min-w-0 space-y-4">
+          <div className="v-card">
+            <InitialSkeleton label="正在读取节点概览" lines={3} />
+          </div>
+          <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+            {['cpu', 'memory', 'disk', 'traffic'].map((slot) => (
+              <div
+                key={slot}
+                className="rounded-(--radius-panel) border-[1px] border-border bg-surface p-5"
+              >
+                <InitialSkeleton label="" lines={3} />
+              </div>
+            ))}
+          </div>
         </div>
-      ) : (
-        <span key="tags" className="text-text-secondary">
-          无标签
-        </span>
-      ),
-    ],
-    ['系统', <NodeOSLabel key="os" os={node?.inventory?.os_name || node?.os || ''} />],
-    ['系统运行时长', nodeUptime(node, now)],
-    ['架构', node?.arch || '尚未上报'],
-    ['Agent 版本', formatSoftwareVersion(node?.agent_version) || '尚未上报'],
-    ...(node?.origin_migration
-      ? [['面板地址迁移', originMigrationLabels[node.origin_migration]] as [string, string]]
-      : []),
-    ['节点 ID', node?.id ?? '尚未读取'],
-    ['最后在线', nodeTime(node?.last_seen_at ?? '')],
-  ];
-  const engineRows = engines
-    ? engineNames.map((name) => {
-        const engine = engines.find((item) => item.name === name);
-        const online = node?.state === 'online';
-        const confirmed =
-          engine &&
-          online &&
-          !engine.reenrollment_check &&
-          engine.ownership === 'managed' &&
-          engine.last_error !== 'engine_external' &&
-          engine.observed_revision === engine.published_revision;
-        const count =
-          !engine || engine.status === 'not_installed'
-            ? 0
-            : !confirmed
-              ? null
-              : engine.status === 'stopped'
-                ? 0
-                : engine.status === 'running'
-                  ? engine.published_enabled_services
-                  : null;
-        return {
-          name,
-          status: engine ? engineRuntimeStatus(engine, node?.state === 'online') : '未安装',
-          count,
-          color:
-            engine?.last_error === 'engine_external'
-              ? 'text-warning'
-              : !online
-                ? 'text-text-secondary'
-                : engine?.sync_state === 'syncing'
-                  ? 'text-warning'
-                  : engine?.status === 'running'
-                    ? 'text-success'
-                    : engine?.status === 'degraded'
-                      ? 'text-danger'
-                      : 'text-text-secondary',
-          ownership: engine?.ownership,
-        };
-      })
-    : [];
+      );
+    }
+    return (
+      <section className="v-card" aria-label="节点读取状态">
+        <EmptyStates
+          headingLevel={2}
+          variant="unknown"
+          title="节点详情尚未读取"
+          action={
+            <Button variant="secondary" loading={refreshing} onClick={() => void handleRefresh()}>
+              重新读取
+            </Button>
+          }
+        />
+      </section>
+    );
+  }
+
+  const telemetry = node.monitoring?.telemetry;
+  const control = node.monitoring?.telemetry_control;
+  const freshFast =
+    node.state === 'online' && telemetry && !telemetryStale(telemetry, 'fast', now, control)
+      ? telemetry.fast
+      : undefined;
+  const liveRx = networkRate(freshFast, 'rx');
+  const liveTx = networkRate(freshFast, 'tx');
+  const socketsKnown = Boolean(freshFast && !freshFast.errors.includes('sockets_unavailable'));
+  const liveTcp = socketsKnown ? freshFast?.tcp_inuse : undefined;
+  const liveUdp = socketsKnown ? freshFast?.udp_inuse : undefined;
+  const liveNetworkTrend = node.monitoring?.metric_trends?.network;
+
+  const displayedTrend = frozenNetwork ? frozenNetwork.trend : liveNetworkTrend;
+  const displayedRx = frozenNetwork ? frozenNetwork.rx : liveRx;
+  const displayedTx = frozenNetwork ? frozenNetwork.tx : liveTx;
+  const displayedTcp = frozenNetwork ? frozenNetwork.tcp : liveTcp;
+  const displayedUdp = frozenNetwork ? frozenNetwork.udp : liveUdp;
+  const lastSeenRelative = node.last_seen_at ? nodeLastSeenCompact(node.last_seen_at, now) : '';
+
   return (
     <div className="node-overview min-w-0 space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3 py-1">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <span
-            className={`inline-flex items-center gap-2 text-(length:--text-xs) ${node?.state === 'online' ? 'text-success' : 'text-text-secondary'}`}
-          >
-            <span className="size-1.5 rounded-full bg-current" aria-hidden="true" />
-            管理连接{node ? nodeState(node.state) : '未知'}
-          </span>
-          <span className="text-(length:--text-xs) text-text-secondary">
-            {node ? nodeKind(node.kind) : ''}
-          </span>
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="text-(length:--text-xs) text-text-secondary">
-            {sampledAt
-              ? stale
-                ? `最近采样 ${nodeTime(sampledAt)}`
-                : `更新于 ${time(sampledAt)}`
-              : '等待采样'}
-          </span>
-          <Button
-            variant="ghost"
-            aria-label="刷新概览"
-            loading={loading || refreshing}
-            onClick={async () => {
-              setRefreshing(true);
-              refresh();
-              try {
-                await onRefresh();
-              } finally {
-                setRefreshing(false);
-              }
-            }}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-          </Button>
-        </div>
-      </div>
+      <OverviewIdentity
+        node={node}
+        now={now}
+        refreshing={overviewLoading || refreshing}
+        onRefresh={() => void handleRefresh()}
+      />
+
       <OverviewResources
         now={now}
         telemetry={telemetry}
@@ -185,121 +192,221 @@ export default function NodeOverview({
         memoryPoints={history?.points ?? []}
       />
 
-      <div className="grid min-w-0 items-start gap-4 xl:grid-cols-[minmax(0,1.9fr)_minmax(0,1fr)]">
+      <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
           <section className="v-card min-w-0 space-y-3" aria-label="网络趋势">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-baseline gap-3">
+              <div className="flex flex-wrap items-center gap-2">
                 <h2 className="v-card-title">网络趋势</h2>
+                {frozenNetwork && (
+                  <Badge tone="warning" pill>
+                    已暂停
+                  </Badge>
+                )}
+              </div>
+              <div className="flex flex-wrap items-center gap-1">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  disabled={!frozenNetwork && !liveNetworkTrend}
+                  onClick={() => {
+                    if (frozenNetwork) setFrozenNetwork(null);
+                    else if (liveNetworkTrend) {
+                      setFrozenNetwork({
+                        trend: liveNetworkTrend,
+                        rx: liveRx,
+                        tx: liveTx,
+                        tcp: liveTcp,
+                        udp: liveUdp,
+                      });
+                    }
+                  }}
+                >
+                  {frozenNetwork ? (
+                    <Play size={14} aria-hidden="true" />
+                  ) : (
+                    <Pause size={14} aria-hidden="true" />
+                  )}
+                  {frozenNetwork ? '恢复实时' : '暂停显示'}
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => onSelectTab('metrics')}>
+                  全部指标
+                  <ArrowRight size={14} aria-hidden="true" />
+                </Button>
               </div>
             </div>
-            <MetricPlot
-              chart={networkChart}
-              loading={false}
-              mode="live"
-              data={node?.monitoring?.metric_trends?.network}
-            />
+
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-(length:--text-xs) tabular-nums">
+              <span className="inline-flex items-center gap-1 text-text-secondary">
+                <ArrowDown
+                  size={14}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  style={{ color: 'var(--metric-rx)' }}
+                />
+                <span>下行</span>
+                <span className="font-medium text-foreground">{bitsPerSecond(displayedRx)}</span>
+              </span>
+              <span className="inline-flex items-center gap-1 text-text-secondary">
+                <ArrowUp
+                  size={14}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  style={{ color: 'var(--metric-tx)' }}
+                />
+                <span>上行</span>
+                <span className="font-medium text-foreground">{bitsPerSecond(displayedTx)}</span>
+              </span>
+              {(displayedTcp !== undefined || displayedUdp !== undefined) && (
+                <span className="text-text-secondary">
+                  连接{' '}
+                  <span className="font-medium text-foreground">
+                    TCP {displayedTcp ?? '未知'} / UDP {displayedUdp ?? '未知'}
+                  </span>
+                </span>
+              )}
+            </div>
+
+            <MetricPlot chart={networkChart} loading={false} mode="live" data={displayedTrend} />
           </section>
-          {node && (
-            <TCPProbeQuality
-              key={node.id}
-              id={node.id}
-              active
-              telemetry={telemetry}
-              now={now}
-              compact
-              onDetails={() => onSelectTab('metrics')}
-            />
-          )}
-          <OverviewBilling billing={node?.billing} now={now} />
+
+          <TCPProbeQuality
+            key={node.id}
+            id={node.id}
+            active
+            telemetry={telemetry}
+            now={now}
+            compact
+            onDetails={() => onSelectTab('metrics')}
+            onConfigure={
+              admin ? () => onSelectTab('settings', { section: 'monitoring' }) : undefined
+            }
+          />
+
+          <OverviewResourceBudgets telemetry={telemetry} now={now} />
         </div>
-        <div className="min-w-0 space-y-4">
-          <section className="v-card min-w-0 space-y-2" aria-label="引擎与服务">
+
+        <div className="grid min-w-0 gap-4 md:grid-cols-2 lg:grid-cols-1">
+          <OverviewEngines
+            node={node}
+            engines={engines}
+            forbidden={forbidden}
+            loading={overviewLoading}
+            onRefresh={refresh}
+            onSelectEngines={() => onSelectTab('engines')}
+            onSelectEngine={(engineName) => onSelectTab('engines', { engine: engineName })}
+          />
+
+          <OverviewBilling
+            billing={node.billing}
+            now={now}
+            onEdit={admin ? () => onSelectTab('settings', { section: 'general' }) : undefined}
+          />
+
+          <section
+            className="v-card min-w-0 space-y-3 md:col-span-2 lg:col-span-1"
+            aria-label="节点档案"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="v-card-title">引擎与服务</h2>
-              <Button
-                variant="ghost"
-                disabled={!node || forbidden}
-                onClick={() => onSelectTab('engines')}
-              >
-                管理引擎
-                <ArrowRight size={16} aria-hidden="true" />
-              </Button>
-            </div>
-            {engineRows.length > 0 ? (
-              <ul className="grid grid-cols-3 gap-y-1 divide-x-[1px] divide-border">
-                {engineRows.map((row) => (
-                  <li
-                    key={row.name}
-                    className="row-span-2 grid min-w-0 grid-rows-subgrid px-3 first:pl-0 last:pr-0"
-                  >
-                    <div className="flex flex-wrap content-start items-center gap-x-2">
-                      <Tooltip content={row.status} openOnClick>
-                        <button
-                          type="button"
-                          className="inline-flex min-h-6 cursor-help items-center gap-2 font-medium"
-                          aria-label={`${row.name}，${row.status}`}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className={`size-1.5 shrink-0 rounded-full bg-current ${row.color}`}
-                          />
-                          {row.name}
-                        </button>
-                      </Tooltip>
-                      {row.ownership === 'external' && (
-                        <span className="text-(length:--text-xs) text-text-secondary">第三方</span>
-                      )}
-                    </div>
-                    <p className="text-(length:--text-xs) text-text-secondary">
-                      <span className="text-(length:--text-base) text-foreground tabular-nums">
-                        {row.count ?? '未知'}
-                      </span>{' '}
-                      运行服务
-                    </p>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <EmptyStates
-                headingLevel={3}
-                variant={forbidden ? 'forbidden' : 'unknown'}
-                title={forbidden ? '没有此节点的引擎访问权限' : '引擎尚未读取'}
-              />
-            )}
-          </section>
-          <section className="v-card" aria-label="节点信息">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="v-card-title">节点信息</h2>
-              <Button variant="ghost" disabled={!node} onClick={() => onSelectTab('settings')}>
+              <h2 className="v-card-title">节点档案</h2>
+              <Button variant="ghost" size="sm" onClick={() => onSelectTab('settings')}>
                 节点设置
-                <ArrowRight size={16} aria-hidden="true" />
+                <ArrowRight size={14} aria-hidden="true" />
               </Button>
             </div>
-            <dl className="mt-4 divide-y-[1px] divide-border">
-              {fields.map(([label, value]) => (
-                <div
-                  key={label}
-                  className="grid grid-cols-[6rem_minmax(0,1fr)] gap-3 py-3 first:pt-0 last:pb-0"
-                >
-                  <dt className="text-text-secondary">{label}</dt>
-                  <dd className="wrap-anywhere tabular-nums">{value}</dd>
+
+            <dl className="grid grid-cols-1 gap-x-6 md:grid-cols-2 lg:grid-cols-1">
+              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-3 py-2.5 first:pt-0 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                <dt className="text-(length:--text-xs) text-text-secondary">节点 ID</dt>
+                <dd className="flex min-w-0 items-center justify-between gap-2">
+                  <span
+                    className="min-w-0 truncate font-mono text-(length:--text-xs) text-foreground tabular-nums"
+                    title={node.id}
+                  >
+                    {node.id}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label="复制节点 ID"
+                    title="复制节点 ID"
+                    onClick={() => void handleCopyNodeId(node.id)}
+                    className="inline-flex min-h-9 min-w-9 shrink-0 cursor-pointer items-center justify-center rounded-(--radius-control) text-text-muted transition-colors duration-(--duration-fast) hover:bg-surface-muted hover:text-foreground sm:min-h-7 sm:min-w-7"
+                  >
+                    {idCopyState === 'copied' ? (
+                      <Check
+                        size={14}
+                        strokeWidth={1.75}
+                        className="text-success"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
+                    )}
+                  </button>
+                </dd>
+              </div>
+
+              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3 border-t border-border-subtle py-2.5 sm:grid-cols-[6rem_minmax(0,1fr)] md:border-t-0 md:pt-0 lg:border-t lg:pt-2.5">
+                <dt className="text-(length:--text-xs) text-text-secondary">操作系统</dt>
+                <dd className="min-w-0 wrap-anywhere text-(length:--text-sm) text-foreground">
+                  <NodeOSLabel os={node.inventory?.os_name || node.os || ''} />
+                </dd>
+              </div>
+
+              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3 border-t border-border-subtle py-2.5 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                <dt className="text-(length:--text-xs) text-text-secondary">架构与核心</dt>
+                <dd className="min-w-0 wrap-anywhere text-(length:--text-sm) text-foreground tabular-nums">
+                  {node.arch || '尚未上报'}
+                  {node.cpu_cores ? ` / ${node.cpu_cores} 核` : ''}
+                </dd>
+              </div>
+
+              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3 border-t border-border-subtle py-2.5 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                <dt className="text-(length:--text-xs) text-text-secondary">运行时长</dt>
+                <dd className="min-w-0 wrap-anywhere text-(length:--text-sm) text-foreground tabular-nums">
+                  {nodeUptime(node, now)}
+                </dd>
+              </div>
+
+              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-center gap-3 border-t border-border-subtle py-2.5 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                <dt className="text-(length:--text-xs) text-text-secondary">Agent 版本</dt>
+                <dd className="flex min-w-0 flex-wrap items-center justify-between gap-2">
+                  <span className="font-mono text-(length:--text-sm) text-foreground tabular-nums">
+                    {formatSoftwareVersion(node.agent_version) || '尚未上报'}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => onSelectTab('settings', { section: 'agent' })}
+                    className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-(--radius-control) px-2 text-(length:--text-xs) text-text-secondary transition-colors duration-(--duration-fast) hover:bg-surface-muted hover:text-foreground"
+                  >
+                    <span>版本管理</span>
+                    <ArrowRight size={12} aria-hidden="true" />
+                  </button>
+                </dd>
+              </div>
+
+              <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3 border-t border-border-subtle py-2.5 last:pb-0 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                <dt className="text-(length:--text-xs) text-text-secondary">最后在线</dt>
+                <dd className="min-w-0 space-y-0.5 tabular-nums">
+                  <p className="wrap-anywhere text-(length:--text-sm) text-foreground">
+                    {nodeTime(node.last_seen_at)}
+                  </p>
+                  {lastSeenRelative && (
+                    <p className="text-(length:--text-xs) text-text-secondary">
+                      {lastSeenRelative}
+                    </p>
+                  )}
+                </dd>
+              </div>
+
+              {node.origin_migration && (
+                <div className="grid grid-cols-[5.5rem_minmax(0,1fr)] items-baseline gap-3 border-t border-border-subtle py-2.5 last:pb-0 sm:grid-cols-[6rem_minmax(0,1fr)]">
+                  <dt className="text-(length:--text-xs) text-text-secondary">地址迁移</dt>
+                  <dd className="min-w-0 wrap-anywhere text-(length:--text-sm) text-foreground">
+                    {originMigrationLabels[node.origin_migration]}
+                  </dd>
                 </div>
-              ))}
-            </dl>
-          </section>
-          <section className="v-card" aria-label="网络地址">
-            <h2 className="v-card-title">网络地址</h2>
-            <dl className="mt-4 space-y-4">
-              {[
-                ['公网 IPv4（出口）', node?.inventory?.public_ipv4],
-                ['公网 IPv6（出口）', node?.inventory?.public_ipv6],
-              ].map(([label, value]) => (
-                <div key={label}>
-                  <dt className="text-text-secondary">{label}</dt>
-                  <dd className="mt-1 wrap-anywhere tabular-nums">{value || '未知'}</dd>
-                </div>
-              ))}
+              )}
             </dl>
           </section>
         </div>

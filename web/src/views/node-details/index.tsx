@@ -11,7 +11,7 @@ import type { MetricRange } from '@/views/nodes/components/NodeMetricHistory';
 import NodeMonitoring from '@/views/nodes/components/NodeMonitoring';
 import EngineServices from './components/EngineServices';
 import NodeOverview from './components/NodeOverview';
-import NodeSettings from './components/NodeSettings';
+import NodeSettings, { type SettingsSectionId } from './components/NodeSettings';
 import NodeSwitcher from './components/NodeSwitcher';
 import NodeTasks from './components/NodeTasks';
 import { useNode } from './use-node';
@@ -44,21 +44,39 @@ function NodePage({ id }: { id: string }) {
           ? 'live'
           : tab
         : '';
-  const { node, metrics, missing, now, refresh } = useNode(id, view, state?.initialNode);
+  const { node, metrics, loading, missing, now, refresh } = useNode(id, view, state?.initialNode);
   const admin = session.user.role === 'admin';
   const catalogState = useCategoryCatalog(Boolean(node && admin && visited.has('settings')));
   const content = useRef<HTMLDivElement>(null);
+  const requestedSectionParam = params.get('section');
+  const requestedSection: SettingsSectionId =
+    requestedSectionParam === 'general' ||
+    requestedSectionParam === 'traffic' ||
+    requestedSectionParam === 'monitoring' ||
+    requestedSectionParam === 'agent' ||
+    (requestedSectionParam === 'security' && admin)
+      ? requestedSectionParam
+      : 'general';
 
   // Radix can select on both pointer-down and focus before navigation commits.
   const selectedTab = useRef(tab);
   useEffect(() => {
     selectedTab.current = tab;
   }, [tab]);
-  const select = (value: string) => {
-    if (selectedTab.current === value) return;
+  const select = (value: string, extra?: Record<string, string | null>) => {
+    const hasExtra = Boolean(extra && Object.keys(extra).length > 0);
+    if (selectedTab.current === value && !hasExtra) return;
     selectedTab.current = value;
     const next = new URLSearchParams(params);
     next.set('tab', value);
+    if (value !== 'settings') next.delete('section');
+    if (value !== 'engines') next.delete('engine');
+    if (extra) {
+      for (const [key, entry] of Object.entries(extra)) {
+        if (entry === null) next.delete(key);
+        else next.set(key, entry);
+      }
+    }
     void setParams(next, { replace: true, preventScrollReset: true });
   };
 
@@ -101,6 +119,9 @@ function NodePage({ id }: { id: string }) {
           <NodeOverview
             key={id}
             node={node}
+            loading={loading}
+            missing={missing}
+            admin={admin}
             now={now}
             onRefresh={() => refresh()}
             onSelectTab={select}
@@ -159,6 +180,7 @@ function NodePage({ id }: { id: string }) {
               traffic={traffic}
               negotiated={!!node.monitoring?.telemetry}
               catalogState={catalogState}
+              initialSection={requestedSection}
               onChanged={() => refresh(true)}
             />
           )}

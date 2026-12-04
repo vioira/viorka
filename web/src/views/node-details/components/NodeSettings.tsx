@@ -123,6 +123,9 @@ export default function NodeSettings({
     initialSection === 'security' && !admin ? 'general' : initialSection,
   );
   useEffect(() => {
+    setSection(initialSection === 'security' && !admin ? 'general' : initialSection);
+  }, [initialSection, admin]);
+  useEffect(() => {
     if (!admin && section === 'security') setSection('general');
   }, [admin, section]);
 
