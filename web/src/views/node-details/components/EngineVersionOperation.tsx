@@ -81,80 +81,78 @@ export default function EngineVersionOperation({
   const validChoice = submitted.current !== null || (!!version && versions.includes(version));
 
   return (
-    <div className="flex min-w-0 flex-wrap items-center justify-center gap-2">
-      <EngineOperation
-        title={title}
-        icon={upgrading ? ArrowUpCircle : Download}
-        description={
-          upgrading
-            ? `${name} 将从 v${installed} 升级到 v${version || latest}。${running ? '引擎将重启，现有连接会中断。' : '升级后保持停止。'}`
-            : `安装前会校验 ${name} 官方制品的摘要。节点已有同类第三方实例时会拒绝安装。`
-        }
-        variant={variant}
-        confirmVariant={upgrading ? 'danger' : 'primary'}
-        disabled={
-          disabled ||
-          checking ||
-          (!submitted.current && (!latest || !!block || (metering && !capable)))
-        }
-        confirmDisabled={!validChoice}
-        onRejected={() => {
-          submitted.current = null;
-        }}
-        onOpenChange={(open) => {
-          if (!submitted.current) {
-            setVersion(open ? (latest ?? '') : '');
-            setMetering(false);
-          }
-        }}
-        run={(key) => {
-          submitted.current ??= (requestKey) =>
-            run(
-              requestKey,
-              version,
-              !upgrading && name === 'sing-box' && metering ? true : undefined,
-            );
-          return submitted.current(key);
-        }}
-        onDone={async () => {
-          submitted.current = null;
+    <EngineOperation
+      title={title}
+      icon={upgrading ? ArrowUpCircle : Download}
+      description={
+        upgrading
+          ? `${name} 将从 v${installed} 升级到 v${version || latest}。${running ? '引擎将重启，现有连接会中断。' : '升级后保持停止。'}`
+          : `安装前会校验 ${name} 官方制品的摘要。节点已有同类第三方实例时会拒绝安装。`
+      }
+      variant={variant}
+      confirmVariant={upgrading ? 'danger' : 'primary'}
+      disabled={
+        disabled ||
+        checking ||
+        (!submitted.current && (!latest || !!block || (metering && !capable)))
+      }
+      disabledReason={block}
+      confirmDisabled={!validChoice}
+      onRejected={() => {
+        submitted.current = null;
+      }}
+      onOpenChange={(open) => {
+        if (!submitted.current) {
+          setVersion(open ? (latest ?? '') : '');
           setMetering(false);
-          setVersion('');
-          await onDone();
-        }}
-      >
-        {(locked) => (
-          <div className="space-y-4">
-            <Select
-              label={versionLabel}
-              value={version}
-              className="border-text-muted! tabular-nums"
-              onValueChange={setVersion}
-              options={options}
-              disabled={locked}
-            />
-            {!upgrading && name === 'sing-box' && (
-              <div className="space-y-3">
-                <Checkbox
-                  label="启用共享开户与按用户计量"
-                  description={capable ? singboxMeteringCheck : singboxMeteringUnavailable}
-                  checked={metering}
-                  disabled={locked || checking || !capable}
-                  onCheckedChange={(checked) => setMetering(checked === true)}
+        }
+      }}
+      run={(key) => {
+        submitted.current ??= (requestKey) =>
+          run(
+            requestKey,
+            version,
+            !upgrading && name === 'sing-box' && metering ? true : undefined,
+          );
+        return submitted.current(key);
+      }}
+      onDone={async () => {
+        submitted.current = null;
+        setMetering(false);
+        setVersion('');
+        await onDone();
+      }}
+    >
+      {(locked) => (
+        <div className="space-y-4">
+          <Select
+            label={versionLabel}
+            value={version}
+            className="border-text-muted! tabular-nums"
+            onValueChange={setVersion}
+            options={options}
+            disabled={locked}
+          />
+          {!upgrading && name === 'sing-box' && (
+            <div className="space-y-3">
+              <Checkbox
+                label="启用共享开户与按用户计量"
+                description={capable ? singboxMeteringCheck : singboxMeteringUnavailable}
+                checked={metering}
+                disabled={locked || checking || !capable}
+                onCheckedChange={(checked) => setMetering(checked === true)}
+              />
+              {(!capable || checking) && (
+                <SingboxMeteringHelp
+                  checking={checking}
+                  disabled={disabled || locked}
+                  recheck={recheck}
                 />
-                {(!capable || checking) && (
-                  <SingboxMeteringHelp
-                    checking={checking}
-                    disabled={disabled || locked}
-                    recheck={recheck}
-                  />
-                )}
-              </div>
-            )}
-          </div>
-        )}
-      </EngineOperation>
-      {block && <p className="text-(length:--text-xs) text-text-secondary">{block}</p>}
-    </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </EngineOperation>
   );
 }

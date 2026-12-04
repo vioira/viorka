@@ -247,7 +247,40 @@ describe('引擎状态与操作边界', () => {
       ?.find((b) => b.includes('升级引擎'));
     expect(button).toBeDefined();
     expect(button?.includes('disabled')).toBe(metering);
-    if (metering) expect(html).toContain('请先关闭共享开户与按用户计量');
+    if (metering) {
+      expect(button).toContain('aria-describedby=');
+      expect(html).toContain('tabindex="0"');
+      expect(html).toContain('sr-only">请先关闭共享开户与按用户计量，再升级引擎。</span>');
+      expect(html).not.toMatch(/<p\b[^>]*>.*?请先关闭共享开户与按用户计量/s);
+    } else {
+      expect(button).not.toContain('aria-describedby=');
+      expect(html).not.toContain('请先关闭共享开户与按用户计量');
+    }
+  });
+
+  it('无可用安装版本时将禁用说明放入 Tooltip 而不是行内文案', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineRuntime
+          engine={{ ...baseEngine, status: 'not_installed', version: '' }}
+          session={session}
+          catalog={{ items: [{ name: 'sing-box', minimum_version: '1.14.5', versions: [] }] }}
+          online
+          recoveryState="ready"
+          dirty={false}
+          canEdit
+          refresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    const button = html
+      .match(/<button\b[^>]*>.*?<\/button>/gs)
+      ?.find((b) => b.includes('安装引擎'));
+    expect(button).toBeDefined();
+    expect(button?.includes('disabled')).toBe(true);
+    expect(button).toContain('aria-describedby=');
+    expect(html).toContain('sr-only">当前节点暂无可安装版本，请检查更新。</span>');
+    expect(html).not.toMatch(/<p\b[^>]*>.*?当前节点暂无可安装版本/s);
   });
 
   it.each(['sing-box', 'xray', 'realm'])('%s 归属冲突时显示核对、恢复和排查入口', (name) => {

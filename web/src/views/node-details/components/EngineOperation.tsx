@@ -4,11 +4,13 @@ import { ApiError } from '@/api/client';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { Tooltip } from '@/components/arc/tooltip/tooltip';
 export default function EngineOperation({
   title,
   children,
   description,
   disabled,
+  disabledReason,
   run,
   onDone,
   open: controlledOpen,
@@ -32,11 +34,13 @@ export default function EngineOperation({
   icon?: LucideIcon;
   description: string;
   disabled: boolean;
+  disabledReason?: string;
   run: (key: string) => Promise<{ id?: string; local_only?: boolean }>;
   onDone: () => Promise<void>;
 }) {
   const { toast } = useToastStack();
   const formId = useId();
+  const reasonId = useId();
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
   function setOpen(value: boolean) {
@@ -85,6 +89,37 @@ export default function EngineOperation({
       setBusy(false);
     }
   }
+  const triggerDisabled = disabled || busy;
+  const triggerTooltip = triggerDisabled && disabledReason ? disabledReason : '';
+  const triggerButton = (
+    <DialogTrigger asChild>
+      <Button
+        type="button"
+        variant={variant}
+        disabled={triggerDisabled}
+        aria-describedby={triggerTooltip ? reasonId : undefined}
+        className={triggerTooltip ? 'pointer-events-none' : undefined}
+      >
+        <Icon size={16} aria-hidden="true" />
+        {title}
+      </Button>
+    </DialogTrigger>
+  );
+  const triggerControl = triggerTooltip ? (
+    <>
+      <Tooltip content={triggerTooltip} openOnClick>
+        {/* biome-ignore lint/a11y/noNoninteractiveTabindex: Tooltip content must also be reachable by keyboard while the inner button is disabled. */}
+        <span tabIndex={0} className="inline-flex cursor-not-allowed rounded-(--radius-control)">
+          {triggerButton}
+        </span>
+      </Tooltip>
+      <span id={reasonId} className="sr-only">
+        {triggerTooltip}
+      </span>
+    </>
+  ) : (
+    triggerButton
+  );
   return (
     <Dialog
       open={open}
@@ -92,14 +127,7 @@ export default function EngineOperation({
         if (!busy) setOpen(value);
       }}
     >
-      {controlledOpen === undefined && (
-        <DialogTrigger asChild>
-          <Button type="button" variant={variant} disabled={disabled || busy}>
-            <Icon size={16} aria-hidden="true" />
-            {title}
-          </Button>
-        </DialogTrigger>
-      )}
+      {controlledOpen === undefined && triggerControl}
       <DialogContent
         title={title}
         description={description}
