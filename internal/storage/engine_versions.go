@@ -72,7 +72,7 @@ func (s *Store) resolveEngineCommandVersion(e proxy.Engine, a proxy.Action, arch
 		return "", "", proxy.ErrUnavailable
 	}
 	if a.Operation == "engine.upgrade" {
-		if !v1.EngineVersionSupported(e.Name, e.Version) || v1.CompareEngineVersions(r.Version, e.Version) <= 0 || e.SingboxMetering {
+		if !v1.EngineVersionSupported(e.Name, e.Version) || v1.CompareEngineVersions(r.Version, e.Version) <= 0 {
 			return "", "", proxy.ErrConflict
 		}
 	}

@@ -223,11 +223,21 @@ describe('引擎状态与操作边界', () => {
     expect(engineUpgradeVersions('', entry)).toEqual([]);
   });
 
-  it.each([false, true])('共享计量开关为 %s 时限制升级入口', (metering) => {
+  it.each([
+    [false, 5, true],
+    [true, 5, true],
+    [true, 6, false],
+  ])('共享计量为 %s 且发布修订为 %s 时，升级可用为 %s', (metering, revision, available) => {
     const html = renderToStaticMarkup(
       <ToastStackProvider>
         <EngineRuntime
-          engine={{ ...baseEngine, version: '1.14.5', singbox_metering: metering }}
+          engine={{
+            ...baseEngine,
+            version: '1.14.5',
+            singbox_metering: metering,
+            singbox_users_capable: true,
+            published_revision: revision,
+          }}
           session={session}
           catalog={{
             items: [
@@ -246,15 +256,13 @@ describe('引擎状态与操作边界', () => {
       .match(/<button\b[^>]*>.*?<\/button>/gs)
       ?.find((b) => b.includes('升级引擎'));
     expect(button).toBeDefined();
-    expect(button?.includes('disabled')).toBe(metering);
-    if (metering) {
+    expect(button?.includes('disabled')).toBe(!available);
+    if (!available) {
       expect(button).toContain('aria-describedby=');
       expect(html).toContain('tabindex="0"');
-      expect(html).toContain('sr-only">请先关闭共享开户与按用户计量，再升级引擎。</span>');
-      expect(html).not.toMatch(/<p\b[^>]*>.*?请先关闭共享开户与按用户计量/s);
+      expect(html).toContain('sr-only">等节点确认发布配置后再升级。</span>');
     } else {
       expect(button).not.toContain('aria-describedby=');
-      expect(html).not.toContain('请先关闭共享开户与按用户计量');
     }
   });
 
@@ -523,6 +531,18 @@ describe('发布差异', () => {
     expect(singboxMeteringBlock(ready, true, true)).toContain('草稿');
     expect(singboxMeteringBlock({ ...ready, draft: published }, true, false)).toContain('草稿');
     expect(singboxMeteringBlock({ ...ready, sync_state: 'failed' }, true, false)).toContain('同步');
+    expect(
+      singboxMeteringBlock(
+        {
+          ...ready,
+          sync_state: 'failed',
+          sync_error: 'engine_meter_counters_remaining',
+          published_revision: 7,
+        },
+        true,
+        false,
+      ),
+    ).toContain('计量计数器');
     expect(singboxMeteringBlock({ ...ready, active_task_state: 'queued' }, true, false)).toContain(
       '确认',
     );

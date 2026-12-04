@@ -22,6 +22,7 @@ import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
 import EngineVersionOperation from './EngineVersionOperation';
 import SingboxMeteringControl from './SingboxMeteringControl';
+import { singboxMeteringUnavailable } from './SingboxMeteringHelp';
 
 export default function EngineRuntime({
   engine,
@@ -48,6 +49,12 @@ export default function EngineRuntime({
   const [selected, setSelected] = useState<string | null>(null);
   const [serviceChoice, setServiceChoice] = useState('keep');
   const disabled = !online || !canEdit || dirty || !canOperateEngine(engine);
+  const upgradeBlock =
+    engine.published_revision > engine.observed_revision
+      ? '等节点确认发布配置后再升级。'
+      : engine.singbox_metering && !engine.singbox_users_capable
+        ? singboxMeteringUnavailable
+        : '';
   const inspectDisabled =
     !online ||
     session.user.role === 'viewer' ||
@@ -220,9 +227,9 @@ export default function EngineRuntime({
                 catalog={catalog}
                 installed={engine.version}
                 running={engine.status === 'running'}
-                meteringEnabled={engine.singbox_metering}
                 title="升级引擎"
                 disabled={disabled}
+                disabledReason={upgradeBlock}
                 run={(key, version) =>
                   engineAction(engine, 'engine.upgrade', key, session, { version })
                 }

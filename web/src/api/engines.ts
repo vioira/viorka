@@ -224,6 +224,8 @@ export function engineSyncError(code: string) {
         engine_dependency_missing: '引擎缺少系统依赖。',
         engine_dependency_install_failed: '系统依赖安装失败。',
         engine_binary_unusable: '引擎程序无法执行。',
+        engine_meter_counters_remaining:
+          '节点仍有残留的 sing-box nftables 计量计数器。核对并处理残留后，重试同步。',
         engine_result_unknown: '执行结果未知，请先核对引擎，再重试同步。',
         deadline_exceeded: '执行超时，请先核对引擎，再重试同步。',
         engine_rollback_failed: '配置回滚失败，请先恢复引擎。',

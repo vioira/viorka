@@ -1,3 +1,4 @@
+import { engineSyncError } from '@/api/engines';
 import { engineStages, updateFailureNote } from '@/api/task-diagnostics';
 import type { TaskRecord } from '@/api/tasks';
 
@@ -24,6 +25,8 @@ export function taskNote(
       ].filter(Boolean);
       return `${engineStages[d.stage]}：${d.message}${details.length ? `（${details.join('，')}）` : ''}`;
     }
+    if (task.error_code === 'engine_meter_counters_remaining')
+      return engineSyncError(task.error_code);
     return (
       (
         {

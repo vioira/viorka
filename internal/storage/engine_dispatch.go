@@ -425,13 +425,13 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 			// Only clean pending deletion when the draft itself has not changed since submission.
 			var current int64
 			if err = tx.QueryRowContext(ctx, `SELECT version FROM engine_drafts WHERE engine_id=?`, id).Scan(&current); err != nil {
-				if !errors.Is(err, sql.ErrNoRows) || draftVersion != 0 || len(command.Services) != 0 {
+				if !errors.Is(err, sql.ErrNoRows) || draftVersion >= 0 && (draftVersion != 0 || len(command.Services) != 0) {
 					return err
 				}
 				current = -1
 				err = nil
 			}
-			if current == draftVersion && revision == command.Revision {
+			if current >= 0 && current == draftVersion && revision == command.Revision {
 				var targetRevision int64
 				if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(revision),0) FROM engine_targets WHERE engine_id=?`, id).Scan(&targetRevision); err != nil {
 					return err
@@ -440,7 +440,7 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 					current = -1
 				}
 			}
-			if current == draftVersion {
+			if current >= 0 && current == draftVersion {
 				var draft proxy.Draft
 				if err = json.Unmarshal([]byte(snapshot), &draft); err != nil {
 					return err

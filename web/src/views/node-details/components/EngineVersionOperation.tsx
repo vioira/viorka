@@ -18,9 +18,9 @@ export default function EngineVersionOperation({
   catalog,
   installed,
   running,
-  meteringEnabled,
   title,
   disabled,
+  disabledReason,
   capable,
   variant,
   run,
@@ -33,9 +33,9 @@ export default function EngineVersionOperation({
   catalog?: NodeEngineCatalog;
   installed?: string;
   running?: boolean;
-  meteringEnabled?: boolean;
   title: string;
   disabled: boolean;
+  disabledReason?: string;
   capable?: boolean;
   variant?: 'primary' | 'secondary';
   run: (
@@ -61,13 +61,10 @@ export default function EngineVersionOperation({
   if (upgrading && !latest && !submitted.current) return null;
 
   const block =
-    session.user.role !== 'admin' || !catalog
-      ? ''
-      : !latest
-        ? '当前节点暂无可安装版本，请检查更新。'
-        : upgrading && meteringEnabled
-          ? '请先关闭共享开户与按用户计量，再升级引擎。'
-          : '';
+    disabledReason ||
+    (session.user.role === 'admin' && catalog && !latest
+      ? '当前节点暂无可安装版本，请检查更新。'
+      : '');
   const options = versions.map((value, index) => ({
     value,
     label: index === 0 ? `v${value}（最新可用）` : `v${value}`,

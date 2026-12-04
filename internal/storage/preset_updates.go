@@ -336,20 +336,22 @@ func (s *Store) RetryEngineSync(ctx context.Context, actor, id string) error {
 		return proxy.ErrConflict
 	}
 	var status string
-	if err = tx.QueryRowContext(ctx, `SELECT status FROM engines WHERE id=?`, id).Scan(&status); err != nil {
+	var desired, observed int64
+	var metering bool
+	if err = tx.QueryRowContext(ctx, `SELECT status,desired_revision,observed_revision,singbox_metering FROM engines WHERE id=?`, id).Scan(&status, &desired, &observed, &metering); err != nil {
 		return err
 	}
 	if status == "unknown" || status == "degraded" {
 		return proxy.ErrConflict
 	}
-	var desired int64
-	if err = tx.QueryRowContext(ctx, `SELECT desired_revision FROM engines WHERE id=?`, id).Scan(&desired); err != nil {
-		return err
-	}
-	if desired > t.Revision {
-		t.Revision = desired + 1
+	// A failed metering opt-out can leave its revision on the node while
+	// cleanup remains unconfirmed. Retry the target under a fresh revision.
+	failedMeteringDisable := metering && !t.Command.SingboxMetering && t.Error != "" && t.Revision > observed
+	if desired > t.Revision || failedMeteringDisable {
+		t.Revision = max(desired, t.Revision) + 1
 		t.Actor = actor
 		t.Error = ""
+		t.preserveCertificates = failedMeteringDisable
 		if err = s.writeTarget(ctx, tx, t, true); err != nil {
 			return err
 		}

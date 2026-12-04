@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -82,6 +83,189 @@ func TestEngineInspectionAfterLostApplyKeepsConfigurationUnverified(t *testing.T
 	if e.Status != "running" || e.ObservedRevision != 0 {
 		t.Fatalf("status %s, observed revision %d", e.Status, e.ObservedRevision)
 	}
+}
+
+func TestSingboxMeteringDisableCanBeRetriedAtNewRevision(t *testing.T) {
+	for _, test := range []struct {
+		name, code, status string
+		inspect            bool
+	}{
+		{name: "remaining kernel counters", code: "engine_meter_counters_remaining", status: "running"},
+		{name: "unknown result after the revision was applied", code: "engine_result_unknown", status: "unknown", inspect: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			ctx := t.Context()
+			s := engineFixture(t)
+			caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability}
+			if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+				t.Fatal(err)
+			}
+			const nextVersion = "1.16.0"
+			s.SetEngineReleaseResolver(func(name, version, arch string) (v1.EngineRelease, bool) {
+				return v1.EngineRelease{Name: name, Version: nextVersion, Arch: arch, SHA256: strings.Repeat("d", 64)}, true
+			})
+			claim := func() *v1.TaskDispatch {
+				t.Helper()
+				d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+				if err != nil || d == nil || d.Engine == nil {
+					t.Fatalf("claim engine task: %+v %v", d, err)
+				}
+				return d
+			}
+			queue := func(a proxy.Action) *v1.TaskDispatch {
+				t.Helper()
+				a.Confirm = true
+				task, err := s.EngineAction(ctx, "admin", "sing", a)
+				if err != nil {
+					t.Fatal(err)
+				}
+				d := claim()
+				if d.TaskID != task.ID {
+					t.Fatalf("claimed %q, want %q", d.TaskID, task.ID)
+				}
+				return d
+			}
+
+			on, off := true, false
+			enabled := queue(proxy.Action{Operation: "engine.apply", IdempotencyKey: "enable-metering", SingboxMetering: &on})
+			replyEngine(t, s, enabled, "running")
+			disabled := queue(proxy.Action{Operation: "engine.apply", IdempotencyKey: "disable-metering", SingboxMetering: &off})
+			if disabled.Engine.SingboxMetering || disabled.Engine.Revision <= enabled.Engine.Revision {
+				t.Fatalf("unexpected disable command: %+v", disabled.Engine)
+			}
+			result := v1.TaskReply{TaskID: disabled.TaskID, ResourceID: disabled.ResourceID, Attempt: *disabled.Attempt, State: "failed", ErrorCode: test.code,
+				Engine: &v1.EngineResult{Name: "sing-box", Version: disabled.Engine.Version, Revision: disabled.Engine.Revision, Status: test.status, ErrorCode: test.code},
+			}
+			if err := s.Reply(ctx, "node", "task.result", result); err != nil {
+				t.Fatal(err)
+			}
+			checkPending := func(status string) {
+				t.Helper()
+				e := engineAt(t, s, "sing")
+				if !e.SingboxMetering || e.Status != status || e.SyncState != "failed" || e.SyncError != test.code ||
+					e.ObservedRevision != int64(enabled.Engine.Revision) || e.PublishedRevision != int64(disabled.Engine.Revision) {
+					t.Fatalf("disable failure lost confirmed or retryable state: %+v", e)
+				}
+			}
+			checkPending(test.status)
+			if test.inspect {
+				if err := s.RetryEngineSync(ctx, "admin", "sing"); !errors.Is(err, proxy.ErrConflict) {
+					t.Fatalf("retry should require inspecting the unknown runtime: %v", err)
+				}
+				inspection := queue(proxy.Action{Operation: "engine.inspect", IdempotencyKey: "inspect-metering"})
+				result := v1.TaskReply{TaskID: inspection.TaskID, ResourceID: inspection.ResourceID, Attempt: *inspection.Attempt, State: "succeeded",
+					Engine: &v1.EngineResult{Name: "sing-box", Version: inspection.Engine.Version, Revision: inspection.Engine.Revision, Status: "running", InstalledRevision: &disabled.Engine.Revision},
+				}
+				if err := s.Reply(ctx, "node", "task.result", result); err != nil {
+					t.Fatal(err)
+				}
+				checkPending("running")
+			}
+			upgrade := proxy.Action{Operation: "engine.upgrade", Version: nextVersion, IdempotencyKey: "upgrade", Confirm: true}
+			if _, err := s.EngineAction(ctx, "admin", "sing", upgrade); !errors.Is(err, proxy.ErrConflict) {
+				t.Fatalf("upgrade should wait for the pending configuration: %v", err)
+			}
+			if err := s.RetryEngineSync(ctx, "admin", "sing"); err != nil {
+				t.Fatal(err)
+			}
+			retry := claim()
+			if retry.Operation != "engine.apply" || retry.TaskID == disabled.TaskID || retry.Engine.Revision <= disabled.Engine.Revision || retry.Engine.SingboxMetering {
+				t.Fatalf("retry did not publish a new revision of the disabled target: %+v", retry)
+			}
+			replyEngine(t, s, retry, "running")
+			e := engineAt(t, s, "sing")
+			if e.SingboxMetering || e.Status != "running" || e.SyncState != "synced" || e.SyncError != "" ||
+				e.ObservedRevision != int64(retry.Engine.Revision) || e.PublishedRevision != e.ObservedRevision {
+				t.Fatalf("successful retry did not confirm the disable: %+v", e)
+			}
+			if d := queue(upgrade); d.Operation != "engine.upgrade" || d.Engine.Version != nextVersion {
+				t.Fatalf("upgrade after recovering the configuration: %+v", d)
+			}
+		})
+	}
+}
+
+func TestSingboxUpgradeWithConfirmedGrantsAndMeters(t *testing.T) {
+	ctx := t.Context()
+	s := singboxDispatchFixture(t)
+	initial := claimSingboxFixture(t, s, "sync")
+	states := singboxFixtureStates(initial.Engine.SingboxUsers.Changes)
+	for _, state := range states {
+		state.Meter.Uplink = 123
+	}
+	if err := s.Reply(ctx, "node", "task.result", singboxFixtureReply(initial, &v1.EngineSingboxBatchResult{State: "applied", Grants: states})); err != nil {
+		t.Fatal(err)
+	}
+	var traffic []*v1.TelemetryEngineUserTraffic
+	for _, state := range states {
+		traffic = append(traffic, &v1.TelemetryEngineUserTraffic{EngineID: "sing", ServiceID: state.ServiceID, GrantID: state.GrantID,
+			Version: state.Version, EngineRevision: &initial.Engine.Revision, CredentialVersion: &state.CredentialVersion, Generation: state.Meter.Generation, Uplink: 150})
+	}
+	if err := s.RecordServiceUsage(ctx, "node", []*v1.TelemetryFull{{Sequence: 1, SampledAt: time.Now().Add(time.Second), UserTraffic: traffic}}, 0); err != nil {
+		t.Fatal(err)
+	}
+	const nextVersion = "1.16.0"
+	s.SetEngineReleaseResolver(func(name, version, arch string) (v1.EngineRelease, bool) {
+		return v1.EngineRelease{Name: name, Version: nextVersion, Arch: arch, SHA256: strings.Repeat("d", 64)}, true
+	})
+	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability}
+	upgrade := func(key string) *v1.TaskDispatch {
+		t.Helper()
+		task, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.upgrade", Version: nextVersion, Confirm: true, IdempotencyKey: key})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
+			t.Fatalf("metered upgrade escaped the capability guard: %+v %v", d, err)
+		}
+		d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+		if err != nil || d == nil || d.TaskID != task.ID || d.Operation != "engine.upgrade" || d.Engine.Version != nextVersion {
+			t.Fatalf("metered upgrade did not dispatch: %+v %v", d, err)
+		}
+		return d
+	}
+	checkGrantsAndMeters := func(revision uint64) {
+		t.Helper()
+		var grants, meters int
+		err := s.db.QueryRowContext(ctx, `SELECT
+			(SELECT count(*) FROM shared_user_grants WHERE engine_id='sing' AND observed_present=1 AND observed_revision=?),
+			(SELECT count(*) FROM singbox_grant_meters WHERE engine_id='sing' AND active=1 AND base_revision=? AND generation=? AND uplink=150 AND accounted=27 AND gap=0)`,
+			revision, revision, singboxTestEpoch).Scan(&grants, &meters)
+		if err != nil || grants != len(states) || meters != len(states) {
+			t.Fatalf("for revision %d, preserved %d grants and %d meter baselines: %v", revision, grants, meters, err)
+		}
+	}
+
+	failed := upgrade("failed-upgrade")
+	const code = "engine_start_failed"
+	result := v1.TaskReply{TaskID: failed.TaskID, ResourceID: failed.ResourceID, Attempt: *failed.Attempt, State: "failed", ErrorCode: code,
+		Engine: &v1.EngineResult{Name: "sing-box", Version: failed.Engine.Version, Revision: failed.Engine.Revision, Status: "running", ErrorCode: code},
+	}
+	if err := s.Reply(ctx, "node", "task.result", result); err != nil {
+		t.Fatal(err)
+	}
+	e := engineAt(t, s, "sing")
+	if !e.SingboxMetering || e.Version != initial.Engine.Version || e.Status != "running" || e.ObservedRevision != int64(initial.Engine.Revision) || e.PublishedRevision != e.ObservedRevision {
+		t.Fatalf("upgrade rollback changed the confirmed base: %+v", e)
+	}
+	checkGrantsAndMeters(initial.Engine.Revision)
+
+	succeeded := upgrade("successful-upgrade")
+	replyEngine(t, s, succeeded, "running")
+	e = engineAt(t, s, "sing")
+	if !e.SingboxMetering || e.Version != nextVersion || e.ObservedRevision != int64(succeeded.Engine.Revision) || e.PublishedRevision != e.ObservedRevision {
+		t.Fatalf("upgrade lost the confirmed metering configuration: %+v", e)
+	}
+	rebind := claimSingboxFixture(t, s, "sync")
+	if rebind.Engine.Revision != succeeded.Engine.Revision || rebind.Engine.Version != nextVersion {
+		t.Fatalf("grant reconfirmation used the wrong engine base: %+v", rebind.Engine)
+	}
+	ack := singboxFixtureReply(rebind, &v1.EngineSingboxBatchResult{State: "applied", Grants: singboxFixtureStates(rebind.Engine.SingboxUsers.Changes)})
+	ack.Engine.Version = nextVersion
+	if err := s.Reply(ctx, "node", "task.result", ack); err != nil {
+		t.Fatal(err)
+	}
+	checkGrantsAndMeters(succeeded.Engine.Revision)
 }
 
 func TestEngineUpgradeInspectionReconcilesLostResult(t *testing.T) {

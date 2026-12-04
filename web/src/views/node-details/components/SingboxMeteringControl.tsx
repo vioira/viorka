@@ -1,6 +1,6 @@
 import { useId, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
-import { canOperateEngine, type EngineRecord, engineAction } from '@/api/engines';
+import { canOperateEngine, type EngineRecord, engineAction, engineSyncError } from '@/api/engines';
 import { Switch } from '@/components/arc/switch/switch';
 import EngineOperation from './EngineOperation';
 import { engineDraftChanges } from './engine-draft-diff';
@@ -13,6 +13,9 @@ import SingboxMeteringHelp, {
 export function singboxMeteringBlock(engine: EngineRecord, online: boolean, dirty: boolean) {
   if (!online) return '等节点恢复在线后再修改。';
   if (!engine.singbox_users_capable) return singboxMeteringUnavailable;
+  if (engine.sync_error === 'engine_meter_counters_remaining') {
+    return engineSyncError(engine.sync_error);
+  }
   if (
     !canOperateEngine(engine) ||
     engine.active_task_state ||
