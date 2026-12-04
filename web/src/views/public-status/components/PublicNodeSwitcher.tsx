@@ -1,6 +1,13 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
-import { Link, useLocation, useNavigate } from 'react-router';
+import {
+  Check,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownLeft,
+  Loader2,
+} from 'lucide-react';
+import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router';
 import {
   readStatusDirectory,
   type StatusDirectoryNode,
@@ -10,16 +17,253 @@ import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { CountryFlag } from '@/components/country-flag';
+import EmptyStates from '@/components/empty-states';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { statusNodeKind, statusRegion } from '../format';
 
+function onlineDotClass(online: boolean): string {
+  return online ? 'bg-success' : 'bg-danger';
+}
+
+function onlineTextClass(online: boolean): string {
+  return online ? 'text-(--status-positive-text)' : 'text-(--status-negative-text)';
+}
+
+export function filterPublicNodes(
+  nodes: StatusDirectoryNode[],
+  query: string,
+  onlineOnly: boolean,
+): StatusDirectoryNode[] {
+  const keyword = query.trim().toLowerCase();
+  return nodes.filter((item) => {
+    if (onlineOnly && !item.online) return false;
+    if (!keyword) return true;
+    return (
+      item.alias.toLowerCase().includes(keyword) ||
+      item.group.toLowerCase().includes(keyword) ||
+      statusRegion(item).toLowerCase().includes(keyword) ||
+      item.country.toLowerCase().includes(keyword)
+    );
+  });
+}
+
+export function nextPublicNodeActiveIndex(current: number, total: number, delta: 1 | -1): number {
+  if (total <= 0) return -1;
+  if (current < 0 || current >= total) return delta > 0 ? 0 : total - 1;
+  return (current + delta + total) % total;
+}
+
+export function resolveInitialPublicNodeIndex(
+  items: StatusDirectoryNode[],
+  currentNodeId: string,
+): number {
+  if (items.length === 0) return -1;
+  const idx = items.findIndex((item) => item.id === currentNodeId);
+  return Math.max(idx, 0);
+}
+
+export interface PublicNodeSwitcherListProps {
+  listboxId: string;
+  directory: StatusDirectoryNode[] | null;
+  nodes: StatusDirectoryNode[];
+  filtered: StatusDirectoryNode[];
+  currentId: string;
+  query: string;
+  onlineOnly: boolean;
+  loading: boolean;
+  activeIndex: number;
+  onActiveIndexChange: (index: number) => void;
+  onSelect: (id: string) => void;
+  onRetry: () => void;
+  onClearFilter: () => void;
+  onListKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
+  registerOptionRef?: (id: string, element: HTMLButtonElement | null) => void;
+}
+
+export function PublicNodeSwitcherList({
+  listboxId,
+  directory,
+  nodes,
+  filtered,
+  currentId,
+  query,
+  onlineOnly,
+  loading,
+  activeIndex,
+  onActiveIndexChange,
+  onSelect,
+  onRetry,
+  onClearFilter,
+  onListKeyDown,
+  registerOptionRef,
+}: PublicNodeSwitcherListProps) {
+  const hasFilter = Boolean(query.trim()) || onlineOnly;
+
+  if (directory === null && loading) {
+    return (
+      <div className="p-3">
+        <InitialSkeleton label="正在读取公开节点" lines={4} />
+      </div>
+    );
+  }
+
+  if (directory === null) {
+    return (
+      <div className="p-3">
+        <EmptyStates
+          headingLevel={3}
+          compact
+          variant="unknown"
+          title="公开节点列表尚未读取"
+          action={
+            <Button variant="secondary" size="sm" onClick={onRetry}>
+              重新加载
+            </Button>
+          }
+        />
+      </div>
+    );
+  }
+
+  if (filtered.length === 0) {
+    return (
+      <div className="p-3">
+        <EmptyStates
+          headingLevel={3}
+          compact
+          variant={hasFilter ? 'no-results' : 'empty'}
+          title={hasFilter ? '没有匹配的公开节点' : '暂无可切换的公开节点'}
+          action={
+            hasFilter ? (
+              <Button variant="secondary" size="sm" onClick={onClearFilter}>
+                清除筛选
+              </Button>
+            ) : undefined
+          }
+        />
+      </div>
+    );
+  }
+
+  const summaryText = loading
+    ? '正在同步列表…'
+    : hasFilter
+      ? `匹配 ${filtered.length} 个节点`
+      : `共 ${nodes.length} 个节点`;
+
+  return (
+    <div className="flex min-w-0 flex-col">
+      <div className="flex items-center justify-between gap-2 px-3.5 pt-2 pb-1 text-(length:--text-xs) text-text-muted">
+        <span className="inline-flex min-w-0 items-center gap-1.5 truncate tabular-nums">
+          {loading && (
+            <Loader2
+              size={12}
+              strokeWidth={1.75}
+              className="shrink-0 animate-spin motion-reduce:animate-none"
+              aria-hidden="true"
+            />
+          )}
+          <span className="truncate">{summaryText}</span>
+        </span>
+        {filtered.length > 1 && (
+          <span className="hidden shrink-0 text-text-muted sm:inline" aria-hidden="true">
+            ↑↓ 选择 Enter 切换
+          </span>
+        )}
+      </div>
+
+      <div className="max-h-72 overflow-y-auto px-2.5 pt-1 pb-2.5" aria-busy={loading}>
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="公开节点列表"
+          className="space-y-1"
+          onKeyDown={onListKeyDown}
+        >
+          {filtered.map((item, index) => {
+            const selected = item.id === currentId;
+            const active = index === activeIndex;
+            const itemRegion = statusRegion(item);
+            const subtitle = `${item.group ? `${item.group} ` : ''}${itemRegion}`;
+
+            const rowToneClass = active
+              ? 'border-(--table-row-selected-border) bg-(--table-row-selected)'
+              : 'border-transparent bg-transparent hover:bg-(--navigation-hover)';
+
+            return (
+              <button
+                key={item.id}
+                ref={(element) => registerOptionRef?.(item.id, element)}
+                id={`${listboxId}-option-${item.id}`}
+                type="button"
+                role="option"
+                data-active={active ? 'true' : undefined}
+                aria-selected={selected}
+                aria-current={selected ? 'page' : undefined}
+                aria-label={`${item.alias}，${item.online ? '在线' : '离线'}，${statusNodeKind(item.kind)}，${itemRegion}${selected ? '，当前节点' : ''}`}
+                onMouseEnter={() => onActiveIndexChange(index)}
+                onFocus={() => onActiveIndexChange(index)}
+                onClick={() => onSelect(item.id)}
+                className={`flex min-h-13 w-full cursor-pointer items-center justify-between gap-3 rounded-(--radius-control) border px-2.5 py-2 text-left transition-colors duration-(--duration-instant) ${rowToneClass}`}
+              >
+                <span className="flex min-w-0 flex-1 items-center gap-2.5">
+                  <span
+                    aria-hidden="true"
+                    className={`size-2 shrink-0 rounded-full ${onlineDotClass(item.online)}`}
+                  />
+                  <span className="min-w-0 flex-1 space-y-0.5">
+                    <span
+                      className="block truncate text-(length:--text-sm) font-medium text-foreground"
+                      title={item.alias}
+                    >
+                      {item.alias}
+                    </span>
+                    <span
+                      className="flex min-w-0 items-center gap-2 text-(length:--text-xs) text-text-secondary"
+                      title={subtitle}
+                    >
+                      {item.group && <span className="shrink-0">{item.group}</span>}
+                      <span className="inline-flex min-w-0 items-center">
+                        <CountryFlag code={item.country} className="mr-1 shrink-0" />
+                        <span className="truncate">{itemRegion}</span>
+                      </span>
+                    </span>
+                  </span>
+                </span>
+
+                <span className="flex shrink-0 items-center gap-2">
+                  <span
+                    className={`text-(length:--text-xs) font-medium ${onlineTextClass(item.online)}`}
+                  >
+                    {item.online ? '在线' : '离线'}
+                  </span>
+                  <span className="flex size-4 shrink-0 items-center justify-center text-accent">
+                    {selected ? (
+                      <Check size={15} strokeWidth={2} aria-hidden="true" />
+                    ) : active ? (
+                      <CornerDownLeft size={14} strokeWidth={1.75} aria-hidden="true" />
+                    ) : null}
+                  </span>
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function PublicNodeSwitcher({ current }: { current: StatusNode }) {
   const [directory, setDirectory] = useState<StatusDirectoryNode[] | null>(null);
+  const [loading, setLoading] = useState(true);
   const [, report] = useToastFeedback('error', 'status-directory');
   const [refresh, setRefresh] = useState(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: Opening the directory requests a fresh snapshot.
   useEffect(() => {
     const controller = new AbortController();
+    setLoading(true);
     readStatusDirectory(controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) {
@@ -29,6 +273,9 @@ export default function PublicNodeSwitcher({ current }: { current: StatusNode })
       })
       .catch(() => {
         if (!controller.signal.aborted) report('公开节点列表读取失败，请重新打开切换器。');
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
   }, [report, refresh]);
@@ -36,6 +283,7 @@ export default function PublicNodeSwitcher({ current }: { current: StatusNode })
     <PublicNodeSwitcherMenu
       current={current}
       directory={directory}
+      loading={loading}
       onOpen={() => setRefresh((n) => n + 1)}
     />
   );
@@ -44,36 +292,48 @@ export default function PublicNodeSwitcher({ current }: { current: StatusNode })
 export function PublicNodeSwitcherMenu({
   current,
   directory,
+  loading = false,
   onOpen,
 }: {
   current: StatusNode;
   directory: StatusDirectoryNode[] | null;
+  loading?: boolean;
   onOpen: () => void;
 }) {
+  const listboxId = useId();
   const [open, setOpen] = useState(false);
-  const nodes = useMemo(
-    () => directory?.map((item) => (item.id === current.id ? current : item)) ?? [],
-    [directory, current],
-  );
   const [query, setQuery] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(false);
+  const [activeIndex, setActiveIndex] = useState(-1);
+
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const optionRefs = useRef(new Map<string, HTMLButtonElement>());
+  const userNavigatedRef = useRef(false);
+
   const navigate = useNavigate();
   const { search } = useLocation();
   const region = statusRegion(current);
 
-  const filtered = useMemo(() => {
-    const keyword = query.trim().toLowerCase();
-    return nodes.filter((item) => {
-      if (onlineOnly && !item.online) return false;
-      if (!keyword) return true;
-      return (
-        item.alias.toLowerCase().includes(keyword) ||
-        item.group.toLowerCase().includes(keyword) ||
-        statusRegion(item).toLowerCase().includes(keyword) ||
-        item.country.toLowerCase().includes(keyword)
-      );
+  const nodes = useMemo(
+    () => directory?.map((item) => (item.id === current.id ? current : item)) ?? [],
+    [directory, current],
+  );
+
+  const filtered = useMemo(
+    () => filterPublicNodes(nodes, query, onlineOnly),
+    [nodes, onlineOnly, query],
+  );
+
+  useEffect(() => {
+    if (!open) return;
+    setActiveIndex((previous) => {
+      if (!userNavigatedRef.current) {
+        return resolveInitialPublicNodeIndex(filtered, current.id);
+      }
+      if (filtered.length === 0) return -1;
+      return Math.min(Math.max(previous, 0), filtered.length - 1);
     });
-  }, [nodes, onlineOnly, query]);
+  }, [current.id, filtered, open]);
 
   const currentIndex = nodes.findIndex((item) => item.id === current.id);
   const prevNode =
@@ -83,134 +343,205 @@ export function PublicNodeSwitcherMenu({
   const nextNode =
     nodes.length > 1 && currentIndex >= 0 ? nodes[(currentIndex + 1) % nodes.length] : null;
 
-  const goToNode = (id: string) => {
+  function goToNode(id: string) {
     setOpen(false);
     setQuery('');
+    setActiveIndex(-1);
+    userNavigatedRef.current = false;
     if (id !== current.id) {
       void navigate(`/status/${encodeURIComponent(id)}${search}`, {
         preventScrollReset: true,
       });
     }
-  };
+  }
+
+  function handleOpenChange(nextOpen: boolean) {
+    setOpen(nextOpen);
+    if (nextOpen) {
+      userNavigatedRef.current = false;
+      setActiveIndex(resolveInitialPublicNodeIndex(filtered, current.id));
+      onOpen();
+      return;
+    }
+    setQuery('');
+    setActiveIndex(-1);
+    userNavigatedRef.current = false;
+  }
+
+  function registerOptionRef(id: string, element: HTMLButtonElement | null) {
+    if (element) optionRefs.current.set(id, element);
+    else optionRefs.current.delete(id);
+  }
+
+  function moveActive(delta: 1 | -1, focusButton: boolean) {
+    if (filtered.length === 0) return;
+    userNavigatedRef.current = true;
+    const next = nextPublicNodeActiveIndex(activeIndex, filtered.length, delta);
+    setActiveIndex(next);
+    const target = filtered[next];
+    if (!target) return;
+    const element = optionRefs.current.get(target.id);
+    element?.scrollIntoView?.({ block: 'nearest' });
+    if (focusButton) element?.focus();
+  }
+
+  function handleSearchKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveActive(1, false);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveActive(-1, false);
+    } else if (event.key === 'Enter' && filtered.length > 0) {
+      const target = filtered[activeIndex] ?? filtered[0];
+      if (!target) return;
+      event.preventDefault();
+      goToNode(target.id);
+    }
+  }
+
+  function handleListKeyDown(event: KeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'ArrowDown') {
+      event.preventDefault();
+      moveActive(1, true);
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault();
+      moveActive(-1, true);
+    } else if (event.key === 'Home' && filtered.length > 0) {
+      event.preventDefault();
+      userNavigatedRef.current = true;
+      setActiveIndex(0);
+      const element = optionRefs.current.get(filtered[0].id);
+      element?.scrollIntoView?.({ block: 'nearest' });
+      element?.focus();
+    } else if (event.key === 'End' && filtered.length > 0) {
+      event.preventDefault();
+      const last = filtered.length - 1;
+      userNavigatedRef.current = true;
+      setActiveIndex(last);
+      const element = optionRefs.current.get(filtered[last].id);
+      element?.scrollIntoView?.({ block: 'nearest' });
+      element?.focus();
+    }
+  }
+
+  const activeItem = activeIndex >= 0 ? filtered[activeIndex] : undefined;
+  const activeOptionId = activeItem ? `${listboxId}-option-${activeItem.id}` : undefined;
 
   return (
     <div className="flex min-w-0 max-w-full items-center gap-1.5">
       <div className="min-w-0 max-w-full sm:max-w-96">
-        <Popover
-          open={open}
-          onOpenChange={(nextOpen) => {
-            setOpen(nextOpen);
-            if (nextOpen) onOpen();
-            if (!nextOpen) setQuery('');
-          }}
-        >
+        <Popover open={open} onOpenChange={handleOpenChange}>
           <PopoverTrigger asChild>
-            <Button
-              variant="secondary"
-              className="max-w-full"
+            <button
+              type="button"
+              className="group flex min-h-(--control-height-md) w-full max-w-full cursor-pointer items-center gap-2 rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-3 text-left text-(length:--text-sm) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted sm:w-72"
               aria-label={`切换公开节点，当前 ${current.alias}，${current.online ? '在线' : '离线'}，${region}`}
             >
-              <span className="flex w-44 min-w-0 items-center gap-2 sm:w-64">
-                <span
-                  aria-hidden="true"
-                  className={`size-2 shrink-0 rounded-full ${current.online ? 'bg-success' : 'bg-danger'}`}
-                />
+              <span
+                aria-hidden="true"
+                className={`size-2 shrink-0 rounded-full ${onlineDotClass(current.online)}`}
+              />
+              <span className="flex min-w-0 flex-1 items-center gap-2">
                 <span className="min-w-0 truncate font-medium" title={current.alias}>
                   {current.alias}
                 </span>
-                <span
-                  className="hidden min-w-0 truncate text-text-secondary sm:inline"
-                  title={region}
-                >
-                  <CountryFlag code={current.country} className="mr-1" />
-                  {region}
-                </span>
+                {region && (
+                  <span
+                    className="hidden min-w-0 shrink items-center text-(length:--text-xs) text-text-secondary sm:inline-flex"
+                    title={region}
+                  >
+                    <CountryFlag code={current.country} className="mr-1 shrink-0" />
+                    <span className="truncate">{region}</span>
+                  </span>
+                )}
               </span>
-            </Button>
+              <ChevronDown
+                size={16}
+                strokeWidth={1.75}
+                className="shrink-0 text-text-muted transition-transform duration-(--duration-fast) ease-(--ease-standard) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                aria-hidden="true"
+              />
+            </button>
           </PopoverTrigger>
           <PopoverContent
             align="start"
+            sideOffset={6}
             aria-label="切换公开节点"
-            className="w-90 max-w-[calc(100vw-2rem)]"
-            style={{ padding: 10, borderRadius: 'calc(var(--radius-control) + 8px)' }}
+            className="w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0!"
+            onOpenAutoFocus={(event) => {
+              if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches) {
+                event.preventDefault();
+                searchInputRef.current?.focus();
+              }
+            }}
           >
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2">
-                <div className="min-w-0 flex-1">
-                  <SearchField
-                    label="搜索公开节点"
-                    hideLabel
-                    placeholder="搜索别名、分组或地区"
-                    value={query}
-                    onValueChange={setQuery}
-                  />
-                </div>
-                <Button
-                  variant={onlineOnly ? 'secondary' : 'ghost'}
-                  size="sm"
-                  aria-pressed={onlineOnly}
-                  onClick={() => setOnlineOnly((value) => !value)}
-                >
-                  仅看在线
-                </Button>
+            <div className="flex items-center gap-2 border-b border-border-subtle p-2.5">
+              <div className="min-w-0 flex-1">
+                <SearchField
+                  ref={searchInputRef}
+                  label="搜索公开节点"
+                  hideLabel
+                  placeholder="搜索别名、分组或地区"
+                  role="combobox"
+                  aria-expanded={open}
+                  aria-controls={listboxId}
+                  aria-activedescendant={activeOptionId}
+                  aria-autocomplete="list"
+                  value={query}
+                  onValueChange={(value) => {
+                    userNavigatedRef.current = false;
+                    setQuery(value);
+                  }}
+                  onKeyDown={handleSearchKeyDown}
+                />
               </div>
-              <div className="max-h-72 overflow-y-auto">
-                {filtered.length > 0 ? (
-                  <ul className="space-y-1" aria-label="公开节点列表">
-                    {filtered.map((item) => {
-                      const selected = item.id === current.id;
-                      const itemRegion = statusRegion(item);
-                      return (
-                        <li key={item.id}>
-                          <Link
-                            to={`/status/${encodeURIComponent(item.id)}${search}`}
-                            preventScrollReset
-                            className="flex min-h-14 w-full items-center justify-between gap-3 rounded-(--radius-control) px-3 py-2 text-left text-(length:--text-sm) hover:bg-surface-muted aria-[current=page]:bg-(--accent-subtle)"
-                            aria-current={selected ? 'page' : undefined}
-                            aria-label={`${item.alias}，${item.online ? '在线' : '离线'}，${statusNodeKind(item.kind)}${selected ? '，当前节点' : ''}`}
-                            onClick={(event) => {
-                              if (selected) event.preventDefault();
-                              setOpen(false);
-                              setQuery('');
-                            }}
-                          >
-                            <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                              <span
-                                className="truncate font-medium text-foreground"
-                                title={item.alias}
-                              >
-                                {item.alias}
-                              </span>
-                              <span
-                                className="truncate text-(length:--text-xs) font-normal text-text-secondary"
-                                title={`${item.group ? `${item.group} ` : ''}${itemRegion}`}
-                              >
-                                {item.group ? `${item.group} ` : ''}
-                                <CountryFlag code={item.country} className="mr-1" />
-                                {itemRegion}
-                              </span>
-                            </span>
-                            <span
-                              className={`flex shrink-0 items-center gap-1.5 text-(length:--text-xs) font-medium ${item.online ? 'text-success' : 'text-danger'}`}
-                            >
-                              <span
-                                aria-hidden="true"
-                                className="size-1.5 shrink-0 rounded-full bg-current"
-                              />
-                              {item.online ? '在线' : '离线'}
-                            </span>
-                          </Link>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="py-6 text-center text-(length:--text-xs) text-text-secondary">
-                    {directory ? '没有匹配的公开节点' : '尚未读取公开节点列表'}
-                  </p>
-                )}
-              </div>
+              <button
+                type="button"
+                aria-pressed={onlineOnly}
+                onClick={() => {
+                  userNavigatedRef.current = false;
+                  setOnlineOnly((value) => !value);
+                }}
+                className={`inline-flex min-h-(--control-height-md) shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) border px-2.5 text-(length:--text-xs) font-medium transition-colors duration-(--duration-fast) ${
+                  onlineOnly
+                    ? 'border-(--table-row-selected-border) bg-(--table-row-selected) text-foreground'
+                    : 'border-border bg-transparent text-text-secondary hover:border-border-strong hover:bg-(--navigation-hover) hover:text-foreground'
+                }`}
+              >
+                <span
+                  aria-hidden="true"
+                  className={`size-1.5 shrink-0 rounded-full ${onlineOnly ? 'bg-success' : 'bg-text-muted'}`}
+                />
+                仅看在线
+              </button>
             </div>
+            <PublicNodeSwitcherList
+              listboxId={listboxId}
+              directory={directory}
+              nodes={nodes}
+              filtered={filtered}
+              currentId={current.id}
+              query={query}
+              onlineOnly={onlineOnly}
+              loading={loading}
+              activeIndex={activeIndex}
+              onActiveIndexChange={(index) => {
+                userNavigatedRef.current = true;
+                setActiveIndex(index);
+              }}
+              onSelect={goToNode}
+              onRetry={onOpen}
+              onClearFilter={() => {
+                userNavigatedRef.current = false;
+                setQuery('');
+                setOnlineOnly(false);
+                searchInputRef.current?.focus();
+              }}
+              onListKeyDown={handleListKeyDown}
+              registerOptionRef={registerOptionRef}
+            />
           </PopoverContent>
         </Popover>
       </div>
@@ -221,24 +552,24 @@ export function PublicNodeSwitcherMenu({
           role="group"
           aria-label="相邻节点"
         >
-          <Button
-            variant="secondary"
-            size="sm"
+          <button
+            type="button"
             aria-label={`上一节点：${prevNode.alias}`}
             title={`上一节点：${prevNode.alias}`}
             onClick={() => goToNode(prevNode.id)}
+            className="inline-grid size-(--control-height-md) shrink-0 cursor-pointer place-items-center rounded-(--radius-control) border border-border bg-(--button-secondary-background) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted"
           >
-            <ChevronLeft size={15} aria-hidden="true" />
-          </Button>
-          <Button
-            variant="secondary"
-            size="sm"
+            <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
             aria-label={`下一节点：${nextNode.alias}`}
             title={`下一节点：${nextNode.alias}`}
             onClick={() => goToNode(nextNode.id)}
+            className="inline-grid size-(--control-height-md) shrink-0 cursor-pointer place-items-center rounded-(--radius-control) border border-border bg-(--button-secondary-background) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted"
           >
-            <ChevronRight size={15} aria-hidden="true" />
-          </Button>
+            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
         </div>
       )}
     </div>

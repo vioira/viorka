@@ -26,8 +26,22 @@ function tokenStatusTone(row: RegistrationToken, now: number): BadgeTone {
   return 'success';
 }
 
-export default function RegistrationTokens({ session }: { session: Session }) {
-  const [open, setOpen] = useState(false);
+export default function RegistrationTokens({
+  session,
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  session: Session;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const controlled = controlledOpen !== undefined;
+  const open = controlled ? controlledOpen : uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (!controlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   const list = useCursorList({
     enabled: open,
     fetchItems: listRegistrationTokens,
@@ -57,12 +71,14 @@ export default function RegistrationTokens({ session }: { session: Session }) {
         setOpen(value);
       }}
     >
-      <DialogTrigger asChild>
-        <Button variant="secondary">
-          <Server size={16} aria-hidden="true" />
-          批量注册
-        </Button>
-      </DialogTrigger>
+      {!controlled && (
+        <DialogTrigger asChild>
+          <Button variant="secondary">
+            <Server size={16} aria-hidden="true" />
+            批量注册
+          </Button>
+        </DialogTrigger>
+      )}
       <DialogContent title="批量注册令牌" className="[--dialog-width:min(760px,calc(100vw-2rem))]">
         <div className="space-y-4">
           <div className="flex flex-wrap justify-end gap-2">

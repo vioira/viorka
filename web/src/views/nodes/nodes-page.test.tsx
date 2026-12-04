@@ -1,13 +1,21 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
+import type { Session } from '@/api/auth';
 import type { Category } from '@/api/public-status';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import { BatchCategoryBar } from '@/components/node-classification';
 import NodeSummaryTable from '@/components/node-summary-table';
 import type { ListedNode } from '@/hooks/use-nodes';
 import NodeFilterBar from './components/NodeFilterBar';
 import NodeGroupedList from './components/NodeGroupedList';
 import { countNodeFacets, defaultNodeFilters } from './node-filters';
+
+const adminSession: Session = {
+  csrf_token: 'csrf-token',
+  expires_at: '2026-12-31T00:00:00Z',
+  user: { id: 'u1', username: 'admin', role: 'admin' },
+};
 
 const groupA: Category = { id: 'grp-a', kind: 'group', name: '日本生产', shared: true };
 const tag1: Category = { id: 'tag-1', kind: 'tag', name: 'CN2', shared: true };
@@ -279,5 +287,62 @@ describe('nodes refactored views', () => {
     expect(html).toContain('在线 1 / 1');
     expect(html).toContain('未分组');
     expect(html).toContain('在线 0 / 1');
+  });
+
+  it('renders BatchCategoryBar as a fixed floating dock with mobile dock clearance and omits markup when closed', () => {
+    const selected: ListedNode[] = [
+      {
+        id: 'n1',
+        name: '东京-01',
+        kind: 'vps',
+        state: 'online',
+        last_seen_at: '',
+        os: 'debian',
+        arch: 'amd64',
+        agent_version: '0.4.2',
+        categories: [groupA, tag1],
+      },
+    ];
+    const openHtml = renderToStaticMarkup(
+      <ToastStackProvider>
+        <BatchCategoryBar
+          open
+          session={adminSession}
+          selectedNodes={selected}
+          filteredCount={3}
+          catalog={{ revision: 1, items: [groupA, tag1] }}
+          onCatalogChange={vi.fn()}
+          onSelectAllFiltered={vi.fn()}
+          onClearSelection={vi.fn()}
+          onExitBatchMode={vi.fn()}
+          onChange={vi.fn()}
+        />
+      </ToastStackProvider>,
+    );
+    expect(openHtml).toContain('fixed');
+    expect(openHtml).toContain('--mobile-dock-offset');
+    expect(openHtml).toContain('已选 1 台');
+    expect(openHtml).toContain('全选 (3)');
+    expect(openHtml).toContain('分配分组');
+    expect(openHtml).toContain('管理标签');
+    expect(openHtml).toContain('aria-label="退出批量选择"');
+
+    const closedHtml = renderToStaticMarkup(
+      <ToastStackProvider>
+        <BatchCategoryBar
+          open={false}
+          session={adminSession}
+          selectedNodes={[]}
+          filteredCount={3}
+          catalog={{ revision: 1, items: [groupA, tag1] }}
+          onCatalogChange={vi.fn()}
+          onSelectAllFiltered={vi.fn()}
+          onClearSelection={vi.fn()}
+          onExitBatchMode={vi.fn()}
+          onChange={vi.fn()}
+        />
+      </ToastStackProvider>,
+    );
+    expect(closedHtml).not.toContain('批量节点操作');
   });
 });

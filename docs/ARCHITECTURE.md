@@ -63,7 +63,7 @@ viorka-agent (节点守护进程)
 前端位于 `web/`，采用 React 19 + TypeScript strict + Vite 8 + React Router 8 + Tailwind CSS 4 + Arc UI（`@uiarc`）：
 
 - **构建托管**：前后端分离构建，Go 服务通过 `VIORKA_WEB_DIR`（默认 `web/dist`）直接托管静态资源，不嵌入 Go 二进制。
-- **Web 页面**：总览（`/`）、节点列表与详情（`/nodes`、`/nodes/:nodeId`）、代理服务/中转线路/协议预设/共享出口（`/proxy/*`）、订阅用户/规则/模板/恢复核对（`/subscriptions/*`）、成员门户（`/member`）、任务中心与审计日志（`/operations/*`）、用户与角色（`/users`）、通知与告警（`/notification-settings`，管理员）、系统设置（`/settings`）、登录与邀请接受（`/login`、`/accept-invitation`）及匿名公开状态页（`/status/:nodeId?`）。
+- **Web 页面**：总览（`/`）、节点列表、公开状态页配置与详情（`/nodes`、`/nodes/public-status`、`/nodes/:nodeId`）、代理服务/中转线路/协议预设/共享出口（`/proxy/*`）、订阅用户/规则/模板/恢复核对（`/subscriptions/*`）、成员门户（`/member`）、任务中心与审计日志（`/operations/*`）、用户与角色（`/users`）、通知与告警（`/notification-settings`，管理员）、系统设置（`/settings`）、登录与邀请接受（`/login`、`/accept-invitation`）及匿名公开状态页（`/status/:nodeId?`）。
 - **实时通道分工**：
   - 已登录控制台统一使用 `GET /api/v1/ws`（子协议 `viorka.browser.v1`），在同一条连接上复用 白名单 JSON RPC 与业务/总览/任务/历史/实时指标订阅。
   - 公开状态页 `/status` 使用独立匿名 SSE `GET /api/v1/status/events`。

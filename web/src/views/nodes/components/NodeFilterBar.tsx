@@ -104,6 +104,15 @@ export default function NodeFilterBar({
   }, [tags, tagSearch]);
 
   const extraCount = [
+    filters.states.length > 1,
+    filters.kind !== 'all',
+    filters.country !== 'all',
+    filters.engine !== 'all',
+    filters.billing !== 'all',
+    filters.sharedOnly,
+  ].filter(Boolean).length;
+
+  const secondaryCount = [
     filters.kind !== 'all',
     filters.country !== 'all',
     filters.engine !== 'all',
@@ -115,7 +124,7 @@ export default function NodeFilterBar({
     filters.states.length +
     (filters.group !== 'all' ? 1 : 0) +
     filters.tags.length +
-    extraCount +
+    secondaryCount +
     (filters.sort !== 'default' ? 1 : 0);
 
   const active = hasActiveNodeFilters(filters);
@@ -213,10 +222,10 @@ export default function NodeFilterBar({
   return (
     <section
       aria-label="筛选条件"
-      className="space-y-3 rounded-(--radius-panel) border-[1px] border-border bg-surface p-3 sm:p-4"
+      className="space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-3 sm:p-4"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <div className="w-full min-w-0 sm:w-auto sm:min-w-52 sm:flex-1">
+        <div className="w-full min-w-0 lg:w-auto lg:min-w-48 lg:flex-1">
           <SearchField
             ref={searchRef}
             hideLabel
@@ -228,49 +237,7 @@ export default function NodeFilterBar({
           />
         </div>
 
-        <div className="hidden flex-wrap items-center gap-2 sm:flex">
-          <Popover>
-            <PopoverTrigger asChild>
-              <Button variant="secondary" disabled={disabled}>
-                <span>状态</span>
-                {filters.states.length > 0 ? (
-                  <Badge tone="info" pill>
-                    {filters.states.length}
-                  </Badge>
-                ) : (
-                  <ChevronDown size={15} className="text-text-muted" aria-hidden="true" />
-                )}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent align="start" className="w-56 p-3!">
-              <div className="space-y-2">
-                <p className="text-(length:--text-xs) font-medium text-text-secondary">
-                  连接状态（可多选）
-                </p>
-                <div className="space-y-1.5">
-                  {STATE_OPTIONS.map((opt) => (
-                    <div key={opt.value} className="flex items-center justify-between gap-2">
-                      <Checkbox
-                        label={opt.label}
-                        checked={filters.states.includes(opt.value)}
-                        onCheckedChange={(checked) => {
-                          const next =
-                            checked === true
-                              ? [...filters.states, opt.value]
-                              : filters.states.filter((s) => s !== opt.value);
-                          onChange({ ...filters, states: next });
-                        }}
-                      />
-                      <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
-                        {counts.states[opt.value]}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </PopoverContent>
-          </Popover>
-
+        <div className="hidden flex-wrap items-center gap-2 md:flex">
           <Popover open={groupOpen} onOpenChange={setGroupOpen}>
             <PopoverTrigger asChild>
               <Button variant="secondary" disabled={disabled}>
@@ -302,7 +269,7 @@ export default function NodeFilterBar({
                         onChange({ ...filters, group: item.id });
                         setGroupOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-(length:--text-xs) ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-(--radius-control) px-2.5 py-1.5 text-left text-(length:--text-xs) ${
                         filters.group === item.id
                           ? 'bg-(--accent-subtle) font-medium text-foreground'
                           : 'text-foreground hover:bg-surface-muted'
@@ -326,7 +293,7 @@ export default function NodeFilterBar({
                         onChange({ ...filters, group: g.id });
                         setGroupOpen(false);
                       }}
-                      className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-(length:--text-xs) ${
+                      className={`flex w-full items-center justify-between gap-2 rounded-(--radius-control) px-2.5 py-1.5 text-left text-(length:--text-xs) ${
                         filters.group === g.id
                           ? 'bg-(--accent-subtle) font-medium text-foreground'
                           : 'text-foreground hover:bg-surface-muted'
@@ -452,12 +419,20 @@ export default function NodeFilterBar({
                 )}
               </Button>
             </PopoverTrigger>
-            <PopoverContent align="start" className="w-80 p-4!">
-              <SecondaryFilterFields filters={filters} counts={counts} onChange={onChange} />
+            <PopoverContent
+              align="start"
+              className="max-h-[min(75dvh,32rem)] w-84 overflow-y-auto p-4!"
+            >
+              <SecondaryFilterFields
+                includeStates
+                filters={filters}
+                counts={counts}
+                onChange={onChange}
+              />
             </PopoverContent>
           </Popover>
 
-          <div className="w-48">
+          <div className="w-50">
             <Select
               hideLabel
               label="节点排序"
@@ -469,7 +444,7 @@ export default function NodeFilterBar({
           </div>
         </div>
 
-        <div className="sm:hidden">
+        <div className="md:hidden">
           <Drawer open={mobileOpen} onOpenChange={setMobileOpen}>
             <DrawerTrigger asChild>
               <Button variant="secondary" disabled={disabled}>
@@ -625,7 +600,7 @@ export default function NodeFilterBar({
             {chips.map((chip) => (
               <span
                 key={chip.key}
-                className="inline-flex items-center gap-1 rounded-lg border-[1px] border-border bg-surface-raised py-1 pr-1 pl-2.5 text-(length:--text-xs) text-foreground"
+                className="inline-flex items-center gap-1 rounded-(--radius-control) border-[1px] border-border bg-surface-raised py-1 pr-1 pl-2.5 text-(length:--text-xs) text-foreground"
               >
                 <span className="wrap-anywhere">{chip.label}</span>
                 <button
@@ -665,7 +640,7 @@ function OptionChip({
       type="button"
       aria-pressed={selected}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-lg border-[1px] px-2.5 py-1 text-(length:--text-xs) tabular-nums ${
+      className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1 text-(length:--text-xs) tabular-nums ${
         selected
           ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
           : 'border-border bg-surface text-text-secondary hover:bg-surface-muted hover:text-foreground'
@@ -677,16 +652,42 @@ function OptionChip({
 }
 
 function SecondaryFilterFields({
+  includeStates = false,
   filters,
   counts,
   onChange,
 }: {
+  includeStates?: boolean;
   filters: NodeFilterState;
   counts: NodeFacetCounts;
   onChange: (next: NodeFilterState) => void;
 }) {
   return (
     <div className="space-y-4">
+      {includeStates && (
+        <div className="space-y-1.5">
+          <span className="block text-(length:--text-xs) font-medium text-text-secondary">
+            连接状态（可多选）
+          </span>
+          <div className="grid grid-cols-2 gap-2">
+            {STATE_OPTIONS.map((opt) => (
+              <Checkbox
+                key={opt.value}
+                label={`${opt.label} (${counts.states[opt.value]})`}
+                checked={filters.states.includes(opt.value)}
+                onCheckedChange={(checked) => {
+                  const next =
+                    checked === true
+                      ? [...filters.states, opt.value]
+                      : filters.states.filter((s) => s !== opt.value);
+                  onChange({ ...filters, states: next });
+                }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="space-y-1.5">
         <span className="block text-(length:--text-xs) font-medium text-text-secondary">
           节点类型

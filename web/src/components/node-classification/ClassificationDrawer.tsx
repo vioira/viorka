@@ -48,6 +48,8 @@ export function ClassificationDrawer({
   onChange,
   onFilterByCategory,
   triggerLabel = '分组与标签',
+  open: controlledOpen,
+  onOpenChange,
 }: {
   session: Session;
   nodes: NodeRecord[];
@@ -56,16 +58,26 @@ export function ClassificationDrawer({
   onChange: () => void;
   onFilterByCategory?: (category: Category) => void;
   triggerLabel?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }) {
-  const [open, setOpen] = useState(false);
+  const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const controlled = controlledOpen !== undefined;
+  const open = controlled ? controlledOpen : uncontrolledOpen;
+  const setOpen = (next: boolean) => {
+    if (!controlled) setUncontrolledOpen(next);
+    onOpenChange?.(next);
+  };
   return (
     <Drawer open={open} onOpenChange={setOpen}>
-      <DrawerTrigger asChild>
-        <Button variant="secondary">
-          <Tag size={16} aria-hidden="true" />
-          {triggerLabel}
-        </Button>
-      </DrawerTrigger>
+      {!controlled && (
+        <DrawerTrigger asChild>
+          <Button variant="secondary">
+            <Tag size={16} aria-hidden="true" />
+            {triggerLabel}
+          </Button>
+        </DrawerTrigger>
+      )}
       <DrawerContent
         side="right"
         title="分组与标签"

@@ -52,7 +52,7 @@ export default function MemberTagPopover({
       </PopoverTrigger>
       <PopoverContent
         align={align}
-        className="w-[min(19rem,calc(100vw-24px))] p-0!"
+        className="w-[min(20rem,calc(100vw-24px))] p-0!"
         onClick={(event) => event.stopPropagation()}
       >
         {open && (

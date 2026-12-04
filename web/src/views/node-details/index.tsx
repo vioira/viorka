@@ -117,6 +117,7 @@ function NodePage({ id }: { id: string }) {
               online={node.state === 'online'}
               recoveryState={node.engine_recovery_state ?? 'unsupported'}
               singboxUsersCapable={node.singbox_users_capable === true}
+              refreshNode={() => refresh(true)}
             />
           )}
         </TabsContent>

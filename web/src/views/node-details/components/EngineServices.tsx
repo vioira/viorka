@@ -30,6 +30,7 @@ export default function EngineServices({
   online,
   recoveryState,
   singboxUsersCapable,
+  refreshNode,
   visible = true,
 }: {
   nodeId: string;
@@ -38,6 +39,7 @@ export default function EngineServices({
   online: boolean;
   recoveryState: EngineRecoveryState;
   singboxUsersCapable: boolean;
+  refreshNode: () => Promise<void>;
   visible?: boolean;
 }) {
   const session = useOutletContext<Session>();
@@ -336,6 +338,8 @@ export default function EngineServices({
                       <div className="flex flex-wrap justify-center gap-2">
                         <EngineInstallOperation
                           name={name}
+                          nodeId={nodeId}
+                          session={session}
                           title={`安装 ${name}`}
                           variant="primary"
                           description={`将为本节点下载并安装官方固定版本的 ${name} 托管实例，并校验摘要。同类第三方实例存在时会拒绝安装；没有服务时保持停止。`}
@@ -345,6 +349,7 @@ export default function EngineServices({
                             installEngine(nodeId, name, key, session, metering)
                           }
                           onDone={refresh}
+                          onEnvironmentChecked={refreshNode}
                         />
                         {session.user.role === 'admin' && recoveryState !== 'unsupported' && (
                           <EngineRecovery

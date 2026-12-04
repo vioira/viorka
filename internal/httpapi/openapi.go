@@ -406,6 +406,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "getNode":
 		errors = append(errors, 400, 404)
 		op.Description += "Returns persisted node inventory and the latest monitoring summary. Offline metrics are marked stale. No credentials or complete configuration are returned."
+	case "checkSingboxMetering":
+		errors = append(errors, 400, 404, 409, 429, 504)
+		op.Description += "Requests one management WebSocket reconnect on an idle node and waits up to 20 seconds for a fresh authenticated Agent handshake. Returns the sing-box shared-user capability saved from the new handshake. Running proxy processes continue. Full kernel and permission checks occur when metering is enabled."
 	case "deleteNode":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for observed engines, active relay references or non-engine revisions. Missing nodes return 404."
@@ -516,7 +519,8 @@ func operationSummary(id string) string {
 		"createNode":      "Create pending node and one-time enrollment token", "revokeEnrollment": "Revoke enrollment token",
 		"enrollAgent": "Enroll Agent", "agentChallenge": "Create Agent challenge", "agentSession": "Create Agent session",
 		"agentWebSocket": "Connect Agent WebSocket", "listNodes": "List nodes", "getNode": "Get node details", "deleteNode": "Delete node", "revokeNode": "Revoke node identity",
-		"createTask": "Submit node task", "getTask": "Get task", "listNodeTasks": "List tasks for a node", "events": "Subscribe to server events",
+		"checkSingboxMetering": "Recheck sing-box shared users capability",
+		"createTask":           "Submit node task", "getTask": "Get task", "listNodeTasks": "List tasks for a node", "events": "Subscribe to server events",
 	}[id]
 }
 

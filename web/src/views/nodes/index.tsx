@@ -1,8 +1,11 @@
-import { CheckSquare, ListFilter, RefreshCw } from 'lucide-react';
+import { CheckSquare, Ellipsis, Globe, ListFilter, RefreshCw, Server, Tag } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { Button } from '@/components/arc/button/button';
+import { type DropdownItem, DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
+import { ToolbarIconButton } from '@/components/arc/toolbar-icon-button/toolbar-icon-button';
+import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import EmptyStates from '@/components/empty-states';
 import {
   BatchCategoryBar,
@@ -44,6 +47,8 @@ export default function NodesPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchMode, setBatchMode] = useState(false);
+  const [catalogOpen, setCatalogOpen] = useState(false);
+  const [tokensOpen, setTokensOpen] = useState(false);
   const [now, setNow] = useState(0);
 
   useEffect(() => {
@@ -123,6 +128,11 @@ export default function NodesPage() {
     [navigate],
   );
 
+  const exitBatchMode = useCallback(() => {
+    setBatchMode(false);
+    setSelectedIds([]);
+  }, []);
+
   const renderCategoryEditor = useMemo(() => {
     if (!admin) return undefined;
     return (node: ListedNode) => (
@@ -136,23 +146,58 @@ export default function NodesPage() {
     );
   }, [admin, session, catalogState.catalog, catalogState.setCatalog, refreshAll]);
 
+  const adminMenuItems = useMemo<DropdownItem[]>(
+    () => [
+      {
+        label: batchActive ? '退出批量选择' : '批量选择节点',
+        icon: <CheckSquare size={16} strokeWidth={1.75} aria-hidden="true" />,
+        disabled: !data.loaded || filteredNodes.length === 0,
+        onSelect: () => {
+          if (batchActive) {
+            exitBatchMode();
+          } else {
+            setBatchMode(true);
+          }
+        },
+      },
+      {
+        label: '分组与标签',
+        icon: <Tag size={16} strokeWidth={1.75} aria-hidden="true" />,
+        separatorBefore: true,
+        onSelect: () => setCatalogOpen(true),
+      },
+      {
+        label: '批量注册令牌',
+        icon: <Server size={16} strokeWidth={1.75} aria-hidden="true" />,
+        onSelect: () => setTokensOpen(true),
+      },
+      {
+        label: '公开状态页',
+        icon: <Globe size={16} strokeWidth={1.75} aria-hidden="true" />,
+        separatorBefore: true,
+        onSelect: () => void navigate('/nodes/public-status'),
+      },
+    ],
+    [batchActive, data.loaded, exitBatchMode, filteredNodes.length, navigate],
+  );
+
   const filtersDisabled = !data.loaded || data.nodes.length === 0;
   const allStatesSelected = filters.states.length === 0;
 
   return (
     <div className="min-w-0 space-y-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div
           role="group"
           aria-label="节点状态快捷筛选"
-          className="flex w-full min-w-0 items-center gap-1.5 overflow-x-auto py-0.5 text-(length:--text-xs) sm:w-auto sm:max-w-full"
+          className="flex w-full min-w-0 items-center gap-1 overflow-x-auto py-0.5 text-(length:--text-xs) md:w-auto md:max-w-full"
         >
           <button
             type="button"
             aria-pressed={allStatesSelected}
             disabled={!data.loaded}
             onClick={() => updateFilters({ ...filters, states: [] })}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border-[1px] px-2.5 py-1 tabular-nums disabled:opacity-50 ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1.5 tabular-nums transition-colors duration-(--duration-fast) ease-(--ease-standard) disabled:opacity-50 motion-reduce:transition-none ${
               allStatesSelected
                 ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
                 : 'border-transparent text-text-secondary hover:bg-surface-muted hover:text-foreground'
@@ -162,7 +207,9 @@ export default function NodesPage() {
           </button>
           {data.loaded &&
             QUICK_STATES.map((item) => {
-              const pressed = filters.states.length === 1 && filters.states[0] === item.value;
+              const singleSelected =
+                filters.states.length === 1 && filters.states[0] === item.value;
+              const pressed = filters.states.includes(item.value);
               return (
                 <button
                   key={item.value}
@@ -172,10 +219,10 @@ export default function NodesPage() {
                   onClick={() =>
                     updateFilters({
                       ...filters,
-                      states: pressed ? [] : [item.value],
+                      states: singleSelected ? [] : [item.value],
                     })
                   }
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg border-[1px] px-2.5 py-1 tabular-nums disabled:opacity-50 ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1.5 tabular-nums transition-colors duration-(--duration-fast) ease-(--ease-standard) disabled:opacity-50 motion-reduce:transition-none ${
                     pressed
                       ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
                       : 'border-transparent text-text-secondary hover:bg-surface-muted hover:text-foreground'
@@ -190,58 +237,38 @@ export default function NodesPage() {
             })}
         </div>
 
-        <div className="flex w-full min-w-0 flex-wrap items-center gap-2 sm:ml-auto sm:w-auto sm:justify-end">
-          {admin && (
-            <Button
-              variant="secondary"
-              disabled={!data.loaded || filteredNodes.length === 0}
-              aria-pressed={batchActive}
-              onClick={() => {
-                if (batchActive) {
-                  setBatchMode(false);
-                  setSelectedIds([]);
-                } else {
-                  setBatchMode(true);
-                }
-              }}
+        <div className="flex w-full shrink-0 items-center gap-2 md:w-auto md:justify-end">
+          <Tooltip content="刷新节点">
+            <ToolbarIconButton
+              disabled={data.loading}
+              aria-label="刷新节点"
+              aria-busy={data.loading || undefined}
+              onClick={refreshAll}
             >
-              <CheckSquare size={16} aria-hidden="true" />
-              {batchActive ? '退出批量' : '批量选择'}
-            </Button>
-          )}
-          <Button
-            loading={data.loading}
-            variant="secondary"
-            disabled={data.loading}
-            onClick={refreshAll}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新节点
-          </Button>
+              <RefreshCw
+                size={16}
+                strokeWidth={1.75}
+                className={data.loading ? 'animate-spin motion-reduce:animate-none' : undefined}
+                aria-hidden="true"
+              />
+            </ToolbarIconButton>
+          </Tooltip>
           {admin && (
-            <ClassificationDrawer
-              session={session}
-              nodes={data.nodes}
-              catalog={catalogState.catalog}
-              onCatalogChange={catalogState.setCatalog}
-              onChange={refreshAll}
-              onFilterByCategory={(cat) => {
-                if (cat.kind === 'group') {
-                  updateFilters({ ...filters, group: cat.id });
-                } else {
-                  updateFilters({ ...filters, tags: [cat.id] });
-                }
-              }}
+            <DropdownMenu
+              label="更多"
+              icon={<Ellipsis size={16} strokeWidth={1.75} aria-hidden="true" />}
+              items={adminMenuItems}
             />
           )}
-          {admin && <RegistrationTokens session={session} />}
-          <GenerateEnrollment
-            session={session}
-            disabled={!admin}
-            triggerLabel="添加节点"
-            onCreated={data.created}
-            onViewNodes={() => updateFilters(clearNodeFilters(filters))}
-          />
+          <div className="ml-auto md:ml-0">
+            <GenerateEnrollment
+              session={session}
+              disabled={!admin}
+              triggerLabel="添加节点"
+              onCreated={data.created}
+              onViewNodes={() => updateFilters(clearNodeFilters(filters))}
+            />
+          </div>
         </div>
       </div>
 
@@ -255,58 +282,74 @@ export default function NodesPage() {
         onChange={updateFilters}
       />
 
-      {batchActive && (
-        <BatchCategoryBar
-          session={session}
-          selectedNodes={visibleSelectedNodes}
-          filteredCount={filteredNodes.length}
-          catalog={catalogState.catalog}
-          onCatalogChange={catalogState.setCatalog}
-          onSelectAllFiltered={() =>
-            setSelectedIds([...new Set([...selectedIds, ...filteredNodes.map((n) => n.id)])])
-          }
-          onClearSelection={() => setSelectedIds([])}
-          onExitBatchMode={() => {
-            setBatchMode(false);
-            setSelectedIds([]);
-          }}
-          onChange={refreshAll}
-        />
-      )}
-
-      {filters.view === 'grouped' && data.loaded && filteredNodes.length > 0 ? (
-        <NodeGroupedList
-          observe={data.observe}
-          nodes={filteredNodes}
-          categories={categories}
-          loaded={data.loaded}
-          loading={data.loading}
-          selectable={admin}
-          batchMode={batchActive}
-          selectedKeys={visibleSelectedIds}
-          onSelectionChange={setSelectedIds}
-          onEnterBatchMode={() => setBatchMode(true)}
-          onRowClick={openNodeDetails}
-          onFilterByGroup={toggleGroupFilter}
-          onFilterByTag={toggleTagFilter}
-          renderCategoryEditor={renderCategoryEditor}
-        />
-      ) : filters.view === 'grouped' && data.loaded && filteredNodes.length === 0 ? (
-        <section className="v-card">
-          <EmptyStates
-            headingLevel={3}
-            compact
-            variant={active ? 'no-results' : 'empty'}
-            title={active ? '没有匹配的节点' : '暂无节点'}
-            description={
-              active
+      <div className={batchActive ? 'pb-28 sm:pb-16' : undefined}>
+        {filters.view === 'grouped' && data.loaded && filteredNodes.length > 0 ? (
+          <NodeGroupedList
+            observe={data.observe}
+            nodes={filteredNodes}
+            categories={categories}
+            loaded={data.loaded}
+            loading={data.loading}
+            selectable={admin}
+            batchMode={batchActive}
+            selectedKeys={visibleSelectedIds}
+            onSelectionChange={setSelectedIds}
+            onEnterBatchMode={() => setBatchMode(true)}
+            onRowClick={openNodeDetails}
+            onFilterByGroup={toggleGroupFilter}
+            onFilterByTag={toggleTagFilter}
+            renderCategoryEditor={renderCategoryEditor}
+          />
+        ) : filters.view === 'grouped' && data.loaded && filteredNodes.length === 0 ? (
+          <section className="v-card">
+            <EmptyStates
+              headingLevel={3}
+              compact
+              variant={active ? 'no-results' : 'empty'}
+              title={active ? '没有匹配的节点' : '暂无节点'}
+              description={
+                active
+                  ? undefined
+                  : admin
+                    ? '添加节点后可查看资源与运行状态。'
+                    : '请联系管理员添加节点。'
+              }
+              action={
+                active ? (
+                  <Button
+                    variant="secondary"
+                    onClick={() => updateFilters(clearNodeFilters(filters))}
+                  >
+                    <ListFilter size={16} aria-hidden="true" />
+                    清除筛选
+                  </Button>
+                ) : undefined
+              }
+            />
+          </section>
+        ) : (
+          <NodeInventory
+            observe={data.observe}
+            nodes={filteredNodes}
+            loaded={data.loaded}
+            loading={data.loading}
+            selectable={admin}
+            batchMode={batchActive}
+            selectedKeys={visibleSelectedIds}
+            onSelectionChange={setSelectedIds}
+            onRowClick={openNodeDetails}
+            onFilterByGroup={toggleGroupFilter}
+            onFilterByTag={toggleTagFilter}
+            renderCategoryEditor={renderCategoryEditor}
+            emptyMessage={active ? '没有匹配的节点' : '暂无节点'}
+            emptyState={{
+              variant: active ? 'no-results' : 'empty',
+              description: active
                 ? undefined
                 : admin
                   ? '添加节点后可查看资源与运行状态。'
-                  : '请联系管理员添加节点。'
-            }
-            action={
-              active ? (
+                  : '请联系管理员添加节点。',
+              action: active ? (
                 <Button
                   variant="secondary"
                   onClick={() => updateFilters(clearNodeFilters(filters))}
@@ -314,40 +357,46 @@ export default function NodesPage() {
                   <ListFilter size={16} aria-hidden="true" />
                   清除筛选
                 </Button>
-              ) : undefined
-            }
+              ) : undefined,
+            }}
           />
-        </section>
-      ) : (
-        <NodeInventory
-          observe={data.observe}
-          nodes={filteredNodes}
-          loaded={data.loaded}
-          loading={data.loading}
-          selectable={admin}
-          batchMode={batchActive}
-          selectedKeys={visibleSelectedIds}
-          onSelectionChange={setSelectedIds}
-          onRowClick={openNodeDetails}
-          onFilterByGroup={toggleGroupFilter}
-          onFilterByTag={toggleTagFilter}
-          renderCategoryEditor={renderCategoryEditor}
-          emptyMessage={active ? '没有匹配的节点' : '暂无节点'}
-          emptyState={{
-            variant: active ? 'no-results' : 'empty',
-            description: active
-              ? undefined
-              : admin
-                ? '添加节点后可查看资源与运行状态。'
-                : '请联系管理员添加节点。',
-            action: active ? (
-              <Button variant="secondary" onClick={() => updateFilters(clearNodeFilters(filters))}>
-                <ListFilter size={16} aria-hidden="true" />
-                清除筛选
-              </Button>
-            ) : undefined,
-          }}
-        />
+        )}
+      </div>
+
+      {admin && (
+        <>
+          <BatchCategoryBar
+            open={batchActive}
+            session={session}
+            selectedNodes={visibleSelectedNodes}
+            filteredCount={filteredNodes.length}
+            catalog={catalogState.catalog}
+            onCatalogChange={catalogState.setCatalog}
+            onSelectAllFiltered={() =>
+              setSelectedIds([...new Set([...selectedIds, ...filteredNodes.map((n) => n.id)])])
+            }
+            onClearSelection={() => setSelectedIds([])}
+            onExitBatchMode={exitBatchMode}
+            onChange={refreshAll}
+          />
+          <ClassificationDrawer
+            open={catalogOpen}
+            onOpenChange={setCatalogOpen}
+            session={session}
+            nodes={data.nodes}
+            catalog={catalogState.catalog}
+            onCatalogChange={catalogState.setCatalog}
+            onChange={refreshAll}
+            onFilterByCategory={(cat) => {
+              if (cat.kind === 'group') {
+                updateFilters({ ...filters, group: cat.id });
+              } else {
+                updateFilters({ ...filters, tags: [cat.id] });
+              }
+            }}
+          />
+          <RegistrationTokens open={tokensOpen} onOpenChange={setTokensOpen} session={session} />
+        </>
       )}
     </div>
   );

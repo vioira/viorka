@@ -194,6 +194,20 @@ export async function getNode(id: string, signal?: AbortSignal): Promise<NodeRec
   return node;
 }
 
+export async function recheckSingboxMetering(
+  id: string,
+  session: Session,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  const result = await apiRequest<{ singbox_users_capable?: unknown } | null>(
+    `/nodes/${encodeURIComponent(id)}/singbox-metering-check`,
+    { method: 'POST', csrfToken: session.csrf_token, signal, timeoutMs: 25000 },
+  );
+  if (typeof result?.singbox_users_capable !== 'boolean')
+    throw new ApiError('环境检测结果格式无效，请重试。', 'invalid-response');
+  return result.singbox_users_capable;
+}
+
 export async function deleteNode(id: string, session: Session): Promise<void> {
   await apiRequest(`/nodes/${encodeURIComponent(id)}`, {
     method: 'DELETE',

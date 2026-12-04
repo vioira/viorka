@@ -1,3 +1,4 @@
+import { DismissableLayerBranch } from '@radix-ui/react-dismissable-layer';
 import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ToastStack, ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
@@ -12,10 +13,9 @@ ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <ToastStackProvider>
       <App />
-      <ToastStack
-        label="消息提示"
-        className="max-lg:bottom-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+var(--space-4))]!"
-      />
+      <DismissableLayerBranch>
+        <ToastStack label="消息提示" position="top-center" />
+      </DismissableLayerBranch>
     </ToastStackProvider>
   </React.StrictMode>,
 );

@@ -1,16 +1,19 @@
 .viewport { position: fixed; z-index: 60; bottom: var(--space-6); width: min(22.5rem, calc(100% - var(--space-8))); pointer-events: none; }
-.bottom-right { right: var(--space-6); }
-.bottom-left { left: var(--space-6); }
-.bottom-center { right: 0; left: 0; margin-inline: auto; }
+.bottom-right, .top-right { right: var(--space-6); }
+.bottom-left, .top-left { left: var(--space-6); }
+.bottom-center, .top-center { right: 0; left: 0; margin-inline: auto; }
 .contained { position: absolute; z-index: 2; bottom: var(--space-4); }
-.contained.bottom-right { right: var(--space-4); }
-.contained.bottom-left { left: var(--space-4); }
-@media (max-width: 30rem) { .viewport:not(.contained) { right: 0; bottom: var(--space-4); left: 0; margin-inline: auto; } }
+.viewport[data-edge="top"] { top: calc(env(safe-area-inset-top, 0px) + var(--space-4)); bottom: auto; }
+.contained[data-edge="top"] { top: var(--space-4); bottom: auto; }
+.contained.bottom-right, .contained.top-right { right: var(--space-4); }
+.contained.bottom-left, .contained.top-left { left: var(--space-4); }
+@media (max-width: 30rem) { .viewport:not(.contained)[data-edge="bottom"] { right: 0; bottom: var(--space-4); left: 0; margin-inline: auto; } }
 
-/* Toasts hang from the bottom of the list. Its height covers the gaps between open toasts, so hover survives the space between them. */
+/* The list height covers the gaps between open toasts, so hover survives the space between them. */
 .list { position: relative; margin: 0; padding: 0; list-style: none; pointer-events: auto; }
 /* Tucked toasts scale from their top edge, so exactly the peek shows above the toast in front. */
 .item { position: absolute; right: 0; bottom: 0; left: 0; transform-origin: 50% 0; }
+.viewport[data-edge="top"] .item { top: 0; bottom: auto; transform-origin: 50% 100%; }
 .card { position: absolute; inset: 0; overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); color: var(--foreground); box-shadow: var(--shadow-raised); container-type: inline-size; touch-action: pan-y; -webkit-tap-highlight-color: transparent; transition: background-color var(--duration-standard) var(--ease-standard), border-color var(--duration-standard) var(--ease-standard); }
 .item[data-front="true"] .card, .item[data-expanded="true"] .card { box-shadow: var(--shadow-floating); }
 /* Tucked toasts sit a step back in tone as well as scale. */

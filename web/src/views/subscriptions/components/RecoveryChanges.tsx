@@ -1,72 +1,79 @@
 import type { RecoveryChange } from '@/api/subscriptions';
-import DataTable from '@/components/data-table';
+import DataTable, { type DataColumn } from '@/components/data-table';
+
+type RecoveryChangeRow = RecoveryChange & { id: string } & Record<string, unknown>;
+
+const columns: DataColumn<RecoveryChangeRow>[] = [
+  {
+    key: 'resource',
+    label: '对象',
+    sortable: false,
+    render: (value) => (
+      <span className="font-medium text-foreground wrap-anywhere">{String(value)}</span>
+    ),
+  },
+  {
+    key: 'field',
+    label: '字段',
+    sortable: false,
+    render: (value) => (
+      <span className="font-mono text-(length:--text-xs) text-text-secondary wrap-anywhere">
+        {String(value)}
+      </span>
+    ),
+  },
+  {
+    key: 'before',
+    label: '面板记录',
+    sortable: false,
+    render: (value) => {
+      const text = String(value);
+      return (
+        <span
+          className={`whitespace-pre-wrap break-all font-mono text-(length:--text-xs) ${
+            text ? 'text-text-secondary' : 'text-text-muted'
+          }`}
+        >
+          {text || '未设置'}
+        </span>
+      );
+    },
+  },
+  {
+    key: 'after',
+    label: '节点当前配置',
+    sortable: false,
+    render: (value) => {
+      const text = String(value);
+      return (
+        <span
+          className={`whitespace-pre-wrap break-all font-mono text-(length:--text-xs) ${
+            text ? 'font-medium text-accent' : 'text-text-muted'
+          }`}
+        >
+          {text || '未设置'}
+        </span>
+      );
+    },
+  },
+];
 
 export default function RecoveryChanges({ changes }: { changes: RecoveryChange[] }) {
+  const rows: RecoveryChangeRow[] = changes.map((change, index) => ({
+    ...change,
+    id: `${change.resource}:${change.field}:${index}`,
+  }));
+
   return (
     <div className="min-w-0">
-      {/* Desktop / Tablet 4-column diff table */}
-      <div className="hidden sm:block">
-        <DataTable
-          caption="配置差异"
-          rows={changes.map((change) => ({ ...change, id: `${change.resource}:${change.field}` }))}
-          rowKey="id"
-          emptyMessage="没有字段变化"
-          columns={[
-            { key: 'resource', label: '对象', sortable: false },
-            { key: 'field', label: '字段', sortable: false },
-            ...(['before', 'after'] as const).map((key) => ({
-              key,
-              label: key === 'before' ? '面板记录' : '节点当前配置',
-              sortable: false,
-              render: (value: unknown) => (
-                <span
-                  className={`whitespace-pre-wrap break-all font-mono text-(length:--text-xs) ${
-                    key === 'after' ? 'font-medium text-accent' : ''
-                  }`}
-                >
-                  {String(value) || '未设置'}
-                </span>
-              ),
-            })),
-          ]}
-        />
-      </div>
-
-      {/* Mobile per-field comparison blocks */}
-      <div className="sm:hidden">
-        {changes.length === 0 ? (
-          <p className="rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40 px-3.5 py-3 text-(length:--text-xs) text-text-secondary">
-            没有字段变化
-          </p>
-        ) : (
-          <section className="space-y-2.5" aria-label="配置差异">
-            {changes.map((change) => (
-              <div
-                key={`${change.resource}:${change.field}`}
-                className="space-y-2 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40 p-3 text-(length:--text-xs)"
-              >
-                <div className="font-medium text-foreground wrap-anywhere">
-                  {change.resource} / <span className="font-mono">{change.field}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-2">
-                  <div className="min-w-0 rounded-lg border-[1px] border-border-subtle bg-surface p-2">
-                    <p className="text-text-secondary">面板记录</p>
-                    <p className="mt-0.5 whitespace-pre-wrap break-all font-mono text-foreground">
-                      {change.before || '未设置'}
-                    </p>
-                  </div>
-                  <div className="min-w-0 rounded-lg border-[1px] border-(--table-row-selected-border) bg-(--accent-subtle) p-2">
-                    <p className="text-text-secondary">节点当前配置</p>
-                    <p className="mt-0.5 whitespace-pre-wrap break-all font-mono font-medium text-foreground">
-                      {change.after || '未设置'}
-                    </p>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </section>
-        )}
-      </div>
+      <DataTable
+        caption="配置差异"
+        rows={rows}
+        rowKey="id"
+        loaded
+        emptyMessage="没有字段变化"
+        columns={columns}
+      />
     </div>
   );
 }

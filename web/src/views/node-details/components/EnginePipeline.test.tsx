@@ -9,7 +9,7 @@ import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
 import EngineServiceTable from './EngineServiceTable';
 import { engineDraftChanges } from './engine-draft-diff';
-import { singboxMeteringBlock } from './SingboxMeteringControl';
+import SingboxMeteringControl, { singboxMeteringBlock } from './SingboxMeteringControl';
 
 const session: Session = {
   user: { id: 'u1', username: 'admin', role: 'admin' },
@@ -212,7 +212,7 @@ describe('EnginePipeline', () => {
 });
 
 describe('引擎状态与操作边界', () => {
-  it.each(['sing-box', 'xray', 'realm'])('%s 归属冲突时显示核对和恢复入口', (name) => {
+  it.each(['sing-box', 'xray', 'realm'])('%s 归属冲突时显示核对、恢复和排查入口', (name) => {
     const engine = {
       ...baseEngine,
       name,
@@ -255,12 +255,33 @@ describe('引擎状态与操作边界', () => {
     expect(html).toContain('托管归属待确认');
     expect(html).toContain('核对引擎');
     expect(html).toContain('恢复托管引擎');
+    expect(html).toContain('排查归属冲突');
     expect(html).toContain('节点尚无发布配置');
     expect(html).toContain('尚未发布配置');
     expect(html).not.toContain('启动引擎');
     expect(html).not.toContain('节点已确认 r0');
     expect(html).not.toContain('已同步');
     expect(html).toMatch(/<button[^>]*disabled[^>]*>.*?审查并发布/s);
+  });
+  it.each([
+    ['admin', 'engine_external', true],
+    ['admin', 'engine_result_unknown', false],
+    ['operator', 'engine_external', false],
+  ] as const)('离线时按角色 %s 和冲突状态 %s 展示本地排查', (role, lastError, visible) => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineRuntime
+          engine={{ ...baseEngine, last_error: lastError, status: 'unknown' }}
+          session={{ ...session, user: { ...session.user, role } }}
+          online={false}
+          recoveryState="disconnected"
+          dirty={false}
+          canEdit
+          refresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html.includes('排查归属冲突')).toBe(visible);
   });
   it.each([
     ['面板已有草稿', false, 'ready', 'admin', false],
@@ -365,16 +386,14 @@ describe('发布差异', () => {
   const meteringEngine = { ...baseEngine, version: '1.14.4', singbox_users_capable: true };
 
   it('只为已安装 sing-box 的管理员显示计量开关，并反映确认后的状态', () => {
-    function runtime(engine: EngineRecord, role: Session['user']['role']) {
+    function runtime(engine: EngineRecord, role: Session['user']['role'], online = true) {
       return renderToStaticMarkup(
         <ToastStackProvider>
-          <EngineRuntime
+          <SingboxMeteringControl
             engine={engine}
             session={{ ...session, user: { ...session.user, role } }}
-            online
-            recoveryState="ready"
+            online={online}
             dirty={false}
-            canEdit
             refresh={async () => {}}
           />
         </ToastStackProvider>,
@@ -383,15 +402,40 @@ describe('发布差异', () => {
     const off = runtime(meteringEngine, 'admin');
     expect(off).toMatch(/<button(?=[^>]*role="switch")(?=[^>]*aria-checked="false")/);
     expect(off).toContain('未启用');
+    expect(off).not.toContain('nft --version');
+    const unavailable = { ...meteringEngine, singbox_users_capable: false };
+    const blocked = runtime(unavailable, 'admin');
+    expect(blocked).toMatch(/<button(?=[^>]*role="switch")(?=[^>]*disabled)/);
+    expect(blocked).toContain('nft --version');
+    expect(blocked).toContain('sudo apt install nftables');
+    expect(blocked).toContain('安装后点击「重新检测环境」');
+    expect(blocked).toMatch(/<button[^>]*type="button"[^>]*>(?:(?!<\/button>).)*重新检测环境/s);
+    expect(blocked).toContain('默认配置已满足要求');
+    expect(blocked).toContain('若检测后仍无法勾选');
+    expect(blocked).toContain('telemetry_v3');
+    expect(runtime(unavailable, 'admin', false)).not.toContain('nft --version');
+    expect(runtime(unavailable, 'operator')).not.toContain('nft --version');
     const on = runtime({ ...meteringEngine, singbox_metering: true }, 'admin');
     expect(on).toMatch(
       /<button(?=[^>]*role="switch")(?=[^>]*aria-checked="true")(?=[^>]*disabled)/,
     );
     expect(on).toContain('已启用');
     expect(runtime(meteringEngine, 'operator')).not.toContain('role="switch"');
-    expect(runtime({ ...meteringEngine, name: 'xray' }, 'admin')).not.toContain(
-      '共享开户与按用户计量',
+    const card = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineRuntime
+          engine={meteringEngine}
+          session={session}
+          online
+          recoveryState="ready"
+          dirty={false}
+          canEdit
+          refresh={async () => {}}
+        />
+      </ToastStackProvider>,
     );
+    expect(card).toContain('更多操作');
+    expect(card).not.toContain('role="switch"');
   });
 
   it('只在草稿未变且节点已确认配置时允许修改计量设置', () => {

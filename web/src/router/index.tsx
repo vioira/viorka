@@ -21,6 +21,7 @@ import ProxyServicesPage from '@/views/proxy-services';
 import PublicStatus from '@/views/public-status';
 import RelayRoutesPage from '@/views/relay-routes';
 import SettingsPage from '@/views/settings';
+import StatusPageSettings from '@/views/status-page-settings';
 import SubscriptionsLayout from '@/views/subscriptions';
 import MemberDetailPage from '@/views/subscriptions/MemberDetailPage';
 import MembersWorkbenchPage from '@/views/subscriptions/MembersWorkbenchPage';
@@ -84,6 +85,16 @@ export const router = createBrowserRouter([
         children: [
           { index: true, Component: HomePage },
           { path: 'nodes', Component: NodesPage },
+          {
+            path: 'nodes/public-status',
+            Component: StatusPageSettings,
+            handle: {
+              headerBreadcrumb: true,
+              hideMobileDock: true,
+              backTo: '/nodes',
+              backLabel: '节点',
+            } satisfies PanelRouteHandle,
+          },
           {
             path: 'nodes/:nodeId',
             Component: NodeDetailsPage,

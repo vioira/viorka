@@ -202,6 +202,14 @@ func (s *Store) Node(ctx context.Context, id string) (inventory.Node, error) {
 	return nodes[0], err
 }
 
+const nodeUnfinishedTasks = `SELECT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND state IN ('queued','dispatched','accepted','running'))`
+
+func (s *Store) NodeHasUnfinishedTasks(ctx context.Context, node string) (bool, error) {
+	var busy bool
+	err := s.db.QueryRowContext(ctx, nodeUnfinishedTasks, node).Scan(&busy)
+	return busy, err
+}
+
 // DeleteNode removes Panel records only. Acquire the write lock before checking
 // dependencies so task creation and deletion cannot race past each other.
 // Cascades remove credentials, challenges, sessions, tasks and metric history;
@@ -224,7 +232,7 @@ func (s *Store) DeleteNode(ctx context.Context, actor, id string) error {
 		return auth.ErrNotFound
 	}
 	var busy, referenced bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND state IN ('queued','dispatched','accepted','running'))`, id).Scan(&busy); err != nil {
+	if err = tx.QueryRowContext(ctx, nodeUnfinishedTasks, id).Scan(&busy); err != nil {
 		return err
 	}
 	if busy {

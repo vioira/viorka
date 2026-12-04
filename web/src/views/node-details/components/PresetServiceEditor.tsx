@@ -15,6 +15,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
+import { singboxMeteringUnavailable } from './SingboxMeteringHelp';
 
 const sharedShadowsocksMethods = [
   'aes-128-gcm',
@@ -88,6 +89,7 @@ export default function PresetServiceEditor({
   const listenPortId = useId();
   const publicPortId = useId();
   const [value, setValue] = useState(service);
+  const [sharedPreference, setSharedPreference] = useState(service.shared_users);
   const [followPresetName, setFollowPresetName] = useState(!editing);
   const [followListenHost, setFollowListenHost] = useState(!editing);
   const [followPublicHost, setFollowPublicHost] = useState(!editing);
@@ -128,6 +130,9 @@ export default function PresetServiceEditor({
       : administrator &&
         capabilities.singbox_users_capable === true &&
         capabilities.singbox_metering === true);
+  const sharedUsers = editing
+    ? service.shared_users
+    : supportsShared && (sharedPreference ?? (engine === 'sing-box' && mayCreateShared));
   let sharedDescription = '凭据模式在创建入口时确定。';
   if (!editing) {
     if (engine === 'xray') {
@@ -135,9 +140,9 @@ export default function PresetServiceEditor({
         ? '每个订阅用户使用独立 UUID，分别统计用量。'
         : '此 Agent 未声明 Xray 共享开户能力。';
     } else if (!capabilities.singbox_users_capable) {
-      sharedDescription = '此 Agent 未声明 sing-box 共享开户能力。';
+      sharedDescription = `${singboxMeteringUnavailable}请在「更多操作」的「共享开户与按用户计量」中查看环境要求。`;
     } else if (!capabilities.singbox_metering) {
-      sharedDescription = '请先在引擎设置中启用共享开户与按用户计量。';
+      sharedDescription = '请先在「更多操作」中启用「共享开户与按用户计量」。';
     } else {
       sharedDescription =
         '分别统计每位用户的用量。授权批次生效时会重启当前实例，并中断该实例的现有连接。';
@@ -152,7 +157,7 @@ export default function PresetServiceEditor({
       : '';
   const ready =
     preset !== null && !presetIssue(preset, engine, capabilities) && !selectionIssue(preset);
-  const sharedChoiceValid = editing || !value.shared_users || mayCreateShared;
+  const sharedChoiceValid = editing || !sharedUsers || mayCreateShared;
   const targetOverridden = value.target_override !== undefined || value.sni_override !== undefined;
   const needsRealityVerify = preset?.config.protocol === 'vless' && !serverName;
 
@@ -248,6 +253,7 @@ export default function PresetServiceEditor({
             }
             onSave({
               ...value,
+              shared_users: sharedUsers || undefined,
               certificate_source: quic ? certSource : undefined,
               certificate_id: quic ? (value.certificate_id ?? '').trim() : undefined,
               name: value.name.trim(),
@@ -286,15 +292,13 @@ export default function PresetServiceEditor({
               }}
             />
 
-            {supportsShared && (engine === 'xray' || administrator || value.shared_users) && (
+            {supportsShared && (engine === 'xray' || administrator || sharedUsers) && (
               <Checkbox
                 label="使用个人凭据共享入口"
                 description={sharedDescription}
-                checked={value.shared_users === true}
-                disabled={editing || (!mayCreateShared && !value.shared_users)}
-                onCheckedChange={(checked) =>
-                  setValue({ ...value, shared_users: checked === true })
-                }
+                checked={sharedUsers === true}
+                disabled={editing || (!mayCreateShared && !sharedUsers)}
+                onCheckedChange={(checked) => setSharedPreference(checked === true)}
               />
             )}
             <Input

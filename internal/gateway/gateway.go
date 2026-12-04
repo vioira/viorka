@@ -31,25 +31,27 @@ type Repository interface {
 	Heartbeat(context.Context, string) error
 	HeartbeatTimeout(context.Context) (time.Duration, error)
 	Claim(context.Context, string) (*v1.TaskDispatch, error)
+	NodeHasUnfinishedTasks(context.Context, string) (bool, error)
 	Reply(context.Context, string, string, v1.TaskReply) error
 }
 type Gateway struct {
-	probes             map[string]*probeSession
-	telemetryStatus    map[string]telemetryStatus
-	demands            *monitoring.Demands
-	demandWake         map[string]chan struct{}
-	telemetryNodes     map[string]bool
-	telemetry          *monitoring.TelemetryIngress
-	events             *realtime.Hub
-	recorder           *monitoring.TelemetryRecorder
-	repo               Repository
-	auth               *auth.Agents
-	mu                 sync.Mutex
-	connections        map[string]context.CancelFunc
-	settingsWake       map[string]chan struct{}
-	forgetOnDisconnect map[string]bool
-	closed             bool
-	wg                 sync.WaitGroup
+	probes                map[string]*probeSession
+	telemetryStatus       map[string]telemetryStatus
+	demands               *monitoring.Demands
+	demandWake            map[string]chan struct{}
+	telemetryNodes        map[string]bool
+	telemetry             *monitoring.TelemetryIngress
+	events                *realtime.Hub
+	recorder              *monitoring.TelemetryRecorder
+	repo                  Repository
+	auth                  *auth.Agents
+	mu                    sync.Mutex
+	connections           map[string]context.CancelFunc
+	settingsWake          map[string]chan struct{}
+	singboxMeteringChecks map[string]*singboxMeteringCheck
+	forgetOnDisconnect    map[string]bool
+	closed                bool
+	wg                    sync.WaitGroup
 }
 
 func New(repo Repository, a *auth.Agents) *Gateway {
@@ -57,7 +59,7 @@ func New(repo Repository, a *auth.Agents) *Gateway {
 	if source, ok := repo.(realtime.Source); ok {
 		events = source.Events()
 	}
-	g := &Gateway{probes: map[string]*probeSession{}, telemetryStatus: map[string]telemetryStatus{}, demandWake: map[string]chan struct{}{}, telemetryNodes: map[string]bool{}, events: events, repo: repo, auth: a, connections: map[string]context.CancelFunc{}, settingsWake: map[string]chan struct{}{}, forgetOnDisconnect: map[string]bool{}}
+	g := &Gateway{probes: map[string]*probeSession{}, telemetryStatus: map[string]telemetryStatus{}, demandWake: map[string]chan struct{}{}, telemetryNodes: map[string]bool{}, events: events, repo: repo, auth: a, connections: map[string]context.CancelFunc{}, settingsWake: map[string]chan struct{}{}, singboxMeteringChecks: map[string]*singboxMeteringCheck{}, forgetOnDisconnect: map[string]bool{}}
 	g.demands = monitoring.NewDemands(g.notifyDemand)
 	return g
 }
@@ -97,10 +99,14 @@ func (g *Gateway) Revoke(id string) {
 	if cancel := g.connections[id]; cancel != nil {
 		cancel()
 	}
+	g.finishSingboxMeteringCheckLocked(id, ErrSingboxCheckOffline)
 }
 func (g *Gateway) Close() {
 	g.mu.Lock()
 	g.closed = true
+	for node := range g.singboxMeteringChecks {
+		g.finishSingboxMeteringCheckLocked(node, ErrSingboxCheckOffline)
+	}
 	for _, cancel := range g.connections {
 		cancel()
 	}
@@ -354,6 +360,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			return
 		}
 	}
+	g.completeSingboxMeteringCheck(node, settingsWake)
 	renewalEnabled := g.auth.SupportsSessionRenewal() && slices.Contains(h.Capabilities, v1.SessionRenewalCapability) &&
 		(!slices.Contains(h.Capabilities, v1.TelemetryCapability) || telemetry != nil)
 	var renewal gatewaySessionRenewal
@@ -422,6 +429,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			}
 		case <-settingsWake:
 			if refreshOrigin() {
+				return
+			}
+			if g.shouldReconnectForSingbox(node, settingsWake, &windowProbes) {
+				_ = conn.Close(websocket.StatusServiceRestart, "refresh agent capabilities")
 				return
 			}
 			if telemetry != nil {

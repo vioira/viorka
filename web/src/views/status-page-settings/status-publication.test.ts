@@ -2,15 +2,20 @@ import { describe, expect, it } from 'vitest';
 import type { NodeRecord } from '@/api/nodes';
 import type { Category, Publication } from '@/api/public-status';
 import {
+  collectPoolGroups,
   countInvalidDraftNodes,
+  formatChangeSummary,
   fromPublicationNodes,
   isPublicationDirty,
   MAX_ALIAS_LENGTH,
+  matchesDraftSearch,
   matchesPoolFilter,
   moveDraftNode,
   sortDraftNodesByAlias,
+  sortDraftNodesByGroup,
   sortDraftNodesOnlineFirst,
   splitNodeCategories,
+  summarizeDraftChanges,
   toPublicationNodes,
   validateAlias,
 } from './status-publication';
@@ -41,7 +46,7 @@ describe('status-publication helpers', () => {
     expect(validateAlias('节'.repeat(MAX_ALIAS_LENGTH + 1))).toContain(`${MAX_ALIAS_LENGTH}`);
   });
 
-  it('converts between Publication nodes and DraftNode and tracks dirty state', () => {
+  it('tracks dirty state and summarizes added, removed, renamed and reordered diffs', () => {
     const saved: Publication = {
       revision: 3,
       enabled: true,
@@ -51,33 +56,39 @@ describe('status-publication helpers', () => {
       ],
     };
     const drafts = fromPublicationNodes(saved.nodes);
-    expect(drafts).toEqual([
-      { id: 'n1', alias: '节点一' },
-      { id: 'n2', alias: '节点二' },
-    ]);
     expect(isPublicationDirty(saved, drafts)).toBe(false);
     expect(toPublicationNodes(drafts)).toEqual(drafts);
+    expect(summarizeDraftChanges(saved, drafts)).toEqual({
+      dirty: false,
+      added: 0,
+      removed: 0,
+      renamed: 0,
+      reordered: false,
+    });
 
-    expect(
-      isPublicationDirty(saved, [
-        { id: 'n1', alias: '节点一改' },
-        { id: 'n2', alias: '节点二' },
-      ]),
-    ).toBe(true);
+    const renamedAndAdded = summarizeDraftChanges(saved, [
+      { id: 'n2', alias: '节点二' },
+      { id: 'n1', alias: '节点一改' },
+      { id: 'n3', alias: '节点三' },
+    ]);
+    expect(renamedAndAdded).toEqual({
+      dirty: true,
+      added: 1,
+      removed: 0,
+      renamed: 1,
+      reordered: true,
+    });
+    expect(formatChangeSummary(renamedAndAdded)).toBe('新增 1 台，修改 1 个别名，调整顺序');
 
-    expect(
-      isPublicationDirty(saved, [
-        { id: 'n1', alias: '节点一' },
-        { id: 'n2', alias: '节点二' },
-      ]),
-    ).toBe(false);
-
-    expect(
-      isPublicationDirty(saved, [
-        { id: 'n2', alias: '节点二' },
-        { id: 'n1', alias: '节点一' },
-      ]),
-    ).toBe(true);
+    const removedOnly = summarizeDraftChanges(saved, [{ id: 'n2', alias: '节点二' }]);
+    expect(removedOnly).toEqual({
+      dirty: true,
+      added: 0,
+      removed: 1,
+      renamed: 0,
+      reordered: false,
+    });
+    expect(formatChangeSummary(removedOnly)).toBe('移除 1 台');
   });
 
   it('counts invalid draft entries accurately', () => {
@@ -85,12 +96,12 @@ describe('status-publication helpers', () => {
       countInvalidDraftNodes([
         { id: 'n1', alias: 'OK' },
         { id: 'n2', alias: '' },
-        { id: 'n3', alias: '' },
+        { id: 'n3', alias: ' ' },
       ]),
     ).toBe(2);
   });
 
-  it('reorders and sorts draft nodes predictably', () => {
+  it('reorders and sorts draft nodes by alias, state, and group', () => {
     const items = [
       { id: 'c', alias: '新加坡' },
       { id: 'a', alias: '东京' },
@@ -101,14 +112,29 @@ describe('status-publication helpers', () => {
     expect(sortDraftNodesByAlias(items).map((n) => n.id)).toEqual(['b', 'a', 'c']);
 
     const nodeMap = new Map<string, NodeRecord>([
-      ['a', makeNode({ id: 'a', state: 'offline' })],
-      ['b', makeNode({ id: 'b', state: 'online' })],
-      ['c', makeNode({ id: 'c', state: 'pending' })],
+      [
+        'a',
+        makeNode({
+          id: 'a',
+          state: 'offline',
+          categories: [{ id: 'g-priv', kind: 'group', name: '内部分组', shared: false }],
+        }),
+      ],
+      [
+        'b',
+        makeNode({
+          id: 'b',
+          state: 'online',
+          categories: [{ id: 'g-pub', kind: 'group', name: '亚太节点', shared: true }],
+        }),
+      ],
+      ['c', makeNode({ id: 'c', state: 'pending', categories: [] })],
     ]);
     expect(sortDraftNodesOnlineFirst(items, nodeMap).map((n) => n.id)).toEqual(['b', 'a', 'c']);
+    expect(sortDraftNodesByGroup(items, nodeMap).map((n) => n.id)).toEqual(['b', 'a', 'c']);
   });
 
-  it('splits shared and unshared categories and filters pool nodes', () => {
+  it('collects pool groups and filters pool and draft nodes', () => {
     const categories: Category[] = [
       { id: 'g1', kind: 'group', name: '生产线路', shared: true },
       { id: 't1', kind: 'tag', name: 'CN2', shared: true },
@@ -119,17 +145,33 @@ describe('status-publication helpers', () => {
     expect(split.privateGroup).toBeUndefined();
     expect(split.publicTags.map((t) => t.name)).toEqual(['CN2']);
 
-    const node = makeNode({
+    const nodeJP = makeNode({
       id: 'n-jp',
       name: 'JP-Tokyo',
       state: 'online',
       location: { country_code: 'JP', subdivision: '', city: 'Tokyo' },
       categories,
     });
+    const nodeUngrouped = makeNode({
+      id: 'n-us',
+      name: 'US-LA',
+      state: 'offline',
+      categories: [],
+    });
+
+    const summary = collectPoolGroups([nodeJP, nodeUngrouped]);
+    expect(summary.groups).toEqual([{ id: 'g1', name: '生产线路', shared: true, count: 1 }]);
+    expect(summary.ungroupedCount).toBe(1);
+
     const selected = new Set(['n-jp']);
-    expect(matchesPoolFilter(node, '', 'all', selected)).toBe(true);
-    expect(matchesPoolFilter(node, '', 'unselected', selected)).toBe(false);
-    expect(matchesPoolFilter(node, '生产', 'online', new Set())).toBe(true);
-    expect(matchesPoolFilter(node, '美国', 'all', new Set())).toBe(false);
+    expect(matchesPoolFilter(nodeJP, '', 'all', selected, 'all')).toBe(true);
+    expect(matchesPoolFilter(nodeJP, '', 'unselected', selected, 'all')).toBe(false);
+    expect(matchesPoolFilter(nodeJP, '生产', 'online', new Set(), 'g1')).toBe(true);
+    expect(matchesPoolFilter(nodeJP, '', 'all', new Set(), 'ungrouped')).toBe(false);
+    expect(matchesPoolFilter(nodeUngrouped, '', 'all', new Set(), 'ungrouped')).toBe(true);
+
+    expect(matchesDraftSearch({ id: 'n-jp', alias: '东京主力' }, nodeJP, '主力')).toBe(true);
+    expect(matchesDraftSearch({ id: 'n-jp', alias: '东京主力' }, nodeJP, 'JP-Tokyo')).toBe(true);
+    expect(matchesDraftSearch({ id: 'n-jp', alias: '东京主力' }, nodeJP, '美国')).toBe(false);
   });
 });

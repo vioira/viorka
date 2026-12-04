@@ -255,7 +255,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - 文档流 `window` 滚动，纯 `bg-background` 画布（无 `--workspace-wash`）。
   - **顶栏**：`sticky top-0 z-30`，高度 `3.5rem + safe-area-top`，滚动超过 `6px` 时呈现 `1px` 底边框与毛玻璃半透明背景；右侧 `AppearanceSwitch` 自动隐藏调色板（移入底部抽屉），仅留明暗切换与通知铃铛。
   - **导航**：底部悬浮 `GlassDock`（`z-40`，展示「主要」4 项 +「更多」），点击「更多」拉起底部 `Drawer`（`max-h-[min(82dvh,38rem)]`），内含 2 列「管理」入口、2 列主题色调色板单选组与底部账户区（修改密码/退出登录）。
-  - **底部避让契约**：`PanelLayout` 动态维护 `:root` 变量 `--mobile-dock-offset`，主内容区与全局 `ToastStack` 自动避让底部 Dock。**凡独立子编辑流或页内自带底部悬浮操作栏的页面，必须设置 `hideMobileDock: true` 或消费 `--mobile-dock-offset` 避让，严禁与 `GlassDock` 在 `z-40` 重叠。**
+  - **底部避让契约**：`PanelLayout` 动态维护 `:root` 变量 `--mobile-dock-offset`，主内容区自动避让底部 Dock。全局 `ToastStack` 固定在视口顶部居中，避开顶部安全区，多条通知向下展开。**凡独立子编辑流或页内自带底部悬浮操作栏的页面，必须设置 `hideMobileDock: true` 或消费 `--mobile-dock-offset` 避让，严禁与 `GlassDock` 在 `z-40` 重叠。**
 - **单 `<h1>` 与 `#panel-header` 面包屑插槽**：
   - 顶栏独占页面唯一 `<h1>`，主内容区内严禁重复渲染 `<h1>`（从 `<h2>` 起）。
   - 二级详情/编辑器路由配置 `handle: { headerBreadcrumb: true, backTo, backLabel, hideMobileDock? }`：桌面端显示「可点击父级 `<h1>` / `#panel-header` 插槽」，移动端显示 `ArrowLeft` 返回钮 + `#panel-header` 撑满中间（原 `<h1>` 变为 `sr-only`）。
@@ -275,7 +275,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 | **A. 仪表盘总览** | `home/` | 顶部视角 `SegmentedControl` + 主操作 → 4 列 KPI `MetricCard`（`sm:2 xl:4`）→ `1.9fr : 1fr` 主趋势图与关注事项 → 底部核心实体摘要 |
 | **B1. 卡片网格筛选页** | `nodes/`、`proxy-services/`、`relay-routes/`、`protocol-presets/`、`outbound-configs/`、`subscriptions/templates` | 可选 `LensStrip` 状态聚合条 → 搜索/筛选/操作工具栏 → 响应式卡片网格（常规 `md:2 xl:3`，宽内容如中转用 `lg:2`）→ 共享分页 |
 | **B2. 表格筛选页** | `tasks/`、`audit-logs/`、`users/`、`certificates/` | 可选顶部摘要条 → 筛选工具栏 → `DataTable`（容器 `<= 620px` 自动折卡片）→ 共享 `Pagination` |
-| **C. 主从分栏工作台** | `subscriptions/`（用户工作台、恢复核对）、`settings/`（公开状态页配置） | 顶部状态条 → 桌面左列表右工作区两栏（如 `lg:5/7` 或 `lg:4/8`）；移动端切单视图（带返回钮）或底部切换 `Drawer` |
+| **C. 主从分栏工作台** | `subscriptions/`（用户工作台、恢复核对）、`status-page-settings/`（`/nodes/public-status` 公开状态页编排） | 顶部状态条 → 桌面左列表右工作区两栏（如 `lg:5/7` 或 `lg:4/8`）；移动端切单视图（带返回钮）或底部切换 `Drawer` |
 | **D. 对象详情多 Tab 页** | `node-details/` | `#panel-header` 挂对象切换器 + 吸顶 `PageTabsList`（`?tab=`）+ 异常状态条（如离线）+ 各子 Tab 按上述原型组合 |
 | **E. 独立全屏编辑器** | `protocol-preset-new/`、`outbound-configs/OutboundEditPage`、`subscriptions/TemplateWorkbenchPage` | 隐藏二级 Tabs 与 `MobileDock`；`#panel-header` 输出二级面包屑；页内动作栏（返回/标题/取消/保存）+ 左主表单右预览/审查栏（`xl:1.45fr/1fr` 或 `xl:7/5`）+ `useBlocker` 脏数据离开确认 |
 | **F. 分区表单设置页** | `settings/`、`notification-settings/` | 顶部 `PageTabsList` + 纵向堆叠 `.v-card` 设置区块（表单列宽限 `max-w-3xl`） |

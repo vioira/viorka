@@ -10,12 +10,14 @@ import {
   engineSyncError,
 } from '@/api/engines';
 import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
+import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import EngineConfigurationViewer from './EngineConfigurationViewer';
 import EngineInstallOperation from './EngineInstallOperation';
 import EngineOperation from './EngineOperation';
+import EngineOwnershipHelp from './EngineOwnershipHelp';
 import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
 import SingboxMeteringControl from './SingboxMeteringControl';
@@ -52,6 +54,10 @@ export default function EngineRuntime({
   const needsInspection =
     engine.last_error === 'engine_external' ||
     (!canOperateEngine(engine) && engine.status !== 'not_installed');
+  const hasMeteringSettings =
+    engine.name === 'sing-box' &&
+    engine.ownership === 'managed' &&
+    engine.status !== 'not_installed';
   const canViewPresence =
     active &&
     session.user.role === 'admin' &&
@@ -162,6 +168,8 @@ export default function EngineRuntime({
           ) : engine.status === 'not_installed' ? (
             <EngineInstallOperation
               name={engine.name}
+              nodeId={engine.node_id}
+              session={session}
               title="安装引擎"
               description="下载固定版本并校验摘要，第三方同类实例会阻止安装。安装完成不代表已启动。"
               disabled={
@@ -207,6 +215,9 @@ export default function EngineRuntime({
                 refresh={refresh}
               />
             )}
+          {session.user.role === 'admin' && engine.last_error === 'engine_external' && (
+            <EngineOwnershipHelp name={engine.name} id={engine.id} />
+          )}
           {/* Keep the viewer mounted while inspect changes the engine state. */}
           <div ref={menu}>
             <EngineConfigurationViewer
@@ -215,20 +226,32 @@ export default function EngineRuntime({
               online={online}
               returnFocus={() => menu.current?.querySelector<HTMLElement>('button')?.focus()}
               renderTrigger={(read, readDisabled) =>
-                !needsInspection && engine.status !== 'not_installed' ? (
+                hasMeteringSettings || (!needsInspection && engine.status !== 'not_installed') ? (
                   <DropdownMenu
                     label="更多操作"
                     items={[
-                      { label: '查看运行配置', disabled: readDisabled, onSelect: read },
-                      ...actions.map((item) => ({
-                        label: item.title,
-                        disabled: item.disabled,
-                        destructive: item.operation === 'engine.uninstall',
-                        onSelect: () => {
-                          setServiceChoice('keep');
-                          setSelected(item.title);
-                        },
-                      })),
+                      ...(hasMeteringSettings
+                        ? [
+                            {
+                              label: '共享开户与按用户计量',
+                              onSelect: () => setSelected('metering'),
+                            },
+                          ]
+                        : []),
+                      ...(needsInspection
+                        ? []
+                        : [
+                            { label: '查看运行配置', disabled: readDisabled, onSelect: read },
+                            ...actions.map((item) => ({
+                              label: item.title,
+                              disabled: item.disabled,
+                              destructive: item.operation === 'engine.uninstall',
+                              onSelect: () => {
+                                setServiceChoice('keep');
+                                setSelected(item.title);
+                              },
+                            })),
+                          ]),
                     ]}
                   />
                 ) : null
@@ -238,17 +261,31 @@ export default function EngineRuntime({
         </div>
       </div>
 
-      {engine.name === 'sing-box' &&
-        engine.ownership === 'managed' &&
-        engine.status !== 'not_installed' && (
-          <SingboxMeteringControl
-            engine={engine}
-            session={session}
-            online={online}
-            dirty={dirty}
-            refresh={refresh}
-          />
-        )}
+      {hasMeteringSettings && (
+        <Dialog
+          open={selected === 'metering'}
+          onOpenChange={(open) => {
+            if (!open) setSelected(null);
+          }}
+        >
+          <DialogContent
+            title="共享开户与按用户计量"
+            aria-describedby={undefined}
+            onCloseAutoFocus={(event) => {
+              event.preventDefault();
+              menu.current?.querySelector<HTMLElement>('button')?.focus();
+            }}
+          >
+            <SingboxMeteringControl
+              engine={engine}
+              session={session}
+              online={online}
+              dirty={dirty}
+              refresh={refresh}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
 
       {action && (
         <EngineOperation

@@ -6639,6 +6639,14 @@ components:
         - confirmed
         - pending
       type: object
+    SingboxMeteringCheckResponse:
+      additionalProperties: false
+      properties:
+        singbox_users_capable:
+          type: boolean
+      required:
+        - singbox_users_capable
+      type: object
     Snapshot:
       additionalProperties: false
       properties:
@@ -15515,6 +15523,85 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+  /api/v1/nodes/{id}/singbox-metering-check:
+    post:
+      description: "Minimum role: admin. Requests one management WebSocket reconnect on an idle node and waits up to 20 seconds for a fresh authenticated Agent handshake. Returns the sing-box shared-user capability saved from the new handshake. Running proxy processes continue. Full kernel and permission checks occur when metering is enabled."
+      operationId: checkSingboxMetering
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SingboxMeteringCheckResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+        "504":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Gateway Timeout
+      security:
+        - cookieAuth: []
+      summary: Recheck sing-box shared users capability
   /api/v1/nodes/{id}/tasks:
     get:
       description: "Minimum role: viewer. Newest first by creation time and ID descending. after is an exclusive task ID belonging to this node; unknown or cross-node cursors return 400."

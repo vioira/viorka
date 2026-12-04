@@ -1,6 +1,18 @@
-import { ArrowRight, Check, Globe, RefreshCw, ScanSearch, ShieldCheck } from 'lucide-react';
+import {
+  AlertTriangle,
+  ArrowRight,
+  Check,
+  ChevronRight,
+  ExternalLink,
+  ListFilter,
+  Loader2,
+  RefreshCw,
+  ScanSearch,
+  ShieldCheck,
+  WifiOff,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Navigate, useNavigate } from 'react-router';
+import { Link, Navigate, useNavigate, useSearchParams } from 'react-router';
 import { engineSyncError } from '@/api/engines';
 import {
   adoptSubscriptionRecovery,
@@ -11,68 +23,49 @@ import {
   type RecoveryService,
   type RecoveryStatus,
 } from '@/api/subscriptions';
-import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
+import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
-import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { type LensItem, LensStrip } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useServerEvent } from '@/hooks/realtime';
 import RecoveryChanges from './components/RecoveryChanges';
+import RecoveryEndpoints from './components/RecoveryEndpoints';
+import RecoveryEngineList from './components/RecoveryEngineList';
 import RecoveryOrphans from './components/RecoveryOrphans';
+import {
+  buildRecoverySteps,
+  filterRecoveries,
+  findNextPendingEngine,
+  isRecoveryTaskRunning,
+  type RecoveryLens,
+  recoveryStage,
+  summarizeRecoveries,
+} from './components/recovery-meta';
 import { useDialogFocus } from './components/useDialogFocus';
 import { isRecoveryPending, useSubscriptionsContext } from './context';
 
-const activeStates = new Set(['queued', 'dispatched', 'accepted', 'running']);
-
-const changeLabels: Record<string, string> = {
-  added: '节点新增',
-  changed: '配置有变化',
-  removed: '节点已移除',
-  unchanged: '一致',
-};
-
-function recoveryStage(item: RecoveryStatus): { label: string; tone: BadgeTone } {
-  if (activeStates.has(item.task_state)) return { label: '核对中', tone: 'info' };
-  if (item.state === 'mismatch') return { label: '配置不一致', tone: 'warning' };
-  if (item.state === 'matched') {
-    if (item.orphan_scan_state === 'scanning') return { label: '正在核对身份', tone: 'info' };
-    if (item.orphan_count) return { label: `${item.orphan_count} 个节点独有身份`, tone: 'warning' };
-    if (item.runtime_status === 'not_installed') return { label: '节点未安装', tone: 'neutral' };
-    const unconfirmed = item.services.filter(
-      (service) => service.enabled && service.change !== 'removed' && !service.confirmed,
-    ).length;
-    if (unconfirmed > 0) return { label: `${unconfirmed} 入口待确认`, tone: 'warning' };
-    return { label: '已完成', tone: 'success' };
-  }
-  if (item.task_state === 'failed' || item.task_state === 'cancelled') {
-    return { label: '核对失败', tone: 'danger' };
-  }
-  return { label: '待核对', tone: 'neutral' };
-}
-
 export default function SubscriptionRecoveryPage() {
-  const { session, canManage, reloadRecoverySummary } = useSubscriptionsContext();
+  const { session, canManage, isAdmin, reloadRecoverySummary } = useSubscriptionsContext();
   const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToastStack();
   const confirmationFocus = useDialogFocus();
 
   const [items, setItems] = useState<RecoveryStatus[] | null>(null);
   const [cursor, setCursor] = useState('');
   const [loading, setLoading] = useState(true);
-  const [selectedId, setSelectedId] = useState<string>('');
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [lens, setLens] = useState<RecoveryLens>('all');
+  const [query, setQuery] = useState('');
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [adopting, setAdopting] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [editingEndpoint, setEditingEndpoint] = useState<{
-    engineId: string;
-    serviceId: string;
-    host: string;
-    port: string;
-  } | null>(null);
-  const [savingEndpoint, setSavingEndpoint] = useState(false);
+  const [busyAction, setBusyAction] = useState<'check' | 'adopt' | null>(null);
+
+  const selectedId = searchParams.get('engine') ?? '';
 
   const abort = useRef<AbortController | null>(null);
   const rowRead = useRef<{ id: string; controller: AbortController } | null>(null);
@@ -80,12 +73,28 @@ export default function SubscriptionRecoveryPage() {
   const patches = useRef(new Map<string, RecoveryStatus>());
   const keys = useRef<Record<string, string>>({});
 
+  const selectEngine = useCallback(
+    (engineId: string) => {
+      setSearchParams(
+        (prev) => {
+          const next = new URLSearchParams(prev);
+          if (engineId) next.set('engine', engineId);
+          else next.delete('engine');
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [setSearchParams],
+  );
+
   const load = useCallback(
     async (after = '') => {
       abort.current?.abort();
       const controller = new AbortController();
       abort.current = controller;
-      setLoading(true);
+      if (after) setLoadingMore(true);
+      else setLoading(true);
       patches.current.clear();
       try {
         let response = await listSubscriptionRecoveries(after, controller.signal);
@@ -119,7 +128,10 @@ export default function SubscriptionRecoveryPage() {
         if (abort.current === controller) {
           abort.current = null;
           patches.current.clear();
-          if (!controller.signal.aborted) setLoading(false);
+          if (!controller.signal.aborted) {
+            setLoading(false);
+            setLoadingMore(false);
+          }
         }
       }
     },
@@ -161,10 +173,52 @@ export default function SubscriptionRecoveryPage() {
     canManage ? [{ kind: 'recovery', all: true }] : [],
   );
 
+  const summary = useMemo(() => summarizeRecoveries(items ?? []), [items]);
+  const filteredItems = useMemo(
+    () => filterRecoveries(items ?? [], lens, query),
+    [items, lens, query],
+  );
+  const hasFilter = lens !== 'all' || query.trim() !== '';
+
   const active = useMemo(() => {
-    if (!items?.length) return null;
-    return items.find((item) => item.engine_id === selectedId) ?? items[0];
-  }, [items, selectedId]);
+    if (!filteredItems.length) return null;
+    return filteredItems.find((item) => item.engine_id === selectedId) ?? filteredItems[0];
+  }, [filteredItems, selectedId]);
+
+  const activeIndex = useMemo(() => {
+    if (!active) return -1;
+    return filteredItems.findIndex((item) => item.engine_id === active.engine_id);
+  }, [active, filteredItems]);
+
+  const nextPendingEngine = useMemo(() => {
+    if (!active || !items || isRecoveryPending(active)) return null;
+    return findNextPendingEngine(items, active.engine_id);
+  }, [active, items]);
+
+  const lensItems = useMemo<LensItem<RecoveryLens>[]>(
+    () => [
+      { key: 'all', label: '全部受隔离引擎', count: summary.total },
+      {
+        key: 'needs_check',
+        label: '待核对或有差异',
+        count: summary.needsCheck,
+        dotClass: summary.needsCheck > 0 ? 'bg-warning' : undefined,
+      },
+      {
+        key: 'needs_confirm',
+        label: '待清理或确认入口',
+        count: summary.needsConfirm,
+        dotClass: summary.needsConfirm > 0 ? 'bg-(--info)' : undefined,
+      },
+      {
+        key: 'completed',
+        label: '已完成核对',
+        count: summary.completed,
+        dotClass: summary.completed > 0 ? 'bg-success' : undefined,
+      },
+    ],
+    [summary],
+  );
 
   if (!canManage) return <Navigate to="/subscriptions" replace />;
 
@@ -193,8 +247,8 @@ export default function SubscriptionRecoveryPage() {
   }
 
   async function checkEngine(item: RecoveryStatus) {
-    if (busy) return;
-    setBusy(true);
+    if (busyAction) return;
+    setBusyAction('check');
     keys.current[item.engine_id] ??= crypto.randomUUID();
     try {
       await checkSubscriptionRecovery(item, keys.current[item.engine_id], session);
@@ -210,13 +264,13 @@ export default function SubscriptionRecoveryPage() {
           error instanceof Error ? error.message : '请确认节点在线并支持当前 Agent 协议。',
       });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
   async function adoptEngine() {
-    if (!active || busy) return;
-    setBusy(true);
+    if (!active || busyAction) return;
+    setBusyAction('adopt');
     try {
       await adoptSubscriptionRecovery(active, session);
       setAdopting(false);
@@ -230,39 +284,21 @@ export default function SubscriptionRecoveryPage() {
         description: error instanceof Error ? error.message : '请重新核对并检查节点权限。',
       });
     } finally {
-      setBusy(false);
+      setBusyAction(null);
     }
   }
 
-  async function submitInlineEndpoint(engine: RecoveryStatus, service: RecoveryService) {
-    if (!editingEndpoint || savingEndpoint) return;
-    const portNumber = Number(editingEndpoint.port);
-    if (
-      !editingEndpoint.host.trim() ||
-      !Number.isInteger(portNumber) ||
-      portNumber < 1 ||
-      portNumber > 65535
-    ) {
-      toast({
-        id: 'subscription-endpoint-invalid',
-        type: 'error',
-        title: '请检查公网入口',
-        description: '填写地址和 1 至 65535 的端口。',
-      });
-      return;
-    }
-    setSavingEndpoint(true);
+  async function handleConfirmEndpoint(
+    engine: RecoveryStatus,
+    service: RecoveryService,
+    host: string,
+    port: number,
+  ): Promise<boolean> {
     try {
-      await confirmSubscriptionEndpoint(
-        engine,
-        service,
-        editingEndpoint.host.trim(),
-        portNumber,
-        session,
-      );
-      setEditingEndpoint(null);
-      toast({ type: 'success', title: '公网入口已确认' });
+      await confirmSubscriptionEndpoint(engine, service, host, port, session);
+      toast({ type: 'success', title: `已确认 ${service.name} 的公网入口` });
       await refreshRow(engine.engine_id);
+      return true;
     } catch (error) {
       toast({
         id: `subscription-endpoint-${engine.engine_id}`,
@@ -270,46 +306,99 @@ export default function SubscriptionRecoveryPage() {
         title: '未能确认公网入口',
         description: error instanceof Error ? error.message : '请刷新后重试。',
       });
-    } finally {
-      setSavingEndpoint(false);
+      return false;
     }
   }
 
-  const totalCount = items?.length ?? 0;
-  const completedCount = items ? items.filter((item) => !isRecoveryPending(item)).length : 0;
-  const activeIndex =
-    active && items ? items.findIndex((i) => i.engine_id === active.engine_id) : 0;
+  function clearFilters() {
+    setLens('all');
+    setQuery('');
+  }
+
+  const loaded = items !== null;
+  const allLoadedCompleted =
+    loaded && summary.total > 0 && summary.completed === summary.total && !cursor;
+  const progressPct = summary.total > 0 ? Math.round((summary.completed / summary.total) * 100) : 0;
+
+  const activeStage = active ? recoveryStage(active) : null;
+  const activeTaskRunning = active ? isRecoveryTaskRunning(active) : false;
+  const activeSteps = active ? buildRecoverySteps(active) : [];
+  const configDone = active?.state === 'matched';
+  const endpointStepNumber = active?.orphan_scan_state ? 3 : 2;
+  const canCheckActive = Boolean(
+    active && !busyAction && active.node_state === 'online' && !activeTaskRunning,
+  );
 
   return (
-    <div className="min-w-0 space-y-5">
-      {/* Progress Header Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-panel) border-[1px] border-border bg-surface px-5 py-3.5">
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-2 text-(length:--text-sm) font-medium">
+    <div className="min-w-0 space-y-6">
+      <LensStrip
+        items={lensItems}
+        activeKey={lens}
+        onChange={setLens}
+        label="按恢复核对阶段筛选引擎"
+        loaded={loaded}
+      />
+
+      {/* Global Recovery Progress & Action Bar */}
+      <section
+        aria-label="恢复核对进度与操作"
+        className="flex flex-wrap items-center justify-between gap-4 rounded-(--radius-surface) border border-border bg-surface px-4 py-3.5 sm:px-5"
+      >
+        <div className="flex min-w-0 flex-1 flex-col gap-2 sm:flex-row sm:items-center sm:gap-4">
+          <div className="flex min-w-0 items-center gap-2.5">
             <ShieldCheck
               size={16}
               strokeWidth={1.75}
-              className="text-(--accent)"
+              className={allLoadedCompleted ? 'shrink-0 text-success' : 'shrink-0 text-accent'}
               aria-hidden="true"
             />
-            <span>备份恢复隔离核对</span>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-(length:--text-sm) font-medium text-foreground">
+                  {allLoadedCompleted ? '全部受隔离引擎已完成核对' : '备份恢复隔离核对'}
+                </span>
+                {loaded && summary.total > 0 && (
+                  <span className="text-(length:--text-xs) font-medium text-text-secondary tabular-nums">
+                    已完成 {summary.completed} / {summary.total}
+                    {cursor ? '+' : ''}
+                  </span>
+                )}
+              </div>
+              <p className="text-(length:--text-xs) text-text-secondary">
+                {allLoadedCompleted
+                  ? isAdmin
+                    ? '现可前往订阅用户页为已吊销链接的成员重新签发订阅链接。'
+                    : '所有隔离引擎已核对完成，请通知管理员重新签发个人订阅链接。'
+                  : '只读核对与采用仅更新面板记录，不修改或重启节点进程。'}
+              </p>
+            </div>
           </div>
-          {items !== null && totalCount > 0 && (
-            <Badge
-              tone={completedCount === totalCount ? 'success' : 'warning'}
-              size="sm"
-              className="tabular-nums"
+
+          {loaded && summary.total > 0 && (
+            <div
+              role="progressbar"
+              aria-label="恢复核对进度"
+              aria-valuenow={progressPct}
+              aria-valuemin={0}
+              aria-valuemax={100}
+              className="w-full max-w-44 shrink-0 space-y-1 sm:ml-auto"
             >
-              已完成 {completedCount} / {totalCount}
-              {cursor ? '+' : ''} 个引擎
-            </Badge>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)">
+                <div
+                  className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-(--duration-standard)"
+                  style={{
+                    width: `${progressPct}%`,
+                    backgroundColor: allLoadedCompleted ? 'var(--success)' : 'var(--accent)',
+                  }}
+                />
+              </div>
+            </div>
           )}
-          <span className="text-(length:--text-xs) text-text-secondary">
-            核对和采用只更新面板记录，不修改或重启节点。
-          </span>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
           <Button
+            type="button"
             size="sm"
             variant="secondary"
             loading={loading}
@@ -322,452 +411,509 @@ export default function SubscriptionRecoveryPage() {
             <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
             刷新状态
           </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => void navigate('/subscriptions?status=revoked')}
-          >
-            前往签发新链接
-            <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
-          </Button>
+          {isAdmin && (
+            <Button
+              type="button"
+              size="sm"
+              variant={allLoadedCompleted ? 'primary' : 'secondary'}
+              onClick={() => void navigate('/subscriptions?status=inactive')}
+            >
+              前往签发新链接
+              <ArrowRight size={14} strokeWidth={1.75} aria-hidden="true" />
+            </Button>
+          )}
         </div>
-      </div>
+      </section>
 
-      {items === null && loading && <InitialSkeleton label="正在读取恢复核对状态" lines={6} />}
+      {items === null && loading && (
+        <div className="v-card">
+          <InitialSkeleton label="正在读取恢复核对状态" lines={6} />
+        </div>
+      )}
 
       {items === null && !loading && (
-        <EmptyStates
-          variant="unknown"
-          title="恢复核对状态尚未读取"
-          description="请点击刷新状态重新读取。"
-        />
+        <div className="v-card">
+          <EmptyStates
+            variant="unknown"
+            title="恢复核对状态尚未读取"
+            description="请重新读取受隔离引擎列表后再继续核对。"
+            action={
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  void load();
+                  void reloadRecoverySummary();
+                }}
+              >
+                <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
+                重新加载
+              </Button>
+            }
+          />
+        </div>
       )}
 
       {items && items.length === 0 && (
-        <EmptyStates
-          variant="empty"
-          title="没有需要核对的引擎"
-          description="从备份恢复数据库后，受隔离的托管引擎会在此列出等待只读核对。"
-        />
+        <div className="v-card">
+          <EmptyStates
+            variant="empty"
+            title="没有需要核对的引擎"
+            description="从备份恢复数据库后，受隔离的托管引擎会在此列出等待只读核对。"
+          />
+        </div>
       )}
 
-      {items && items.length > 0 && active && (
+      {items && items.length > 0 && (
         <div className="space-y-4">
           {/* Mobile / Tablet Compact Engine Switcher */}
-          <div className="flex items-center justify-between gap-2 rounded-(--radius-panel) border-[1px] border-border bg-surface p-3.5 lg:hidden">
+          <div className="flex items-center justify-between gap-3 rounded-(--radius-surface) border border-border bg-surface p-4 lg:hidden">
             <div className="min-w-0 flex-1">
               <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
-                当前引擎（{activeIndex + 1} / {items.length}
-                {cursor ? '+' : ''}）
+                {active
+                  ? `当前引擎（${activeIndex + 1} / ${filteredItems.length}${cursor ? '+' : ''}）`
+                  : '当前筛选下无匹配引擎'}
               </p>
-              <div className="mt-1 flex flex-wrap items-center gap-2">
-                <span className="truncate text-(length:--text-sm) font-medium text-foreground">
-                  {active.node_name} / {active.engine_name}
-                </span>
-                <Badge tone={recoveryStage(active).tone} size="sm" className="shrink-0">
-                  {recoveryStage(active).label}
-                </Badge>
-              </div>
+              {active && activeStage ? (
+                <div className="mt-1 flex flex-wrap items-center gap-2">
+                  <span
+                    className={`size-2 shrink-0 rounded-full ${
+                      active.node_state === 'online' ? 'bg-success' : 'bg-(--border-strong)'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate text-(length:--text-sm) font-medium text-foreground">
+                    {active.node_name} / {active.engine_name}
+                  </span>
+                  <Badge tone={activeStage.tone} size="sm" className="shrink-0">
+                    {activeStage.label}
+                  </Badge>
+                </div>
+              ) : (
+                <p className="mt-1 text-(length:--text-sm) text-text-secondary">
+                  清除筛选或切换至其他状态查看引擎
+                </p>
+              )}
             </div>
             <Drawer open={switcherOpen} onOpenChange={setSwitcherOpen}>
               <DrawerTrigger asChild>
-                <Button size="sm" variant="secondary" className="shrink-0">
+                <Button type="button" size="sm" variant="secondary" className="min-h-11 shrink-0">
                   切换引擎
                 </Button>
               </DrawerTrigger>
               <DrawerContent
                 side="bottom"
                 title="切换受隔离引擎"
-                description={`共 ${items.length}${cursor ? '+' : ''} 个引擎`}
+                description={`已加载 ${items.length}${cursor ? '+' : ''} 个引擎，已完成 ${summary.completed} 个`}
               >
-                <div className="space-y-3">
-                  <ul className="divide-y-[1px] divide-border-subtle overflow-hidden rounded-(--radius-control) border-[1px] border-border">
-                    {items.map((item) => {
-                      const stage = recoveryStage(item);
-                      const selected = active.engine_id === item.engine_id;
-                      return (
-                        <li key={item.engine_id}>
-                          <button
-                            type="button"
-                            aria-current={selected ? 'true' : undefined}
-                            onClick={() => {
-                              setSelectedId(item.engine_id);
-                              setEditingEndpoint(null);
-                              setSwitcherOpen(false);
-                            }}
-                            className={`flex w-full items-center justify-between gap-2.5 px-3.5 py-3 text-left transition-colors ${
-                              selected
-                                ? 'bg-(--table-row-selected)'
-                                : 'bg-surface hover:bg-surface-muted/50'
-                            }`}
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-2">
-                                <span
-                                  className={`size-2 shrink-0 rounded-full ${
-                                    item.node_state === 'online'
-                                      ? 'bg-(--success)'
-                                      : 'bg-(--border-strong)'
-                                  }`}
-                                  aria-hidden="true"
-                                />
-                                <span className="truncate text-(length:--text-sm) font-medium">
-                                  {item.node_name} / {item.engine_name}
-                                </span>
-                              </div>
-                              <p className="mt-0.5 pl-4 text-(length:--text-xs) text-text-secondary">
-                                {item.node_state === 'online' ? '在线' : '离线'}
-                              </p>
-                            </div>
-                            <Badge tone={stage.tone} size="sm" className="shrink-0">
-                              {stage.label}
-                            </Badge>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                  {cursor && (
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      className="w-full"
-                      disabled={loading}
-                      onClick={() => void load(cursor)}
-                    >
-                      加载更多引擎
-                    </Button>
-                  )}
-                </div>
+                <RecoveryEngineList
+                  inDrawer
+                  items={filteredItems}
+                  totalLoaded={items.length}
+                  selectedId={active?.engine_id ?? ''}
+                  query={query}
+                  onQueryChange={setQuery}
+                  hasFilter={hasFilter}
+                  onClearFilters={clearFilters}
+                  onSelect={(engineId) => {
+                    selectEngine(engineId);
+                    setSwitcherOpen(false);
+                  }}
+                  cursor={cursor}
+                  loading={loadingMore}
+                  onLoadMore={() => void load(cursor)}
+                />
               </DrawerContent>
             </Drawer>
           </div>
 
-          <div className="grid min-w-0 items-start gap-5 lg:grid-cols-12">
+          <div className="grid min-w-0 items-start gap-6 lg:grid-cols-12">
             {/* Desktop Left Engine Queue */}
             <aside
               aria-label="隔离引擎队列"
-              className="hidden min-w-0 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-surface lg:col-span-4 lg:block"
+              className="hidden min-w-0 overflow-hidden rounded-(--radius-surface) border border-border bg-surface lg:sticky lg:top-16 lg:col-span-4 lg:block"
             >
-              <div className="flex items-center justify-between border-b-[1px] border-border-subtle px-4 py-3">
-                <span className="text-(length:--text-xs) font-medium text-text-secondary">
-                  受隔离引擎
-                </span>
-                <span className="text-(length:--text-xs) tabular-nums text-text-secondary">
-                  {items.length} 项
-                </span>
-              </div>
-              <ul className="divide-y divide-border-subtle">
-                {items.map((item) => {
-                  const stage = recoveryStage(item);
-                  const selected = active.engine_id === item.engine_id;
-                  return (
-                    <li key={item.engine_id}>
-                      <button
-                        type="button"
-                        aria-current={selected ? 'true' : undefined}
-                        className={`flex w-full cursor-pointer items-center justify-between gap-2.5 border-0 px-4 py-3.5 text-left transition-colors ${
-                          selected
-                            ? 'bg-(--table-row-selected)'
-                            : 'bg-transparent hover:bg-(--table-row-hover)'
-                        }`}
-                        onClick={() => {
-                          setSelectedId(item.engine_id);
-                          setEditingEndpoint(null);
-                        }}
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span
-                              className={`size-2 shrink-0 rounded-full ${
-                                item.node_state === 'online'
-                                  ? 'bg-(--success)'
-                                  : 'bg-(--border-strong)'
-                              }`}
-                              aria-hidden="true"
-                            />
-                            <span className="truncate text-(length:--text-sm) font-medium">
-                              {item.node_name}
-                            </span>
-                          </div>
-                          <p className="mt-0.5 truncate pl-4 text-(length:--text-xs) text-text-secondary">
-                            {item.engine_name}
-                            {item.node_state !== 'online' ? '（离线）' : ''}
-                          </p>
-                        </div>
-                        <Badge tone={stage.tone} size="sm" className="shrink-0">
-                          {stage.label}
-                        </Badge>
-                      </button>
-                    </li>
-                  );
-                })}
-              </ul>
-              {cursor && (
-                <div className="border-t-[1px] border-border-subtle p-3">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    className="w-full"
-                    disabled={loading}
-                    onClick={() => void load(cursor)}
-                  >
-                    加载更多引擎
-                  </Button>
-                </div>
-              )}
+              <RecoveryEngineList
+                items={filteredItems}
+                totalLoaded={items.length}
+                selectedId={active?.engine_id ?? ''}
+                query={query}
+                onQueryChange={setQuery}
+                hasFilter={hasFilter}
+                onClearFilters={clearFilters}
+                onSelect={selectEngine}
+                cursor={cursor}
+                loading={loadingMore}
+                onLoadMore={() => void load(cursor)}
+              />
             </aside>
 
-            {/* Right Two-Step Verification Panel */}
+            {/* Right Verification Workspace */}
             <section
               aria-label="引擎核对详情"
-              className="min-w-0 space-y-6 rounded-(--radius-panel) border-[1px] border-border bg-surface p-6 lg:col-span-8"
+              className="min-w-0 rounded-(--radius-surface) border border-border bg-surface p-4 sm:p-6 lg:col-span-8"
             >
-              <header className="flex flex-wrap items-start justify-between gap-3 border-b-[1px] border-border-subtle pb-4">
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <h2 className="break-all text-(length:--text-base) font-medium">
-                      {active.node_name} / {active.engine_name}
-                    </h2>
-                    <Badge tone={recoveryStage(active).tone} size="sm">
-                      {recoveryStage(active).label}
-                    </Badge>
-                  </div>
-                  <p className="text-(length:--text-xs) text-text-secondary" role="status">
-                    {active.task_state === 'failed' && active.error_code
-                      ? `最近核对失败：${engineSyncError(active.error_code)}`
-                      : active.node_state === 'online'
-                        ? '节点在线，可发起只读核对回报托管配置。'
-                        : '节点当前离线，请待节点上线后再发起核对。'}
-                  </p>
-                </div>
-                <Button
-                  variant="secondary"
-                  disabled={
-                    busy || active.node_state !== 'online' || activeStates.has(active.task_state)
+              {!active || !activeStage ? (
+                <EmptyStates
+                  headingLevel={2}
+                  variant="no-results"
+                  title="当前筛选下没有受隔离引擎"
+                  description={
+                    cursor
+                      ? '可清除筛选条件，或加载更多引擎继续核对。'
+                      : '可清除筛选条件查看其余引擎状态。'
                   }
-                  loading={activeStates.has(active.task_state)}
-                  onClick={() => void checkEngine(active)}
-                >
-                  <ScanSearch size={15} strokeWidth={1.75} aria-hidden="true" />
-                  {active.state === 'pending' ? '发起只读核对' : '重新核对'}
-                </Button>
-              </header>
+                  action={
+                    <div className="flex flex-wrap items-center justify-center gap-2">
+                      <Button type="button" variant="secondary" onClick={clearFilters}>
+                        <ListFilter size={15} strokeWidth={1.75} aria-hidden="true" />
+                        清除筛选
+                      </Button>
+                      {cursor && (
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          loading={loadingMore}
+                          disabled={loadingMore}
+                          onClick={() => void load(cursor)}
+                        >
+                          加载更多引擎
+                        </Button>
+                      )}
+                    </div>
+                  }
+                />
+              ) : (
+                <div className="min-w-0 space-y-5">
+                  {/* Workspace Header */}
+                  <header className="flex flex-wrap items-start justify-between gap-4 border-b border-border-subtle pb-4">
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span
+                          className={`size-2.5 shrink-0 rounded-full ${
+                            active.node_state === 'online' ? 'bg-success' : 'bg-(--border-strong)'
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <h2 className="font-title text-(length:--text-lg) font-medium text-foreground wrap-anywhere">
+                          {active.node_name} / {active.engine_name}
+                        </h2>
+                        <Badge tone={activeStage.tone} size="sm" className="tabular-nums">
+                          {activeStage.label}
+                        </Badge>
+                      </div>
 
-              {/* Step 1: Config Check & Adopt */}
-              <section className="space-y-3" aria-label="第一步：核对节点配置">
-                <div className="flex items-center gap-2.5">
-                  <Badge
-                    tone={active.state === 'matched' ? 'success' : 'info'}
-                    size="sm"
-                    pill
-                    className="tabular-nums"
-                  >
-                    {active.state === 'matched' ? '步骤 1 已完成' : '步骤 1'}
-                  </Badge>
-                  <h3 className="text-(length:--text-sm) font-medium">核对节点当前配置</h3>
-                </div>
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-(length:--text-xs) text-text-secondary tabular-nums">
+                        <span>{active.node_state === 'online' ? '节点在线' : '节点离线'}</span>
+                        {active.observed_revision > 0 && (
+                          <span className="font-mono">修订 #{active.observed_revision}</span>
+                        )}
+                        <Link
+                          to={`/nodes/${encodeURIComponent(active.node_id)}`}
+                          className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
+                        >
+                          查看节点详情
+                          <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
+                        </Link>
+                      </div>
+                    </div>
 
-                {active.state === 'pending' && (
-                  <p className="rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40 px-4 py-3 text-(length:--text-xs) text-text-secondary">
-                    {activeStates.has(active.task_state)
-                      ? '已派发只读核对任务，完成后会自动更新当前页面状态。'
-                      : '点击右上角“发起只读核对”比对节点当前托管配置与面板备份记录。'}
-                  </p>
-                )}
-
-                {active.state === 'mismatch' && (
-                  <div className="space-y-4">
-                    <p className="text-(length:--text-xs) text-text-secondary">
-                      备份记录与节点当前托管配置不一致，查看脱敏差异后可采用节点现状：
-                    </p>
-                    <RecoveryChanges changes={active.changes} />
-                    <div>
-                      <Button disabled={busy} onClick={() => setAdopting(true)}>
-                        <Check size={16} strokeWidth={1.75} aria-hidden="true" />
-                        采用节点当前配置
+                    <div className="flex shrink-0 flex-wrap items-center gap-2">
+                      {nextPendingEngine && (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          onClick={() => {
+                            if (
+                              lens !== 'all' &&
+                              !filteredItems.some(
+                                (item) => item.engine_id === nextPendingEngine.engine_id,
+                              )
+                            ) {
+                              setLens('all');
+                              setQuery('');
+                            }
+                            selectEngine(nextPendingEngine.engine_id);
+                          }}
+                        >
+                          下一个待处理
+                          <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        variant={
+                          !nextPendingEngine && active.state === 'pending' ? 'primary' : 'secondary'
+                        }
+                        disabled={!canCheckActive}
+                        loading={activeTaskRunning || busyAction === 'check'}
+                        onClick={() => void checkEngine(active)}
+                      >
+                        <ScanSearch size={15} strokeWidth={1.75} aria-hidden="true" />
+                        {activeTaskRunning
+                          ? '核对任务执行中'
+                          : active.state === 'pending'
+                            ? '发起只读核对'
+                            : '重新核对'}
                       </Button>
                     </div>
-                  </div>
-                )}
+                  </header>
 
-                {active.state === 'matched' && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40 px-4 py-3 text-(length:--text-xs)">
-                    <span className="text-(--success)">
-                      {active.runtime_status === 'not_installed'
-                        ? 'Agent 确认该引擎当前未安装，原有旧服务选择已失效。'
-                        : '节点当前托管配置已核对一致。'}
-                    </span>
-                    {active.draft_needs_review && (
-                      <span className="text-text-secondary">
-                        备份草稿仍需在节点详情重新核对后发布。
-                      </span>
-                    )}
-                  </div>
-                )}
-              </section>
-
-              {active.orphan_scan_state && (
-                <RecoveryOrphans
-                  key={active.engine_id}
-                  engine={active}
-                  session={session}
-                  onRefresh={() => refreshRow(active.engine_id)}
-                />
-              )}
-
-              {/* Step 2: Inline Public Endpoint Confirmation */}
-              <section
-                className="space-y-3 border-t-[1px] border-border-subtle pt-5"
-                aria-label="第二步：确认公网入口"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <Badge
-                      tone={active.state === 'matched' ? 'info' : 'neutral'}
-                      size="sm"
-                      pill
-                      className="tabular-nums"
+                  {/* Contextual Notices */}
+                  {active.task_state === 'failed' && active.error_code && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2.5 rounded-(--radius-control) border border-danger/35 bg-(--danger-muted) px-3.5 py-3 text-(length:--text-xs) text-(--status-negative-text)"
                     >
-                      步骤 2
-                    </Badge>
-                    <h3 className="text-(length:--text-sm) font-medium">确认服务公网入口</h3>
-                  </div>
-                  <span className="text-(length:--text-xs) text-text-secondary">
-                    确认地址和端口不会验证公网连通性
-                  </span>
-                </div>
+                      <AlertTriangle
+                        size={15}
+                        strokeWidth={1.75}
+                        className="mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <div className="min-w-0 space-y-0.5">
+                        <p className="font-medium">最近只读核对失败</p>
+                        <p>{engineSyncError(active.error_code)}</p>
+                      </div>
+                    </div>
+                  )}
 
-                {active.state !== 'matched' && (
-                  <p className="text-(length:--text-xs) text-text-secondary">
-                    完成步骤 1 的配置核对或采用后，可在此逐项确认服务的公网地址与端口。
-                  </p>
-                )}
+                  {active.node_state !== 'online' && (
+                    <div
+                      role="status"
+                      className="flex items-start gap-2.5 rounded-(--radius-control) border border-warning/35 bg-(--warning-muted) px-3.5 py-3 text-(length:--text-xs) text-(--status-warning-text)"
+                    >
+                      <WifiOff
+                        size={15}
+                        strokeWidth={1.75}
+                        className="mt-0.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <span>节点当前离线，请待节点恢复在线后再发起只读核对。</span>
+                    </div>
+                  )}
 
-                {active.services.length === 0 ? (
-                  <p className="text-(length:--text-xs) text-text-secondary">没有待确认的服务。</p>
-                ) : (
-                  <ul className="divide-y divide-border-subtle rounded-(--radius-control) border-[1px] border-border">
-                    {active.services.map((service) => {
-                      const canConfirm =
-                        active.state === 'matched' &&
-                        service.enabled &&
-                        service.change !== 'removed';
-                      const isEditing =
-                        editingEndpoint?.engineId === active.engine_id &&
-                        editingEndpoint.serviceId === service.id;
+                  {active.draft_needs_review && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-border bg-surface-muted/45 px-3.5 py-2.5 text-(length:--text-xs) text-text-secondary">
+                      <span>
+                        该引擎保留了恢复前的备份草稿，后续修改配置前请在节点详情重新核对后发布。
+                      </span>
+                      <Link
+                        to={`/nodes/${encodeURIComponent(active.node_id)}`}
+                        className="inline-flex shrink-0 items-center gap-1 font-medium text-accent hover:underline"
+                      >
+                        前往节点详情
+                        <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
+                      </Link>
+                    </div>
+                  )}
 
-                      return (
-                        <li key={service.id} className="space-y-3 px-4 py-3.5">
-                          <div className="flex flex-wrap items-center justify-between gap-3">
-                            <div className="min-w-0 flex-1 space-y-1">
-                              <div className="flex flex-wrap items-center gap-2">
-                                <span className="break-all text-(length:--text-sm) font-medium">
-                                  {service.name}
-                                </span>
-                                <Badge tone="neutral" size="sm">
-                                  {changeLabels[service.change] ?? service.change}
-                                </Badge>
-                                {service.credentials_changed && (
-                                  <Badge tone="warning" size="sm">
-                                    凭证已变化
-                                  </Badge>
-                                )}
-                                {service.confirmed ? (
-                                  <Badge tone="success" size="sm">
-                                    已确认
-                                  </Badge>
-                                ) : (
-                                  canConfirm && (
-                                    <Badge tone="warning" size="sm">
-                                      待确认
-                                    </Badge>
-                                  )
-                                )}
-                              </div>
-                              <p className="font-mono text-(length:--text-xs) text-text-secondary">
-                                {service.public_host
-                                  ? `${service.public_host}:${service.public_port}`
-                                  : '未配置公网入口'}
-                              </p>
-                            </div>
+                  {/* Horizontal Step Progress Overview */}
+                  <ol
+                    aria-label="当前引擎核对步骤"
+                    className={`grid gap-2 ${
+                      activeSteps.length === 3 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+                    }`}
+                  >
+                    {activeSteps.map((step) => (
+                      <li
+                        key={step.key}
+                        className={`flex items-center justify-between gap-2 rounded-(--radius-control) border px-3 py-2.5 ${
+                          step.active
+                            ? 'border-(--table-row-selected-border) bg-(--table-row-selected)'
+                            : 'border-border-subtle bg-surface-muted/35'
+                        }`}
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span
+                            aria-hidden="true"
+                            className={`flex size-5 shrink-0 items-center justify-center rounded-full border text-(length:--text-xs) font-medium tabular-nums ${
+                              step.done
+                                ? 'border-success/35 bg-(--success-muted) text-(--status-positive-text)'
+                                : step.active
+                                  ? 'border-accent/40 bg-(--accent-subtle) text-accent'
+                                  : 'border-border bg-surface text-text-muted'
+                            }`}
+                          >
+                            {step.done ? <Check size={11} strokeWidth={2.2} /> : step.index}
+                          </span>
+                          <span className="truncate text-(length:--text-xs) font-medium text-foreground">
+                            {step.title}
+                          </span>
+                        </div>
+                        <span
+                          className={`shrink-0 text-(length:--text-xs) tabular-nums ${
+                            step.tone === 'success'
+                              ? 'text-(--status-positive-text)'
+                              : step.tone === 'warning'
+                                ? 'text-(--status-warning-text)'
+                                : step.tone === 'danger'
+                                  ? 'text-(--status-negative-text)'
+                                  : step.tone === 'info'
+                                    ? 'text-(--status-information-text)'
+                                    : 'text-text-muted'
+                          }`}
+                        >
+                          {step.statusLabel}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
 
-                            {canConfirm && !isEditing && (
-                              <Button
-                                size="sm"
-                                variant={service.confirmed ? 'secondary' : 'primary'}
-                                onClick={() =>
-                                  setEditingEndpoint({
-                                    engineId: active.engine_id,
-                                    serviceId: service.id,
-                                    host: service.public_host || active.node_public_host || '',
-                                    port: String(service.public_port || service.listen_port || ''),
-                                  })
-                                }
-                              >
-                                <Globe size={14} strokeWidth={1.75} aria-hidden="true" />
-                                {service.confirmed ? '修改公网入口' : '确认公网入口'}
-                              </Button>
-                            )}
-                          </div>
-
-                          {isEditing && (
-                            <form
-                              className="grid items-end gap-3 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40 p-3.5 sm:grid-cols-[minmax(0,1fr)_128px_auto]"
-                              onSubmit={(event) => {
-                                event.preventDefault();
-                                void submitInlineEndpoint(active, service);
-                              }}
+                  {/* Step 1: Config Check & Adopt */}
+                  <section
+                    aria-label="步骤 1：核对节点当前配置"
+                    className="rounded-(--radius-control) border border-border bg-surface p-4 sm:p-5"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div className="flex min-w-0 items-start gap-3">
+                        <span
+                          aria-hidden="true"
+                          className={`mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border text-(length:--text-xs) font-medium tabular-nums ${
+                            configDone
+                              ? 'border-success/35 bg-(--success-muted) text-(--status-positive-text)'
+                              : activeTaskRunning
+                                ? 'border-(--info)/35 bg-(--info-muted) text-(--status-information-text)'
+                                : active.state === 'mismatch'
+                                  ? 'border-warning/35 bg-(--warning-muted) text-(--status-warning-text)'
+                                  : 'border-border bg-surface-muted text-text-secondary'
+                          }`}
+                        >
+                          {configDone ? <Check size={13} strokeWidth={2} /> : 1}
+                        </span>
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <h3 className="text-(length:--text-sm) font-medium text-foreground">
+                              核对节点当前配置
+                            </h3>
+                            <Badge
+                              tone={
+                                activeTaskRunning
+                                  ? 'info'
+                                  : configDone
+                                    ? 'success'
+                                    : active.state === 'mismatch'
+                                      ? 'warning'
+                                      : 'neutral'
+                              }
+                              size="sm"
+                              className="tabular-nums"
                             >
-                              <Input
-                                label="公网地址"
-                                value={editingEndpoint.host}
-                                maxLength={253}
-                                required
-                                disabled={savingEndpoint}
-                                onChange={(event) =>
-                                  setEditingEndpoint((prev) =>
-                                    prev ? { ...prev, host: event.target.value } : null,
-                                  )
-                                }
+                              {activeTaskRunning
+                                ? '核对中'
+                                : configDone
+                                  ? active.runtime_status === 'not_installed'
+                                    ? '节点未安装'
+                                    : '已一致'
+                                  : active.state === 'mismatch'
+                                    ? `${active.changes.length || 1} 项配置差异`
+                                    : '待核对'}
+                            </Badge>
+                          </div>
+                          <p className="text-(length:--text-xs) text-text-secondary">
+                            向节点派发只读检查任务，比对托管配置与恢复快照中的最后发布记录。
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="mt-4">
+                      {active.state === 'pending' && (
+                        <div className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-control) border border-border-subtle bg-surface-muted/45 px-3.5 py-3 text-(length:--text-xs) text-text-secondary">
+                          <div className="flex min-w-0 items-center gap-2">
+                            {activeTaskRunning && (
+                              <Loader2
+                                size={14}
+                                strokeWidth={1.75}
+                                className="shrink-0 animate-spin text-(--info) motion-reduce:animate-none"
+                                aria-hidden="true"
                               />
-                              <Input
-                                label="公网端口"
-                                type="number"
-                                min={1}
-                                max={65535}
-                                required
-                                disabled={savingEndpoint}
-                                value={editingEndpoint.port}
-                                onChange={(event) =>
-                                  setEditingEndpoint((prev) =>
-                                    prev ? { ...prev, port: event.target.value } : null,
-                                  )
-                                }
-                              />
-                              <div className="flex items-center gap-2">
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="secondary"
-                                  disabled={savingEndpoint}
-                                  onClick={() => setEditingEndpoint(null)}
-                                >
-                                  取消
-                                </Button>
-                                <Button type="submit" size="sm" loading={savingEndpoint}>
-                                  <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                                  确认保存
-                                </Button>
-                              </div>
-                            </form>
+                            )}
+                            <span>
+                              {activeTaskRunning
+                                ? '已派发只读核对任务，节点回报后将自动更新当前状态。'
+                                : active.node_state === 'online'
+                                  ? '尚未比对节点现状，发起只读核对以确认配置是否一致。'
+                                  : '节点上线后可发起只读核对。'}
+                            </span>
+                          </div>
+                          {!activeTaskRunning && active.node_state === 'online' && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={!canCheckActive}
+                              loading={busyAction === 'check'}
+                              onClick={() => void checkEngine(active)}
+                            >
+                              <ScanSearch size={14} strokeWidth={1.75} aria-hidden="true" />
+                              立即核对
+                            </Button>
                           )}
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </section>
+                        </div>
+                      )}
+
+                      {active.state === 'mismatch' && (
+                        <div className="space-y-4">
+                          <RecoveryChanges changes={active.changes} />
+                          <div className="flex flex-wrap items-center justify-between gap-3 rounded-(--radius-control) border border-warning/35 bg-(--warning-muted) px-3.5 py-3">
+                            <p className="text-(length:--text-xs) text-(--status-warning-text)">
+                              确认以上脱敏差异符合预期后，可采用节点现状以继续确认公网入口。
+                            </p>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              disabled={Boolean(busyAction)}
+                              onClick={() => setAdopting(true)}
+                            >
+                              <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                              采用节点当前配置
+                            </Button>
+                          </div>
+                        </div>
+                      )}
+
+                      {active.state === 'matched' && (
+                        <div className="flex items-center gap-2 rounded-(--radius-control) border border-border-subtle bg-surface-muted/45 px-3.5 py-3 text-(length:--text-xs) text-(--status-positive-text)">
+                          <Check
+                            size={14}
+                            strokeWidth={1.75}
+                            className="shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {active.runtime_status === 'not_installed'
+                              ? 'Agent 确认该引擎当前未安装，原有旧服务选择已失效。'
+                              : '节点当前托管配置已与面板记录核对一致。'}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+                  </section>
+
+                  {/* Conditional Step 2: Orphan Shared Grants */}
+                  {active.orphan_scan_state && (
+                    <RecoveryOrphans
+                      key={active.engine_id}
+                      stepNumber={2}
+                      engine={active}
+                      session={session}
+                      onRefresh={() => refreshRow(active.engine_id)}
+                    />
+                  )}
+
+                  {/* Step 2 / 3: Public Endpoints Confirmation */}
+                  <RecoveryEndpoints
+                    key={`endpoints-${active.engine_id}`}
+                    stepNumber={endpointStepNumber}
+                    engine={active}
+                    onConfirmEndpoint={(service, host, port) =>
+                      handleConfirmEndpoint(active, service, host, port)
+                    }
+                  />
+                </div>
+              )}
             </section>
           </div>
         </div>
@@ -776,20 +922,29 @@ export default function SubscriptionRecoveryPage() {
       <Dialog
         open={adopting}
         onOpenChange={(open) => {
-          if (!busy) setAdopting(open);
+          if (!busyAction) setAdopting(open);
         }}
       >
         <DialogContent
           data-subscription-management
           {...confirmationFocus}
           title="采用节点当前配置？"
-          description="将更新面板中的引擎状态，保留备份草稿并要求重新核对。不会修改或重启节点。"
+          description={`将采用 ${active?.node_name ?? ''} / ${active?.engine_name ?? ''} 当前回报的托管配置以更新面板记录，并保留备份草稿供后续复核。此操作不会修改或重启节点进程。`}
           footer={
             <>
-              <Button variant="secondary" disabled={busy} onClick={() => setAdopting(false)}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={Boolean(busyAction)}
+                onClick={() => setAdopting(false)}
+              >
                 取消
               </Button>
-              <Button loading={busy} onClick={() => void adoptEngine()}>
+              <Button
+                type="button"
+                loading={busyAction === 'adopt'}
+                onClick={() => void adoptEngine()}
+              >
                 <Check size={16} strokeWidth={1.75} aria-hidden="true" />
                 确认采用配置
               </Button>

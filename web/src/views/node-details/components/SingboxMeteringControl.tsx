@@ -4,10 +4,15 @@ import { canOperateEngine, type EngineRecord, engineAction } from '@/api/engines
 import { Switch } from '@/components/arc/switch/switch';
 import EngineOperation from './EngineOperation';
 import { engineDraftChanges } from './engine-draft-diff';
+import SingboxMeteringHelp, {
+  singboxMeteringCheck,
+  singboxMeteringUnavailable,
+  useSingboxMeteringRecheck,
+} from './SingboxMeteringHelp';
 
 export function singboxMeteringBlock(engine: EngineRecord, online: boolean, dirty: boolean) {
   if (!online) return '等节点恢复在线后再修改。';
-  if (!engine.singbox_users_capable) return '此 Agent 未声明 sing-box 共享开户能力。';
+  if (!engine.singbox_users_capable) return singboxMeteringUnavailable;
   if (
     !canOperateEngine(engine) ||
     engine.active_task_state ||
@@ -47,51 +52,64 @@ export default function SingboxMeteringControl({
   refresh: () => Promise<void>;
 }) {
   const helpId = useId();
+  const scopeId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
   const fallbackFocus = useRef<HTMLDivElement>(null);
   const [next, setNext] = useState<boolean | null>(null);
+  const { checking, recheck } = useSingboxMeteringRecheck(engine.node_id, session, refresh);
   const canManage = session.user.role === 'admin';
   const enabled = engine.singbox_metering === true;
   const blocked = singboxMeteringBlock(engine, online, dirty);
   const unconfirmed = !online || engine.reenrollment_check || engine.status === 'unknown';
   const status = unconfirmed ? '状态待确认' : enabled ? '已启用' : '未启用';
-  const running = engine.published_draft?.services.filter((service) => service.enabled).length ?? 0;
+  const enabledServices = engine.published_draft?.services.filter((service) => service.enabled);
   const effect =
-    engine.status === 'running'
-      ? `当前 sing-box 实例将重启，影响 ${running} 项已启用服务，现有连接会中断。`
-      : '将应用当前引擎配置，已停止的引擎保持停止。';
+    !unconfirmed && engine.status === 'running' && enabledServices
+      ? `切换会重启此 sing-box 实例。全部 ${enabledServices.length} 项已启用服务的现有连接都会中断，包括普通入口的连接。`
+      : '运行中切换会重启此 sing-box 实例，所有入口的现有连接都会中断，包括普通入口的连接。已停止的实例会保持停止。';
 
   return (
     <div
       ref={fallbackFocus}
       tabIndex={-1}
-      className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2 border-t border-border pt-3"
+      className="flex min-w-0 flex-wrap items-start gap-x-4 gap-y-2"
     >
       {canManage ? (
         <Switch
           ref={trigger}
           label="共享开户与按用户计量"
           checked={enabled}
-          disabled={Boolean(blocked)}
-          aria-describedby={helpId}
+          disabled={checking || Boolean(blocked)}
+          aria-describedby={`${helpId} ${scopeId}`}
           onCheckedChange={setNext}
         />
       ) : (
         <span className="text-(length:--text-sm) font-medium">共享开户与按用户计量</span>
       )}
       <div id={helpId} aria-live="polite" className="min-w-0 space-y-1 text-(length:--text-xs)">
-        <span className="text-text-secondary">{status}</span>
         {canManage && blocked && <p className="text-text-secondary wrap-anywhere">{blocked}</p>}
       </div>
+      <div id={scopeId} className="w-full space-y-1 text-(length:--text-sm) text-text-secondary">
+        <p>
+          此设置仅作用于当前节点的这个 sing-box
+          实例。启用后，新建共享入口可为每位用户分配个人凭据并分别统计流量。已有入口沿用原来的凭据模式。
+        </p>
+        <p>{effect}</p>
+      </div>
+      {canManage && (blocked === singboxMeteringUnavailable || checking) && (
+        <div className="w-full">
+          <SingboxMeteringHelp checking={checking} disabled={!online} recheck={recheck} />
+        </div>
+      )}
       {next !== null && (
         <EngineOperation
           title={next ? '启用共享开户与计量' : '关闭共享开户与计量'}
           description={
             next
-              ? `节点将检查 nftables、连接跟踪和打标权限。${effect}`
+              ? `${singboxMeteringCheck}${effect}`
               : `已停用的共享入口将保留端口预留，计量规则会在结算后清理。${effect}`
           }
-          disabled={Boolean(blocked) || enabled === next}
+          disabled={checking || Boolean(blocked) || enabled === next}
           confirmVariant={next ? 'primary' : 'danger'}
           open
           onOpenChange={(open) => {

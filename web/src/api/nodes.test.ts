@@ -8,6 +8,7 @@ import {
   listNodes,
   nodeRegion,
   nodeState,
+  recheckSingboxMetering,
 } from './nodes';
 
 const node = {
@@ -106,6 +107,26 @@ it('preserves missing, unauthorized and malformed response errors', async () => 
   }
   vi.stubGlobal('fetch', async () => Response.json({ id: node.id }));
   await expect(getNode(node.id)).rejects.toMatchObject({ kind: 'invalid-response' });
+});
+
+it.each([true, false])('returns the newly reported sing-box capability (%s)', async (capable) => {
+  vi.stubGlobal('fetch', async (request: Request) => {
+    expect(request.method).toBe('POST');
+    expect(new URL(request.url).pathname).toBe('/api/v1/nodes/node-1/singbox-metering-check');
+    expect(request.headers.get('X-CSRF-Token')).toBe('csrf');
+    expect(await request.text()).toBe('');
+    return Response.json({ singbox_users_capable: capable });
+  });
+  await expect(recheckSingboxMetering(node.id, { csrf_token: 'csrf' } as Session)).resolves.toBe(
+    capable,
+  );
+});
+
+it('rejects an unconfirmed or malformed sing-box capability response', async () => {
+  vi.stubGlobal('fetch', async () => Response.json({ singbox_users_capable: 'true' }));
+  await expect(
+    recheckSingboxMetering(node.id, { csrf_token: 'csrf' } as Session),
+  ).rejects.toMatchObject({ kind: 'invalid-response' });
 });
 
 it('deletes a node with CSRF and accepts an empty 204 response', async () => {

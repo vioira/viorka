@@ -1,6 +1,15 @@
-import { Check, Copy, ExternalLink, EyeOff, Globe, RefreshCw } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Copy,
+  ExternalLink,
+  EyeOff,
+  Globe,
+  RefreshCw,
+  Undo2,
+} from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
-import { useOutletContext } from 'react-router';
+import { useBeforeUnload, useBlocker, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { listAllNodes, type NodeRecord } from '@/api/nodes';
@@ -14,25 +23,29 @@ import {
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
+import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { Teleport } from '@/components/teleport';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import StatusOverview from '@/views/public-status/components/StatusOverview';
 import { stamp } from '@/views/public-status/format';
-import StatusNodePicker from './StatusNodePicker';
-import StatusPublishedList from './StatusPublishedList';
+import StatusNodePool from './components/StatusNodePool';
+import StatusPublishedEditor from './components/StatusPublishedEditor';
 import {
   countInvalidDraftNodes,
   type DraftNode,
+  formatChangeSummary,
   fromPublicationNodes,
-  isPublicationDirty,
+  isDraftNodeValid,
   MAX_PUBLISHED_NODES,
-  moveDraftNode,
   sortDraftNodesByAlias,
+  sortDraftNodesByGroup,
   sortDraftNodesOnlineFirst,
+  summarizeDraftChanges,
   toPublicationNodes,
 } from './status-publication';
 
@@ -41,7 +54,7 @@ type PendingAction = 'publish' | 'save-draft' | 'disable' | null;
 
 const subscribeNoop = () => () => {};
 
-export default function StatusSettings() {
+export default function StatusPageSettings() {
   const session = useOutletContext<Session>();
   const admin = session.user.role === 'admin';
   const [nodes, setNodes] = useState<NodeRecord[]>([]);
@@ -50,6 +63,7 @@ export default function StatusSettings() {
   const [loading, setLoading] = useState(admin);
   const [loadError, setLoadError] = useState('');
   const [viewMode, setViewMode] = useState<ViewMode>('edit');
+  const [mobilePickerOpen, setMobilePickerOpen] = useState(false);
   const [previewState, setPreviewState] = useState<{
     signature: string;
     page: StatusPage;
@@ -61,6 +75,7 @@ export default function StatusSettings() {
   const [confirmReloadOpen, setConfirmReloadOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const busyRef = useRef(false);
+  const aliasInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   const { toast } = useToastStack();
   const [, error] = useToastFeedback('error', 'status-publication');
@@ -107,22 +122,51 @@ export default function StatusSettings() {
 
   const nodeMap = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
   const selectedIds = useMemo(() => new Set(draftNodes.map((node) => node.id)), [draftNodes]);
-  const savedIds = useMemo(() => new Set((saved?.nodes ?? []).map((node) => node.id)), [saved]);
+  const savedAliasMap = useMemo(
+    () => new Map((saved?.nodes ?? []).map((node) => [node.id, node.alias])),
+    [saved],
+  );
   const onlineNodes = useMemo(() => nodes.filter((node) => node.state === 'online'), [nodes]);
 
-  const dirty = useMemo(
-    () => (saved ? isPublicationDirty(saved, draftNodes) : false),
+  const changeSummary = useMemo(
+    () =>
+      saved
+        ? summarizeDraftChanges(saved, draftNodes)
+        : { dirty: false, added: 0, removed: 0, renamed: 0, reordered: false },
     [saved, draftNodes],
   );
+  const dirty = changeSummary.dirty;
   const invalidCount = useMemo(() => countInvalidDraftNodes(draftNodes), [draftNodes]);
   const hasErrors = invalidCount > 0;
   const draftSignature = useMemo(() => JSON.stringify(draftNodes), [draftNodes]);
   const busy = pendingAction !== null || loading;
 
+  const blocker = useBlocker(dirty && pendingAction === null);
+
+  useBeforeUnload((event) => {
+    if (dirty) {
+      event.preventDefault();
+      event.returnValue = '';
+    }
+  });
+
   const triggerReload = useCallback(() => {
     setConfirmReloadOpen(false);
     setReloadTick((tick) => tick + 1);
   }, []);
+
+  const focusFirstInvalid = useCallback(() => {
+    const first = draftNodes.find((entry) => !isDraftNodeValid(entry));
+    if (!first) return;
+    setViewMode('edit');
+    window.requestAnimationFrame(() => {
+      const input = aliasInputRefs.current.get(first.id);
+      if (input) {
+        input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        input.focus();
+      }
+    });
+  }, [draftNodes]);
 
   const loadPreview = useCallback(
     async (targetNodes: DraftNode[], signature: string) => {
@@ -155,6 +199,7 @@ export default function StatusSettings() {
     if (nextMode !== 'edit' && nextMode !== 'preview') return;
     if (nextMode === 'preview' && draftNodes.length > 0 && hasErrors) {
       error('请先修正公开别名错误后再预览。');
+      focusFirstInvalid();
       return;
     }
     setViewMode(nextMode);
@@ -198,7 +243,7 @@ export default function StatusSettings() {
           id: 'status-publication',
           type: 'error',
           title: '发布配置已被其他会话修改',
-          description: '您的本地编排已保留。请读取最新配置后再重新保存。',
+          description: '本地编排已保留，请读取最新配置后重新保存。',
           action: {
             label: '读取最新配置',
             onClick: triggerReload,
@@ -215,7 +260,7 @@ export default function StatusSettings() {
 
   async function handleCopyLink() {
     const ok = await copyFeedback.copy(publicUrl);
-    if (ok) success('公开链接已复制。');
+    if (ok) success('公开状态页链接已复制。');
     else error('复制公开链接失败，请手动复制地址。');
   }
 
@@ -245,6 +290,11 @@ export default function StatusSettings() {
     }
   }
 
+  function removeNodesFromDraft(ids: string[]) {
+    const target = new Set(ids);
+    setDraftNodes((current) => current.filter((item) => !target.has(item.id)));
+  }
+
   function toggleNodeInDraft(node: NodeRecord, checked: boolean) {
     if (checked) {
       addNodesToDraft([node]);
@@ -268,41 +318,74 @@ export default function StatusSettings() {
     );
   }
 
+  function handleClearAll() {
+    if (draftNodes.length === 0) return;
+    const previous = draftNodes;
+    setDraftNodes([]);
+    toast({
+      id: 'status-clear-draft',
+      type: 'info',
+      title: `已清空 ${previous.length} 台已选节点`,
+      description: '发布前仍可撤销或放弃更改。',
+      action: {
+        label: '撤销',
+        onClick: () => setDraftNodes(previous),
+      },
+    });
+  }
+
+  const headerTeleport = (
+    <Teleport to="#panel-header">
+      <span className="block truncate text-(length:--text-lg) font-medium text-foreground">
+        公开状态页
+      </span>
+    </Teleport>
+  );
+
   if (!admin) {
     return (
-      <section className="v-card" aria-label="公开状态页">
-        <EmptyStates
-          variant="forbidden"
-          title="需要管理员权限"
-          description={`当前账号 ${session.user.username} 无法管理公开状态页。`}
-        />
-      </section>
+      <>
+        {headerTeleport}
+        <section className="v-card" aria-label="公开状态页">
+          <EmptyStates
+            variant="forbidden"
+            title="需要管理员权限"
+            description={`当前账号 ${session.user.username} 无法管理公开状态页。`}
+          />
+        </section>
+      </>
     );
   }
 
   if (!saved && loading) {
     return (
-      <section className="v-card" aria-busy="true" aria-label="公开状态页">
-        <InitialSkeleton label="正在读取公开状态页配置" lines={4} />
-      </section>
+      <>
+        {headerTeleport}
+        <section className="v-card" aria-busy="true" aria-label="公开状态页">
+          <InitialSkeleton label="正在读取公开状态页配置" lines={4} />
+        </section>
+      </>
     );
   }
 
   if (!saved) {
     return (
-      <section className="v-card" aria-label="公开状态页">
-        <EmptyStates
-          variant="unknown"
-          title="发布配置尚未读取"
-          description={loadError || '无法读取公开状态页配置，请重试。'}
-          action={
-            <Button variant="secondary" onClick={triggerReload}>
-              <RefreshCw size={16} aria-hidden="true" />
-              重新读取配置
-            </Button>
-          }
-        />
-      </section>
+      <>
+        {headerTeleport}
+        <section className="v-card" aria-label="公开状态页">
+          <EmptyStates
+            variant="unknown"
+            title="发布配置尚未读取"
+            description={loadError || '无法读取公开状态页配置，请重试。'}
+            action={
+              <Button variant="secondary" onClick={triggerReload}>
+                <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
+                重新读取配置
+              </Button>
+            }
+          />
+        </section>
+      </>
     );
   }
 
@@ -315,56 +398,48 @@ export default function StatusSettings() {
     !hasErrors &&
     (!saved.enabled || dirty);
 
+  const diffDescription = formatChangeSummary(changeSummary);
   const statusBarHint = hasErrors
-    ? `请先修正 ${invalidCount} 项输入错误后再继续`
+    ? `存在 ${invalidCount} 项公开别名错误，请修正后发布`
     : draftNodes.length === 0 && !saved.enabled
       ? '至少选择 1 台节点后即可发布公开状态页'
       : draftNodes.length === 0 && saved.enabled
-        ? '列表为空时无法发布更新；若需下线请点击上方“关闭公开页”'
+        ? '已选列表为空时无法发布；如需下线请点击上方「关闭公开页」'
         : dirty
-          ? `当前有未发布更改，共配置 ${draftNodes.length} 台节点`
+          ? `待发布变更：${diffDescription}（共 ${draftNodes.length} 台）`
           : saved.enabled
-            ? `已同步至公开状态页（${saved.nodes.length} 台节点）`
-            : `已选 ${draftNodes.length} 台节点，当前尚未对外开放`;
+            ? `线上运行中，对外展示 ${saved.nodes.length} 台节点`
+            : `草稿已选 ${draftNodes.length} 台节点，尚未对外开放`;
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div className="min-w-0 space-y-6">
+      {headerTeleport}
+
       <section className="v-card space-y-4" aria-labelledby="public-status-heading">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
           <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2">
               <h2 id="public-status-heading" className="v-card-title">
-                公开状态页
+                对外发布状态
               </h2>
               <Badge tone={saved.enabled ? 'success' : 'neutral'} dot>
                 {saved.enabled ? '公开访问中' : '未开放'}
               </Badge>
-              {dirty && <Badge tone="warning">有未发布更改</Badge>}
+              <span className="font-mono text-(length:--text-xs) text-text-muted tabular-nums">
+                r{saved.revision}
+              </span>
+              {dirty && <Badge tone="warning">未保存更改</Badge>}
             </div>
 
-            <p className="text-(length:--text-sm) text-text-secondary">
-              {saved.enabled ? (
-                <>
-                  当前对外展示{' '}
-                  <span className="font-medium text-foreground tabular-nums">
-                    {saved.nodes.length}
-                  </span>{' '}
-                  台节点（版本 <span className="font-mono tabular-nums">r{saved.revision}</span>
-                  ），任何持有链接的访客均可查看在线状态、资源与历史趋势。
-                </>
-              ) : (
-                <>
-                  状态页当前未开放，访客访问将提示未开放（版本{' '}
-                  <span className="font-mono tabular-nums">r{saved.revision}</span>
-                  ）。选定节点并发布后即可对外访问。
-                </>
-              )}
-            </p>
-
-            {saved.enabled && (
-              <div className="flex flex-wrap items-center gap-2 pt-1">
-                <span className="h-(--control-height-sm) inline-flex min-w-0 max-w-full items-center gap-2 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 py-1.5 font-mono text-(length:--text-sm) text-foreground">
-                  <Globe size={14} className="shrink-0 text-success" aria-hidden="true" />
+            {saved.enabled ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="inline-flex h-(--control-height-sm) min-w-0 max-w-full items-center gap-2 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 font-mono text-(length:--text-xs) text-foreground">
+                  <Globe
+                    size={14}
+                    strokeWidth={1.75}
+                    className="shrink-0 text-success"
+                    aria-hidden="true"
+                  />
                   <span className="truncate" title={publicUrl}>
                     {publicUrl}
                   </span>
@@ -376,9 +451,9 @@ export default function StatusSettings() {
                   onClick={() => void handleCopyLink()}
                 >
                   {copyFeedback.state === 'copied' ? (
-                    <Check size={15} aria-hidden="true" />
+                    <Check size={14} strokeWidth={1.75} aria-hidden="true" />
                   ) : (
-                    <Copy size={15} aria-hidden="true" />
+                    <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
                   )}
                   <span>{copyFeedback.state === 'copied' ? '已复制' : '复制链接'}</span>
                 </Button>
@@ -386,12 +461,16 @@ export default function StatusSettings() {
                   href="/status"
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex min-h-(--control-height-sm) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-foreground transition-colors duration-150 hover:bg-surface-muted"
+                  className="inline-flex h-(--control-height-sm) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-(--button-secondary-background) px-3 text-(length:--text-sm) font-medium text-foreground transition-colors duration-150 hover:bg-(--button-secondary-hover)"
                 >
-                  <ExternalLink size={15} aria-hidden="true" />
-                  <span>打开状态页</span>
+                  <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>打开页面</span>
                 </a>
               </div>
+            ) : (
+              <p className="text-(length:--text-xs) text-text-secondary">
+                状态页未开放时，访客访问 /status 将返回未开放；选定至少 1 台节点并发布后立即生效。
+              </p>
             )}
           </div>
 
@@ -415,7 +494,7 @@ export default function StatusSettings() {
                 else triggerReload();
               }}
             >
-              <RefreshCw size={16} aria-hidden="true" />
+              <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
               <span>重新读取</span>
             </Button>
             {saved.enabled && (
@@ -425,7 +504,7 @@ export default function StatusSettings() {
                 disabled={busy}
                 onClick={() => setConfirmDisableOpen(true)}
               >
-                <EyeOff size={16} aria-hidden="true" />
+                <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
                 <span>关闭公开页</span>
               </Button>
             )}
@@ -434,24 +513,38 @@ export default function StatusSettings() {
       </section>
 
       {viewMode === 'edit' ? (
-        <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[20rem_minmax(0,1fr)] xl:grid-cols-[23rem_minmax(0,1fr)]">
-          <StatusNodePicker
-            nodes={nodes}
-            selectedIds={selectedIds}
-            disabled={busy}
-            onToggleNode={toggleNodeInDraft}
-            onAddNodes={addNodesToDraft}
-          />
-          <StatusPublishedList
+        <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)] xl:grid-cols-[23.5rem_minmax(0,1fr)]">
+          <aside
+            aria-label="可选节点库"
+            className="v-card hidden min-w-0 space-y-4 lg:sticky lg:top-4 lg:block"
+          >
+            <div className="flex items-baseline justify-between gap-2">
+              <h3 className="text-(length:--text-base) font-medium text-foreground">节点库</h3>
+              <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                已选 {selectedIds.size} / {nodes.length}
+              </span>
+            </div>
+            <StatusNodePool
+              nodes={nodes}
+              selectedIds={selectedIds}
+              disabled={busy}
+              onToggleNode={toggleNodeInDraft}
+              onAddNodes={addNodesToDraft}
+              onRemoveNodes={removeNodesFromDraft}
+            />
+          </aside>
+
+          <StatusPublishedEditor
             entries={draftNodes}
             nodeMap={nodeMap}
-            savedIds={savedIds}
+            savedAliasMap={savedAliasMap}
             onlineCount={onlineNodes.length}
             disabled={busy}
+            aliasInputRefs={aliasInputRefs}
+            onOpenMobilePicker={() => setMobilePickerOpen(true)}
+            onFocusFirstInvalid={focusFirstInvalid}
             onUpdateNode={updateDraftNode}
-            onMoveNode={(fromIndex, toIndex) =>
-              setDraftNodes((current) => moveDraftNode(current, fromIndex, toIndex))
-            }
+            onReorderNodes={setDraftNodes}
             onRemoveNode={(id) =>
               setDraftNodes((current) => current.filter((item) => item.id !== id))
             }
@@ -460,8 +553,11 @@ export default function StatusSettings() {
             onSortOnlineFirst={() =>
               setDraftNodes((current) => sortDraftNodesOnlineFirst(current, nodeMap))
             }
+            onSortByGroup={() =>
+              setDraftNodes((current) => sortDraftNodesByGroup(current, nodeMap))
+            }
             onResetAliases={resetAllAliases}
-            onClearAll={() => setDraftNodes([])}
+            onClearAll={handleClearAll}
           />
         </div>
       ) : (
@@ -472,7 +568,7 @@ export default function StatusSettings() {
                 访客视角预览
               </h3>
               <Badge tone={dirty || !saved.enabled ? 'warning' : 'success'}>
-                {dirty || !saved.enabled ? '当前草稿效果' : '与已发布页面一致'}
+                {dirty || !saved.enabled ? '当前草稿效果' : '与线上页面一致'}
               </Badge>
               {activePreview && (
                 <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
@@ -489,7 +585,7 @@ export default function StatusSettings() {
                 disabled={busy || previewLoading || draftNodes.length === 0 || hasErrors}
                 onClick={() => void loadPreview(draftNodes, draftSignature)}
               >
-                <RefreshCw size={15} aria-hidden="true" />
+                <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
                 <span>刷新预览</span>
               </Button>
               <Button
@@ -498,7 +594,7 @@ export default function StatusSettings() {
                 size="sm"
                 onClick={() => setViewMode('edit')}
               >
-                返回编辑
+                返回编排
               </Button>
             </div>
           </div>
@@ -510,7 +606,7 @@ export default function StatusSettings() {
                 compact
                 variant="empty"
                 title="尚未选择公开节点"
-                description="请先在配置编排中添加至少 1 台节点，再查看访客状态页效果。"
+                description="请先添加至少 1 台节点，再查看访客状态页效果。"
                 action={
                   <Button type="button" variant="secondary" onClick={() => setViewMode('edit')}>
                     返回选择节点
@@ -543,25 +639,35 @@ export default function StatusSettings() {
               />
             </div>
           ) : (
-            <StatusOverview preview page={activePreview} now={Date.parse(activePreview.at)} />
+            <div className="rounded-(--radius-surface) border-[1px] border-border bg-background p-4 sm:p-5">
+              <StatusOverview preview page={activePreview} now={Date.parse(activePreview.at)} />
+            </div>
           )}
         </section>
       )}
 
       <footer
-        className={`sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] bg-surface-raised px-4 py-3.5 sm:px-5 ${
+        className={`sticky bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] bg-surface-raised px-4 py-3 shadow-(--shadow-raised) sm:px-5 ${
           dirty ? 'border-border-strong' : 'border-border'
         }`}
       >
-        <p
-          className={`text-(length:--text-xs) tabular-nums ${
-            hasErrors ? 'font-medium text-danger' : 'text-text-secondary'
-          }`}
-          role="status"
-          aria-live="polite"
-        >
-          {statusBarHint}
-        </p>
+        <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <p
+            className={`text-(length:--text-xs) tabular-nums ${
+              hasErrors ? 'font-medium text-danger' : 'text-text-secondary'
+            }`}
+            role="status"
+            aria-live="polite"
+          >
+            {statusBarHint}
+          </p>
+          {hasErrors && (
+            <Button type="button" variant="ghost" size="sm" onClick={focusFirstInvalid}>
+              <AlertCircle size={14} strokeWidth={1.75} aria-hidden="true" />
+              <span>定位错误</span>
+            </Button>
+          )}
+        </div>
 
         <div className="flex flex-wrap items-center gap-2">
           {dirty && (
@@ -595,7 +701,7 @@ export default function StatusSettings() {
                 )
               }
             >
-              仅保存草稿
+              保存草稿
             </Button>
           )}
           <Button
@@ -615,10 +721,40 @@ export default function StatusSettings() {
               )
             }
           >
-            {saved.enabled ? '发布更改' : '发布状态页'}
+            {saved.enabled ? (dirty ? '发布更改' : '已同步') : '发布状态页'}
           </Button>
         </div>
       </footer>
+
+      <Drawer open={mobilePickerOpen} onOpenChange={setMobilePickerOpen}>
+        <DrawerContent
+          side="bottom"
+          title="选择公开节点"
+          titleDetail={`已选 ${selectedIds.size} / ${MAX_PUBLISHED_NODES}`}
+          aria-describedby={undefined}
+          className="max-h-[min(86dvh,42rem)]! lg:hidden!"
+          footer={
+            <div className="flex items-center justify-between gap-3 pb-[env(safe-area-inset-bottom,0px)]">
+              <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                已选 {selectedIds.size} / {nodes.length} 台节点
+              </span>
+              <Button type="button" variant="primary" onClick={() => setMobilePickerOpen(false)}>
+                完成选择
+              </Button>
+            </div>
+          }
+        >
+          <StatusNodePool
+            nodes={nodes}
+            selectedIds={selectedIds}
+            disabled={busy}
+            listMaxHeightClass="max-h-[46dvh]"
+            onToggleNode={toggleNodeInDraft}
+            onAddNodes={addNodesToDraft}
+            onRemoveNodes={removeNodesFromDraft}
+          />
+        </DrawerContent>
+      </Drawer>
 
       <Dialog
         open={confirmDisableOpen}
@@ -673,6 +809,41 @@ export default function StatusSettings() {
               </DialogClose>
               <Button type="button" variant="danger" onClick={triggerReload}>
                 重新读取
+              </Button>
+            </>
+          }
+        />
+      </Dialog>
+
+      <Dialog
+        open={blocker.state === 'blocked'}
+        onOpenChange={(open) => {
+          if (!open && blocker.state === 'blocked') blocker.reset();
+        }}
+      >
+        <DialogContent
+          title="放弃未保存的编排修改？"
+          description="离开后，当前对公开节点、顺序与别名的修改不会保存。"
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => {
+                  if (blocker.state === 'blocked') blocker.reset();
+                }}
+              >
+                继续编辑
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                onClick={() => {
+                  if (blocker.state === 'blocked') blocker.proceed();
+                }}
+              >
+                <Undo2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                放弃修改
               </Button>
             </>
           }

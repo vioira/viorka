@@ -60,6 +60,15 @@ type probeWindow struct {
 	count   int
 }
 
+func (p *probeWindow) hasPending() bool {
+	for _, call := range p.pending {
+		if call.ctx.Err() == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func (p *probeWindow) dispatch(c probeCall, node string, send func(v1.Envelope) error) error {
 	if c.ctx.Err() != nil {
 		return nil
