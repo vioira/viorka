@@ -178,7 +178,7 @@ export default function SubscriptionTemplatesPage() {
             />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {visible.map((item) => {
               const referencing = rules?.filter((rule) => rule.template_id === item.id) ?? [];
               return (

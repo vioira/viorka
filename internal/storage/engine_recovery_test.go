@@ -362,6 +362,146 @@ func TestFreshPanelRestoresAgentEndpointBackup(t *testing.T) {
 	}
 }
 
+func TestFreshPanelSuggestsDistinctPublicPortInRecoveredDraft(t *testing.T) {
+	ctx := t.Context()
+	origin := engineFixture(t)
+	other, direct, nat := sampleService("other", 31443), sampleService("direct", 8443), sampleService("nat", 51443)
+	other.Name, direct.Name = "same name", "same name"
+	other.PublicHost, other.PublicPort = "8.8.8.8", 8443
+	direct.PublicHost, direct.PublicPort = "8.8.8.8", 8443
+	nat.PublicHost, nat.PublicPort = "8.8.8.8", 15443
+	draft := saveEngine(t, origin, "sing", proxy.Draft{Services: []proxy.Service{other, direct, nat}})
+	dispatch := actionEngine(t, origin, "sing", "publish", "engine.apply", draft.Version)
+	replyEngine(t, origin, dispatch, "running")
+	backups, err := origin.EngineEndpointBackups(ctx, "node")
+	if err != nil || len(backups) != 1 {
+		t.Fatalf("read endpoint backup: %v", err)
+	}
+
+	register := func(panel *Store, snapshots ...*v1.EngineRecovery) string {
+		t.Helper()
+		agents := auth.NewAgents(panel)
+		token, err := agents.CreateRegistrationToken(ctx, "admin", auth.RegistrationOptions{Name: "vps", Kind: "vps", ExpiresInHours: 1, MaxUses: 1})
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := auth.RegisterRequest{Token: token.Token, PublicKey: registrationKey(t), ProtocolVersion: v1.Version, Engines: snapshots}
+		node, err := agents.Register(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return node
+	}
+	fresh := testStore(t)
+	snapshot := &v1.EngineRecovery{EngineID: "sing", Command: dispatch.Engine, Status: "running", EndpointBackup: &backups[0]}
+	node := register(fresh, snapshot)
+	engine, err := fresh.Engine(ctx, "admin", "sing")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(engine.Draft.Services) != 3 || engine.PublishedDraft == nil || len(engine.PublishedDraft.Services) != 3 {
+		t.Fatal("missing recovered draft or published services")
+	}
+	want := map[string]int{"direct": 8443, "other": 31443, "nat": 15443}
+	for _, service := range engine.Draft.Services {
+		if service.PublicHost != "8.8.8.8" || service.PublicPort != want[service.ID] {
+			t.Fatalf("draft endpoint for %s: got %s:%d", service.ID, service.PublicHost, service.PublicPort)
+		}
+	}
+	for _, service := range engine.PublishedDraft.Services {
+		if service.ID == other.ID && service.PublicPort != other.PublicPort {
+			t.Fatalf("recovery changed the published endpoint to %d", service.PublicPort)
+		}
+	}
+	if err := fresh.Online(ctx, node, v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability}}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := fresh.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: engine.Draft.Version, IdempotencyKey: "confirm-recovered-port"})
+	if err != nil || task.ID != "" {
+		t.Fatalf("publishing endpoint-only change: task %q, error %v", task.ID, err)
+	}
+	engine, err = fresh.Engine(ctx, "admin", "sing")
+	if err != nil || engine.PublishedDraft == nil || len(engine.PublishedDraft.Services) != 3 {
+		t.Fatalf("read updated published endpoints: %v", err)
+	}
+	for _, service := range engine.PublishedDraft.Services {
+		if service.PublicPort != want[service.ID] {
+			t.Fatalf("published endpoint for %s: got port %d", service.ID, service.PublicPort)
+		}
+	}
+
+	blocked := sampleService("forwarded", 41443)
+	blocked.PublicHost, blocked.PublicPort = "8.8.8.8", 31443
+	xray := saveEngine(t, origin, "xray", proxy.Draft{Services: []proxy.Service{blocked}})
+	xrayDispatch := actionEngine(t, origin, "xray", "publish-xray", "engine.apply", xray.Version)
+	replyEngine(t, origin, xrayDispatch, "running")
+	backups, err = origin.EngineEndpointBackups(ctx, "node")
+	if err != nil || len(backups) != 2 || backups[1].EngineID != "xray" {
+		t.Fatalf("read both endpoint backups: %v", err)
+	}
+	withXray := testStore(t)
+	register(withXray, snapshot, &v1.EngineRecovery{EngineID: "xray", Command: xrayDispatch.Engine, Status: "running", EndpointBackup: &backups[1]})
+	engine, err = withXray.Engine(ctx, "admin", "sing")
+	if err != nil || len(engine.Draft.Services) != 3 || engine.Draft.Services[0].ID != other.ID || engine.Draft.Services[0].PublicPort != other.PublicPort {
+		t.Fatalf("draft collided with a concurrently restored endpoint: %v", err)
+	}
+}
+
+func TestRecoverDraftPublicPortsPreservesOtherMappings(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	direct, other, third := sampleService("direct", 8443), sampleService("other", 31443), sampleService("third", 51443)
+	direct.PublicHost, direct.PublicPort = "8.8.8.8", 8443
+	other.PublicHost, other.PublicPort = "8.8.8.8", 8443
+	third.PublicHost, third.PublicPort = "8.8.8.8", 31443
+	missingAnchor, anotherTransport, unrelatedHost, loopback := direct, direct, direct, other
+	missingAnchor.ListenPort = 41443
+	anotherTransport.Protocol = "hysteria2"
+	unrelatedHost.PublicHost = "1.1.1.1"
+	loopback.ListenHost = "127.0.0.1"
+	for _, tc := range []struct {
+		name     string
+		node     string
+		services []proxy.Service
+	}{
+		{"no direct match", "node", []proxy.Service{missingAnchor, other}},
+		{"separate transports", "node", []proxy.Service{anotherTransport, other}},
+		{"separate addresses", "node", []proxy.Service{unrelatedHost, other}},
+		{"local-only listener", "node", []proxy.Service{direct, loopback}},
+		{"fallback in use", "node", []proxy.Service{direct, other, third}},
+		{"NAT without inventory", "other", []proxy.Service{direct, other}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			draft, err := recoverDraftPublicPorts(ctx, tx, tc.node, "sing", tc.services)
+			if err != nil || draft[1].PublicPort != other.PublicPort {
+				t.Fatalf("changed existing endpoint: %v", err)
+			}
+		})
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO node_public_addresses VALUES('node',4,'1.1.1.1',0,0)`); err != nil {
+		t.Fatal(err)
+	}
+	draft, err := recoverDraftPublicPorts(ctx, tx, "node", "sing", []proxy.Service{direct, other})
+	if err != nil || draft[1].PublicPort != other.PublicPort {
+		t.Fatalf("changed an endpoint on another address: %v", err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE node_public_addresses SET address='8.8.8.8' WHERE node_id='node'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO port_allocations(id,node_id,public_host,public_port,private_host,private_port,transport,owner,created_at) VALUES('nat','node','8.8.8.8',31443,'10.0.0.2',51443,'tcp','provider','now')`); err != nil {
+		t.Fatal(err)
+	}
+	draft, err = recoverDraftPublicPorts(ctx, tx, "node", "sing", []proxy.Service{direct, other})
+	if err != nil || draft[1].PublicPort != other.PublicPort {
+		t.Fatalf("changed an explicitly mapped endpoint: %v", err)
+	}
+}
+
 func TestRestoredPlainProxyExportsConfirmedLocalListener(t *testing.T) {
 	ctx := context.Background()
 	s := engineFixture(t)

@@ -32,7 +32,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 - `PortsConflict` 对通配监听保守判冲突（`::` 与同端口全部监听冲突，`0.0.0.0` 与全部 IPv4 冲突），检查覆盖本草稿内服务、在途/已发布快照（停用与待删除服务在确认应用前保留端口占用）、节点级 `engine_port_reservations` 以及 `relay_public_bindings`。
 - 凭据轮换（`RotateServiceID`）为 VLESS 生成新 UUID 与 X25519 密钥，为 Shadowsocks 生成新密码或定长密钥，为 SOCKS5 和 HTTP 代理更新所选服务的密码；通过 `RestorePrevious` 回退上次成功快照时，**不会复活已删除服务或已轮换失效的旧凭据**。
-- 在线读取节点运行配置使用脱敏的 `engine.inspect`（`include_config: true`）并通过 `GET /api/v1/engines/{id}/configuration/{task}` 返回（原文上限 32 KiB），不进入普通任务列表与通知。
+- 在线读取节点运行配置使用脱敏的 `engine.inspect`（`include_config: true`）并通过 `GET /api/v1/engines/{id}/configuration/{task}` 返回（原文上限 32 KiB），不进入普通任务列表与通知。使用个人凭据的引擎可刷新运行状态，原生配置读取返回 `engine_config_shared_users`。
 
 ### 共享入口与个人凭据
 
@@ -61,6 +61,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 - 管理员通过 `POST /api/v1/nodes/{id}/engine-recovery` 下发只读 `engine.recover` 任务（帧上限 128 KiB），Agent 核对本机受管状态后回传加密保存的只读快照。
 - 节点详情仅在 Agent 支持恢复、对应引擎在面板无登记或现有记录允许替换时显示恢复入口。已有草稿、发布配置或未完成的引擎操作会阻止替换。
 - 通过 `GET/POST /api/v1/nodes/{id}/engine-recovery/{task}` 审查并决定采用恢复结果；任务过期后后台自动清理 `managed_engine_recoveries.snapshot_encrypted`。
+- 新面板从 Agent 恢复直连 VPS 时，若两个启用的 TCP 服务备份了相同的公网 IP 和端口，且只有一个监听该端口，面板会在草稿中为另一项填写可用的监听端口。已有映射及已发布入口保留，草稿变更需审查后发布。
 - 备份恢复后的订阅核对流程另见 [客户端订阅](SUBSCRIPTIONS.md#从备份恢复)。
 
 ### 排查引擎归属冲突

@@ -100,7 +100,7 @@ components:
         idempotency_key:
           type: string
         include_config:
-          description: 仅 engine.inspect 使用，读取节点原生配置并脱敏
+          description: 仅 engine.inspect 使用，读取节点原生配置并脱敏。含个人凭据入口的引擎仅支持状态检查。
           type: boolean
         operation:
           type: string

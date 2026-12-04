@@ -76,7 +76,7 @@ export function CardGridSkeleton({
   const gridClass =
     cols === '2col'
       ? 'grid grid-cols-1 gap-4 lg:grid-cols-2'
-      : 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3';
+      : 'grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4';
   return (
     <section className={gridClass} aria-busy="true" aria-label={label}>
       {SKELETON_SLOTS.slice(0, Math.min(count, SKELETON_SLOTS.length)).map((slot, idx) => (

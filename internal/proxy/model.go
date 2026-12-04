@@ -14,10 +14,11 @@ import (
 )
 
 var (
-	ErrInvalid     = errors.New("invalid engine configuration")
-	ErrConflict    = errors.New("engine revision conflict")
-	ErrForbidden   = errors.New("engine access denied")
-	ErrUnavailable = errors.New("engine capability unavailable")
+	ErrInvalid           = errors.New("invalid engine configuration")
+	ErrConflict          = errors.New("engine revision conflict")
+	ErrForbidden         = errors.New("engine access denied")
+	ErrUnavailable       = errors.New("engine capability unavailable")
+	ErrConfigSharedUsers = errors.New("engine configuration contains personal credentials")
 )
 
 const MaxServices = 32
@@ -277,7 +278,7 @@ func PortsConflict(a string, ap int, b string, bp int) bool {
 
 type Action struct {
 	SingboxMetering  *bool  `json:"singbox_metering,omitempty" doc:"仅管理员安装或发布 sing-box 时使用，省略时沿用已观察设置"`
-	IncludeConfig    bool   `json:"include_config,omitempty" doc:"仅 engine.inspect 使用，读取节点原生配置并脱敏"`
+	IncludeConfig    bool   `json:"include_config,omitempty" doc:"仅 engine.inspect 使用，读取节点原生配置并脱敏。含个人凭据入口的引擎仅支持状态检查。"`
 	RecoveryCheck    bool   `json:"recovery_check,omitempty" doc:"数据库恢复或节点重新注册后的 engine.inspect 使用，核对节点当前受管状态"`
 	DeleteServices   bool   `json:"delete_services,omitempty" doc:"仅卸载时使用；成功后删除全部关联服务及凭证，默认保留"`
 	RestorePrevious  bool   `json:"restore_previous"`

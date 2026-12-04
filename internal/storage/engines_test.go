@@ -721,6 +721,25 @@ func TestEngineConfigurationReadIsScopedAndDoesNotApply(t *testing.T) {
 	}
 }
 
+func TestEngineConfigurationReadWithPersonalCredentialsKeepsStatusInspectionAvailable(t *testing.T) {
+	s := singboxDispatchFixture(t)
+	ctx := t.Context()
+	request := proxy.Action{Operation: "engine.inspect", IncludeConfig: true, Confirm: true, IdempotencyKey: "inspect"}
+	if _, err := s.EngineAction(ctx, "admin", "sing", request); !errors.Is(err, proxy.ErrConfigSharedUsers) {
+		t.Fatalf("native configuration request: %v", err)
+	}
+	request.IncludeConfig = false
+	task, err := s.EngineAction(ctx, "admin", "sing", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineSingboxUserCapability}, false)
+	if err != nil || dispatch == nil || dispatch.TaskID != task.ID || dispatch.Engine.IncludeConfig {
+		t.Fatalf("status inspection was not dispatched: %v", err)
+	}
+	replyEngine(t, s, dispatch, "running")
+}
+
 func TestEngineInspectionPreservesTargetRevision(t *testing.T) {
 	for _, includeConfig := range []bool{false, true} {
 		t.Run(fmt.Sprintf("include_config=%t", includeConfig), func(t *testing.T) {

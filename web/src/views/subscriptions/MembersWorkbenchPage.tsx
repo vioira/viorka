@@ -565,7 +565,7 @@ export default function MembersWorkbenchPage() {
       ) : (
         <section aria-label="订阅用户列表" className="min-w-0 space-y-4">
           <div
-            className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3"
+            className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
             aria-busy={list.loading}
           >
             {rows.map((item) => {

@@ -261,6 +261,15 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		}
 		a.RecoveryCheck = true
 	}
+	if a.IncludeConfig && e.ObservedRevision > 0 {
+		target, err := s.readTarget(ctx, tx, id)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return scheduler.Task{}, err
+		}
+		if err == nil && target.Revision == e.ObservedRevision && target.Command.UsesSharedUsers() {
+			return scheduler.Task{}, proxy.ErrConfigSharedUsers
+		}
+	}
 	if a.RecoveryCheck && !restoreExists {
 		return scheduler.Task{}, proxy.ErrInvalid
 	}

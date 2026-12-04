@@ -882,7 +882,7 @@ export default function NodeSummaryTable({
     );
   } else {
     content = (
-      <div id={id} className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div id={id} className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
         {visibleNodes.map((node) => (
           <NodeCard
             key={node.id}

@@ -510,7 +510,7 @@ export default function ProxyServicesPage() {
             />
           </div>
         ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
             {rows.map((row) => {
               const syncFailed = row.engine.sync_state === 'failed';
               const syncErrorText = row.engine.sync_error_message

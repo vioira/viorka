@@ -69,22 +69,22 @@ func (s *Store) archiveEngineMetadata(ctx context.Context, tx *sql.Tx, node stri
 	return nil
 }
 
-func (s *Store) restoreEngineMetadata(ctx context.Context, tx *sql.Tx, id string, c v1.EngineCommand, d *proxy.Draft) error {
+func (s *Store) restoreEngineMetadata(ctx context.Context, tx *sql.Tx, id string, c v1.EngineCommand, d *proxy.Draft) (bool, error) {
 	var sealed string
 	err := tx.QueryRowContext(ctx, `SELECT snapshot_encrypted FROM engine_recovery_metadata WHERE engine_id=? AND command_digest=?`, id, v1.EndpointCommandDigest(c)).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	raw, err := s.openEngine(id, sealed)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var old proxy.Draft
 	if err = json.Unmarshal(raw, &old); err != nil {
-		return err
+		return false, err
 	}
 	for i := range d.Services {
 		for _, service := range old.Services {
@@ -96,5 +96,5 @@ func (s *Store) restoreEngineMetadata(ctx context.Context, tx *sql.Tx, id string
 		}
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM engine_recovery_metadata WHERE engine_id=?`, id)
-	return err
+	return err == nil, err
 }
