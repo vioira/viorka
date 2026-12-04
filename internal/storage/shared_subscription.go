@@ -79,8 +79,8 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 	if published {
 		v.PublicHost, v.PublicPort = selected.PublicHost, selected.PublicPort
 	}
-	supported := e.Name == "xray" && e.Version == v1.EngineVersion("xray") && engine.SharedUsersCapable ||
-		e.Name == "sing-box" && e.Version == v1.EngineVersion("sing-box") && engine.SingboxUsersCapable && engine.SingboxMetering &&
+	supported := e.Name == "xray" && v1.EngineVersionSupported("xray", e.Version) && engine.SharedUsersCapable ||
+		e.Name == "sing-box" && v1.EngineVersionSupported("sing-box", e.Version) && engine.SingboxUsersCapable && engine.SingboxMetering &&
 			v1.SingboxSharedServiceSupported(selected.Protocol, selected.Method)
 	switch {
 	case recovery != "" && (recovery != "matched" || review):

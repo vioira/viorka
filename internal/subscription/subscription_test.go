@@ -33,7 +33,7 @@ func TestRulesAndExplicitFormat(t *testing.T) {
 }
 
 func sampleNode() ClientNode {
-	return ClientNode{Protocol: "vless", ServiceRef: ServiceRef{NodeID: "node", EngineID: "engine", ServiceID: "service"}, Name: "东京 / 服务", Engine: "sing-box", EngineVersion: "1.14.4", Host: "2001:db8::2", Port: 443, UUID: "bf000d23-0752-40b4-affe-68f7707a9661", ServerName: "example.com", PublicKey: "public-key", ShortID: "0123456789abcdef"}
+	return ClientNode{Protocol: "vless", ServiceRef: ServiceRef{NodeID: "node", EngineID: "engine", ServiceID: "service"}, Name: "东京 / 服务", Engine: "sing-box", EngineVersion: "1.14.5", Host: "2001:db8::2", Port: 443, UUID: "bf000d23-0752-40b4-affe-68f7707a9661", ServerName: "example.com", PublicKey: "public-key", ShortID: "0123456789abcdef"}
 }
 
 func TestRenderSingBoxRoutingAndSecrets(t *testing.T) {

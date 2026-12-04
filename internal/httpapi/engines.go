@@ -7,10 +7,10 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/scheduler"
-	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type engineRepository interface {
+	EngineVersionNode(context.Context, string, string) (string, error)
 	EngineConfiguration(context.Context, string, string, string) (proxy.EngineConfigurationResult, error)
 	RetryEngineSync(context.Context, string, string) error
 	proxy.Repository
@@ -71,6 +71,7 @@ type EngineLocalApplyResponse struct {
 }
 
 type InstallEngineRequest struct {
+	Version         string `json:"version,omitempty" doc:"Target stable release; defaults to the newest compatible release for this node."`
 	SingboxMetering *bool  `json:"singbox_metering,omitempty"`
 	Name            string `json:"name"`
 	IdempotencyKey  string `json:"idempotency_key"`
@@ -80,11 +81,6 @@ type EngineDraftRequest struct {
 	Routing  *proxy.Routing  `json:"routing,omitempty"`
 	Version  int64           `json:"version"`
 	Services []proxy.Service `json:"services"`
-}
-type EngineCatalogItem struct {
-	Name       string `json:"name"`
-	Version    string `json:"version"`
-	Acceptance string `json:"acceptance"`
 }
 
 const engineDraftBodyLimit = 8 << 20
@@ -99,6 +95,29 @@ func (a *api) registerEngines(routes routeRegistry) {
 	}
 	a.registerEnginePresence(routes)
 	a.registerRelays(routes)
+	nodeCatalog := func(role string, refresh bool) http.HandlerFunc {
+		return a.user(role, func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+			repo, ok := repository(w)
+			if !ok {
+				return
+			}
+			arch, err := repo.EngineVersionNode(r.Context(), s.User.ID, r.PathValue("id"))
+			if err != nil {
+				problem(w, err)
+				return
+			}
+			if refresh {
+				if err := a.EngineCatalog.Refresh(r.Context()); err != nil {
+					fail(w, 503, "engine_catalog_unavailable", "检查引擎更新失败，请稍后重试。上次可用的版本目录仍然保留。")
+					return
+				}
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			writeJSON(w, http.StatusOK, a.EngineCatalog.ForNode(arch))
+		})
+	}
+	routes.handle("GET /api/v1/nodes/{id}/engine-catalog", "nodeEngineCatalog", "viewer", 200, nil, proxy.NodeEngineCatalog{}, nodeCatalog("viewer", false))
+	routes.handle("POST /api/v1/nodes/{id}/engine-catalog/refresh", "refreshNodeEngineCatalog", "admin", 200, nil, proxy.NodeEngineCatalog{}, nodeCatalog("admin", true))
 	a.registerProxyServices(routes)
 	a.registerManagedEngineRecovery(routes)
 	routes.handle("GET /api/v1/engines/{id}/configuration/{task}", "getEngineConfiguration", "operator", 200, nil, proxy.EngineConfigurationResult{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
@@ -139,13 +158,6 @@ func (a *api) registerEngines(routes routeRegistry) {
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, items)
 	}))
-	routes.handle("GET /api/v1/engine-catalog", "engineCatalog", "viewer", 200, nil, []EngineCatalogItem{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
-		items := []EngineCatalogItem{}
-		for _, name := range []string{"sing-box", "xray", "realm"} {
-			items = append(items, EngineCatalogItem{Name: name, Version: v1.EngineVersion(name), Acceptance: "development"})
-		}
-		writeJSON(w, 200, items)
-	}))
 	routes.handle("GET /api/v1/nodes/{id}/engines", "listEngines", "viewer", 200, nil, EnginesResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		repo, ok := repository(w)
 		if !ok {
@@ -171,7 +183,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		t, err := repo.InstallEngine(r.Context(), s.User.ID, r.PathValue("id"), v.Name, proxy.Action{Operation: "engine.install", IdempotencyKey: v.IdempotencyKey, Confirm: v.Confirm, SingboxMetering: v.SingboxMetering})
+		t, err := repo.InstallEngine(r.Context(), s.User.ID, r.PathValue("id"), v.Name, proxy.Action{Operation: "engine.install", Version: v.Version, IdempotencyKey: v.IdempotencyKey, Confirm: v.Confirm, SingboxMetering: v.SingboxMetering})
 		if err != nil {
 			problem(w, err)
 			return

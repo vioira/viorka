@@ -9,6 +9,7 @@ import {
   type EngineService,
   engineAction,
   engineConnections,
+  type NodeEngineCatalog,
   saveDraft,
 } from '@/api/engines';
 import type { EngineRecoveryState } from '@/api/nodes';
@@ -53,6 +54,7 @@ function newService(engine: string, publicHost: string): EngineService {
 
 export default function EnginePanel({
   engine,
+  catalog,
   publicHost,
   nodeName,
   active,
@@ -67,6 +69,7 @@ export default function EnginePanel({
   onSaved,
 }: {
   engine: EngineRecord;
+  catalog?: NodeEngineCatalog;
   publicHost: string;
   nodeName: string;
   active: boolean;
@@ -275,6 +278,7 @@ export default function EnginePanel({
         <EngineRuntime
           active={active}
           engine={engine}
+          catalog={catalog}
           session={session}
           online={online}
           recoveryState={recoveryState}

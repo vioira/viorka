@@ -1,6 +1,6 @@
 # sing-box 共享入口实测
 
-在只启用回环接口的临时 Linux 网络命名空间中运行。需要 Python 3.8+、`nft`、`ss`、`conntrack`、`openssl` 和 `CAP_NET_ADMIN`。下载官方 1.14.4 对应架构的 Linux 包，按仓库中固定的 SHA-256 校验后解包。 [官方发布页](https://github.com/SagerNet/sing-box/releases/tag/v1.14.4) [引擎清单](../../api/agent/v1/engine-releases.json)
+在只启用回环接口的临时 Linux 网络命名空间中运行。需要 Python 3.8+、`nft`、`ss`、`conntrack`、`openssl` 和 `CAP_NET_ADMIN`。下载官方 1.14.5 对应架构的 Linux 包，按仓库中固定的 SHA-256 校验后解包。 [官方发布页](https://github.com/SagerNet/sing-box/releases/tag/v1.14.5) [引擎清单](../../api/agent/v1/engine-releases.json)
 
 ```sh
 python3 -B scripts/sharedsingboxtest/validate.py /path/to/sing-box

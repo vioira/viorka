@@ -118,7 +118,7 @@ func TestCertificateManagement(t *testing.T) {
 	}
 	claimEngine := func() *v1.TaskDispatch {
 		t.Helper()
-		d, err := s.ClaimEngineInboundsWithCertificates(ctx, "node", false, false, false, true, false, true)
+		d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability}, true)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestCertificateManagement(t *testing.T) {
 	if err = s.Reply(ctx, "node", "task.result", reply); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := s.ClaimEngineInbounds(ctx, "node", false, false, false, true, false); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability}, false); err != nil || d != nil {
 		t.Fatal("legacy capability", err)
 	}
 	engine := claimEngine()
@@ -407,7 +407,7 @@ func TestRecoveredCertificateBindingRequiresInspection(t *testing.T) {
 	// The snapshot predates this engine binding; the authenticated node already uses v3.
 	version := uint64(3)
 	fp := strings.Repeat("c", 64)
-	command := v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 7, RunIntent: "running", Services: []*v1.EngineService{{ID: "hy", Name: "hy", Protocol: "hysteria2", Password: "password", ListenHost: "0.0.0.0", ListenPort: 443, Enabled: true, ServerName: "edge.example", CertificateID: id, CertificateSource: "panel", CertificateVersion: &version, CertificateSHA256: fp}}}
+	command := v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 7, RunIntent: "running", Services: []*v1.EngineService{{ID: "hy", Name: "hy", Protocol: "hysteria2", Password: "password", ListenHost: "0.0.0.0", ListenPort: 443, Enabled: true, ServerName: "edge.example", CertificateID: id, CertificateSource: "panel", CertificateVersion: &version, CertificateSHA256: fp}}}
 	observed := &v1.EngineRecovery{EngineID: "sing", Command: &command, Status: "running"}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -528,7 +528,7 @@ func TestCertificateLeaseRecoveryAndQueuedVersion(t *testing.T) {
 	if err = s.Reply(ctx, "node", "task.result", reply); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := s.ClaimEngineInboundsWithCertificates(ctx, "node", false, false, false, true, false, true)
+	engine, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability}, true)
 	if err != nil || engine == nil || engine.TaskID != task.ID || *engine.Engine.Services[0].CertificateVersion != 1 {
 		t.Fatal("did not resume confirmed initial publication", err)
 	}

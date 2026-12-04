@@ -45,8 +45,8 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
 	version, err := exec.CommandContext(ctx, engineBinary, "version").Output()
-	if err != nil || !strings.HasPrefix(string(version), "sing-box version 1.14.4\n") {
-		t.Fatalf("requires official sing-box 1.14.4: %v", err)
+	if err != nil || !strings.HasPrefix(string(version), "sing-box version 1.14.5\n") {
+		t.Fatalf("requires official sing-box 1.14.5: %v", err)
 	}
 
 	type dispatchRecord struct {
@@ -103,7 +103,7 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	}
 	defer controlDB.Close()
 	if _, err = controlDB.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision)
-		VALUES(?,?,'sing-box','1.14.4','managed','installed','running',1,1)`, engineID, enrollment.ID); err != nil {
+		VALUES(?,?,'sing-box','1.14.5','managed','installed','running',1,1)`, engineID, enrollment.ID); err != nil {
 		t.Fatal(err)
 	}
 	stopAgent := startSingboxE2EAgent(t, ctx, agent, conf)
@@ -324,7 +324,7 @@ func seedSingboxE2E(t *testing.T, binary, id string) {
 		ID        string           `json:"engine_id"`
 		Installed bool             `json:"installed"`
 		Command   v1.EngineCommand `json:"command"`
-	}{id, true, v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 1, RunIntent: "running", Services: []*v1.EngineService{}}})
+	}{id, true, v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 1, RunIntent: "running", Services: []*v1.EngineService{}}})
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), state, 0600); err != nil {
 		t.Fatal(err)
 	}

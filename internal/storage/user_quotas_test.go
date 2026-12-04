@@ -71,7 +71,7 @@ func TestMemberQuotaEnforcement(t *testing.T) {
 	}
 	claim := func(node string, enabled []bool) *v1.TaskDispatch {
 		t.Helper()
-		d, err := s.ClaimEngineCapabilities(ctx, node, []string{v1.EngineRelayAdmissionCapability}, false)
+		d, err := s.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability, v1.EngineRelayAdmissionCapability}, false)
 		if err != nil || d == nil || len(d.Engine.Services) != len(enabled) {
 			t.Fatalf("claim %s: %+v %v", node, d, err)
 		}
@@ -114,11 +114,11 @@ func TestMemberQuotaEnforcement(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT used_bytes FROM user_quotas WHERE kind='relay'`).Scan(&relayUsed); err != nil || relayUsed != 112 {
 		t.Fatalf("restricted entry bytes=%d: %v", relayUsed, err)
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("relay cutoff disturbed subscription", d, err)
 	}
 	exec(`UPDATE user_quotas SET period_start='2000-01-01',expires_at='2000-01-02' WHERE kind='relay'`)
-	if d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineRelayAdmissionCapability}, false); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.EngineRelayAdmissionCapability}, false); err != nil || d != nil {
 		t.Fatal("expired route restored after monthly reset", d, err)
 	}
 	exec(`UPDATE user_quotas SET expires_at='' WHERE kind='relay'`)
@@ -231,7 +231,7 @@ func TestRelayFirstPublishedWhileQuotaSuspended(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `UPDATE user_quotas SET expires_at=''`); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineRelayAdmissionCapability}, false)
+	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.EngineRelayAdmissionCapability}, false)
 	if err != nil || d == nil || !d.Engine.RelayAdmissionOnly || !d.Engine.Services[0].Enabled || d.Engine.Services[0].AdmissionBlocked {
 		t.Fatalf("expected recovery: %v %+v", err, d)
 	}
@@ -387,7 +387,7 @@ func TestRealmAdmissionIsolation(t *testing.T) {
 	}
 	exec(`UPDATE user_quotas SET expires_at='2000-01-01' WHERE user_id='alice' AND kind='relay'`)
 
-	if legacy, err := s.ClaimEngines(ctx, "other"); err != nil || legacy != nil {
+	if legacy, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false); err != nil || legacy != nil {
 		t.Fatalf("unnegotiated admission: %+v %v", legacy, err)
 	}
 	if v, err := s.RelayRoute(ctx, "admin", alice.ID); err != nil || v.Reason != "quota_suspending" {
@@ -395,7 +395,7 @@ func TestRealmAdmissionIsolation(t *testing.T) {
 	}
 	claim := func(blocked bool) {
 		t.Helper()
-		d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineRelayAdmissionCapability}, false)
+		d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.EngineRelayAdmissionCapability}, false)
 		if err != nil || d == nil || !d.Engine.RelayAdmissionOnly || d.Engine.RunIntent != "running" || len(d.Engine.Services) != 2 {
 			t.Fatalf("expected running admission-only target: %+v %v", d, err)
 		}
@@ -465,7 +465,7 @@ func TestRealmAdmissionIsolation(t *testing.T) {
 	if err != nil || len(view.RelayRoutes) != 0 {
 		t.Fatalf("removed entry still visible: %v", err)
 	}
-	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineRelayAdmissionCapability}, false)
+	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.EngineRelayAdmissionCapability}, false)
 	if err != nil || d == nil || !d.Engine.RelayAdmissionOnly {
 		t.Fatalf("released dedicated entry did not close: %v", err)
 	}

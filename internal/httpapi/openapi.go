@@ -296,7 +296,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Description += " Ordered by ID ascending; next_cursor is empty at the end. Unknown/repeated query parameters are rejected."
 		}
 
-	case "getEngineConfiguration", "engineCatalog", "listEngines", "getEngine", "installEngine", "saveEngineDraft", "engineAction", "grantEngineAccess", "retryEngineSync":
+	case "nodeEngineCatalog", "refreshNodeEngineCatalog":
+		errors = append(errors, 404, 503)
+		op.Description += "Stable engine versions for this node architecture and negotiated capabilities, newest first. Refresh checks official repositories and preserves the last successful catalog on failure."
+	case "getEngineConfiguration", "listEngines", "getEngine", "installEngine", "saveEngineDraft", "engineAction", "grantEngineAccess", "retryEngineSync":
 		if id == "saveEngineDraft" {
 			op.Description += "JSON request body limit: 8388608 bytes (8 MiB). "
 		}
@@ -304,7 +307,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Description += "Returns summaries only: runtime/sync state, draft_version, desired/observed revisions and service_count. Read /engines/{id} for the selected configuration. Both enforce node engine access."
 		}
 		errors = append(errors, 400, 404, 409)
-		op.Description += "Engine access is node-scoped; administrator ownership is explicit. Execution requires online " + v1.EngineCapability + " Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+		op.Description += "Engine access is node-scoped; administrator ownership is explicit. Execution requires online " + v1.EngineCapability + " Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
 	case "startManagedEngineRecovery", "previewManagedEngineRecovery", "confirmManagedEngineRecovery":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Administrator only. A capable online Agent reads the original managed engine without changing the running service. A successful preview carries no credentials. The initiating administrator confirms within the task deadline. Confirmation preserves the engine ID and is idempotent."

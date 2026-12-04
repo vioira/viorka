@@ -43,7 +43,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 ### 共享 Xray VLESS REALITY
 
-- 管理员为固定版 Xray `26.10.31` 配置共享 VLESS REALITY 入口，节点须协商 `engine.user.xray.v1`。同一公网地址和端口可分配给多位用户，每个用户在每个服务有独立 UUID。共享服务本身没有可复制的服务级代理链接。
+- 管理员为受支持的 Xray 26.x 配置共享 VLESS REALITY 入口，节点须协商 `engine.user.xray.v1`。同一公网地址和端口可分配给多位用户，每个用户在每个服务有独立 UUID。共享服务本身没有可复制的服务级代理链接。
 - 订阅可以选择已保存的共享入口。用户关联后，由管理员发布并启用的服务才具备节点在线开户条件。分发前，Panel 核对节点能力、运行与发布状态、当前授权及确认版本、账户额度、端点和客户端兼容性。
 - **轮换下载链接**在订阅详情中操作。轮换同时使管理端和普通用户的旧链接失效，保留代理凭据和本期用量。**轮换服务凭据**按用户、服务和授权版本提交至 `POST /api/v1/members/{id}/grants/{engine_id}/{service_id}/rotate`。节点确认前，该条目暂停分发。
 - 个人订阅固定归属创建时绑定的成员。取消服务关联和禁用账号会撤销涉及的共享授权。撤销在运行时生效后，旧凭据无法发起新的认证，既有长连接可继续传输。离线节点的实际状态在重连后核对。
@@ -90,7 +90,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 数据库从备份恢复时，`PrepareRestoredSnapshot` 自动执行以下隔离措施：
 
 1. 原子吊销全部现有订阅链接，并把所有托管引擎列入待恢复核对表（`subscription_restore_engines`），Panel 不会自动把备份中的旧目标推送到节点。
-2. 管理者在「订阅 → 恢复核对」（`/api/v1/subscription-recovery`）发起 `check`（派发带 `recovery_check: true` 的只读 `engine.inspect`，要求 `engine.manage.v8` Agent）。
+2. 管理者在「订阅 → 恢复核对」（`/api/v1/subscription-recovery`）发起 `check`（派发带 `recovery_check: true` 的只读 `engine.inspect`，要求 `engine.manage.v9` Agent）。
 3. 若节点现状与面板最后成功发布一致则自动通过；存在差异时展示脱敏字段对比，由同时拥有 `can_manage` 与 `can_export` 权限的管理者确认 `adopt`（只更新 Panel 记录，不修改节点）。
 4. 确认公网入口（`POST .../endpoint`）并在管理端重新签发订阅链接后恢复导出；若关联托管中转线路，还需待自动公网探测通过后恢复分发（见 [NAT 与托管中转](NAT_AND_RELAY.md#托管-realm-单跳线路)）。表单优先带入已保存的公网入口，地址缺省时依次使用节点域名、公网 IPv4、公网 IPv6，端口缺省时使用服务监听端口。
 

@@ -1,4 +1,4 @@
-"""Synthetic credentials and sing-box 1.14.4 configs for the Linux probe."""
+"""Synthetic credentials and sing-box 1.14.5 configs for the Linux probe."""
 
 import base64
 import secrets

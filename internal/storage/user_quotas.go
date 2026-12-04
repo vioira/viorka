@@ -202,19 +202,19 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 // after the matching application or inspection has been confirmed. A retired
 // identity that already has a baseline can still carry authenticated sessions.
 func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineUserTraffic, sampled, clock time.Time) (bool, error) {
-	var user, period string
+	var user, period, engineVersion string
 	var version, used, limit int64
 	var current bool
 	var day int
 	err := tx.QueryRowContext(ctx, `SELECT g.user_id,g.observed_version,q.period_start,q.reset_day,q.used_bytes,q.limit_bytes,
- g.linked=1 AND g.version=g.observed_version
+ g.linked=1 AND g.version=g.observed_version,e.version
 	 FROM shared_user_grants g JOIN engines e ON e.id=g.engine_id
 	 JOIN user_quotas q ON q.user_id=g.user_id AND q.kind='subscription'
-	 WHERE g.id=? AND g.engine_id=? AND g.service_id=? AND e.node_id=? AND e.name='xray' AND e.version=? AND e.ownership='managed'
+	 WHERE g.id=? AND g.engine_id=? AND g.service_id=? AND e.node_id=? AND e.name='xray' AND e.version IS NOT NULL AND e.ownership='managed'
 	 AND g.restore_pending=0 AND g.observed_revision=e.observed_revision AND g.observed_revision>0
 	 AND g.observed_version>=? AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')`,
-		item.GrantID, item.EngineID, item.ServiceID, node, v1.EngineVersion("xray"), item.Version).Scan(&user, &version, &period, &day, &used, &limit, &current)
-	if errors.Is(err, sql.ErrNoRows) {
+		item.GrantID, item.EngineID, item.ServiceID, node, item.Version).Scan(&user, &version, &period, &day, &used, &limit, &current, &engineVersion)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !v1.EngineVersionSupported("xray", engineVersion) {
 		return false, nil
 	}
 	if err != nil {

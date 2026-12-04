@@ -51,7 +51,7 @@ func TestEngineHTTPAuthorizationAndTypedExecution(t *testing.T) {
 		t.Fatal("list did not return summary", summary)
 	}
 
-	d, err := f.store.ClaimEngines(context.Background(), node)
+	d, err := f.store.ClaimEngineCapabilities(context.Background(), node, []string{v1.EngineCapability}, false)
 	if err != nil || d == nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestNodeListAndBrowserEventsIncludeInstalledEngineSummary(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectStatus(t, f.request("POST", "/api/v1/nodes/"+node+"/engines", InstallEngineRequest{Name: "realm", IdempotencyKey: "summary-install", Confirm: true}, true), 202)
-	d, err := f.store.ClaimEngines(ctx, node)
+	d, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)
 	if err != nil || d == nil {
 		t.Fatal(err)
 	}
@@ -131,7 +131,7 @@ func TestLargeEngineDraftHTTPAndBrowserSocket(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectStatus(t, f.request("POST", "/api/v1/nodes/"+node+"/engines", InstallEngineRequest{Name: "sing-box", IdempotencyKey: "large-draft", Confirm: true}, true), 202)
-	task, err := f.store.ClaimEngines(ctx, node)
+	task, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)
 	if err != nil || task == nil {
 		t.Fatal("claim install", err)
 	}
@@ -168,4 +168,37 @@ func TestLargeEngineDraftHTTPAndBrowserSocket(t *testing.T) {
 		t.Fatalf("save: %+v", frame)
 	}
 	expectStatus(t, f.request("PUT", "/api/v1/engines/"+engine.ID+"/draft", map[string]any{"version": saved.Version, "services": []any{}, "routing": strings.Repeat("x", engineDraftBodyLimit)}, true), 413)
+}
+
+func TestNodeEngineCatalogAndVersionSelection(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	ctx := context.Background()
+	path := "/api/v1/nodes/" + node
+	online := func(caps ...string) {
+		t.Helper()
+		if err := f.store.Online(ctx, node, v1.Hello{OS: "linux", Arch: "arm64", Capabilities: caps}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	online()
+	catalog := decodeResponse[proxy.NodeEngineCatalog](t, f.request("GET", path+"/engine-catalog", nil, true), 200)
+	if len(catalog.Items) != 3 || len(catalog.Items[0].Versions) != 0 {
+		t.Fatal(catalog)
+	}
+	req := InstallEngineRequest{Name: "sing-box", Version: "1.14.5", IdempotencyKey: "version-choice", Confirm: true}
+	expectStatus(t, f.request("POST", path+"/engines", req, true), 409)
+	online(v1.EngineCapability)
+	catalog = decodeResponse[proxy.NodeEngineCatalog](t, f.request("GET", path+"/engine-catalog", nil, true), 200)
+	if len(catalog.Items[0].Versions) != 1 || catalog.Items[0].Versions[0] != "1.14.5" {
+		t.Fatal(catalog)
+	}
+	req.Version = "1.14.4"
+	expectStatus(t, f.request("POST", path+"/engines", req, true), 400)
+	req.Version = "1.14.5"
+	expectStatus(t, f.request("POST", path+"/engines", req, true), 202)
+	d, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)
+	if err != nil || d == nil || d.Engine.Version != req.Version || !v1.ValidEngineReleaseDigest(d.Engine.ReleaseSHA256) {
+		t.Fatalf("selected release %v, %v", d, err)
+	}
 }

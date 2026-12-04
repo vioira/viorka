@@ -67,7 +67,7 @@ func countTasks(t *testing.T, s *Store) int {
 }
 func claimSync(t *testing.T, s *Store) *v1.TaskDispatch {
 	t.Helper()
-	d, err := s.ClaimEngines(context.Background(), "node")
+	d, err := s.ClaimEngineCapabilities(context.Background(), "node", []string{v1.EngineCapability}, false)
 	if err != nil || d == nil {
 		t.Fatalf("claim: %+v %v", d, err)
 	}
@@ -97,7 +97,7 @@ func TestPresetSyncOfflineLatestAndOverrides(t *testing.T) {
 	if e := engineAt(t, s, "xray"); e.DesiredRevision != 1 {
 		t.Fatal("overrides advanced version")
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("offline claim", d, err)
 	}
 	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability}}); err != nil {
@@ -118,7 +118,7 @@ func TestPresetSyncOfflineLatestAndOverrides(t *testing.T) {
 	if err != nil || len(links) != 1 || links[0].Revision != 3 {
 		t.Fatal("connection not updated", links, err)
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("duplicate sync", d, err)
 	}
 }
@@ -162,7 +162,7 @@ func TestPresetSyncInFlightAndStoppedIntent(t *testing.T) {
 		t.Fatal("lost stop intent")
 	}
 	editPreset(t, s, p.ID, func(c *proxy.PresetConfig) { c.Port = 11443 })
-	if d, err := s.ClaimEngines(context.Background(), "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(context.Background(), "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("parallel operation", d, err)
 	}
 	replyEngine(t, s, first, "stopped")
@@ -229,7 +229,7 @@ func TestPresetSyncConflictAndFailureAreNotSuccess(t *testing.T) {
 	if preview.Impacts[0].Issue == "" {
 		t.Fatal("missing conflict warning")
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("conflicting target dispatched", d, err)
 	}
 	if e := engineAt(t, s, "sing"); e.SyncState != "failed" || e.ObservedRevision != 1 {
@@ -244,7 +244,7 @@ func TestPresetSyncConflictAndFailureAreNotSuccess(t *testing.T) {
 	if e := engineAt(t, s, "sing"); e.ObservedRevision != 1 || e.SyncState != "failed" || e.SyncErrorMessage != "规则 listen_port 无效" {
 		t.Fatal("failed result advanced observed")
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("unbounded failed retry", d, err)
 	}
 	if err := s.RetryEngineSync(ctx, "admin", "sing"); err != nil {
@@ -264,7 +264,7 @@ func TestPresetSyncMultipleNodesAndRestart(t *testing.T) {
 	ctx := context.Background()
 	p := syncPreset(t, s)
 	publishPreset(t, s, p, "sing", nil, nil)
-	if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('remote','other','sing-box','1.14.4','managed','installed')`); err != nil {
+	if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('remote','other','sing-box','1.14.5','managed','installed')`); err != nil {
 		t.Fatal(err)
 	}
 	v := sampleService("remote-service", 8443)
@@ -273,7 +273,7 @@ func TestPresetSyncMultipleNodesAndRestart(t *testing.T) {
 	if _, err := s.EngineAction(ctx, "admin", "remote", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "remote", Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.ClaimEngines(ctx, "other")
+	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false)
 	if err != nil || d == nil {
 		t.Fatal(d, err)
 	}
@@ -309,7 +309,7 @@ func TestPresetSyncMultipleNodesAndRestart(t *testing.T) {
 	if err = reopened.Online(ctx, "other", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability}}); err != nil {
 		t.Fatal(err)
 	}
-	d, err = reopened.ClaimEngines(ctx, "other")
+	d, err = reopened.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false)
 	if err != nil || d == nil || d.Engine.Revision != 2 || d.Engine.Services[0].ListenPort != 10443 {
 		t.Fatal("lost target across restart", d, err)
 	}
@@ -388,7 +388,7 @@ func TestPresetSyncUnsupportedAndExpiredDoNotLoop(t *testing.T) {
 	if err := s.RetryEngineSync(ctx, "admin", "sing"); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("unsupported bypass through retry", d, err)
 	}
 	editPreset(t, s, p.ID, func(c *proxy.PresetConfig) { c.Fingerprint = "chrome"; c.Port = 10443 })
@@ -399,7 +399,7 @@ func TestPresetSyncUnsupportedAndExpiredDoNotLoop(t *testing.T) {
 	if err := s.Expire(ctx); err != nil {
 		t.Fatal(err)
 	}
-	if next, err := s.ClaimEngines(ctx, "node"); err != nil || next != nil {
+	if next, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || next != nil {
 		t.Fatal("unknown outcome blindly retried", next, err)
 	}
 	if err := s.RetryEngineSync(ctx, "admin", "sing"); !errors.Is(err, proxy.ErrConflict) {
@@ -477,7 +477,7 @@ func TestStopRemainsAvailableWithFailedPendingTarget(t *testing.T) {
 		t.Fatal("new target lost stop intent")
 	}
 	replyEngine(t, s, d, "stopped")
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("duplicate apply", d, err)
 	}
 }

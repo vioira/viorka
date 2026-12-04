@@ -8,7 +8,7 @@ import (
 
 func TestRoutingValidation(t *testing.T) {
 	base := func() EngineCommand {
-		return EngineCommand{Name: "sing-box", Version: "1.14.4", Revision: 1, RunIntent: "stopped", Outbounds: []*EngineOutbound{{ID: "exit", Name: "Exit", Type: "socks", Server: "example.com", ServerPort: 1080}}, Routing: &EngineRouting{OutboundIds: []string{"exit"}, Final: "exit", Rules: []*EngineRouteRule{{ID: "rule", Name: "Rule", Enabled: true, DomainSuffix: []string{"example.com"}, Outbound: "exit"}}}}
+		return EngineCommand{Name: "sing-box", Version: "1.14.5", Revision: 1, RunIntent: "stopped", Outbounds: []*EngineOutbound{{ID: "exit", Name: "Exit", Type: "socks", Server: "example.com", ServerPort: 1080}}, Routing: &EngineRouting{OutboundIds: []string{"exit"}, Final: "exit", Rules: []*EngineRouteRule{{ID: "rule", Name: "Rule", Enabled: true, DomainSuffix: []string{"example.com"}, Outbound: "exit"}}}}
 	}
 	if err := base().Validate("engine.apply"); err != nil {
 		t.Fatal(err)

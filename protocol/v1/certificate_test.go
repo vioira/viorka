@@ -10,7 +10,7 @@ import (
 
 func TestCertificateReferenceCompatibility(t *testing.T) {
 	service := EngineService{ID: "quic", Name: "quic", Protocol: "hysteria2", ListenHost: "127.0.0.1", ListenPort: 443, ServerName: "edge.example", Password: "test", CertificateID: "local", ShortIds: []string{}}
-	cmd := EngineCommand{Name: "sing-box", Revision: 1, RunIntent: "running", Version: "test", Services: []*EngineService{&service}}
+	cmd := EngineCommand{Name: "sing-box", Revision: 1, RunIntent: "running", Version: EngineMinimumVersion("sing-box"), Services: []*EngineService{&service}}
 	raw, err := json.Marshal(service)
 	if err != nil {
 		t.Fatal(err)

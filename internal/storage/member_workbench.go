@@ -920,7 +920,7 @@ func (s *Store) LockdownMemberSubscription(ctx context.Context, actor, memberID 
 func describeSharedCapability(nodeCapable bool, engine proxy.Engine, svc proxy.Service) (bool, string) {
 	if engine.Name == "sing-box" {
 		switch {
-		case engine.Version != v1.EngineVersion("sing-box") || !engine.SingboxUsersCapable:
+		case !v1.EngineVersionSupported("sing-box", engine.Version) || !engine.SingboxUsersCapable:
 			return false, "节点尚未具备 sing-box 共享开户与计量能力"
 		case !engine.SingboxMetering:
 			return false, "引擎未启用共享开户与按用户计量"
@@ -941,7 +941,7 @@ func describeSharedCapability(nodeCapable bool, engine proxy.Engine, svc proxy.S
 	if !nodeCapable {
 		return false, "节点 Agent 未声明此协议的共享开户能力"
 	}
-	if engine.Version != v1.EngineVersion("xray") {
+	if !v1.EngineVersionSupported("xray", engine.Version) {
 		return false, "当前 Xray 版本未通过共享在线开户验证"
 	}
 	if !svc.SharedUsers {

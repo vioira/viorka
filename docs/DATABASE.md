@@ -55,6 +55,8 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0011_subscriptions.up.sql` | 客户端订阅（个人订阅、规则、模板、访问记录及恢复核对） | `subscription_templates`、`subscription_template_history`、`subscription_rules`、`subscriptions`、`subscription_rule_links`、`subscription_service_links`、`subscription_accesses`、`subscription_restore_engines`、`subscription_restore_endpoints` |
 | `0012_member_quotas.up.sql` | 普通用户与额度（双额度、共享身份与任务、逐授权计量及恢复清单） | `user_quotas`、`service_quota_cursors`、`quota_service_masks`、`shared_user_services`、`shared_user_grants`、`shared_user_jobs`、`shared_grant_quota_cursors`、`shared_recovery_scans`、`shared_recovery_orphans`、`shared_recovery_jobs`、`singbox_user_jobs`、`singbox_grant_meters`、`singbox_meter_collection` |
 
+安装和升级任务将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
+
 ## 个人订阅与共享服务
 
 - `subscriptions.user_id` 唯一定位接收人，`owner_id` 是负责维护订阅和导出节点的管理者。未开通个人订阅的成员没有订阅行。下载令牌的哈希和密文成对创建、轮换和清除。

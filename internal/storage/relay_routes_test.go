@@ -61,7 +61,7 @@ func reviewRelay(r proxy.RelayRoute, key string) proxy.RelayPublishRequest {
 }
 func replyRelay(t *testing.T, s *Store, task string, expected int, status string) {
 	t.Helper()
-	d, err := s.ClaimEngineCapabilities(t.Context(), "other", []string{v1.EngineRelayAdmissionCapability}, false)
+	d, err := s.ClaimEngineCapabilities(t.Context(), "other", []string{v1.EngineCapability, v1.EngineRelayAdmissionCapability}, false)
 	if err != nil || d == nil || task != d.TaskID || len(d.Engine.Services) != expected || d.Engine.AllowUnreachable {
 		t.Fatalf("unexpected dispatch %+v, %v", d, err)
 	}
@@ -252,10 +252,10 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertRelayProbeVersions(t, s, r)
-	if d, err := s.ClaimEngines(ctx, "other"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("unnegotiated probe dispatched", d, err)
 	}
-	d, err := s.ClaimNegotiatedEngines(ctx, "other", false, true, false)
+	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.RelayProbeCapability}, false)
 	if err != nil || d == nil || d.TaskID != task.ID || d.Engine.RelayProbe == nil {
 		t.Fatal("missing probe", d, err)
 	}
@@ -284,7 +284,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err = s.ClaimNegotiatedEngines(ctx, "other", false, true, false)
+	d, err = s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.RelayProbeCapability}, false)
 	if err != nil || d == nil {
 		t.Fatal(err)
 	}
@@ -316,7 +316,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err = s.ClaimNegotiatedEngines(ctx, "other", false, true, false)
+	d, err = s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability, v1.RelayProbeCapability}, false)
 	if err != nil || d == nil || d.TaskID != task.ID {
 		t.Fatal("missing probe before withdrawal", err)
 	}
@@ -554,7 +554,7 @@ func TestRelayRestoredBackupRetainsHistoryAndIsolatesDistribution(t *testing.T) 
 		if err != nil {
 			t.Fatal(err)
 		}
-		dispatch, err := restored.ClaimEngines(ctx, identity.node)
+		dispatch, err := restored.ClaimEngineCapabilities(ctx, identity.node, []string{v1.EngineCapability}, false)
 		if err != nil || dispatch == nil || dispatch.TaskID != check.ID {
 			t.Fatal("missing recovery dispatch", dispatch, err)
 		}
@@ -617,7 +617,7 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			dispatch, err := s.ClaimEngines(ctx, "other")
+			dispatch, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false)
 			if err != nil || dispatch == nil || dispatch.TaskID != task.ID {
 				t.Fatal(dispatch, err)
 			}
@@ -856,7 +856,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 				t.Fatal(err)
 			}
 			if landing.Transport() == "udp" {
-				if d, err := s.ClaimEngines(ctx, "other"); err != nil || d != nil {
+				if d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false); err != nil || d != nil {
 					t.Fatal("UDP command was available to TCP-only session", err)
 				}
 			}
@@ -985,7 +985,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 				if _, err := s.SaveRelay(ctx, "admin", "", edit); !errors.Is(err, proxy.ErrRelayLanding) {
 					t.Fatal("cross-node entry accepted a loopback dial address", err)
 				}
-				if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('local-realm','node','realm',?,'managed','installed')`, v1.EngineVersion("realm")); err != nil {
+				if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('local-realm','node','realm',?,'managed','installed')`, v1.EngineMinimumVersion("realm")); err != nil {
 					t.Fatal(err)
 				}
 				edit.EngineID, edit.Public.Host = "local-realm", "local-entry.example"

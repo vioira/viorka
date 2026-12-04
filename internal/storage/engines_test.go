@@ -24,7 +24,7 @@ func engineFixture(t *testing.T) *Store {
 	t.Cleanup(func() { s.Close() })
 	_, err = s.db.Exec(`INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','now'),('operator','operator','hash','operator','now'),('viewer','viewer','hash','viewer','now');
  INSERT INTO nodes(id,name,kind,state,os,arch,engine_capable,created_at) VALUES('node','node','vps','online','linux','amd64',1,'now'),('other','other','nat','online','linux','amd64',1,'now');
- INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('sing','node','sing-box','1.14.4','managed','installed'),('xray','node','xray','26.10.31','managed','installed'),('realm','node','realm','2.9.6','managed','installed');`)
+ INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('sing','node','sing-box','1.14.5','managed','installed'),('xray','node','xray','26.10.31','managed','installed'),('realm','node','realm','2.9.6','managed','installed');`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +48,7 @@ func actionEngine(t *testing.T, s *Store, id, key, op string, version int64) *v1
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.ClaimEngines(ctx, "node")
+	d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || d == nil || d.TaskID != task.ID {
 		t.Fatalf("dispatch: %+v %v", d, err)
 	}
@@ -57,6 +57,10 @@ func actionEngine(t *testing.T, s *Store, id, key, op string, version int64) *v1
 func replyEngine(t *testing.T, s *Store, d *v1.TaskDispatch, status string) {
 	t.Helper()
 	r := v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: d.Engine.Name, Version: d.Engine.Version, Revision: d.Engine.Revision, Status: status}}
+	if d.Engine.InspectInstalledRevision(d.Operation) && status != "not_installed" {
+		revision := uint64(engineAt(t, s, d.ResourceID).ObservedRevision)
+		r.Engine.InstalledRevision = &revision
+	}
 	if err := s.Reply(context.Background(), "node", "task.result", r); err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +152,7 @@ func TestEngineAuthorizationAndAtomicSubmission(t *testing.T) {
 	if strings.Contains(raw, "private_key") || json.Valid([]byte(raw)) {
 		t.Fatal("plaintext desired")
 	}
-	dispatch, err := s.ClaimEngines(ctx, "node")
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || dispatch.Engine == nil {
 		t.Fatal(err)
 	}
@@ -341,7 +345,7 @@ func TestEngineCredentialRotationCannotBeUndoneByRestore(t *testing.T) {
 	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "rotate", RotateServiceID: "service", Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
-	rotation, err := s.ClaimEngines(ctx, "node")
+	rotation, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || rotation == nil {
 		t.Fatal(err)
 	}
@@ -354,7 +358,7 @@ func TestEngineCredentialRotationCannotBeUndoneByRestore(t *testing.T) {
 	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "restore", RestorePrevious: true, Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
-	restore, err := s.ClaimEngines(ctx, "node")
+	restore, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || restore == nil {
 		t.Fatal(err)
 	}
@@ -408,7 +412,7 @@ func TestEngineUninstallServiceChoices(t *testing.T) {
 			if err != nil || repeated.ID != task.ID {
 				t.Fatalf("idempotency: %+v %v", repeated, err)
 			}
-			dispatch, err := s.ClaimEngines(ctx, "node")
+			dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 			if err != nil || dispatch == nil || dispatch.TaskID != task.ID {
 				t.Fatalf("dispatch: %+v %v", dispatch, err)
 			}
@@ -556,7 +560,7 @@ func TestPublicEndpointApplyDoesNotDispatch(t *testing.T) {
 		if len(connections) != 1 || !strings.Contains(connections[0].URL, fmt.Sprintf("@%s:%d", endpoint.host, endpoint.port)) {
 			t.Fatalf("stale endpoint: %+v", connections)
 		}
-		if dispatch, err := s.ClaimEngines(ctx, "node"); err != nil || dispatch != nil {
+		if dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || dispatch != nil {
 			t.Fatalf("dispatched: %+v %v", dispatch, err)
 		}
 	}
@@ -575,7 +579,7 @@ func TestNodeEngineSummariesRespectGrantsAndInstallation(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err := s.EngineSummaries(ctx, "admin", []string{"node", "other"})
-	if err != nil || len(items["node"]) != 2 || items["node"][0].Name != "sing-box" || items["node"][0].Version != "1.14.4" || items["other"] == nil {
+	if err != nil || len(items["node"]) != 2 || items["node"][0].Name != "sing-box" || items["node"][0].Version != "1.14.5" || items["other"] == nil {
 		t.Fatal(items, err)
 	}
 	items, err = s.EngineSummaries(ctx, "viewer", []string{"node", "other"})
@@ -675,7 +679,7 @@ func TestEngineConfigurationReadIsScopedAndDoesNotApply(t *testing.T) {
 	if err != nil || pending.State != "queued" || pending.Configuration != nil {
 		t.Fatalf("pending: %+v %v", pending, err)
 	}
-	dispatch, err := s.ClaimEngines(ctx, "node")
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || dispatch == nil || !dispatch.Engine.IncludeConfig {
 		t.Fatalf("dispatch: %+v %v", dispatch, err)
 	}
@@ -733,7 +737,7 @@ func TestEngineConfigurationReadWithPersonalCredentialsKeepsStatusInspectionAvai
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineSingboxUserCapability}, false)
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineSingboxUserCapability, v1.EngineCapability}, false)
 	if err != nil || dispatch == nil || dispatch.TaskID != task.ID || dispatch.Engine.IncludeConfig {
 		t.Fatalf("status inspection was not dispatched: %v", err)
 	}
@@ -766,7 +770,7 @@ func TestEngineInspectionPreservesTargetRevision(t *testing.T) {
 					t.Fatal(err)
 				}
 				checkRevision()
-				dispatch, err := s.ClaimEngines(ctx, "node")
+				dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 				if err != nil || dispatch == nil || dispatch.TaskID != task.ID {
 					t.Fatal("inspect was not dispatched", err)
 				}
@@ -775,6 +779,8 @@ func TestEngineInspectionPreservesTargetRevision(t *testing.T) {
 					result.ErrorCode = "engine_config_unavailable"
 				} else if includeConfig {
 					result.Configuration = &v1.EngineConfiguration{Revision: applied.Engine.Revision, Files: []*v1.EngineConfigFile{{Name: "01-service.json", Content: "{}"}}}
+				} else {
+					result.InstalledRevision = &applied.Engine.Revision
 				}
 				reply := v1.TaskReply{TaskID: task.ID, ResourceID: dispatch.ResourceID, Attempt: *dispatch.Attempt, State: state, Engine: result, ErrorCode: result.ErrorCode}
 				if err = s.ReplyEngine(ctx, "node", "task.result", reply); err != nil {

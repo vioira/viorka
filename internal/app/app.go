@@ -13,6 +13,7 @@ import (
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/platform/config"
 	"github.com/vioira/viorka/internal/platform/geoip"
+	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/relayprobe"
 	"github.com/vioira/viorka/internal/scheduler"
 	"github.com/vioira/viorka/internal/settings"
@@ -62,7 +63,11 @@ func Run(cfg config.Config) error {
 	if err = store.Recover(startup); err != nil {
 		return err
 	}
+	catalog := proxy.NewEngineCatalog(cfg.DatabasePath + ".engine-releases.json")
+	store.SetEngineReleaseResolver(catalog.Resolve)
 	background, finish := context.WithCancel(ctx)
+	catalogDone := make(chan struct{})
+	go func() { defer close(catalogDone); catalog.Run(background) }()
 	backgroundDone := make(chan struct{})
 	go func() {
 		defer close(backgroundDone)
@@ -109,6 +114,7 @@ func Run(cfg config.Config) error {
 		finish()
 		<-certificateDone
 		<-updatesDone
+		<-catalogDone
 		<-backgroundDone
 		<-backupDone
 		<-deliveryDone
@@ -163,7 +169,7 @@ func Run(cfg config.Config) error {
 			slog.Error("final metric history flush failed")
 		}
 	}()
-	srv := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.NewRouter(httpapi.Dependencies{Web: os.DirFS(cfg.WebDir), Locations: loginLocations, TrustedProxies: cfg.TrustedProxies, Telemetry: telemetry, Audit: store, History: store, DailyTraffic: store, TCPHistory: store, Settings: settings.New(store), Backups: backups, Auth: users, Agents: agents, Nodes: store, Tasks: scheduler.New(store), Gateway: gate, Ready: store.Ping, Origin: cfg.Origin, AllowedOrigins: cfg.AllowedOrigins, Shutdown: ctx}), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	srv := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.NewRouter(httpapi.Dependencies{EngineCatalog: catalog, Web: os.DirFS(cfg.WebDir), Locations: loginLocations, TrustedProxies: cfg.TrustedProxies, Telemetry: telemetry, Audit: store, History: store, DailyTraffic: store, TCPHistory: store, Settings: settings.New(store), Backups: backups, Auth: users, Agents: agents, Nodes: store, Tasks: scheduler.New(store), Gateway: gate, Ready: store.Ping, Origin: cfg.Origin, AllowedOrigins: cfg.AllowedOrigins, Shutdown: ctx}), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	result := make(chan error, 1)
 	go func() {
 		if cfg.TLSCert != "" {

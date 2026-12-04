@@ -102,7 +102,7 @@ assert not page_schema.is_valid(dict(page, grants=page['grants'] * 65))
 assert not engine_schema.is_valid(dict(engine, relay_admission_only=True))
 
 # sing-box batches fence a published revision and separate intent from credential versions.
-singbox = dict(engine, name='sing-box', version='1.14.4')
+singbox = dict(engine, name='sing-box', version='1.14.5')
 change = dict(user, credential_version=2, action='ensure', username='alice', password='fixture')
 batch = dict(batch_id='a' * 32, action='sync', changes=[change])
 singbox_task = dict(user_task, operation='engine.singbox.users', engine=dict(singbox, singbox_users=batch))
@@ -111,12 +111,20 @@ dispatch_schema.validate(dict(singbox_task, engine=dict(singbox, singbox_users=d
 for invalid in (
     dict(singbox_task, operation='engine.apply'),
     dict(singbox_task, engine=dict(singbox, revision=0, singbox_users=batch)),
-    dict(singbox_task, engine=dict(singbox, version='1.14.3', singbox_users=batch)),
+    dict(singbox_task, engine=dict(singbox, version='latest', singbox_users=batch)),
+    dict(singbox_task, engine=dict(singbox, version='1.14.4', singbox_users=batch)),
     dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, action='inspect'))),
     dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, changes=[dict(change, action='revoke')]))),
     dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, changes=[change]*97))),
 ):
     assert not dispatch_schema.is_valid(invalid), 'invalid sing-box batch was accepted'
+# Install and upgrade commands require a digest. All commands use the same version range.
+install = dict(user_task, operation='engine.install', engine=singbox)
+assert not dispatch_schema.is_valid(install)
+for name, version in [('sing-box', '1.14.5'), ('sing-box', '1.15.0'), ('realm', '2.10.0'), ('xray', '26.11.1')]:
+    dispatch_schema.validate(dict(install, engine=dict(singbox, name=name, version=version, release_sha256='a' * 64)))
+for name, version in [('sing-box', '1.14.4'), ('sing-box', '2.0.0'), ('realm', '2.9.5'), ('xray', '26.10.30')]:
+    assert not dispatch_schema.is_valid(dict(install, engine=dict(singbox, name=name, version=version, release_sha256='a' * 64)))
 plain_service = dict(udp, protocol='socks5', target_host='', target_port=0, shared_users=True)
 engine_schema.validate(dict(singbox, singbox_metering=True, services=[plain_service]))
 assert not engine_schema.is_valid(dict(singbox, services=[plain_service]))

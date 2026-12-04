@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@/api/auth';
 import type { EngineRecord } from '@/api/engines';
-import { canOperateEngine } from '@/api/engines';
+import { canOperateEngine, engineUpgradeVersions } from '@/api/engines';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
@@ -212,6 +212,44 @@ describe('EnginePipeline', () => {
 });
 
 describe('引擎状态与操作边界', () => {
+  it('从支持范围内筛选同大版本的更高版本，并按数值比较版本号', () => {
+    const entry = {
+      name: 'sing-box',
+      minimum_version: '1.14.5',
+      versions: ['2.0.0', '1.15.0', '1.14.10', '1.14.9', '1.14.5'],
+    };
+    expect(engineUpgradeVersions('1.14.9', entry)).toEqual(['1.15.0', '1.14.10']);
+    expect(engineUpgradeVersions('1.14.4', entry)).toEqual([]);
+    expect(engineUpgradeVersions('', entry)).toEqual([]);
+  });
+
+  it.each([false, true])('共享计量开关为 %s 时限制升级入口', (metering) => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineRuntime
+          engine={{ ...baseEngine, version: '1.14.5', singbox_metering: metering }}
+          session={session}
+          catalog={{
+            items: [
+              { name: 'sing-box', minimum_version: '1.14.5', versions: ['1.14.6', '1.14.5'] },
+            ],
+          }}
+          online
+          recoveryState="ready"
+          dirty={false}
+          canEdit
+          refresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    const button = html
+      .match(/<button\b[^>]*>.*?<\/button>/gs)
+      ?.find((b) => b.includes('升级引擎'));
+    expect(button).toBeDefined();
+    expect(button?.includes('disabled')).toBe(metering);
+    if (metering) expect(html).toContain('请先关闭共享开户与按用户计量');
+  });
+
   it.each(['sing-box', 'xray', 'realm'])('%s 归属冲突时显示核对、恢复和排查入口', (name) => {
     const engine = {
       ...baseEngine,
@@ -294,7 +332,7 @@ describe('引擎状态与操作边界', () => {
       ...baseEngine,
       status: 'not_installed',
       sync_state: 'unpublished',
-      version: slot ? '' : '1.14.4',
+      version: slot ? '' : '1.14.5',
       observed_revision: 0,
       published_revision: 0,
       published_draft: null,
@@ -383,7 +421,7 @@ describe('发布差异', () => {
     public_port: 443,
   };
   const published = { ...baseEngine.draft, services: [service] };
-  const meteringEngine = { ...baseEngine, version: '1.14.4', singbox_users_capable: true };
+  const meteringEngine = { ...baseEngine, version: '1.14.5', singbox_users_capable: true };
 
   it('只为已安装 sing-box 的管理员显示计量开关，并反映确认后的状态', () => {
     function runtime(engine: EngineRecord, role: Session['user']['role'], online = true) {

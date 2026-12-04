@@ -29,7 +29,7 @@ func TestSingboxSharedServiceCredentials(t *testing.T) {
 			svc := tt.svc
 			svc.ID, svc.Name, svc.ListenHost, svc.ListenPort, svc.Enabled = "service", "Service", "127.0.0.1", 4000, true
 			svc.SharedUsers = true
-			cmd := EngineCommand{Name: "sing-box", Version: EngineVersion("sing-box"), Revision: 1, RunIntent: "running", SingboxMetering: true, Services: []*EngineService{&svc}}
+			cmd := EngineCommand{Name: "sing-box", Version: EngineMinimumVersion("sing-box"), Revision: 1, RunIntent: "running", SingboxMetering: true, Services: []*EngineService{&svc}}
 			if err := cmd.Validate("engine.apply"); err != nil || !ValidSingboxSharedCredentials(&svc, &tt.grant) {
 				t.Fatalf("valid shared service failed validation: %v", err)
 			}
@@ -58,7 +58,7 @@ func TestSingboxSharedServiceCredentials(t *testing.T) {
 func TestSingboxUserBatchFences(t *testing.T) {
 	grant := EngineSingboxGrantChange{ServiceID: "svc", GrantID: "grant", Version: 3, CredentialVersion: 2, Action: "ensure", Password: "secret"}
 	batch := EngineSingboxUserBatch{BatchID: strings.Repeat("a", 32), Action: "sync", Changes: []*EngineSingboxGrantChange{&grant}}
-	cmd := EngineCommand{Name: "sing-box", Version: EngineVersion("sing-box"), Revision: 4, RunIntent: "running", SingboxUsers: &batch}
+	cmd := EngineCommand{Name: "sing-box", Version: EngineMinimumVersion("sing-box"), Revision: 4, RunIntent: "running", SingboxUsers: &batch}
 	if err := cmd.Validate(EngineSingboxUserOperation); err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestSingboxUserBatchFences(t *testing.T) {
 
 func TestSingboxMeterReceiptValidation(t *testing.T) {
 	request := EngineSingboxUserBatch{BatchID: strings.Repeat("a", 32), Action: "settle"}
-	command := EngineCommand{Name: "sing-box", Version: EngineVersion("sing-box"), Revision: 4, RunIntent: "stopped", SingboxUsers: &request}
+	command := EngineCommand{Name: "sing-box", Version: EngineMinimumVersion("sing-box"), Revision: 4, RunIntent: "stopped", SingboxUsers: &request}
 	meter := &EngineSingboxCounter{ServiceID: "svc", GrantID: "grant", CredentialVersion: 2, Generation: strings.Repeat("b", 32), Uplink: 21, Downlink: 15}
 	request.Settled = []*EngineSingboxCounter{meter}
 	if err := command.Validate(EngineSingboxUserOperation); err != nil {

@@ -59,12 +59,12 @@ Agent 仓库的 `internal/runtime/render.go` 渲染发布目标，`internal/runt
 
 | 组合 | 开发与开放条件 |
 | --- | --- |
-| Xray + VLESS REALITY | 固定 Xray 26.10.31 支持共享开户。认证使用独立 UUID，每份授权和版本使用独立的统计标签，分别取得上下行累计值。已验证空列表、在线增删、持续传输和逐用户计量 |
-| sing-box | 固定 Linux arm64 1.14.4 的发行包缺少 `with_v2ray_api`，实际运行用户统计配置检查返回该能力未编译。此版本在 Panel 上仅能使用服务级凭据 |
+| Xray + VLESS REALITY | Xray 26.x 自 26.10.31 起支持共享开户。认证使用独立 UUID，每份授权和版本使用独立的统计标签，分别取得上下行累计值。已验证空列表、在线增删、持续传输和逐用户计量 |
+| sing-box | sing-box 1.x 自 1.14.5 起可使用共享开户与按用户计量。需要节点协商 `engine.user.singbox.v1` 并启用计量，授权变更由 Agent 合批应用。支持的入站协议见[引擎与服务](ENGINE_SERVICES.md#共享入口与个人凭据) |
 | Shadowsocks、SOCKS5、HTTP、Hysteria2、TUIC 等 | 当前支持服务级部署或订阅导出的范围不能直接当作共享开户范围。逐“引擎 × 版本 × 协议/认证方式”验证多身份、空用户安全、在线增删和计量。尤其要验证空账号列表是否会退化为免认证 |
 | Realm | 只转发 TCP/UDP，无法读取落地代理认证身份。独享入口和共享落地按第 5 节处理 |
 
-旧 Agent 或能力不足的组合继续按原模式工作，界面应显示共享开户不可用的具体原因。协议应显式协商已支持的能力。引擎管理接口只供节点本地 Agent 使用，通过既有鉴权通道接收白名单类型化操作。[Xray 管理接口](https://xtls.github.io/config/api.html)｜[Xray 统计接口](https://xtls.github.io/config/stats.html)｜[sing-box V2Ray API](https://sing-box.sagernet.org/configuration/experimental/v2ray-api/)
+节点缺少共享开户能力时，界面应显示具体原因。协议应显式协商已支持的能力。引擎管理接口只供节点本地 Agent 使用，通过既有鉴权通道接收白名单类型化操作。[Xray 管理接口](https://xtls.github.io/config/api.html)｜[Xray 统计接口](https://xtls.github.io/config/stats.html)｜[sing-box V2Ray API](https://sing-box.sagernet.org/configuration/experimental/v2ray-api/)
 
 ### 4.2 提交、执行与恢复顺序
 

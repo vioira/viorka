@@ -4,7 +4,7 @@
   "node_id": "node-demo",
   "payload": {
     "attempt": 1,
-    "config_sha256": "1f4998b384e3162d0d8bf86924294bb994082d2deb650ea436ee87725dc3f9b6",
+    "config_sha256": "57addb41c0673a61d3a024a49ee409e05a8065c8173f5f8905face0a65e3aa36",
     "deadline_at": "2026-11-03T12:05:00Z",
     "engine": {
       "allow_unreachable": false,
@@ -81,7 +81,7 @@
           "uuid": "12345678-1234-4234-8234-123456789012"
         }
       ],
-      "version": "1.14.4"
+      "version": "1.14.5"
     },
     "idempotency_key": "engine-egress-demo",
     "operation": "engine.apply",

@@ -210,15 +210,6 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	} else if err != nil {
 		return scheduler.Task{}, err
 	}
-	if state != "online" || !capable || osName != "linux" {
-		return scheduler.Task{}, proxy.ErrUnavailable
-	}
-	if a.Version == "" {
-		a.Version = v1.EngineVersion(name)
-	}
-	if _, ok := v1.EngineReleaseFor(name, a.Version, arch); !ok {
-		return scheduler.Task{}, proxy.ErrUnavailable
-	}
 	if id == "" {
 		id = auth.Random()
 		_, err = tx.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,ownership,status) VALUES(?,?,?,'managed','not_installed') ON CONFLICT(node_id,name) DO NOTHING`, id, node, name)
@@ -250,6 +241,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	}
 	if e.Ownership != "managed" {
 		return scheduler.Task{}, proxy.ErrConflict
+	}
+	if state != "online" || !capable || osName != "linux" {
+		return scheduler.Task{}, proxy.ErrUnavailable
 	}
 	var restoreExists, restorePending, draftNeedsReview bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=?),EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=? AND state!='matched'),EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=? AND draft_needs_review=1)`, id, id, id).Scan(&restoreExists, &restorePending, &draftNeedsReview); err != nil {
@@ -304,7 +298,11 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, proxy.ErrConflict
 		}
 	}
-	cmd := v1.EngineCommand{IncludeConfig: a.IncludeConfig, RecoveryCheck: a.RecoveryCheck, Name: name, Version: a.Version, Revision: uint64(e.DesiredRevision + 1), RunIntent: e.RunIntent, AllowUnreachable: a.AllowUnreachable, Services: []*v1.EngineService{}}
+	version, digest, err := s.resolveEngineCommandVersion(e, a, arch)
+	if err != nil {
+		return scheduler.Task{}, err
+	}
+	cmd := v1.EngineCommand{IncludeConfig: a.IncludeConfig, RecoveryCheck: a.RecoveryCheck, Name: name, Version: version, ReleaseSHA256: digest, Revision: uint64(e.DesiredRevision + 1), RunIntent: e.RunIntent, AllowUnreachable: a.AllowUnreachable, Services: []*v1.EngineService{}}
 	if name == "sing-box" && (e.SingboxMetering || a.SingboxMetering != nil) {
 		if err = guardSingboxEngineAction(ctx, tx, e, a); err != nil {
 			return scheduler.Task{}, err
@@ -442,7 +440,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				cred.ShortIDs = shortIDs
 			}
 			if v.SharedUsers {
-				if name == "xray" && (!e.SharedUsersCapable || e.Version != v1.EngineVersion("xray")) ||
+				if name == "xray" && (!e.SharedUsersCapable || !v1.EngineVersionSupported("xray", e.Version)) ||
 					name == "sing-box" && (!cmd.SingboxMetering || !e.SingboxUsersCapable || !v1.SingboxSharedServiceSupported(v.Protocol, v.Method)) {
 					return scheduler.Task{}, proxy.ErrUnavailable
 				}

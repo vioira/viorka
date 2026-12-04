@@ -30,7 +30,7 @@ func TestNativeConfigurationPreservesCredentials(t *testing.T) {
 }
 
 func TestConfigurationRequestOnlyInspect(t *testing.T) {
-	c := EngineCommand{Name: "realm", Version: EngineVersion("realm"), Revision: 1, RunIntent: "running", IncludeConfig: true}
+	c := EngineCommand{Name: "realm", Version: EngineMinimumVersion("realm"), Revision: 1, RunIntent: "running", IncludeConfig: true}
 	if c.Validate("engine.inspect") != nil {
 		t.Fatal("valid read rejected")
 	}

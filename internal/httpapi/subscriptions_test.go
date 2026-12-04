@@ -24,7 +24,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectStatus(t, f.request("POST", "/api/v1/nodes/"+node+"/engines", InstallEngineRequest{Name: "sing-box", IdempotencyKey: "subscription-install", Confirm: true}, true), 202)
-	install, err := f.store.ClaimEngines(ctx, node)
+	install, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)
 	if err != nil || install == nil {
 		t.Fatal("claim install", err)
 	}
@@ -43,7 +43,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	if _, err = f.store.EngineAction(ctx, "user", install.ResourceID, proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "subscription-apply", Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
-	apply, err := f.store.ClaimEngines(ctx, node)
+	apply, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)
 	if err != nil || apply == nil {
 		t.Fatal("claim apply", err)
 	}
@@ -86,7 +86,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			d, err := f.store.ClaimEngines(ctx, node)
+			d, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)
 			if err != nil || d == nil || d.TaskID != task.ID {
 				t.Fatalf("claim %s: %v", op.name, err)
 			}

@@ -8,23 +8,25 @@
 
 新版协商及完整字段见 [TELEMETRY_V3.md](TELEMETRY_V3.md)，实现行为见 [监控说明](../../../docs/MONITORING.md)。独立产品版本不要求同号，但发布需携带此匹配 Schema；工作区同步不等于已发布制品。
 
-2026-11-05 引擎管理能力升级为 `engine.manage.v2`：`EngineService.short_id` 替换为必填 `short_ids` 数组。VLESS 服务包含 1 至 8 个不重复（忽略大小写）的偶数位十六进制值，每项 2 至 16 位；Realm 使用空数组。sing-box 和 Xray 接收完整列表，单条客户端链接使用第一项。Envelope 仍为 1.0，REST 路径不变；旧引擎能力不协商、不降级，新旧 Panel/Agent 需配套升级。本地同步不代表已发布。
+## 托管引擎
 
-2026-11-05 出口与分流新增 `engine.manage.v3`：sing-box `engine.apply` 可携带 `outbounds` 和 `routing`，引用 ID 必须完整对应，规则有序且有界；HTTP CONNECT 仅限 TCP 规则。旧 v1/v2 能力不执行新引擎任务，需配套升级。Envelope 1.0 与 REST v1 保持不变。示例见 `examples/engine.egress.json`，完整说明见 `docs/OUTBOUNDS.md`（Panel 仓库根目录）。
+`engine.manage.v9` 使用 Envelope 1.0。安装和升级任务必须携带 `release_sha256` 锁定架构对应的官方安装包。Agent 核对受信仓库、稳定版本、本机架构、SHA-256 及二进制报告的版本。服务操作沿用已安装版本。普通 `engine.inspect` 成功核验已安装引擎后返回实际版本及 `installed_revision`。
 
-2026-11-06：EngineOutbound 支持普通 VLESS TCP：type=vless、tls=false（或省略），仅使用服务器、端口和 UUID，禁止 REALITY/TLS 字段和 Flow。tls=true 仍要求完整 REALITY 参数。字段及 engine.manage.v3 不变；旧实现明确拒绝普通 TCP，需配套更新 Agent 校验。本次仅本地实现，未发布或部署。
+`EngineService.short_ids` 为必填数组。VLESS 服务包含 1 至 8 个不重复（忽略大小写）的偶数位十六进制值，每项 2 至 16 位。Realm 使用空数组。sing-box 和 Xray 接收完整列表，单条客户端链接使用第一项。
 
-2026-11-07 引擎诊断能力升级为 `engine.manage.v4`。EngineResult 新增可选 diagnostic：stage 为固定执行阶段，message 最多 512 字符、不得含控制字符，interrupted 表示上次执行异常中断，http_status/exit_code 为可选结构化数值。仅失败结果携带诊断，中断标志仅用于 engine_result_unknown；不传原始日志、配置、凭据或下载 URL。Agent 在阶段副作用前持久化 stage，任务重投时将最后阶段随中断结果补报。没有系统 OOM 证据时不标记“内存不足”。Envelope 保持 1.0；新 Panel/Agent 只协商 v4，引擎管理需配套更新，旧 v3 不混用。已持久化旧任务无 diagnostic 时仍可展示错误码。本地协议同步不等于发布。
+sing-box 的 `engine.apply` 可携带 `outbounds` 和 `routing`，引用 ID 必须完整对应，规则有序且有界。HTTP CONNECT 仅限 TCP 规则。普通 VLESS TCP 出口使用 `type=vless` 且 `tls=false`（或省略），仅使用服务器、端口和 UUID。启用 TLS 时需要完整 REALITY 参数。[出口与分流](../../../docs/OUTBOUNDS.md)
 
-2026-11-07 引擎能力升级为 `engine.manage.v5`，Envelope 仍为 1.0。新增诊断阶段 verify_binary/install_dependencies，错误码 engine_dependency_missing/engine_dependency_install_failed/engine_binary_unusable。安装、升级、应用配置和启动引擎默认自动修复白名单依赖，无新增用户确认字段；只读检查只检测和报告。系统包安装仅限 Agent 固定官方仓库、固定包名/版本，保留 APK 签名校验。Panel/Agent 需配套发布，v4 不声明 v5 能力，不派发新引擎任务。
+失败的 `EngineResult` 可携带 `diagnostic`。其中 `stage` 为固定执行阶段，`message` 最多 512 字符且不得含控制字符。`interrupted` 仅用于 `engine_result_unknown`，`http_status` 与 `exit_code` 为可选结构化数值。Agent 在产生副作用前持久化执行阶段，重投已中断任务时报告最后阶段。诊断禁止包含原始日志、配置、凭据或下载 URL。
+
+安装、升级、应用配置和启动引擎前可在 `verify_binary`、`install_dependencies` 阶段修复白名单依赖。系统包来源、名称、版本固定，执行 APK 签名校验。只读检查只检测和报告。相关错误码为 `engine_dependency_missing`、`engine_dependency_install_failed`、`engine_binary_unusable`。
 
 ### 注册恢复托管引擎
 
-`POST /api/v1/agents/enroll` 支持可选 `engines: EngineRecovery[]`（最多 3 项，请求体最多 3 MiB）。Agent 在显式新注册时核对本机托管服务、二进制与有效配置，并携带原 `engine_id`、完整 `command` 和真实 `running/stopped` 状态；秘密只经 TLS 传递。Panel 在注册事务中恢复缺失的引擎记录，同节点已有记录不覆盖、其他节点仍持有的 ID 拒绝，令牌重试仍按原 token/key 绑定。原节点换钥不需要上传快照。Panel 在新身份上线后通过现有 `engine.inspect` 的 `recovery_check` 逐项核对之前的托管引擎。该扩展要求配套 Panel；不改变 WSS 任务能力版本。
+`POST /api/v1/agents/enroll` 支持可选 `engines: EngineRecovery[]`（最多 3 项，请求体最多 3 MiB）。Agent 在显式新注册时核对本机托管服务、二进制与有效配置，并携带原 `engine_id`、完整 `command` 和真实 `running/stopped` 状态；秘密只经 TLS 传递。Panel 在注册事务中恢复缺失的引擎记录，同节点已有记录不覆盖、其他节点仍持有的 ID 拒绝，令牌重试仍按原 token/key 绑定。原节点换钥不需要上传快照。Panel 在新身份上线后通过现有 `engine.inspect` 的 `recovery_check` 逐项核对之前的托管引擎。
 
-2026-11-11 引擎能力升级为 `engine.manage.v6`。`engine.inspect` 可携带 `include_config=true`，成功结果返回 `configuration`（实际配置修订号和完整原生文件列表）。Agent 先校验托管归属、活动文件及进程健康，再返回读取结果；失败不返回配置。JSON 凭证字段原样返回，Panel 加密保存，仅通过节点管理授权的专用接口读取，Realm 仅接受托管 TCP 转发格式。配置正文合计不超过 32 KiB，序列化后不超过 48 KiB，保持 64 KiB Envelope 上限。Panel/Agent 必须配套更新，v5 不派发 v6 引擎任务。
+`engine.inspect` 可携带 `include_config=true`，成功结果返回 `configuration`（实际配置修订号和完整原生文件列表）。Agent 先校验托管归属、活动文件及进程健康，再返回读取结果；失败不返回配置。JSON 凭证字段原样返回，Panel 加密保存，仅通过节点管理授权的专用接口读取，Realm 仅接受托管 TCP 转发格式。配置正文合计不超过 32 KiB，序列化后不超过 48 KiB，保持 64 KiB Envelope 上限。
 
-当前引擎能力为 `engine.manage.v8`，Envelope 仍为 1.0。恢复数据库后，授权管理者可发起携带 `recovery_check=true` 的 `engine.inspect`，与 `include_config` 互斥。Agent 只读核对本机托管归属和活动配置，已安装时返回受限的 `recovery` 和真实 `recovery_revision`；新安装且没有活动配置的停止状态返回空服务列表，明确未安装时返回 `not_installed` 和修订号。Panel 验证任务、节点、attempt 和资源后加密保存观察结果，普通任务响应与通知不携带配置或凭证。旧能力不执行 v8 引擎任务，Panel/Agent 需配套更新；详见 [订阅恢复](../../../docs/SUBSCRIPTIONS.md)。本地同步不代表发布或实机验证。
+恢复数据库后，授权管理者可发起携带 `recovery_check=true` 的 `engine.inspect`，与 `include_config` 互斥。Agent 只读核对本机托管归属和活动配置，已安装时返回受限的 `recovery` 和真实 `recovery_revision`；新安装且没有活动配置的停止状态返回空服务列表，明确未安装时返回 `not_installed` 和修订号。Panel 验证任务、节点、attempt 和资源后加密保存观察结果，普通任务响应与通知不携带配置或凭证。详见 [订阅恢复](../../../docs/SUBSCRIPTIONS.md)。本地同步不代表发布或实机验证。
 
 ## 批量自动注册
 
@@ -32,7 +34,7 @@
 
 独立能力 `engine.endpoints.v1` 允许 Panel 在认证 WSS 上发送 `engine.endpoints`。每条消息绑定一个引擎 ID、名称和有效配置摘要，最多包含 32 个按服务 ID 登记的域名/IP 和公网端口。空数组清除先前登记。入口发布和引擎确认后推送，连接建立和约每 30 秒重新同步；消息送出与 Agent 落盘是两个阶段。Agent 在注册快照的可选 `endpoint_backup` 字段返还已落盘且仍匹配的记录；引擎任务能力及 Envelope 版本不变。
 
-`engine.manage.v8` 在 sing-box `EngineRouteRule` 新增 `geoip` 和 `geosite`。字段各限 64 个代码，无法与 `match_all=true` 同用。同字段按 OR，不同字段按 AND。旧 Agent 不协商 v8 引擎任务。
+sing-box 的 `EngineRouteRule` 支持 `geoip` 和 `geosite`。字段各限 64 个代码，无法与 `match_all=true` 同用。同字段按 OR，不同字段按 AND。
 
 已注册节点通过独立能力 `engine.recovery.v1` 执行只读 `engine.recover`。命令使用当前节点 ID 作为 `resource_id`，按固定引擎名核对本机托管记录，修订为 0。结果关联原任务与 attempt，返回原引擎 ID、已应用命令及实际状态，`unconfigured=true` 表示已安装但没有活动配置文件。匹配当前任务的结果帧上限为 128 KiB，其他帧保留 64 KiB 上限。Panel 保存加密快照，Web 预览只返回元数据，管理员另行确认才能恢复记录。注册时的 `engines` 也支持 `unconfigured`，所以应先更新 Panel，再更新 Agent。示例见 [核对任务](examples/engine.recover.json) 和 [核对结果](examples/engine.recover-result.json)。
 
@@ -52,13 +54,13 @@ Agent 在 hello 中声明 `panel.origin.v1`，Panel 仅向支持者返回 `origi
 
 ### SOCKS5 and HTTP inbounds
 
-A managed Agent advertises `engine.inbound.socks5.v1` and `engine.inbound.http.v1` for the corresponding TCP inbounds on sing-box and Xray. Apply commands require `engine.manage.v8` and each capability used by the services. The `protocol` value is `socks5` or `http`. Both carry a per-service `username` and `password` over the authenticated Panel–Agent channel. The client-to-proxy connection is unencrypted. Both credential fields contain 1–255 visible ASCII characters, and usernames exclude the colon used by HTTP Basic authentication.
+A managed Agent advertises `engine.inbound.socks5.v1` and `engine.inbound.http.v1` for the corresponding TCP inbounds on sing-box and Xray. Apply commands require `engine.manage.v9` and each capability used by the services. The `protocol` value is `socks5` or `http`. Both carry a per-service `username` and `password` over the authenticated Panel–Agent channel. The client-to-proxy connection is unencrypted. Both credential fields contain 1–255 visible ASCII characters, and usernames exclude the colon used by HTTP Basic authentication.
 
 ### Shadowsocks shared outbounds
 
 A managed Agent advertises `engine.inbound.shadowsocks.v1` for TCP Shadowsocks services on sing-box and Xray. The optional service protocol, method and password are sent only in a compatible session. Each service has its own password. SS services have no handshake target, SNI or REALITY credentials.
 
-An Agent supporting Shadowsocks outbounds advertises `engine.outbound.shadowsocks.v1` alongside `engine.manage.v8`. An engine command containing a `shadowsocks` outbound requires both capabilities. The outbound carries `method` and `password`. SS2022 accepts one standard Base64 PSK of the length required by the method. Shared outbounds support TCP and UDP routing and the default route.
+An Agent supporting Shadowsocks outbounds advertises `engine.outbound.shadowsocks.v1` alongside `engine.manage.v9`. An engine command containing a `shadowsocks` outbound requires both capabilities. The outbound carries `method` and `password`. SS2022 accepts one standard Base64 PSK of the length required by the method. Shared outbounds support TCP and UDP routing and the default route.
 
 ### Realm 单跳只读检查
 

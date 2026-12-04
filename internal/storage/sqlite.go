@@ -19,12 +19,13 @@ import (
 )
 
 type Store struct {
-	certificateDir    string
-	certificateScanMu sync.Mutex
-	relayProbeCursor  atomic.Pointer[string]
-	hasMetricRules    atomic.Bool
-	alertConfigMu     sync.Mutex
-	alertReadings     alertReadingCache
+	engineReleaseResolver atomic.Pointer[engineReleaseResolver]
+	certificateDir        string
+	certificateScanMu     sync.Mutex
+	relayProbeCursor      atomic.Pointer[string]
+	hasMetricRules        atomic.Bool
+	alertConfigMu         sync.Mutex
+	alertReadings         alertReadingCache
 
 	db        *sql.DB
 	events    *realtime.Hub

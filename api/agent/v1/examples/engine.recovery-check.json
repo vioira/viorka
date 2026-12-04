@@ -15,13 +15,13 @@
     "deadline_at": "2026-11-15T12:05:00Z",
     "engine": {
       "name": "sing-box",
-      "version": "1.14.4",
+      "version": "1.14.5",
       "revision": 1,
       "run_intent": "stopped",
       "allow_unreachable": false,
       "services": [],
       "recovery_check": true
     },
-    "config_sha256": "14f08a162af72982c73c232245f119aea532139011254226a0f9b049a04ffcbb"
+    "config_sha256": "6e1f53345f08abc95ae4b6cc5c7c4f61d86e0bf273a64a0376672e9e12628bd2"
   }
 }

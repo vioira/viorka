@@ -27,7 +27,7 @@ const sampleEngines: EngineSummary[] = [
     id: 'eng-sb',
     node_id: 'node-jp-01',
     name: 'sing-box',
-    version: '1.14.4',
+    version: '1.14.5',
     ownership: 'managed',
     status: 'running',
     observed_at: '2026-12-04T07:59:50Z',
@@ -213,7 +213,7 @@ describe('NodeOverview view', () => {
 
     // Interactive engines with explicit status, version, ownership, and service count
     expect(html).toContain('sing-box');
-    expect(html).toContain('v1.14.4');
+    expect(html).toContain('v1.14.5');
     expect(html).toContain('运行中');
     expect(html).toContain('4 运行服务');
     expect(html).toContain('xray');

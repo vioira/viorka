@@ -34,7 +34,7 @@ func singboxDispatchFixture(t *testing.T) *Store {
 		}
 	}
 	svc := &v1.EngineService{ID: "shared", Name: "Shared SOCKS", Enabled: true, ListenHost: "127.0.0.1", ListenPort: 1080, Protocol: "socks5", SharedUsers: true}
-	cmd := v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 5, RunIntent: "running", SingboxMetering: true, Services: []*v1.EngineService{svc}}
+	cmd := v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 5, RunIntent: "running", SingboxMetering: true, Services: []*v1.EngineService{svc}}
 	draft := proxy.Draft{Services: []proxy.Service{{ID: "shared", Name: "Shared SOCKS", Enabled: true, ListenHost: "127.0.0.1", ListenPort: 1080, Protocol: "socks5", SharedUsers: true}}}
 	if err := s.writeTarget(ctx, tx, engineTarget{ID: "sing", Node: "node", Actor: "admin", Revision: 5, Command: cmd, Draft: draft, Credentials: map[string]engineCredential{}}, false); err != nil {
 		t.Fatal(err)
@@ -62,7 +62,7 @@ func singboxDispatchFixture(t *testing.T) *Store {
 
 func claimSingboxFixture(t *testing.T, s *Store, action string) *v1.TaskDispatch {
 	t.Helper()
-	d, err := s.ClaimEngineCapabilities(t.Context(), "node", []string{v1.EngineSingboxUserCapability}, false)
+	d, err := s.ClaimEngineCapabilities(t.Context(), "node", []string{v1.EngineSingboxUserCapability, v1.EngineCapability}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func claimSingboxFixture(t *testing.T, s *Store, action string) *v1.TaskDispatch
 func singboxFixtureReply(d *v1.TaskDispatch, result *v1.EngineSingboxBatchResult) v1.TaskReply {
 	result.BatchID = d.Engine.SingboxUsers.BatchID
 	return v1.TaskReply{TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: d.ResourceID, State: "succeeded", Engine: &v1.EngineResult{
-		Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: d.Engine.Revision, Status: d.Engine.RunIntent, SingboxUsers: result,
+		Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: d.Engine.Revision, Status: d.Engine.RunIntent, SingboxUsers: result,
 	}}
 }
 
@@ -244,7 +244,7 @@ func TestSingboxSharedStoppedStartWaitsForGrants(t *testing.T) {
 	if err := s.Reply(ctx, "node", "task.result", result); err != nil {
 		t.Fatal(err)
 	}
-	start, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineSingboxUserCapability}, false)
+	start, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineSingboxUserCapability, v1.EngineCapability}, false)
 	if err != nil || start == nil || start.TaskID != task.ID || start.Operation != "engine.start" {
 		t.Fatalf("stopped grants did not unblock the queued start: %v", err)
 	}

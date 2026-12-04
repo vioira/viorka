@@ -54,7 +54,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 		}
 	}
 	checkUnavailable(aliceLink)
-	caps := []string{v1.EngineUserCapability}
+	caps := []string{v1.EngineCapability, v1.EngineUserCapability}
 	if d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false); err != nil || d != nil {
 		t.Fatal("enrollment tried to publish a draft", err)
 	}
@@ -77,7 +77,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 			t.Fatal("missing enrollment", err)
 		}
 		change := d.Engine.UserChange
-		if err = s.Reply(ctx, "node", "task.result", v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "xray", Version: v1.EngineVersion("xray"), Revision: d.Engine.Revision, Status: "running", UserState: &v1.EngineUserState{GrantID: change.GrantID, ServiceID: change.ServiceID, Version: change.Version, Present: true}}}); err != nil {
+		if err = s.Reply(ctx, "node", "task.result", v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "xray", Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "running", UserState: &v1.EngineUserState{GrantID: change.GrantID, ServiceID: change.ServiceID, Version: change.Version, Present: true}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -489,7 +489,7 @@ func checkSharedGrantAfterRestore(t *testing.T, source *Store, subID, oldUUID st
 func replyUserState(t *testing.T, s *Store, d *v1.TaskDispatch, version uint64, present bool) {
 	t.Helper()
 	c := d.Engine.UserChange
-	if err := s.Reply(t.Context(), "node", "task.result", v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "xray", Version: v1.EngineVersion("xray"), Revision: d.Engine.Revision, Status: "running", UserState: &v1.EngineUserState{GrantID: c.GrantID, ServiceID: c.ServiceID, Version: version, Present: present}}}); err != nil {
+	if err := s.Reply(t.Context(), "node", "task.result", v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "xray", Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "running", UserState: &v1.EngineUserState{GrantID: c.GrantID, ServiceID: c.ServiceID, Version: version, Present: present}}}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -499,7 +499,7 @@ func checkSharedRecoveryInventory(t *testing.T, s *Store) {
 	ctx := t.Context()
 	claim := func() *v1.TaskDispatch {
 		t.Helper()
-		d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineUserCapability}, false)
+		d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.EngineUserCapability}, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -511,7 +511,7 @@ func checkSharedRecoveryInventory(t *testing.T, s *Store) {
 		if d == nil || d.Operation != v1.EngineUserListOperation || d.Engine.UserList == nil || d.Engine.UserChange != nil {
 			t.Fatal("expected read-only ledger inventory")
 		}
-		return v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "xray", Version: v1.EngineVersion("xray"), Revision: d.Engine.Revision, Status: "running", UserPage: &v1.EngineUserPage{Generation: generation, Grants: rows, NextAfter: next}}}
+		return v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: "xray", Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "running", UserPage: &v1.EngineUserPage{Generation: generation, Grants: rows, NextAfter: next}}}
 	}
 	d := claim()
 	var known string

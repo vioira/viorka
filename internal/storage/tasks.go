@@ -186,7 +186,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 			return nil, err
 		}
 		d.ResourceKind = "engine"
-		d.Engine = &v1.EngineCommand{Name: request.Name, Version: v1.EngineVersion(request.Name), RunIntent: "running", Services: []*v1.EngineService{}}
+		d.Engine = &v1.EngineCommand{Name: request.Name, Version: v1.EngineMinimumVersion(request.Name), RunIntent: "running", Services: []*v1.EngineService{}}
 		raw, err := json.Marshal(d.Engine)
 		if err != nil {
 			return nil, err

@@ -77,7 +77,7 @@ func TestReenrollmentVerifiesEachEngine(t *testing.T) {
 		t.Fatal(err)
 	}
 	for range items {
-		d, err := s.ClaimEngines(ctx, "node")
+		d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 		if err != nil || d == nil || !d.Engine.RecoveryCheck {
 			t.Fatal(d, err)
 		}
@@ -112,7 +112,7 @@ func TestReenrollmentVerifiesEachEngine(t *testing.T) {
 	if err = s.Online(ctx, "node", hello); err != nil {
 		t.Fatal(err)
 	}
-	if d, err := s.ClaimEngines(ctx, "node"); err != nil || d != nil {
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("ordinary reconnect created a task", d, err)
 	}
 	e, err = s.Engine(ctx, "admin", "xray")
@@ -145,7 +145,7 @@ func TestReenrollmentFailedCheckRemainsUnknownAndRetries(t *testing.T) {
 	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability}}); err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.ClaimEngines(ctx, "node")
+	d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || d == nil {
 		t.Fatal(d, err)
 	}

@@ -366,7 +366,11 @@ func TestShadowsocksCapabilityAndSecretLifecycle(t *testing.T) {
 	}
 	claim := func(session, want bool) *v1.TaskDispatch {
 		t.Helper()
-		dispatch, err := s.ClaimEngineOperations(ctx, "node", session)
+		caps := []string{v1.EngineCapability}
+		if session {
+			caps = append(caps, v1.ShadowsocksOutboundCapability)
+		}
+		dispatch, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
 		if err != nil || (dispatch != nil) != want {
 			t.Fatal("claim", session, want, err)
 		}

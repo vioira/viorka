@@ -9,7 +9,7 @@ func TestPlainProxyInbound(t *testing.T) {
 	for _, name := range []string{"sing-box", "xray"} {
 		for _, protocol := range []string{"socks5", "http"} {
 			service := EngineService{ID: "lan", Name: "LAN", Protocol: protocol, ListenHost: "127.0.0.1", ListenPort: 1080, Username: "lan", Password: "p:a-ss"}
-			command := EngineCommand{Name: name, Version: "test", Revision: 1, RunIntent: "running", Services: []*EngineService{&service}}
+			command := EngineCommand{Name: name, Version: EngineMinimumVersion(name), Revision: 1, RunIntent: "running", Services: []*EngineService{&service}}
 			if err := command.Validate("engine.apply"); err != nil || InboundNetwork(protocol) != "tcp" {
 				t.Fatalf("%s/%s inbound: %v", name, protocol, err)
 			}

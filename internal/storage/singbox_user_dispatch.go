@@ -18,8 +18,8 @@ import (
 const singboxBatchRetry = 15 * time.Second
 
 type singboxDispatchBase struct {
-	engine, runIntent string
-	revision          uint64
+	engine, runIntent, version string
+	revision                   uint64
 }
 
 // Each job is leased under the existing node dispatch lock. Only sync creates
@@ -33,10 +33,10 @@ func (s *Store) claimSingboxUsers(ctx context.Context, tx *sql.Tx, node string) 
 		return nil, err
 	}
 	var base singboxDispatchBase
-	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,e.run_intent FROM engines e JOIN nodes n ON n.id=e.node_id
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,e.run_intent,e.version FROM engines e JOIN nodes n ON n.id=e.node_id
  WHERE n.id=? AND n.state='online' AND n.engine_capable=1 AND n.singbox_users_capable=1
- AND e.name='sing-box' AND e.version=? AND e.ownership='managed' AND e.observed_revision>0
- AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched')`, node, v1.EngineVersion("sing-box")).Scan(&base.engine, &base.revision, &base.runIntent)
+ AND e.name='sing-box' AND e.ownership='managed' AND e.observed_revision>0
+ AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched')`, node).Scan(&base.engine, &base.revision, &base.runIntent, &base.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -44,6 +44,9 @@ func (s *Store) claimSingboxUsers(ctx context.Context, tx *sql.Tx, node string) 
 		return nil, err
 	}
 
+	if !v1.EngineVersionSupported("sing-box", base.version) {
+		return nil, nil
+	}
 	var pendingID string
 	var pendingBase uint64
 	var nextCheck string
@@ -130,7 +133,7 @@ func (s *Store) queueSingboxUserJob(ctx context.Context, tx *sql.Tx, node string
 		}
 		batch.BatchID = hex.EncodeToString(nonce[:])
 	}
-	cmd := &v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: base.revision, RunIntent: base.runIntent, Services: []*v1.EngineService{}, SingboxUsers: batch}
+	cmd := &v1.EngineCommand{Name: "sing-box", Version: base.version, Revision: base.revision, RunIntent: base.runIntent, Services: []*v1.EngineService{}, SingboxUsers: batch}
 	if err := cmd.Validate(v1.EngineSingboxUserOperation); err != nil {
 		return nil, err
 	}
@@ -303,14 +306,14 @@ func (s *Store) pendingSingboxGrants(ctx context.Context, tx *sql.Tx, base singb
 }
 
 func (s *Store) replySingboxUsers(ctx context.Context, tx *sql.Tx, node, kind string, reply v1.TaskReply) error {
-	var engine, taskState, sealed, action, batchID string
+	var engine, taskState, sealed, action, batchID, engineVersion string
 	var attempt, base, currentBase uint64
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=?`, node); err != nil {
 		return err
 	}
-	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,t.state,t.attempt,j.base_revision,j.command_encrypted,j.action,j.batch_id
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,t.state,t.attempt,j.base_revision,j.command_encrypted,j.action,j.batch_id,coalesce(e.version,'')
  FROM singbox_user_jobs j JOIN tasks t ON t.id=j.task_id JOIN engines e ON e.id=j.engine_id
- WHERE t.id=? AND t.node_id=? AND e.node_id=? AND e.name='sing-box' AND e.ownership='managed'`, reply.TaskID, node, node).Scan(&engine, &currentBase, &taskState, &attempt, &base, &sealed, &action, &batchID)
+ WHERE t.id=? AND t.node_id=? AND e.node_id=? AND e.name='sing-box' AND e.ownership='managed'`, reply.TaskID, node, node).Scan(&engine, &currentBase, &taskState, &attempt, &base, &sealed, &action, &batchID, &engineVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrNotFound
 	}
@@ -347,7 +350,7 @@ func (s *Store) replySingboxUsers(ctx context.Context, tx *sql.Tx, node, kind st
 		}
 	} else {
 		r := result.SingboxUsers
-		if result.Version != v1.EngineVersion("sing-box") || result.ErrorCode != "" || reply.ErrorCode != "" || result.Diagnostic != nil ||
+		if result.Version != engineVersion || !v1.EngineVersionSupported("sing-box", result.Version) || result.ErrorCode != "" || reply.ErrorCode != "" || result.Diagnostic != nil ||
 			!v1.ValidSingboxBatchResult(r) || r.BatchID != batchID ||
 			(result.Status != "running" && result.Status != "stopped" && result.Status != "installed" && result.Status != "unknown" && result.Status != "degraded") {
 			return auth.ErrInvalid

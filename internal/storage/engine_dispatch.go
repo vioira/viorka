@@ -16,32 +16,16 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func (s *Store) ClaimEngines(ctx context.Context, node string) (*v1.TaskDispatch, error) {
-	return s.ClaimEngineOperations(ctx, node, false)
-}
-
-func (s *Store) ClaimEngineOperations(ctx context.Context, node string, sessionSupportsSS bool) (*v1.TaskDispatch, error) {
-	return s.ClaimNegotiatedEngines(ctx, node, sessionSupportsSS, false, false)
-}
-func (s *Store) ClaimNegotiatedEngines(ctx context.Context, node string, sessionSupportsSS, probe, ssInbound bool) (*v1.TaskDispatch, error) {
-	return s.ClaimEngineInbounds(ctx, node, sessionSupportsSS, probe, ssInbound, false, false)
-}
-func (s *Store) ClaimEngineInbounds(ctx context.Context, node string, sessionSupportsSS, probe, ssInbound, hysteria2, tuic bool) (*v1.TaskDispatch, error) {
-	return s.ClaimEngineInboundsWithCertificates(ctx, node, sessionSupportsSS, probe, ssInbound, hysteria2, tuic, false)
-}
-func (s *Store) ClaimEngineInboundsWithCertificates(ctx context.Context, node string, sessionSupportsSS, probe, ssInbound, hysteria2, tuic, certificates bool) (*v1.TaskDispatch, error) {
-	return s.claimEngine(ctx, node, engineSessionCapabilities{
-		ssOutbound: sessionSupportsSS, relayProbe: probe, ssInbound: ssInbound,
-		hysteria2: hysteria2, tuic: tuic, certificates: certificates,
-	})
-}
-
 type engineSessionCapabilities struct {
-	engineProfile                                                                                                                       string
+	engineProfile string
+
 	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
 }
 
 func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabilities []string, certificates bool) (*v1.TaskDispatch, error) {
+	if !slices.Contains(capabilities, v1.EngineCapability) {
+		return nil, nil
+	}
 	profile := ""
 	for _, name := range []string{"realm", "sing-box", "xray"} {
 		if slices.Contains(capabilities, "engine.profile."+name+".v1") {
@@ -269,6 +253,9 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		return err
 	}
 	result := v.Engine
+	if result.InstalledRevision != nil && (!command.InspectInstalledRevision(operation) || v.State != "succeeded" || result.Status == "not_installed") {
+		return auth.ErrInvalid
+	}
 	if result.RelayProbe != nil && (v.State != "succeeded" || !v1.ValidRelayProbeResult(command.RelayProbe, result.RelayProbe)) || command.RelayProbe != nil && v.State == "succeeded" && (result.Status != "running" || result.RelayProbe == nil) {
 		return auth.ErrInvalid
 	}
@@ -304,7 +291,14 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		return auth.ErrInvalid
 	}
 	if v.State == "succeeded" {
-		if result.Version != command.Version || result.ErrorCode != "" || v.ErrorCode != "" {
+		if command.InspectInstalledRevision(operation) && result.Status != "not_installed" {
+			if err := s.confirmInspectedVersion(ctx, tx, id, command, *result); err != nil {
+				return err
+			}
+		} else if result.Version != command.Version && (result.Recovery == nil || result.Recovery.Command.Version != result.Version) {
+			return auth.ErrInvalid
+		}
+		if result.ErrorCode != "" || v.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
 		valid := false

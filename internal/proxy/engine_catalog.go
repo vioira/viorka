@@ -1,0 +1,318 @@
+package proxy
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync"
+	"time"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
+)
+
+var engineNames = [...]string{"sing-box", "xray", "realm"}
+var linuxArchitectures = [...]string{"amd64", "arm64"}
+
+type EngineVersionList struct {
+	Name           string   `json:"name"`
+	MinimumVersion string   `json:"minimum_version"`
+	Versions       []string `json:"versions"`
+}
+
+type NodeEngineCatalog struct {
+	CheckedAt string              `json:"checked_at,omitempty"`
+	Items     []EngineVersionList `json:"items"`
+}
+
+type releaseSnapshot struct {
+	CheckedAt time.Time          `json:"checked_at"`
+	Releases  []v1.EngineRelease `json:"releases"`
+}
+
+// EngineCatalog shares one immutable, verified snapshot across node reads and task creation.
+type EngineCatalog struct {
+	mu        sync.RWMutex
+	current   releaseSnapshot
+	cachePath string
+	client    *http.Client
+	refresh   *catalogRefresh
+}
+
+type catalogRefresh struct {
+	done chan struct{}
+	err  error
+}
+
+func NewEngineCatalog(cachePath string) *EngineCatalog {
+	c := &EngineCatalog{cachePath: cachePath, client: &http.Client{
+		Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}}
+	c.current.Releases = bundledReleases()
+	if cachePath == "" {
+		return c
+	}
+	f, err := os.Open(cachePath)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			slog.Warn("engine release cache unavailable", "error", err)
+		}
+		return c
+	}
+	defer f.Close()
+	var saved releaseSnapshot
+	if err := readReleaseJSON(f, 2<<20, &saved); err != nil || !validReleaseSnapshot(saved, c.current.Releases) {
+		slog.Warn("invalid engine release cache, using bundled releases")
+		return c
+	}
+	c.current = saved
+	return c
+}
+
+func validReleaseSnapshot(saved releaseSnapshot, seeds []v1.EngineRelease) bool {
+	if saved.CheckedAt.IsZero() || len(saved.Releases) > 2400+len(seeds) {
+		return false
+	}
+	assets := make(map[string]string, len(saved.Releases))
+	for _, r := range saved.Releases {
+		repo, asset, ok := v1.EngineReleaseAsset(r.Name, r.Version, r.Arch)
+		if !ok || !v1.ValidEngineReleaseDigest(r.SHA256) || r.URL != releaseURL(repo, r.Version, asset) || assets[r.URL] != "" {
+			return false
+		}
+		assets[r.URL] = r.SHA256
+	}
+	for _, r := range seeds {
+		if assets[r.URL] != r.SHA256 {
+			return false
+		}
+	}
+	return true
+}
+
+func bundledReleases() []v1.EngineRelease {
+	var releases []v1.EngineRelease
+	for _, name := range engineNames {
+		for _, arch := range linuxArchitectures {
+			if r, ok := v1.EngineReleaseFor(name, v1.EngineMinimumVersion(name), arch); ok {
+				releases = append(releases, r)
+			}
+		}
+	}
+	return releases
+}
+
+func (c *EngineCatalog) Resolve(name, version, arch string) (v1.EngineRelease, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var best v1.EngineRelease
+	for _, r := range c.current.Releases {
+		if r.Name == name && r.Arch == arch && (version == "" || version == r.Version) && (best.Version == "" || v1.CompareEngineVersions(r.Version, best.Version) > 0) {
+			best = r
+		}
+	}
+	return best, best.Version != ""
+}
+
+func (c *EngineCatalog) ForNode(arch string) NodeEngineCatalog {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	var out NodeEngineCatalog
+	if !c.current.CheckedAt.IsZero() {
+		out.CheckedAt = c.current.CheckedAt.UTC().Format(time.RFC3339)
+	}
+	for _, name := range engineNames {
+		item := EngineVersionList{Name: name, MinimumVersion: v1.EngineMinimumVersion(name), Versions: []string{}}
+		for _, r := range c.current.Releases {
+			if r.Name == name && r.Arch == arch {
+				item.Versions = append(item.Versions, r.Version)
+			}
+		}
+		slices.SortFunc(item.Versions, func(a, b string) int { return v1.CompareEngineVersions(b, a) })
+		out.Items = append(out.Items, item)
+	}
+	return out
+}
+
+func releaseURL(repo, version, asset string) string {
+	return "https://github.com/" + repo + "/releases/download/v" + version + "/" + asset
+}
+
+func readReleaseJSON(r io.Reader, limit int64, target any) error {
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
+	if err != nil {
+		return err
+	}
+	if int64(len(b)) > limit {
+		return errors.New("release metadata exceeds limit")
+	}
+	return json.Unmarshal(b, target)
+}
+
+type upstreamRelease struct {
+	Tag               string `json:"tag_name"`
+	Draft, Prerelease bool
+	Assets            []struct{ Name, Digest string }
+}
+
+func (c *EngineCatalog) fetch(ctx context.Context, name string) ([]v1.EngineRelease, error) {
+	minimum := v1.EngineMinimumVersion(name)
+	repo, _, ok := v1.EngineReleaseAsset(name, minimum, "amd64")
+	if !ok {
+		return nil, errors.New("unknown engine release repository")
+	}
+	var found []v1.EngineRelease
+	// Follow page numbers on the fixed API origin. Never follow a URL from release metadata.
+	const pageSize = 10
+	for page := 1; page <= 40; page++ {
+		url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=%d&page=%d", repo, pageSize, page)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.client.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		var entries []upstreamRelease
+		if resp.StatusCode == http.StatusOK {
+			err = readReleaseJSON(resp.Body, 8<<20, &entries)
+		} else {
+			err = fmt.Errorf("release API HTTP %d", resp.StatusCode)
+		}
+		resp.Body.Close()
+		if err != nil {
+			return nil, err
+		}
+		if entries == nil || len(entries) > pageSize {
+			return nil, errors.New("invalid release list")
+		}
+		reachedMinimum := false
+		for _, entry := range entries {
+			version, tag := strings.CutPrefix(entry.Tag, "v")
+			if entry.Draft || entry.Prerelease || !tag || !v1.EngineVersionSupported(name, version) {
+				continue
+			}
+			if version == minimum {
+				reachedMinimum = true
+			}
+			for _, arch := range linuxArchitectures {
+				_, asset, _ := v1.EngineReleaseAsset(name, version, arch)
+				for _, a := range entry.Assets {
+					digest, ok := strings.CutPrefix(a.Digest, "sha256:")
+					if a.Name == asset && ok && v1.ValidEngineReleaseDigest(digest) {
+						if pinned, ok := v1.EngineReleaseFor(name, version, arch); ok && digest != pinned.SHA256 {
+							return nil, errors.New("bundled engine digest changed upstream")
+						}
+						found = append(found, v1.EngineRelease{Name: name, Version: version, Arch: arch, URL: releaseURL(repo, version, asset), SHA256: digest})
+						break
+					}
+				}
+			}
+		}
+		if reachedMinimum || len(entries) < pageSize {
+			return found, nil
+		}
+	}
+	return nil, errors.New("engine release page limit exceeded")
+}
+
+func (c *EngineCatalog) Refresh(ctx context.Context) error {
+	c.mu.Lock()
+	if flight := c.refresh; flight != nil {
+		c.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.err
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	flight := &catalogRefresh{done: make(chan struct{})}
+	c.refresh = flight
+	c.mu.Unlock()
+	flight.err = c.refreshSnapshot(ctx)
+	c.mu.Lock()
+	c.refresh = nil
+	close(flight.done)
+	c.mu.Unlock()
+	return flight.err
+}
+
+func (c *EngineCatalog) refreshSnapshot(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
+	defer cancel()
+	type result struct {
+		entries []v1.EngineRelease
+		err     error
+	}
+	results := make(chan result, len(engineNames))
+	for _, name := range engineNames {
+		go func() {
+			entries, err := c.fetch(ctx, name)
+			if err != nil {
+				err = fmt.Errorf("fetch %s releases: %w", name, err)
+			}
+			results <- result{entries, err}
+		}()
+	}
+	// Keep the bundled minimums available when old official releases omit digest metadata.
+	releases := bundledReleases()
+	var refreshErr error
+	for range engineNames {
+		r := <-results
+		if r.err != nil {
+			refreshErr = errors.Join(refreshErr, r.err)
+			cancel()
+		}
+		releases = append(releases, r.entries...)
+	}
+	if refreshErr != nil {
+		return refreshErr
+	}
+	slices.SortFunc(releases, func(a, b v1.EngineRelease) int { return strings.Compare(a.URL, b.URL) })
+	releases = slices.CompactFunc(releases, func(a, b v1.EngineRelease) bool { return a.URL == b.URL })
+	snapshot := releaseSnapshot{CheckedAt: time.Now().UTC(), Releases: releases}
+	if c.cachePath != "" {
+		f, err := os.CreateTemp(filepath.Dir(c.cachePath), ".engine-releases-*")
+		if err != nil {
+			return fmt.Errorf("create release cache: %w", err)
+		}
+		defer os.Remove(f.Name())
+		err = json.NewEncoder(f).Encode(snapshot)
+		closeErr := f.Close()
+		if err = errors.Join(err, closeErr); err != nil {
+			return fmt.Errorf("write release cache: %w", err)
+		}
+		if err = os.Rename(f.Name(), c.cachePath); err != nil {
+			return fmt.Errorf("replace release cache: %w", err)
+		}
+	}
+	c.mu.Lock()
+	c.current = snapshot
+	c.mu.Unlock()
+	return nil
+}
+
+func (c *EngineCatalog) Run(ctx context.Context) {
+	for ctx.Err() == nil {
+		delay := time.Hour
+		if err := c.Refresh(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("engine release check failed", "error", err)
+			delay = 5 * time.Minute
+		}
+		t := time.NewTimer(delay)
+		select {
+		case <-ctx.Done():
+			t.Stop()
+			return
+		case <-t.C:
+		}
+	}
+}

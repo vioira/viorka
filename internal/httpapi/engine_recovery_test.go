@@ -26,7 +26,7 @@ func TestRegistrationRestoresEngineSnapshot(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := &v1.EngineRecovery{EngineID: "existing-realm", Status: "stopped", Command: &v1.EngineCommand{Name: "realm", Version: v1.EngineVersion("realm"), Revision: 9, RunIntent: "stopped", Services: []*v1.EngineService{{ID: "forward", Name: "forward", ListenHost: "127.0.0.1", ListenPort: 18443, TargetHost: "example.com", TargetPort: 443, Enabled: true}}}}
+	snapshot := &v1.EngineRecovery{EngineID: "existing-realm", Status: "stopped", Command: &v1.EngineCommand{Name: "realm", Version: v1.EngineMinimumVersion("realm"), Revision: 9, RunIntent: "stopped", Services: []*v1.EngineService{{ID: "forward", Name: "forward", ListenHost: "127.0.0.1", ListenPort: 18443, TargetHost: "example.com", TargetPort: 443, Enabled: true}}}}
 	request := auth.RegisterRequest{Token: e.Token, PublicKey: base64.StdEncoding.EncodeToString(key), ProtocolVersion: v1.Version, Engines: []*v1.EngineRecovery{snapshot}}
 	batch := decodeResponse[auth.RegistrationSecret](t, f.request("POST", "/api/v1/node-registration-tokens", auth.RegistrationOptions{Name: "batch", Kind: "vps", MaxUses: 1, ExpiresInHours: 1}, true), 201)
 	snapshot.Status = "unknown"
@@ -178,7 +178,7 @@ func TestOnlineManagedEngineRecoveryOverWSS(t *testing.T) {
 	if env.Type != "task.dispatch" || v1.Decode(env.Payload, &d) != nil || d.Operation != v1.EngineRecoverOperation || d.TaskID != task.ID || d.ResourceID != node || d.Engine.Name != "realm" {
 		t.Fatalf("incorrect recovery task: %+v", d)
 	}
-	snapshot := &v1.EngineRecovery{EngineID: "existing-realm", Status: "stopped", Unconfigured: true, Command: &v1.EngineCommand{Name: "realm", Version: v1.EngineVersion("realm"), Revision: 7, RunIntent: "running", Services: []*v1.EngineService{}}}
+	snapshot := &v1.EngineRecovery{EngineID: "existing-realm", Status: "stopped", Unconfigured: true, Command: &v1.EngineCommand{Name: "realm", Version: v1.EngineMinimumVersion("realm"), Revision: 7, RunIntent: "running", Services: []*v1.EngineService{}}}
 	reply := v1.Message("task.result", node, auth.Random(), v1.TaskReply{TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: node, State: "succeeded", Engine: &v1.EngineResult{Name: "realm", Version: snapshot.Command.Version, Status: snapshot.Status, Recovery: snapshot}})
 	reply.CorrelationID = d.TaskID
 	send(tWriter{t, socket}, reply)
@@ -225,7 +225,7 @@ func TestReinstalledNodeAutomaticallyVerifiesEnginesOverWSS(t *testing.T) {
 	}
 	var snapshots []*v1.EngineRecovery
 	for _, name := range []string{"sing-box", "xray", "realm"} {
-		snapshots = append(snapshots, &v1.EngineRecovery{EngineID: name, Status: "running", Command: &v1.EngineCommand{Name: name, Version: v1.EngineVersion(name), RunIntent: "running", Revision: 1, Services: []*v1.EngineService{}}})
+		snapshots = append(snapshots, &v1.EngineRecovery{EngineID: name, Status: "running", Command: &v1.EngineCommand{Name: name, Version: v1.EngineMinimumVersion(name), RunIntent: "running", Revision: 1, Services: []*v1.EngineService{}}})
 	}
 	enroll(enrollment.Token, snapshots)
 	path := "/api/v1/nodes/" + enrollment.ID

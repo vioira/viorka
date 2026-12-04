@@ -1707,20 +1707,6 @@ components:
         - external_connectivity
         - draft
       type: object
-    EngineCatalogItem:
-      additionalProperties: false
-      properties:
-        acceptance:
-          type: string
-        name:
-          type: string
-        version:
-          type: string
-      required:
-        - name
-        - version
-        - acceptance
-      type: object
     EngineCommand:
       additionalProperties: false
       properties:
@@ -1742,6 +1728,8 @@ components:
           type: boolean
         relay_probe:
           $ref: "#/components/schemas/RelayProbe"
+        release_sha256:
+          type: string
         revision:
           format: int64
           minimum: 0
@@ -2351,6 +2339,24 @@ components:
         generation:
           type: string
       type: object
+    EngineVersionList:
+      additionalProperties: false
+      properties:
+        minimum_version:
+          type: string
+        name:
+          type: string
+        versions:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+      required:
+        - name
+        - minimum_version
+        - versions
+      type: object
     EnginesResponse:
       additionalProperties: false
       properties:
@@ -2702,6 +2708,9 @@ components:
           type: string
         singbox_metering:
           type: boolean
+        version:
+          description: Target stable release; defaults to the newest compatible release for this node.
+          type: string
       required:
         - name
         - idempotency_key
@@ -3880,6 +3889,20 @@ components:
         - kind
         - name
         - shared
+      type: object
+    NodeEngineCatalog:
+      additionalProperties: false
+      properties:
+        checked_at:
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/EngineVersionList"
+          type:
+            - array
+            - "null"
+      required:
+        - items
       type: object
     NodeInventory:
       additionalProperties: false
@@ -11144,62 +11167,9 @@ paths:
       security:
         - cookieAuth: []
       summary: Validate a certificate version and its impact
-  /api/v1/engine-catalog:
-    get:
-      description: "Minimum role: viewer. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
-      operationId: engineCatalog
-      responses:
-        "200":
-          content:
-            application/json:
-              schema:
-                items:
-                  $ref: "#/components/schemas/EngineCatalogItem"
-                type:
-                  - array
-                  - "null"
-          description: OK
-        "400":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Bad Request
-        "401":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Unauthorized
-        "403":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Not Found
-        "409":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Conflict
-        "503":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Service Unavailable
-      security:
-        - cookieAuth: []
   /api/v1/engines/{id}:
     get:
-      description: "Minimum role: viewer. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: viewer. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: getEngine
       parameters:
         - in: path
@@ -11254,7 +11224,7 @@ paths:
         - cookieAuth: []
   /api/v1/engines/{id}/actions:
     post:
-      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: engineAction
       parameters:
         - in: path
@@ -11344,7 +11314,7 @@ paths:
         - cookieAuth: []
   /api/v1/engines/{id}/configuration/{task}:
     get:
-      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: getEngineConfiguration
       parameters:
         - in: path
@@ -11451,7 +11421,7 @@ paths:
         - cookieAuth: []
   /api/v1/engines/{id}/draft:
     put:
-      description: "Minimum role: operator. JSON request body limit: 8388608 bytes (8 MiB). Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: operator. JSON request body limit: 8388608 bytes (8 MiB). Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: saveEngineDraft
       parameters:
         - in: path
@@ -11626,7 +11596,7 @@ paths:
         - cookieAuth: []
   /api/v1/engines/{id}/sync:
     post:
-      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: retryEngineSync
       parameters:
         - in: path
@@ -14594,7 +14564,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes/{id}/engine-access:
     put:
-      description: "Minimum role: admin. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: admin. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: grantEngineAccess
       parameters:
         - in: path
@@ -14664,6 +14634,103 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Unsupported Media Type
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+  /api/v1/nodes/{id}/engine-catalog:
+    get:
+      description: "Minimum role: viewer. Stable engine versions for this node architecture and negotiated capabilities, newest first. Refresh checks official repositories and preserves the last successful catalog on failure."
+      operationId: nodeEngineCatalog
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeEngineCatalog"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+  /api/v1/nodes/{id}/engine-catalog/refresh:
+    post:
+      description: "Minimum role: admin. Stable engine versions for this node architecture and negotiated capabilities, newest first. Refresh checks official repositories and preserves the last successful catalog on failure."
+      operationId: refreshNodeEngineCatalog
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeEngineCatalog"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
         "503":
           content:
             application/json:
@@ -14896,7 +14963,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes/{id}/engines:
     get:
-      description: "Minimum role: viewer. Returns summaries only: runtime/sync state, draft_version, desired/observed revisions and service_count. Read /engines/{id} for the selected configuration. Both enforce node engine access.Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: viewer. Returns summaries only: runtime/sync state, draft_version, desired/observed revisions and service_count. Read /engines/{id} for the selected configuration. Both enforce node engine access.Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: listEngines
       parameters:
         - in: path
@@ -14950,7 +15017,7 @@ paths:
       security:
         - cookieAuth: []
     post:
-      description: "Minimum role: admin. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
+      description: "Minimum role: admin. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: installEngine
       parameters:
         - in: path

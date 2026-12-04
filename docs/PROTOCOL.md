@@ -1,6 +1,6 @@
 # Agent 通信协议
 
-Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均使用主动出站的 WSS 连接。Wire Schema 的唯一权威定义位于 [`api/agent/v1/envelope.schema.json`](../api/agent/v1/envelope.schema.json)，固定引擎清单位于 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)，Telemetry v3 字段细节见 [`api/agent/v1/TELEMETRY_V3.md`](../api/agent/v1/TELEMETRY_V3.md)。
+Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均使用主动出站的 WSS 连接。Wire Schema 的唯一权威定义位于 [`api/agent/v1/envelope.schema.json`](../api/agent/v1/envelope.schema.json)，内置引擎清单位于 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)，Telemetry v3 字段细节见 [`api/agent/v1/TELEMETRY_V3.md`](../api/agent/v1/TELEMETRY_V3.md)。
 
 ## 传输端点一览
 
@@ -72,12 +72,12 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `node.resources.v1` | Linux 完整采样组上报可见 cgroup v2 额度、归属和 Agent RSS |
 | `node.tcp_probe.v2`、`node.tcp_probe.settings.v2` | TCP 线路探测与探测目标/名称下发 |
 | `node.traffic.v1`、`node.traffic.daily.v1` | 月流量账本/校准与按日流量持久化确认 |
-| `engine.manage.v8` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期与恢复只读核对 |
+| `engine.manage.v9` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期、选版安装、同大版本升级与实际安装修订核对 |
 | `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |
 | `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
-| `engine.user.xray.v1` | 固定 Xray 的 VLESS 个人身份增删与只读核对，协商后完整样本可附用户级上下行累计值 |
-| `engine.user.singbox.v1` | 固定 sing-box 1.14.4 的共享授权批次、计量读数及尾量确认 |
+| `engine.user.xray.v1` | Xray 的 VLESS 个人身份增删与只读核对，协商后完整样本可附用户级上下行累计值 |
+| `engine.user.singbox.v1` | sing-box 的共享授权批次、计量读数及尾量确认 |
 | `engine.relay.admission.v1` | Linux 托管 Realm 的逐监听准入。目标可携带 `admission_blocked`，仅调整准入时使用 `relay_admission_only` |
 | `engine.relay.probe.v1` | Realm TCP 规则的本机监听与上游拨号探测 |
 | `engine.relay.udp.v1` | Realm 规则使用 `protocol=udp` 转发 Hysteria2 和 TUIC 流量 |
@@ -93,7 +93,7 @@ SOCKS5 与 HTTP 明文代理分别使用 `engine.inbound.socks5.v1` 和 `engine.
 
 共享 Xray 入站在基础配置中携带 `shared_users=true`。日常开户使用 `engine.user.change`，绑定节点、引擎、已发布修订、服务、授权 ID 与授权版本。`ensure` 携带个人 UUID，`revoke` 撤销单个身份，`inspect` 核对节点账本与运行状态。回执的 `persistence_pending` 表示两者仍需调和。恢复所用 `engine.user.list` 按节点账本代次和游标分页，每页最多 64 个身份；返回服务、授权 ID、版本和状态。个人 UUID 仅通过任务下发和获准的订阅配置交付。
 
-sing-box 1.14.4 的 `engine.singbox.users` 批次绑定基础配置修订。`sync` 最多携带 96 项授权变更，批次 JSON 上限为 56 KiB，每项携带授权意图版本和凭据版本。`inspect` 携带批次 ID，核对已运行的配置，也可根据节点已落盘的撤销围栏完成中断的安全切换。结果确认已生效授权和实际计量基线，或列出安全回滚确认的撤销。活动读数随 Telemetry v3 携带意图版本、凭据版本、引擎修订及计数器代次。`collect` 获取冻结的退役计数器读数，Panel 在用量事务提交后用 `settle` 确认精确读数，Agent 据此清理对象。
+sing-box 的 `engine.singbox.users` 批次绑定基础配置修订。`sync` 最多携带 96 项授权变更，批次 JSON 上限为 56 KiB，每项携带授权意图版本和凭据版本。`inspect` 携带批次 ID，核对已运行的配置，也可根据节点已落盘的撤销围栏完成中断的安全切换。结果确认已生效授权和实际计量基线，或列出安全回滚确认的撤销。活动读数随 Telemetry v3 携带意图版本、凭据版本、引擎修订及计数器代次。`collect` 获取冻结的退役计数器读数，Panel 在用量事务提交后用 `settle` 确认精确读数，Agent 据此清理对象。
 
 SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 Xray 接受 TCP SS 服务。命令携带服务级 `protocol=shadowsocks`、`method` 和 `password`，目标端口为 0，握手与 REALITY 字段为空。此前 VLESS 和 Realm 服务保留原有格式。
 

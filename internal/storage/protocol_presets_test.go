@@ -123,7 +123,7 @@ func TestPresetShortIDsReachAllServicesAndSurviveRotation(t *testing.T) {
 		if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "rotate", RotateServiceID: "first", Confirm: true}); err != nil {
 			t.Fatal(err)
 		}
-		rotated, err := s.ClaimEngines(ctx, "node")
+		rotated, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 		if err != nil || rotated == nil {
 			t.Fatal("rotation dispatch missing", err)
 		}
@@ -138,18 +138,14 @@ func TestPresetShortIDsReachAllServicesAndSurviveRotation(t *testing.T) {
 	}
 }
 
-func TestLegacyEngineCapabilityCannotExecute(t *testing.T) {
-	for _, capability := range []string{"engine.manage.v1", "engine.manage.v2", "engine.manage.v3", "engine.manage.v7"} {
-		t.Run(capability, func(t *testing.T) {
-			s := engineFixture(t)
-			ctx := context.Background()
-			if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{capability}}); err != nil {
-				t.Fatal(err)
-			}
-			if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.start", IdempotencyKey: "legacy", Confirm: true}); !errors.Is(err, proxy.ErrUnavailable) {
-				t.Fatalf("legacy Agent accepted new engine task: %v", err)
-			}
-		})
+func TestEngineManagementRequiresCurrentCapability(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{"engine.manage.v8"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.start", IdempotencyKey: "unsupported", Confirm: true}); !errors.Is(err, proxy.ErrUnavailable) {
+		t.Fatalf("start without current engine capability: %v", err)
 	}
 }
 
@@ -250,10 +246,10 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d, err := s.ClaimNegotiatedEngines(ctx, "node", true, true, false); d != nil || err != nil {
+			if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.ShadowsocksOutboundCapability, v1.RelayProbeCapability}, false); d != nil || err != nil {
 				t.Fatal("outbound capability allowed inbound", err)
 			}
-			dispatch, err := s.ClaimNegotiatedEngines(ctx, "node", false, false, true)
+			dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.ShadowsocksInboundCapability}, false)
 			if err != nil || dispatch == nil || dispatch.TaskID != task.ID || dispatch.Engine.Validate("engine.apply") != nil {
 				t.Fatal("invalid SS dispatch", err)
 			}
@@ -315,7 +311,7 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 				t.Fatal(err)
 			}
 			checkExport(wire)
-			d, err := s.ClaimNegotiatedEngines(ctx, "node", false, false, true)
+			d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.ShadowsocksInboundCapability}, false)
 			if err != nil || d == nil || d.Engine.Validate("engine.apply") != nil || !v1.ValidShadowsocksPassword(edit.Config.Method, d.Engine.Services[0].Password) {
 				t.Fatal("invalid reconfiguration", err)
 			}
@@ -358,10 +354,14 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if d, err := s.ClaimEngineInbounds(ctx, "node", true, true, true, tc.protocol != "hysteria2", tc.protocol != "tuic"); err != nil || d != nil {
+			wrong := v1.TUICCapability
+			if tc.protocol == "tuic" {
+				wrong = v1.Hysteria2Capability
+			}
+			if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, wrong}, false); err != nil || d != nil {
 				t.Fatal("dispatched to incompatible session", err)
 			}
-			d, err := s.ClaimEngineInbounds(ctx, "node", false, false, false, true, true)
+			d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, false)
 			if err != nil || d == nil || d.TaskID != task.ID || d.Engine.Validate("engine.apply") != nil {
 				t.Fatal("missing QUIC dispatch", err)
 			}
@@ -409,7 +409,7 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); err != nil {
 				t.Fatal(err)
 			}
-			next, err := s.ClaimEngineInbounds(ctx, "node", false, false, false, true, true)
+			next, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, false)
 			if err != nil || next == nil {
 				t.Fatal("missing updated target", err)
 			}

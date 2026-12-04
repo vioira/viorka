@@ -1,5 +1,6 @@
 import { Check, type LucideIcon, Settings2 } from 'lucide-react';
 import { type FormEvent, type ReactNode, useId, useRef, useState } from 'react';
+import { ApiError } from '@/api/client';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -14,6 +15,8 @@ export default function EngineOperation({
   onOpenChange,
   returnFocus,
   variant = 'secondary',
+  confirmDisabled = false,
+  onRejected,
   confirmVariant = 'primary',
   icon: Icon = Settings2,
 }: {
@@ -22,6 +25,8 @@ export default function EngineOperation({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   variant?: 'primary' | 'secondary';
+  confirmDisabled?: boolean;
+  onRejected?: () => void;
   confirmVariant?: 'primary' | 'danger';
   title: string;
   icon?: LucideIcon;
@@ -46,7 +51,7 @@ export default function EngineOperation({
     void execute();
   };
   async function execute() {
-    if (locked.current || disabled) return;
+    if (locked.current || disabled || confirmDisabled) return;
     locked.current = true;
     setBusy(true);
     key.current ??= crypto.randomUUID();
@@ -61,6 +66,14 @@ export default function EngineOperation({
       });
       await onDone();
     } catch (error) {
+      if (
+        error instanceof ApiError &&
+        error.status !== undefined &&
+        [400, 403, 404, 409, 422].includes(error.status)
+      ) {
+        key.current = null;
+        onRejected?.();
+      }
       toast({
         id: `engine-${title}`,
         type: 'error',
@@ -111,7 +124,7 @@ export default function EngineOperation({
               form={formId}
               variant={confirmVariant}
               loading={busy}
-              disabled={busy || disabled}
+              disabled={busy || disabled || confirmDisabled}
             >
               <Check size={16} aria-hidden="true" />
               确认{title}

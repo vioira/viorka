@@ -18,7 +18,7 @@ from pathlib import Path
 
 from singbox_configs import HOST, cases, chacha2022
 
-VERSION = "1.14.4"
+VERSION = "1.14.5"
 TABLE = "viorka_shared_test"
 MASK = 0x00FFFF00
 FOREIGN_BITS = 0x81000005
@@ -435,7 +435,7 @@ def exercise_chacha2022(binary, directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("binary", type=Path, help="official sing-box 1.14.4 binary")
+    parser.add_argument("binary", type=Path, help="official sing-box 1.14.5 binary")
     supported = {case.label: case for case in cases()}
     parser.add_argument("--case", action="append", choices=supported, help="run only the selected case(s)")
     args = parser.parse_args()

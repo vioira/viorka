@@ -87,6 +87,7 @@ export default function SingboxMeteringControl({
         <span className="text-(length:--text-sm) font-medium">共享开户与按用户计量</span>
       )}
       <div id={helpId} aria-live="polite" className="min-w-0 space-y-1 text-(length:--text-xs)">
+        <p className="text-text-secondary">{status}</p>
         {canManage && blocked && <p className="text-text-secondary wrap-anywhere">{blocked}</p>}
       </div>
       <div id={scopeId} className="w-full space-y-1 text-(length:--text-sm) text-text-secondary">

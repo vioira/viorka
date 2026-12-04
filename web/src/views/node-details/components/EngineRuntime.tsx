@@ -8,6 +8,7 @@ import {
   engineAction,
   engineRuntimeStatus,
   engineSyncError,
+  type NodeEngineCatalog,
 } from '@/api/engines';
 import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
@@ -15,15 +16,16 @@ import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import EngineConfigurationViewer from './EngineConfigurationViewer';
-import EngineInstallOperation from './EngineInstallOperation';
 import EngineOperation from './EngineOperation';
 import EngineOwnershipHelp from './EngineOwnershipHelp';
 import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
+import EngineVersionOperation from './EngineVersionOperation';
 import SingboxMeteringControl from './SingboxMeteringControl';
 
 export default function EngineRuntime({
   engine,
+  catalog,
   session,
   online,
   recoveryState,
@@ -33,6 +35,7 @@ export default function EngineRuntime({
   refresh,
 }: {
   engine: EngineRecord;
+  catalog?: NodeEngineCatalog;
   session: Session;
   online: boolean;
   recoveryState: EngineRecoveryState;
@@ -166,12 +169,12 @@ export default function EngineRuntime({
               onDone={refresh}
             />
           ) : engine.status === 'not_installed' ? (
-            <EngineInstallOperation
+            <EngineVersionOperation
               name={engine.name}
               nodeId={engine.node_id}
               session={session}
               title="安装引擎"
-              description="下载固定版本并校验摘要，第三方同类实例会阻止安装。安装完成不代表已启动。"
+              catalog={catalog}
               disabled={
                 !online ||
                 session.user.role !== 'admin' ||
@@ -180,8 +183,11 @@ export default function EngineRuntime({
                 engine.last_error === 'engine_external'
               }
               capable={engine.singbox_users_capable === true}
-              run={(key, metering) =>
-                engineAction(engine, 'engine.install', key, session, { singbox_metering: metering })
+              run={(key, version, metering) =>
+                engineAction(engine, 'engine.install', key, session, {
+                  version,
+                  singbox_metering: metering,
+                })
               }
               onDone={refresh}
             />
@@ -203,6 +209,26 @@ export default function EngineRuntime({
               onDone={refresh}
             />
           )}
+          {session.user.role === 'admin' &&
+            !needsInspection &&
+            engine.status !== 'not_installed' && (
+              <EngineVersionOperation
+                key={engine.version}
+                name={engine.name}
+                nodeId={engine.node_id}
+                session={session}
+                catalog={catalog}
+                installed={engine.version}
+                running={engine.status === 'running'}
+                meteringEnabled={engine.singbox_metering}
+                title="升级引擎"
+                disabled={disabled}
+                run={(key, version) =>
+                  engineAction(engine, 'engine.upgrade', key, session, { version })
+                }
+                onDone={refresh}
+              />
+            )}
           {session.user.role === 'admin' &&
             recoveryState !== 'unsupported' &&
             engine.recovery_slot_available && (

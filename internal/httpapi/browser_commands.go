@@ -21,7 +21,7 @@ var browserOperations = map[string]bool{
 	"saveNodeSettings": true, "saveNodeBilling": true, "renameNode": true, "createRegistrationToken": true, "listRegistrationTokens": true, "revokeRegistrationToken": true, "listRegistrationRecords": true,
 	"deleteNode": true, "revokeNode": true, "resetEnrollment": true, "renewEnrollment": true, "revokeEnrollment": true,
 	"getNode": true, "listNodeTasks": true, "getTask": true, "createTask": true,
-	"listProxyServices": true, "engineCatalog": true, "listEngines": true, "getEngine": true, "getEnginePresence": true,
+	"listProxyServices": true, "nodeEngineCatalog": true, "refreshNodeEngineCatalog": true, "listEngines": true, "getEngine": true, "getEnginePresence": true,
 	"saveEngineDraft": true, "installEngine": true, "engineAction": true,
 	"engineConnections": true, "retryEngineSync": true, "grantEngineAccess": true,
 	"getAgentUpdate": true, "setAgentUpdatePolicy": true, "startAgentUpdate": true,
@@ -112,6 +112,9 @@ func executeBrowserCommand(parent *http.Request, csrf string, command browserCom
 	timeout := 10 * time.Second
 	if command.path == "/api/v1/certificates/scanner/run" {
 		timeout = 30 * time.Second
+	}
+	if command.path == "/api/v1/nodes/{id}/engine-catalog/refresh" {
+		timeout = 40 * time.Second
 	}
 	ctx, cancel := context.WithTimeout(parent.Context(), timeout)
 	defer cancel()

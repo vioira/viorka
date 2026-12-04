@@ -19,8 +19,9 @@
       "revision": 1,
       "run_intent": "stopped",
       "allow_unreachable": false,
+      "release_sha256": "b1cc335547bea8bb2a88178bef12ec7f2363e36200e7ea1d4e1e67627929bf65",
       "services": []
     },
-    "config_sha256": "9a3736306bbb464cca5df081ae36a15fb8d9270b2c1a6792cc4c8e8fc28f13dd"
+    "config_sha256": "3a659747944c28d1deda31aae6a9c620c305bf5e068820aee1fb7d2190d6ab16"
   }
 }

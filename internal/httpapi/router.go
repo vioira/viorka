@@ -31,6 +31,7 @@ import (
 const Version = "0.3.3"
 
 type Dependencies struct {
+	EngineCatalog  *proxy.EngineCatalog
 	Web            fs.FS
 	Locations      inventory.LocationResolver
 	TrustedProxies []netip.Prefix
@@ -72,6 +73,9 @@ func (a *api) activeOrigin() string {
 }
 
 func NewRouter(d Dependencies) http.Handler {
+	if d.EngineCatalog == nil {
+		d.EngineCatalog = proxy.NewEngineCatalog("")
+	}
 	if d.Events == nil {
 		if source, ok := d.Nodes.(realtime.Source); ok {
 			d.Events = source.Events()

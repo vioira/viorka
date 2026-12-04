@@ -59,7 +59,7 @@ func TestManagedRecoveryReplacesRejectedInstallAndPreservesConnections(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.ClaimEngines(ctx, replacement)
+	d, err := s.ClaimEngineCapabilities(ctx, replacement, hello.Capabilities, false)
 	if err != nil || d == nil || d.TaskID != install.ID {
 		t.Fatal(d, err)
 	}
@@ -118,7 +118,7 @@ func TestManagedRecoveryReplacesRejectedInstallAndPreservesConnections(t *testin
 	if err != nil || len(links) != 1 || links[0].URL != before[0].URL {
 		t.Fatal("link or entry changed", err)
 	}
-	if next, err := s.ClaimEngines(ctx, replacement); err != nil || next != nil {
+	if next, err := s.ClaimEngineCapabilities(ctx, replacement, []string{v1.EngineCapability}, false); err != nil || next != nil {
 		t.Fatal("recovery dispatched a lifecycle operation", next, err)
 	}
 }
@@ -135,7 +135,7 @@ func TestManagedRecoveryRefusesChangedOrForeignRecords(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			c := &v1.EngineCommand{Name: "realm", Version: v1.EngineVersion("realm"), Revision: 4, RunIntent: "running", Services: []*v1.EngineService{}}
+			c := &v1.EngineCommand{Name: "realm", Version: v1.EngineMinimumVersion("realm"), Revision: 4, RunIntent: "running", Services: []*v1.EngineService{}}
 			deliverManagedRecoveryPreview(t, s, "other", task.ID, &v1.EngineRecovery{EngineID: "realm", Status: "stopped", Command: c, Unconfigured: true})
 			want := proxy.ErrRecoveryOwned
 			switch testcase {
@@ -194,7 +194,7 @@ func TestEnrollmentRestoresUnconfiguredEngineWithoutPublishing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	snapshot := &v1.EngineRecovery{EngineID: "old-realm", Status: "stopped", Unconfigured: true, Command: &v1.EngineCommand{Name: "realm", Version: v1.EngineVersion("realm"), Revision: 7, RunIntent: "running", Services: []*v1.EngineService{}}}
+	snapshot := &v1.EngineRecovery{EngineID: "old-realm", Status: "stopped", Unconfigured: true, Command: &v1.EngineCommand{Name: "realm", Version: v1.EngineMinimumVersion("realm"), Revision: 7, RunIntent: "running", Services: []*v1.EngineService{}}}
 	if _, err = s.Enroll(ctx, auth.Hash(enrollment.Token), "new-key", snapshot); err != nil {
 		t.Fatal(err)
 	}

@@ -31,7 +31,7 @@ func recordSharedModes(ctx context.Context, tx *sql.Tx, actor string, e proxy.En
 		}
 		switch e.Name {
 		case "xray":
-			if !e.SharedUsersCapable || e.Version != v1.EngineVersion("xray") || svc.Protocol != "" {
+			if !e.SharedUsersCapable || !v1.EngineVersionSupported("xray", e.Version) || svc.Protocol != "" {
 				return proxy.ErrUnavailable
 			}
 			// A legacy quota update restarts Xray. Its shared members expect
@@ -44,7 +44,7 @@ func recordSharedModes(ctx context.Context, tx *sql.Tx, actor string, e proxy.En
 				return proxy.ErrConflict
 			}
 		case "sing-box":
-			if !e.SingboxMetering || !e.SingboxUsersCapable || e.Version != v1.EngineVersion("sing-box") || !v1.SingboxSharedServiceSupported(svc.Protocol, svc.Method) {
+			if !e.SingboxMetering || !e.SingboxUsersCapable || !v1.EngineVersionSupported("sing-box", e.Version) || !v1.SingboxSharedServiceSupported(svc.Protocol, svc.Method) {
 				return proxy.ErrUnavailable
 			}
 			var role string

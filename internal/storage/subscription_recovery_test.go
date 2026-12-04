@@ -71,7 +71,7 @@ func recoveryDispatch(t *testing.T, s *Store) *v1.TaskDispatch {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatch, err := s.ClaimEngines(ctx, "node")
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
 	if err != nil || dispatch == nil || dispatch.TaskID != task.ID || !dispatch.Engine.RecoveryCheck {
 		t.Fatalf("recovery dispatch: %+v %v", dispatch, err)
 	}

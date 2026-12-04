@@ -21,6 +21,7 @@ import (
 const agentStopping = websocket.StatusCode(4001)
 
 type Repository interface {
+	ClaimEngineCapabilities(context.Context, string, []string, bool) (*v1.TaskDispatch, error)
 	KnownCPUCores(context.Context, string) (uint64, error)
 	SaveCPUCores(context.Context, string, uint64) error
 	OriginRefreshNeeded(context.Context, string, string) (bool, error)
@@ -371,11 +372,6 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	canInspectNode := slices.Contains(h.Capabilities, "node.inspect")
 	canManageEngine := slices.Contains(h.Capabilities, v1.EngineCapability)
 	canUpdate := slices.Contains(h.Capabilities, v1.AgentUpdateCapability)
-	ssOutbound := slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability)
-	relayProbe := slices.Contains(h.Capabilities, v1.RelayProbeCapability)
-	ssInbound := slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability)
-	hysteria2 := slices.Contains(h.Capabilities, v1.Hysteria2Capability)
-	tuic := slices.Contains(h.Capabilities, v1.TUICCapability)
 	var nextEndpointSync, nextClaim, nextAuth time.Time
 	checkAfter := time.Minute
 	if changes == nil {
@@ -610,23 +606,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 					task, e = certificates.ClaimCertificate(ctx, node)
 				}
 				if e == nil && task == nil && canManageEngine {
-					if repo, ok := g.repo.(interface {
-						ClaimEngineCapabilities(context.Context, string, []string, bool) (*v1.TaskDispatch, error)
-					}); ok {
-						task, e = repo.ClaimEngineCapabilities(ctx, node, h.Capabilities, ack.CertificateManagement)
-					} else if repo, ok := g.repo.(interface {
-						ClaimEngineInboundsWithCertificates(context.Context, string, bool, bool, bool, bool, bool, bool) (*v1.TaskDispatch, error)
-					}); ok {
-						task, e = repo.ClaimEngineInboundsWithCertificates(ctx, node, ssOutbound, relayProbe, ssInbound, hysteria2, tuic, ack.CertificateManagement)
-					} else if repo, ok := g.repo.(interface {
-						ClaimEngineInbounds(context.Context, string, bool, bool, bool, bool, bool) (*v1.TaskDispatch, error)
-					}); ok {
-						task, e = repo.ClaimEngineInbounds(ctx, node, ssOutbound, relayProbe, ssInbound, hysteria2, tuic)
-					} else if repo, ok := g.repo.(interface {
-						ClaimEngineOperations(context.Context, string, bool) (*v1.TaskDispatch, error)
-					}); ok {
-						task, e = repo.ClaimEngineOperations(ctx, node, ssOutbound)
-					}
+					task, e = g.repo.ClaimEngineCapabilities(ctx, node, h.Capabilities, ack.CertificateManagement)
 				}
 				if e != nil {
 					return

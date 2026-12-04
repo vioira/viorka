@@ -80,7 +80,7 @@ func TestDeletedNodeRecoversManagedEngines(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dispatch, err := s.ClaimEngines(ctx, id)
+	dispatch, err := s.ClaimEngineCapabilities(ctx, id, []string{v1.EngineCapability}, false)
 	if err != nil || dispatch == nil || dispatch.TaskID != task.ID || dispatch.ResourceID != "sing" || dispatch.Engine.Revision <= snapshots[0].Command.Revision {
 		t.Fatal("cannot manage recovered engine", err)
 	}
@@ -103,8 +103,8 @@ func TestEngineRecoveryConflictRollsBackEnrollment(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := &v1.EngineCommand{Name: "realm", Version: v1.EngineVersion("realm"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{}}
-	first := &v1.EngineRecovery{EngineID: "new-sing", Status: "stopped", Command: &v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{}}}
+	cmd := &v1.EngineCommand{Name: "realm", Version: v1.EngineMinimumVersion("realm"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{}}
+	first := &v1.EngineRecovery{EngineID: "new-sing", Status: "stopped", Command: &v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{}}}
 	_, err = s.Enroll(ctx, auth.Hash(e.Token), "key", first, &v1.EngineRecovery{EngineID: "realm", Command: cmd, Status: "stopped"})
 	if !errors.Is(err, proxy.ErrConflict) {
 		t.Fatal("ownership conflict accepted", err)
@@ -206,7 +206,7 @@ func TestRecoveryRejectsConflictingServicePorts(t *testing.T) {
 		t.Fatal(err)
 	}
 	command := func() *v1.EngineCommand {
-		return &v1.EngineCommand{Name: "realm", Version: v1.EngineVersion("realm"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{{ID: "a", Name: "a", ListenHost: "0.0.0.0", ListenPort: 8443, TargetHost: "example.com", TargetPort: 443}}}
+		return &v1.EngineCommand{Name: "realm", Version: v1.EngineMinimumVersion("realm"), Revision: 1, RunIntent: "stopped", Services: []*v1.EngineService{{ID: "a", Name: "a", ListenHost: "0.0.0.0", ListenPort: 8443, TargetHost: "example.com", TargetPort: 443}}}
 	}
 	c := command()
 	c.Services = append(c.Services, &v1.EngineService{ID: "b", Name: "b", ListenHost: "127.0.0.1", ListenPort: 8443, TargetHost: "example.net", TargetPort: 443})
@@ -229,7 +229,7 @@ func TestRecoveryKeepsOutboundCredentialsIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := &v1.EngineCommand{Name: "sing-box", Version: v1.EngineVersion("sing-box"), Revision: 4, RunIntent: "stopped", Services: []*v1.EngineService{}, Outbounds: []*v1.EngineOutbound{{ID: "old-exit", Name: "exit", Type: "socks", Server: "example.net", ServerPort: 1080, Username: "user", Password: "retained-secret"}}, Routing: &v1.EngineRouting{OutboundIds: []string{"old-exit"}, Rules: []*v1.EngineRouteRule{}, Final: "old-exit"}}
+	c := &v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 4, RunIntent: "stopped", Services: []*v1.EngineService{}, Outbounds: []*v1.EngineOutbound{{ID: "old-exit", Name: "exit", Type: "socks", Server: "example.net", ServerPort: 1080, Username: "user", Password: "retained-secret"}}, Routing: &v1.EngineRouting{OutboundIds: []string{"old-exit"}, Rules: []*v1.EngineRouteRule{}, Final: "old-exit"}}
 	if _, err = s.Enroll(ctx, auth.Hash(e.Token), "key", &v1.EngineRecovery{EngineID: "recovered-sing", Command: c, Status: "stopped"}); err != nil {
 		t.Fatal(err)
 	}

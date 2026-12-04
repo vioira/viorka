@@ -89,7 +89,7 @@ viorka-agent (节点守护进程)
 | Panel 产品版本 | `internal/httpapi/router.go`（同步 `web/package.json`、`api/openapi/openapi.yaml`） | `0.2.0` |
 | REST API 基线 | `internal/httpapi/` | `/api/v1` |
 | Agent Envelope 版本 | `api/agent/v1/envelope.schema.json` | `1.0` |
-| 引擎托管能力 | `protocol/v1/engine.go` | `engine.manage.v8` |
+| 引擎托管能力 | `protocol/v1/engine.go` | `engine.manage.v9` |
 | 主机监控能力 | `protocol/v1/telemetry.go` | `node.telemetry.v3` |
 | Agent 自更新能力 | `protocol/v1/agent_update.go` | `agent.update.v1` |
 | 浏览器 WS 子协议 | `internal/httpapi/browser_socket.go` | `viorka.browser.v1` |

@@ -98,23 +98,26 @@ func (s *Store) claimSharedUser(ctx context.Context, tx *sql.Tx, node string) (*
 	var d v1.TaskDispatch
 	var g v1.EngineUserChange
 	var revision uint64
-	var deadline, encrypted, lastError string
-	err := tx.QueryRowContext(ctx, `SELECT t.id,t.deadline_at,j.operation,g.id,g.service_id,g.version,g.credential_encrypted,e.id,e.observed_revision,g.last_error
+	var deadline, encrypted, lastError, engineVersion string
+	err := tx.QueryRowContext(ctx, `SELECT t.id,t.deadline_at,j.operation,g.id,g.service_id,g.version,g.credential_encrypted,e.id,e.observed_revision,g.last_error,e.version
  FROM shared_user_jobs j JOIN tasks t ON t.id=j.task_id JOIN shared_user_grants g ON g.id=j.grant_id AND j.version=g.version
  JOIN engines e ON e.id=g.engine_id JOIN nodes n ON n.id=e.node_id JOIN engine_targets et ON et.engine_id=e.id
- WHERE t.node_id=? AND n.state='online' AND n.shared_users_capable=1 AND e.name='xray' AND e.version=? AND e.ownership='managed'
+ WHERE t.node_id=? AND n.state='online' AND n.shared_users_capable=1 AND e.name='xray' AND e.ownership='managed'
  AND t.state='queued' AND t.deadline_at>? AND g.restore_pending=0
  AND e.observed_revision=et.revision AND et.sync_error=''
  AND (j.operation!='ensure' OR (e.status='running' AND e.run_intent='running' AND `+sharedServingService+`))
  AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1)
  AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
  AND NOT EXISTS(SELECT 1 FROM tasks b WHERE b.node_id=t.node_id AND b.state IN ('dispatched','accepted','running') AND (b.lease_until>? OR b.task_type='agent.update'))
- ORDER BY CASE j.operation WHEN 'revoke' THEN 0 ELSE 1 END,t.created_at,t.id LIMIT 1`, node, v1.EngineVersion("xray"), at(clock), at(clock)).Scan(&d.TaskID, &deadline, &g.Action, &g.GrantID, &g.ServiceID, &g.Version, &encrypted, &d.ResourceID, &revision, &lastError)
+ ORDER BY CASE j.operation WHEN 'revoke' THEN 0 ELSE 1 END,t.created_at,t.id LIMIT 1`, node, at(clock), at(clock)).Scan(&d.TaskID, &deadline, &g.Action, &g.GrantID, &g.ServiceID, &g.Version, &encrypted, &d.ResourceID, &revision, &lastError, &engineVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if !v1.EngineVersionSupported("xray", engineVersion) {
+		return nil, nil
 	}
 	if lastError == "verify_restored_version" {
 		g.Action = "inspect"
@@ -142,7 +145,7 @@ func (s *Store) claimSharedUser(ctx context.Context, tx *sql.Tx, node string) (*
 		}
 		g.Uuid = string(raw)
 	}
-	d.Engine = &v1.EngineCommand{Name: "xray", Version: v1.EngineVersion("xray"), RunIntent: "running", Revision: revision, Services: []*v1.EngineService{}, UserChange: &g}
+	d.Engine = &v1.EngineCommand{Name: "xray", Version: engineVersion, RunIntent: "running", Revision: revision, Services: []*v1.EngineService{}, UserChange: &g}
 	d.Operation = v1.EngineUserOperation
 	if err = dispatchSharedTask(ctx, tx, &d, deadline, clock); err != nil {
 		return nil, err
@@ -177,12 +180,12 @@ func dispatchSharedTask(ctx context.Context, tx *sql.Tx, d *v1.TaskDispatch, dea
 }
 
 func (s *Store) replySharedUser(ctx context.Context, tx *sql.Tx, node, kind string, v v1.TaskReply) error {
-	var state, op, engine, service, id, lastError string
+	var state, op, engine, service, id, lastError, engineVersion string
 	var attempt, version, base, currentVersion, currentBase uint64
 	var desired, isolated bool
-	err := tx.QueryRowContext(ctx, `SELECT t.state,t.attempt,j.operation,j.version,j.base_revision,g.id,g.service_id,e.id,g.version,e.observed_revision,g.desired_present,g.last_error,g.restore_pending
+	err := tx.QueryRowContext(ctx, `SELECT t.state,t.attempt,j.operation,j.version,j.base_revision,g.id,g.service_id,e.id,g.version,e.observed_revision,g.desired_present,g.last_error,g.restore_pending,coalesce(e.version,'')
  FROM shared_user_jobs j JOIN tasks t ON t.id=j.task_id JOIN shared_user_grants g ON g.id=j.grant_id JOIN engines e ON e.id=g.engine_id
- WHERE j.task_id=? AND t.node_id=? AND e.node_id=?`, v.TaskID, node, node).Scan(&state, &attempt, &op, &version, &base, &id, &service, &engine, &currentVersion, &currentBase, &desired, &lastError, &isolated)
+ WHERE j.task_id=? AND t.node_id=? AND e.node_id=?`, v.TaskID, node, node).Scan(&state, &attempt, &op, &version, &base, &id, &service, &engine, &currentVersion, &currentBase, &desired, &lastError, &isolated, &engineVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrNotFound
 	}
@@ -217,7 +220,7 @@ func (s *Store) replySharedUser(ctx context.Context, tx *sql.Tx, node, kind stri
 		}
 	} else {
 		u := r.UserState
-		if (r.Status != "running" && r.Status != "stopped" && r.Status != "installed") || r.Version != v1.EngineVersion("xray") || r.ErrorCode != "" || v.ErrorCode != "" || r.Diagnostic != nil || u == nil || u.ServiceID != service || u.GrantID != id || u.Version > 1<<53-1 || (op != "inspect" && (u.PersistencePending || u.Version != version || u.Present != (op == "ensure"))) || (u.Present && r.Status != "running") {
+		if (r.Status != "running" && r.Status != "stopped" && r.Status != "installed") || r.Version != engineVersion || !v1.EngineVersionSupported("xray", r.Version) || r.ErrorCode != "" || v.ErrorCode != "" || r.Diagnostic != nil || u == nil || u.ServiceID != service || u.GrantID != id || u.Version > 1<<53-1 || (op != "inspect" && (u.PersistencePending || u.Version != version || u.Present != (op == "ensure"))) || (u.Present && r.Status != "running") {
 			return auth.ErrInvalid
 		}
 	}

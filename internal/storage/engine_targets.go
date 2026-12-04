@@ -98,6 +98,9 @@ func requiresSingboxUserRuntime(ctx context.Context, tx *sql.Tx, engine string, 
 }
 
 func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, revisionRecord bool) error {
+	if !v1.EngineVersionSupported(t.Command.Name, t.Command.Version) {
+		return proxy.ErrUnavailable
+	}
 	requiresSingbox, err := requiresSingboxUserRuntime(ctx, tx, t.ID, t.Command)
 	if err != nil {
 		return err
@@ -266,15 +269,15 @@ func (s *Store) reconcileEngineTargets(ctx context.Context, tx *sql.Tx, node str
 		if err != nil {
 			return false, err
 		}
-		var status, arch string
-		if err = tx.QueryRowContext(ctx, `SELECT e.status,n.arch FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, id).Scan(&status, &arch); err != nil {
+		var status, arch, installedVersion string
+		if err = tx.QueryRowContext(ctx, `SELECT e.status,n.arch,coalesce(e.version,'') FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, id).Scan(&status, &arch, &installedVersion); err != nil {
 			return false, err
 		}
 		issue := ""
 		if status == "unknown" || status == "degraded" || status == "not_installed" {
 			issue = "engine_result_unknown"
 		}
-		if _, ok := v1.EngineReleaseFor(t.Command.Name, t.Command.Version, arch); !ok {
+		if t.Command.Version != installedVersion || !v1.EngineVersionSupported(t.Command.Name, t.Command.Version) || arch != "amd64" && arch != "arm64" {
 			issue = "engine_unsupported"
 		}
 		for _, service := range t.Draft.Services {

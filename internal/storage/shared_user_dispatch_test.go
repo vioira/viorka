@@ -37,7 +37,7 @@ func publishedSharedDispatch(t *testing.T) sharedDispatchFixture {
 	if err != nil {
 		t.Fatal(err)
 	}
-	d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineUserCapability}, false)
+	d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.EngineUserCapability}, false)
 	if err != nil || d == nil || d.TaskID != task.ID {
 		t.Fatal("missing base engine publication", err)
 	}
@@ -57,7 +57,7 @@ func (f sharedDispatchFixture) enroll(ctx context.Context, user string) (string,
 
 func (f sharedDispatchFixture) claim(t *testing.T, action string) *v1.TaskDispatch {
 	t.Helper()
-	d, err := f.store.ClaimEngineCapabilities(t.Context(), "node", []string{v1.EngineUserCapability}, false)
+	d, err := f.store.ClaimEngineCapabilities(t.Context(), "node", []string{v1.EngineCapability, v1.EngineUserCapability}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,7 +79,7 @@ func (f sharedDispatchFixture) claim(t *testing.T, action string) *v1.TaskDispat
 func sharedSuccess(d *v1.TaskDispatch) v1.TaskReply {
 	c := d.Engine.UserChange
 	return v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded",
-		Engine: &v1.EngineResult{Name: "xray", Version: v1.EngineVersion("xray"), Revision: d.Engine.Revision, Status: "running",
+		Engine: &v1.EngineResult{Name: "xray", Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "running",
 			UserState: &v1.EngineUserState{GrantID: c.GrantID, ServiceID: c.ServiceID, Version: c.Version, Present: c.Action == "ensure"}}}
 }
 
@@ -294,7 +294,7 @@ func TestSharedDispatchConcurrentEnrollment(t *testing.T) {
 	for range 2 {
 		go func() {
 			<-start
-			d, err := f.store.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineUserCapability}, false)
+			d, err := f.store.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.EngineUserCapability}, false)
 			claims <- claimResult{d, err}
 		}()
 	}
@@ -374,7 +374,7 @@ func TestSharedDispatchSupersededBase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	publication, err := f.store.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineUserCapability}, false)
+	publication, err := f.store.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.EngineUserCapability}, false)
 	if err != nil || publication == nil || publication.TaskID != task.ID || publication.Engine.Revision <= first.Engine.Revision {
 		t.Fatal("new base publication was unavailable", err)
 	}

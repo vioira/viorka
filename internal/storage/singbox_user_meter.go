@@ -91,15 +91,16 @@ func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item 
 	if !v1.ValidSingboxCounter(sample) {
 		return nil
 	}
+	var engineVersion string
 	var p singboxMeterPosition
-	err := tx.QueryRowContext(ctx, `SELECT m.user_id,m.generation,m.uplink,m.downlink,m.accounted,m.sampled_at
+	err := tx.QueryRowContext(ctx, `SELECT m.user_id,m.generation,m.uplink,m.downlink,m.accounted,m.sampled_at,e.version
  FROM singbox_grant_meters m JOIN engines e ON e.id=m.engine_id JOIN shared_user_grants g ON g.id=m.grant_id
- WHERE e.node_id=? AND e.name='sing-box' AND e.version=? AND e.ownership='managed' AND e.singbox_metering=1
+ WHERE e.node_id=? AND e.name='sing-box' AND e.version IS NOT NULL AND e.ownership='managed' AND e.singbox_metering=1
  AND e.observed_revision=m.base_revision AND e.status='running' AND e.run_intent='running' AND g.restore_pending=0
  AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
  AND m.engine_id=? AND m.service_id=? AND m.grant_id=? AND m.intent_version=? AND m.credential_version=? AND m.base_revision=? AND m.active=1`,
-		node, v1.EngineVersion("sing-box"), item.EngineID, item.ServiceID, item.GrantID, item.Version, sample.CredentialVersion, *item.EngineRevision).Scan(&p.user, &p.generation, &p.up, &p.down, &p.accounted, &p.sampledAt)
-	if errors.Is(err, sql.ErrNoRows) {
+		node, item.EngineID, item.ServiceID, item.GrantID, item.Version, sample.CredentialVersion, *item.EngineRevision).Scan(&p.user, &p.generation, &p.up, &p.down, &p.accounted, &p.sampledAt, &engineVersion)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !v1.EngineVersionSupported("sing-box", engineVersion) {
 		return nil
 	}
 	if err != nil {

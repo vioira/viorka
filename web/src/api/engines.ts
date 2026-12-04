@@ -105,6 +105,39 @@ export interface Connection {
   external_connectivity: string;
 }
 export const engineNames = ['sing-box', 'xray', 'realm'] as const;
+export interface NodeEngineCatalog {
+  checked_at?: string;
+  items: { name: string; minimum_version: string; versions: string[] }[];
+}
+const nodeEngineCatalogPath = (node: string) => `/nodes/${encodeURIComponent(node)}/engine-catalog`;
+export const getNodeEngineCatalog = (node: string, signal: AbortSignal) =>
+  apiRequest<NodeEngineCatalog>(nodeEngineCatalogPath(node), { signal });
+export const refreshNodeEngineCatalog = (node: string, session: Session, signal: AbortSignal) =>
+  apiRequest<NodeEngineCatalog>(`${nodeEngineCatalogPath(node)}/refresh`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    signal,
+    timeoutMs: 45000,
+  });
+
+const versionOrder = new Intl.Collator('en', { numeric: true });
+
+export function engineUpgradeVersions(
+  installed: string,
+  entry: NodeEngineCatalog['items'][number],
+) {
+  const majorPrefix = `${entry.minimum_version.split('.')[0]}.`;
+  if (
+    !/^\d+\.\d+\.\d+$/.test(installed) ||
+    !installed.startsWith(majorPrefix) ||
+    versionOrder.compare(installed, entry.minimum_version) < 0
+  )
+    return [];
+  return entry.versions.filter(
+    (version) => version.startsWith(majorPrefix) && versionOrder.compare(version, installed) > 0,
+  );
+}
+
 export const listEngines = (node: string, signal?: AbortSignal) =>
   apiRequest<{ items: EngineSummary[] }>(`/nodes/${node}/engines`, { signal });
 export const saveDraft = (id: string, draft: EngineDraft, session: Session) =>
@@ -118,12 +151,13 @@ export const installEngine = (
   name: string,
   key: string,
   session: Session,
+  version: string,
   singboxMetering?: boolean,
 ) =>
   apiRequest<{ id: string }>(`/nodes/${node}/engines`, {
     method: 'POST',
     csrfToken: session.csrf_token,
-    json: { name, idempotency_key: key, confirm: true, singbox_metering: singboxMetering },
+    json: { name, version, idempotency_key: key, confirm: true, singbox_metering: singboxMetering },
   });
 export const engineAction = (
   engine: EngineRecord,
@@ -131,6 +165,7 @@ export const engineAction = (
   key: string,
   session: Session,
   options: {
+    version?: string;
     include_config?: boolean;
     allow_unreachable?: boolean;
     restore_previous?: boolean;

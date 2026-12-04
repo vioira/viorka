@@ -1,16 +1,22 @@
 # 引擎、服务与协议预设
 
-Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理引擎，实现位于 `internal/proxy/`、`internal/storage/engine_*.go` 与 `protocol/v1/engine*.go`。
+Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v9` 托管代理引擎，实现位于 `internal/proxy/`、`internal/storage/engine_*.go` 与 `protocol/v1/engine*.go`。
 
-## 固定引擎清单与能力边界
+## 引擎版本与能力边界
 
-版本清单权威定义于 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)（并嵌入 `protocol/v1/engine-releases.json`）：
+内置安装包及其 SHA-256 见 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)（并嵌入 `protocol/v1/engine-releases.json`）：
 
-| 引擎 | 固定版本 | 适用平台 | 当前托管入站能力 |
+| 引擎 | 新装与升级范围 | 适用平台 | 当前托管入站能力 |
 | --- | --- | --- | --- |
-| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Hysteria2、TUIC v5、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
-| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Hysteria2、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
-| `realm` | `2.9.6` | `linux/amd64`、`linux/arm64` | TCP/UDP 端口转发与单跳托管中转（不直接导出代理协议节点） |
+| `sing-box` | `>= 1.14.5, < 2.0.0` | `linux/amd64`、`linux/arm64` | Hysteria2、TUIC v5、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
+| `xray` | `>= 26.10.31, < 27.0.0` | `linux/amd64`、`linux/arm64` | Hysteria2、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
+| `realm` | `>= 2.9.6, < 3.0.0` | `linux/amd64`、`linux/arm64` | TCP/UDP 端口转发与单跳托管中转（不直接导出代理协议节点） |
+
+Panel 启动时及每小时检查三个官方 GitHub Releases 仓库，按 Linux 架构筛选有 SHA-256 的稳定版。管理员可在节点引擎页手动检查更新。目录刷新失败时保留上次成功结果，首次离线启动可使用内置版本。缓存位于 `<db>.engine-releases.json`。
+
+托管节点默认安装范围内的最新版本，也可在安装时选择具体版本。确认后，任务锁定版本与摘要。更新目录不会触发节点升级。管理员手动升级时只能选择同一大版本内的更高版本，正在运行的引擎在校验配置后重启，健康检查失败时尝试回滚。已启用 sing-box 共享计量的节点须先完成计量关闭流程。
+
+Panel 与 Agent 须使用同一代引擎协议。普通服务操作使用已安装版本，具体入站、计量和中转能力仍需 Agent 协商。
 
 约束边界：
 
@@ -36,11 +42,11 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 ### 共享入口与个人凭据
 
-具备 `engine.user.xray.v1` 的节点可为新建的固定版 Xray VLESS REALITY 服务选择「个人凭据」。发布时服务可保持空客户列表。申请、轮换、撤销某个用户的凭据独立运行，Agent 通过仅本机可访问的 Unix 套接字操作指定入站，并核对持久状态。编辑监听地址、REALITY 参数或引擎启停仍属于管理员发布操作。
+具备 `engine.user.xray.v1` 的节点可为新建的 Xray VLESS REALITY 服务选择「个人凭据」。发布时服务可保持空客户列表。申请、轮换、撤销某个用户的凭据独立运行，Agent 通过仅本机可访问的 Unix 套接字操作指定入站，并核对持久状态。编辑监听地址、REALITY 参数或引擎启停仍属于管理员发布操作。
 
 节点服务列表显示分配给个人订阅的已确认及待核对身份数，订阅详情显示单个授权的状态和计量时间。管理员在订阅详情中轮换某人某个服务的凭据。撤销生效后新认证会被拒绝，先前已认证的长连接可自然结束。同一 Xray 进程中的共享入口和依赖整引擎配置发布来执行个人配额的独享入口不能混用；分配或保存时会校验冲突。[个人订阅与共享代理服务](USER_SUBSCRIPTION_SERVICES_DESIGN.md)
 
-固定版 sing-box 1.14.4 的共享开户与按用户计量默认关闭。节点具备 `engine.user.singbox.v1` 时，管理员可在安装时启用，也可在安装后通过「更多操作」中的「共享开户与按用户计量」查看状态和修改设置。启用会检查打标权限、连接跟踪和 nftables 计数器映射。启用后，管理员添加支持个人凭据的服务时，「使用个人凭据共享入口」默认勾选，可在创建前取消。凭据模式随入口创建确定。VLESS REALITY、Hysteria2、TUIC v5、SOCKS5、HTTP、传统 Shadowsocks TCP 和 SS2022 两种 AES 方法支持个人凭据。SS2022 ChaCha20 使用服务级凭据。SOCKS5、HTTP 和 Shadowsocks 共享入口在零授权时保留端口预留并暂停监听。
+sing-box 的共享开户与按用户计量默认关闭。节点具备 `engine.user.singbox.v1` 时，管理员可在安装时启用，也可在安装后通过「更多操作」中的「共享开户与按用户计量」查看状态和修改设置。启用会检查打标权限、连接跟踪和 nftables 计数器映射。启用后，管理员添加支持个人凭据的服务时，「使用个人凭据共享入口」默认勾选，可在创建前取消。凭据模式随入口创建确定。VLESS REALITY、Hysteria2、TUIC v5、SOCKS5、HTTP、传统 Shadowsocks TCP 和 SS2022 两种 AES 方法支持个人凭据。SS2022 ChaCha20 使用服务级凭据。SOCKS5、HTTP 和 Shadowsocks 共享入口在零授权时保留端口预留并暂停监听。
 
 关联订阅用户会登记该入口的授权。引擎处于管理员停止状态时，可为已启用的共享入口关联用户，随后由管理员启动引擎。运行中实例的认证名单变更合批应用，每批实际变更重启一次，该实例上的现有代理连接会断开。Panel 在确认授权和计量基线后提供个人凭据，撤销提交后即停止分发。计量使用出口 IP 报文字节。关闭前需撤销现有授权并等待尾量结算，再停用已发布共享入口。 [双仓实测复现](../scripts/sharedsingboxtest/README.md)
 

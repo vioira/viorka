@@ -9,19 +9,22 @@ import {
   type EngineSummary,
   engineNames,
   getEngine,
+  getNodeEngineCatalog,
   installEngine,
   listEngines,
+  type NodeEngineCatalog,
+  refreshNodeEngineCatalog,
 } from '@/api/engines';
-import type { EngineRecoveryState } from '@/api/nodes';
+import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import { useBrowserSocket, useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useRelays } from '@/views/relay-routes/components/use-relays';
-import EngineInstallOperation from './EngineInstallOperation';
 import EnginePanel from './EnginePanel';
 import EngineRecovery from './EngineRecovery';
 import EngineSidebar from './EngineSidebar';
+import EngineVersionOperation from './EngineVersionOperation';
 
 export default function EngineServices({
   nodeId,
@@ -60,6 +63,39 @@ export default function EngineServices({
 
   const connection = useRealtimeConnection();
   const socket = useBrowserSocket();
+  const admin = session.user.role === 'admin';
+  const [catalog, setCatalog] = useState<NodeEngineCatalog>();
+  const [readingCatalog, setReadingCatalog] = useState(false);
+  const catalogRequest = useRef<AbortController | null>(null);
+  const loadCatalog = useCallback(
+    async (checkUpstream: boolean) => {
+      catalogRequest.current?.abort();
+      const controller = new AbortController();
+      catalogRequest.current = controller;
+      setReadingCatalog(true);
+      try {
+        const result = checkUpstream
+          ? await refreshNodeEngineCatalog(nodeId, session, controller.signal)
+          : await getNodeEngineCatalog(nodeId, controller.signal);
+        if (controller.signal.aborted) return;
+        setCatalog(result);
+        if (checkUpstream)
+          toast({ id: `engine-catalog-${nodeId}`, type: 'success', title: '已检查引擎更新' });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        if (error instanceof ApiError && error.status === 403) setCatalog(undefined);
+        toast({
+          id: `engine-catalog-${nodeId}`,
+          type: 'error',
+          title: '未能读取引擎版本目录',
+          description: error instanceof Error ? error.message : '请稍后重新检查更新。',
+        });
+      } finally {
+        if (catalogRequest.current === controller) setReadingCatalog(false);
+      }
+    },
+    [nodeId, session, toast],
+  );
   const [details, setDetails] = useState<Record<string, EngineRecord>>({});
   const detailRequests = useRef(new Map<string, AbortController>());
   const inFlight = useRef<Promise<void> | null>(null);
@@ -135,6 +171,17 @@ export default function EngineServices({
   }, [nodeId, active, toast]);
 
   const { initialized, enabled, generation } = connection;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (visible && admin && initialized && online) {
+      if (!enabled || generation > 0) void loadCatalog(false);
+      else timer = setTimeout(() => void loadCatalog(false), 3000);
+    }
+    return () => {
+      clearTimeout(timer);
+      catalogRequest.current?.abort();
+    };
+  }, [visible, admin, initialized, enabled, generation, online, loadCatalog]);
   useEffect(() => {
     if (!visible || !initialized) return;
     if (!enabled || generation > 0) {
@@ -262,6 +309,28 @@ export default function EngineServices({
               <RefreshCw size={16} aria-hidden="true" />
               刷新引擎状态
             </Button>
+            {admin && (
+              <div className="space-y-1">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="w-full min-h-9 text-(length:--text-xs)"
+                  disabled={readingCatalog}
+                  loading={readingCatalog}
+                  onClick={() => void loadCatalog(true)}
+                >
+                  <RefreshCw size={16} aria-hidden="true" />
+                  检查引擎更新
+                </Button>
+                {catalog && (
+                  <p className="text-center text-(length:--text-xs) text-text-secondary tabular-nums">
+                    {catalog.checked_at
+                      ? `上次检查：${nodeTime(catalog.checked_at)}`
+                      : '当前使用内置版本目录'}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
 
           {/* Right: Selected Engine Workspace */}
@@ -284,6 +353,7 @@ export default function EngineServices({
                   <EnginePanel
                     active={visible && active === name}
                     engine={engine}
+                    catalog={catalog}
                     publicHost={publicHost}
                     nodeName={nodeName}
                     session={session}
@@ -336,17 +406,17 @@ export default function EngineServices({
                     }
                     action={
                       <div className="flex flex-wrap justify-center gap-2">
-                        <EngineInstallOperation
+                        <EngineVersionOperation
                           name={name}
                           nodeId={nodeId}
                           session={session}
                           title={`安装 ${name}`}
                           variant="primary"
-                          description={`将为本节点下载并安装官方固定版本的 ${name} 托管实例，并校验摘要。同类第三方实例存在时会拒绝安装；没有服务时保持停止。`}
+                          catalog={catalog}
                           disabled={!online || session.user.role !== 'admin'}
                           capable={singboxUsersCapable}
-                          run={(key, metering) =>
-                            installEngine(nodeId, name, key, session, metering)
+                          run={(key, version, metering) =>
+                            installEngine(nodeId, name, key, session, version, metering)
                           }
                           onDone={refresh}
                           onEnvironmentChecked={refreshNode}
