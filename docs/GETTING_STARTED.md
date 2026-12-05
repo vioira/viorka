@@ -120,4 +120,4 @@ pnpm --dir web run test
 pnpm --dir web run build
 ```
 
-本地 Agent 联调使用真实 Agent CLI 和 Panel 的 Go 进程测试。构建二进制、设置 `VIORKA_TEST_AGENT_BINARY` 并运行注册、Origin 迁移与 Telemetry 测试的命令见[双进程 Agent 联调](DEVELOPMENT.md#4-双进程-agent-联调可选)。
+本地 Agent 联调使用真实 Agent CLI 和 Panel 的 Go 进程测试。构建二进制、设置 `VIORKA_TEST_AGENT_BINARY` 并运行注册、Origin 迁移与 Telemetry 测试的命令见[双进程 Agent 联调](DEVELOPMENT.md#双进程-agent-联调)。

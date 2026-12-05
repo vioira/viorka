@@ -42,6 +42,4 @@ Viorka 支持集中管理共享出口配置，并在 `sing-box` 托管引擎中�
 
 目录文件编译内嵌于 `internal/proxy/geo/`，通过 `GET /api/v1/routing/geo-catalog` 提供给前端检索与校验：
 
-- **GeoIP（`geoip.txt`）**：固定上游修订 `66c864fcfe1535549e0658569cb514dbd35756ba`，共 238 个代码及内置 `private`。
-- **GeoSite（`geosite.txt`）**：固定上游修订 `d5d86605baca4b3941a4a4b3403aca36df2f4adf`，共 2,002 个代码。
-- 目录可通过 `python3 scripts/generate_geo_catalog.py` 按固定上游 Commit SHA 重新生成；运行期 Panel 不从外网拉取目录。
+上游版本由[生成脚本](../scripts/generate_geo_catalog.py)固定。运行期 Panel 使用随制品发布的目录。

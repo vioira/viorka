@@ -27,6 +27,7 @@ function selectPalette(value: string) {
   if (!next) return;
   document.documentElement.dataset.palette = next.value;
   try {
+    // biome-ignore lint/style/noRestrictedGlobals: the palette is a display preference.
     localStorage.setItem('viorka.palette', next.value);
   } catch {
     // 存储不可用时，本次访问仍保留选择。

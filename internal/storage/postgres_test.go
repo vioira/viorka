@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -219,6 +220,7 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 	if err := s.Backup(ctx, snapshot); err != nil {
 		t.Fatal(err)
 	}
+	checkSnapshotColumnParity(t, ctx, s.db, snapshot)
 	if err := s.Backup(ctx, snapshot); err == nil {
 		t.Fatal("overwrote existing snapshot")
 	}
@@ -292,6 +294,54 @@ func TestPostgresSnapshotAndSchema(t *testing.T) {
 	}
 	if err = s.migratePostgres(ctx); err == nil || !strings.Contains(err.Error(), "modified") {
 		t.Fatalf("migration checksum: %v", err)
+	}
+}
+
+func checkSnapshotColumnParity(t *testing.T, ctx context.Context, postgres *sql.DB, snapshot string) {
+	t.Helper()
+	sqlite, err := snapshotDB(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sqlite.Close()
+	columns := func(db *sql.DB, query string) map[string]bool {
+		rows, err := db.QueryContext(ctx, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer rows.Close()
+		result := map[string]bool{}
+		for rows.Next() {
+			var table, name string
+			if err := rows.Scan(&table, &name); err != nil {
+				t.Fatal(err)
+			}
+			result[table+"."+name] = true
+		}
+		if err := rows.Err(); err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	postgresColumns := columns(postgres, `SELECT table_name, column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND table_name <> 'schema_migrations'`)
+	sqliteColumns := columns(sqlite, `SELECT m.name, c.name FROM sqlite_master AS m JOIN pragma_table_info(m.name) AS c
+		WHERE m.type = 'table' AND m.name NOT GLOB 'sqlite_*' AND m.name <> 'schema_migrations'`)
+	missingFrom := func(want, other map[string]bool) []string {
+		var missing []string
+		for column := range want {
+			if !other[column] {
+				missing = append(missing, column)
+			}
+		}
+		slices.Sort(missing)
+		return missing
+	}
+	if missing := missingFrom(postgresColumns, sqliteColumns); len(missing) > 0 {
+		t.Errorf("SQLite snapshot is missing PostgreSQL columns: %v", missing)
+	}
+	if missing := missingFrom(sqliteColumns, postgresColumns); len(missing) > 0 {
+		t.Errorf("PostgreSQL is missing SQLite snapshot columns: %v", missing)
 	}
 }
 

@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,17 +114,20 @@ func TestAgentMetricsTLSAdmission(t *testing.T) {
 			}
 		})
 	}
-	for i := 0; i < 40; i++ {
-		status, h, data := request("{}", "", headers)
-		if status == 429 {
-			if h.Get("Retry-After") != "1" || !strings.Contains(data, "rate_limited") {
-				t.Fatal(h, data)
-			}
-			break
+	// Drain the bucket with one fixed admission time so slow TLS requests under
+	// the race detector cannot replenish it during this HTTP response check.
+	budgetTime := time.Now().Add(5 * time.Minute)
+	session := auth.Hash(token)
+	for i := 0; i < 32; i++ {
+		_, err := ingress.Receive(ctx, node, session, "", []byte("{}"), true, budgetTime)
+		var invalid *v1.TelemetryValidationError
+		if !errors.As(err, &invalid) {
+			t.Fatalf("draining telemetry budget at request %d: %v", i, err)
 		}
-		if i == 39 {
-			t.Fatal("rate budget not enforced")
-		}
+	}
+	status, h, data := request("{}", "", headers)
+	if status != 429 || h.Get("Retry-After") != "1" || !strings.Contains(data, "rate_limited") {
+		t.Fatalf("rate-limited response: status=%d headers=%v body=%s", status, h, data)
 	}
 	// A known expired session returns refreshable classification even when no
 	// capability binding exists for that replacement token.

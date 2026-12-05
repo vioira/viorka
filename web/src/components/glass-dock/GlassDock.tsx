@@ -10,6 +10,7 @@ import {
   useRef,
   useState,
 } from 'react';
+// biome-ignore lint/style/noRestrictedImports: Existing dock effects live with the dock component.
 import './GlassDock.css';
 
 export interface GlassDockItem {

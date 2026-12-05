@@ -26,12 +26,41 @@
       "a11y": {
         "noStaticElementInteractions": "off",
         "useKeyWithClickEvents": "off",
-        "useButtonType": "off",
-        "useFocusableInteractive": "off",
+        "useButtonType": "error",
+        "useFocusableInteractive": "error",
         "useSemanticElements": "off",
         "noLabelWithoutControl": "off"
       },
       "style": {
+        "noRestrictedGlobals": {
+          "level": "error",
+          "options": {
+            "deniedGlobals": {
+              "fetch": "Use apiRequest from @/api/client for JSON API requests.",
+              "XMLHttpRequest": "Use apiRequest from @/api/client for JSON API requests.",
+              "localStorage": "Browser persistence is reserved for display preferences.",
+              "sessionStorage": "Keep session and credentials in the existing auth flow."
+            }
+          }
+        },
+        "noRestrictedImports": {
+          "level": "error",
+          "options": {
+            "paths": {
+              "ky": "Use apiRequest from @/api/client for JSON API requests."
+            },
+            "patterns": [
+              {
+                "group": ["@base-ui/**", "@radix-ui/**"],
+                "message": "Use an Arc component for the shared UI primitive."
+              },
+              {
+                "group": ["**/*.css", "**/*.css\\?*"],
+                "message": "Use Tailwind utilities and the shared theme for application styles."
+              }
+            ]
+          }
+        },
         "useTemplate": {
           "level": "error",
           "fix": "safe"
@@ -46,6 +75,28 @@
       },
       "complexity": {
         "noImportantStyles": "off"
+      },
+      "nursery": {
+        "noTailwindRawColors": "error",
+        "noJsRestrictedProperties": {
+          "level": "error",
+          "options": {
+            "entries": [
+              { "object": "window", "property": "fetch" },
+              { "object": "window", "property": "XMLHttpRequest" },
+              { "object": "window", "property": "localStorage" },
+              { "object": "window", "property": "sessionStorage" },
+              { "object": "globalThis", "property": "fetch" },
+              { "object": "globalThis", "property": "XMLHttpRequest" },
+              { "object": "globalThis", "property": "localStorage" },
+              { "object": "globalThis", "property": "sessionStorage" },
+              { "object": "self", "property": "fetch" },
+              { "object": "self", "property": "XMLHttpRequest" },
+              { "object": "self", "property": "localStorage" },
+              { "object": "self", "property": "sessionStorage" }
+            ]
+          }
+        }
       }
     }
   },

@@ -178,11 +178,15 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	routes.handle("POST /api/v1/agents/session", "agentSession", "", 200, AgentSessionRequest{}, auth.AgentSession{}, a.agentSession)
 	routes.handle("POST /api/v1/agents/metrics", "agentMetrics", "agent", 200, v1.TelemetryBatch{}, v1.TelemetryReceipt{}, a.agentMetrics)
 	routes.handle("GET /api/v1/agents/ws", "agentWebSocket", "agent", 101, nil, nil, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "" || r.Header.Get("Origin") != "" {
+		if r.URL.ForceQuery || r.URL.RawQuery != "" || len(r.Header.Values("Origin")) != 0 {
 			fail(w, 403, "forbidden", "Agent 接口不接受浏览器或查询参数")
 			return
 		}
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+		token, ok := agentBearerToken(r)
+		if !ok {
+			problem(w, auth.ErrUnauthorized)
+			return
+		}
 		node, expires, err := a.Agents.Authenticate(r.Context(), token)
 		if err != nil {
 			problem(w, err)
@@ -246,6 +250,15 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 		fail(w, 404, "not_found", "接口不存在")
 	}))
 	serveDocumentation(m, doc)
+}
+
+func agentBearerToken(r *http.Request) (string, bool) {
+	values := r.Header.Values("Authorization")
+	if len(values) != 1 {
+		return "", false
+	}
+	token, ok := strings.CutPrefix(values[0], "Bearer ")
+	return token, ok && len(token) == 64
 }
 
 func secureHandler(m http.Handler) http.Handler {

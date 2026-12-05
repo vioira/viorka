@@ -4,20 +4,9 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v8` 托管代理
 
 ## 固定引擎清单与能力边界
 
-版本清单权威定义于 [`api/agent/v1/engine-releases.json`](../api/agent/v1/engine-releases.json)（并嵌入 `protocol/v1/engine-releases.json`）：
+各平台制品与固定版本见[引擎清单](../api/agent/v1/engine-releases.json)。节点需要 Linux、root 和 systemd 或 OpenRC。每台节点可并行托管不同引擎，第三方同类服务继续由原所有者管理。
 
-| 引擎 | 固定版本 | 适用平台 | 当前托管入站能力 |
-| --- | --- | --- | --- |
-| `sing-box` | `1.14.4` | `linux/amd64`、`linux/arm64` | Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）+ 共享出口与分流规则 |
-| `xray` | `26.10.31` | `linux/amd64`、`linux/arm64` | Hysteria2、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
-| `realm` | `2.9.6` | `linux/amd64`、`linux/arm64` | TCP 端口转发与单跳托管中转（不直接导出代理协议节点） |
-
-约束边界：
-
-- 每台节点每种引擎最多 **1 个**托管实例，三种引擎可共存；单个引擎实例最多 **32 个**服务（`MaxServices = 32`）。
-- 仅支持 Linux `amd64`/`arm64` + root + systemd/OpenRC 节点；第三方同类进程/服务只读发现，检测到冲突时拒绝安装或接管。
-- 合法引擎操作：`engine.install`、`engine.upgrade`、`engine.start`、`engine.stop`、`engine.uninstall`、`engine.apply`、`engine.inspect`、`engine.recover`。
-- **尚未实现的入站协议**：`xhttp` / `ws` 传输、TLS 自签/ACME 证书、本地回落 REALITY 站点、非 `chrome` 指纹，以及 VMess / Trojan。
+sing-box 和 Xray 支持 VLESS REALITY、Shadowsocks TCP 和 Hysteria2，TUIC v5 由 sing-box 承载。Realm 用于 TCP 转发与单跳中转。具体载荷与限制由[协议校验](../protocol/v1/)定义。
 
 ## 草稿、期望目标与观测状态
 

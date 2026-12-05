@@ -2,8 +2,11 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ToastStack, ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import App from './App';
+// biome-ignore lint/style/noRestrictedImports: Shared application stylesheet entry.
 import '@/assets/styles/index.css';
+// biome-ignore lint/style/noRestrictedImports: Shared application stylesheet entry.
 import '@/components/arc/foundation.css';
+// biome-ignore lint/style/noRestrictedImports: Shared application stylesheet entry.
 import '@/assets/styles/theme.css';
 
 const root = document.getElementById('root');

@@ -8216,6 +8216,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List audit logs (admin only)
+      x-viorka-minimum-role: admin
   /api/v1/auth/accept-invitation:
     post:
       operationId: acceptInvitation
@@ -8396,6 +8397,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Log out
+      x-viorka-minimum-role: viewer
   /api/v1/auth/logout-all:
     post:
       description: "Minimum role: viewer. "
@@ -8436,6 +8438,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Revoke all own sessions
+      x-viorka-minimum-role: viewer
   /api/v1/auth/passkeys:
     get:
       description: "Minimum role: viewer. Own resources only. Passkey public key material is never returned."
@@ -8479,6 +8482,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/auth/passkeys/login/begin:
     post:
       description: WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login requires username. Ceremony failures require a new begin.
@@ -8702,6 +8706,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/auth/passkeys/register/finish:
     post:
       description: "Minimum role: viewer. WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login requires username. Ceremony failures require a new begin."
@@ -8777,6 +8782,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/auth/passkeys/{id}:
     delete:
       description: "Minimum role: viewer. Own resources only. Passkey public key material is never returned."
@@ -8833,6 +8839,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/auth/password:
     post:
       description: "Minimum role: viewer. "
@@ -8909,6 +8916,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Change own password
+      x-viorka-minimum-role: viewer
   /api/v1/auth/session:
     get:
       description: "Minimum role: viewer. "
@@ -8941,6 +8949,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get current session
+      x-viorka-minimum-role: viewer
   /api/v1/auth/sessions:
     get:
       description: "Minimum role: viewer. Own sessions only; created_at and ID descending. Pass next_cursor as after. Each record includes the latest 100 distinct IPs and first/last use timestamps. Expired records derive ended_at from expiry. User-Agent is client-reported, at most 2048 bytes."
@@ -8990,6 +8999,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/auth/sessions/{id}:
     delete:
       description: "Minimum role: viewer. Own resources only. Passkey public key material is never returned."
@@ -9046,6 +9056,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/backups:
     get:
       description: "Minimum role: admin. Newest first by start time and ID descending. Use next_cursor as after; empty means end. A removed or unknown cursor returns 400; refresh the first page."
@@ -9102,6 +9113,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List encrypted backups
+      x-viorka-minimum-role: admin
     post:
       description: "Minimum role: admin. "
       operationId: createBackup
@@ -9169,6 +9181,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Create encrypted SQLite snapshot
+      x-viorka-minimum-role: admin
   /api/v1/backups/policy:
     get:
       description: "Minimum role: admin. Backup policy uses a separate revision. Five-field Cron uses UTC. Zero retention days or copies disables that limit. S3 secret is never returned; an empty secret on update preserves the stored value. Downloads contain encrypted bytes only. Pending restore targets cannot be deleted."
@@ -9219,6 +9232,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get backup schedule and storage policy
+      x-viorka-minimum-role: admin
     put:
       description: "Minimum role: admin. Backup policy uses a separate revision. Five-field Cron uses UTC. Zero retention days or copies disables that limit. S3 secret is never returned; an empty secret on update preserves the stored value. Downloads contain encrypted bytes only. Pending restore targets cannot be deleted."
       operationId: saveBackupPolicy
@@ -9298,6 +9312,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Save backup schedule and storage policy
+      x-viorka-minimum-role: admin
   /api/v1/backups/restore:
     delete:
       description: "Minimum role: admin. "
@@ -9362,6 +9377,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Cancel pending restore
+      x-viorka-minimum-role: admin
     post:
       description: "Minimum role: admin. "
       operationId: restoreBackup
@@ -9447,6 +9463,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Validate and schedule restore on restart
+      x-viorka-minimum-role: admin
   /api/v1/backups/{id}:
     delete:
       description: "Minimum role: admin. Backup policy uses a separate revision. Five-field Cron uses UTC. Zero retention days or copies disables that limit. S3 secret is never returned; an empty secret on update preserves the stored value. Downloads contain encrypted bytes only. Pending restore targets cannot be deleted."
@@ -9510,6 +9527,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Delete managed backup copies
+      x-viorka-minimum-role: admin
   /api/v1/backups/{id}/download:
     get:
       description: "Minimum role: admin. Backup policy uses a separate revision. Five-field Cron uses UTC. Zero retention days or copies disables that limit. S3 secret is never returned; an empty secret on update preserves the stored value. Downloads contain encrypted bytes only. Pending restore targets cannot be deleted."
@@ -9568,6 +9586,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Download encrypted backup
+      x-viorka-minimum-role: admin
   /api/v1/certificates:
     get:
       description: "Minimum role: viewer. "
@@ -9638,6 +9657,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List certificate metadata
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: admin. "
       operationId: createCertificate
@@ -9717,6 +9737,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Import a certificate and private key
+      x-viorka-minimum-role: admin
   /api/v1/certificates/scanner:
     get:
       description: "Minimum role: viewer. "
@@ -9749,6 +9770,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Read certificate scanner settings and history
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: admin. "
       operationId: updateCertificateScanner
@@ -9828,6 +9850,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Set daily certificate scan schedule
+      x-viorka-minimum-role: admin
   /api/v1/certificates/scanner/run:
     post:
       description: "Minimum role: admin. "
@@ -9890,6 +9913,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Scan the certificate import directory
+      x-viorka-minimum-role: admin
   /api/v1/certificates/{id}:
     delete:
       description: "Minimum role: admin. "
@@ -9953,6 +9977,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Delete an unused certificate
+      x-viorka-minimum-role: admin
     get:
       description: "Minimum role: viewer. "
       operationId: getCertificate
@@ -10008,6 +10033,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Read certificate versions and scoped deployments
+      x-viorka-minimum-role: viewer
   /api/v1/certificates/{id}/deploy:
     post:
       description: "Minimum role: admin. "
@@ -10092,6 +10118,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Select a certificate deployment target
+      x-viorka-minimum-role: admin
   /api/v1/certificates/{id}/grants:
     put:
       description: "Minimum role: admin. "
@@ -10177,6 +10204,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Replace certificate node grants
+      x-viorka-minimum-role: admin
   /api/v1/certificates/{id}/nodes/{nodeId}/reconcile:
     post:
       description: "Minimum role: admin. "
@@ -10266,6 +10294,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Request node certificate reconciliation
+      x-viorka-minimum-role: admin
   /api/v1/certificates/{id}/versions:
     post:
       description: "Minimum role: admin. "
@@ -10351,6 +10380,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Save a confirmed certificate version
+      x-viorka-minimum-role: admin
   /api/v1/certificates/{id}/versions/preview:
     post:
       description: "Minimum role: admin. "
@@ -10436,6 +10466,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Validate a certificate version and its impact
+      x-viorka-minimum-role: admin
   /api/v1/engine-catalog:
     get:
       description: "Minimum role: viewer. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -10489,6 +10520,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/engines/{id}:
     get:
       description: "Minimum role: viewer. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -10544,6 +10576,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/engines/{id}/actions:
     post:
       description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -10634,6 +10667,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/engines/{id}/configuration/{task}:
     get:
       description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -10689,6 +10723,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/engines/{id}/connections:
     post:
       description: "Minimum role: viewer. "
@@ -10741,6 +10776,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/engines/{id}/draft:
     put:
       description: "Minimum role: operator. JSON request body limit: 8388608 bytes (8 MiB). Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -10825,6 +10861,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/engines/{id}/services/{service}/relay-landing:
     get:
       description: "Minimum role: operator. "
@@ -10879,6 +10916,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/engines/{id}/sync:
     post:
       description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -10941,6 +10979,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/events:
     get:
       description: "Minimum role: viewer. SSE sends an initial notification snapshot {items}, then ready. Durable changes trigger notifications {items, removed_ids} or change {kind, node_id?, node?}. Kinds: node (current node metadata and authorized installed engine name/version summaries), nodes (membership invalidation), tasks (task_id when one task changes), engines (engine_id and authorized summary when one engine changes), history, telemetry_settings (desired revision), telemetry_settings_result, settings. Subscribe before loading REST snapshots; ready on reconnect/overflow requires resynchronization. No Last-Event-ID replay; latest 100 notifications retained. Agent heartbeats only persist last_seen_at and do not emit node changes. State and engine changes remain immediate. Comment heartbeats every 15 seconds only revalidate access/settings, never poll business data. closed ends disabled or invalid-session streams. Each write has a five-second deadline; streams and pending changes are bounded."
@@ -10985,6 +11024,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Subscribe to server events
+      x-viorka-minimum-role: viewer
   /api/v1/metrics/events:
     get:
       description: "Minimum role: viewer. SSE metrics events contain MetricFrame: reset, items keyed by node ID, removed_ids. For through and id scopes each item is the MetricSummary used by the node list; for node scope each item is a LiveSnapshot with latest metrics, sequence, reset and points. Per-node sequences order accepted samples. For view=live, initial/reset frames establish the cursor without replaying raw cached samples. metric_trends supplies independent server-owned windows for CPU, memory, network, connections, load, disk, disk_io and processes, each at most 120 points over ten minutes. Each chart carries reset, period_seconds, statistic, points (id, at, source, values, optional partial), and removed_ids. Initial/reset windows contain closed history buckets (30 seconds for fast charts, 180 seconds for full charts); later frames contain only additions and removals. Raw telemetry points are empty for view=live. Other views retain their existing projection. Subsequent raw frames contain only samples after the cursor. Timestamps identify actual sample times. Overflow forces a fresh snapshot. closed ends a disabled/expired stream. No Last-Event-ID replay. Cookie viewer authorization is installation-wide, matching node REST access. Authorized node membership owns shared telemetry v3 viewer references. The last viewer starts a 15-second grace; active demand is renewed every 30 seconds with a 90-second Agent lease. References and initial snapshots do not mean the Agent has acknowledged realtime mode. A negotiated v3 item exposes telemetry (independent fast/full/public_ip groups, decimal-string integer counters, sampled/received timestamps, stale flags, applied settings and raw fast points) and telemetry_control (http/pending/realtime/degraded, viewer references, lease remainder). management_online is independent of metrics freshness: offline management does not invalidate fresh POST data. Samples use the nested telemetry window; outer history/points are empty. Duplicate uploads refresh only overall receipt time, not group times or points. REST history and the general events stream do not acquire this demand."
@@ -11069,6 +11109,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Subscribe to scoped live node metrics
+      x-viorka-minimum-role: viewer
   /api/v1/node-categories:
     get:
       description: "Minimum role: viewer. "
@@ -11100,6 +11141,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: admin. Request body limit is 128 KiB."
       operationId: saveNodeCategories
@@ -11174,6 +11216,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/node-categories/members:
     patch:
       description: "Minimum role: admin. Revision-checked batch assignment; request body limit is 32 KiB."
@@ -11249,6 +11292,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/node-registration-tokens:
     get:
       description: "Minimum role: admin. Bounded ascending ID pagination. Use the last item ID as after. Registration records retain deleted-node tombstones."
@@ -11304,6 +11348,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
     post:
       description: "Minimum role: admin. Administrator-only batch registration credential; 1–720 hours, 1–10000 new identities. Secret is encrypted at rest and can be retrieved by administrators until expiry or revocation. Revocation does not affect existing identities."
       operationId: createRegistrationToken
@@ -11382,6 +11427,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/node-registration-tokens/{id}:
     delete:
       description: "Minimum role: admin. Administrator-only batch registration credential; 1–720 hours, 1–10000 new identities. Secret is encrypted at rest and can be retrieved by administrators until expiry or revocation. Revocation does not affect existing identities."
@@ -11438,6 +11484,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/node-registration-tokens/{id}/nodes:
     get:
       description: "Minimum role: admin. Bounded ascending ID pagination. Use the last item ID as after. Registration records retain deleted-node tombstones."
@@ -11498,6 +11545,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/node-registration-tokens/{id}/secret:
     get:
       description: "Minimum role: admin. Returns the secret with Cache-Control: no-store. Missing, expired or revoked tokens return 404. Token lists never include secrets."
@@ -11547,6 +11595,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes:
     get:
       description: "Minimum role: viewer. The optional metrics object is the same summary used by list subscriptions. Read /nodes/{id}/metrics for the monitoring snapshot. Includes installed engine name/version summaries in one batch; engines is omitted without node engine access, and is an empty array when authorized but none are installed."
@@ -11605,6 +11654,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List nodes
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: admin. Atomically creates a pending node and its single-use token valid for 15 minutes; the returned id is the node ID and the token is returned only once."
       operationId: createNode
@@ -11672,6 +11722,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Create pending node and one-time enrollment token
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}:
     delete:
       description: "Minimum role: admin. Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for engines, services, relay references, revisions or deployments. Missing nodes return 404."
@@ -11735,6 +11786,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Delete node
+      x-viorka-minimum-role: admin
     get:
       description: "Minimum role: viewer. Returns persisted node inventory and the latest monitoring summary. Offline metrics are marked stale. No credentials or complete configuration are returned."
       operationId: getNode
@@ -11784,6 +11836,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get node details
+      x-viorka-minimum-role: viewer
     patch:
       description: "Minimum role: admin. Compare expected_name before changing the display name. Does not change hostname, credentials or node ID."
       operationId: renameNode
@@ -11863,6 +11916,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/agent-update:
     get:
       description: "Minimum role: viewer. Current management connection, policy and cached official stable release for the node architecture."
@@ -11913,6 +11967,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Read node Agent update status
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: admin. The automatic policy defaults to disabled. Manual submission pins the version and digest; completion requires a matching Agent result."
       operationId: startAgentUpdate
@@ -11997,6 +12052,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Submit a pinned Agent release update
+      x-viorka-minimum-role: admin
     put:
       description: "Minimum role: admin. The automatic policy defaults to disabled. Manual submission pins the version and digest; completion requires a matching Agent result."
       operationId: setAgentUpdatePolicy
@@ -12081,6 +12137,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Set automatic Agent updates for this node
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/billing:
     put:
       description: "Minimum role: admin. Replace rental billing using the billing revision. Supply expires_on and time_zone for local 23:59:59, legacy expires_at for a minute-precision instant, or keep_expiry to preserve it. Omission clears the expiry. JPY accepts integers, CNY/USD/EUR accept up to two fractional digits. Expiry has no operational effect."
@@ -12165,6 +12222,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/engine-access:
     put:
       description: "Minimum role: admin. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -12245,6 +12303,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/engine-recovery:
     post:
       description: "Minimum role: admin. Administrator only. A capable online Agent reads the original managed engine without changing the running service. A successful preview carries no credentials. The initiating administrator confirms within the task deadline. Confirmation preserves the engine ID and is idempotent."
@@ -12329,6 +12388,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/engine-recovery/{task}:
     get:
       description: "Minimum role: admin. Administrator only. A capable online Agent reads the original managed engine without changing the running service. A successful preview carries no credentials. The initiating administrator confirms within the task deadline. Confirmation preserves the engine ID and is idempotent."
@@ -12384,6 +12444,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
     post:
       description: "Minimum role: admin. Administrator only. A capable online Agent reads the original managed engine without changing the running service. A successful preview carries no credentials. The initiating administrator confirms within the task deadline. Confirmation preserves the engine ID and is idempotent."
       operationId: confirmManagedEngineRecovery
@@ -12467,6 +12528,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/engines:
     get:
       description: "Minimum role: viewer. Returns summaries only: runtime/sync state, draft_version, desired/observed revisions and service_count. Read /engines/{id} for the selected configuration. Both enforce node engine access.Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
@@ -12522,6 +12584,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: admin. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v8 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy. Release catalog is for internal development pending real Linux/client acceptance."
       operationId: installEngine
@@ -12605,6 +12668,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/enrollment-token:
     delete:
       description: "Minimum role: admin. "
@@ -12656,6 +12720,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Revoke enrollment token
+      x-viorka-minimum-role: admin
     post:
       description: "Minimum role: admin. Replaces the unused enrollment token for an existing pending node. The new single-use token expires after 15 minutes; old tokens immediately stop working. Records node.enrollment.renew atomically. Returns 409 for registered or disabled nodes and 404 for missing nodes. Plaintext is returned only in this response."
       operationId: renewEnrollment
@@ -12722,6 +12787,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Renew pending node enrollment token
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/metrics:
     get:
       description: "Minimum role: viewer. "
@@ -12765,9 +12831,10 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/nodes/{id}/metrics/history:
     get:
-      description: "Typed history from fixed 30-second buckets over at most 168 hours. CPU/RAM-used/Swap-used retain independent sums and counts; rate/socket/device peaks retain maxima and counts; capacity/counters/load retain their original observation times. Missing values are null; slow-only buckets do not invent fast samples. Large byte counters are decimal strings. Complete base buckets beginning within the requested range are merged without interpolation. Resolution: 30 seconds for 10m and 1h, 180 for 6h, 720 for 24h, 1440 for 2d, 3600 for 7d. Maximum 169 points."
+      description: "Minimum role: viewer. Typed history from fixed 30-second buckets over at most 168 hours. CPU/RAM-used/Swap-used retain independent sums and counts; rate/socket/device peaks retain maxima and counts; capacity/counters/load retain their original observation times. Missing values are null; slow-only buckets do not invent fast samples. Large byte counters are decimal strings. Complete base buckets beginning within the requested range are merged without interpolation. Resolution: 30 seconds for 10m and 1h, 180 for 6h, 720 for 24h, 1440 for 2d, 3600 for 7d. Maximum 169 points."
       operationId: nodeMetricHistory
       parameters:
         - in: path
@@ -12833,6 +12900,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/nodes/{id}/metrics/trends:
     get:
       description: "Minimum role: viewer. Display-ready historical charts, each at most 120 points. Panel computes means, peaks, latest values, missing buckets and per-chart periods. Seven days uses 5040-second buckets. No client aggregation or truncation is required. start and end delimit the closed query window; each chart period_seconds describes its buckets."
@@ -12894,6 +12962,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/nodes/{id}/reenrollment:
     post:
       description: "Minimum role: admin. Explicitly resets a disconnected node for registration, revoking credentials, sessions and challenges. Preserves node ID, drafts, metrics, tasks and audit history. Invalidates managed engine observations and withholds dispatch of configuration changes and subscription export until an authenticated engine inspection. Rejects online/connecting nodes and unfinished tasks with 409 reenrollment_conflict. Returns a single-use 15-minute token. Records node.enrollment.reset atomically."
@@ -12961,6 +13030,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Reset node identity while preserving history
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/revoke:
     post:
       description: "Minimum role: admin. "
@@ -13012,6 +13082,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Revoke node identity
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/settings:
     patch:
       description: "Minimum role: admin. Atomically update the supplied settings. Node type updates compare expected_kind. A domain update compares expected_domain and accepts an empty string to clear the default public hostname. Billing and telemetry use their respective revisions. Omitted groups are preserved. Only telemetry changes notify the Agent. Up to 30 TCP probe targets. Request body limit is 64 KiB."
@@ -13096,6 +13167,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/tasks:
     get:
       description: "Minimum role: viewer. Newest first by creation time and ID descending. after is an exclusive task ID belonging to this node; unknown or cross-node cursors return 400."
@@ -13159,6 +13231,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List tasks for a node
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: operator. Persists node.inspect and returns 202. Acceptance is not execution success; inspect the task state for its outcome."
       operationId: createTask
@@ -13243,9 +13316,10 @@ paths:
       security:
         - cookieAuth: []
       summary: Submit node task
+      x-viorka-minimum-role: operator
   /api/v1/nodes/{id}/tcp-probes/history:
     get:
-      description: Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/7d are 60/300/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Empty buckets are omitted. bucket_start is UTC Unix seconds.
+      description: "Minimum role: viewer. Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/7d are 60/300/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Empty buckets are omitted. bucket_start is UTC Unix seconds."
       operationId: nodeTCPProbeHistory
       parameters:
         - in: path
@@ -13325,6 +13399,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/nodes/{id}/telemetry-settings:
     get:
       description: "Minimum role: viewer. Returns desired settings with status containing the latest Agent confirmation. Compare its revision with desired; a prior confirmation does not imply the new target is applied.Telemetry v3 desired settings and revision space. Retired Agent settings endpoints are not available. C=1..60 (default 30), R=30..180 (default 60), W=1..5 (default 2). C and R are independent, including C>R. PUT requires the current revision and returns the incremented revision; application remains pending until the Agent confirms. Saving does not enable v3 capability. History uses fixed 30-second buckets. Query parameters are rejected."
@@ -13374,6 +13449,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: admin. Up to 30 TCP probe targets. Request body limit is 64 KiB. Telemetry v3 desired settings and revision space. Retired Agent settings endpoints are not available. C=1..60 (default 30), R=30..180 (default 60), W=1..5 (default 2). C and R are independent, including C>R. PUT requires the current revision and returns the incremented revision; application remains pending until the Agent confirms. Saving does not enable v3 capability. History uses fixed 30-second buckets. Query parameters are rejected."
       operationId: saveTelemetrySettings
@@ -13457,6 +13533,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/telemetry-settings/status:
     get:
       description: "Minimum role: viewer. Telemetry v3 desired settings and revision space. Retired Agent settings endpoints are not available. C=1..60 (default 30), R=30..180 (default 60), W=1..5 (default 2). C and R are independent, including C>R. PUT requires the current revision and returns the incremented revision; application remains pending until the Agent confirms. Saving does not enable v3 capability. History uses fixed 30-second buckets. Query parameters are rejected."
@@ -13506,6 +13583,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/nodes/{id}/traffic-calibrations:
     post:
       description: "Minimum role: admin. "
@@ -13578,9 +13656,10 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/nodes/{id}/traffic/daily:
     get:
-      description: Daily traffic intervals intersecting [start,end), ordered by day_start. Omit both bounds to read today. UTC RFC3339 bounds must be paired and span at most 366 days. Counters are decimal strings. Missing days are omitted, never synthesized as zero.
+      description: "Minimum role: viewer. Daily traffic intervals intersecting [start,end), ordered by day_start. Omit both bounds to read today. UTC RFC3339 bounds must be paired and span at most 366 days. Counters are decimal strings. Missing days are omitted, never synthesized as zero."
       operationId: nodeDailyTraffic
       parameters:
         - in: path
@@ -13637,6 +13716,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/notifications:
     get:
       description: "Minimum role: viewer. "
@@ -13669,6 +13749,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List latest offline notifications
+      x-viorka-minimum-role: viewer
   /api/v1/notifications/read:
     put:
       description: "Minimum role: viewer. "
@@ -13732,6 +13813,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/notifications/{id}/read:
     put:
       description: "Minimum role: viewer. "
@@ -13800,6 +13882,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/outbounds:
     get:
       description: "Minimum role: viewer. "
@@ -13831,6 +13914,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: operator. "
       operationId: createOutbound
@@ -13897,6 +13981,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/outbounds/parse:
     post:
       description: "Minimum role: operator. "
@@ -13964,6 +14049,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/outbounds/{id}:
     delete:
       description: "Minimum role: operator. "
@@ -14032,6 +14118,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
     put:
       description: "Minimum role: operator. "
       operationId: updateOutbound
@@ -14103,6 +14190,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/outbounds/{id}/copy:
     post:
       description: "Minimum role: operator. "
@@ -14175,6 +14263,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/outbounds/{id}/preview:
     post:
       description: "Minimum role: operator. "
@@ -14247,9 +14336,10 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/overview:
     get:
-      description: 首页真实统计。节点及任务沿用实例级读取权限，代理服务及配置提醒按节点引擎授权过滤。成功率沿用任务中心近 24 小时口径。关注事项最多 10 条。
+      description: "Minimum role: viewer. 首页真实统计。节点及任务沿用实例级读取权限，代理服务及配置提醒按节点引擎授权过滤。成功率沿用任务中心近 24 小时口径。关注事项最多 10 条。"
       operationId: overview
       responses:
         "200":
@@ -14284,9 +14374,10 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/overview/traffic:
     get:
-      description: 按日记录起始日期归组，范围包含今日。统计当前在线或离线的已注册节点，不拆分日累计；缺报为 null，部分上报保留已知累计并标记 partial。当前日超过 5 分钟未更新、历史日未结束采样及非零质量标记均为 partial。字节数为十进制字符串。
+      description: "Minimum role: viewer. 按日记录起始日期归组，范围包含今日。统计当前在线或离线的已注册节点，不拆分日累计；缺报为 null，部分上报保留已知累计并标记 partial。当前日超过 5 分钟未更新、历史日未结束采样及非零质量标记均为 partial。字节数为十进制字符串。"
       operationId: overviewTraffic
       parameters:
         - in: query
@@ -14337,6 +14428,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/protocol-presets:
     get:
       description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter.Ordered by ID ascending; next_cursor is empty at the end. Unknown/repeated query parameters are rejected."
@@ -14399,6 +14491,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Empty REALITY short_ids generates and persists two distinct 16-character hexadecimal IDs; supplied IDs are preserved."
       operationId: createProtocolPreset
@@ -14477,6 +14570,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/protocol-presets/{id}:
     get:
       description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
@@ -14532,6 +14626,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
       operationId: updateProtocolPreset
@@ -14615,6 +14710,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/protocol-presets/{id}/preview:
     post:
       description: "Minimum role: operator. Instance-wide non-secret VLESS, Shadowsocks, Hysteria2 and TUIC v5 presets. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
@@ -14699,6 +14795,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/proxy/services:
     get:
       description: "Minimum role: viewer. Lists authorized managed services with relay routes grouped by draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links."
@@ -14780,6 +14877,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List proxy services and associated relay routes
+      x-viorka-minimum-role: viewer
   /api/v1/reality-probe:
     post:
       description: "Minimum role: operator. Checks one public TLS endpoint. Catalog mode tests one built-in domain on port 443 three times. A node probe requires management access and an active negotiated session."
@@ -14854,6 +14952,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Check a REALITY TLS handshake target
+      x-viorka-minimum-role: operator
   /api/v1/reality-probe/options:
     get:
       description: "Minimum role: operator. "
@@ -14886,6 +14985,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List REALITY candidates and available probe nodes
+      x-viorka-minimum-role: operator
   /api/v1/relay-entries:
     get:
       description: "Minimum role: operator. "
@@ -14929,6 +15029,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relay-landings:
     get:
       description: "Minimum role: operator. Send next_cursor as after to request the next page."
@@ -14995,6 +15096,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relays:
     get:
       description: "Minimum role: viewer. "
@@ -15050,6 +15152,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: operator. "
       operationId: createRelay
@@ -15128,6 +15231,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relays/{id}:
     delete:
       description: "Minimum role: operator. "
@@ -15208,6 +15312,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
     get:
       description: "Minimum role: viewer. "
       operationId: getRelay
@@ -15256,6 +15361,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: operator. "
       operationId: editRelay
@@ -15339,6 +15445,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relays/{id}/probe:
     post:
       description: "Minimum role: operator. Version binds the published route's target revision. Requires a connected engine.relay.probe.v1 session."
@@ -15423,6 +15530,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relays/{id}/public-probe:
     post:
       description: "Minimum role: operator. Queues a TCP check of the immutable published public endpoint. The revision and current check_id must match. Distribution resumes after the check passes."
@@ -15507,6 +15615,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relays/{id}/publish:
     post:
       description: "Minimum role: operator. Review must match the entry Realm revision, working draft and start intent returned in publish_base. Version binds the exact draft. The task and distribution change commit together."
@@ -15591,6 +15700,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/relays/{id}/withdraw:
     post:
       description: "Minimum role: operator. Version binds the exact draft. The task and distribution change commit together."
@@ -15675,6 +15785,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: operator
   /api/v1/routing/geo-catalog:
     get:
       description: "Minimum role: viewer. Immutable sing-box catalog snapshot used by draft validation. Each source contains its pinned SagerNet commit, sorted remote rule-set codes and separate built-in codes."
@@ -15706,6 +15817,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /api/v1/settings:
     get:
       description: "Minimum role: viewer. "
@@ -15738,6 +15850,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get panel settings
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: admin. Up to 30 global TCP probe targets. List views default to the first three targets per node. Select up to eight addresses in tcp_probe_display_targets. An empty array hides all lines in lists. Request body limit is 64 KiB."
       operationId: saveSettings
@@ -15823,6 +15936,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Save panel settings and immediately apply the public Origin
+      x-viorka-minimum-role: admin
   /api/v1/settings/notifications:
     get:
       description: "Minimum role: admin. "
@@ -15854,6 +15968,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
     put:
       description: "Minimum role: admin. Revision-checked configuration replacement. Request body limit is 512 KiB. Credentials are write-only."
       operationId: saveAlertSettings
@@ -15926,6 +16041,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/settings/notifications/channels/{id}/test:
     post:
       description: "Minimum role: admin. Queues a test notification for the saved channel."
@@ -15982,6 +16098,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/settings/notifications/preview:
     post:
       description: "Minimum role: admin. "
@@ -16049,6 +16166,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/settings/notifications/rules/{id}/status:
     get:
       description: "Minimum role: admin. Returns up to 50 matching nodes in ID order; pass next_cursor as after."
@@ -16102,6 +16220,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/settings/status-page:
     get:
       description: "Minimum role: admin. "
@@ -16133,6 +16252,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
     put:
       description: "Minimum role: admin. Request body limit is 128 KiB."
       operationId: publishStatusPage
@@ -16207,6 +16327,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/settings/status-page/preview:
     post:
       description: "Minimum role: admin. Request body limit is 128 KiB."
@@ -16286,6 +16407,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/status:
     get:
       description: Anonymous snapshot of explicitly published nodes. The overview includes the first three TCP lines or up to eight selected lines. A node snapshot includes all configured lines. Closed pages return 404. Public fields exclude raw addresses, targets and private categories.
@@ -16598,6 +16720,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List engines requiring restore verification
+      x-viorka-minimum-role: operator
   /api/v1/subscription-recovery/{id}:
     get:
       description: "Minimum role: operator. After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
@@ -16654,6 +16777,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get restore verification state
+      x-viorka-minimum-role: operator
   /api/v1/subscription-recovery/{id}/adopt:
     post:
       description: "Minimum role: operator. After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
@@ -16735,6 +16859,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Adopt confirmed node configuration
+      x-viorka-minimum-role: operator
   /api/v1/subscription-recovery/{id}/check:
     post:
       description: "Minimum role: operator. After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
@@ -16820,6 +16945,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Submit read-only restore verification
+      x-viorka-minimum-role: operator
   /api/v1/subscription-recovery/{id}/endpoint:
     post:
       description: "Minimum role: operator. After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
@@ -16901,6 +17027,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Confirm a restored public endpoint
+      x-viorka-minimum-role: operator
   /api/v1/subscription-rules:
     get:
       description: "Minimum role: viewer. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
@@ -16951,6 +17078,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List client application rules
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: admin. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
       operationId: createSubscriptionRule
@@ -17030,6 +17158,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Create client application rule
+      x-viorka-minimum-role: admin
   /api/v1/subscription-rules/test:
     post:
       description: "Minimum role: viewer. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
@@ -17110,6 +17239,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Test client application rules
+      x-viorka-minimum-role: viewer
   /api/v1/subscription-rules/{id}:
     delete:
       description: "Minimum role: admin. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
@@ -17191,6 +17321,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Delete client application rule
+      x-viorka-minimum-role: admin
     put:
       description: "Minimum role: admin. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
       operationId: updateSubscriptionRule
@@ -17275,6 +17406,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Update client application rule
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates:
     get:
       description: "Minimum role: viewer. "
@@ -17306,6 +17438,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: admin. "
       operationId: createSubscriptionTemplate
@@ -17372,6 +17505,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/preview:
     post:
       description: "Minimum role: admin. "
@@ -17439,6 +17573,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/{id}:
     delete:
       description: "Minimum role: admin. "
@@ -17507,6 +17642,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
     put:
       description: "Minimum role: admin. "
       operationId: updateSubscriptionTemplate
@@ -17578,6 +17714,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/{id}/compare:
     post:
       description: "Minimum role: admin. Compares the current and proposed output using redacted node inputs. Request body limit is 1 MiB."
@@ -17663,6 +17800,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Compare redacted template output
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/{id}/history:
     get:
       description: "Minimum role: admin. "
@@ -17719,6 +17857,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List previous template versions
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/{id}/history/{version}:
     get:
       description: "Minimum role: admin. "
@@ -17775,6 +17914,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Read a previous template version
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/{id}/impact:
     get:
       description: "Minimum role: admin. "
@@ -17836,6 +17976,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List subscriptions affected by a template
+      x-viorka-minimum-role: admin
   /api/v1/subscription-templates/{id}/restore:
     post:
       description: "Minimum role: admin. "
@@ -17921,6 +18062,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Restore a previous template version
+      x-viorka-minimum-role: admin
   /api/v1/subscriptions:
     get:
       description: "Minimum role: viewer. Send next_cursor as after to request the next page."
@@ -17996,6 +18138,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List subscriptions
+      x-viorka-minimum-role: viewer
     post:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: createSubscription
@@ -18075,6 +18218,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Create subscription and issue link
+      x-viorka-minimum-role: operator
   /api/v1/subscriptions/candidates:
     get:
       description: "Minimum role: operator. Send next_cursor as after to request the next page."
@@ -18142,6 +18286,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List published services available for subscription
+      x-viorka-minimum-role: operator
   /api/v1/subscriptions/{id}:
     delete:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
@@ -18223,6 +18368,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Delete subscription
+      x-viorka-minimum-role: operator
     get:
       description: "Minimum role: viewer. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: getSubscription
@@ -18278,6 +18424,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get subscription
+      x-viorka-minimum-role: viewer
     put:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: updateSubscription
@@ -18362,6 +18509,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Update subscription
+      x-viorka-minimum-role: operator
   /api/v1/subscriptions/{id}/access:
     delete:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
@@ -18425,6 +18573,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Clear recent subscription accesses
+      x-viorka-minimum-role: operator
     get:
       description: "Minimum role: viewer. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
       operationId: listSubscriptionAccess
@@ -18480,6 +18629,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List recent subscription accesses
+      x-viorka-minimum-role: viewer
   /api/v1/subscriptions/{id}/link:
     get:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
@@ -18536,6 +18686,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Read the active subscription link
+      x-viorka-minimum-role: operator
   /api/v1/subscriptions/{id}/revoke:
     post:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
@@ -18621,6 +18772,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Revoke subscription link
+      x-viorka-minimum-role: operator
   /api/v1/subscriptions/{id}/rotate:
     post:
       description: "Minimum role: operator. Subscriptions are owned by the creator; administrators can manage all. Mutations require operator role and node export permissions where applicable. Authorized managers can retrieve the active link. Revocation does not invalidate downloaded service credentials."
@@ -18706,6 +18858,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Rotate subscription link
+      x-viorka-minimum-role: operator
   /api/v1/tasks:
     get:
       description: "Minimum role: viewer. Instance-wide tasks, newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. Unknown cursors, unknown/repeated query parameters and invalid filters return 400."
@@ -18772,6 +18925,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List instance tasks
+      x-viorka-minimum-role: viewer
   /api/v1/tasks/summary:
     get:
       description: "Minimum role: viewer. Counts tasks created within the returned UTC 24-hour window. Retries count as one task. success_rate is succeeded/(succeeded+failed)*100, null without completed outcomes. active counts all queued/dispatched/accepted/running tasks regardless of creation time. Rejects query parameters."
@@ -18810,6 +18964,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get task center summary
+      x-viorka-minimum-role: viewer
   /api/v1/tasks/{id}:
     get:
       description: "Minimum role: viewer. "
@@ -18854,6 +19009,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Get task
+      x-viorka-minimum-role: viewer
   /api/v1/users:
     get:
       description: "Minimum role: admin. "
@@ -18906,6 +19062,7 @@ paths:
       security:
         - cookieAuth: []
       summary: List users and active invitations
+      x-viorka-minimum-role: admin
   /api/v1/users/invitations:
     post:
       description: "Minimum role: admin. "
@@ -18992,6 +19149,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Create one-time invitation (24 hours)
+      x-viorka-minimum-role: admin
   /api/v1/users/{id}:
     delete:
       description: "Minimum role: admin. "
@@ -19061,6 +19219,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Disable user or revoke invitation
+      x-viorka-minimum-role: admin
   /api/v1/users/{id}/role:
     put:
       description: "Minimum role: admin. "
@@ -19148,6 +19307,7 @@ paths:
       security:
         - cookieAuth: []
       summary: Change user role and revoke sessions
+      x-viorka-minimum-role: admin
   /api/v1/version:
     get:
       operationId: version
@@ -19198,6 +19358,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+      x-viorka-minimum-role: viewer
   /healthz:
     get:
       operationId: health

@@ -24,6 +24,7 @@ export function useTheme() {
       root.dataset.theme = next;
       root.classList.toggle('dark', next === 'dark');
       try {
+        // biome-ignore lint/style/noRestrictedGlobals: the theme is a display preference.
         localStorage.setItem('viorka.theme', next);
       } catch {
         // 浏览器禁止存储时，当前页面仍可切换主题。

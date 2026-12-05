@@ -34,10 +34,9 @@ Viorka 当前为**单实例角色体系**，无多租户/组织隔离：
 
 ## HTTP 防护与输入校验
 
-- **安全响应头**：全站响应设置 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
-- **请求时限与体积上限**：普通请求超时 10 秒（备份操作 3 分钟，流式/WS 独立控制）；HTTP 服务器设置 `ReadHeaderTimeout=5s`、`IdleTimeout=60s`、`MaxHeaderBytes=16 KiB`、`TLS MinVersion=1.2`。JSON 解码强制 `application/json`、`DisallowUnknownFields()` 并拒绝尾随内容；请求体默认上限 `16 KiB`（模板 `1 MiB`、Agent 注册 `3 MiB`、引擎草稿 `8 MiB`）。
-- **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅公开拉取全局限流 `600 req/min`。
-- **公开与匿名入口**：仅健康检查、OpenAPI 文档、登录/邀请/Passkey 登录、Agent 引导、公开状态页（默认关闭）与带 Bearer 令牌的订阅拉取接口无须会话 Cookie；其余 `/api/v1/*` 默认拒绝未认证访问。
+[生成的 OpenAPI](../api/openapi/openapi.yaml)提供逐路由鉴权和最低角色。访问登录、邀请、Passkey 登录、健康与版本探针、Agent 引导、公开状态页或订阅链接时，使用该入口各自的认证方式。公开状态页默认关闭，订阅拉取验证独立 Bearer 令牌。
+
+[路由安全测试](../internal/httpapi/route_security_test.go)检查未登录访问、错误角色、写请求 CSRF 与 Agent 传输边界。[任务入口测试](../internal/httpapi/tasks_test.go)确认受拒绝的载荷不会排入任务。
 
 ## Agent 身份、会话与吊销
 

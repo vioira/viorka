@@ -181,7 +181,7 @@ export function LensStrip<T extends string>({
                 <span className="truncate">{item.label}</span>
               </p>
               <p
-                className={`mt-1 text-(length:--text-lg) font-medium tabular-nums ${
+                className={`mt-1 wrap-anywhere text-(length:--text-lg) font-medium tabular-nums ${
                   active ? 'text-foreground' : 'text-text-secondary'
                 }`}
               >

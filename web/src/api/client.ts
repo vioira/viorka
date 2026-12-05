@@ -1,3 +1,4 @@
+// biome-ignore lint/style/noRestrictedImports: apiRequest owns the JSON transport.
 import ky, { isHTTPError, isNetworkError, isTimeoutError } from 'ky';
 import { browserOperation } from './browser-operations';
 
@@ -126,6 +127,7 @@ export async function apiRequest<T>(
       timeout: timeoutMs,
       totalTimeout: timeoutMs,
       // Resolve Fetch at call time, including in tests.
+      // biome-ignore lint/nursery/noJsRestrictedProperties: apiRequest owns the JSON transport.
       fetch: (request, init) => globalThis.fetch(request, init),
     });
     if (responseType === 'void') {

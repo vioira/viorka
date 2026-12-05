@@ -5,6 +5,11 @@ import json
 import re
 
 root = Path(__file__).resolve().parents[1]
+release_catalog = root / 'api/agent/v1/engine-releases.json'
+embedded_catalog = root / 'protocol/v1/engine-releases.json'
+assert release_catalog.read_bytes() == embedded_catalog.read_bytes(), (
+    'Embedded engine release catalog drifted; run scripts/sync_engine_protocol.py'
+)
 schema = json.loads((root / 'api/agent/v1/envelope.schema.json').read_text())
 allowed_type = re.compile(schema['properties']['type']['pattern'])
 assert allowed_type.fullmatch('system.hello_ack'), 'message pattern must accept planned names'

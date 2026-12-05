@@ -2,11 +2,47 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/vioira/viorka/internal/scheduler"
 )
+
+func TestTaskCreationRejectsUntypedOperationsAndBodies(t *testing.T) {
+	f := setup(t, "operator")
+	node, _ := f.enroll()
+	endpoint := "/api/v1/nodes/" + node + "/tasks"
+	const valid = `{"operation":"node.inspect","idempotency_key":"inspection"}`
+	for _, tc := range []struct {
+		name, contentType, body string
+		status                  int
+	}{
+		{"unsupported operation", "application/json", `{"operation":"engine.apply","idempotency_key":"inspection"}`, 400},
+		{"unknown field", "application/json", `{"operation":"node.inspect","idempotency_key":"inspection","command":"fixture"}`, 400},
+		{"trailing value", "application/json", valid + ` {}`, 400},
+		{"oversized first value", "application/json", strings.Repeat(" ", 16<<10) + valid, 413},
+		{"wrong media type", "text/plain", valid, 415},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			request := httptest.NewRequest(http.MethodPost, endpoint, strings.NewReader(tc.body))
+			request.AddCookie(f.cookie)
+			request.Header.Set("Origin", f.server.URL)
+			request.Header.Set("X-CSRF-Token", f.session.CSRF)
+			request.Header.Set("Content-Type", tc.contentType)
+			response := httptest.NewRecorder()
+			f.server.Config.Handler.ServeHTTP(response, request)
+			if response.Code != tc.status {
+				t.Errorf("got %d %s, want %d", response.Code, response.Body.String(), tc.status)
+			}
+		})
+	}
+	page := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks", nil, true), 200)
+	if len(page.Items) != 0 {
+		t.Fatalf("rejected input created tasks: %+v", page.Items)
+	}
+}
 
 func TestTaskCenterAPI(t *testing.T) {
 	f := setup(t, "admin")

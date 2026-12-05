@@ -12,7 +12,7 @@
 
 ## JSON RPC（`request` / `response`）
 
-浏览器 WS 服务端允许 **51 个操作**，前端按 `web/src/api/browser-operations.ts` 将匹配的请求路由至 WS，其余 REST 调用继续走 Ky HTTP：
+操作名以[服务端白名单](../internal/httpapi/browser_commands.go)为准；前端按[操作映射](../web/src/api/browser-operations.ts)将匹配的请求路由至 WS，其余 REST 调用走 HTTP。
 
 ```json
 // 请求
@@ -23,7 +23,7 @@
 ```
 
 - `method` 必须在服务端 `browserOperations` 白名单内；服务端进程内直接调用对应的已注册处理器，完整复用角色检查、节点引擎授权、字段校验、审计来源 IP、并发版本冲突与幂等语义。
-- 证书列表、详情、授权、目标版本、节点核对和扫描器共用 8 个白名单操作。上传、预览及提交 PEM 经 REST。分发和核对的进度通过 `certificate.updated` 刷新，扫描及到期告警通过 `certificate.scan.completed`、`certificate.alerts.updated` 刷新。
+- 上传、预览及提交 PEM 经 REST。分发和核对的进度通过 `certificate.updated` 刷新，扫描及到期告警通过 `certificate.scan.completed`、`certificate.alerts.updated` 刷新。
 - 失败响应的 `data` 为标准 `{"code","message"}` 错误对象；任务响应中的 `202` 表示已受理。无服务引用的证书可以设置目标版本，此时响应中下发节点数为零。
 - 断线、超时或取消不会撤销服务端已提交事务；客户端**不自动重发**在途请求，须通过任务状态或幂等键核对结果。
 

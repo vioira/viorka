@@ -134,6 +134,7 @@ export const deleteBackup = (session: Session, id: string) =>
     timeoutMs: 180000,
   });
 export async function downloadBackup(id: string, signal: AbortSignal) {
+  // biome-ignore lint/style/noRestrictedGlobals: backup downloads return a binary response.
   const response = await fetch(`/api/v1/backups/${encodeURIComponent(id)}/download`, {
     credentials: 'same-origin',
     redirect: 'error',

@@ -1,6 +1,6 @@
 # Telemetry v3 contract
 
-Current contract revision: 2026-11-15 (bounded replay behavior; wire Schema unchanged). Schema and generated models are synchronized between Panel and Agent. Telemetry v3 is the only implemented monitoring protocol and is enabled by default; explicit startup disable does not restore retired monitoring.
+Telemetry v3 defines the Agent-to-Panel monitoring exchange. Use the [Envelope schema](envelope.schema.json), [wire examples](examples/) and [runtime semantic validator](../../../protocol/v1/telemetry_semantics.go) for field-level contracts.
 
 ## Negotiation and compatibility
 
@@ -115,14 +115,10 @@ including metadata. At most 300 fast, 8 full, 2 IP observations per batch; at le
 one group must be nonempty. At most 64 interfaces per observation. Disk IO and
 capacity are node aggregates; filesystem details are not accepted. JSON nesting remains bounded at 16. Frames must be split by
 actual encoded byte size, preserving observation IDs; no oversized observation
-is partially admitted. Pending, in-flight, encoding and cached snapshots have
-separate bounded ownership, to be verified in P4. A byte limit is not a promise
+is partially admitted. Pending, in-flight, encoding and cached snapshots have separate bounded ownership. A byte limit is not a promise
 that a maximum-size device list always fits one WSS frame.
 
-The existing 120 messages/minute per direction is shared by telemetry and control.
-P4 reserves 30 messages/minute for control, leaving at most 90 telemetry messages;
-metrics must defer/drop with diagnostics when the budget cannot fit split frames.
-Task acknowledgements/results keep their existing reliable path.
+Telemetry pacing must leave room for management traffic. The [gateway implementation](../../../internal/gateway/gateway.go) owns admission limits. Task acknowledgements and results use their own delivery path.
 
 Accepted receipt has no error_code and accepted_count + duplicate_count equals
 the total group observations (not just fast). Rejected receipt has both counts
@@ -184,14 +180,7 @@ share count and one half-open probe. The next attempt is the latest of R,
 protocol cooldown, Retry-After and the refusal deadline. Heartbeat success does
 not reset metric rejection counts. A valid accepted metric receipt does.
 
-## Verification and remaining gates
-
-`check_protocol.py` validates the current protocol fixtures. `test_telemetry_contract.py`
-covers schema boundaries and `go test ./protocol/v1` covers contextual checks,
-lossless counters and capability isolation. These tests do not prove runtime
-negotiation, TLS dual-transport behavior, persistence or UI integration. Those
-remain P1–P6 work. No release/tag or compatibility claim for deployed binaries
-is made by adding these contract definitions.
+See the [development guide](../../../docs/DEVELOPMENT.md#双进程-agent-联调) for schema and dual-process checks. Compare deployed artifacts when evaluating compatibility.
 
 ## Runtime semantic admission
 

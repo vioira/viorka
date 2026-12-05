@@ -6,7 +6,6 @@ import (
 	"io"
 	"mime"
 	"net/http"
-	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -15,16 +14,15 @@ import (
 )
 
 func (a *api) agentMetrics(w http.ResponseWriter, r *http.Request) {
-	if r.URL.RawQuery != "" || r.Header.Get("Origin") != "" || len(r.Header.Values("Cookie")) != 0 {
+	if r.URL.ForceQuery || r.URL.RawQuery != "" || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Cookie")) != 0 {
 		fail(w, 403, "forbidden", "Agent 指标接口不接受浏览器身份或查询参数")
 		return
 	}
-	values := r.Header.Values("Authorization")
-	if len(values) != 1 || !strings.HasPrefix(values[0], "Bearer ") || len(values[0]) != 71 {
+	token, ok := agentBearerToken(r)
+	if !ok {
 		fail(w, 401, "session_invalid", "Agent 会话无效")
 		return
 	}
-	token := strings.TrimPrefix(values[0], "Bearer ")
 	node, _, err := a.Agents.Authenticate(r.Context(), token)
 	if err != nil {
 		agentMetricsAuthError(w, err)

@@ -42,6 +42,8 @@ type routeRegistry struct {
 	commands map[string]browserCommand
 }
 
+const minimumRoleExtension = "x-viorka-minimum-role"
+
 // handle is the single registration point for both the live route and its
 // contract. Huma supplies schemas; existing handlers retain wire validation,
 // authorization and streaming behavior instead of adopting framework defaults.
@@ -85,7 +87,6 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 401, 403, 503)
 	} else if role != "" {
 		op.Security = []map[string][]string{{"cookieAuth": {}}}
-		op.Description = "Minimum role: " + role + ". "
 		errors = append(errors, 401, 403, 503)
 		if method != http.MethodGet {
 			op.Parameters = append(op.Parameters, &huma.Param{Name: "X-CSRF-Token", In: "header", Required: true, Schema: &huma.Schema{Type: "string"}})
@@ -449,6 +450,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 	}
 
+	if role != "" && role != "agent" {
+		op.Extensions = map[string]any{minimumRoleExtension: role}
+		op.Description = "Minimum role: " + role + ". " + op.Description
+	}
 	r.doc.AddOperation(op)
 	r.mux.HandleFunc(pattern, handler)
 }

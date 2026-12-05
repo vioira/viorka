@@ -52,45 +52,23 @@ Panel 与 `viorka-agent` 之间采用 **HTTPS 引导与指标补传 + 主动出�
 
 ### Wire 消息类型
 
-| 方向 | 消息类型 | 用途 |
-| --- | --- | --- |
-| Agent → Panel | `system.hello` | 声明协议版本、节点元数据与能力列表 |
-| Panel → Agent | `system.hello_ack` | 确认心跳周期、Origin 迁移状态、资产版本与已知 CPU 核数 |
-| Agent → Panel | `node.heartbeat`、`node.inventory` | 心跳保活（含 `applied_origin`）与主机资产/地址/CPU 核数上报 |
-| Panel → Agent | `task.dispatch`、`engine.endpoints` | 下发类型化任务与已发布公网端点备份 |
-| Agent → Panel | `task.ack`、`task.result` | 任务接收回执与终态结果（按 `node_id`/`resource_id`/`task_id`/`attempt` 校验） |
-| 双向（Telemetry v3） | `node.telemetry.ready`、`node.telemetry.activated`、`node.settings.v3`、`node.settings.v3_result`、`node.metrics.v3`、`node.metrics.receipt`、`node.metrics.demand`、`node.metrics.demand_result` | 监控激活、配置下发与确认、WSS 实时批次上报、收据与实时需求租约 |
+消息类型、方向相关载荷和可选字段见 [Envelope Schema](../api/agent/v1/envelope.schema.json) 与 [wire 示例](../api/agent/v1/examples/)。任务接收回执与终态结果有独立含义，按节点、资源、任务和派发尝试关联。
 
 ## 能力协商清单
 
 Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未宣告的能力绝不下发对应任务）：
 
-| 能力字符串 | 作用 |
-| --- | --- |
-| `node.inspect`、`node.inventory.v1`、`node.cpu_cores.v1` | 只读节点巡检、主机资产与 CPU 核数上报 |
-| `node.telemetry.v3`、`node.telemetry.activation.v1` | Telemetry v3 监控协议与显式激活确认 |
-| `node.uptime.slow.v1` | 经慢速通道上报主机运行时长 |
-| `node.resources.v1` | Linux 完整采样组上报可见 cgroup v2 额度、归属和 Agent RSS |
-| `node.tcp_probe.v2`、`node.tcp_probe.settings.v2` | TCP 线路探测与探测目标/名称下发 |
-| `node.traffic.v1`、`node.traffic.daily.v1` | 月流量账本/校准与按日流量持久化确认 |
-| `engine.manage.v8` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期与恢复只读核对 |
-| `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |
-| `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
-| `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
+精确能力名见 [协议实现](../protocol/v1/) 和各域协议。以下说明字段结构之外的兼容和协商约束。
 
 QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v1`。服务携带 `certificate_id`、SNI 和独立密码，TUIC v5 另带 UUID。本地证书按该标识读取节点预置的证书和私钥。
 
 集中证书协议定义了能力 `engine.certificate.v1`、任务 `certificate.sync` 和 `certificate.inspect`。面板证书引用使用 `certificate_source=panel`、`certificate_version` 和叶子证书 DER 的 `certificate_sha256`。旧本地证书的下发省略这三个字段。Agent 宣告能力且 Panel 在 hello_ack 确认 `certificate_management` 后，才接受版本化证书任务。Panel 只向获授权的节点发送证书材料。同步按节点合并，并逐个校验运行中服务的本地 QUIC 握手。超时和快照恢复首先派发只读核对任务。
 
 SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 Xray 接受 TCP SS 服务。命令携带服务级 `protocol=shadowsocks`、`method` 和 `password`，目标端口为 0，握手与 REALITY 字段为空。此前 VLESS 和 Realm 服务保留原有格式。
-| `engine.relay.probe.v1` | Realm 中转规则本机监听与上游拨号探测 |
-| `agent.update.v1` | Linux `amd64`/`arm64` 签名自更新 |
-| `agent.update.delivery.v1` | 监管程序支持节点下载代理与结构化终态。派发时附 `update_delivery.proxy`（空字符串为直连），失败结果可附 `update_diagnostic`（阶段、原因码和可选 HTTP 状态码）。 |
-| `panel.origin.v1` | Panel 公开 Origin 无损迁移 |
 
 REALITY 握手检测协商 `engine.reality.probe.v1`。Panel 在 hello ACK 返回 `reality_probe=true` 后，可发送 `engine.reality_probe`，Agent 通过 `engine.reality_probe_result` 回传请求消息 ID 对应的结果。两端分别校验目标和数量上限，每个节点最多同时检测四个目标。检测只在当前连接内有效，不写入引擎任务或部署状态。
 
 ## 任务派发与协议同步
 
 - 网关在 WSS 主循环每秒按优先级领取任务：**引擎操作优先**（包含延迟撤除、重注册核对、目标调和与单并发引擎任务，45 秒租约），其次领取节点任务（`node.inspect`、`traffic.calibrate`、`agent.update`、`engine.recover`，30 秒租约）。同一节点任意时刻最多执行 1 项活跃任务。
-- 修改 `api/agent/v1/envelope.schema.json` 或 `engine-releases.json` 后，须运行 `python3 scripts/generate_protocol.py` 更新 `protocol/v1/models.gen.go`，并使用 `python3 scripts/check_protocol.py` 及 `python3 scripts/sync_engine_protocol.py` 校验与同步至 `viorka-agent`。
+- 共享协议的生成与同步入口见[开发指南](DEVELOPMENT.md#生成与同步)。
