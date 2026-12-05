@@ -28,7 +28,7 @@ import (
 	"github.com/vioira/viorka/internal/settings"
 )
 
-const Version = "0.3.3"
+const Version = "0.4.0"
 
 type Dependencies struct {
 	EngineCatalog  *proxy.EngineCatalog
