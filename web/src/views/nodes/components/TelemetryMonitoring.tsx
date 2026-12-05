@@ -4,15 +4,15 @@ import { useSearchParams } from 'react-router';
 import type { MonitoringSnapshot } from '@/api/monitoring';
 import { nodeTime } from '@/api/nodes';
 import type { TelemetryInterface } from '@/api/telemetry';
-import { decimalBytes, type TelemetrySnapshot, telemetryStale } from '@/api/telemetry';
+import { type TelemetrySnapshot, telemetryStale } from '@/api/telemetry';
 import { billableTraffic, defaultTrafficSettings } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Switch } from '@/components/arc/switch/switch';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import DataTable, { type DataColumn } from '@/components/data-table';
+import { byteAmount, formatByteRate, formatBytes } from '@/utils/byte-units';
 import DailyTrafficSummary from './DailyTrafficSummary';
-import { byteRate } from './metric-chart';
 
 const qualities: Record<string, string> = {
   baseline: '刚建立基线',
@@ -80,14 +80,12 @@ export default function TelemetryMonitoring({
         i.tx_bytes_per_second !== 0 ||
         i.quality.length > 0,
     ) ?? [];
-  const meterUnit = decimalBytes((quota > 0n ? quota : (used ?? 0n)).toString()).split(' ')[1];
-  const meterDivisor = 1000 ** ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'].indexOf(meterUnit);
   const meterSegments = [
     ...(billing.billing_mode !== 'outbound' && traffic?.rx_bytes !== undefined
-      ? [{ id: 'rx', label: '接收（RX）', value: Number(traffic.rx_bytes) / meterDivisor }]
+      ? [{ id: 'rx', label: '接收（RX）', value: Number(traffic.rx_bytes) }]
       : []),
     ...(billing.billing_mode !== 'inbound' && traffic?.tx_bytes !== undefined
-      ? [{ id: 'tx', label: '发送（TX）', value: Number(traffic.tx_bytes) / meterDivisor }]
+      ? [{ id: 'tx', label: '发送（TX）', value: Number(traffic.tx_bytes) }]
       : []),
   ];
   const trafficQuality = traffic?.quality.filter((q) => q !== 'partial') ?? [];
@@ -101,7 +99,7 @@ export default function TelemetryMonitoring({
       ? Math.ceil((Date.parse(traffic.period_end) - now) / 86400000)
       : undefined;
   const counter = (value: string) =>
-    exact ? `${BigInt(value).toLocaleString()} B` : decimalBytes(value);
+    exact ? `${BigInt(value).toLocaleString()} B` : formatBytes(value);
   return (
     <div className="space-y-4">
       <section className="v-card space-y-6 text-foreground" aria-label="节点流量">
@@ -160,9 +158,8 @@ export default function TelemetryMonitoring({
           <UsageMeter
             label="当前计费用量"
             segments={meterSegments}
-            limit={quota > 0n ? Number(quota) / meterDivisor : undefined}
-            unit={meterUnit}
-            decimals={2}
+            limit={quota > 0n ? Number(quota) : undefined}
+            formatAmount={byteAmount}
             freeLabel="剩余额度"
             overLabel="超出额度"
           />
@@ -176,7 +173,7 @@ export default function TelemetryMonitoring({
                   ? '额度未知'
                   : quota === 0n
                     ? '无限额度'
-                    : `/ ${decimalBytes(billing.quota_bytes)}`}
+                    : `/ ${formatBytes(billing.quota_bytes)}`}
               </span>
             </div>
             <p className="text-(length:--text-xs) text-text-secondary">等待有效流量数据</p>
@@ -231,7 +228,9 @@ export default function TelemetryMonitoring({
               key: 'rx_bytes_per_second',
               label: '接收速率',
               render: (_, i) => (
-                <span style={{ color: 'var(--accent)' }}>↓ {byteRate(i.rx_bytes_per_second)}</span>
+                <span style={{ color: 'var(--accent)' }}>
+                  ↓ {formatByteRate(i.rx_bytes_per_second)}
+                </span>
               ),
             },
             {
@@ -239,7 +238,7 @@ export default function TelemetryMonitoring({
               label: '发送速率',
               render: (_, i) => (
                 <span style={{ color: 'var(--series-1)' }}>
-                  ↑ {byteRate(i.tx_bytes_per_second)}
+                  ↑ {formatByteRate(i.tx_bytes_per_second)}
                 </span>
               ),
             },

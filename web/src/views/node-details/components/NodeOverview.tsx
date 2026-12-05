@@ -11,10 +11,11 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { NodeOSLabel } from '@/components/node-os-icon';
+import { formatByteRate } from '@/utils/byte-units';
 import { nodeLastSeenCompact, nodeUptime } from '@/utils/node-assets';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { MetricPlot } from '@/views/nodes/components/MetricTrend';
-import { bitsPerSecond, metricCharts } from '@/views/nodes/components/metric-chart';
+import { metricCharts } from '@/views/nodes/components/metric-chart';
 import TCPProbeQuality from '@/views/nodes/components/TCPProbeQuality';
 import { useOverviewData } from '../use-overview-data';
 import OverviewBilling from './OverviewBilling';
@@ -245,7 +246,7 @@ export default function NodeOverview({
                   style={{ color: 'var(--metric-rx)' }}
                 />
                 <span>下行</span>
-                <span className="font-medium text-foreground">{bitsPerSecond(displayedRx)}</span>
+                <span className="font-medium text-foreground">{formatByteRate(displayedRx)}</span>
               </span>
               <span className="inline-flex items-center gap-1 text-text-secondary">
                 <ArrowUp
@@ -255,7 +256,7 @@ export default function NodeOverview({
                   style={{ color: 'var(--metric-tx)' }}
                 />
                 <span>上行</span>
-                <span className="font-medium text-foreground">{bitsPerSecond(displayedTx)}</span>
+                <span className="font-medium text-foreground">{formatByteRate(displayedTx)}</span>
               </span>
               {(displayedTcp !== undefined || displayedUdp !== undefined) && (
                 <span className="text-text-secondary">

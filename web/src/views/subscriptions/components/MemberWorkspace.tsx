@@ -35,7 +35,6 @@ import {
   type UserQuota,
   updateMemberSubscription,
 } from '@/api/members';
-import { bytes } from '@/api/monitoring';
 import { listRelays, type RelayRoute } from '@/api/relays';
 import {
   type SubscriptionFormat,
@@ -57,6 +56,7 @@ import QuotaFields, {
   quotaStatus,
 } from '@/components/member-quota-fields';
 import { endpointText } from '@/components/proxy/relay-meta';
+import { formatBytes } from '@/utils/byte-units';
 import { resultLabel } from './access-result';
 import MemberServicePickerDialog from './MemberServicePickerDialog';
 import MemberTagPopover from './MemberTagPopover';
@@ -928,7 +928,7 @@ export default function MemberWorkspace({
                                 {svc.shared_users &&
                                   (svc.meter_sampled_at || svc.used_bytes > 0) && (
                                     <p className="tabular-nums text-text-secondary">
-                                      已观测 {bytes(svc.used_bytes)}
+                                      已观测 {formatBytes(svc.used_bytes)}
                                       {svc.meter_sampled_at &&
                                         `，最近计量 ${new Date(svc.meter_sampled_at).toLocaleString()}`}
                                     </p>
@@ -1112,8 +1112,7 @@ export default function MemberWorkspace({
                   双额度策略与当期用量
                 </h3>
                 <p className="text-(length:--text-xs) text-text-secondary">
-                  十进制 GB 输入（1 GB = 1,000,000,000 字节），每月 UTC 00:00（北京时间
-                  08:00）切账，短月取月末。
+                  每月 UTC 00:00（北京时间 08:00）切账，短月取月末。
                 </p>
               </div>
               {!editingQuota && (
@@ -1184,11 +1183,11 @@ export default function MemberWorkspace({
                     </Badge>
                   </div>
                   <p className="text-(length:--text-lg) font-medium tabular-nums text-foreground">
-                    {bytes(member.subscription_quota.used_bytes)}
+                    {formatBytes(member.subscription_quota.used_bytes)}
                     <span className="ml-1.5 text-(length:--text-xs) font-normal text-text-secondary">
                       /{' '}
                       {member.subscription_quota.limit_bytes
-                        ? bytes(member.subscription_quota.limit_bytes)
+                        ? formatBytes(member.subscription_quota.limit_bytes)
                         : '不限量'}
                     </span>
                   </p>
@@ -1234,11 +1233,11 @@ export default function MemberWorkspace({
                     </Badge>
                   </div>
                   <p className="text-(length:--text-lg) font-medium tabular-nums text-foreground">
-                    {bytes(member.relay_quota.used_bytes)}
+                    {formatBytes(member.relay_quota.used_bytes)}
                     <span className="ml-1.5 text-(length:--text-xs) font-normal text-text-secondary">
                       /{' '}
                       {member.relay_quota.limit_bytes
-                        ? bytes(member.relay_quota.limit_bytes)
+                        ? formatBytes(member.relay_quota.limit_bytes)
                         : '不限量'}
                     </span>
                   </p>

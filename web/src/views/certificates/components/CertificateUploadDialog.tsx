@@ -22,6 +22,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { Textarea } from '@/components/arc/textarea/textarea';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { formatBytes } from '@/utils/byte-units';
 
 const MAX_FULLCHAIN_BYTES = 64 * 1024;
 const MAX_PRIVKEY_BYTES = 16 * 1024;
@@ -85,7 +86,7 @@ export default function CertificateUploadDialog({
         id: `cert-file-size-${kind}`,
         type: 'error',
         title: `${kind === 'fullchain' ? '证书链' : '私钥'}文件超过大小限制`,
-        description: `请上传不超过 ${limit / 1024} KiB 的常规 PEM 文件。`,
+        description: `请上传不超过 ${formatBytes(limit)} 的常规 PEM 文件。`,
       });
       return;
     }
@@ -133,7 +134,7 @@ export default function CertificateUploadDialog({
         id: 'cert-upload-validation',
         type: 'error',
         title: 'PEM 内容超过大小限制',
-        description: 'fullchain.pem 上限 64 KiB，privkey.pem 上限 16 KiB。',
+        description: 'fullchain.pem 上限 64 KB，privkey.pem 上限 16 KB。',
       });
       return false;
     }
@@ -447,7 +448,7 @@ export default function CertificateUploadDialog({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-(length:--text-xs) text-text-secondary">
-                  证书链须将叶子证书放在最前，后接中间证书（上限 64 KiB）
+                  证书链须将叶子证书放在最前，后接中间证书（上限 64 KB）
                 </span>
                 <input
                   ref={fullchainInputRef}
@@ -483,7 +484,7 @@ export default function CertificateUploadDialog({
             <div className="space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-(length:--text-xs) text-text-secondary">
-                  提交后以 AES-256-GCM 加密保存，不写入普通日志或审计（上限 16 KiB）
+                  提交后以 AES-256-GCM 加密保存，不写入普通日志或审计（上限 16 KB）
                 </span>
                 <input
                   ref={privkeyInputRef}

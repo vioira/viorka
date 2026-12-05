@@ -203,8 +203,8 @@ describe('NodeOverview view', () => {
 
     // Network trend header + live rates + sockets + TCP probe actions
     expect(html).toContain('网络趋势');
-    expect(html).toContain('100 Mbps');
-    expect(html).toContain('50 Mbps');
+    expect(html).toContain('11.9 MB/s');
+    expect(html).toContain('6 MB/s');
     expect(html).toContain('TCP 128 / UDP 24');
     expect(html).toContain('暂停显示');
     expect(html).toContain('全部指标');
@@ -251,7 +251,7 @@ describe('NodeOverview view', () => {
     });
 
     expect(html).toContain('管理连接离线');
-    expect(html).not.toContain('100 Mbps');
+    expect(html).not.toContain('11.9 MB/s');
     expect(html).toContain('节点离线，状态待确认');
   });
 
@@ -310,12 +310,12 @@ describe('NodeOverview view', () => {
     );
     expect(html).toContain('资源采样已过期');
     expect(html).toContain('Agent 控制组内存');
-    expect(html).toContain('144.1 MB');
+    expect(html).toContain('137.4 MB');
     expect(html).toContain('可见层级无限额');
     expect(html).toContain('Agent 控制组 PID');
     expect(html).toContain('4,698');
     expect(html).toContain('0.3%');
     expect(html).toContain('Agent RSS');
-    expect(html).toContain('26.0 MB');
+    expect(html).toContain('24.8 MB');
   });
 });

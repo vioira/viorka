@@ -168,7 +168,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     const offline = { ...node, online: false, fast: { ...node.fast, tx: null } };
     const bandwidth = (at: number) =>
       statusMetricCharts(offline, at).find((c) => c.key === 'network')?.value;
-    expect(bandwidth(now)).toBe('10 Mbps / 未知');
+    expect(bandwidth(now)).toBe('1.2 MB/s / 未知');
     expect(bandwidth(Date.parse(offline.fast.expires_at))).toBe('未知 / 未知');
   });
 

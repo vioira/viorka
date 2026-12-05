@@ -3,7 +3,6 @@ import { telemetryCharts } from '@/views/nodes/components/telemetry-chart';
 import { isMonitoringSnapshot, isStale } from './monitoring';
 import { type LiveSnapshot, mergeMetricFrame, parseMetricFrame } from './realtime';
 import {
-  decimalBytes,
   decimalPercent,
   filesystemUsagePercent,
   isTelemetrySnapshot,
@@ -191,22 +190,10 @@ describe('telemetry REST and WebSocket contract', () => {
       Object.assign(t.full, { disk_used: '250', disk_total: '1000', disk_available: '500' });
     expect(telemetryCharts(t, time).find((c) => c.key === 'disk')?.detail).toBe('使用率 34%');
   });
-  it('formats integers with BigInt arithmetic and never manufactures missing counters', () => {
-    expect(decimalBytes('9007199254740993')).toBe('9.0 PB');
-    expect(decimalBytes('0')).toBe('0 B');
-    expect(decimalBytes()).toBe('未知');
-    expect(decimalBytes('1e3')).toBe('未知');
+  it('calculates percentages with exact counters and leaves unavailable ratios unknown', () => {
     expect(decimalPercent('4503599627370496', '9007199254740993')).toBe(50);
     expect(decimalPercent('0', '0')).toBeNull();
   });
-});
-
-it('formats decimal byte units at SI boundaries', () => {
-  expect(decimalBytes('999')).toBe('999 B');
-  expect(decimalBytes('1000')).toBe('1.0 KB');
-  expect(decimalBytes('1000000')).toBe('1.0 MB');
-  expect(decimalBytes('1000000000')).toBe('1.0 GB');
-  expect(decimalBytes('1073741824')).toBe('1.1 GB');
 });
 
 it('retains unchanged groups and every new point, and clears them on reset', () => {

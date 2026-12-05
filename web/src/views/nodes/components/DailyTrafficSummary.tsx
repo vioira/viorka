@@ -1,6 +1,7 @@
 import { nodeTime } from '@/api/nodes';
-import { decimalBytes, type TelemetrySnapshot } from '@/api/telemetry';
+import type { TelemetrySnapshot } from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
+import { formatBytes } from '@/utils/byte-units';
 
 export default function DailyTrafficSummary({
   telemetry,
@@ -54,7 +55,7 @@ export default function DailyTrafficSummary({
               className="wrap-anywhere text-(length:--text-lg) font-medium tabular-nums"
               title={value ? `${value} B` : undefined}
             >
-              {value === undefined ? '未知' : decimalBytes(value)}
+              {value === undefined ? '未知' : formatBytes(value)}
             </dd>
           </div>
         ))}

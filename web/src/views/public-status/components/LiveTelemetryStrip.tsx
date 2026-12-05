@@ -1,14 +1,14 @@
 import { ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network } from 'lucide-react';
 import type { MetricTrendPoint } from '@/api/metric-trends';
 import type { StatusNode } from '@/api/public-status';
-import { decimalBytes, decimalPercent, filesystemUsagePercent } from '@/api/telemetry';
+import { decimalPercent, filesystemUsagePercent } from '@/api/telemetry';
 import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { Sparkline } from '@/components/arc/sparkline/sparkline';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { formatByteRate, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
-import { byteRate } from '@/views/nodes/components/metric-chart';
 import { speed, statusFastFresh, statusFullFresh } from '../format';
 
 function SpeedPulseStrip({ speeds }: { speeds: StatusNode['speeds'] }) {
@@ -184,7 +184,7 @@ export default function LiveTelemetryStrip({
             <span>内存与 Swap</span>
           </h2>
           <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
-            {fast?.ram_total ? decimalBytes(fast.ram_total) : '总量未知'}
+            {fast?.ram_total ? formatBytes(fast.ram_total) : '总量未知'}
           </span>
         </div>
 
@@ -202,9 +202,9 @@ export default function LiveTelemetryStrip({
                 ? '内存采样已过期'
                 : '等待内存采样'
               : fast.ram_used != null
-                ? `${decimalBytes(fast.ram_used)} 已用${
+                ? `${formatBytes(fast.ram_used)} 已用${
                     fast.swap_used != null && fast.swap_total != null && Number(fast.swap_total) > 0
-                      ? `，Swap ${decimalBytes(fast.swap_used)} / ${decimalBytes(fast.swap_total)}`
+                      ? `，Swap ${formatBytes(fast.swap_used)} / ${formatBytes(fast.swap_total)}`
                       : ''
                   }`
                 : '内存用量未知'}
@@ -313,7 +313,7 @@ export default function LiveTelemetryStrip({
             </Popover>
           ) : (
             <span className="text-(length:--text-xs) text-text-secondary">
-              {full?.disk_total ? decimalBytes(full.disk_total) : 'IO 未知'}
+              {full?.disk_total ? formatBytes(full.disk_total) : 'IO 未知'}
             </span>
           )}
         </div>
@@ -332,7 +332,7 @@ export default function LiveTelemetryStrip({
                 ? '磁盘采样已过期'
                 : '等待磁盘采样'
               : full.disk_used != null && full.disk_total != null
-                ? `${decimalBytes(full.disk_used)} / ${decimalBytes(full.disk_total)}`
+                ? `${formatBytes(full.disk_used)} / ${formatBytes(full.disk_total)}`
                 : '磁盘容量未知'}
           </p>
         </div>
@@ -340,8 +340,8 @@ export default function LiveTelemetryStrip({
         <div className="space-y-1.5 pt-1">
           <UsageBar value={diskPercent} label="文件系统使用率" />
           <div className="flex items-center justify-between gap-2 text-(length:--text-xs) text-text-secondary tabular-nums">
-            <span>{diskIO ? `读 ${byteRate(diskIO.read_bytes_per_second)}` : '读未知'}</span>
-            <span>{diskIO ? `写 ${byteRate(diskIO.write_bytes_per_second)}` : '写未知'}</span>
+            <span>{diskIO ? `读 ${formatByteRate(diskIO.read_bytes_per_second)}` : '读未知'}</span>
+            <span>{diskIO ? `写 ${formatByteRate(diskIO.write_bytes_per_second)}` : '写未知'}</span>
           </div>
         </div>
       </article>

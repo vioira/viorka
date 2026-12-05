@@ -3,7 +3,6 @@ import { useState } from 'react';
 import QRCode from 'react-qr-code';
 import { useLocation } from 'react-router';
 import type { UserQuota } from '@/api/members';
-import { bytes } from '@/api/monitoring';
 import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
 import AppearanceSwitch from '@/components/AppearanceSwitch';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
@@ -13,6 +12,7 @@ import { Input } from '@/components/arc/input/input';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { quotaStatus } from '@/components/member-quota-fields';
 import { endpointText } from '@/components/proxy/relay-meta';
+import { formatBytes } from '@/utils/byte-units';
 import {
   grantStatusBadge,
   unavailableReasonLabel,
@@ -46,9 +46,9 @@ function QuotaCard({
         </Badge>
       </div>
       <p className="text-(length:--text-xl) font-medium tabular-nums text-foreground">
-        {bytes(quota.used_bytes)}
+        {formatBytes(quota.used_bytes)}
         <span className="ml-1.5 text-(length:--text-xs) font-normal text-text-secondary">
-          / {quota.limit_bytes ? bytes(quota.limit_bytes) : '不限量'}
+          / {quota.limit_bytes ? formatBytes(quota.limit_bytes) : '不限量'}
         </span>
       </p>
       <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)">

@@ -16,6 +16,7 @@ export interface AlertRule {
   metric: Metric;
   mode: 'average' | 'all' | 'duration' | 'gb' | 'percent';
   threshold: number;
+  threshold_base?: 1024;
   window_minutes: number;
   repeat_minutes: number;
   enabled: boolean;

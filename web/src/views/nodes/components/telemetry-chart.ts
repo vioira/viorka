@@ -1,11 +1,11 @@
 import {
-  decimalBytes,
   filesystemUsagePercent,
   type TelemetryControl,
   type TelemetrySnapshot,
   telemetryStale,
 } from '@/api/telemetry';
-import { bitsPerSecond, byteRate, type MetricChart, metricCharts } from './metric-chart';
+import { formatByteRate, formatBytes } from '@/utils/byte-units';
+import { type MetricChart, metricCharts } from './metric-chart';
 
 export function telemetryCharts(
   s: TelemetrySnapshot,
@@ -41,7 +41,7 @@ export function telemetryCharts(
       const d = full?.errors.includes('disk_io_unavailable') ? undefined : full?.disk_io;
       const value =
         c.key === 'disk_io'
-          ? `${byteRate(d?.read_bytes_per_second)} / ${byteRate(d?.write_bytes_per_second)}`
+          ? `${formatByteRate(d?.read_bytes_per_second)} / ${formatByteRate(d?.write_bytes_per_second)}`
           : c.key === 'disk_io_iops'
             ? `${known(d?.read_iops)} / ${known(d?.write_iops)}`
             : c.key === 'disk_io_await'
@@ -67,13 +67,13 @@ export function telemetryCharts(
       case 'memory':
         return {
           ...c,
-          value: `${decimalBytes(memory?.ram_used)} / ${decimalBytes(memory?.ram_total)}`,
-          detail: `Swap ${decimalBytes(memory?.swap_used)} / ${decimalBytes(memory?.swap_total)}`,
+          value: `${formatBytes(memory?.ram_used)} / ${formatBytes(memory?.ram_total)}`,
+          detail: `Swap ${formatBytes(memory?.swap_used)} / ${formatBytes(memory?.swap_total)}`,
         };
       case 'network':
         return {
           ...c,
-          value: `${bitsPerSecond(network('rx'))} / ${bitsPerSecond(network('tx'))}`,
+          value: `${formatByteRate(network('rx'))} / ${formatByteRate(network('tx'))}`,
           detail: '按已配置网卡过滤规则汇总',
         };
       case 'connections':
@@ -98,7 +98,7 @@ export function telemetryCharts(
           label: '文件系统容量',
           value: full?.errors.includes('disk_unavailable')
             ? '未知'
-            : `${decimalBytes(full?.disk_used)} / ${decimalBytes(full?.disk_total)}`,
+            : `${formatBytes(full?.disk_used)} / ${formatBytes(full?.disk_total)}`,
           detail: diskUsage === null ? '使用率未知' : `使用率 ${diskUsage}%`,
         };
       case 'processes':

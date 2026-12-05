@@ -8,7 +8,6 @@ import {
   removeMemberGrant,
   rotateMemberGrant,
 } from '@/api/members';
-import { bytes } from '@/api/monitoring';
 import {
   listProxyServiceGrants,
   type ServiceGrants,
@@ -22,6 +21,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
 import { useMemberList } from '@/hooks/use-member-list';
+import { formatBytes } from '@/utils/byte-units';
 import {
   grantStatusBadge,
   unavailableReasonLabel,
@@ -257,7 +257,7 @@ export default function ServiceGrantsPanel({
                     {item.status !== 'available' && unavailableReasonLabel(item.reason)}
                     {(item.meter_sampled_at || item.used_bytes > 0) && (
                       <>
-                        {item.status !== 'available' && '，'}已观测 {bytes(item.used_bytes)}
+                        {item.status !== 'available' && '，'}已观测 {formatBytes(item.used_bytes)}
                         {item.meter_sampled_at &&
                           `，最近计量 ${new Date(item.meter_sampled_at).toLocaleString()}`}
                       </>

@@ -1,11 +1,10 @@
 import type { MetricHistory } from '@/api/metric-history';
-import { bytes } from '@/api/monitoring';
 
 export type ChartSeries = { key: string; label: string; color: string; dash?: string };
 export type MetricChart = {
   key: string;
   label: string;
-  unit: '%' | 'bps' | 'B/s' | '个' | 'ms' | 'IOPS' | '';
+  unit: '%' | 'B/s' | '个' | 'ms' | 'IOPS' | '';
   series: ChartSeries[];
   value: string;
   detail: string;
@@ -16,15 +15,6 @@ const series = (key: string, label: string, dash?: string): ChartSeries => ({
   color: `var(--metric-${key})`,
   dash,
 });
-export function bitsPerSecond(bytesPerSecond?: number) {
-  if (bytesPerSecond === undefined) return '未知';
-  const bits = bytesPerSecond * 8;
-  const units = ['bps', 'Kbps', 'Mbps', 'Gbps', 'Tbps'];
-  const index = Math.min(4, Math.max(0, Math.floor(Math.log10(Math.max(1, bits)) / 3)));
-  return `${Number((bits / 1000 ** index).toFixed(2))} ${units[index]}`;
-}
-export const byteRate = (value?: number) => (value === undefined ? '未知' : `${bytes(value)}/s`);
-
 export function metricCharts(): MetricChart[] {
   return [
     {
@@ -46,7 +36,7 @@ export function metricCharts(): MetricChart[] {
     {
       key: 'network',
       label: '网络',
-      unit: 'bps',
+      unit: 'B/s',
       series: [series('rx', '下行'), series('tx', '上行', '5 3')],
       value: '未知 / 未知',
       detail: '',

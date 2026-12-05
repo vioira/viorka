@@ -1,6 +1,6 @@
 import type { QuotaPolicy, UserQuota } from '@/api/members';
-import { bytes } from '@/api/monitoring';
 import { Input } from '@/components/arc/input/input';
+import { bytesToGbInput, formatBytes, parseGbInput } from '@/utils/byte-units';
 
 export const quotaStatus = {
   active: '额度可用',
@@ -9,22 +9,17 @@ export const quotaStatus = {
 };
 
 export function quotaDraft(quota?: QuotaPolicy) {
-  const bytesText = String(quota?.limit_bytes || 0).padStart(10, '0');
-  const whole = Number(bytesText.slice(0, -9));
-  const fraction = bytesText.slice(-9).replace(/0+$/, '');
   return {
-    gigabytes: quota?.limit_bytes ? whole + (fraction ? `.${fraction}` : '') : '',
+    gigabytes: quota?.limit_bytes ? bytesToGbInput(quota.limit_bytes) : '',
     day: String(quota?.reset_day ?? 1),
     expires: quota?.expires_at ?? '',
   };
 }
 
 export function quotaPolicy(draft: ReturnType<typeof quotaDraft>): QuotaPolicy {
-  if (draft.gigabytes && !/^(?:\d+(?:\.\d{0,9})?|\.\d{1,9})$/.test(draft.gigabytes))
-    throw new Error('流量上限需为非负数，最多 9 位小数。');
-  const [whole, fraction = ''] = draft.gigabytes.split('.');
-  const limit = Number(whole + fraction.padEnd(9, '0'));
-  if (!Number.isSafeInteger(limit)) throw new Error('流量上限超出可用范围。');
+  const limit = draft.gigabytes
+    ? Number(parseGbInput(draft.gigabytes, BigInt(Number.MAX_SAFE_INTEGER)))
+    : 0;
   return { limit_bytes: limit, reset_day: Number(draft.day), expires_at: draft.expires };
 }
 
@@ -44,16 +39,16 @@ export default function QuotaFields({
       <legend className="font-medium">{label}</legend>
       {initial && (
         <p className="text-sm tabular-nums text-text-secondary">
-          本期已用 {bytes(initial.used_bytes)} /{' '}
-          {initial.limit_bytes ? bytes(initial.limit_bytes) : '不限量'}，
+          本期已用 {formatBytes(initial.used_bytes)} /{' '}
+          {initial.limit_bytes ? formatBytes(initial.limit_bytes) : '不限量'}，
           {quotaStatus[initial.status]}
         </p>
       )}
       <Input
         label="流量上限（GB）"
         inputMode="decimal"
-        maxLength={32}
-        description="留空或填 0 表示不限量。"
+        maxLength={38}
+        description="1 GB = 1024 MB。留空或填 0 表示不限量。"
         value={draft.gigabytes}
         onChange={(e) => onChange({ ...draft, gigabytes: e.target.value })}
       />

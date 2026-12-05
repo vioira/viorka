@@ -16,6 +16,11 @@ const DefaultTemplate = "default"
 const OfflineTemplate = "node-offline-notice"
 const maxTemplates = 32
 
+const (
+	bytesPerMB = 1 << 20
+	bytesPerGB = 1 << 30
+)
+
 type Rule struct {
 	Since         int64    `json:"effective_ms,omitempty"`
 	ID            string   `json:"id"`
@@ -23,6 +28,7 @@ type Rule struct {
 	Metric        string   `json:"metric" enum:"cpu,memory,disk,upload,download,offline,monthly"`
 	Mode          string   `json:"mode" enum:"average,all,duration,gb,percent"`
 	Threshold     float64  `json:"threshold"`
+	ThresholdBase int      `json:"threshold_base,omitempty" enum:"1024" doc:"For MB/s and GB thresholds, 1024 uses binary multiples. Omission preserves the legacy decimal threshold."`
 	WindowMinutes int      `json:"window_minutes"`
 	RepeatMinutes int      `json:"repeat_minutes"`
 	Enabled       bool     `json:"enabled"`
@@ -82,7 +88,24 @@ func (r Rule) Applies(node string) bool {
 	return r.Enabled && (len(r.Nodes) == 0 || slices.Contains(r.Nodes, node))
 }
 func (r Rule) SameCondition(other Rule) bool {
-	return r.Enabled == other.Enabled && r.Metric == other.Metric && r.Mode == other.Mode && r.WindowMinutes == other.WindowMinutes && r.Threshold == other.Threshold && slices.Equal(r.Nodes, other.Nodes)
+	return r.Enabled == other.Enabled && r.Metric == other.Metric && r.Mode == other.Mode && r.WindowMinutes == other.WindowMinutes && r.Threshold == other.Threshold && r.ThresholdBase == other.ThresholdBase && slices.Equal(r.Nodes, other.Nodes)
+}
+
+func (r Rule) thresholdByteFactor() int64 {
+	switch {
+	case r.Metric == "upload" || r.Metric == "download":
+		if r.ThresholdBase == 1024 {
+			return bytesPerMB
+		}
+		return 1_000_000
+	case r.Metric == "monthly" && r.Mode == "gb":
+		if r.ThresholdBase == 1024 {
+			return bytesPerGB
+		}
+		return 1_000_000_000
+	default:
+		return 0
+	}
 }
 func named(id, name string) bool {
 	return safeID.MatchString(id) && strings.TrimSpace(name) != "" && len(name) <= 128
@@ -134,6 +157,9 @@ func (c Config) Validate() error {
 	}
 	for _, r := range c.Rules {
 		if r.Nodes == nil || r.Channels == nil || !named(r.ID, r.Name) || rules[r.ID] || !templates[r.Template] || len(r.Nodes) > 512 || !unique(r.Nodes, nil) || !unique(r.Channels, channels) || r.RepeatMinutes < 0 || r.RepeatMinutes > 43200 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) || r.Threshold < 0 || r.Threshold > 1e12 {
+			return auth.ErrInvalid
+		}
+		if r.ThresholdBase != 0 && (r.ThresholdBase != 1024 || r.thresholdByteFactor() == 0) {
 			return auth.ErrInvalid
 		}
 		rules[r.ID] = true

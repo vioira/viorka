@@ -7,6 +7,7 @@ import { Input } from '@/components/arc/input/input';
 import { MultiSelect } from '@/components/arc/multi-select/multi-select';
 import { Select } from '@/components/arc/select/select';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { trafficThreshold } from './rule-condition';
 
 export function newRule(): AlertRule {
   return {
@@ -28,13 +29,17 @@ function choices(items: Record<string, string>) {
   return Object.entries(items).map(([value, label]) => ({ value, label }));
 }
 function metricDefaults(metric: Metric): Partial<AlertRule> {
-  if (metric === 'offline') return { metric, mode: 'duration', window_minutes: 5, threshold: 0 };
-  if (metric === 'monthly') return { metric, mode: 'percent', window_minutes: 0, threshold: 90 };
+  if (metric === 'offline')
+    return { metric, mode: 'duration', window_minutes: 5, threshold: 0, threshold_base: undefined };
+  if (metric === 'monthly')
+    return { metric, mode: 'percent', window_minutes: 0, threshold: 90, threshold_base: undefined };
+  const rate = metric === 'upload' || metric === 'download';
   return {
     metric,
     mode: 'average',
     window_minutes: 5,
-    threshold: metric === 'upload' || metric === 'download' ? 10 : 85,
+    threshold: rate ? 10 : 85,
+    threshold_base: rate ? 1024 : undefined,
   };
 }
 export default function RuleEditor({
@@ -78,13 +83,9 @@ export default function RuleEditor({
   const offline = r.metric === 'offline',
     monthly = r.metric === 'monthly',
     builtin = r.id === 'node-offline';
-  const unit = monthly
-    ? r.mode === 'gb'
-      ? 'GB'
-      : '%'
-    : ['upload', 'download'].includes(r.metric)
-      ? 'MB/s'
-      : '%';
+  const traffic = trafficThreshold(r);
+  const unit = traffic?.unit ?? '%';
+  const threshold = r.threshold * (traffic?.scale ?? 1);
   const nodeOptions = (nodes ?? []).map((n) => ({ value: n.id, label: n.name }));
   const availableNodes = new Set(nodeOptions.map((n) => n.value));
   for (const id of r.nodes) {
@@ -134,7 +135,16 @@ export default function RuleEditor({
                   ? { percent: '周期额度百分比', gb: '累计流量' }
                   : { average: '窗口平均值超过阈值', all: '窗口样本均超过阈值' },
               )}
-              onValueChange={(mode) => patch({ mode: mode as AlertRule['mode'] })}
+              onValueChange={(value) => {
+                const mode = value as AlertRule['mode'];
+                if (!monthly) patch({ mode });
+                else if (mode !== r.mode)
+                  patch({
+                    mode,
+                    threshold,
+                    threshold_base: trafficThreshold({ ...r, mode }) ? 1024 : undefined,
+                  });
+              }}
             />
           )}
           {!offline && (
@@ -142,11 +152,16 @@ export default function RuleEditor({
               label={`阈值（${unit}）`}
               type="number"
               step="any"
-              min={monthly ? '0.000001' : '0'}
+              min={monthly && !traffic ? '0.000001' : '0'}
               required
               max={!monthly && unit === '%' ? 100 : undefined}
-              value={Number.isFinite(r.threshold) ? r.threshold : ''}
-              onChange={(e) => patch({ threshold: e.target.valueAsNumber })}
+              value={Number.isFinite(threshold) ? threshold : ''}
+              onChange={(e) =>
+                patch({
+                  threshold: e.target.valueAsNumber,
+                  threshold_base: traffic ? 1024 : undefined,
+                })
+              }
             />
           )}
           {!monthly &&

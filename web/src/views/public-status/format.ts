@@ -1,20 +1,9 @@
 import type { StatusNode, StatusPage } from '@/api/public-status';
+import { formatByteRate, formatBytes } from '@/utils/byte-units';
 import { formatIPRegion } from '@/utils/ip-region';
 
-export function bytes(n: number | string | bigint | null | undefined) {
-  if (n == null) return '—';
-  let v = Number(n);
-  let i = 0;
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
-  while (v >= 1000 && i < units.length - 1) {
-    v /= 1000;
-    i++;
-  }
-  return `${v.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ${units[i]}`;
-}
-export function speed(n: number | null | undefined) {
-  return n == null ? '—' : `${bytes(n)}/s`;
-}
+export const bytes = (value: Parameters<typeof formatBytes>[0]) => formatBytes(value, '—');
+export const speed = (value: number | null | undefined) => formatByteRate(value, '—');
 export const stamp = (date: string) => new Date(date).toLocaleString('zh-CN', { hour12: false });
 export const percent = (n: number | null | undefined) => (n == null ? '—' : `${n.toFixed(1)}%`);
 export function renew(expires: string | null, now: number) {

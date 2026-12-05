@@ -1,3 +1,4 @@
+import { parseGbInput } from '@/utils/byte-units';
 import type { Session } from './auth';
 import { apiRequest } from './client';
 import type { TaskRecord } from './tasks';
@@ -59,12 +60,7 @@ export function isTrafficSettings(v: unknown): v is TrafficSettings {
   }
 }
 export function gbToBytes(value: string): string {
-  if (!/^\d+(\.\d{1,6})?$/.test(value))
-    throw new Error('流量请输入非负数，最多六位小数，单位 GB。');
-  const [whole, part = ''] = value.split('.');
-  const bytes = ((BigInt(whole) * 1000000n + BigInt(part.padEnd(6, '0'))) * 1000000000n) / 1000000n;
-  if (bytes > 9223372036854775807n) throw new Error('流量值超出支持范围。');
-  return bytes.toString();
+  return parseGbInput(value, 9223372036854775807n).toString();
 }
 export function billableTraffic(
   rx: string | undefined,

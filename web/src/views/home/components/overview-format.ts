@@ -1,27 +1,5 @@
 import type { BadgeTone } from '@/components/arc/badge/badge';
 
-export function formatDecimalBytes(bytes: number | bigint | string | null | undefined): string {
-  if (bytes == null) return '—';
-  const value = typeof bytes === 'bigint' ? Number(bytes) : Number(bytes);
-  if (!Number.isFinite(value) || value < 0) return '—';
-  if (value >= 1e12) return `${(value / 1e12).toFixed(2)} TB`;
-  if (value >= 1e9) return `${(value / 1e9).toFixed(2)} GB`;
-  if (value >= 1e6) return `${(value / 1e6).toFixed(1)} MB`;
-  if (value >= 1e3) return `${(value / 1e3).toFixed(1)} KB`;
-  return `${Math.round(value)} B`;
-}
-
-export function formatBitRate(bytesPerSecond: number | undefined): string {
-  if (bytesPerSecond == null || !Number.isFinite(bytesPerSecond) || bytesPerSecond < 0) {
-    return '无采样';
-  }
-  const bits = bytesPerSecond * 8;
-  if (bits >= 1e9) return `${(bits / 1e9).toFixed(2)} Gbps`;
-  if (bits >= 1e6) return `${(bits / 1e6).toFixed(1)} Mbps`;
-  if (bits >= 1e3) return `${(bits / 1e3).toFixed(1)} Kbps`;
-  return `${Math.round(bits)} bps`;
-}
-
 export function protocolMeta(protocol: string): { label: string; color: string } {
   switch (protocol) {
     case 'vless':

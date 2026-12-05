@@ -25,7 +25,7 @@ describe('TrafficSettingsFields', () => {
       quota: '500',
       billing: 'outbound',
     });
-    expect(trafficValues({ ...defaultTrafficSettings, quota_bytes: '1500000000' }).quota).toBe(
+    expect(trafficValues({ ...defaultTrafficSettings, quota_bytes: '1610612736' }).quota).toBe(
       '1.5',
     );
     expect(updated).toEqual({
@@ -35,7 +35,7 @@ describe('TrafficSettingsFields', () => {
       reset_minute: 30,
       timezone: 'Asia/Shanghai',
       billing_mode: 'outbound',
-      quota_bytes: '500000000000',
+      quota_bytes: '536870912000',
     });
   });
 
@@ -69,8 +69,8 @@ describe('TrafficSettingsFields', () => {
     expect(html).toContain('计费时区');
     expect(html).toContain('Asia/Shanghai');
     expect(html).toContain('用量预览');
-    expect(html).toContain('53.69 GB');
-    expect(html).toContain('107.37 GB');
+    expect(html).toContain('50 GB');
+    expect(html).toContain('100 GB');
     expect(html).toContain('发送（TX）');
     expect(html).toContain('接收（RX）');
   });
@@ -86,12 +86,12 @@ describe('TrafficSettingsFields', () => {
     expect(
       render({
         month_start: '2026-11-01T00:00:00Z',
-        rx_bytes: '90000000000',
-        tx_bytes: '20000000000',
+        rx_bytes: '96636764160',
+        tx_bytes: '21474836480',
         filter_revision: '1',
         quality: [],
       }),
-    ).toContain('剩余 80.00 GB');
+    ).toContain('剩余 80 GB');
     expect(render()).toContain('等待有效流量数据');
   });
   it('shows unlimited usage without remaining quota and keeps an empty quota unknown', () => {
@@ -102,15 +102,15 @@ describe('TrafficSettingsFields', () => {
           onChange={() => {}}
           traffic={{
             month_start: '2026-11-01T00:00:00Z',
-            rx_bytes: '10000000000',
-            tx_bytes: '20000000000',
+            rx_bytes: '10737418240',
+            tx_bytes: '21474836480',
             filter_revision: '1',
             quality: [],
           }}
         />,
       );
     const unlimited = render('0');
-    expect(unlimited).toContain('已用 30.00 GB，无限额度');
+    expect(unlimited).toContain('已用 30 GB，无限额度');
     expect(unlimited).not.toContain('剩余额度');
     expect(unlimited).not.toContain('已超出');
     expect(render('')).toContain('额度待填写');

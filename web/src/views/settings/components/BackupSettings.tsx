@@ -16,6 +16,7 @@ import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import EmptyStates from '@/components/empty-states';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { formatBytes } from '@/utils/byte-units';
 import BackupPolicyForm from './BackupPolicyForm';
 import BackupRecords from './BackupRecords';
 import SettingsSection from './SettingsSection';
@@ -171,7 +172,7 @@ export default function BackupSettings() {
                         onClick={() => setSelected(item.id)}
                       >
                         {new Date(item.created_at).toLocaleString('zh-CN')} (
-                        {Math.ceil(item.size / 1000)} KB)
+                        {formatBytes(item.size)})
                       </Button>
                     ))}
                   {data && !data.items.some((item) => item.status === 'succeeded') && (

@@ -2,7 +2,7 @@ import { Terminal } from 'lucide-react';
 import { type ReactNode, type RefCallback, useEffect, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { nodeKind, nodeRegion, originMigrationLabels } from '@/api/nodes';
-import { decimalBytes, filesystemUsagePercent } from '@/api/telemetry';
+import { filesystemUsagePercent } from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import type { EmptyStatesProps } from '@/components/empty-states';
@@ -11,6 +11,7 @@ import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import { NodeCardObserver } from '@/hooks/node-card-observer';
 import type { ListedNode } from '@/hooks/use-nodes';
 import type { PanelContext } from '@/layouts/PanelContext';
+import { formatBytes, GB } from '@/utils/byte-units';
 import {
   nodeCost,
   nodeExpiry,
@@ -188,14 +189,14 @@ export default function NodeInventory({
           load1: fullFresh ? (metrics.load_1 ?? null) : null,
           loadSummary: loads.length ? loads.map((v) => v.toFixed(2)).join(' / ') : undefined,
           memory: fastFresh ? metrics.memory : null,
-          ramUsedLabel: fastFresh && metrics.ram_used ? decimalBytes(metrics.ram_used) : undefined,
-          ramTotalLabel: metrics?.ram_total ? decimalBytes(metrics.ram_total) : undefined,
+          ramUsedLabel: fastFresh && metrics.ram_used ? formatBytes(metrics.ram_used) : undefined,
+          ramTotalLabel: metrics?.ram_total ? formatBytes(metrics.ram_total) : undefined,
           disk: fullFresh
             ? filesystemUsagePercent(metrics.disk_used, metrics.disk_available)
             : null,
           diskUsedLabel:
-            fullFresh && metrics.disk_used ? decimalBytes(metrics.disk_used) : undefined,
-          diskTotalLabel: metrics?.disk_total ? decimalBytes(metrics.disk_total) : undefined,
+            fullFresh && metrics.disk_used ? formatBytes(metrics.disk_used) : undefined,
+          diskTotalLabel: metrics?.disk_total ? formatBytes(metrics.disk_total) : undefined,
           tcpProbes:
             showTCPProbes && (online || node.state === 'offline') ? freshProbes : undefined,
           ...nodeDailyTraffic(node, now),
@@ -233,16 +234,16 @@ export function nodeDailyTraffic(node: ListedNode, now: number) {
       ? { both: '双向计费', inbound: '仅入站计费', outbound: '仅出站计费' }[mode]
       : undefined) ?? '双向计费';
   return {
-    traffic: daily ? Number(BigInt(daily.rx_bytes) + BigInt(daily.tx_bytes)) / 1e9 : null,
+    traffic: daily ? Number(BigInt(daily.rx_bytes) + BigInt(daily.tx_bytes)) / GB : null,
     trafficUnlimited: metrics?.quota_bytes === '0',
     trafficQuotaPercent: quotaPercent,
     trafficQuotaSummary:
       quotaPercent !== null && quotaBasis !== undefined && quota > 0n
-        ? `${quotaScopeLabel}计费流量 ${decimalBytes(quotaBasis.toString())} / 配额 ${decimalBytes(quota.toString())}（${billingModeLabel}）`
+        ? `${quotaScopeLabel}计费流量 ${formatBytes(quotaBasis.toString())} / 配额 ${formatBytes(quota.toString())}（${billingModeLabel}）`
         : undefined,
-    trafficUploadLabel: daily ? decimalBytes(daily.tx_bytes) : undefined,
-    trafficDownloadLabel: daily ? decimalBytes(daily.rx_bytes) : undefined,
+    trafficUploadLabel: daily ? formatBytes(daily.tx_bytes) : undefined,
+    trafficDownloadLabel: daily ? formatBytes(daily.rx_bytes) : undefined,
     monthlyTrafficLabel:
-      monthlyUsed !== undefined ? decimalBytes(monthlyUsed.toString()) : undefined,
+      monthlyUsed !== undefined ? formatBytes(monthlyUsed.toString()) : undefined,
   };
 }

@@ -18,7 +18,6 @@ import {
   type MemberSummary,
   type MemberTagFilter,
 } from '@/api/members';
-import { bytes } from '@/api/monitoring';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
@@ -37,6 +36,7 @@ import { useServerEvent } from '@/hooks/realtime';
 import { cursorListPageSizes } from '@/hooks/use-cursor-list';
 import { useMemberList } from '@/hooks/use-member-list';
 import { useMemberTags } from '@/hooks/use-member-tags';
+import { formatBytes } from '@/utils/byte-units';
 import BatchMemberTagBar from './components/BatchMemberTagBar';
 import MemberOnboardDrawer from './components/MemberOnboardDrawer';
 import MemberQuickQrDialog from './components/MemberQuickQrDialog';
@@ -66,9 +66,9 @@ function MiniQuotaBar({
       <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
         <span className="text-text-secondary">{label}</span>
         <span className="font-medium tabular-nums text-foreground">
-          {bytes(used)}
+          {formatBytes(used)}
           <span className="ml-1 font-normal text-text-secondary">
-            / {limit ? bytes(limit) : '不限量'}
+            / {limit ? formatBytes(limit) : '不限量'}
           </span>
         </span>
       </div>

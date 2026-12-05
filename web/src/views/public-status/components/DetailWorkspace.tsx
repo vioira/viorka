@@ -1,11 +1,11 @@
 import { ArrowDown, ArrowUp, CircleAlert, Hash, Repeat } from 'lucide-react';
 import { useState } from 'react';
 import type { StatusNode, StatusPage } from '@/api/public-status';
-import { decimalBytes } from '@/api/telemetry';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
+import { byteAmount, formatBytes } from '@/utils/byte-units';
 import {
   bytes,
   exactBytes,
@@ -58,16 +58,12 @@ export default function DetailWorkspace({
   const freshFull = statusFullFresh(node, now) ? node.full : null;
   const quota = fast?.quota != null ? BigInt(fast.quota) : undefined;
   const used = periodUsage(fast, now);
-  const meterUnit = decimalBytes(
-    ((quota && quota > 0n ? quota : (used ?? 0n)) || 0n).toString(),
-  ).split(' ')[1];
-  const meterDivisor = 1000 ** ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'].indexOf(meterUnit);
   const meterSegments = [
     ...(fast?.billing_mode !== 'outbound' && fast?.period_rx != null
-      ? [{ id: 'rx', label: '下行（RX）', value: Number(fast.period_rx) / meterDivisor }]
+      ? [{ id: 'rx', label: '下行（RX）', value: Number(fast.period_rx) }]
       : []),
     ...(fast?.billing_mode !== 'inbound' && fast?.period_tx != null
-      ? [{ id: 'tx', label: '上行（TX）', value: Number(fast.period_tx) / meterDivisor }]
+      ? [{ id: 'tx', label: '上行（TX）', value: Number(fast.period_tx) }]
       : []),
   ];
 
@@ -90,11 +86,7 @@ export default function DetailWorkspace({
   const hasCaveats = Boolean(qualityText || dailyQualityText || node.lifetime?.partial);
 
   const formatVolume = (value: string | number | bigint | null | undefined) =>
-    exact
-      ? exactBytes(value)
-      : typeof value === 'string' && /^\d+$/.test(value)
-        ? decimalBytes(value)
-        : bytes(value);
+    exact ? exactBytes(value) : bytes(value);
 
   const remainingDays =
     node.expires && now > 0 ? Math.ceil((Date.parse(node.expires) - now) / 86400000) : null;
@@ -173,9 +165,8 @@ export default function DetailWorkspace({
             <UsageMeter
               label="本期计费用量"
               segments={meterSegments}
-              limit={quota > 0n ? Number(quota) / meterDivisor : undefined}
-              unit={meterUnit}
-              decimals={2}
+              limit={quota > 0n ? Number(quota) : undefined}
+              formatAmount={byteAmount}
               freeLabel="剩余额度"
               overLabel="超出额度"
             />
@@ -189,7 +180,7 @@ export default function DetailWorkspace({
                     ? '额度未知'
                     : quota === 0n
                       ? '无限额度'
-                      : `额度 ${decimalBytes(quota.toString())}`}
+                      : `额度 ${formatBytes(quota.toString())}`}
                 </span>
               </div>
               <p className="text-(length:--text-xs) text-text-secondary">

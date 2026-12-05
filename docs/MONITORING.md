@@ -31,6 +31,8 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 
 ## 流量账本与校准
 
+内存、Swap、磁盘容量、流量与额度按字节传输和存储，流量也按字节累计。网络和磁盘 I/O 速率按字节/秒。界面按 1024 进位显示 B、KB、MB、GB、TB，速率附加 `/s`。例如 1024 MB = 1 GB，2,048,000 MB = 1.953125 TB，显示时舍入为 2 TB。流量额度与校准表单按同一进位换算成整数字节，已有额度按原字节值回填。
+
 - **月度账期设置**：在节点监控设置中配置 `reset_day`、`reset_hour`、`reset_minute`、`timezone`（IANA 时区）、`billing_mode`（`both` / `outbound` / `inbound`）、`quota_bytes` 与网卡白名单；Agent 在本地 `traffic.dat` 持久累计并上报账期用量。
 - **日流量账本（`node.traffic.daily.v1`）**：Agent 上报按本地计费日切分的出入站流量；Panel 持久化至 `node_daily_traffic` 后才在 `node.metrics.receipt` 中返回 `daily_traffic_acks`。通过 `GET /api/v1/nodes/{id}/traffic/daily` 查询（单次范围上限 366 天），并用于总览与公开状态页累计流量展示。
 - **手动校准**：管理员通过 `POST /api/v1/nodes/{id}/traffic-calibrations`（返回 `202`）下发 `traffic.calibrate` 任务（5 分钟超时、最多 3 次尝试），对齐当期 `rx_bytes` 与 `tx_bytes`。

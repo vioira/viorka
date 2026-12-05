@@ -4,6 +4,7 @@ import type { BackupList } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import DataTable from '@/components/data-table';
+import { formatBytes } from '@/utils/byte-units';
 
 export default function BackupRecords({
   data,
@@ -66,9 +67,7 @@ export default function BackupRecords({
             numeric: true,
             sortable: false,
             render: (_, row) => (
-              <span className="tabular-nums">
-                {row.size ? `${(row.size / 1000).toFixed(1)} KB` : '—'}
-              </span>
+              <span className="tabular-nums">{formatBytes(row.size || undefined, '—')}</span>
             ),
           },
           {

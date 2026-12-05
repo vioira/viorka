@@ -2,6 +2,7 @@ package alerts
 
 import (
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 	"time"
@@ -27,15 +28,29 @@ func (r Rule) unit() string {
 	switch r.Metric {
 	case "offline":
 		return " 分钟"
-	case "upload", "download":
-		return " MB/s"
-	case "monthly":
-		if r.Mode == "gb" {
-			return " GB"
-		}
 	}
 	return "%"
 }
+
+func (r Rule) formatTraffic(value float64) string {
+	amount := value * float64(r.thresholdByteFactor())
+	units := [...]string{"B", "KB", "MB", "GB", "TB"}
+	i := 0
+	for i < len(units)-1 && amount >= 1024 {
+		amount /= 1024
+		i++
+	}
+	number := fmt.Sprintf("%.0f", math.Round(amount))
+	if i > 0 {
+		number = strings.TrimSuffix(fmt.Sprintf("%.1f", math.Round(amount*10)/10), ".0")
+	}
+	suffix := units[i]
+	if r.Metric != "monthly" {
+		suffix += "/s"
+	}
+	return number + " " + suffix
+}
+
 func (t Template) Render(state, node string, r Rule, value float64, at, started time.Time, zone *time.Location) Message {
 	m := t.Trigger
 	label := "触发"
@@ -67,9 +82,15 @@ func (t Template) Render(state, node string, r Rule, value float64, at, started 
 		window = "本计费周期"
 	}
 	duration := at.Sub(started).Round(time.Second)
+	valueText := fmt.Sprintf("%.2f%s", value, r.unit())
+	thresholdText := fmt.Sprintf("%g%s", threshold, r.unit())
+	if r.thresholdByteFactor() > 0 {
+		valueText = r.formatTraffic(value)
+		thresholdText = r.formatTraffic(threshold)
+	}
 	values := map[string]string{
 		"rule": r.Name, "node": node, "metric": names[r.Metric], "basis": basis,
-		"value": fmt.Sprintf("%.2f%s", value, r.unit()), "threshold": fmt.Sprintf("%g%s", threshold, r.unit()),
+		"value": valueText, "threshold": thresholdText,
 		"window": window, "time": at.In(zone).Format("2006-01-02 15:04:05 MST (-07:00)"),
 		"duration": duration.String(), "duration_zh": chineseDuration(duration), "state": label,
 	}

@@ -1,7 +1,6 @@
 import { Network } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import type { TelemetryFast } from '@/api/telemetry';
-import { decimalBytes } from '@/api/telemetry';
 import {
   billableTraffic,
   defaultTrafficSettings,
@@ -13,6 +12,7 @@ import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
+import { byteAmount, bytesToGbInput, formatBytes } from '@/utils/byte-units';
 
 export type TrafficValues = {
   interfaces: string;
@@ -29,7 +29,7 @@ export function trafficValues(settings = defaultTrafficSettings): TrafficValues 
     day: String(settings.reset_day),
     time: `${String(settings.reset_hour).padStart(2, '0')}:${String(settings.reset_minute).padStart(2, '0')}`,
     timezone: settings.timezone,
-    quota: String(Number(settings.quota_bytes) / 1000000000),
+    quota: bytesToGbInput(settings.quota_bytes),
     billing: settings.billing_mode,
   };
 }
@@ -88,14 +88,18 @@ export default function TrafficSettingsFields({
   const set = (key: keyof TrafficValues, value: string) => onChange({ ...values, [key]: value });
 
   const used = billableTraffic(traffic?.rx_bytes, traffic?.tx_bytes, values.billing);
-  const quotaGB = Number(values.quota);
-  const validQuota = values.quota.trim() !== '' && Number.isFinite(quotaGB) && quotaGB >= 0;
+  let quota: string | undefined;
+  try {
+    quota = gbToBytes(values.quota);
+  } catch {
+    // A draft can be incomplete while the user types.
+  }
   const segments = [
     ...(values.billing !== 'outbound' && traffic?.rx_bytes !== undefined
-      ? [{ id: 'rx', label: '接收（RX）', value: Number(traffic.rx_bytes) / 1e9 }]
+      ? [{ id: 'rx', label: '接收（RX）', value: Number(traffic.rx_bytes) }]
       : []),
     ...(values.billing !== 'inbound' && traffic?.tx_bytes !== undefined
-      ? [{ id: 'tx', label: '发送（TX）', value: Number(traffic.tx_bytes) / 1e9 }]
+      ? [{ id: 'tx', label: '发送（TX）', value: Number(traffic.tx_bytes) }]
       : []),
   ];
 
@@ -114,13 +118,12 @@ export default function TrafficSettingsFields({
         </div>
 
         <div className="space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 sm:px-5">
-          {used !== undefined && validQuota ? (
+          {used !== undefined && quota !== undefined ? (
             <UsageMeter
               label="用量预览"
               segments={segments}
-              limit={quotaGB > 0 ? quotaGB : undefined}
-              unit="GB"
-              decimals={2}
+              limit={quota === '0' ? undefined : Number(quota)}
+              formatAmount={byteAmount}
               freeLabel="剩余额度"
               overLabel="超出额度"
             />
@@ -128,9 +131,13 @@ export default function TrafficSettingsFields({
             <div className="space-y-1.5">
               <div className="text-(length:--text-sm) font-medium text-foreground">用量预览</div>
               <p className="text-(length:--text-sm) text-text-secondary tabular-nums">
-                {decimalBytes(used?.toString())}
+                {formatBytes(used?.toString())}
                 {' / '}
-                {validQuota ? (quotaGB > 0 ? `${values.quota} GB` : '无限额度') : '额度待填写'}
+                {quota !== undefined
+                  ? quota === '0'
+                    ? '无限额度'
+                    : formatBytes(quota)
+                  : '额度待填写'}
               </p>
               {used === undefined && (
                 <p className="text-(length:--text-xs) text-text-secondary">等待有效流量数据</p>
@@ -181,7 +188,7 @@ export default function TrafficSettingsFields({
                 inputMode="decimal"
                 value={values.quota}
                 onChange={(e) => set('quota', e.target.value)}
-                description="0 表示无限额度，额度仅用于用量提示，不限制流量。"
+                description="1 GB = 1024 MB。0 表示无限额度，额度仅用于用量提示，不限制流量。"
               />
               <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
                 <Input

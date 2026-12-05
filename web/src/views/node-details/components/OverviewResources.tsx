@@ -11,7 +11,6 @@ import type { ReactNode } from 'react';
 import type { HistoryPoint } from '@/api/metric-history';
 import {
   type CgroupBudget,
-  decimalBytes,
   decimalPercent,
   filesystemUsagePercent,
   type TelemetrySnapshot,
@@ -25,6 +24,7 @@ import { Sparkline } from '@/components/arc/sparkline/sparkline';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { byteAmount, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
 
 function Resource({
@@ -135,7 +135,7 @@ function toBudgetItem(
 ): BudgetItem | null {
   if (!budget) return null;
   const scope = { node: '节点', service: 'Agent 服务', group: 'Agent 控制组' }[budget.scope];
-  const format = quantity === 'memory' ? decimalBytes : formatCounter;
+  const format = quantity === 'memory' ? formatBytes : formatCounter;
   const max = budget.max;
   return {
     key,
@@ -166,7 +166,7 @@ export function OverviewResourceBudgets({
       ? {
           key: 'agent-rss',
           label: 'Agent RSS',
-          current: decimalBytes(resources.agent_rss_bytes),
+          current: formatBytes(resources.agent_rss_bytes),
         }
       : null,
   ].filter((item): item is BudgetItem => item !== null);
@@ -267,16 +267,14 @@ export default function OverviewResources({
   const used = billing
     ? billableTraffic(traffic?.rx_bytes, traffic?.tx_bytes, billing.billing_mode)
     : undefined;
-  const [, trafficUnit] = decimalBytes((used ?? 0n).toString()).split(' ');
   const quota = billing ? BigInt(billing.quota_bytes) : undefined;
   const ratio = used !== undefined && quota ? Number((used * 10000n) / quota) / 100 : undefined;
-  const trafficDivisor = 1000 ** ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'].indexOf(trafficUnit);
   const trafficSegments = [
     ...(billing?.billing_mode !== 'outbound' && traffic?.rx_bytes !== undefined
-      ? [{ id: 'rx', label: '接收', value: Number(traffic.rx_bytes) / trafficDivisor }]
+      ? [{ id: 'rx', label: '接收', value: Number(traffic.rx_bytes) }]
       : []),
     ...(billing?.billing_mode !== 'inbound' && traffic?.tx_bytes !== undefined
-      ? [{ id: 'tx', label: '发送', value: Number(traffic.tx_bytes) / trafficDivisor }]
+      ? [{ id: 'tx', label: '发送', value: Number(traffic.tx_bytes) }]
       : []),
   ];
   const billingLabel = billing
@@ -315,7 +313,7 @@ export default function OverviewResources({
         icon={MemoryStick}
         color="var(--metric-memory)"
         value={ram === undefined ? '未知' : <AnimatedCounter value={ram} decimals={1} suffix="%" />}
-        context={`${decimalBytes(memory?.ram_used)} / ${decimalBytes(memory?.ram_total)}`}
+        context={`${formatBytes(memory?.ram_used)} / ${formatBytes(memory?.ram_total)}`}
       >
         <ResourceSparkline points={memoryPoints} metric="memory" value={ram} />
       </Resource>
@@ -330,7 +328,7 @@ export default function OverviewResources({
             <AnimatedCounter value={diskPercent} decimals={1} suffix="%" />
           )
         }
-        context={`${decimalBytes(disk?.disk_used)} / ${decimalBytes(disk?.disk_total)}`}
+        context={`${formatBytes(disk?.disk_used)} / ${formatBytes(disk?.disk_total)}`}
       >
         <div className="pb-2">
           <UsageBar value={diskPercent} label="磁盘使用率" />
@@ -343,9 +341,9 @@ export default function OverviewResources({
         value={used === undefined ? '未知' : undefined}
         context={
           quota !== undefined && used !== undefined && quota > 0n && used > quota ? (
-            <span className="text-danger">已超出 {decimalBytes((used - quota).toString())}</span>
+            <span className="text-danger">已超出 {formatBytes((used - quota).toString())}</span>
           ) : quota ? (
-            `额度 ${decimalBytes(quota.toString())}`
+            `额度 ${formatBytes(quota.toString())}`
           ) : quota === 0n ? (
             '无限额度'
           ) : (
@@ -374,9 +372,8 @@ export default function OverviewResources({
             summary
             label="当月计费流量"
             segments={trafficSegments}
-            limit={quota > 0n ? Number(quota) / trafficDivisor : undefined}
-            unit={trafficUnit}
-            decimals={trafficUnit === 'B' ? 0 : 1}
+            limit={quota > 0n ? Number(quota) : undefined}
+            formatAmount={byteAmount}
             freeLabel="剩余"
             overLabel="超出"
           />

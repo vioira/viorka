@@ -10,6 +10,7 @@ import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/di
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useServerEvent } from '@/hooks/realtime';
+import { bytesToGbInput, formatBytes } from '@/utils/byte-units';
 
 export default function TrafficCalibration({
   id,
@@ -44,15 +45,6 @@ export default function TrafficCalibration({
     traffic.rx_bytes !== undefined &&
     traffic.tx_bytes !== undefined &&
     !traffic.quality.includes('unknown');
-
-  const currentTxGB =
-    traffic?.tx_bytes !== undefined
-      ? (Number(traffic.tx_bytes) / 1000000000).toFixed(2)
-      : undefined;
-  const currentRxGB =
-    traffic?.rx_bytes !== undefined
-      ? (Number(traffic.rx_bytes) / 1000000000).toFixed(2)
-      : undefined;
 
   const active = !!task && ['queued', 'dispatched', 'accepted', 'running'].includes(task.state);
 
@@ -168,7 +160,15 @@ export default function TrafficCalibration({
     }
   }
 
-  const valid = /^\d+(\.\d{1,6})?$/.test(rx) && /^\d+(\.\d{1,6})?$/.test(tx);
+  const targetBytes = (value: string) => {
+    try {
+      return BigInt(gbToBytes(value));
+    } catch {
+      return undefined;
+    }
+  };
+  const targets = [targetBytes(rx), targetBytes(tx)] as const;
+  const valid = targets.every((target) => target !== undefined);
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -207,14 +207,13 @@ export default function TrafficCalibration({
           >
             {(
               [
-                ['接收（RX / 下行）', traffic?.rx_bytes, currentRxGB, rx, setRX, 'var(--accent)'],
-                ['发送（TX / 上行）', traffic?.tx_bytes, currentTxGB, tx, setTX, 'var(--series-1)'],
+                ['接收（RX / 下行）', traffic?.rx_bytes, rx, setRX, 'var(--accent)'],
+                ['发送（TX / 上行）', traffic?.tx_bytes, tx, setTX, 'var(--series-1)'],
               ] as const
-            ).map(([label, bytes, current, value, setValue, color]) => {
+            ).map(([label, bytes, value, setValue, color], index) => {
+              const target = targets[index];
               const delta =
-                bytes !== undefined && /^\d+(\.\d{1,6})?$/.test(value)
-                  ? Number(value) - Number(bytes) / 1e9
-                  : undefined;
+                bytes !== undefined && target !== undefined ? target - BigInt(bytes) : undefined;
               return (
                 <div key={label} className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -222,7 +221,7 @@ export default function TrafficCalibration({
                       {label}
                     </h4>
                     <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
-                      当前累计 {current === undefined ? '未知' : `${current} GB`}
+                      当前累计 {formatBytes(bytes)}
                     </span>
                   </div>
                   <Input
@@ -231,12 +230,13 @@ export default function TrafficCalibration({
                     value={value}
                     onChange={(e) => setValue(e.target.value)}
                     placeholder="填写目标累计值"
+                    description="1 GB = 1024 MB"
                   />
                   <p className="min-h-5 text-(length:--text-xs) text-text-secondary tabular-nums">
                     调整量：
                     {delta === undefined
                       ? '待填写'
-                      : `${delta > 0 ? '+' : ''}${delta.toFixed(6)} GB`}
+                      : `${delta < 0n ? '−' : delta > 0n ? '+' : ''}${formatBytes(delta < 0n ? -delta : delta)}`}
                   </p>
                 </div>
               );
@@ -254,8 +254,10 @@ export default function TrafficCalibration({
                 variant="secondary"
                 disabled={!enabled || !available || busy || active}
                 onClick={() => {
-                  setRX((Number(traffic?.rx_bytes) / 1e9).toFixed(6));
-                  setTX((Number(traffic?.tx_bytes) / 1e9).toFixed(6));
+                  if (traffic?.rx_bytes !== undefined && traffic.tx_bytes !== undefined) {
+                    setRX(bytesToGbInput(traffic.rx_bytes));
+                    setTX(bytesToGbInput(traffic.tx_bytes));
+                  }
                 }}
               >
                 <ClipboardPaste size={16} aria-hidden="true" />

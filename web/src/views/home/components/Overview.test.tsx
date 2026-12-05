@@ -6,7 +6,7 @@ import type { Overview, OverviewTraffic } from '@/api/overview';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { useOverview } from '../use-overview';
 import OverviewPage from './Overview';
-import { formatBitRate, formatDecimalBytes, protocolMeta } from './overview-format';
+import { protocolMeta } from './overview-format';
 
 vi.mock('../use-overview', () => ({ useOverview: vi.fn() }));
 
@@ -206,7 +206,7 @@ describe('OverviewPage redesign', () => {
     expect(html).toContain('代理与中转');
     expect(html).toContain('订阅成员');
     expect(html).toContain('实时聚合吞吐');
-    expect(html).toContain('400.0 Mbps');
+    expect(html).toContain('47.7 MB/s');
     expect(html).toContain('协议与中转健康');
     expect(html).toContain('VLESS REALITY');
     expect(html).toContain('SH-NAT 公网探测失败');
@@ -257,12 +257,7 @@ describe('OverviewPage redesign', () => {
     expect(html).toContain('近 24 小时订阅拉取（部分）');
   });
 
-  it('formats decimal bytes, bitrates, and protocol metadata accurately', () => {
-    expect(formatDecimalBytes(1_500_000_000_000)).toBe('1.50 TB');
-    expect(formatDecimalBytes('500000000')).toBe('500.0 MB');
-    expect(formatDecimalBytes(null)).toBe('—');
-    expect(formatBitRate(50_000_000)).toBe('400.0 Mbps');
-    expect(formatBitRate(undefined)).toBe('无采样');
+  it('formats protocol metadata accurately', () => {
     expect(protocolMeta('tuic').label).toBe('TUIC v5');
   });
 });

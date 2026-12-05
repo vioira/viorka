@@ -10,7 +10,7 @@ describe('member quota editor', () => {
     },
   );
   it('rejects fractional bytes and overflow', () => {
-    for (const gigabytes of ['0.0000000001', '9007199.254740992', '-1', '.']) {
+    for (const gigabytes of ['0.0000000001', '8388608', '-1', '.']) {
       expect(() => quotaPolicy({ ...quotaDraft(), gigabytes })).toThrow();
     }
   });

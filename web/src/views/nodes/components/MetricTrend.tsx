@@ -4,7 +4,8 @@ import type { MetricTrend as TrendData } from '@/api/metric-trends';
 import { LineChart } from '@/components/arc/line-chart/line-chart';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
-import { bitsPerSecond, byteRate, type MetricChart } from './metric-chart';
+import { formatByteRate } from '@/utils/byte-units';
+import type { MetricChart } from './metric-chart';
 
 const icons = {
   memory: MemoryStick,
@@ -87,11 +88,9 @@ export const MetricPlot = memo(
     const isLoad = chart.key === 'load';
     const decimals = isLoad ? 4 : chart.unit === '个' ? 0 : 2;
     const format = (value: number) =>
-      chart.unit === 'bps'
-        ? bitsPerSecond(value)
-        : chart.unit === 'B/s'
-          ? byteRate(value)
-          : `${Number(value.toFixed(decimals))}${chart.unit}`;
+      chart.unit === 'B/s'
+        ? formatByteRate(value)
+        : `${Number(value.toFixed(decimals))}${chart.unit}`;
     const historyLabel = { mean: '采样平均值', peak: '采样峰值', latest: '最新值' }[
       data?.statistic ?? 'mean'
     ];
@@ -150,7 +149,7 @@ export const MetricPlot = memo(
         label={`${chart.label}${realtime ? '实时采样' : historyLabel}`}
         categoryLabel={realtime ? '采样时间' : '聚合时段'}
         height={180}
-        minYSpan={isLoad ? 0.01 : undefined}
+        minYSpan={isLoad ? 0.01 : chart.unit === 'B/s' ? 4 : undefined}
         realtime={realtime}
         realtimeSpacing="sample"
         realtimeReset={realtime && data?.reset}
@@ -174,9 +173,7 @@ export const MetricPlot = memo(
           area: index === 0,
         }))}
         formatValue={format}
-        formatTick={(value) =>
-          chart.unit === 'bps' ? bitsPerSecond(value).replace('bps', '') : format(value)
-        }
+        formatTick={format}
       />
     );
   },

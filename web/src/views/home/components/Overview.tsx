@@ -8,6 +8,7 @@ import { MetricCard, type MetricCardProps } from '@/components/arc/metric-card/m
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
+import { byteAmount } from '@/utils/byte-units';
 import { useOverview } from '../use-overview';
 import { AttentionPanel } from './AttentionPanel';
 import { OperationalInsights } from './OperationalInsights';
@@ -82,9 +83,7 @@ export default function OverviewPage() {
     traffic?.rx_bytes != null && traffic.tx_bytes != null
       ? BigInt(traffic.rx_bytes) + BigInt(traffic.tx_bytes)
       : null;
-  const useTB = trafficBytes != null && trafficBytes >= 1_000_000_000_000n;
-  const trafficValue = trafficBytes != null ? Number(trafficBytes) / (useTB ? 1e12 : 1e9) : null;
-  const trafficSuffix = useTB ? ' TB' : ' GB';
+  const trafficAmount = trafficBytes == null ? null : byteAmount(Number(trafficBytes));
   const rangeLabel = ranges.find((item) => item.value === range)?.label ?? '近 7 天';
   const trafficTitle = `${rangeLabel}流量`;
 
@@ -201,15 +200,15 @@ export default function OverviewPage() {
         />
         <Stat
           label={trafficTitle}
-          value={trafficValue}
-          suffix={trafficSuffix}
-          decimals={2}
+          value={trafficAmount?.value}
+          suffix={trafficAmount ? ` ${trafficAmount.unit}` : undefined}
+          decimals={trafficAmount?.decimals}
           change={traffic?.partial ? '部分采样' : undefined}
           changeTone="warning"
           loading={awaitingTraffic}
           context={
             traffic
-              ? trafficValue == null
+              ? trafficAmount == null
                 ? '尚无流量记录'
                 : traffic.partial
                   ? '已上报用量，部分数据缺失或过期'

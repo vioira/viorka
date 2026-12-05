@@ -8,8 +8,8 @@ it('defaults to both directions and supports outbound-only billing without inbou
   expect(billableTraffic(undefined, '250', 'both')).toBeUndefined();
 });
 it('keeps exact bytes and validates input', () => {
-  expect(gbToBytes('1.5')).toBe('1500000000');
-  expect(gbToBytes('0.000001')).toBe('1000');
+  expect(gbToBytes('1.5')).toBe('1610612736');
+  expect(gbToBytes('0.000001')).toBe('1074');
   expect(() => gbToBytes('-1')).toThrow();
   expect(() => gbToBytes('999999999999999')).toThrow();
   expect(isTrafficSettings({ ...defaultTrafficSettings, interfaces: 'eth0,eth1' })).toBe(true);

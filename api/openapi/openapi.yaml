@@ -388,6 +388,12 @@ components:
         threshold:
           format: double
           type: number
+        threshold_base:
+          description: For MB/s and GB thresholds, 1024 uses binary multiples. Omission preserves the legacy decimal threshold.
+          enum:
+            - 1024
+          format: int64
+          type: integer
         window_minutes:
           format: int64
           type: integer

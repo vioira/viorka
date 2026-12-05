@@ -216,7 +216,7 @@ export function engineSyncError(code: string) {
   return (
     (
       {
-        engine_config_unavailable: '配置文件无法读取、超过 32 KiB，或与托管记录不一致。',
+        engine_config_unavailable: '配置文件无法读取、超过 32 KB，或与托管记录不一致。',
         engine_external: '发现第三方实例或资源归属不一致，请核对节点上的引擎归属。',
         engine_port_conflict: '端口冲突，请调整协议端口或节点覆盖后重试。',
         engine_unsupported: '当前引擎不支持目标配置，请调整协议参数。',

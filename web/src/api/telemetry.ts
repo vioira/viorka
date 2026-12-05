@@ -415,20 +415,6 @@ export function telemetryStale(
     now - Date.parse(s[`${group}_received_at`]) >= ttl
   );
 }
-// Exact integer arithmetic for displayed capacities, without rounding through Number.
-export function decimalBytes(value?: string) {
-  if (value === undefined || !decimalCounter(value)) return '未知';
-  const n = BigInt(value);
-  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB'];
-  let index = 0;
-  let divisor = 1n;
-  while (index < units.length - 1 && n >= divisor * 1000n) {
-    index++;
-    divisor *= 1000n;
-  }
-  const tenths = (n * 10n + divisor / 2n) / divisor;
-  return index === 0 ? `${n} B` : `${tenths / 10n}.${tenths % 10n} ${units[index]}`;
-}
 export function decimalPercent(used?: string, total?: string) {
   if (
     used === undefined ||

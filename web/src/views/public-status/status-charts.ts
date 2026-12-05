@@ -1,11 +1,7 @@
 import type { ProbeLine, ProbePoint, StatusNode } from '@/api/public-status';
-import { decimalBytes, filesystemUsagePercent } from '@/api/telemetry';
-import {
-  bitsPerSecond,
-  byteRate,
-  type MetricChart,
-  metricCharts,
-} from '@/views/nodes/components/metric-chart';
+import { filesystemUsagePercent } from '@/api/telemetry';
+import { formatByteRate, formatBytes } from '@/utils/byte-units';
+import { type MetricChart, metricCharts } from '@/views/nodes/components/metric-chart';
 import { statusFastFresh, statusFullFresh } from './format';
 
 const knownNumber = (v?: number | null) => (v == null ? '未知' : String(Number(v.toFixed(2))));
@@ -31,17 +27,17 @@ export function statusMetricCharts(node: StatusNode, now: number): MetricChart[]
           ...chart,
           value:
             fast?.ram_used != null && fast?.ram_total != null
-              ? `${decimalBytes(fast.ram_used)} / ${decimalBytes(fast.ram_total)}`
+              ? `${formatBytes(fast.ram_used)} / ${formatBytes(fast.ram_total)}`
               : '未知',
           detail:
             fast?.swap_used != null && fast?.swap_total != null
-              ? `Swap ${decimalBytes(fast.swap_used)} / ${decimalBytes(fast.swap_total)}`
+              ? `Swap ${formatBytes(fast.swap_used)} / ${formatBytes(fast.swap_total)}`
               : 'Swap 未知',
         };
       case 'network':
         return {
           ...chart,
-          value: `${bitsPerSecond(fast?.rx ?? undefined)} / ${bitsPerSecond(fast?.tx ?? undefined)}`,
+          value: `${formatByteRate(fast?.rx ?? undefined)} / ${formatByteRate(fast?.tx ?? undefined)}`,
           detail: '实时下行 / 上行汇总',
         };
       case 'connections':
@@ -68,7 +64,7 @@ export function statusMetricCharts(node: StatusNode, now: number): MetricChart[]
           label: '文件系统容量',
           value:
             full?.disk_used != null && full?.disk_total != null
-              ? `${decimalBytes(full.disk_used)} / ${decimalBytes(full.disk_total)}`
+              ? `${formatBytes(full.disk_used)} / ${formatBytes(full.disk_total)}`
               : '未知',
           detail: diskUsage == null ? '使用率未知' : `使用率 ${diskUsage}%`,
         };
@@ -77,7 +73,7 @@ export function statusMetricCharts(node: StatusNode, now: number): MetricChart[]
         return {
           ...chart,
           value: io
-            ? `${byteRate(io.read_bytes_per_second)} / ${byteRate(io.write_bytes_per_second)}`
+            ? `${formatByteRate(io.read_bytes_per_second)} / ${formatByteRate(io.write_bytes_per_second)}`
             : '未知',
           detail: !io
             ? '等待有效磁盘采样'

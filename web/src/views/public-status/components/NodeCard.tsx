@@ -21,6 +21,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popove
 import { CountryFlag } from '@/components/country-flag';
 import { NodeOSIcon } from '@/components/node-os-icon';
 import { TCPProbeRow } from '@/components/tcp-probe-row';
+import { MB } from '@/utils/byte-units';
 import { interpolatedUsageColor } from '@/utils/usage-tone';
 import {
   bytes,
@@ -89,7 +90,7 @@ function Traffic({
           {up ? '上行' : '下行'}
         </span>
         <strong
-          className={`ml-auto whitespace-nowrap text-xl font-semibold leading-none ${rate == null ? 'text-text-secondary' : rate >= 1e6 ? 'text-warning' : 'text-success'}`}
+          className={`ml-auto whitespace-nowrap text-xl font-semibold leading-none ${rate == null ? 'text-text-secondary' : rate >= MB ? 'text-warning' : 'text-success'}`}
         >
           {value}
           <small className="ml-0.5 text-xs font-normal text-text-secondary">{unit}</small>

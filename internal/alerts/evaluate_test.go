@@ -113,3 +113,45 @@ func TestIndependentMetricsAndNodeScope(t *testing.T) {
 		t.Fatal("missing", want)
 	}
 }
+
+func TestBinaryTrafficThresholdsAndLegacyBoundaries(t *testing.T) {
+	start := time.Unix(1800000000, 0)
+	cfg := v1.DefaultTelemetrySettings()
+	for _, tc := range []struct {
+		name     string
+		base     int
+		rate     float64
+		volume   uint64
+		rateHigh bool
+		flowHigh bool
+	}{
+		{"legacy", 0, 1_000_001, 1_000_000_000, true, true},
+		{"below binary", 1024, bytesPerMB - 1, bytesPerGB - 1, false, false},
+		{"at binary", 1024, bytesPerMB, bytesPerGB, false, true},
+		{"above binary", 1024, bytesPerMB + 1, bytesPerGB + 1, true, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rules := []Rule{
+				{ID: "rate", Metric: "upload", Mode: "average", WindowMinutes: 1, Threshold: 1, ThresholdBase: tc.base, Enabled: true},
+				{ID: "volume", Metric: "monthly", Mode: "gb", Threshold: 1, ThresholdBase: tc.base, Enabled: true},
+			}
+			var w Windows
+			for i := range 3 {
+				at := start.Add(time.Duration(i) * 30 * time.Second)
+				zero := uint64(0)
+				f := &v1.TelemetryFast{
+					Sequence: uint64(i + 1), SampledAt: at,
+					Interfaces: []*v1.TelemetryInterface{{TXBytesPerSecond: &tc.rate}},
+					Traffic:    &v1.TelemetryTraffic{MonthStart: start, RXBytes: &zero, TXBytes: &tc.volume},
+				}
+				ds := w.Evaluate(rules, v1.TelemetryBatch{NodeID: "n", RunID: "one", Fast: []*v1.TelemetryFast{f}}, cfg, true, [3]uint64{}, at)
+				if i == 2 && (len(ds) != 2 || ds[0].High != tc.rateHigh || ds[1].High != tc.flowHigh) {
+					t.Fatalf("traffic decisions = %+v", ds)
+				}
+			}
+		})
+	}
+	if got := (Rule{Metric: "monthly", Mode: "gb", ThresholdBase: 1024}).formatTraffic(2000); got != "2 TB" {
+		t.Fatalf("formatted 2000 GB as %q", got)
+	}
+}

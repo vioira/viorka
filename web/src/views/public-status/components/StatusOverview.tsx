@@ -5,6 +5,7 @@ import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { Select } from '@/components/arc/select/select';
 import { CountryFlag } from '@/components/country-flag';
+import { GB, MB, TB } from '@/utils/byte-units';
 import { bytes, rentalValue, speed } from '../format';
 import NodeCard from './NodeCard';
 import RenewalReminder from './RenewalReminder';
@@ -57,7 +58,7 @@ function Summary({
     }
   }
   const online = nodes.filter((n) => n.online).length;
-  const amount = Number(inbound + outbound);
+  const amount = inbound + outbound;
   return (
     <section aria-label="当前筛选范围汇总" className="space-y-3">
       <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
@@ -119,7 +120,7 @@ function Summary({
                 ? `有读数 ${fresh.length}/${nodes.length}`
                 : rx + tx === 0
                   ? '空闲'
-                  : rx + tx < 1e6
+                  : rx + tx < MB
                     ? '轻载'
                     : '活跃'
           }
@@ -137,9 +138,9 @@ function Summary({
                 ? `有记录 ${measured.length}/${nodes.length}`
                 : measured.some((m) => m.partial)
                   ? '记录不完整'
-                  : amount >= 1e12
+                  : amount >= TB
                     ? '重度'
-                    : amount >= 1e11
+                    : amount >= 100 * GB
                       ? '中度'
                       : '轻度'
           }

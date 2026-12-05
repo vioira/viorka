@@ -163,11 +163,11 @@ function livePercent(node: ListedNode, metric: 'cpu' | 'memory', now: number): n
     : null;
 }
 
-function liveTrafficGb(node: ListedNode, now: number): number | null {
+function liveTrafficBytes(node: ListedNode, now: number): bigint {
   const record = node.metrics?.daily_traffic;
-  if (!record) return null;
-  if (now < Date.parse(record.day_start) || now >= Date.parse(record.day_end)) return null;
-  return Number(BigInt(record.rx_bytes) + BigInt(record.tx_bytes)) / 1e9;
+  if (!record) return -1n;
+  if (now < Date.parse(record.day_start) || now >= Date.parse(record.day_end)) return -1n;
+  return BigInt(record.rx_bytes) + BigInt(record.tx_bytes);
 }
 
 function expiryMs(node: ListedNode): number {
@@ -203,7 +203,12 @@ export function sortNodes(nodes: ListedNode[], sort: NodeSortKey, now: number): 
     );
   }
   if (sort === 'traffic') {
-    return list.sort((a, b) => (liveTrafficGb(b, now) ?? -1) - (liveTrafficGb(a, now) ?? -1));
+    return list.sort((a, b) => {
+      const left = liveTrafficBytes(a, now);
+      const right = liveTrafficBytes(b, now);
+      if (left === right) return 0;
+      return left > right ? -1 : 1;
+    });
   }
   if (sort === 'expiry') {
     return list.sort((a, b) => expiryMs(a) - expiryMs(b));

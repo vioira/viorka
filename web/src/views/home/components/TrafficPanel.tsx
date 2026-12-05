@@ -8,7 +8,9 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar } from '@/components/usage/UsageBar';
-import { formatBitRate, formatDecimalBytes } from './overview-format';
+import { formatByteRate, formatBytes } from '@/utils/byte-units';
+
+const formatTraffic = (value: Parameters<typeof formatBytes>[0]) => formatBytes(value, '—');
 
 const viewOptions = [
   { value: 'trend', label: '趋势折线' },
@@ -43,8 +45,8 @@ export function TrafficPanel({
       label: `${point.date}${point.partial ? '（数据不完整）' : ''}`,
       axisLabel: point.date.slice(5),
       values: {
-        inbound: point.rx_bytes == null ? null : Number(point.rx_bytes) / 1e9,
-        outbound: point.tx_bytes == null ? null : Number(point.tx_bytes) / 1e9,
+        inbound: point.rx_bytes == null ? null : Number(point.rx_bytes),
+        outbound: point.tx_bytes == null ? null : Number(point.tx_bytes),
       },
     })) ?? [];
 
@@ -82,12 +84,12 @@ export function TrafficPanel({
             <p className="truncate text-(length:--text-xs) text-text-secondary">实时聚合吞吐</p>
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
               {throughput?.rx_bytes_per_second != null
-                ? `↓ ${formatBitRate(throughput.rx_bytes_per_second)}`
+                ? `↓ ${formatByteRate(throughput.rx_bytes_per_second)}`
                 : '无实时采样'}
             </p>
             <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted tabular-nums">
               {throughput?.tx_bytes_per_second != null
-                ? `↑ ${formatBitRate(throughput.tx_bytes_per_second)}`
+                ? `↑ ${formatByteRate(throughput.tx_bytes_per_second)}`
                 : throughput
                   ? `${throughput.reporting_nodes}/${throughput.online_nodes} 节点上报`
                   : '等待节点遥测'}
@@ -103,7 +105,7 @@ export function TrafficPanel({
               区间入站
             </p>
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
-              {formatDecimalBytes(traffic.rx_bytes)}
+              {formatTraffic(traffic.rx_bytes)}
             </p>
             <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted">下载方向</p>
           </div>
@@ -117,14 +119,14 @@ export function TrafficPanel({
               区间出站
             </p>
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
-              {formatDecimalBytes(traffic.tx_bytes)}
+              {formatTraffic(traffic.tx_bytes)}
             </p>
             <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted">上传方向</p>
           </div>
           <div className="min-w-0 rounded-(--radius-control) border border-border-subtle bg-surface-muted px-3 py-2.5">
             <p className="truncate text-(length:--text-xs) text-text-secondary">单日峰值</p>
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
-              {formatDecimalBytes(peakBytes)}
+              {formatTraffic(peakBytes)}
             </p>
             <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted">
               {traffic.partial ? '部分日期不完整' : '全部节点完整上报'}
@@ -188,8 +190,8 @@ export function TrafficPanel({
                           <div className="mb-1 flex items-center justify-between gap-2 text-(length:--text-xs) tabular-nums">
                             <span className="truncate text-text-secondary">
                               {node.quota_estimated ? '周期配额（估算）' : '周期配额'}{' '}
-                              {formatDecimalBytes(node.quota_used_bytes)} /{' '}
-                              {formatDecimalBytes(node.quota_limit_bytes)}
+                              {formatTraffic(node.quota_used_bytes)} /{' '}
+                              {formatTraffic(node.quota_limit_bytes)}
                             </span>
                             <span className="shrink-0 font-medium">{quotaPercent.toFixed(1)}%</span>
                           </div>
@@ -203,18 +205,17 @@ export function TrafficPanel({
                             ? '配额状态未知'
                             : quotaLimit === 0
                               ? '未配置流量配额'
-                              : `周期配额 ${formatDecimalBytes(node.quota_limit_bytes)}，用量未知`}
+                              : `周期配额 ${formatTraffic(node.quota_limit_bytes)}，用量未知`}
                         </p>
                       )}
                     </div>
                     <div className="flex shrink-0 items-center justify-between gap-2 sm:w-40 sm:justify-end">
                       <div className="text-(length:--text-xs) tabular-nums sm:text-right">
                         <p className="text-(length:--text-sm) font-medium">
-                          {formatDecimalBytes(totalBytes)}
+                          {formatTraffic(totalBytes)}
                         </p>
                         <p className="text-text-muted">
-                          ↓ {formatDecimalBytes(node.rx_bytes)} / ↑{' '}
-                          {formatDecimalBytes(node.tx_bytes)}
+                          ↓ {formatTraffic(node.rx_bytes)} / ↑ {formatTraffic(node.tx_bytes)}
                         </p>
                       </div>
                       <ChevronRight
@@ -241,10 +242,11 @@ export function TrafficPanel({
           label={title}
           data={points}
           series={series}
-          unit="GB"
           height={210}
+          minYSpan={4}
           categoryLabel="日期"
-          formatValue={(value) => value.toFixed(2)}
+          formatValue={(value) => formatBytes(value)}
+          formatTick={formatBytes}
           emptyLabel={traffic ? '此时间范围暂无流量记录' : '流量尚未读取'}
         />
       )}

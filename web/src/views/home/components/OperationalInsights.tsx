@@ -6,10 +6,10 @@ import { Badge } from '@/components/arc/badge/badge';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { formatBytes } from '@/utils/byte-units';
 import {
   clientFormatLabel,
   formatCompactTime,
-  formatDecimalBytes,
   protocolMeta,
   taskStateMeta,
 } from './overview-format';
@@ -403,9 +403,9 @@ export function OperationalInsights({
                           ) : null}
                         </div>
                         <span className="shrink-0 text-text-secondary tabular-nums">
-                          {formatDecimalBytes(member.used_bytes)}
+                          {formatBytes(member.used_bytes)}
                           {member.limit_bytes > 0
-                            ? ` / ${formatDecimalBytes(member.limit_bytes)}`
+                            ? ` / ${formatBytes(member.limit_bytes)}`
                             : ' / 不限'}
                         </span>
                       </div>
@@ -488,7 +488,7 @@ export function OperationalInsights({
                 近 24 小时订阅拉取{members.fetches_24h_partial ? '（部分）' : ''}
               </span>
               <span className="font-medium">
-                {members.fetches_24h} 次 / 累计 {formatDecimalBytes(members.total_used_bytes)}
+                {members.fetches_24h} 次 / 累计 {formatBytes(members.total_used_bytes)}
               </span>
             </div>
             {members.clients.length > 0 && (

@@ -134,15 +134,18 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 				sum += p.value
 			}
 			v := sum / float64(len(points))
-			d := Decision{Rule: r, At: at, Value: v, High: v > r.Threshold, Normal: v <= r.Threshold}
+			factor := float64(max(1, r.thresholdByteFactor()))
+			threshold := r.Threshold * factor
+			d := Decision{Rule: r, At: at, Value: v, High: v > threshold, Normal: v <= threshold}
 			if r.Mode == "all" {
-				d.High = low > r.Threshold
-				d.Normal = high <= r.Threshold
+				d.High = low > threshold
+				d.Normal = high <= threshold
 				d.Value = low
 				if d.Normal {
 					d.Value = high
 				}
 			}
+			d.Value /= factor
 			state := "mixed"
 			if d.High {
 				state = "high"
@@ -244,7 +247,7 @@ func networkRates(f *v1.TelemetryFast) (float64, float64) {
 			tx += *i.TXBytesPerSecond
 		}
 	}
-	return rx / 1e6, tx / 1e6
+	return rx, tx
 }
 func monthly(r Rule, f *v1.TelemetryFast, c *v1.TelemetryTrafficSettings, now time.Time) (Decision, bool) {
 	t := f.Traffic
@@ -264,7 +267,7 @@ func monthly(r Rule, f *v1.TelemetryFast, c *v1.TelemetryTrafficSettings, now ti
 		}
 		used.Add(used, new(big.Int).SetUint64(*t.TXBytes))
 	}
-	denominator := big.NewInt(1000000000)
+	denominator := big.NewInt(r.thresholdByteFactor())
 	if r.Mode == "percent" {
 		quota, ok := new(big.Int).SetString(c.QuotaBytes, 10)
 		if !ok || quota.Sign() <= 0 {
