@@ -8629,7 +8629,7 @@ components:
 info:
   description: Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. Subscription downloads and member portals use an independent bearer token in the path. Keep credentials out of query strings and logs.
   title: Viorka M0 API
-  version: 0.4.0
+  version: 0.4.1
 openapi: 3.1.0
 paths:
   /api/v1/agents/challenge:
