@@ -7,6 +7,31 @@ import (
 	"time"
 )
 
+func TestOfflineBatchPrioritizesMissingHeartbeat(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	if err := s.InitSettings(ctx, "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	// Fill one batch with expired heartbeats plus one node with no heartbeat.
+	_, err := s.db.Exec(`WITH RECURSIVE seq(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM seq WHERE i<100)
+		INSERT INTO nodes(id,name,kind,state,created_at,last_seen_at)
+		SELECT 'old-'||i,'old','vps','online',?,? FROM seq`, now(), at(time.Now().Add(-time.Hour)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO nodes(id,name,kind,state,created_at) VALUES('missing','missing','vps','online',?)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.ExpireOffline(ctx, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	node, err := s.Node(ctx, "missing")
+	if err != nil || node.State != "offline" {
+		t.Fatalf("node without heartbeat: state=%q err=%v", node.State, err)
+	}
+}
+
 func TestOfflineWindowAndRecovery(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()

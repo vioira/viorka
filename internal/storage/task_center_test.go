@@ -14,7 +14,7 @@ import (
 
 func TestTaskCenterPaginationMetadataAndSummary(t *testing.T) {
 	ctx := context.Background()
-	s, err := Open(ctx, filepath.Join(t.TempDir(), "db"))
+	s, err := openRepositoryTestStore(t, filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -34,7 +34,7 @@ func (s *Store) ExpireOffline(ctx context.Context, current time.Time) error {
 	cutoff := at(current.Add(-time.Duration(seconds) * time.Second))
 	nodes, err := updatePresence(ctx, tx, `UPDATE nodes SET state='offline',outage_since=?,offline_alert_since=?
       WHERE state='online' AND (last_seen_at IS NULL OR last_seen_at<?) AND id IN
-      (SELECT id FROM nodes WHERE state='online' AND (last_seen_at IS NULL OR last_seen_at<?) ORDER BY last_seen_at,id LIMIT 100)
+      (SELECT id FROM nodes WHERE state='online' AND (last_seen_at IS NULL OR last_seen_at<?) ORDER BY last_seen_at NULLS FIRST,id LIMIT 100)
       RETURNING id`, at(current), since, cutoff, cutoff)
 	if err != nil {
 		return err

@@ -13,7 +13,11 @@ import (
 
 func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview, error) {
 	out := inventory.Overview{Attention: []inventory.OverviewAttention{}}
-	err := s.db.QueryRowContext(ctx, `SELECT count(*),coalesce(sum(state='online'),0),coalesce(sum(state='offline'),0),coalesce(sum(state='pending'),0),coalesce(sum(state='disabled'),0) FROM nodes`).Scan(&out.Nodes, &out.Online, &out.Offline, &out.Pending, &out.Disabled)
+	err := s.db.QueryRowContext(ctx, `SELECT count(*),
+ count(*) FILTER (WHERE state='online'),
+ count(*) FILTER (WHERE state='offline'),
+ count(*) FILTER (WHERE state='pending'),
+ count(*) FILTER (WHERE state='disabled') FROM nodes`).Scan(&out.Nodes, &out.Online, &out.Offline, &out.Pending, &out.Disabled)
 	if err != nil {
 		return out, err
 	}

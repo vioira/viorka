@@ -471,7 +471,9 @@ func (s *Store) taskSummaryWindow(ctx context.Context) (scheduler.Summary, time.
 	var first string
 	until := time.Now().UTC()
 	result := scheduler.Summary{Since: at(until.Add(-24 * time.Hour)), Until: at(until)}
-	err := s.db.QueryRowContext(ctx, `SELECT coalesce(min(created_at),''),count(*),coalesce(sum(state='succeeded'),0),coalesce(sum(state='failed'),0),(SELECT count(*) FROM tasks WHERE state IN ('queued','dispatched','accepted','running')) FROM tasks WHERE created_at>=? AND created_at<=?`, result.Since, result.Until).Scan(&first, &result.Total, &result.Succeeded, &result.Failed, &result.Active)
+	err := s.db.QueryRowContext(ctx, `SELECT coalesce(min(created_at),''),count(*),
+ count(*) FILTER (WHERE state='succeeded'),
+ count(*) FILTER (WHERE state='failed'),(SELECT count(*) FROM tasks WHERE state IN ('queued','dispatched','accepted','running')) FROM tasks WHERE created_at>=? AND created_at<=?`, result.Since, result.Until).Scan(&first, &result.Total, &result.Succeeded, &result.Failed, &result.Active)
 	if err != nil {
 		return scheduler.Summary{}, time.Time{}, err
 	}
