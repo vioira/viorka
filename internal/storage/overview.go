@@ -3,17 +3,37 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"errors"
+	"fmt"
+	"math"
 	"math/big"
 	"reflect"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+const overviewDay = 24 * time.Hour
+
 func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview, error) {
-	out := inventory.Overview{Attention: []inventory.OverviewAttention{}}
-	err := s.db.QueryRowContext(ctx, `SELECT count(*),
+	nowTime := time.Now().UTC()
+	out := inventory.Overview{
+		Attention:   []inventory.OverviewAttention{},
+		Protocols:   []inventory.OverviewProtocolCount{},
+		RecentTasks: []inventory.OverviewTaskItem{},
+	}
+	var actorRole string
+	err := s.db.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND disabled=0`, actor).Scan(&actorRole)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return out, err
+	}
+	isAdmin := actorRole == "admin"
+
+	err = s.db.QueryRowContext(ctx, `SELECT count(*),
  count(*) FILTER (WHERE state='online'),
  count(*) FILTER (WHERE state='offline'),
  count(*) FILTER (WHERE state='pending'),
@@ -25,38 +45,58 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 	if err != nil {
 		return out, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name FROM nodes WHERE state='offline' ORDER BY id LIMIT 5`)
+
+	// Offline nodes attention
+	rows, err := s.db.QueryContext(ctx, `SELECT id,name,coalesce(last_seen_at,'') FROM nodes WHERE state='offline' ORDER BY id LIMIT 5`)
 	if err != nil {
 		return out, err
 	}
 	for rows.Next() {
-		var id, name string
-		if err = rows.Scan(&id, &name); err != nil {
+		var id, name, lastSeen string
+		if err = rows.Scan(&id, &name, &lastSeen); err != nil {
 			rows.Close()
 			return out, err
 		}
-		out.Attention = append(out.Attention, inventory.OverviewAttention{NodeID: id, Title: name + " 离线", Detail: "节点上的服务状态待确认", Tone: "danger"})
+		out.AddAttention(inventory.OverviewAttention{
+			NodeID:     id,
+			Title:      name + " 离线",
+			Detail:     "节点上的服务状态待确认",
+			Tone:       "danger",
+			Category:   "node",
+			Route:      "/nodes/" + id,
+			OccurredAt: lastSeen,
+		})
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
 		return out, err
 	}
+
+	// Authorized engines, protocol breakdown, and sync status
+	protocolCounts := map[string]int{}
 	rows, err = s.db.QueryContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.disabled=0 AND (u.role='admin' OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=e.node_id))) ORDER BY e.node_id,e.id`, actor)
 	if err != nil {
 		return out, err
 	}
-	defer rows.Close()
 	for rows.Next() {
 		e, err := scanEngine(rows)
 		if err != nil {
+			rows.Close()
 			return out, err
 		}
 		count := 0
 		for _, service := range e.Draft.Services {
-			if !service.PendingDelete {
-				count++
+			if service.PendingDelete {
+				continue
 			}
+			count++
+			if e.Name == "realm" {
+				protocolCounts["realm"]++
+				continue
+			}
+			proto := normalizeOverviewProtocol(service.Protocol)
+			protocolCounts[proto]++
 		}
 		out.Services += count
 		synced := e.SyncState == "synced" && e.PublishedDraft != nil && reflect.DeepEqual(e.Draft.Services, e.PublishedDraft.Services) && reflect.DeepEqual(e.Draft.Routing, e.PublishedDraft.Routing)
@@ -67,7 +107,7 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 		} else {
 			out.PendingServices += count
 		}
-		if !synced && count > 0 && len(out.Attention) < 10 {
+		if !synced && count > 0 {
 			title, detail, tone := "配置待同步", "当前草稿尚未全部应用到节点", "warning"
 			if e.SyncState == "failed" {
 				title, detail, tone = "配置同步失败", "请进入节点查看同步状态并重试", "danger"
@@ -75,10 +115,477 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 			if e.SyncState == "syncing" {
 				title, detail = "配置同步中", "等待 Agent 执行结果"
 			}
-			out.Attention = append(out.Attention, inventory.OverviewAttention{NodeID: e.NodeID, Title: e.Name + " " + title, Detail: detail, Tone: tone})
+			out.AddAttention(inventory.OverviewAttention{
+				NodeID:   e.NodeID,
+				Title:    e.Name + " " + title,
+				Detail:   detail,
+				Tone:     tone,
+				Category: "service",
+				Route:    "/nodes/" + e.NodeID + "?tab=engines",
+			})
 		}
 	}
-	return out, rows.Err()
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return out, err
+	}
+	for proto, count := range protocolCounts {
+		if count > 0 {
+			out.Protocols = append(out.Protocols, inventory.OverviewProtocolCount{Protocol: proto, Count: count})
+		}
+	}
+	slices.SortFunc(out.Protocols, func(a, b inventory.OverviewProtocolCount) int {
+		if a.Count != b.Count {
+			return b.Count - a.Count
+		}
+		return strings.Compare(a.Protocol, b.Protocol)
+	})
+
+	// Relay routes health (authorized engines only)
+	if err = s.overviewRelays(ctx, actor, &out); err != nil {
+		return out, err
+	}
+
+	// Certificates lifecycle (authorized or admin)
+	if err = s.overviewCertificates(ctx, actor, isAdmin, nowTime, &out); err != nil {
+		return out, err
+	}
+
+	// Agent versions & node billing expiry
+	if err = s.overviewAgentsAndBilling(ctx, nowTime, &out); err != nil {
+		return out, err
+	}
+
+	// Recent tasks (all authenticated users)
+	if err = s.overviewRecentTasks(ctx, &out); err != nil {
+		return out, err
+	}
+
+	// Admin-only: members quota summary + recent audit logs
+	if isAdmin {
+		if err = s.overviewMembers(ctx, nowTime, &out); err != nil {
+			return out, err
+		}
+		if err = s.overviewRecentAudit(ctx, &out); err != nil {
+			return out, err
+		}
+	}
+
+	return out, nil
+}
+
+func normalizeOverviewProtocol(p string) string {
+	switch strings.ToLower(strings.TrimSpace(p)) {
+	case "", "vless":
+		return "vless"
+	case "hysteria2":
+		return "hysteria2"
+	case "tuic":
+		return "tuic"
+	case "shadowsocks":
+		return "shadowsocks"
+	case "socks5":
+		return "socks5"
+	case "http":
+		return "http"
+	case "tcp", "udp", "realm":
+		return "realm"
+	default:
+		return "other"
+	}
+}
+
+func (s *Store) overviewRelays(ctx context.Context, actor string, out *inventory.Overview) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT r.id,e.node_id,coalesce(json_extract(r.draft_json,'$.name'),''),
+ r.target_revision,r.confirmed_revision,r.stopped_at,coalesce(q.state,''),coalesce(q.checked_at,''),`+relayReadLanding+relayReadFrom+`
+ LEFT JOIN relay_public_probes q ON q.route_id=r.id AND q.revision=r.target_revision AND q.epoch=r.verify_after
+ WHERE r.deleted=0 AND `+relayReadAccess+` ORDER BY r.id`, actor)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, nodeID, name, stoppedAt, probeState, probeAt string
+		var targetRev, confirmedRev int64
+		var canReadLanding bool
+		if err = rows.Scan(&id, &nodeID, &name, &targetRev, &confirmedRev, &stoppedAt, &probeState, &probeAt, &canReadLanding); err != nil {
+			return err
+		}
+		out.Relays.Total++
+		if stoppedAt != "" {
+			out.Relays.Stopped++
+			continue
+		}
+		if !canReadLanding {
+			out.Relays.Pending++
+			continue
+		}
+		switch {
+		case probeState == "passed" && confirmedRev == targetRev:
+			out.Relays.Passed++
+		case probeState == "failed":
+			// A failed probe clears confirmed_revision but remains the current result.
+			out.Relays.Failed++
+			if name == "" {
+				name = id
+			}
+			if out.Relays.Note == "" {
+				out.Relays.Note = name + " 公网探测失败"
+			}
+			out.AddAttention(inventory.OverviewAttention{
+				NodeID:     nodeID,
+				Title:      "中转 " + name + " 探测失败",
+				Detail:     "公网连通性探测未通过，请检查入口与落地状态",
+				Tone:       "danger",
+				Category:   "service",
+				Route:      "/proxy/relays",
+				OccurredAt: probeAt,
+			})
+		default:
+			out.Relays.Pending++
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) overviewCertificates(ctx context.Context, actor string, isAdmin bool, nowTime time.Time, out *inventory.Overview) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.name, v.not_after, coalesce(c.last_scan_error,''), coalesce(c.last_scanned_at,'')
+ FROM certificates c JOIN certificate_versions v ON v.certificate_id=c.id AND v.version=c.latest_version
+ WHERE v.revoked_at='' AND (?=1 OR EXISTS(SELECT 1 FROM certificate_node_grants g JOIN engine_node_grants a ON a.node_id=g.node_id WHERE g.certificate_id=c.id AND a.user_id=?))
+ ORDER BY v.not_after ASC, c.id ASC`, isAdmin, actor)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, notAfter, scanErr, scannedAt string
+		if err = rows.Scan(&id, &name, &notAfter, &scanErr, &scannedAt); err != nil {
+			return err
+		}
+		out.Certificates.Total++
+		if scanErr != "" {
+			out.Certificates.ScanErrorCount++
+			out.AddAttention(inventory.OverviewAttention{
+				Title:      "证书 " + name + " 目录扫描失败",
+				Detail:     "最近一次自动扫描异常，请前往证书页核查",
+				Tone:       "warning",
+				Category:   "lifecycle",
+				Route:      "/proxy/certificates",
+				OccurredAt: scannedAt,
+			})
+		}
+		expiry, parseErr := time.Parse(time.RFC3339Nano, notAfter)
+		if parseErr != nil {
+			continue
+		}
+		remaining := expiry.Sub(nowTime)
+		days := int64(remaining / overviewDay)
+		if remaining < 0 && remaining%overviewDay != 0 {
+			days--
+		}
+		nearest := out.Certificates.NearestDays == nil || days < *out.Certificates.NearestDays
+		if nearest {
+			out.Certificates.NearestDays = &days
+			out.Certificates.NearestName = name
+		}
+		const warningWindow = 14 * overviewDay
+		out.ScheduleChange(nowTime, expiry.Add(-warningWindow))
+		out.ScheduleChange(nowTime, expiry)
+		if days > 0 && (nearest || remaining <= warningWindow) {
+			// A floored day count decrements just after crossing the whole-day boundary.
+			out.ScheduleChange(nowTime, nowTime.Add(remaining%overviewDay+time.Nanosecond))
+		}
+		if remaining <= 0 {
+			out.Certificates.Expired++
+			out.Certificates.ExpiringSoon++
+			out.AddAttention(inventory.OverviewAttention{
+				Title:      "证书 " + name + " 已过期",
+				Detail:     "请立即上传或续签新版本证书并下发到关联节点",
+				Tone:       "danger",
+				Category:   "lifecycle",
+				Route:      "/proxy/certificates",
+				OccurredAt: notAfter,
+			})
+		} else if remaining <= warningWindow {
+			out.Certificates.ExpiringSoon++
+			detail := "不足 1 天到期，请提前续签"
+			if days > 0 {
+				detail = fmt.Sprintf("剩余 %d 天到期，请提前续签", days)
+			}
+			out.AddAttention(inventory.OverviewAttention{
+				Title:      "证书 " + name + " 即将过期",
+				Detail:     detail,
+				Tone:       "warning",
+				Category:   "lifecycle",
+				Route:      "/proxy/certificates",
+				OccurredAt: notAfter,
+			})
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Store) overviewAgentsAndBilling(ctx context.Context, nowTime time.Time, out *inventory.Overview) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT n.id, n.name, n.state, coalesce(n.agent_version,''), coalesce(n.rental_expires_at,''),
+ coalesce(a.version,''), coalesce(a.sha256,''), coalesce(a.checked_at,'')
+ FROM nodes n LEFT JOIN agent_release_assets a ON a.arch=n.arch
+ WHERE n.state!='disabled' ORDER BY n.id`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, name, state, currentVer, rentalExp, targetVer, targetSHA, checkedAt string
+		if err = rows.Scan(&id, &name, &state, &currentVer, &rentalExp, &targetVer, &targetSHA, &checkedAt); err != nil {
+			return err
+		}
+		if state == "online" || state == "offline" {
+			out.Agents.Total++
+			u := v1.AgentUpdate{Version: targetVer, SHA256: targetSHA}
+			checked, parseErr := time.Parse(time.RFC3339Nano, checkedAt)
+			freshUntil := checked.Add(agentReleaseMaxAge)
+			if parseErr == nil && u.Valid() && freshUntil.After(nowTime) {
+				out.ScheduleChange(nowTime, freshUntil)
+				if out.Agents.LatestVersion == "" || u.NewerThan(out.Agents.LatestVersion) {
+					out.Agents.LatestVersion = u.Version
+				}
+				if _, parseErr := v1.ParseReleaseVersion(currentVer); parseErr == nil {
+					if u.NewerThan(currentVer) {
+						out.Agents.Updatable++
+					} else {
+						out.Agents.UpToDate++
+					}
+				}
+			}
+		}
+		expiry, parseErr := time.Parse(time.RFC3339Nano, rentalExp)
+		if parseErr != nil {
+			continue
+		}
+		const warningWindow = 7 * overviewDay
+		out.ScheduleChange(nowTime, expiry.Add(-warningWindow))
+		out.ScheduleChange(nowTime, expiry)
+		out.Billing.TrackedNodes++
+		remaining := expiry.Sub(nowTime)
+		if remaining > warningWindow {
+			continue
+		}
+		out.Billing.Expiring7d++
+		attention := inventory.OverviewAttention{
+			NodeID:     id,
+			Category:   "lifecycle",
+			Route:      "/nodes/" + id,
+			OccurredAt: rentalExp,
+		}
+		if remaining <= 0 {
+			out.Billing.Expired++
+			attention.Title = name + " 续费已到期"
+			attention.Detail = "节点租期已过，请确认机房续费状态并更新到期时间"
+			attention.Tone = "danger"
+		} else {
+			days := (remaining-1)/overviewDay + 1
+			out.ScheduleChange(nowTime, expiry.Add(-(days-1)*overviewDay))
+			attention.Title = name + " 即将到期"
+			attention.Detail = fmt.Sprintf("节点租期剩余约 %d 天，请及时处理续费", days)
+			attention.Tone = "warning"
+		}
+		out.AddAttention(attention)
+	}
+	return rows.Err()
+}
+
+func (s *Store) overviewRecentTasks(ctx context.Context, out *inventory.Overview) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.node_id, n.name, t.task_type, t.state, t.updated_at
+ FROM tasks t JOIN nodes n ON n.id=t.node_id
+ ORDER BY t.updated_at DESC, t.id DESC LIMIT 5`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item inventory.OverviewTaskItem
+		if err = rows.Scan(&item.ID, &item.NodeID, &item.NodeName, &item.Operation, &item.State, &item.UpdatedAt); err != nil {
+			return err
+		}
+		out.RecentTasks = append(out.RecentTasks, item)
+	}
+	return rows.Err()
+}
+
+func (s *Store) overviewRecentAudit(ctx context.Context, out *inventory.Overview) error {
+	rows, err := s.db.QueryContext(ctx, `SELECT a.id, COALESCE(u.username,a.actor_id,'系统'), a.action, a.resource_type, COALESCE(a.resource_id,''), a.created_at
+ FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id
+ ORDER BY a.created_at DESC, a.id DESC LIMIT 5`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	items := []inventory.OverviewAuditItem{}
+	for rows.Next() {
+		var item inventory.OverviewAuditItem
+		if err = rows.Scan(&item.ID, &item.Actor, &item.Action, &item.ResourceType, &item.ResourceID, &item.CreatedAt); err != nil {
+			return err
+		}
+		items = append(items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	out.RecentAudit = items
+	return nil
+}
+
+func (s *Store) overviewMembers(ctx context.Context, nowTime time.Time, out *inventory.Overview) error {
+	summary := &inventory.OverviewMemberSummary{
+		Clients:    []inventory.OverviewClientFormatCount{},
+		TopMembers: []inventory.OverviewMemberQuotaItem{},
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT u.id, u.username, u.disabled,
+ coalesce(s.id,''), coalesce(s.token_hash,''),
+ coalesce(sq.limit_bytes,0), coalesce(sq.used_bytes,0), coalesce(sq.reset_day,1), coalesce(sq.expires_at,''), coalesce(sq.period_start,''),
+ coalesce(rq.limit_bytes,0), coalesce(rq.used_bytes,0), coalesce(rq.reset_day,1), coalesce(rq.expires_at,''), coalesce(rq.period_start,''),
+ (SELECT count(*) FROM relay_routes r WHERE r.deleted=0 AND r.quota_user_id=u.id),
+ (SELECT count(*) FROM shared_user_grants g WHERE g.user_id=u.id AND g.linked=1 AND (g.last_error!='' OR g.restore_pending=1 OR g.observed_version<g.version))
+ FROM users u
+ LEFT JOIN subscriptions s ON s.user_id=u.id
+ LEFT JOIN user_quotas sq ON sq.user_id=u.id AND sq.kind='subscription'
+ LEFT JOIN user_quotas rq ON rq.user_id=u.id AND rq.kind='relay'
+ WHERE u.role='member' ORDER BY u.id`)
+	if err != nil {
+		return err
+	}
+	type candidate struct {
+		item  inventory.OverviewMemberQuotaItem
+		ratio float64
+	}
+	var candidates []candidate
+	for rows.Next() {
+		var id, username, subID, tokenHash string
+		var disabled bool
+		var subQ, relayQ auth.MemberQuota
+		var subStart, relayStart string
+		var relayCount, pendingCount int
+		if err = rows.Scan(&id, &username, &disabled,
+			&subID, &tokenHash,
+			&subQ.LimitBytes, &subQ.UsedBytes, &subQ.ResetDay, &subQ.ExpiresAt, &subStart,
+			&relayQ.LimitBytes, &relayQ.UsedBytes, &relayQ.ResetDay, &relayQ.ExpiresAt, &relayStart,
+			&relayCount, &pendingCount); err != nil {
+			rows.Close()
+			return err
+		}
+		applyMemberQuotaPeriod(&subQ, subStart, nowTime)
+		applyMemberQuotaPeriod(&relayQ, relayStart, nowTime)
+		summary.Total++
+		summary.TotalUsed += subQ.UsedBytes + relayQ.UsedBytes
+
+		hasSub := subID != ""
+		revoked := hasSub && tokenHash == ""
+		cat := classifyMemberCategory(disabled, subQ, relayQ, relayCount, hasSub, revoked, pendingCount, 0)
+		switch cat {
+		case "healthy":
+			summary.Healthy++
+		case "quota":
+			summary.Quota++
+		case "attention":
+			summary.Attention++
+		default:
+			summary.Inactive++
+		}
+
+		// Pick the highest-pressure quota bucket for this active member
+		if !disabled {
+			primary := subQ
+			kind := "subscription"
+			if relayCount > 0 && quotaPressure(relayQ) > quotaPressure(subQ) {
+				primary = relayQ
+				kind = "relay"
+			}
+			ratio := quotaPressure(primary)
+			if primary.UsedBytes > 0 || primary.LimitBytes > 0 || primary.Status != "active" {
+				candidates = append(candidates, candidate{
+					item: inventory.OverviewMemberQuotaItem{
+						ID:         id,
+						Username:   username,
+						UsedBytes:  primary.UsedBytes,
+						LimitBytes: primary.LimitBytes,
+						Status:     primary.Status,
+						Kind:       kind,
+					},
+					ratio: ratio,
+				})
+			}
+			if primary.Status == "exhausted" {
+				out.AddAttention(inventory.OverviewAttention{
+					Title:    "成员 " + username + " 流量已耗尽",
+					Detail:   "当前计费周期已达限额，服务已自动限制",
+					Tone:     "danger",
+					Category: "member",
+					Route:    "/subscriptions",
+				})
+			} else if primary.Status == "expired" {
+				out.AddAttention(inventory.OverviewAttention{
+					Title:    "成员 " + username + " 配额已过期",
+					Detail:   "成员有效期已截止，请确认是否续期",
+					Tone:     "danger",
+					Category: "member",
+					Route:    "/subscriptions",
+				})
+			} else if primary.LimitBytes > 0 && ratio >= 0.9 {
+				out.AddAttention(inventory.OverviewAttention{
+					Title:    fmt.Sprintf("成员 %s 配额使用率 %.0f%%", username, math.Min(ratio*100, 100)),
+					Detail:   "已接近周期限额阈值，建议关注或扩容",
+					Tone:     "warning",
+					Category: "member",
+					Route:    "/subscriptions",
+				})
+			}
+		}
+	}
+	err = rows.Err()
+	rows.Close()
+	if err != nil {
+		return err
+	}
+
+	slices.SortFunc(candidates, func(a, b candidate) int {
+		if a.ratio != b.ratio {
+			if a.ratio > b.ratio {
+				return -1
+			}
+			return 1
+		}
+		if a.item.UsedBytes != b.item.UsedBytes {
+			if a.item.UsedBytes > b.item.UsedBytes {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a.item.Username, b.item.Username)
+	})
+	if len(candidates) > 5 {
+		candidates = candidates[:5]
+	}
+	for _, c := range candidates {
+		summary.TopMembers = append(summary.TopMembers, c.item)
+	}
+
+	if err = s.overviewSubscriptionFetches(ctx, nowTime, out, summary); err != nil {
+		return err
+	}
+
+	out.Members = summary
+	return nil
+}
+
+func quotaPressure(q auth.MemberQuota) float64 {
+	if q.Status == "expired" || q.Status == "exhausted" {
+		return 1.1
+	}
+	if q.LimitBytes > 0 {
+		return float64(q.UsedBytes) / float64(q.LimitBytes)
+	}
+	return 0
 }
 
 // Resetting registration replaces enrollment_used_at. Retained daily ledgers
@@ -118,7 +625,14 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 	local := now.In(loc)
 	end := time.Date(local.Year(), local.Month(), local.Day()+1, 0, 0, 0, 0, loc)
 	start := end.AddDate(0, 0, -days)
-	out := inventory.OverviewTraffic{NextChange: end, Start: start.UTC().Format(time.RFC3339), End: now.UTC().Format(time.RFC3339), Timezone: loc.String(), Points: make([]inventory.OverviewTrafficPoint, days)}
+	out := inventory.OverviewTraffic{
+		NextChange: end,
+		Start:      start.UTC().Format(time.RFC3339),
+		End:        now.UTC().Format(time.RFC3339),
+		Timezone:   loc.String(),
+		Points:     make([]inventory.OverviewTrafficPoint, days),
+		TopNodes:   []inventory.OverviewTrafficNode{},
+	}
 	snapshot, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
@@ -133,6 +647,11 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		rx, tx big.Int
 		nodes  map[string]bool
 	}
+	type nodeTotal struct {
+		id, name, country, state string
+		rx, tx, sum              big.Int
+	}
+	nodeTotals := map[string]*nodeTotal{}
 	buckets := make([]bucket, days)
 	dates := map[string]int{}
 	for i := range out.Points {
@@ -141,23 +660,36 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		dates[date] = i
 		buckets[i].nodes = map[string]bool{}
 	}
-	rows, err := snapshot.QueryContext(ctx, `SELECT d.node_id,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.quality FROM node_daily_traffic d JOIN nodes n ON n.id=d.node_id WHERE n.state IN ('online','offline') AND d.day_start>=? AND d.day_start<=? AND `+latestDailyTraffic+` ORDER BY d.day_start,d.node_id`, start.UnixMilli(), now.UnixMilli())
+	rows, err := snapshot.QueryContext(ctx, `SELECT d.node_id,n.name,n.geo_country_code,n.state,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.quality FROM node_daily_traffic d JOIN nodes n ON n.id=d.node_id WHERE n.state IN ('online','offline') AND d.day_start>=? AND d.day_start<=? AND `+latestDailyTraffic+` ORDER BY d.day_start,d.node_id`, start.UnixMilli(), now.UnixMilli())
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var node string
-		var at, endAt, rx, tx, sampled, quality int64
-		if err = rows.Scan(&node, &at, &endAt, &rx, &tx, &sampled, &quality); err != nil {
+		var node, name, country, state string
+		var atMs, endAt, rxVal, txVal, sampled, quality int64
+		if err = rows.Scan(&node, &name, &country, &state, &atMs, &endAt, &rxVal, &txVal, &sampled, &quality); err != nil {
 			return out, err
 		}
-		i := dates[time.UnixMilli(at).In(loc).Format("2006-01-02")]
+		i := dates[time.UnixMilli(atMs).In(loc).Format("2006-01-02")]
 		b := &buckets[i]
 		p := &out.Points[i]
-		b.rx.Add(&b.rx, big.NewInt(rx))
-		b.tx.Add(&b.tx, big.NewInt(tx))
+		rxBig := big.NewInt(rxVal)
+		txBig := big.NewInt(txVal)
+		b.rx.Add(&b.rx, rxBig)
+		b.tx.Add(&b.tx, txBig)
 		b.nodes[node] = true
+
+		nt := nodeTotals[node]
+		if nt == nil {
+			nt = &nodeTotal{id: node, name: name, country: country, state: state}
+			nodeTotals[node] = nt
+		}
+		nt.rx.Add(&nt.rx, rxBig)
+		nt.tx.Add(&nt.tx, txBig)
+		nt.sum.Add(&nt.sum, rxBig)
+		nt.sum.Add(&nt.sum, txBig)
+
 		p.Partial = p.Partial || uint64(quality)&v1.DailyTrafficHistoryGap != 0 || (endAt <= now.UnixMilli() && sampled < endAt) || (endAt > now.UnixMilli() && now.Sub(time.UnixMilli(sampled)) > 5*time.Minute)
 		// Both freshness and the local calendar window can change without a write.
 		if endAt > now.UnixMilli() {
@@ -199,6 +731,33 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 	if any {
 		a, b := rx.String(), tx.String()
 		out.RX, out.TX = &a, &b
+	}
+
+	// Build Top 5 traffic nodes sorted by rx + tx descending
+	ranked := make([]*nodeTotal, 0, len(nodeTotals))
+	for _, nt := range nodeTotals {
+		if nt.sum.Sign() > 0 {
+			ranked = append(ranked, nt)
+		}
+	}
+	slices.SortFunc(ranked, func(a, b *nodeTotal) int {
+		if cmp := b.sum.Cmp(&a.sum); cmp != 0 {
+			return cmp
+		}
+		return strings.Compare(a.id, b.id)
+	})
+	if len(ranked) > 5 {
+		ranked = ranked[:5]
+	}
+	for _, nt := range ranked {
+		out.TopNodes = append(out.TopNodes, inventory.OverviewTrafficNode{
+			NodeID:      nt.id,
+			Name:        nt.name,
+			CountryCode: nt.country,
+			State:       nt.state,
+			RX:          nt.rx.String(),
+			TX:          nt.tx.String(),
+		})
 	}
 	return out, nil
 }

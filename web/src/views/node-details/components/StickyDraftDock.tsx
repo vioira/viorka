@@ -44,7 +44,10 @@ export default function StickyDraftDock({
   if (!dirty) return null;
 
   return (
-    <aside aria-label="引擎草稿" className="fixed inset-x-0 bottom-4 z-40 mx-auto max-w-xl px-4">
+    <aside
+      aria-label="引擎草稿"
+      className="fixed inset-x-0 bottom-[calc(var(--mobile-dock-offset,0px)+0.75rem)] z-40 mx-auto max-w-xl px-4 lg:bottom-4"
+    >
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-(--radius-panel) border-[1px] border-border bg-surface p-3 shadow-floating">
         <p className="flex items-center gap-2 text-(length:--text-sm) font-medium" role="status">
           <span className="size-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />

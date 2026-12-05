@@ -3,9 +3,10 @@ package httpapi
 import (
 	"context"
 	"reflect"
+	"slices"
 	"time"
 
-	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/realtime"
 )
 
@@ -67,7 +68,15 @@ func (o *browserOverview) change(c realtime.Change) {
 	switch c.Kind {
 	case "nodes", "node":
 		o.stats.dirty, o.traffic.dirty = true, true
-	case "tasks", "engines", "metrics", "telemetry_settings", "telemetry_settings_result":
+	case "metrics", "telemetry_settings", "telemetry_settings_result":
+		o.stats.dirty = true
+		data, ok := o.traffic.previous.(inventory.OverviewTraffic)
+		if !ok || c.NodeID == "" || slices.ContainsFunc(data.TopNodes, func(node inventory.OverviewTrafficNode) bool {
+			return node.NodeID == c.NodeID
+		}) {
+			o.traffic.dirty = true
+		}
+	case "tasks", "engines", "certificate.updated", "certificate.scan.completed", "certificate.alerts.updated", "notifications", "settings", "subscription.access", "agent.releases":
 		o.stats.dirty = true
 	case "history":
 		if c.DailyTraffic {
@@ -113,13 +122,9 @@ func (o *browserOverview) send(ctx context.Context, a *api, actor string, send f
 		}
 	}
 	if o.traffic.due(now) && (!initialOnly || o.traffic.next.IsZero()) {
-		repo, ok := a.Nodes.(overviewRepository)
 		o.traffic.dirty, o.traffic.next, o.traffic.expires = false, now.Add(time.Minute), time.Time{}
-		if !ok {
-			return o.traffic.publish(send, "overview_traffic", o.sub.TrafficGeneration, nil, nil, proxy.ErrUnavailable)
-		}
 		query, cancel := context.WithTimeout(ctx, 5*time.Second)
-		data, err := repo.OverviewTraffic(query, overviewDays[o.sub.Range], o.loc, now)
+		data, err := a.readOverviewTraffic(query, overviewDays[o.sub.Range], o.loc, now)
 		cancel()
 		o.traffic.expires = data.NextChange
 		value := data

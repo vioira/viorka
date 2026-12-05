@@ -259,26 +259,32 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	return r, &node, nil
 }
 
+const relayReadFrom = ` FROM relay_routes r
+	JOIN engines e ON e.id=r.engine_id JOIN engines l ON l.id=r.landing_engine_id
+	JOIN users u ON u.id=? AND u.disabled=0
+	LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision
+	LEFT JOIN engine_node_grants entry_grant ON entry_grant.user_id=u.id AND entry_grant.node_id=e.node_id`
+
+const relayReadLanding = `(u.role='admin' OR (
+	EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=l.node_id AND g.can_export=1)
+	AND (p.route_id IS NULL OR EXISTS(SELECT 1 FROM engines old_landing JOIN engine_node_grants g
+		ON g.node_id=old_landing.node_id AND g.user_id=u.id AND g.can_export=1
+		WHERE old_landing.id=json_extract(p.path_json,'$.landing_engine_id')))))`
+
+// Entry managers can retain access to clean up a route after losing landing access.
+const relayReadAccess = `(u.role='admin' OR (entry_grant.user_id IS NOT NULL
+	AND ((u.role='operator' AND entry_grant.can_manage=1) OR ` + relayReadLanding + `)))`
+
 func (s *Store) RelayRoutes(ctx context.Context, actor, landing, service, entry, after string) ([]proxy.RelayRoute, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM relay_routes r
-		JOIN engines e ON e.id=r.engine_id JOIN engines l ON l.id=r.landing_engine_id
-		JOIN users u ON u.id=? AND u.disabled=0
-		LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision
+	rows, err := tx.QueryContext(ctx, `SELECT r.id`+relayReadFrom+`
 		WHERE r.deleted=0 AND r.id>? AND (?='' OR r.engine_id=?)
 		AND (?='' OR r.landing_engine_id=?) AND (?='' OR r.landing_service_id=?)
-		AND (u.role='admin' OR EXISTS(SELECT 1 FROM engine_node_grants entry_grant
-			WHERE entry_grant.user_id=u.id AND entry_grant.node_id=e.node_id
-			AND ((u.role='operator' AND entry_grant.can_manage=1)
-				OR (EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=l.node_id AND g.can_export=1)
-				AND (p.route_id IS NULL OR EXISTS(SELECT 1 FROM engines old_landing JOIN engine_node_grants g
-					ON g.node_id=old_landing.node_id AND g.user_id=u.id AND g.can_export=1
-					WHERE old_landing.id=json_extract(p.path_json,'$.landing_engine_id')))))))
-		ORDER BY r.id LIMIT 50`, actor, after, entry, entry, landing, landing, service, service)
+		AND `+relayReadAccess+` ORDER BY r.id LIMIT 50`, actor, after, entry, entry, landing, landing, service, service)
 	if err != nil {
 		return nil, err
 	}

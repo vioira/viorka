@@ -12,6 +12,8 @@ import (
 type countingOverview struct {
 	inventory.Repository
 	stats, traffic, nodes int
+	top                   []inventory.OverviewTrafficNode
+	trafficExpiry         time.Time
 }
 
 func (r *countingOverview) Overview(context.Context, string) (inventory.Overview, error) {
@@ -20,7 +22,39 @@ func (r *countingOverview) Overview(context.Context, string) (inventory.Overview
 }
 func (r *countingOverview) OverviewTraffic(_ context.Context, days int, _ *time.Location, now time.Time) (inventory.OverviewTraffic, error) {
 	r.traffic++
-	return inventory.OverviewTraffic{ExpectedNodes: r.nodes, End: now.String(), Points: make([]inventory.OverviewTrafficPoint, days)}, nil
+	return inventory.OverviewTraffic{ExpectedNodes: r.nodes, End: now.String(), Points: make([]inventory.OverviewTrafficPoint, days), TopNodes: r.top, NextChange: r.trafficExpiry}, nil
+}
+
+func TestOverviewTrafficRankingRefreshesOnRelevantTelemetryAndExpiry(t *testing.T) {
+	start := time.Now()
+	repo := &countingOverview{top: []inventory.OverviewTrafficNode{{NodeID: "ranked"}}, trafficExpiry: start.Add(3 * time.Minute)}
+	a := &api{Dependencies: Dependencies{Nodes: repo}}
+	var o browserOverview
+	if !o.set(&browserOverviewSubscription{Generation: 1, TrafficGeneration: 1, Range: "week", Timezone: "UTC"}) {
+		t.Fatal("subscribe")
+	}
+	send := func(at time.Duration, wantTrafficReads int) {
+		t.Helper()
+		if !o.send(t.Context(), a, "viewer", func(browserFrame) bool { return true }, start.Add(at), false) || repo.traffic != wantTrafficReads {
+			t.Fatalf("at %v: got %d traffic queries, want %d", at, repo.traffic, wantTrafficReads)
+		}
+	}
+	send(0, 1)
+	o.change(realtime.Change{Kind: "metrics", NodeID: "other"})
+	send(time.Minute, 1)
+	o.change(realtime.Change{Kind: "metrics", NodeID: "ranked"})
+	send(time.Minute, 2)
+	o.change(realtime.Change{Kind: "telemetry_settings_result", NodeID: "ranked"})
+	send(time.Minute+time.Second, 2)
+	send(2*time.Minute, 3)
+	send(3*time.Minute, 4)
+	for _, kind := range []string{"agent.releases", "subscription.access"} {
+		o.stats.dirty, o.traffic.dirty = false, false
+		o.change(realtime.Change{Kind: kind})
+		if !o.stats.dirty || o.traffic.dirty {
+			t.Errorf("%s should refresh stats only", kind)
+		}
+	}
 }
 
 func TestOverviewThrottlesQueriesAndDeliversTrailingChanges(t *testing.T) {

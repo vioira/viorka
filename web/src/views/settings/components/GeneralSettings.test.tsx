@@ -146,6 +146,10 @@ describe('GeneralSettings', () => {
     expect(listHtml).toContain('下移电信');
     expect(listHtml).toContain('端口 :443');
     expect(listHtml).toContain('默认端口');
+    // Arc Button/Badge use unlayered CSS module display: inline-flex, so responsive hiding must use !important.
+    expect(listHtml).toContain('sm:hidden!');
+    expect(listHtml).toContain('max-sm:hidden!');
+    expect(listHtml).not.toMatch(/class="[^"]*_(?:button|badge)_[^"]*\b(?:sm:hidden|hidden)(?!!)/);
   });
 });
 

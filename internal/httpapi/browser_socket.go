@@ -100,6 +100,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		return err == nil && value.RealtimeUpdates
 	}
 	actor := session.User.ID
+	admin := session.User.Role == "admin"
 	metrics := browserMetrics{a: a}
 	var overviewWanted atomic.Bool
 	var tcpWanted atomic.Pointer[browserTCPHistorySubscription]
@@ -111,6 +112,12 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		if c.Kind == "tcp_history" {
 			wanted := tcpWanted.Load()
 			return wanted != nil && wanted.Node == c.NodeID
+		}
+		if c.Kind == "subscription.access" {
+			return admin && overviewWanted.Load()
+		}
+		if c.Kind == "agent.releases" {
+			return overviewWanted.Load()
 		}
 		return c.UserID == "" || c.UserID == actor
 	})

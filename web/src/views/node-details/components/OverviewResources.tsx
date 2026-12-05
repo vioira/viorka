@@ -311,7 +311,7 @@ export default function OverviewResources({
         <ResourceSparkline points={cpuPoints} metric="cpu" value={cpu} />
       </Resource>
       <Resource
-        label="系统可见内存"
+        label="内存"
         icon={MemoryStick}
         color="var(--metric-memory)"
         value={ram === undefined ? '未知' : <AnimatedCounter value={ram} decimals={1} suffix="%" />}

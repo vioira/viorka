@@ -87,6 +87,7 @@ function PublishedRow({
   const displayLabel = displayNameFor(entry, node);
   const aliasError = validateAlias(entry.alias);
   const { publicGroup, privateGroup, publicTags } = splitNodeCategories(node?.categories);
+  const hasCategories = Boolean(publicGroup || privateGroup || publicTags.length > 0);
   const isNew = savedAlias === undefined;
   const isRenamed = !isNew && savedAlias !== entry.alias;
   const canResetAlias = Boolean(node && entry.alias !== node.name);
@@ -110,13 +111,17 @@ function PublishedRow({
       className={`relative grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-start gap-x-2 gap-y-2.5 bg-surface p-3 sm:gap-3 sm:px-3 sm:py-2.5 ${DESKTOP_COLS}`}
     >
       {/* Desktop Col 1: Drag handle + order / Mobile Row 1 Left: order + node identity */}
-      <div className="col-start-1 row-start-1 flex min-w-0 items-center sm:pt-0.5">
+      <div
+        className={`col-start-1 row-start-1 flex min-w-0 sm:min-h-(--control-height-md) sm:items-center ${
+          hasCategories ? 'items-start' : 'min-h-9 items-center'
+        }`}
+      >
         <Button
           type="button"
           size="sm"
           variant="ghost"
           disabled={reorderDisabled}
-          className="hidden touch-none cursor-grab px-1.5! active:cursor-grabbing sm:inline-flex"
+          className="touch-none cursor-grab px-1.5! active:cursor-grabbing max-sm:hidden!"
           aria-label={`调整 ${displayLabel} 顺序，当前位置 ${index + 1}，使用上下方向键移动`}
           title="拖拽排序，或按上下方向键移动"
           onPointerDown={(event) => {
@@ -143,8 +148,16 @@ function PublishedRow({
           <span className="text-(length:--text-xs) tabular-nums">{index + 1}</span>
         </Button>
 
-        <div className="flex min-w-0 flex-1 items-start gap-2 sm:hidden">
-          <span className="mt-0.5 inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-(--tooltip-radius) bg-surface-muted px-1.5 text-(length:--text-xs) font-medium text-foreground tabular-nums">
+        <div
+          className={`flex min-w-0 flex-1 gap-2 sm:hidden ${
+            hasCategories ? 'items-start' : 'items-center'
+          }`}
+        >
+          <span
+            className={`inline-flex h-6 min-w-6 shrink-0 items-center justify-center rounded-(--tooltip-radius) bg-surface-muted px-1.5 text-(length:--text-xs) font-medium text-foreground tabular-nums ${
+              hasCategories ? 'mt-0.5' : ''
+            }`}
+          >
             {index + 1}
           </span>
           <NodeIdentity
@@ -160,7 +173,13 @@ function PublishedRow({
       </div>
 
       {/* Desktop Col 2: Node identity */}
-      <div className="hidden min-w-0 sm:col-start-2 sm:row-start-1 sm:block sm:pt-1">
+      <div
+        className={`hidden min-w-0 sm:col-start-2 sm:row-start-1 ${
+          hasCategories
+            ? 'sm:block sm:pt-1'
+            : 'sm:flex sm:min-h-(--control-height-md) sm:items-center'
+        }`}
+      >
         <NodeIdentity
           entry={entry}
           node={node}
@@ -215,12 +234,12 @@ function PublishedRow({
       </div>
 
       {/* Mobile Row 1 Right / Desktop Col 4: Actions */}
-      <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1 sm:col-start-4 sm:row-start-1 sm:pt-0.5">
+      <div className="col-start-2 row-start-1 flex shrink-0 items-center justify-end gap-1 sm:col-start-4 sm:row-start-1 sm:min-h-(--control-height-md)">
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="size-9! p-0! sm:hidden"
+          className="size-9! p-0! sm:hidden!"
           aria-label={`上移 ${displayLabel}`}
           disabled={reorderDisabled || index === 0}
           onClick={() => onMove(index, index - 1, `上移至第 ${index} 位`)}
@@ -231,7 +250,7 @@ function PublishedRow({
           type="button"
           variant="ghost"
           size="sm"
-          className="size-9! p-0! sm:hidden"
+          className="size-9! p-0! sm:hidden!"
           aria-label={`下移 ${displayLabel}`}
           disabled={reorderDisabled || index === total - 1}
           onClick={() => onMove(index, index + 1, `下移至第 ${index + 2} 位`)}
@@ -242,7 +261,7 @@ function PublishedRow({
           type="button"
           variant="ghost"
           size="sm"
-          className="hidden size-9! p-0! sm:inline-flex"
+          className="size-9! p-0! max-sm:hidden!"
           title="移至首位"
           aria-label={`将 ${displayLabel} 移至首位`}
           disabled={reorderDisabled || index === 0}

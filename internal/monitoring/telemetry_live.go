@@ -13,6 +13,7 @@ import (
 const telemetryLiveBudget = 32 << 20
 const telemetryPointBudget = 1024 // conservative map/point overhead, in addition to encoded snapshot
 const tcpProbeTargetBudget = 512  // result, pointer and bounded host:port
+const overviewFastBudget = 512    // fixed fields, rates and bounded traffic quality strings
 
 type TelemetryLivePoint struct {
 	Group           string             `json:"group" enum:"fast,full"`
@@ -43,6 +44,7 @@ type telemetryLiveEntry struct {
 	settings             v1.TelemetrySettings
 	tcpProbes            *v1.TelemetryTCPProbeBatch
 	tcpProbesExpireAt    time.Time
+	overviewFast         overviewFastSample
 	activity             json.RawMessage // Private snapshot excluded from public and viewer metrics.
 	activityAt           time.Time
 }
@@ -97,6 +99,7 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 		next.groupSequence[0] = sample.Sequence
 		snapshot.Fast = telemetryFastView(sample)
 		snapshot.FastReceivedAt = now
+		next.overviewFast = makeOverviewFastSample(sample, settings, now)
 		if sample.Sequence <= floor[0] {
 			continue
 		}
@@ -169,6 +172,9 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 	}
 	next.snapshot = raw
 	next.bytes = len(raw) + len(next.activity) + len(next.points)*telemetryPointBudget
+	if snapshot.Fast != nil {
+		next.bytes += overviewFastBudget + len(next.overviewFast.trafficSettings.Interfaces)
+	}
 	if next.tcpProbes != nil {
 		next.bytes += 128 + len(next.tcpProbes.Targets)*tcpProbeTargetBudget
 	}

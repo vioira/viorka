@@ -4360,18 +4360,26 @@ components:
     Overview:
       additionalProperties: false
       properties:
+        agents:
+          $ref: "#/components/schemas/OverviewAgentSummary"
         attention:
           items:
             $ref: "#/components/schemas/OverviewAttention"
           type:
             - array
             - "null"
+        billing:
+          $ref: "#/components/schemas/OverviewBillingSummary"
+        certificates:
+          $ref: "#/components/schemas/OverviewCertificateSummary"
         disabled:
           format: int64
           type: integer
         failed_services:
           format: int64
           type: integer
+        members:
+          $ref: "#/components/schemas/OverviewMemberSummary"
         nodes:
           format: int64
           type: integer
@@ -4387,6 +4395,26 @@ components:
         pending_services:
           format: int64
           type: integer
+        protocols:
+          items:
+            $ref: "#/components/schemas/OverviewProtocolCount"
+          type:
+            - array
+            - "null"
+        recent_audit:
+          items:
+            $ref: "#/components/schemas/OverviewAuditItem"
+          type:
+            - array
+            - "null"
+        recent_tasks:
+          items:
+            $ref: "#/components/schemas/OverviewTaskItem"
+          type:
+            - array
+            - "null"
+        relays:
+          $ref: "#/components/schemas/OverviewRelaySummary"
         services:
           format: int64
           type: integer
@@ -4395,6 +4423,8 @@ components:
           type: integer
         tasks:
           $ref: "#/components/schemas/Summary"
+        throughput:
+          $ref: "#/components/schemas/OverviewThroughput"
       required:
         - nodes
         - online
@@ -4407,13 +4437,44 @@ components:
         - failed_services
         - tasks
         - attention
+        - protocols
+        - relays
+        - certificates
+        - agents
+        - billing
+        - recent_tasks
+      type: object
+    OverviewAgentSummary:
+      additionalProperties: false
+      properties:
+        latest_version:
+          type: string
+        total:
+          format: int64
+          type: integer
+        up_to_date:
+          format: int64
+          type: integer
+        updatable:
+          format: int64
+          type: integer
+      required:
+        - total
+        - up_to_date
+        - updatable
       type: object
     OverviewAttention:
       additionalProperties: false
       properties:
+        category:
+          type: string
         detail:
           type: string
         node_id:
+          type: string
+        occurred_at:
+          type: string
+        route:
           type: string
         title:
           type: string
@@ -4424,6 +4485,246 @@ components:
         - title
         - detail
         - tone
+      type: object
+    OverviewAuditItem:
+      additionalProperties: false
+      properties:
+        action:
+          type: string
+        action_label:
+          type: string
+        actor:
+          type: string
+        created_at:
+          type: string
+        id:
+          type: string
+        resource_id:
+          type: string
+        resource_type:
+          type: string
+      required:
+        - id
+        - actor
+        - action
+        - action_label
+        - resource_type
+        - resource_id
+        - created_at
+      type: object
+    OverviewBillingSummary:
+      additionalProperties: false
+      properties:
+        expired:
+          format: int64
+          type: integer
+        expiring_7d:
+          format: int64
+          type: integer
+        tracked_nodes:
+          format: int64
+          type: integer
+      required:
+        - tracked_nodes
+        - expiring_7d
+        - expired
+      type: object
+    OverviewCertificateSummary:
+      additionalProperties: false
+      properties:
+        expired:
+          format: int64
+          type: integer
+        expiring_soon:
+          format: int64
+          type: integer
+        nearest_days:
+          format: int64
+          type: integer
+        nearest_name:
+          type: string
+        scan_error_count:
+          format: int64
+          type: integer
+        total:
+          format: int64
+          type: integer
+      required:
+        - total
+        - expiring_soon
+        - expired
+        - scan_error_count
+      type: object
+    OverviewClientFormatCount:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        format:
+          type: string
+      required:
+        - format
+        - count
+      type: object
+    OverviewMemberQuotaItem:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        kind:
+          type: string
+        limit_bytes:
+          format: int64
+          type: integer
+        status:
+          type: string
+        used_bytes:
+          format: int64
+          type: integer
+        username:
+          type: string
+      required:
+        - id
+        - username
+        - used_bytes
+        - limit_bytes
+        - status
+        - kind
+      type: object
+    OverviewMemberSummary:
+      additionalProperties: false
+      properties:
+        attention:
+          format: int64
+          type: integer
+        clients:
+          items:
+            $ref: "#/components/schemas/OverviewClientFormatCount"
+          type:
+            - array
+            - "null"
+        fetches_24h:
+          format: int64
+          type: integer
+        fetches_24h_partial:
+          description: 升级或恢复后，24 小时窗口可能包含无法回补的时间段
+          type: boolean
+        healthy:
+          format: int64
+          type: integer
+        inactive:
+          format: int64
+          type: integer
+        quota:
+          format: int64
+          type: integer
+        top_members:
+          items:
+            $ref: "#/components/schemas/OverviewMemberQuotaItem"
+          type:
+            - array
+            - "null"
+        total:
+          format: int64
+          type: integer
+        total_used_bytes:
+          format: int64
+          type: integer
+      required:
+        - total
+        - healthy
+        - quota
+        - attention
+        - inactive
+        - total_used_bytes
+        - fetches_24h
+        - clients
+        - top_members
+      type: object
+    OverviewProtocolCount:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        protocol:
+          type: string
+      required:
+        - protocol
+        - count
+      type: object
+    OverviewRelaySummary:
+      additionalProperties: false
+      properties:
+        failed:
+          format: int64
+          type: integer
+        note:
+          type: string
+        passed:
+          format: int64
+          type: integer
+        pending:
+          format: int64
+          type: integer
+        stopped:
+          format: int64
+          type: integer
+        total:
+          format: int64
+          type: integer
+      required:
+        - total
+        - passed
+        - failed
+        - pending
+        - stopped
+      type: object
+    OverviewTaskItem:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        node_id:
+          type: string
+        node_name:
+          type: string
+        operation:
+          type: string
+        operation_name:
+          type: string
+        state:
+          type: string
+        updated_at:
+          type: string
+      required:
+        - id
+        - node_id
+        - node_name
+        - operation
+        - operation_name
+        - state
+        - updated_at
+      type: object
+    OverviewThroughput:
+      additionalProperties: false
+      properties:
+        online_nodes:
+          format: int64
+          type: integer
+        reporting_nodes:
+          format: int64
+          type: integer
+        rx_bytes_per_second:
+          format: double
+          type: number
+        tx_bytes_per_second:
+          format: double
+          type: number
+      required:
+        - reporting_nodes
+        - online_nodes
       type: object
     OverviewTraffic:
       additionalProperties: false
@@ -4449,6 +4750,12 @@ components:
           type: string
         timezone:
           type: string
+        top_nodes:
+          items:
+            $ref: "#/components/schemas/OverviewTrafficNode"
+          type:
+            - array
+            - "null"
         tx_bytes:
           type:
             - string
@@ -4462,6 +4769,38 @@ components:
         - tx_bytes
         - partial
         - points
+        - top_nodes
+      type: object
+    OverviewTrafficNode:
+      additionalProperties: false
+      properties:
+        country_code:
+          type: string
+        name:
+          type: string
+        node_id:
+          type: string
+        quota_estimated:
+          description: 用量包含账期边界的估算值
+          type: boolean
+        quota_limit_bytes:
+          description: 已配置的额度，0 表示未配置额度，缺失时配置未知
+          type: string
+        quota_used_bytes:
+          description: 本计费周期已采样的用量，缺失时用量未知
+          type: string
+        rx_bytes:
+          type: string
+        state:
+          type: string
+        tx_bytes:
+          type: string
+      required:
+        - node_id
+        - name
+        - state
+        - rx_bytes
+        - tx_bytes
       type: object
     OverviewTrafficPoint:
       additionalProperties: false

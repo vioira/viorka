@@ -197,7 +197,7 @@ export function BatchCategoryBar({
                   disabled={busy}
                   aria-label="退出批量选择"
                   onClick={onExitBatchMode}
-                  className="shrink-0 sm:hidden"
+                  className="shrink-0 sm:hidden!"
                 >
                   <X size={16} strokeWidth={1.75} aria-hidden="true" />
                 </Button>
@@ -315,7 +315,7 @@ export function BatchCategoryBar({
                       disabled={busy}
                       aria-label="退出批量选择"
                       onClick={onExitBatchMode}
-                      className="hidden shrink-0 sm:inline-flex"
+                      className="shrink-0 max-sm:hidden!"
                     >
                       <X size={15} strokeWidth={1.75} aria-hidden="true" />
                       退出

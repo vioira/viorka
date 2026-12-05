@@ -78,6 +78,25 @@ func (g *Gateway) ReadMetricSummaries(ctx context.Context, nodes []string) (map[
 	return values, nil
 }
 
+// ReadOverviewMetrics only uses current in-memory telemetry. The overview
+// already reads persisted daily traffic through its own aggregate query.
+func (g *Gateway) ReadOverviewMetrics(ctx context.Context, nodes []string, now time.Time) (map[string]monitoring.OverviewMetric, error) {
+	if g.telemetry == nil {
+		return nil, nil
+	}
+	values := make(map[string]monitoring.OverviewMetric, len(nodes))
+	for _, id := range nodes {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		g.mu.Lock()
+		realtime := g.telemetryStatus[id].mode == "realtime"
+		g.mu.Unlock()
+		values[id] = g.telemetry.OverviewMetric(id, now, realtime)
+	}
+	return values, nil
+}
+
 func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, summary bool, now time.Time, daily *v1.TelemetryDailyTraffic) (monitoring.LiveSnapshot, error) {
 	out := monitoring.LiveSnapshot{Snapshot: monitoring.Snapshot{Stale: true, History: []monitoring.Point{}}, Reset: true, Points: []monitoring.LivePoint{}}
 	if g.telemetry == nil {

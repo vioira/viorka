@@ -157,7 +157,7 @@ function TargetRow({
           size="sm"
           variant="ghost"
           disabled={reorderDisabled}
-          className="hidden touch-none cursor-grab px-1! active:cursor-grabbing sm:inline-flex"
+          className="touch-none cursor-grab px-1! active:cursor-grabbing max-sm:hidden!"
           aria-label={`调整${label}顺序，当前位置 ${index + 1}，使用上下方向键移动`}
           title="拖拽排序，或按上下方向键移动"
           onPointerDown={(event) => controls.start(event)}
@@ -176,7 +176,7 @@ function TargetRow({
         <Badge
           size="sm"
           tone={portBadgeTone(portMeta.kind)}
-          className="shrink-0 tabular-nums sm:hidden"
+          className="shrink-0 tabular-nums sm:hidden!"
         >
           {portMeta.label}
         </Badge>
@@ -191,7 +191,7 @@ function TargetRow({
           size="sm"
           variant="ghost"
           disabled={reorderDisabled || index === 0}
-          className="px-2! sm:hidden"
+          className="px-2! sm:hidden!"
           aria-label={`上移${label}`}
           onClick={() => moveBy(-1)}
         >
@@ -202,7 +202,7 @@ function TargetRow({
           size="sm"
           variant="ghost"
           disabled={reorderDisabled || index === rows.length - 1}
-          className="px-2! sm:hidden"
+          className="px-2! sm:hidden!"
           aria-label={`下移${label}`}
           onClick={() => moveBy(1)}
         >
@@ -258,7 +258,7 @@ function TargetRow({
         <Badge
           size="sm"
           tone={portBadgeTone(portMeta.kind)}
-          className="hidden shrink-0 tabular-nums sm:inline-flex"
+          className="shrink-0 tabular-nums max-sm:hidden!"
         >
           {portMeta.label}
         </Badge>

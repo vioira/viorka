@@ -13,6 +13,7 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
@@ -44,8 +45,9 @@ func safeSubscriptionUserAgent(userAgent, token string) string {
 func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, userAgent, rule, format, result string) error {
 	// Rendering runs outside the transaction. A rotation, revocation, or
 	// deletion that committed in the meantime invalidates this download.
+	accessed := time.Now()
 	inserted, err := tx.ExecContext(ctx, `INSERT INTO subscription_accesses(subscription_id,at,user_agent,rule_id,format,result)
-		SELECT s.id,?,?,?,?,? FROM subscriptions s WHERE s.id=? AND s.token_hash=?`, now(), userAgent, rule, format, result, id, tokenHash)
+		SELECT s.id,?,?,?,?,? FROM subscriptions s WHERE s.id=? AND s.token_hash=?`, at(accessed), userAgent, rule, format, result, id, tokenHash)
 	if err != nil {
 		return err
 	}
@@ -56,8 +58,13 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 	if count == 0 {
 		return subscription.ErrNotFound
 	}
-	_, err = tx.ExecContext(ctx, `DELETE FROM subscription_accesses WHERE subscription_id=? AND id NOT IN (SELECT id FROM subscription_accesses WHERE subscription_id=? ORDER BY id DESC LIMIT 20)`, id, id)
-	return err
+	if _, err = tx.ExecContext(ctx, `DELETE FROM subscription_accesses WHERE subscription_id=? AND id NOT IN (SELECT id FROM subscription_accesses WHERE subscription_id=? ORDER BY id DESC LIMIT 20)`, id, id); err != nil {
+		return err
+	}
+	if result == "ok" {
+		return recordSubscriptionFetchTx(ctx, tx, format, accessed)
+	}
+	return nil
 }
 
 // FetchSubscription authenticates the independent bearer token and checks the
@@ -187,7 +194,11 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if err = recordSubscriptionAccessTx(ctx, logTx, id, tokenHash, safeUA, ruleID, format, result); err != nil {
 		return subscription.Rendered{}, err
 	}
-	if err = logTx.Commit(); err != nil {
+	var changes []realtime.Change
+	if result == "ok" {
+		changes = append(changes, realtime.Change{Kind: "subscription.access"})
+	}
+	if err = s.commitChanges(logTx, changes...); err != nil {
 		return subscription.Rendered{}, err
 	}
 	if renderErr != nil {

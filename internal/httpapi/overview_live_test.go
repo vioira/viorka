@@ -1,0 +1,168 @@
+package httpapi
+
+import (
+	"encoding/json"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/gateway"
+	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/monitoring"
+	v1 "github.com/vioira/viorka/protocol/v1"
+)
+
+func overviewLiveFixture(t *testing.T, now time.Time) (*fixture, *api, *monitoring.TelemetryIngress) {
+	t.Helper()
+	store, err := openFixtureDB(t, t.Context(), filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	if err = store.Bootstrap(t.Context(), auth.User{ID: "user", Username: "admin", PasswordHash: "fixture", Role: "admin"}); err != nil {
+		t.Fatal(err)
+	}
+	agents := auth.NewAgents(store)
+	gate := gateway.New(store, agents)
+	t.Cleanup(gate.Close)
+	recorder, err := monitoring.NewTelemetryRecorder(t.Context(), store, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress := monitoring.NewTelemetryIngress(recorder)
+	gate.ConfigureTelemetry(ingress)
+	return &fixture{t: t, store: store, agents: agents, gate: gate}, &api{Dependencies: Dependencies{Nodes: store, Gateway: gate}}, ingress
+}
+
+func receiveOverviewFast(t *testing.T, ingress *monitoring.TelemetryIngress, node string, settings v1.TelemetrySettings, sample *v1.TelemetryFast, now time.Time) {
+	t.Helper()
+	session := strings.Repeat("a", 64)
+	if err := ingress.Activate(node, session, "overview", now.Add(time.Hour), settings, now); err != nil {
+		t.Fatal(err)
+	}
+	batch := v1.TelemetryBatch{
+		NodeID: node, RunID: "11111111-1111-4111-8111-111111111111", BatchID: "overview-1",
+		Fast: []*v1.TelemetryFast{sample}, Full: []*v1.TelemetryFull{}, PublicIp: []*v1.TelemetryPublicIP{},
+	}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := ingress.ReceiveWebSocket(t.Context(), node, session, "overview", raw, false, now)
+	if err != nil || receipt.AcceptedCount != 1 {
+		t.Fatalf("fast ingress receipt: %+v, %v", receipt, err)
+	}
+}
+
+func overviewFastSample(at time.Time) *v1.TelemetryFast {
+	return &v1.TelemetryFast{
+		Sequence: 1, SampledAt: at, ElapsedSeconds: 30, FilterRevision: strings.Repeat("a", 64),
+		Interfaces: []*v1.TelemetryInterface{},
+		Errors:     []string{"cpu_unavailable", "memory_unavailable", "uptime_unavailable", "sockets_unavailable", "traffic_unavailable"},
+	}
+}
+
+func TestOverviewLiveThroughputUsesFreshCompleteNodes(t *testing.T) {
+	now := time.Now().UTC().Truncate(time.Second)
+	f, a, ingress := overviewLiveFixture(t, now)
+	for _, name := range []string{"fresh", "zero", "stale", "partial", "offline"} {
+		node, _ := f.enroll()
+		if name != "offline" {
+			if err := f.store.Online(t.Context(), node, v1.Hello{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		at := now
+		if name == "stale" {
+			at = now.Add(-4 * time.Minute)
+		}
+		firstRX, firstTX := 123.0, 456.0
+		if name == "zero" {
+			firstRX, firstTX = 0, 0
+		}
+		sample := overviewFastSample(at)
+		sample.Interfaces = append(sample.Interfaces, &v1.TelemetryInterface{
+			Name: "eth0", Ifindex: 2, RXBytes: 2000, TXBytes: 3000,
+			RXBytesPerSecond: &firstRX, TXBytesPerSecond: &firstTX, Quality: []string{},
+		})
+		if name == "partial" {
+			sample.Interfaces = append(sample.Interfaces, &v1.TelemetryInterface{
+				Name: "eth1", Ifindex: 3, RXBytes: 500, TXBytes: 600, Quality: []string{"partial"},
+			})
+		}
+		receiveOverviewFast(t, ingress, node, v1.DefaultTelemetrySettings(), sample, now)
+	}
+	data, err := a.readOverview(t.Context(), "user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := data.Throughput
+	if got == nil || got.OnlineNodes != 4 || got.ReportingNodes != 2 || got.RXBytesPerSecond == nil || *got.RXBytesPerSecond != 123 || got.TXBytesPerSecond == nil || *got.TXBytesPerSecond != 456 {
+		t.Fatalf("wanted two complete samples with total 123/456 B/s: %+v", got)
+	}
+	if !data.NextChange.Equal(now.Add(3 * time.Minute)) {
+		t.Fatalf("overview should refresh at throughput expiry, got %v", data.NextChange)
+	}
+}
+
+func TestOverviewTrafficQuotaSettingsFreshnessAndEstimation(t *testing.T) {
+	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
+	f, a, ingress := overviewLiveFixture(t, now)
+	node, _ := f.enroll()
+	settings := v1.DefaultTelemetrySettings()
+	flow := v1.DefaultTrafficSettings()
+	flow.QuotaBytes, flow.BillingMode = "100", "outbound"
+	settings.Traffic = &flow
+	settings, err := f.store.SaveTelemetrySettings(t.Context(), "user", node, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	day := now.Truncate(24 * time.Hour)
+	if _, err = f.store.SaveDailyTraffic(t.Context(), node, []*v1.TelemetryDailyTraffic{{
+		DayStart: day, DayEnd: day.AddDate(0, 0, 1), SampledAt: now, Revision: 1, RXBytes: "30", TXBytes: "40",
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	check := func(at time.Time, limit, used string, estimated bool) inventory.OverviewTraffic {
+		t.Helper()
+		data, err := a.readOverviewTraffic(t.Context(), 1, time.UTC, at)
+		if err != nil || len(data.TopNodes) != 1 {
+			t.Fatalf("traffic ranking: %+v, %v", data, err)
+		}
+		got := data.TopNodes[0]
+		if got.QuotaLimitBytes == nil || *got.QuotaLimitBytes != limit || (got.QuotaUsedBytes != nil) != (used != "") || got.QuotaUsedBytes != nil && *got.QuotaUsedBytes != used || got.QuotaEstimated != estimated {
+			t.Errorf("quota at %v: %+v, want limit=%q used=%q estimated=%v", at, got, limit, used, estimated)
+		}
+		return data
+	}
+	check(now, "100", "", false)
+	month, _ := flow.Period(now)
+	rx, tx := uint64(30), uint64(105)
+	expires := now.Add(30 * time.Second)
+	sample := overviewFastSample(now)
+	sample.Errors = sample.Errors[:len(sample.Errors)-1]
+	sample.Traffic = &v1.TelemetryTraffic{
+		MonthStart: month, PeriodEnd: expires, FilterRevision: sample.FilterRevision,
+		RXBytes: &rx, TXBytes: &tx, Quality: []string{"boundary_estimated"},
+	}
+	receiveOverviewFast(t, ingress, node, settings, sample, now)
+	if data := check(now, "100", "105", true); !data.NextChange.Equal(expires) {
+		t.Errorf("traffic next change = %v, want %v", data.NextChange, expires)
+	}
+	check(expires, "100", "", false)
+	flow.QuotaBytes = "200"
+	settings.Traffic = &flow
+	settings, err = f.store.SaveTelemetrySettings(t.Context(), "user", node, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check(now, "200", "", false)
+	flow.QuotaBytes = "0"
+	settings.Traffic = &flow
+	if _, err = f.store.SaveTelemetrySettings(t.Context(), "user", node, settings); err != nil {
+		t.Fatal(err)
+	}
+	check(now, "0", "", false)
+}

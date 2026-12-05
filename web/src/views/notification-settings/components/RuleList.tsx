@@ -129,7 +129,7 @@ export default function RuleList({
           ))}
         </ul>
       )}
-      <div className="v-card">
+      <div className={rows.length ? 'v-card hidden md:block' : 'v-card'}>
         <DataTable
           caption="告警规则"
           rows={rows}

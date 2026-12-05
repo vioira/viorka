@@ -135,3 +135,91 @@ func TestOverviewTrafficCoverageByRegistrationDay(t *testing.T) {
 		}
 	}
 }
+
+func TestOverviewExtendedInsightsAndRBAC(t *testing.T) {
+	s := engineFixture(t)
+	ctx := context.Background()
+	saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{sampleService("svc", 443)}})
+	// Set billing expiry within 3 days and agent version older than latest release
+	soon := at(time.Now().UTC().Add(72 * time.Hour))
+	if _, err := s.db.Exec(`UPDATE nodes SET rental_expires_at=?, agent_version='v0.1.0', arch='amd64' WHERE id='node'`, soon); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{
+		"amd64": {Version: "v0.2.0", SHA256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},
+		"arm64": {Version: "v0.2.0", SHA256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// Add a member with near-limit quota
+	if _, err := s.db.Exec(`INSERT INTO users(id,username,password_hash,role,created_at,email,disabled) VALUES('m1','alice',NULL,'member',?, '', 0)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO subscriptions(id,user_id,owner_id,name,token_hash,mihomo_port,version,created_at,updated_at,token_encrypted) VALUES('sub1','m1','admin','alice sub','0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',7890,1,?,?,'enc')`, now(), now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO user_quotas(user_id,kind,limit_bytes,used_bytes,reset_day,expires_at,period_start) VALUES('m1','subscription',1000,950,1,'',?)`, time.Now().UTC().Format("2006-01")+"-01"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO subscription_fetch_counts(accessed_at,format,successes) VALUES(?,'mihomo',1)`, time.Now().Unix()); err != nil {
+		t.Fatal(err)
+	}
+
+	adminView, err := s.Overview(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(adminView.Protocols) != 1 || adminView.Protocols[0].Protocol != "vless" || adminView.Protocols[0].Count != 1 {
+		t.Fatalf("protocols: %+v", adminView.Protocols)
+	}
+	if adminView.Billing.TrackedNodes != 1 || adminView.Billing.Expiring7d != 1 || adminView.Billing.Expired != 0 {
+		t.Fatalf("billing: %+v", adminView.Billing)
+	}
+	if adminView.Agents.Total != 2 || adminView.Agents.Updatable != 1 || adminView.Agents.LatestVersion != "v0.2.0" {
+		t.Fatalf("agents: %+v", adminView.Agents)
+	}
+	if adminView.Members == nil || adminView.Members.Total != 1 || adminView.Members.Fetches24h != 1 || len(adminView.Members.TopMembers) != 1 || adminView.Members.TopMembers[0].Username != "alice" {
+		t.Fatalf("members: %+v", adminView.Members)
+	}
+	if adminView.RecentAudit == nil {
+		t.Fatalf("expected recent_audit for admin")
+	}
+
+	// Viewer must NOT receive admin-only Members or RecentAudit
+	viewerView, err := s.Overview(ctx, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if viewerView.Members != nil || viewerView.RecentAudit != nil {
+		t.Fatalf("admin-only fields leaked to viewer: members=%+v audit=%+v", viewerView.Members, viewerView.RecentAudit)
+	}
+	if len(viewerView.Protocols) != 0 {
+		t.Fatalf("ungranted protocols leaked to viewer: %+v", viewerView.Protocols)
+	}
+}
+
+func TestOverviewTrafficTopNodes(t *testing.T) {
+	s := engineFixture(t)
+	ctx := context.Background()
+	nowTime := time.Date(2026, 11, 13, 12, 0, 0, 0, time.UTC)
+	start := nowTime.Truncate(24 * time.Hour)
+	if _, err := s.db.Exec(`UPDATE nodes SET enrollment_used_at=?, geo_country_code='JP' WHERE id='node'`, at(start)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE nodes SET enrollment_used_at=?, geo_country_code='SG' WHERE id='other'`, at(start)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveDailyTraffic(ctx, "node", []*v1.TelemetryDailyTraffic{{DayStart: start, DayEnd: start.AddDate(0, 0, 1), SampledAt: nowTime, Revision: 1, RXBytes: "100", TXBytes: "50"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.SaveDailyTraffic(ctx, "other", []*v1.TelemetryDailyTraffic{{DayStart: start, DayEnd: start.AddDate(0, 0, 1), SampledAt: nowTime, Revision: 1, RXBytes: "500", TXBytes: "300"}}); err != nil {
+		t.Fatal(err)
+	}
+	res, err := s.OverviewTraffic(ctx, 1, time.UTC, nowTime)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.TopNodes) != 2 || res.TopNodes[0].NodeID != "other" || res.TopNodes[0].CountryCode != "SG" || res.TopNodes[0].RX != "500" || res.TopNodes[1].NodeID != "node" {
+		t.Fatalf("top nodes: %+v", res.TopNodes)
+	}
+}

@@ -14,19 +14,22 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+const agentReleaseMaxAge = 2 * time.Hour
+
 func (s *Store) SaveAgentReleases(ctx context.Context, assets map[string]v1.AgentUpdate) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
+	checkedAt := now()
 	for _, arch := range []string{"amd64", "arm64"} {
 		u := assets[arch]
-		if _, err = tx.ExecContext(ctx, `INSERT INTO agent_release_assets(arch,version,sha256,checked_at) VALUES(?,?,?,?) ON CONFLICT(arch) DO UPDATE SET version=excluded.version,sha256=excluded.sha256,checked_at=excluded.checked_at`, arch, u.Version, u.SHA256, now()); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO agent_release_assets(arch,version,sha256,checked_at) VALUES(?,?,?,?) ON CONFLICT(arch) DO UPDATE SET version=excluded.version,sha256=excluded.sha256,checked_at=excluded.checked_at`, arch, u.Version, u.SHA256, checkedAt); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	return s.commitChanges(tx, realtime.Change{Kind: "agent.releases"})
 }
 
 type updateQuery interface {
@@ -42,7 +45,7 @@ func agentStatus(ctx context.Context, q updateQuery, node string) (agentupdate.A
 	}
 	if u.Valid() {
 		s.Target = &u
-		s.Available = u.NewerThan(s.Current) && s.CheckedAt > at(time.Now().Add(-2*time.Hour))
+		s.Available = u.NewerThan(s.Current) && s.CheckedAt > at(time.Now().Add(-agentReleaseMaxAge))
 	}
 	return s, err
 }

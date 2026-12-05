@@ -154,5 +154,49 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('分组「内部分组」未公开');
     expect(html).toContain('请输入公开别名');
     expect(html).toContain('将 Tokyo Edge 的别名恢复为原名');
+    expect(html).toContain('sm:hidden!');
+    expect(html).toContain('max-sm:hidden!');
+  });
+
+  it('vertically centers uncategorized node rows within control height while keeping items-start for errors and categorized rows', () => {
+    const plainNode: NodeRecord = {
+      id: 'n3',
+      name: '华为云SG',
+      kind: 'vps',
+      state: 'online',
+      last_seen_at: '2026-11-25T00:00:00Z',
+      os: 'debian',
+      arch: 'amd64',
+      agent_version: '0.4.2',
+      location: { country_code: 'SG', subdivision: '', city: 'Singapore' },
+    };
+    const html = renderToStaticMarkup(
+      <StatusPublishedEditor
+        entries={[
+          { id: 'n3', alias: '' },
+          { id: 'n1', alias: '东京-01' },
+        ]}
+        nodeMap={new Map([...sampleNodes, plainNode].map((n) => [n.id, n]))}
+        savedAliasMap={new Map([['n1', '东京-01']])}
+        onlineCount={2}
+        disabled={false}
+        aliasInputRefs={{ current: new Map() }}
+        onOpenMobilePicker={vi.fn()}
+        onFocusFirstInvalid={vi.fn()}
+        onUpdateNode={vi.fn()}
+        onReorderNodes={vi.fn()}
+        onRemoveNode={vi.fn()}
+        onAddAllOnline={vi.fn()}
+        onSortByAlias={vi.fn()}
+        onSortOnlineFirst={vi.fn()}
+        onSortByGroup={vi.fn()}
+        onResetAliases={vi.fn()}
+        onClearAll={vi.fn()}
+      />,
+    );
+    expect(html).toContain('items-start');
+    expect(html).toContain('sm:flex sm:min-h-(--control-height-md) sm:items-center');
+    expect(html).toContain('sm:block sm:pt-1');
+    expect(html).toContain('min-h-9 items-center');
   });
 });

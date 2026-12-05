@@ -25,6 +25,41 @@ func (s *Store) NodeTelemetrySettings(ctx context.Context, node string) (invento
 	return readTelemetrySettings(ctx, s.db, node)
 }
 
+// TrafficSettingsForNodes reads persisted settings even when no Agent has
+// negotiated telemetry since startup.
+func (s *Store) TrafficSettingsForNodes(ctx context.Context, nodes []string) (map[string]v1.TelemetryTrafficSettings, error) {
+	out := make(map[string]v1.TelemetryTrafficSettings, len(nodes))
+	if len(nodes) == 0 {
+		return out, nil
+	}
+	args := make([]any, len(nodes))
+	for i, node := range nodes {
+		args[i] = node
+	}
+	rows, err := s.db.QueryContext(ctx, `SELECT n.id,COALESCE(t.traffic_json,'null') FROM nodes n
+ LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id IN (`+placeholders(len(args))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, raw string
+		if err = rows.Scan(&id, &raw); err != nil {
+			return nil, err
+		}
+		var traffic *v1.TelemetryTrafficSettings
+		if err = json.Unmarshal([]byte(raw), &traffic); err != nil {
+			return nil, err
+		}
+		if traffic == nil {
+			out[id] = v1.DefaultTrafficSettings()
+		} else {
+			out[id] = *traffic
+		}
+	}
+	return out, rows.Err()
+}
+
 func readTelemetrySettings(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, node string) (inventory.NodeTelemetrySettings, error) {

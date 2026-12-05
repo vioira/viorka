@@ -1,0 +1,185 @@
+package storage
+
+import (
+	"errors"
+	"path/filepath"
+	"reflect"
+	"testing"
+	"time"
+
+	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/realtime"
+	"github.com/vioira/viorka/internal/subscription"
+)
+
+func TestOverviewSubscriptionFetchCounts(t *testing.T) {
+	s, edit := publishedSubscriptionFixture(t)
+	ctx := t.Context()
+	item, token, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	updates := s.Events().Subscribe(func(change realtime.Change) bool {
+		return change.Kind == "subscription.access"
+	})
+	defer updates.Close()
+
+	expired := time.Now().Add(-subscriptionFetchWindow - time.Minute).Unix()
+	if _, err = s.db.Exec(`INSERT INTO subscription_fetch_counts(accessed_at,format,successes) VALUES(?,'mihomo',10)`, expired); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 21 {
+		format := subscription.Mihomo
+		if i%3 == 0 {
+			format = subscription.SingBox
+		}
+		if _, err = s.FetchSubscription(ctx, token, "test", format); err != nil {
+			t.Fatal(err)
+		}
+		changes, reset := updates.Drain()
+		if reset || len(changes) != 1 || changes[0] != (realtime.Change{Kind: "subscription.access"}) {
+			t.Fatalf("download %d did not publish an anonymous invalidation: %+v", i, changes)
+		}
+	}
+	for range 20 {
+		if _, err = s.FetchSubscription(ctx, token, "unrecognized", ""); !errors.Is(err, subscription.ErrUnsupported) {
+			t.Fatalf("expected failed download: %v", err)
+		}
+	}
+	if changes, reset := updates.Drain(); reset || len(changes) != 0 {
+		t.Fatalf("failed downloads changed successful fetches: %+v", changes)
+	}
+	logs, err := s.SubscriptionAccess(ctx, "admin", item.ID)
+	if err != nil || len(logs) != 20 {
+		t.Fatalf("bounded access log: %d %v", len(logs), err)
+	}
+	for _, log := range logs {
+		if log.Result != "unrecognized" {
+			t.Fatalf("expected failures to displace the successful detail records: %+v", logs)
+		}
+	}
+	var pruned bool
+	if err = s.db.QueryRow(`SELECT NOT EXISTS(SELECT 1 FROM subscription_fetch_counts WHERE accessed_at=?)`, expired).Scan(&pruned); err != nil || !pruned {
+		t.Fatalf("expired aggregate retained: %v %v", pruned, err)
+	}
+
+	want := []inventory.OverviewClientFormatCount{
+		{Format: subscription.Mihomo, Count: 14},
+		{Format: subscription.SingBox, Count: 7},
+	}
+	checkOverview := func() {
+		t.Helper()
+		overview, err := s.Overview(ctx, "admin")
+		if err != nil || overview.Members == nil || overview.Members.Fetches24h != 21 || overview.Members.Fetches24hPartial || !reflect.DeepEqual(overview.Members.Clients, want) {
+			t.Fatalf("rolling fetches: %+v %v", overview.Members, err)
+		}
+	}
+	checkOverview()
+	if err = s.ClearSubscriptionAccess(ctx, "admin", item.ID); err != nil {
+		t.Fatal(err)
+	}
+	checkOverview()
+}
+
+func TestOverviewSubscriptionFetchWindow(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	clock := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
+	start := clock.Add(-subscriptionFetchWindow)
+	coverage := start.Add(time.Hour)
+	if _, err := s.db.Exec(`UPDATE subscription_fetch_coverage SET complete_since=? WHERE id=1`, coverage.Unix()); err != nil {
+		t.Fatal(err)
+	}
+	for _, bucket := range []struct {
+		when  time.Time
+		count int
+	}{
+		{start, 8},
+		{start.Add(time.Second), 2},
+		{clock, 4},
+		{clock.Add(2 * time.Hour), 16},
+	} {
+		if _, err := s.db.Exec(`INSERT INTO subscription_fetch_counts(accessed_at,format,successes) VALUES(?,'mihomo',?)`, bucket.when.Unix(), bucket.count); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(at time.Time, fetches int, partial bool, next time.Time) {
+		t.Helper()
+		var overview inventory.Overview
+		var members inventory.OverviewMemberSummary
+		err := s.overviewSubscriptionFetches(ctx, at, &overview, &members)
+		if err != nil || members.Fetches24h != fetches || members.Fetches24hPartial != partial || !overview.NextChange.Equal(next) {
+			t.Fatalf("at %v: members=%+v next=%v err=%v", at, members, overview.NextChange, err)
+		}
+	}
+	check(clock, 6, true, clock.Add(time.Second))
+	check(clock.Add(time.Second), 4, true, clock.Add(time.Hour))
+	check(clock.Add(time.Hour), 4, false, clock.Add(subscriptionFetchWindow))
+}
+
+func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
+	ctx := t.Context()
+	path := filepath.Join(t.TempDir(), "db")
+	s, err := openRepositoryTestStore(t, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	clock := time.Now().UTC()
+	if _, err = s.db.Exec(`
+		DROP TABLE subscription_fetch_counts; DROP TABLE subscription_fetch_coverage;
+		DELETE FROM schema_migrations WHERE version='0014_subscription_fetch_counts.up.sql';
+		INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','fixture'),('member','member',NULL,'member','fixture');
+		INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','member','admin','sub',7890,'fixture','fixture')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec(`INSERT INTO subscription_accesses(subscription_id,at,user_agent,rule_id,format,result) VALUES
+			('sub',?,'','','mihomo','ok'),('sub',?,'','','sing-box','ok'),('sub',?,'','','mihomo','no_services'),
+			('sub',?,'','','mihomo','ok'),('sub','now','','','mihomo','ok')`,
+		at(clock.Add(-time.Minute)), at(clock.Add(-time.Minute)), at(clock), at(clock.Add(-25*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if s.postgres {
+			err = s.migratePostgres(ctx)
+		} else {
+			err = s.migrate(ctx, path)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	overview, err := s.Overview(ctx, "admin")
+	if err != nil || overview.Members == nil || overview.Members.Fetches24h != 2 || !overview.Members.Fetches24hPartial {
+		t.Fatalf("legacy fetches should count once and remain marked partial: %+v %v", overview.Members, err)
+	}
+	// Simulate a snapshot made after enough time to have full coverage.
+	if _, err = s.db.Exec(`UPDATE subscription_fetch_coverage SET complete_since=0 WHERE id=1`); err != nil {
+		t.Fatal(err)
+	}
+	snapshot := filepath.Join(t.TempDir(), "snapshot.db")
+	if err = s.Backup(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateSnapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	beforeRestore := time.Now().Unix()
+	if err = PrepareRestoredSnapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateSnapshot(ctx, snapshot); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := snapshotDB(snapshot, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	var completeSince int64
+	var successes int
+	err = restored.QueryRow(`SELECT complete_since,(SELECT sum(successes) FROM subscription_fetch_counts) FROM subscription_fetch_coverage WHERE id=1`).Scan(&completeSince, &successes)
+	if err != nil || completeSince < beforeRestore || successes != 2 {
+		t.Fatalf("restored fetch coverage=%d, successes=%d, error=%v", completeSince, successes, err)
+	}
+}

@@ -197,7 +197,7 @@ describe('NodeOverview view', () => {
 
     // Preserved 4 resource cards
     expect(html).toContain('aria-label="CPU"');
-    expect(html).toContain('aria-label="系统可见内存"');
+    expect(html).toContain('aria-label="内存"');
     expect(html).toContain('aria-label="文件系统"');
     expect(html).toContain('aria-label="当月流量"');
 
