@@ -10,13 +10,15 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import QRCode from 'react-qr-code';
 import type { Session } from '@/api/auth';
 import {
   activateMemberSubscription,
   changeMemberSubscriptionLink,
+  claimRestoredMemberSubscription,
   clearMemberSubscriptionAccess,
+  deleteDisabledMember,
   getMemberSubscriptionLink,
   listMemberSubscriptionAccess,
   lockdownMemberSubscription,
@@ -31,6 +33,7 @@ import {
   setMemberStatus,
   setMemberTags,
   type UserQuota,
+  updateMemberProfile,
   updateMemberSubscription,
 } from '@/api/members';
 import { listRelays, type RelayRoute } from '@/api/relays';
@@ -65,7 +68,9 @@ import { accessResultTone, unavailableReasonLabel } from './service-meta';
 export type MemberWorkspaceTab = 'grants' | 'quota' | 'security' | 'access';
 
 type ConfirmState =
+  | { kind: 'claim-restored'; version: number }
   | { kind: 'disable' }
+  | { kind: 'delete'; version: number }
   | { kind: 'rotate-grant'; grant: MemberGrantView }
   | { kind: 'unlink-grant'; grant: MemberGrantView }
   | { kind: 'rotate-link' }
@@ -82,6 +87,7 @@ interface Props {
   allTags: MemberTag[];
   onUpdated: (next: MemberDetail) => void;
   onReloadList: () => void;
+  onDeleted: () => void;
 }
 
 function quotaTone(status: UserQuota['status']): BadgeTone {
@@ -112,12 +118,40 @@ export default function MemberWorkspace({
   allTags,
   onUpdated,
   onReloadList,
+  onDeleted,
 }: Props) {
   const { toast } = useToastStack();
   const { copy } = useCopyFeedback();
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+
+  const profileForm = useId();
+  const [profile, setProfile] = useState<{
+    username: string;
+    email: string;
+    version: number;
+  } | null>(null);
+
+  async function saveProfile() {
+    if (!profile || busy) return;
+    setBusy(true);
+    try {
+      const next = await updateMemberProfile(session, member.id, profile);
+      onUpdated(next);
+      setProfile(null);
+      toast({ id: 'member-profile-save', type: 'success', title: '已保存成员资料' });
+    } catch (error) {
+      toast({
+        id: 'member-profile-save',
+        type: 'error',
+        title: '未能保存成员资料',
+        description: error instanceof Error ? error.message : '请刷新后重试。',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
 
   // Quota editing state
   const [quotaVersion, setQuotaVersion] = useState<number | null>(null);
@@ -534,7 +568,17 @@ export default function MemberWorkspace({
     }
     setBusy(true);
     try {
-      if (confirm.kind === 'rotate-grant' && confirm.grant.grant_version) {
+      if (confirm.kind === 'delete') {
+        await deleteDisabledMember(session, member.id, confirm.version);
+        toast({ id: 'member-delete', type: 'success', title: '已删除成员' });
+        onDeleted();
+        return;
+      }
+      if (confirm.kind === 'claim-restored') {
+        onUpdated(await claimRestoredMemberSubscription(session, member.id, confirm.version));
+        onReloadList();
+        toast({ id: 'member-subscription-claim', type: 'success', title: '已接管订阅' });
+      } else if (confirm.kind === 'rotate-grant' && confirm.grant.grant_version) {
         await rotateMemberGrant(
           session,
           member.id,
@@ -654,6 +698,21 @@ export default function MemberWorkspace({
   const confirmDialogMeta = (() => {
     if (!confirm) return null;
     switch (confirm.kind) {
+      case 'claim-restored':
+        return {
+          title: `接管 ${member.username} 的订阅？`,
+          description:
+            '当前管理员将负责此订阅，恢复其服务分配。旧订阅链接已吊销，如需开放拉取，请另行签发新链接。',
+          label: '确认接管',
+          danger: true,
+        };
+      case 'delete':
+        return {
+          title: `删除成员 ${member.username}？`,
+          description: '个人订阅和服务分配将被移除，用户名可重新使用。此操作无法撤销。',
+          label: '删除成员',
+          danger: true,
+        };
       case 'disable':
         return {
           title: `禁用用户 ${member.username}？`,
@@ -781,6 +840,32 @@ export default function MemberWorkspace({
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={busy}
+              onClick={() =>
+                setProfile({
+                  username: member.username,
+                  email: member.email,
+                  version: member.version,
+                })
+              }
+            >
+              编辑资料
+            </Button>
+            {member.disabled && (
+              <Button
+                type="button"
+                size="sm"
+                variant="danger"
+                disabled={busy}
+                onClick={() => setConfirm({ kind: 'delete', version: member.version })}
+              >
+                删除成员
+              </Button>
+            )}
             {sub && !sub.revoked && !member.disabled && (
               <Button
                 type="button"
@@ -934,6 +1019,11 @@ export default function MemberWorkspace({
                               ? endpointText({ host: relay.public_host, port: relay.public_port })
                               : '尚无已确认公网入口'}
                           </p>
+                          {relay.landing_name && (
+                            <p className="break-words text-(length:--text-xs) text-text-secondary">
+                              落地服务 {relay.landing_name}
+                            </p>
+                          )}
                           {relay.reason && (
                             <p className="text-(length:--text-xs) text-(--danger)">
                               {unavailableReasonLabel(relay.reason)}
@@ -1141,7 +1231,22 @@ export default function MemberWorkspace({
 
         {tab === 'security' && (
           <div className="space-y-5">
-            {!sub ? (
+            {sub?.owner_retired ? (
+              <section className="v-card space-y-3" aria-label="订阅归属">
+                <h3 className="font-medium">订阅归属待接管</h3>
+                <p className="text-(length:--text-sm) text-text-secondary">
+                  此订阅来自恢复的备份，原负责人已被永久删除。接管后可重新签发订阅链接。
+                </p>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setConfirm({ kind: 'claim-restored', version: sub.version })}
+                >
+                  接管订阅
+                </Button>
+              </section>
+            ) : !sub ? (
               <div className="v-card py-8 text-center text-(length:--text-sm) text-text-secondary">
                 尚未开通个人订阅，开通后可查看链接并管理安全轮换。
               </div>
@@ -1555,6 +1660,57 @@ export default function MemberWorkspace({
         </DialogContent>
       </Dialog>
 
+      <Dialog
+        open={profile !== null}
+        onOpenChange={(open) => {
+          if (!open && !busy) setProfile(null);
+        }}
+      >
+        {profile && (
+          <DialogContent
+            title="编辑成员资料"
+            footer={
+              <>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={() => setProfile(null)}
+                >
+                  取消
+                </Button>
+                <Button type="submit" form={profileForm} loading={busy}>
+                  保存资料
+                </Button>
+              </>
+            }
+          >
+            <form
+              id={profileForm}
+              className="space-y-4"
+              onSubmit={(e) => {
+                e.preventDefault();
+                void saveProfile();
+              }}
+            >
+              <Input
+                label="用户名"
+                maxLength={64}
+                required
+                value={profile.username}
+                onChange={(e) => setProfile({ ...profile, username: e.target.value })}
+              />
+              <Input
+                label="邮箱"
+                type="email"
+                maxLength={254}
+                value={profile.email}
+                onChange={(e) => setProfile({ ...profile, email: e.target.value })}
+              />
+            </form>
+          </DialogContent>
+        )}
+      </Dialog>
       {/* Confirmation Dialog */}
       <Dialog
         open={confirm !== null}

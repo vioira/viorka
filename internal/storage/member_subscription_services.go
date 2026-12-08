@@ -76,12 +76,14 @@ func validateSubscriptionAssignmentTx(ctx context.Context, tx *sql.Tx, id string
 	return nil
 }
 
+const latestRelayPublicationRevision = `(SELECT max(applied.revision) FROM relay_publications applied JOIN tasks task ON task.id=applied.task_id
+			 WHERE applied.route_id=r.id AND task.state='succeeded')`
+
 const relayBillingPaths = `SELECT r.id,r.landing_engine_id AS engine_id,r.landing_service_id AS service_id FROM relay_routes r WHERE r.deleted=0
 		UNION SELECT r.id,json_extract(p.path_json,'$.landing_engine_id'),json_extract(p.path_json,'$.landing_service_id')
 		FROM relay_routes r JOIN relay_publications p ON p.route_id=r.id
 		WHERE r.deleted=0 AND p.operation='publish' AND p.revision IN (r.target_revision,r.confirmed_revision,
-			(SELECT max(applied.revision) FROM relay_publications applied JOIN tasks task ON task.id=applied.task_id
-			 WHERE applied.route_id=r.id AND task.state='succeeded'))`
+			` + latestRelayPublicationRevision + `)`
 
 const relayLandingOwners = `SELECT paths.id,q.engine_id,q.service_id,q.user_id,q.assigned_at
 	FROM (` + relayBillingPaths + `) paths JOIN relay_routes r ON r.id=paths.id JOIN quota_subscription_services q

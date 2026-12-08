@@ -14,12 +14,16 @@ import (
 )
 
 func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string, forExport bool) (proxy.RelayRoute, *subscription.ClientNode, error) {
+	return s.resolveRelayTx(ctx, tx, actor, id, forExport, false)
+}
+
+func (s *Store) resolveRelayTx(ctx context.Context, tx *sql.Tx, actor, id string, forExport, metadataOnly bool) (proxy.RelayRoute, *subscription.ClientNode, error) {
 	var r proxy.RelayRoute
-	var draftRaw, pathRaw, operation, landingNode, status, syncError string
+	var draftRaw, pathRaw, confirmation, operation, landingNode, status, syncError string
 	var isolated, admissionUnavailable, savedBlock, detached bool
 	var confirmed, absent, quotaRevision int64
 	var verifyAfter, reportedStatus string
-	err := tx.QueryRowContext(ctx, `SELECT r.quota_drain_user_id IS NOT NULL, ((r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND n.relay_admission_capable=0),EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id),r.confirmed_revision,r.quota_apply_revision,e.last_absent_revision,r.verify_after,n.state='online',coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,(n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched') FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id JOIN engines l ON l.id=r.landing_engine_id LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision LEFT JOIN tasks t ON t.id=p.task_id LEFT JOIN engine_targets et ON et.engine_id=e.id WHERE r.id=? AND r.deleted=0`, id).Scan(&detached, &admissionUnavailable, &savedBlock, &confirmed, &quotaRevision, &absent, &verifyAfter, &r.Online, &reportedStatus, &r.ID, &r.EntryNode, &r.EntryName, &draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.ObservedAt, &r.StoppedAt, &status, &landingNode, &r.ProbeCapable, &pathRaw, &operation, &r.TaskID, &r.TaskState, &r.TaskAt, &r.ErrorCode, &syncError, &isolated)
+	err := tx.QueryRowContext(ctx, `SELECT r.quota_drain_user_id IS NOT NULL, ((r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND n.relay_admission_capable=0),EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id),r.confirmed_revision,r.quota_apply_revision,e.last_absent_revision,r.verify_after,n.state='online',coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,(n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.landing_confirmation,''),coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched') FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id JOIN engines l ON l.id=r.landing_engine_id LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision LEFT JOIN tasks t ON t.id=p.task_id LEFT JOIN engine_targets et ON et.engine_id=e.id WHERE r.id=? AND r.deleted=0`, id).Scan(&detached, &admissionUnavailable, &savedBlock, &confirmed, &quotaRevision, &absent, &verifyAfter, &r.Online, &reportedStatus, &r.ID, &r.EntryNode, &r.EntryName, &draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.ObservedAt, &r.StoppedAt, &status, &landingNode, &r.ProbeCapable, &pathRaw, &confirmation, &operation, &r.TaskID, &r.TaskState, &r.TaskAt, &r.ErrorCode, &syncError, &isolated)
 	if errors.Is(err, sql.ErrNoRows) {
 		return r, nil, auth.ErrNotFound
 	}
@@ -44,7 +48,7 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	}
 	var pub relayPath
 	if pathRaw != "" {
-		if err = json.Unmarshal([]byte(pathRaw), &pub); err != nil {
+		if pub, err = confirmedRelayPath(pathRaw, confirmation); err != nil {
 			return r, nil, err
 		}
 	}
@@ -163,7 +167,7 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 	}
 	// The latest target can advance independently for another rule. Compare this
 	// rule's path, and require its own successful non-bypassed running apply.
-	target, err := s.readTarget(ctx, tx, draft.EngineID)
+	target, err := s.relayTargetStateTx(ctx, tx, draft.EngineID, id, metadataOnly)
 	if errors.Is(err, sql.ErrNoRows) {
 		r.Reason = "runtime_unconfirmed"
 		return r, nil, nil
@@ -172,19 +176,17 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 		return r, nil, err
 	}
 	matched := false
-	for _, svc := range target.Draft.Services {
+	for _, svc := range target.draft.Services {
 		if svc == pub.rule(id) {
 			matched = true
 			break
 		}
 	}
-	for _, svc := range target.Command.Services {
-		if svc.ID == id && (!svc.Enabled || svc.AdmissionBlocked) {
-			r.Reason = "quota_suspended"
-			return r, nil, nil
-		}
+	if target.blocked {
+		r.Reason = "quota_suspended"
+		return r, nil, nil
 	}
-	if quotaRevision > r.ObservedRevision || !matched && !restored || target.Command.RunIntent != "running" {
+	if quotaRevision > r.ObservedRevision || !matched && !restored || target.intent != "running" {
 		r.Reason = "runtime_unconfirmed"
 		return r, nil, nil
 	}
@@ -203,21 +205,38 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 		r.Reason = "probe_unconfirmed"
 		return r, nil, nil
 	}
-	current, node, err := relayLanding(ctx, s, tx, actor, pub.RelayEdit)
-	if errors.Is(err, proxy.ErrConflict) {
-		r.Reason = "landing_unavailable"
-		return r, nil, nil
-	}
-	if errors.Is(err, proxy.ErrInvalid) || errors.Is(err, proxy.ErrRelayLanding) {
-		r.Reason = "landing_changed"
-		return r, nil, nil
-	}
-	if err != nil {
-		return r, nil, err
-	}
-	if current.Fingerprint != pub.Fingerprint {
-		r.Reason = "landing_changed"
-		return r, nil, nil
+	var node subscription.ClientNode
+	if metadataOnly {
+		ok, err := publicRelayLandingMatches(ctx, tx, pub)
+		if err != nil {
+			return r, nil, err
+		}
+		if !ok {
+			r.Reason = "landing_changed"
+			return r, nil, nil
+		}
+	} else {
+		var current relayPath
+		current, node, err = relayLanding(ctx, s, tx, actor, pub.RelayEdit)
+		if errors.Is(err, proxy.ErrConflict) {
+			r.Reason = "landing_unavailable"
+			return r, nil, nil
+		}
+		if errors.Is(err, proxy.ErrInvalid) || errors.Is(err, proxy.ErrRelayLanding) {
+			r.Reason = "landing_changed"
+			return r, nil, nil
+		}
+		if err != nil {
+			return r, nil, err
+		}
+		if !pub.matchesLanding(current) {
+			if !forExport && !restored && pub.dialFingerprint() == current.dialFingerprint() {
+				r.CredentialReview = &proxy.RelayCredentialReview{DraftVersion: draft.Version, TargetRevision: effectiveRevision, LandingRevision: current.LandingRevision}
+			}
+			r.Reason = "landing_changed"
+			return r, nil, nil
+		}
+
 	}
 	r.PublicProbe, err = readPublicProbe(ctx, tx, id, effectiveRevision, verifyAfter)
 	if err != nil {
@@ -253,6 +272,9 @@ func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string,
 		r.PublicStale = time.Since(timestamp) > 24*time.Hour
 	}
 	r.Reason = "available"
+	if metadataOnly {
+		return r, nil, nil
+	}
 	node.Relay = true
 	node.ServiceRef = subscription.ServiceRef{NodeID: r.EntryNode, EngineID: pub.EngineID, ServiceID: id}
 	node.Host, node.Port, node.Name = pub.Public.Host, pub.Public.Port, r.EntryName+" / "+pub.Name
@@ -323,15 +345,15 @@ func (s *Store) rollbackRelayPath(ctx context.Context, tx *sql.Tx, id string, re
 	default:
 		return old, false, nil
 	}
-	var raw, snapshot string
-	err := tx.QueryRowContext(ctx, `SELECT p.path_json,o.public_snapshot FROM relay_publications p JOIN engine_operations o ON o.engine_id=? JOIN tasks t ON t.id=o.task_id WHERE p.route_id=? AND p.revision=? AND p.operation='publish' AND o.operation='engine.apply' AND t.state='succeeded' AND NOT EXISTS(SELECT 1 FROM engine_operations b WHERE b.engine_id=o.engine_id AND b.active=1) ORDER BY o.revision DESC LIMIT 1`, next.EngineID, id, revision).Scan(&raw, &snapshot)
+	var raw, confirmation, snapshot string
+	err := tx.QueryRowContext(ctx, `SELECT p.path_json,p.landing_confirmation,o.public_snapshot FROM relay_publications p JOIN engine_operations o ON o.engine_id=? JOIN tasks t ON t.id=o.task_id WHERE p.route_id=? AND p.revision=? AND p.operation='publish' AND o.operation='engine.apply' AND t.state='succeeded' AND NOT EXISTS(SELECT 1 FROM engine_operations b WHERE b.engine_id=o.engine_id AND b.active=1) ORDER BY o.revision DESC LIMIT 1`, next.EngineID, id, revision).Scan(&raw, &confirmation, &snapshot)
 	if errors.Is(err, sql.ErrNoRows) {
 		return old, false, nil
 	}
 	if err != nil {
 		return old, false, err
 	}
-	if err = json.Unmarshal([]byte(raw), &old); err != nil {
+	if old, err = confirmedRelayPath(raw, confirmation); err != nil {
 		return old, false, err
 	}
 	if old.Public != next.Public || old.Listen != next.Listen || old.Transport() != next.Transport() {

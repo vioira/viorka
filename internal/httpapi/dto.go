@@ -37,8 +37,9 @@ type HealthResponse struct {
 	Status string `json:"status"`
 }
 type ReadyResponse struct {
-	Status string `json:"status"`
-	Scope  string `json:"scope"`
+	Version string `json:"version"`
+	Status  string `json:"status"`
+	Scope   string `json:"scope"`
 }
 type VersionResponse struct {
 	Product string `json:"product"`

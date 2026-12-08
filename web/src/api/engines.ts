@@ -44,6 +44,8 @@ export interface EngineRecord {
   realm_udp_capable?: boolean;
   socks5_capable?: boolean;
   http_capable?: boolean;
+  ss_inbound_capable?: boolean;
+  ss_outbound_capable?: boolean;
   hysteria2_capable?: boolean;
   tuic_capable?: boolean;
   certificate_capable?: boolean;
@@ -107,6 +109,7 @@ export interface Connection {
 }
 export const engineNames = ['sing-box', 'xray', 'realm'] as const;
 export interface NodeEngineCatalog {
+  unavailable_engines?: string[];
   checked_at?: string;
   items: { name: string; minimum_version: string; versions: string[] }[];
 }

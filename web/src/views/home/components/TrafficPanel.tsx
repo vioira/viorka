@@ -1,5 +1,4 @@
 import { ChevronRight } from 'lucide-react';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import type { OverviewThroughput, OverviewTraffic } from '@/api/overview';
 import { Badge } from '@/components/arc/badge/badge';
@@ -8,6 +7,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { useQueryChoice } from '@/hooks/use-query-choice';
 import { formatByteRate, formatBytes } from '@/utils/byte-units';
 
 const formatTraffic = (value: Parameters<typeof formatBytes>[0]) => formatBytes(value, '—');
@@ -37,7 +37,7 @@ export function TrafficPanel({
   throughput,
   awaitingTraffic,
 }: TrafficPanelProps) {
-  const [view, setView] = useState<'trend' | 'ranking'>('trend');
+  const [view, setView] = useQueryChoice('traffic', 'trend', ['trend', 'ranking']);
 
   const points =
     traffic?.points.map((point) => ({
@@ -171,7 +171,7 @@ export function TrafficPanel({
                       </span>
                       {node.country_code ? (
                         <span
-                          className={`fi fi-${node.country_code.toLowerCase()} shrink-0 rounded-[2px]`}
+                          className={`fi fi-${node.country_code.toLowerCase()} shrink-0`}
                           aria-hidden="true"
                         />
                       ) : null}

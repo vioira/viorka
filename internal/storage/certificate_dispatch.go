@@ -164,8 +164,8 @@ func (s *Store) ClaimCertificate(ctx context.Context, node string) (*v1.TaskDisp
 	} else {
 		// Recheck validity after offline queuing. No expired/revoked key leaves the Panel.
 		_, _, leaf, err := certificateVersionFor(ctx, tx, id, version)
-		if errors.Is(err, proxy.CertExpired) {
-			return nil, s.failCertificateClaim(ctx, tx, node, id, task, string(proxy.CertExpired))
+		if errors.Is(err, proxy.CertExpired) || errors.Is(err, proxy.CertRevoked) {
+			return nil, s.failCertificateClaim(ctx, tx, node, id, task, err.Error())
 		}
 		if err != nil {
 			return nil, err
@@ -337,7 +337,15 @@ func (s *Store) replyCertificate(ctx context.Context, node, kind string, v v1.Ta
 		}
 	}
 	if status.state == "active" || status.state == "stopped_ready" {
-		if err = s.adoptCertificateVersion(ctx, tx, node, plan); err != nil {
+		// A sync sent before revocation can still attest the installed leaf;
+		// preserve its evidence without adopting it as a usable engine target.
+		var revoked bool
+		if err = tx.QueryRowContext(ctx, `SELECT revoked_at!='' FROM certificate_versions WHERE certificate_id=? AND version=?`, plan.ID, plan.Version).Scan(&revoked); err != nil {
+			return err
+		}
+		if revoked {
+			status.state, status.code = "failed", string(proxy.CertRevoked)
+		} else if err = s.adoptCertificateVersion(ctx, tx, node, plan); err != nil {
 			return err
 		}
 	}

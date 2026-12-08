@@ -17,8 +17,8 @@ import (
 )
 
 type engineSessionCapabilities struct {
-	engineProfile string
-	musl          bool
+	engineProfile       string
+	musl, downloadProxy bool
 
 	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
 }
@@ -38,6 +38,7 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 	}
 	return s.claimEngine(ctx, node, engineSessionCapabilities{
 		engineProfile:  profile,
+		downloadProxy:  slices.Contains(capabilities, v1.EngineDownloadProxyCapability),
 		musl:           slices.Contains(capabilities, v1.EngineMuslCapability),
 		relayAdmission: slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
 		sharedUsers:    slices.Contains(capabilities, v1.EngineUserCapability),
@@ -96,7 +97,8 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	var blockedChanges []realtime.Change
 	for {
 		var created string
-		err = tx.QueryRowContext(ctx, `SELECT t.id,t.task_type,t.idempotency_key,t.attempt,t.deadline_at,t.created_at,o.engine_id,o.command_encrypted FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
+		var nodeProxyCapable bool
+		err = tx.QueryRowContext(ctx, `SELECT t.id,t.task_type,t.idempotency_key,t.attempt,t.deadline_at,t.created_at,o.engine_id,o.command_encrypted,n.engine_download_proxy_capable FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
  WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1
  AND (?='' OR o.operation IN ('engine.recover','engine.stop','engine.uninstall') OR EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.name=?))
  AND (o.requires_engine_musl=0 OR (n.engine_musl=1 AND ?=1))
@@ -122,7 +124,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id
    AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update'))
  AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?)
- AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted)
+ AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted, &nodeProxyCapable)
 		if err != nil {
 			break
 		}
@@ -133,6 +135,10 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 		d.Engine = nil
 		if err = json.Unmarshal(raw, &d.Engine); err != nil {
 			return nil, err
+		}
+		if d.Engine.ReleaseProxy != "" && (!caps.downloadProxy || !nodeProxyCapable) {
+			cursorTime, cursorID = created, d.TaskID
+			continue
 		}
 		ready, err := engineCertificatesStaged(ctx, tx, node, d.Engine)
 		if err != nil {

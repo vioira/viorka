@@ -30,6 +30,13 @@ import (
 
 const Version = "0.4.2"
 
+func releaseStage(version string) string {
+	if _, suffix, ok := strings.Cut(version, "-"); ok {
+		return strings.SplitN(suffix, "+", 2)[0]
+	}
+	return "release"
+}
+
 type Dependencies struct {
 	EngineCatalog  *proxy.EngineCatalog
 	Web            fs.FS
@@ -48,7 +55,10 @@ type Dependencies struct {
 	Nodes          inventory.Repository
 	Tasks          *scheduler.Service
 	Gateway        *gateway.Gateway
-	Ready          func(context.Context) error
+	Ready          interface {
+		Ping(context.Context) error
+		DriverName() string
+	}
 	Origin         string
 	AllowedOrigins []string
 	Shutdown       context.Context
@@ -121,14 +131,14 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	routes.handle("GET /readyz", "ready", "", 200, nil, ReadyResponse{}, func(w http.ResponseWriter, r *http.Request) {
 		c, stop := context.WithTimeout(r.Context(), 2*time.Second)
 		defer stop()
-		if d.Ready == nil || d.Ready(c) != nil {
+		if d.Ready == nil || d.Ready.Ping(c) != nil {
 			fail(w, 503, "not_ready", "数据库不可用，请检查服务状态")
 			return
 		}
-		writeJSON(w, 200, ReadyResponse{Status: "ready", Scope: "sqlite"})
+		writeJSON(w, 200, ReadyResponse{Status: "ready", Scope: d.Ready.DriverName(), Version: Version})
 	})
 	routes.handle("GET /api/v1/version", "version", "", 200, nil, VersionResponse{}, func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, 200, VersionResponse{Product: "Viorka", Version: Version, Stage: "m0"})
+		writeJSON(w, 200, VersionResponse{Product: "Viorka", Version: Version, Stage: releaseStage(Version)})
 	})
 	routes.handle("POST /api/v1/auth/login", "login", "", 200, LoginRequest{}, auth.Session{}, a.login)
 	routes.handle("GET /api/v1/auth/session", "session", "viewer", 200, nil, auth.Session{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) { writeJSON(w, 200, s) }))
@@ -534,7 +544,7 @@ func problem(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, proxy.CertUnsupported), errors.Is(err, proxy.CertMissing), errors.Is(err, proxy.CertExpired), errors.Is(err, proxy.CertSNIMismatch), errors.Is(err, proxy.CertNotGranted):
+	case errors.Is(err, proxy.CertUnsupported), errors.Is(err, proxy.CertMissing), errors.Is(err, proxy.CertExpired), errors.Is(err, proxy.CertRevoked), errors.Is(err, proxy.CertSNIMismatch), errors.Is(err, proxy.CertNotGranted):
 		certificateProblem(w, err)
 	case errors.Is(err, proxy.ErrRelayApplied):
 		fail(w, 409, "relay_already_applied", "该草稿已应用，请刷新线路查看验证状态")
@@ -592,6 +602,8 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 401, "unauthorized", "凭证无效或会话已过期，请重新登录或检查节点身份")
 	case errors.Is(err, auth.ErrInvalid):
 		fail(w, 400, "invalid_request", "参数无效，请检查字段和取值")
+	case errors.Is(err, auth.ErrAccountOwnsSubscriptions):
+		fail(w, 409, "account_owns_subscriptions", "请先将该账号名下的订阅移交给接收管理员，再删除账号")
 	case errors.Is(err, auth.ErrConflict):
 		fail(w, 409, "conflict", "资源状态冲突，请刷新后重试")
 	case errors.Is(err, auth.ErrNotFound):

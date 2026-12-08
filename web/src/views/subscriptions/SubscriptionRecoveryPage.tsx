@@ -55,7 +55,10 @@ export default function SubscriptionRecoveryPage() {
   const { toast } = useToastStack();
   const confirmationFocus = useDialogFocus();
 
-  const [items, setItems] = useState<RecoveryStatus[] | null>(null);
+  const [pages, setPages] = useState<RecoveryStatus[][] | null>(null);
+  const [page, setPage] = useState(1);
+  const items = useMemo(() => pages?.flat() ?? null, [pages]);
+  const pageItems = pages?.[page - 1];
   const [cursor, setCursor] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -98,7 +101,7 @@ export default function SubscriptionRecoveryPage() {
       patches.current.clear();
       try {
         let response = await listSubscriptionRecoveries(after, controller.signal);
-        const rows = [...response.items];
+        const batches = [response.items];
         let count = 1;
         while (
           !after &&
@@ -107,13 +110,17 @@ export default function SubscriptionRecoveryPage() {
           !controller.signal.aborted
         ) {
           response = await listSubscriptionRecoveries(response.next_cursor, controller.signal);
-          rows.push(...response.items);
+          batches.push(response.items);
           count++;
         }
         if (controller.signal.aborted) return;
         pageCount.current = after ? pageCount.current + 1 : count;
-        const updatedRows = rows.map((item) => patches.current.get(item.engine_id) ?? item);
-        setItems((old) => (after ? [...(old ?? []), ...updatedRows] : updatedRows));
+        const updated = batches.map((batch) =>
+          batch.map((item) => patches.current.get(item.engine_id) ?? item),
+        );
+        setPages((old) => (after ? [...(old ?? []), ...updated] : updated));
+        const lastPage = pageCount.current;
+        setPage((current) => (after ? lastPage : Math.min(current, lastPage)));
         setCursor(response.next_cursor);
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -168,16 +175,29 @@ export default function SubscriptionRecoveryPage() {
         }
         patches.current.set(row.engine_id, row);
       }
-      setItems((old) => old?.map((item) => (item.engine_id === row.engine_id ? row : item)) ?? old);
+      patchRow(row);
     },
     canManage ? [{ kind: 'recovery', all: true }] : [],
   );
 
+  function patchRow(row: RecoveryStatus) {
+    setPages(
+      (old) =>
+        old?.map((batch) => batch.map((item) => (item.engine_id === row.engine_id ? row : item))) ??
+        old,
+    );
+  }
+
   const summary = useMemo(() => summarizeRecoveries(items ?? []), [items]);
   const filteredItems = useMemo(
-    () => filterRecoveries(items ?? [], lens, query),
-    [items, lens, query],
+    () => filterRecoveries(pageItems ?? [], lens, query),
+    [pageItems, lens, query],
   );
+  function changePage(value: number) {
+    if (!pages || loading || loadingMore) return;
+    if (value >= 1 && value <= pages.length) setPage(value);
+    else if (value === pages.length + 1 && cursor) void load(cursor);
+  }
   const hasFilter = lens !== 'all' || query.trim() !== '';
 
   const active = useMemo(() => {
@@ -230,7 +250,7 @@ export default function SubscriptionRecoveryPage() {
       const row = await getSubscriptionRecovery(id, controller.signal);
       if (controller.signal.aborted) return;
       if (abort.current) patches.current.set(id, row);
-      setItems((old) => old?.map((item) => (item.engine_id === id ? row : item)) ?? old);
+      patchRow(row);
       void reloadRecoverySummary();
     } catch (error) {
       if (!controller.signal.aborted) {
@@ -471,7 +491,7 @@ export default function SubscriptionRecoveryPage() {
             <div className="min-w-0 flex-1">
               <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
                 {active
-                  ? `当前引擎（${activeIndex + 1} / ${filteredItems.length}${cursor ? '+' : ''}）`
+                  ? `本页引擎（${activeIndex + 1} / ${filteredItems.length}）`
                   : '当前筛选下无匹配引擎'}
               </p>
               {active && activeStage ? (
@@ -509,7 +529,7 @@ export default function SubscriptionRecoveryPage() {
                 <RecoveryEngineList
                   inDrawer
                   items={filteredItems}
-                  totalLoaded={items.length}
+                  pageLength={pageItems?.length ?? 0}
                   selectedId={active?.engine_id ?? ''}
                   query={query}
                   onQueryChange={setQuery}
@@ -519,9 +539,10 @@ export default function SubscriptionRecoveryPage() {
                     selectEngine(engineId);
                     setSwitcherOpen(false);
                   }}
-                  cursor={cursor}
-                  loading={loadingMore}
-                  onLoadMore={() => void load(cursor)}
+                  page={page}
+                  hasNext={page < (pages?.length ?? 0) || Boolean(cursor)}
+                  loading={loading || loadingMore}
+                  onPageChange={changePage}
                 />
               </DrawerContent>
             </Drawer>
@@ -535,16 +556,17 @@ export default function SubscriptionRecoveryPage() {
             >
               <RecoveryEngineList
                 items={filteredItems}
-                totalLoaded={items.length}
+                pageLength={pageItems?.length ?? 0}
                 selectedId={active?.engine_id ?? ''}
                 query={query}
                 onQueryChange={setQuery}
                 hasFilter={hasFilter}
                 onClearFilters={clearFilters}
                 onSelect={selectEngine}
-                cursor={cursor}
-                loading={loadingMore}
-                onLoadMore={() => void load(cursor)}
+                page={page}
+                hasNext={page < (pages?.length ?? 0) || Boolean(cursor)}
+                loading={loading || loadingMore}
+                onPageChange={changePage}
               />
             </aside>
 
@@ -558,28 +580,13 @@ export default function SubscriptionRecoveryPage() {
                   headingLevel={2}
                   variant="no-results"
                   title="当前筛选下没有受隔离引擎"
-                  description={
-                    cursor
-                      ? '可清除筛选条件，或加载更多引擎继续核对。'
-                      : '可清除筛选条件查看其余引擎状态。'
-                  }
+                  description="可清除筛选条件，或在引擎列表中翻页。"
                   action={
                     <div className="flex flex-wrap items-center justify-center gap-2">
                       <Button type="button" variant="secondary" onClick={clearFilters}>
                         <ListFilter size={15} strokeWidth={1.75} aria-hidden="true" />
                         清除筛选
                       </Button>
-                      {cursor && (
-                        <Button
-                          type="button"
-                          variant="secondary"
-                          loading={loadingMore}
-                          disabled={loadingMore}
-                          onClick={() => void load(cursor)}
-                        >
-                          加载更多引擎
-                        </Button>
-                      )}
                     </div>
                   }
                 />
@@ -624,15 +631,17 @@ export default function SubscriptionRecoveryPage() {
                           type="button"
                           variant="primary"
                           onClick={() => {
-                            if (
-                              lens !== 'all' &&
-                              !filteredItems.some(
-                                (item) => item.engine_id === nextPendingEngine.engine_id,
-                              )
-                            ) {
+                            if (!filterRecoveries([nextPendingEngine], lens, query).length) {
                               setLens('all');
                               setQuery('');
                             }
+                            const index =
+                              pages?.findIndex((batch) =>
+                                batch.some(
+                                  (item) => item.engine_id === nextPendingEngine.engine_id,
+                                ),
+                              ) ?? -1;
+                            if (index >= 0) setPage(index + 1);
                             selectEngine(nextPendingEngine.engine_id);
                           }}
                         >

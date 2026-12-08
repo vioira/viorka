@@ -102,12 +102,12 @@ func TestPasskeyRegistrationAndSignedLogin(t *testing.T) {
 		t.Fatal(keys)
 	}
 	for _, tc := range []struct {
-		name, origin string
-		flags        byte
-		status       int
-	}{{"wrong origin", "https://evil.example", 5, 401}, {"missing verification", f.server.URL, 1, 401}, {"valid", f.server.URL, 5, 200}} {
+		name, origin, handle string
+		flags                byte
+		status               int
+	}{{"wrong origin", "https://evil.example", "user", 5, 401}, {"missing verification", f.server.URL, "user", 1, 401}, {"missing handle", f.server.URL, "", 5, 401}, {"unowned handle", f.server.URL, "someone", 5, 401}, {"valid", f.server.URL, "user", 5, 200}} {
 		t.Run(tc.name, func(t *testing.T) {
-			begin = request("login/begin", map[string]string{"username": "admin"}, nil, false)
+			begin = request("login/begin", map[string]string{}, nil, false)
 			if begin.StatusCode != 200 {
 				t.Fatal(read(begin))
 			}
@@ -115,9 +115,13 @@ func TestPasskeyRegistrationAndSignedLogin(t *testing.T) {
 			var assertion struct {
 				PublicKey struct {
 					Challenge string `json:"challenge"`
+					Allow     []any  `json:"allowCredentials"`
 				} `json:"publicKey"`
 			}
 			json.NewDecoder(begin.Body).Decode(&assertion)
+			if len(assertion.PublicKey.Allow) > 0 {
+				t.Fatal("discoverable challenge listed credentials")
+			}
 			begin.Body.Close()
 			clientData, _ = json.Marshal(map[string]any{"type": "webauthn.get", "challenge": assertion.PublicKey.Challenge, "origin": tc.origin})
 			ad := append([]byte{}, rp[:]...)
@@ -129,7 +133,7 @@ func TestPasskeyRegistrationAndSignedLogin(t *testing.T) {
 			if e != nil {
 				t.Fatal(e)
 			}
-			cred := map[string]any{"id": enc(credentialID), "rawId": enc(credentialID), "type": "public-key", "response": map[string]any{"clientDataJSON": enc(clientData), "authenticatorData": enc(ad), "signature": enc(signature), "userHandle": enc([]byte("user"))}, "clientExtensionResults": map[string]any{}}
+			cred := map[string]any{"id": enc(credentialID), "rawId": enc(credentialID), "type": "public-key", "response": map[string]any{"clientDataJSON": enc(clientData), "authenticatorData": enc(ad), "signature": enc(signature), "userHandle": enc([]byte(tc.handle))}, "clientExtensionResults": map[string]any{}}
 			finish := map[string]any{"credential": cred}
 			expectStatus(t, request("login/finish", finish, cookie, false), tc.status)
 			expectStatus(t, request("login/finish", finish, cookie, false), 401)
@@ -139,8 +143,15 @@ func TestPasskeyRegistrationAndSignedLogin(t *testing.T) {
 	if len(history.Items) != 2 || history.Items[0].Method != "passkey" {
 		t.Fatal(history)
 	}
+	expectStatus(t, f.request("PATCH", "/api/v1/auth/passkeys/"+keys.Items[0].ID, map[string]string{"name": "Laptop"}, true), 204)
+	renamed := decodeResponse[PasskeyListResponse](t, f.request("GET", "/api/v1/auth/passkeys", nil, true), 200)
+	if renamed.Items[0].Name != "Laptop" {
+		t.Fatal(renamed)
+	}
 	expectStatus(t, f.request("DELETE", "/api/v1/auth/passkeys/"+keys.Items[0].ID, nil, true), 204)
-	expectStatus(t, request("login/begin", map[string]string{"username": "admin"}, nil, false), 401)
+	for _, name := range []string{"admin", "unknown-user", ""} {
+		expectStatus(t, request("login/begin", map[string]string{"username": name}, nil, false), 200)
+	}
 }
 func TestSessionHistoryAccess(t *testing.T) {
 	f := setup(t, "viewer")

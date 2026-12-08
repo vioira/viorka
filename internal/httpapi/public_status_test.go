@@ -618,3 +618,38 @@ func nextSSE(t *testing.T, r *bufio.Reader) (string, string) {
 		return "", ""
 	}
 }
+
+func TestStatusBillingVisibilityAndHistoryCache(t *testing.T) {
+	f := setup(t, "admin")
+	id, _ := f.enroll()
+	billing := inventory.BillingUpdate{ExpectedRevision: 1, Price: new("29.99"), Currency: "CNY", PeriodMonths: new(3), ExpiresOn: new("2027-03-31"), TimeZone: "UTC"}
+	if _, err := f.store.SaveNodeBilling(t.Context(), "user", id, billing); err != nil {
+		t.Fatal(err)
+	}
+	p := inventory.StatusPublication{Nodes: []inventory.PublishedNode{{ID: id, Alias: "test"}}, Revision: 1, Enabled: true}
+	for _, show := range []bool{false, true, false} {
+		p.ShowBilling = show
+		expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 204)
+		page := decodeResponse[StatusPage](t, f.request("GET", "/api/v1/status?node="+id, nil, false), 200)
+		if len(page.Nodes) != 1 || page.ShowBilling != show {
+			t.Fatalf("publication mismatch: %+v", page)
+		}
+		n := page.Nodes[0]
+		if show && (n.Price == nil || *n.Price != "29.99" || n.Months == nil || *n.Months != 3 || n.Expires == nil || n.Currency != "CNY") {
+			t.Fatal("published billing fields missing")
+		}
+		if !show && (n.Price != nil || n.Months != nil || n.Expires != nil || n.Currency != "") {
+			t.Fatal("unpublished billing fields exposed")
+		}
+		p.Revision++
+	}
+	path := "/api/v1/status/nodes/" + id + "/history"
+	first := decodeResponse[StatusHistory](t, f.request("GET", path, nil, false), 200)
+	second := decodeResponse[StatusHistory](t, f.request("GET", path+"?range=1h", nil, false), 200)
+	if !first.End.Equal(second.End) {
+		t.Fatal("identical windows missed the history cache")
+	}
+	p.Enabled = false
+	expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 204)
+	expectStatus(t, f.request("GET", path, nil, false), 404)
+}

@@ -75,18 +75,26 @@ type RelayPublishBase struct {
 	StartsRealm  bool  `json:"starts_realm"`
 }
 
+// The three revisions bind an approval to the route and landing shown in diagnostics.
+type RelayCredentialReview struct {
+	DraftVersion    int64 `json:"draft_version"`
+	TargetRevision  int64 `json:"target_revision"`
+	LandingRevision int64 `json:"landing_revision"`
+}
+
 type RelayRoute struct {
-	PublicProbe     *RelayPublicProbe  `json:"public_probe,omitempty"`
-	PublishBase     *RelayPublishBase  `json:"publish_base,omitempty"`
-	ServingRevision int64              `json:"serving_revision"`
-	ServingPath     *RelayPath         `json:"serving_path,omitempty"`
-	VerifiedAt      string             `json:"verified_at"`
-	PublicStale     bool               `json:"public_stale"`
-	Online          bool               `json:"online"`
-	AppliedRunning  bool               `json:"applied_running"`
-	CleanupOnly     bool               `json:"cleanup_only"`
-	Probe           *RelayProbeSummary `json:"probe,omitempty"`
-	ProbeCapable    bool               `json:"probe_capable"`
+	CredentialReview *RelayCredentialReview `json:"credential_review,omitempty"`
+	PublicProbe      *RelayPublicProbe      `json:"public_probe,omitempty"`
+	PublishBase      *RelayPublishBase      `json:"publish_base,omitempty"`
+	ServingRevision  int64                  `json:"serving_revision"`
+	ServingPath      *RelayPath             `json:"serving_path,omitempty"`
+	VerifiedAt       string                 `json:"verified_at"`
+	PublicStale      bool                   `json:"public_stale"`
+	Online           bool                   `json:"online"`
+	AppliedRunning   bool                   `json:"applied_running"`
+	CleanupOnly      bool                   `json:"cleanup_only"`
+	Probe            *RelayProbeSummary     `json:"probe,omitempty"`
+	ProbeCapable     bool                   `json:"probe_capable"`
 
 	ID               string     `json:"id"`
 	EntryNode        string     `json:"entry_node"`

@@ -136,8 +136,8 @@ export default function PanelNavigation({ admin, pathname, onNavigate }: PanelNa
                           if (node) buttons.current.set(item.path, node);
                           else buttons.current.delete(item.path);
                         }}
-                        variant={activePath === item.path ? 'primary' : 'ghost'}
-                        className="h-13 w-full border-0! rounded-full! [--text-secondary:var(--navigation-foreground)] [--foreground:var(--navigation-foreground)] [--surface-muted:var(--navigation-hover)] [--button-primary-foreground:var(--navigation-foreground)] [--button-primary-background:transparent] [--button-primary-shadow:none] hover:filter-none! active:opacity-100! lg:size-13 lg:p-0!"
+                        variant="ghost"
+                        className="h-13 w-full border-0! rounded-full! text-(--navigation-foreground)! hover:bg-(--navigation-hover)! active:bg-(--navigation-hover)! aria-[current=page]:bg-transparent! lg:size-13 lg:p-0!"
                         aria-label={item.label}
                         aria-current={activePath === item.path ? 'page' : undefined}
                         onClick={() => onNavigate(item.path)}

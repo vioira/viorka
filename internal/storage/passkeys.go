@@ -88,6 +88,24 @@ func (s *Store) UsePasskey(ctx context.Context, user string, old, c wa.Credentia
 	}
 	return nil
 }
+func (s *Store) RenamePasskey(ctx context.Context, user, id, name string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var updated string
+	if err = tx.QueryRowContext(ctx, `UPDATE passkeys SET name=? WHERE id=? AND user_id=? RETURNING id`, name, id, user).Scan(&updated); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return auth.ErrNotFound
+		}
+		return err
+	}
+	if err = audit(ctx, tx, user, "passkey.rename", "passkey", id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
 func (s *Store) RemovePasskey(ctx context.Context, user, id string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
@@ -119,7 +137,7 @@ func (s *Store) SaveCeremony(ctx context.Context, hash string, c auth.Ceremony, 
 	if _, e = tx.ExecContext(ctx, `DELETE FROM webauthn_challenges WHERE expires_at<=? OR (user_id=? AND kind=? AND binding=?)`, now(), c.UserID, c.Kind, c.Binding); e != nil {
 		return e
 	}
-	r, e := tx.ExecContext(ctx, `INSERT INTO webauthn_challenges SELECT ?,?,?,?,?,? WHERE (SELECT count(*) FROM webauthn_challenges)<500`, hash, c.UserID, c.Kind, c.Binding, c.Data, at(expires))
+	r, e := tx.ExecContext(ctx, `INSERT INTO webauthn_challenges SELECT ?,NULLIF(?,''),?,?,?,? WHERE (SELECT count(*) FROM webauthn_challenges)<500`, hash, c.UserID, c.Kind, c.Binding, c.Data, at(expires))
 	if e != nil {
 		return e
 	}
@@ -134,7 +152,7 @@ func (s *Store) SaveCeremony(ctx context.Context, hash string, c auth.Ceremony, 
 }
 func (s *Store) TakeCeremony(ctx context.Context, hash, kind, binding string) (auth.Ceremony, error) {
 	var c auth.Ceremony
-	e := s.db.QueryRowContext(ctx, `DELETE FROM webauthn_challenges WHERE token_hash=? AND kind=? AND binding=? AND expires_at>? RETURNING user_id,kind,binding,data`, hash, kind, binding, now()).Scan(&c.UserID, &c.Kind, &c.Binding, &c.Data)
+	e := s.db.QueryRowContext(ctx, `DELETE FROM webauthn_challenges WHERE token_hash=? AND kind=? AND binding=? AND expires_at>? RETURNING coalesce(user_id,''),kind,binding,data`, hash, kind, binding, now()).Scan(&c.UserID, &c.Kind, &c.Binding, &c.Data)
 	if errors.Is(e, sql.ErrNoRows) {
 		e = auth.ErrUnauthorized
 	}

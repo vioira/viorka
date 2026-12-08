@@ -497,7 +497,7 @@ export default function MembersWorkbenchPage() {
                   type="button"
                   aria-pressed={tagMode === 'any'}
                   onClick={() => updateTagParams(selectedTagIds, false, 'any')}
-                  className={`rounded-[10px] px-2 py-0.5 transition-colors ${
+                  className={`rounded-(--radius-control) px-2 py-0.5 transition-colors ${
                     tagMode === 'any'
                       ? 'bg-(--accent-subtle) font-medium text-foreground'
                       : 'text-text-secondary hover:text-foreground'
@@ -509,7 +509,7 @@ export default function MembersWorkbenchPage() {
                   type="button"
                   aria-pressed={tagMode === 'all'}
                   onClick={() => updateTagParams(selectedTagIds, false, 'all')}
-                  className={`rounded-[10px] px-2 py-0.5 transition-colors ${
+                  className={`rounded-(--radius-control) px-2 py-0.5 transition-colors ${
                     tagMode === 'all'
                       ? 'bg-(--accent-subtle) font-medium text-foreground'
                       : 'text-text-secondary hover:text-foreground'

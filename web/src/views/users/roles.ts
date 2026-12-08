@@ -79,7 +79,7 @@ export function summarizeAccounts(items: readonly Account[]): AccountSummary {
     summary[item.role] += 1;
     if (item.status === 'invited') {
       summary.invited += 1;
-    } else if (item.role === 'admin') {
+    } else if (item.status === 'active' && item.role === 'admin') {
       summary.activeAdmins += 1;
     }
   }

@@ -192,11 +192,19 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	if err := s.Backup(ctx, before); err != nil {
 		return err
 	}
-	snapshot, err := snapshotDB(path, true)
+	if err := PreserveRestoreRevocations(ctx, path, before); err != nil {
+		return fmt.Errorf("preserve local revocations: %w", err)
+	}
+	snapshot, err := snapshotDB(path, false)
 	if err != nil {
 		return err
 	}
 	defer snapshot.Close()
+	// Legacy SQLite archives can contain newly migrated columns without proofs.
+	// Complete the private archive before replacing the PostgreSQL transaction.
+	if err = (&Store{db: snapshot, engineKey: s.engineKey}).backfillExportMetadata(ctx); err != nil {
+		return fmt.Errorf("initialize snapshot export metadata: %w", err)
+	}
 	source, err := snapshot.BeginTx(ctx, nil)
 	if err != nil {
 		return err

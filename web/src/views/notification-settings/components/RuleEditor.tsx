@@ -150,6 +150,7 @@ export default function RuleEditor({
           {!offline && (
             <Input
               label={`阈值（${unit}）`}
+              description={monthly ? undefined : '窗口读数降至阈值的 95% 时恢复。'}
               type="number"
               step="any"
               min={monthly && !traffic ? '0.000001' : '0'}

@@ -38,8 +38,8 @@ export default function LoginPage() {
 
   return (
     <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground sm:p-8">
-      <div className="grid w-full max-w-200 overflow-hidden rounded-[30px] border-[1px] border-border bg-(--surface) min-[800px]:grid-cols-2">
-        <div className="flex flex-col bg-(image:--brand-panel) p-8 text-(--brand-ink) min-[800px]:min-h-130 min-[800px]:p-9">
+      <div className="grid w-full max-w-200 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-(--surface) md:grid-cols-2">
+        <div className="flex flex-col bg-(image:--brand-panel) p-8 text-(--brand-ink) md:min-h-130 md:p-9">
           <div className="flex items-center gap-3 font-title text-(length:--text-xl) font-medium">
             <img src="/image/viorka.svg" alt="" width="40" height="40" />
             Viorka
@@ -55,12 +55,10 @@ export default function LoginPage() {
           <p className="mt-4 max-w-72 text-(length:--text-sm) leading-[1.8]">
             VPS、NAT VPS 与中转链路，一个控制面板。
           </p>
-          <p className="mt-auto hidden pt-12 text-(length:--text-xs) min-[800px]:block">
-            Viorka by Vioira
-          </p>
+          <p className="mt-auto hidden pt-12 text-(length:--text-xs) md:block">Viorka by Vioira</p>
         </div>
         <section
-          className="flex min-w-0 flex-col justify-center p-8 min-[800px]:px-10 min-[800px]:py-11"
+          className="flex min-w-0 flex-col justify-center p-8 md:px-10 md:py-11"
           aria-labelledby="login-title"
         >
           <div className="w-full">
@@ -117,7 +115,7 @@ export default function LoginPage() {
                   setPending(true);
                   setError('');
                   try {
-                    await loginWithPasskey(username);
+                    await loginWithPasskey();
                     await navigate('/', { replace: true });
                   } catch (error) {
                     setError(passkeyError(error));

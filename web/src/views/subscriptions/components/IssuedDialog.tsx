@@ -14,7 +14,8 @@ import { useDialogFocus } from './useDialogFocus';
 const importHelp: Record<'auto' | SubscriptionFormat, string> = {
   auto: '在浏览器打开链接可查看订阅与额度。导入客户端时可选择对应格式。',
   mihomo: '在 Mihomo / Clash 客户端新建远程配置，粘贴此链接并更新配置。',
-  'sing-box': '在 sing-box 客户端新建远程配置文件，填入此 URL 后保存并更新。',
+  'sing-box':
+    '新建 sing-box 远程配置并粘贴链接。订阅优先读取 User-Agent 中的内核版本，客户端未上报时可在此链接末尾追加 &client_version=实际内核版本。',
   loon: '在 Loon 中添加远程配置，将此链接填入配置 URL。',
   shadowrocket: '在 Shadowrocket 中添加订阅，粘贴此链接并更新节点。',
   'quantumult-x': '在 Quantumult X 中添加服务器资源（server_remote），粘贴此链接。',

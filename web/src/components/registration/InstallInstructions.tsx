@@ -1,7 +1,8 @@
-import { Copy, RefreshCw } from 'lucide-react';
+import { RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { getSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { GitHubProxyFields } from './GitHubProxyFields';
 import { buildInstallScript, normalizeGitHubProxy } from './install-script';
@@ -21,7 +22,6 @@ export function InstallInstructions({
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [, setError] = useToastFeedback('error');
-  const [, setNotice] = useToastFeedback('success');
   // biome-ignore lint/correctness/useExhaustiveDependencies: attempt explicitly retries a failed settings request.
   useEffect(() => {
     const controller = new AbortController();
@@ -62,20 +62,7 @@ export function InstallInstructions({
     <section aria-label="安装并注册节点" className="min-w-0 space-y-3" aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">安装并注册节点</h3>
-        <Button
-          disabled={!script || loading}
-          onClick={async () => {
-            try {
-              await navigator.clipboard.writeText(script);
-              setNotice('安装命令已复制。');
-            } catch {
-              setError('无法访问剪贴板，请选中命令后手动复制。');
-            }
-          }}
-        >
-          <Copy size={16} aria-hidden="true" />
-          复制安装命令
-        </Button>
+        <CopyButton disabled={!script || loading} value={script} label="复制安装命令" />
       </div>
       <p className="text-(length:--text-xs) text-text-secondary">
         {registration
@@ -102,7 +89,7 @@ export function InstallInstructions({
         // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the script region.
         tabIndex={0}
         aria-label="安装注册命令"
-        className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-md) bg-surface-muted p-4 text-(length:--text-xs)"
+        className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-control) bg-surface-muted p-4 text-(length:--text-xs)"
       >
         <code>{script || unavailableReason}</code>
       </pre>

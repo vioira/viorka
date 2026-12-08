@@ -1,11 +1,11 @@
 import { ArrowLeft, Save, Undo2 } from 'lucide-react';
-import { type ReactNode, type RefObject, useEffect, useRef, useState } from 'react';
+import { type ReactNode, type RefObject, useEffect, useRef } from 'react';
 import { Link, useBeforeUnload, useBlocker } from 'react-router';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Teleport } from '@/components/teleport';
 
-/** Shared workbench shell for /proxy/* create and edit subpages. */
+/** Shared workbench shell for proxy and subscription create/edit routes. */
 export default function ProxyWorkbench({
   parentLabel,
   parentPath,
@@ -43,7 +43,6 @@ export default function ProxyWorkbench({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   const previousTrigger = useRef<HTMLElement | null>(null);
-  const [leaving, setLeaving] = useState(false);
   const blocker = useBlocker(dirty && !busy);
 
   useBeforeUnload((event) => {
@@ -90,8 +89,7 @@ export default function ProxyWorkbench({
               disabled={busy}
               onClick={(event) => {
                 previousTrigger.current = event.currentTarget;
-                if (dirty) setLeaving(true);
-                else onClose();
+                onClose();
               }}
             >
               <ArrowLeft size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -122,8 +120,7 @@ export default function ProxyWorkbench({
             disabled={busy}
             onClick={(event) => {
               previousTrigger.current = event.currentTarget;
-              if (dirty) setLeaving(true);
-              else onClose();
+              onClose();
             }}
           >
             取消
@@ -138,12 +135,9 @@ export default function ProxyWorkbench({
       {children}
 
       <Dialog
-        open={leaving || blocker.state === 'blocked'}
+        open={blocker.state === 'blocked'}
         onOpenChange={(open) => {
-          if (!open) {
-            setLeaving(false);
-            if (blocker.state === 'blocked') blocker.reset();
-          }
+          if (!open && blocker.state === 'blocked') blocker.reset();
         }}
       >
         <DialogContent
@@ -163,7 +157,6 @@ export default function ProxyWorkbench({
               <Button
                 variant="secondary"
                 onClick={() => {
-                  setLeaving(false);
                   if (blocker.state === 'blocked') blocker.reset();
                 }}
               >
@@ -173,7 +166,6 @@ export default function ProxyWorkbench({
                 variant="danger"
                 onClick={() => {
                   if (blocker.state === 'blocked') blocker.proceed();
-                  else onClose();
                 }}
               >
                 <Undo2 size={16} strokeWidth={1.75} aria-hidden="true" />

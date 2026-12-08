@@ -26,6 +26,7 @@ import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dial
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
@@ -59,6 +60,7 @@ export default function StatusPageSettings() {
   const admin = session.user.role === 'admin';
   const [nodes, setNodes] = useState<NodeRecord[]>([]);
   const [saved, setSaved] = useState<Publication | null>(null);
+  const [showBilling, setShowBilling] = useState(false);
   const [draftNodes, setDraftNodes] = useState<DraftNode[]>([]);
   const [loading, setLoading] = useState(admin);
   const [loadError, setLoadError] = useState('');
@@ -101,6 +103,7 @@ export default function StatusPageSettings() {
       .then(([publication, nodeList]) => {
         if (controller.signal.aborted) return;
         setSaved(publication);
+        setShowBilling(Boolean(publication.show_billing));
         setDraftNodes(fromPublicationNodes(publication.nodes));
         setNodes(nodeList);
         setPreviewState(null);
@@ -135,10 +138,14 @@ export default function StatusPageSettings() {
         : { dirty: false, added: 0, removed: 0, renamed: 0, reordered: false },
     [saved, draftNodes],
   );
-  const dirty = changeSummary.dirty;
+  const billingChanged = saved !== null && Boolean(saved.show_billing) !== showBilling;
+  const dirty = changeSummary.dirty || billingChanged;
   const invalidCount = useMemo(() => countInvalidDraftNodes(draftNodes), [draftNodes]);
   const hasErrors = invalidCount > 0;
-  const draftSignature = useMemo(() => JSON.stringify(draftNodes), [draftNodes]);
+  const draftSignature = useMemo(
+    () => JSON.stringify([draftNodes, showBilling]),
+    [draftNodes, showBilling],
+  );
   const busy = pendingAction !== null || loading;
 
   const blocker = useBlocker(dirty && pendingAction === null);
@@ -177,6 +184,7 @@ export default function StatusPageSettings() {
         const page = await previewStatus(
           {
             revision: saved.revision,
+            show_billing: showBilling,
             enabled: true,
             nodes: toPublicationNodes(targetNodes),
           },
@@ -192,7 +200,7 @@ export default function StatusPageSettings() {
         setPreviewLoading(false);
       }
     },
-    [saved, session.csrf_token, error],
+    [saved, session.csrf_token, error, showBilling],
   );
 
   async function handleModeChange(nextMode: string) {
@@ -398,7 +406,9 @@ export default function StatusPageSettings() {
     !hasErrors &&
     (!saved.enabled || dirty);
 
-  const diffDescription = formatChangeSummary(changeSummary);
+  const diffDescription = [formatChangeSummary(changeSummary), billingChanged && '调整费用公开范围']
+    .filter(Boolean)
+    .join('，');
   const statusBarHint = hasErrors
     ? `存在 ${invalidCount} 项公开别名错误，请修正后发布`
     : draftNodes.length === 0 && !saved.enabled
@@ -510,6 +520,14 @@ export default function StatusPageSettings() {
             )}
           </div>
         </div>
+        {viewMode === 'edit' && (
+          <Switch
+            label="公开节点价格、租期与到期日"
+            checked={showBilling}
+            onCheckedChange={setShowBilling}
+            disabled={busy}
+          />
+        )}
       </section>
 
       {viewMode === 'edit' ? (
@@ -677,6 +695,7 @@ export default function StatusPageSettings() {
               disabled={busy}
               onClick={() => {
                 setDraftNodes(fromPublicationNodes(saved.nodes));
+                setShowBilling(Boolean(saved.show_billing));
                 setPreviewState(null);
               }}
             >
@@ -693,6 +712,7 @@ export default function StatusPageSettings() {
                 void persist(
                   {
                     revision: saved.revision,
+                    show_billing: showBilling,
                     enabled: false,
                     nodes: toPublicationNodes(draftNodes),
                   },
@@ -713,6 +733,7 @@ export default function StatusPageSettings() {
               void persist(
                 {
                   revision: saved.revision,
+                  show_billing: showBilling,
                   enabled: true,
                   nodes: toPublicationNodes(draftNodes),
                 },
@@ -781,6 +802,7 @@ export default function StatusPageSettings() {
                   void persist(
                     {
                       revision: saved.revision,
+                      show_billing: saved.show_billing,
                       enabled: false,
                       nodes: saved.nodes,
                     },

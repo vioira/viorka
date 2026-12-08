@@ -60,6 +60,40 @@ func (s *Store) UpdateMemberSubscription(ctx context.Context, actor, memberID st
 	return out, s.commitChanges(tx, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }
 
+// ClaimRestoredMemberSubscription only applies to an orphaned subscription in
+// a restored backup. The previous download token stays revoked.
+func (s *Store) ClaimRestoredMemberSubscription(ctx context.Context, actor, memberID string, version int64) (subscription.MemberDetail, error) {
+	var out subscription.MemberDetail
+	if version < 1 {
+		return out, subscription.ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	id, err := memberSubscriptionID(ctx, tx, actor, memberID)
+	if err != nil {
+		return out, err
+	}
+	res, err := tx.ExecContext(ctx, `UPDATE subscriptions SET owner_id=?,version=version+1,updated_at=?
+		WHERE id=? AND version=? AND token_hash IS NULL AND owner_id IN (SELECT id FROM users WHERE deleted_at!='')`, actor, now(), id, version)
+	if err = changedAccount(res, err); err != nil {
+		return out, err
+	}
+	if err = s.syncMemberGrants(ctx, tx); err != nil {
+		return out, err
+	}
+	if err = audit(ctx, tx, actor, "subscription.claim_restored", "subscription", id); err != nil {
+		return out, err
+	}
+	out, err = s.memberDetailTx(ctx, tx, actor, memberID)
+	if err != nil {
+		return out, err
+	}
+	return out, s.commitChanges(tx, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+}
+
 func (s *Store) MemberSubscriptionLink(ctx context.Context, actor, memberID string) (subscription.MemberOnboardResponse, error) {
 	var out subscription.MemberOnboardResponse
 	tx, err := s.db.BeginTx(ctx, nil)

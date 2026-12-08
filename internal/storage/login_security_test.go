@@ -122,3 +122,19 @@ func TestCeremonyConsumptionBoundaries(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestConcurrentAnonymousCeremonies(t *testing.T) {
+	s := testStore(t)
+	c := auth.Ceremony{Kind: "login", Data: "{}"}
+	for _, hash := range []string{"first", "second"} {
+		if err := s.SaveCeremony(t.Context(), hash, c, time.Now().Add(time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, hash := range []string{"first", "second"} {
+		taken, err := s.TakeCeremony(t.Context(), hash, "login", "")
+		if err != nil || taken.UserID != "" {
+			t.Fatal(err, taken.UserID)
+		}
+	}
+}

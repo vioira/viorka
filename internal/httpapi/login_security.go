@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/go-webauthn/webauthn/protocol"
+	wa "github.com/go-webauthn/webauthn/webauthn"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"net"
@@ -15,12 +16,21 @@ import (
 )
 
 type PasskeyBeginRequest struct {
-	Username string `json:"username"`
+	Username string `json:"username,omitempty"`
 	Password string `json:"password"`
+}
+
+// Older login clients may submit these fields; neither affects the challenge.
+type DiscoverableLoginRequest struct {
+	Username string `json:"username,omitempty"`
+	Password string `json:"password,omitempty"`
 }
 type PasskeyFinishRequest struct {
 	Name       string          `json:"name"`
 	Credential json.RawMessage `json:"credential"`
+}
+type PasskeyRenameRequest struct {
+	Name string `json:"name"`
 }
 type PasskeyListResponse struct {
 	Items []auth.Passkey `json:"items"`
@@ -131,6 +141,17 @@ func (a *api) registerLoginSecurity(routes routeRegistry) {
 		}
 		writeJSON(w, 200, PasskeyListResponse{v})
 	}))
+	routes.handle("PATCH /api/v1/auth/passkeys/{id}", "renamePasskey", "viewer", 204, PasskeyRenameRequest{}, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var req PasskeyRenameRequest
+		if !decode(w, r, &req) {
+			return
+		}
+		if err := a.Auth.RenamePasskey(r.Context(), s.User.ID, r.PathValue("id"), req.Name); err != nil {
+			problem(w, err)
+			return
+		}
+		w.WriteHeader(204)
+	}))
 	routes.handle("DELETE /api/v1/auth/passkeys/{id}", "removePasskey", "viewer", 204, nil, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if e := a.Auth.RemovePasskey(r.Context(), s.User.ID, r.PathValue("id")); e != nil {
 			problem(w, e)
@@ -140,7 +161,7 @@ func (a *api) registerLoginSecurity(routes routeRegistry) {
 	}))
 	routes.handle("POST /api/v1/auth/passkeys/register/begin", "beginPasskeyRegistration", "viewer", 200, PasskeyBeginRequest{}, protocol.CredentialCreation{}, a.user("viewer", a.beginPasskeyRegistration))
 	routes.handle("POST /api/v1/auth/passkeys/register/finish", "finishPasskeyRegistration", "viewer", 204, PasskeyFinishRequest{}, nil, a.user("viewer", a.finishPasskeyRegistration))
-	routes.handle("POST /api/v1/auth/passkeys/login/begin", "beginPasskeyLogin", "", 200, PasskeyBeginRequest{}, protocol.CredentialAssertion{}, a.beginPasskeyLogin)
+	routes.handle("POST /api/v1/auth/passkeys/login/begin", "beginPasskeyLogin", "", 200, DiscoverableLoginRequest{}, protocol.CredentialAssertion{}, a.beginPasskeyLogin)
 	routes.handle("POST /api/v1/auth/passkeys/login/finish", "finishPasskeyLogin", "", 200, PasskeyFinishRequest{}, auth.Session{}, a.finishPasskeyLogin)
 }
 func (a *api) ceremonyCookie(w http.ResponseWriter, token, kind string) {
@@ -252,12 +273,8 @@ func (a *api) beginPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 	if !a.allow(w, r) {
 		return
 	}
-	var v PasskeyBeginRequest
+	var v DiscoverableLoginRequest
 	if !decode(w, r, &v) {
-		return
-	}
-	if len(v.Username) < 1 || len(v.Username) > 64 {
-		problem(w, auth.ErrInvalid)
 		return
 	}
 	web, e := auth.NewWebAuthn(a.activeOrigin())
@@ -265,21 +282,14 @@ func (a *api) beginPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		fail(w, 503, "passkey_unavailable", "通行密钥需要 HTTPS 或 localhost，请检查公开地址配置")
 		return
 	}
-	u, e := a.Auth.UserForPasskey(r.Context(), v.Username)
+	// Older clients send username and password fields. Login options are
+	// independent of those values for every account.
+	options, data, e := web.BeginDiscoverableLogin()
 	if e != nil {
 		problem(w, e)
 		return
 	}
-	if len(u.Keys) == 0 {
-		problem(w, auth.ErrUnauthorized)
-		return
-	}
-	options, data, e := web.BeginLogin(u)
-	if e != nil {
-		problem(w, e)
-		return
-	}
-	token, e := a.Auth.SaveCeremony(r.Context(), u.ID, "login", "", data)
+	token, e := a.Auth.SaveCeremony(r.Context(), "", "login", "", data)
 	if e != nil {
 		problem(w, e)
 		return
@@ -304,7 +314,7 @@ func (a *api) finishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, auth.ErrUnauthorized)
 		return
 	}
-	u, data, e := a.Auth.TakeCeremony(r.Context(), c.Value, "login", "")
+	_, data, e := a.Auth.TakeCeremony(r.Context(), c.Value, "login", "")
 	a.ceremonyCookie(w, "", "login")
 	if e != nil {
 		problem(w, e)
@@ -320,7 +330,15 @@ func (a *api) finishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, auth.ErrInvalid)
 		return
 	}
-	key, e := web.ValidateLogin(u, data, parsed)
+	var u auth.WebUser
+	key, e := web.ValidateDiscoverableLogin(func(_, handle []byte) (wa.User, error) {
+		if len(handle) > 64 {
+			return nil, auth.ErrUnauthorized
+		}
+		user, err := a.Auth.WebUser(r.Context(), string(handle))
+		u = user
+		return user, err
+	}, data, parsed)
 	if e != nil || key.Authenticator.CloneWarning {
 		problem(w, auth.ErrUnauthorized)
 		return

@@ -1,6 +1,5 @@
 import { RefreshCw } from 'lucide-react';
-import { useState } from 'react';
-import { useOutletContext } from 'react-router';
+import { Link, useLocation, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import type { TrafficRange } from '@/api/overview';
 import { Button } from '@/components/arc/button/button';
@@ -8,6 +7,7 @@ import { MetricCard, type MetricCardProps } from '@/components/arc/metric-card/m
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
+import { useQueryChoice } from '@/hooks/use-query-choice';
 import { byteAmount } from '@/utils/byte-units';
 import { useOverview } from '../use-overview';
 import { AttentionPanel } from './AttentionPanel';
@@ -22,6 +22,7 @@ const ranges = [
 
 function Stat({
   label,
+  to,
   value,
   suffix,
   context,
@@ -31,6 +32,7 @@ function Stat({
   loading = false,
 }: {
   label: string;
+  to: string;
   value: number | null | undefined;
   suffix?: string;
   context: string;
@@ -41,15 +43,21 @@ function Stat({
 }) {
   if (value != null) {
     return (
-      <MetricCard
-        label={label}
-        value={value}
-        suffix={suffix}
-        decimals={decimals}
-        context={context}
-        change={change}
-        changeTone={changeTone}
-      />
+      <Link
+        to={to}
+        className="grid min-w-0 rounded-(--radius-surface) hover:text-accent"
+        aria-label={label}
+      >
+        <MetricCard
+          label={label}
+          value={value}
+          suffix={suffix}
+          decimals={decimals}
+          context={context}
+          change={change}
+          changeTone={changeTone}
+        />
+      </Link>
     );
   }
   return (
@@ -72,9 +80,12 @@ function Stat({
 export default function OverviewPage() {
   const session = useOutletContext<Session>();
   const isAdmin = session.user.role === 'admin';
-  const [range, setRange] = useState<TrafficRange>('week');
+  const [range, setRange] = useQueryChoice('range', 'week', ['day', 'week', 'month']);
   const { overview, traffic, loading, trafficLoading, refresh } = useOverview(range);
 
+  const location = useLocation();
+  const trafficParams = new URLSearchParams(location.search);
+  trafficParams.set('traffic', 'ranking');
   const busy = loading || trafficLoading;
   const awaitingStats = loading && !overview;
   const awaitingTraffic = trafficLoading && !traffic;
@@ -173,6 +184,7 @@ export default function OverviewPage() {
         aria-busy={busy}
       >
         <Stat
+          to="/nodes?state=online"
           label="在线节点"
           value={overview?.online}
           suffix={overview ? ` / ${overview.nodes}` : ' 台'}
@@ -186,6 +198,7 @@ export default function OverviewPage() {
           }
         />
         <Stat
+          to="/proxy/services"
           label="代理与中转"
           value={overview ? overview.services + relayTotal : undefined}
           suffix=" 个"
@@ -199,6 +212,7 @@ export default function OverviewPage() {
           }
         />
         <Stat
+          to={`?${trafficParams}#traffic-heading`}
           label={trafficTitle}
           value={trafficAmount?.value}
           suffix={trafficAmount ? ` ${trafficAmount.unit}` : undefined}
@@ -218,6 +232,7 @@ export default function OverviewPage() {
         />
         {isAdmin ? (
           <Stat
+            to="/subscriptions"
             label="订阅成员"
             value={memberSummary?.total}
             suffix=" 位"
@@ -232,6 +247,7 @@ export default function OverviewPage() {
           />
         ) : (
           <Stat
+            to="/operations/tasks"
             label="任务成功率"
             value={overview?.tasks.success_rate}
             suffix=" %"

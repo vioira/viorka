@@ -34,6 +34,7 @@ export interface BackupList {
   retention_days: number;
 }
 export interface Notification {
+  node_name?: string;
   title?: string;
   event_kind?: 'trigger' | 'repeat' | 'recovery';
   read: boolean;

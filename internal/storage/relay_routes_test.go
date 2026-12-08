@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/netip"
 	"os"
@@ -75,14 +76,35 @@ func replyRelay(t *testing.T, s *Store, task string, expected int, status string
 		t.Fatal(err)
 	}
 }
+func useLegacyRelayDraft(t *testing.T, s *Store, id string) {
+	t.Helper()
+	var raw string
+	if err := s.db.QueryRow(`SELECT draft_json FROM relay_routes WHERE id=?`, id).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var legacy relayPath
+	if err := json.Unmarshal([]byte(raw), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	legacy.CredentialFingerprint = ""
+	if legacy.LandingProtocol == "vless" {
+		legacy.LandingProtocol = ""
+	}
+	payload, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE relay_routes SET draft_json=? WHERE id=?`, string(payload), id); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRelayPublicationAndWithdrawal(t *testing.T) {
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	// Routes saved before landing_protocol existed are VLESS/TCP. Publishing
 	// one must retain the original fingerprint and a later save must be a no-op.
-	if _, err := s.db.Exec(`UPDATE relay_routes SET draft_json=replace(draft_json, ',"landing_protocol":"vless"', '') WHERE id=?`, r.ID); err != nil {
-		t.Fatal(err)
-	}
+	useLegacyRelayDraft(t, s, r.ID)
 	action := reviewRelay(r, "publish")
 	task, err := s.PublishRelay(ctx, "admin", r.ID, action)
 	if err != nil {
@@ -170,6 +192,163 @@ func TestRelayPublicationAndWithdrawal(t *testing.T) {
 		t.Fatal("removed route fell back", err)
 	}
 }
+func rotateRelayFixtureCredential(t *testing.T, s *Store) {
+	t.Helper()
+	ctx := t.Context()
+	landing := engineAt(t, s, "sing")
+	_, err := s.EngineAction(ctx, "admin", landing.ID, proxy.Action{
+		Operation: "engine.apply", Confirm: true, RotateServiceID: "one",
+		DraftVersion: landing.Draft.Version, IdempotencyKey: "rotate",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
+	if err != nil || dispatch == nil {
+		t.Fatal("missing landing rotation", err)
+	}
+	replyEngine(t, s, dispatch, "running")
+}
+
+func TestRelayCredentialConfirmationPreservesPendingDraft(t *testing.T) {
+	ctx := t.Context()
+	s, r, _ := relayFixture(t)
+	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyRelay(t, s, task.ID, 1, "running")
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passPublicProbe(t, s, r)
+	edit := r.Draft.RelayEdit
+	edit.LandingServiceID = "two"
+	r, err = s.SaveRelay(ctx, "admin", r.ID, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rotateRelayFixtureCredential(t, s)
+	staleDraft := r.Draft
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil || r.CredentialReview == nil {
+		t.Fatal("missing credential review", err)
+	}
+	if _, err := s.ConfirmRelayCredentials(ctx, "operator", r.ID, *r.CredentialReview); !errors.Is(err, proxy.ErrForbidden) {
+		t.Fatal("unprivileged credential confirmation", err)
+	}
+	confirmed, err := s.ConfirmRelayCredentials(ctx, "admin", r.ID, *r.CredentialReview)
+	if err != nil || confirmed.Draft != staleDraft || confirmed.ServingPath == nil || confirmed.ServingPath.LandingServiceID != "one" || confirmed.ServingPath.LandingRevision != r.CredentialReview.LandingRevision || confirmed.Published.Version == confirmed.Draft.Version {
+		t.Fatal("unpublished landing switch changed during credential confirmation", confirmed, err)
+	}
+	assertRelayProbeVersions(t, s, r)
+	if _, err := s.ConfirmRelayCredentials(ctx, "admin", r.ID, *r.CredentialReview); !errors.Is(err, proxy.ErrRelayRevision) {
+		t.Fatal("unexpected stale confirmation result", err)
+	}
+}
+
+// Old shared SS2022 publications covered the method but not the server PSK.
+// Recreating a drained service can return to the same method with a new PSK.
+func TestRelayLegacySharedSS2022CredentialReview(t *testing.T) {
+	ctx := t.Context()
+	s, r, _ := relayFixture(t)
+	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability, v1.ShadowsocksInboundCapability}
+	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+		t.Fatal(err)
+	}
+	apply := func(action proxy.Action) *v1.EngineCommand {
+		t.Helper()
+		action.Confirm = true
+		task, err := s.EngineAction(ctx, "admin", "sing", action)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+		if err != nil || wire == nil || wire.TaskID != task.ID {
+			t.Fatal("missing shared SS2022 apply", err)
+		}
+		replyEngine(t, s, wire, "running")
+		return wire.Engine
+	}
+	draft := engineAt(t, s, "sing").Draft
+	on := true
+	apply(proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, SingboxMetering: &on, IdempotencyKey: "enable-meter"})
+	draft = engineAt(t, s, "sing").Draft
+	svc := proxy.Service{ID: "shared-ss", Name: "Shared", Protocol: "shadowsocks", SharedUsers: true, Enabled: true, ListenHost: "0.0.0.0", ListenPort: 3440, PublicHost: "ss.example", PublicPort: 3440}
+	const method = "2022-blake3-aes-128-gcm"
+	draft.Services = append(draft.Services, svc)
+	publishMethod := func(method, key string) string {
+		t.Helper()
+		draft.Services[len(draft.Services)-1].Method = method
+		draft = saveEngine(t, s, "sing", draft)
+		cmd := apply(proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: key})
+		return cmd.Services[len(cmd.Services)-1].Password
+	}
+	firstKey := publishMethod(method, "first")
+	landing, err := s.RelayLanding(ctx, "admin", "sing", svc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := r.Draft.RelayEdit
+	edit.LandingServiceID, edit.LandingRevision = svc.ID, landing.LandingRevision
+	r, err = s.SaveRelay(ctx, "admin", r.ID, edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	useLegacyRelayDraft(t, s, r.ID)
+	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "legacy"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyRelay(t, s, task.ID, 1, "running")
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passPublicProbe(t, s, r)
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil || r.Reason != "available" {
+		t.Fatal("same applied revision lost legacy eligibility", err)
+	}
+
+	// A live shared listener's method is immutable. Drain and remove it before
+	// reusing its identifier, as required by ordinary engine publication.
+	recreate := func(method, key string) string {
+		t.Helper()
+		draft = engineAt(t, s, "sing").Draft
+		draft.Services[len(draft.Services)-1].PendingDelete = true
+		draft = saveEngine(t, s, "sing", draft)
+		apply(proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "remove-" + key})
+		draft = engineAt(t, s, "sing").Draft
+		draft.Services = append(draft.Services, svc)
+		return publishMethod(method, key)
+	}
+	recreate("2022-blake3-aes-256-gcm", "different-size")
+	secondKey := recreate(method, "original-size")
+	if secondKey == firstKey || secondKey == "" {
+		t.Fatal("service key was not replaced")
+	}
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil || r.CredentialReview == nil || r.ServingPath != nil {
+		t.Fatal("old proof accepted a different shared service key", err)
+	}
+	r, err = s.ConfirmRelayCredentials(ctx, "admin", r.ID, *r.CredentialReview)
+	if err != nil || r.Reason != "available" {
+		t.Fatal("shared service credential confirmation failed", err)
+	}
+	draft.Services[0].Name += " updated"
+	if thirdKey := publishMethod(method, "unrelated-edit"); thirdKey != secondKey {
+		t.Fatal("unrelated edit changed shared service key")
+	}
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil || r.Reason != "available" || r.CredentialReview != nil {
+		t.Fatal("new credential proof remained bound to one landing revision", err)
+	}
+	assertRelayProbeVersions(t, s, r)
+}
+
 func TestRelayConcurrentEditsAndLatePublish(t *testing.T) {
 	ctx := context.Background()
 	s, r, _ := relayFixture(t)
@@ -494,6 +673,15 @@ func TestRelayRestoredBackupRetainsHistoryAndIsolatesDistribution(t *testing.T) 
 	}
 
 	passPublicProbe(t, s, r)
+	rotateRelayFixtureCredential(t, s)
+	r, err = s.RelayRoute(ctx, "admin", r.ID)
+	if err != nil || r.CredentialReview == nil {
+		t.Fatal("missing pre-backup credential review", err)
+	}
+	r, err = s.ConfirmRelayCredentials(ctx, "admin", r.ID, *r.CredentialReview)
+	if err != nil || r.Reason != "available" {
+		t.Fatal("credential confirmation before backup", err)
+	}
 	edit.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
 	item, old, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
@@ -629,6 +817,7 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			checkSingleMemberAvailability(t, s, tc.available)
 			after, err := s.FetchSubscription(ctx, token, "client", "mihomo")
 			if tc.available {
 				if err != nil || current.ServingPath == nil || current.ServingPath.LandingServiceID != "one" || current.Published.LandingServiceID != "two" || current.ServingRevision != r.TargetRevision || string(after.Body) != string(before.Body) {
@@ -883,6 +1072,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 			if err != nil || len(item.Services) != 1 || item.Services[0].Protocol != protocol {
 				t.Fatal("incorrect relayed subscription protocol", err)
 			}
+			checkSingleMemberAvailability(t, s, true)
 			response, err := s.FetchSubscription(ctx, token, "", subscription.Generic)
 			if err != nil {
 				t.Fatal(err)
@@ -970,6 +1160,40 @@ func TestRelayLandingProtocols(t *testing.T) {
 			if err != nil || r.ServingRevision != 0 || r.Reason != "landing_changed" {
 				t.Fatal("rotated credential remained eligible", r.Reason, err)
 			}
+			if r.CredentialReview == nil {
+				t.Fatal("missing review for credential-only rotation")
+			}
+			review := *r.CredentialReview
+			stale := review
+			stale.LandingRevision--
+			if _, err := s.ConfirmRelayCredentials(ctx, "admin", r.ID, stale); !errors.Is(err, proxy.ErrRelayRevision) {
+				t.Fatal("accepted outdated landing review", err)
+			}
+			if _, err = s.FetchSubscription(ctx, token, "", subscription.Generic); err == nil {
+				t.Fatal("distributed unconfirmed credentials")
+			}
+			var before, after int
+			if err := s.db.QueryRow(`SELECT count(*) FROM engine_operations WHERE engine_id='realm'`).Scan(&before); err != nil {
+				t.Fatal(err)
+			}
+			confirmed, err := s.ConfirmRelayCredentials(ctx, "admin", r.ID, review)
+			if err != nil || confirmed.Reason != "available" || confirmed.CredentialReview != nil || confirmed.ServingRevision != r.TargetRevision || confirmed.Published.LandingRevision != review.LandingRevision || confirmed.Published.Version != confirmed.Draft.Version {
+				t.Fatal("credential confirmation lost the verified publication", confirmed, err)
+			}
+			if err := s.db.QueryRow(`SELECT count(*) FROM engine_operations WHERE engine_id='realm'`).Scan(&after); err != nil || before != after {
+				t.Fatal("credential approval queued a Realm operation", err)
+			}
+			if protocol != "shadowsocks" {
+				response, err := s.FetchSubscription(ctx, token, "", subscription.Generic)
+				if err != nil {
+					t.Fatal(err)
+				}
+				next, err := base64.StdEncoding.DecodeString(string(response.Body))
+				if err != nil || string(next) == string(body) {
+					t.Fatal("subscription did not update the credential")
+				}
+				checkSingleMemberAvailability(t, s, true)
+			}
 			if protocol == "socks5" {
 				d.Services[len(d.Services)-1].PublicHost = "127.0.0.1"
 				d = saveEngine(t, s, e.ID, d)
@@ -980,6 +1204,13 @@ func TestRelayLandingProtocols(t *testing.T) {
 				local, err := s.RelayLanding(ctx, "admin", e.ID, svc.ID)
 				if err != nil || local.Dial.Host != "127.0.0.1" {
 					t.Fatal(local, err)
+				}
+				changed, err := s.RelayRoute(ctx, "admin", r.ID)
+				if err != nil || changed.CredentialReview != nil || changed.ServingRevision != 0 {
+					t.Fatal("changed dial address received a credential-only review", changed, err)
+				}
+				if _, err := s.ConfirmRelayCredentials(ctx, "admin", r.ID, review); !errors.Is(err, proxy.ErrRelayRevision) {
+					t.Fatal("old credential approval accepted new dial address", err)
 				}
 				edit.LandingRevision, edit.Version = local.LandingRevision, 0
 				if _, err := s.SaveRelay(ctx, "admin", "", edit); !errors.Is(err, proxy.ErrRelayLanding) {

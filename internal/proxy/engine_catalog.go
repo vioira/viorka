@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"net/http"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,8 +14,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/vioira/viorka/internal/platform/githubrelease"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
+
+var ErrPartialReleaseCatalog = errors.New("some engine repositories could not be refreshed")
 
 var engineNames = [...]string{"sing-box", "xray", "realm"}
 var linuxArchitectures = [...]string{"amd64", "arm64"}
@@ -28,13 +30,15 @@ type EngineVersionList struct {
 }
 
 type NodeEngineCatalog struct {
-	CheckedAt string              `json:"checked_at,omitempty"`
-	Items     []EngineVersionList `json:"items"`
+	UnavailableEngines []string            `json:"unavailable_engines,omitempty"`
+	CheckedAt          string              `json:"checked_at,omitempty"`
+	Items              []EngineVersionList `json:"items"`
 }
 
 type releaseSnapshot struct {
-	CheckedAt time.Time          `json:"checked_at"`
-	Releases  []v1.EngineRelease `json:"releases"`
+	UnavailableEngines []string           `json:"unavailable_engines,omitempty"`
+	CheckedAt          time.Time          `json:"checked_at"`
+	Releases           []v1.EngineRelease `json:"releases"`
 }
 
 // EngineCatalog shares one immutable, verified snapshot across node reads and task creation.
@@ -42,7 +46,7 @@ type EngineCatalog struct {
 	mu        sync.RWMutex
 	current   releaseSnapshot
 	cachePath string
-	client    *http.Client
+	client    *githubrelease.Client
 	refresh   *catalogRefresh
 }
 
@@ -52,9 +56,10 @@ type catalogRefresh struct {
 }
 
 func NewEngineCatalog(cachePath string) *EngineCatalog {
-	c := &EngineCatalog{cachePath: cachePath, client: &http.Client{
-		Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}}
+	return NewEngineCatalogWithClient(cachePath, githubrelease.New("", nil))
+}
+func NewEngineCatalogWithClient(cachePath string, client *githubrelease.Client) *EngineCatalog {
+	c := &EngineCatalog{cachePath: cachePath, client: client}
 	c.current.Releases = bundledReleases()
 	if cachePath == "" {
 		return c
@@ -77,8 +82,13 @@ func NewEngineCatalog(cachePath string) *EngineCatalog {
 }
 
 func restoreReleaseSnapshot(saved *releaseSnapshot, seeds []v1.EngineRelease) bool {
-	if saved.CheckedAt.IsZero() || len(saved.Releases) > 3200+len(seeds) {
+	if saved.CheckedAt.IsZero() || len(saved.Releases) > 3200+len(seeds) || len(saved.UnavailableEngines) >= len(engineNames) {
 		return false
+	}
+	for _, name := range saved.UnavailableEngines {
+		if !slices.Contains(engineNames[:], name) {
+			return false
+		}
 	}
 	assets := make(map[string]string, len(saved.Releases))
 	for _, r := range saved.Releases {
@@ -141,7 +151,7 @@ func (c *EngineCatalog) Resolve(name, version string, platform v1.EnginePlatform
 func (c *EngineCatalog) ForNode(platform v1.EnginePlatform) NodeEngineCatalog {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	var out NodeEngineCatalog
+	out := NodeEngineCatalog{UnavailableEngines: slices.Clone(c.current.UnavailableEngines)}
 	if !c.current.CheckedAt.IsZero() {
 		out.CheckedAt = c.current.CheckedAt.UTC().Format(time.RFC3339)
 	}
@@ -190,23 +200,9 @@ func (c *EngineCatalog) fetch(ctx context.Context, name string) ([]v1.EngineRele
 	const pageSize = 10
 	platforms := releasePlatforms(name)
 	for page := 1; page <= 40; page++ {
-		url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=%d&page=%d", repo, pageSize, page)
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := c.client.Do(req)
-		if err != nil {
-			return nil, err
-		}
+		path := fmt.Sprintf("%s/releases?per_page=%d&page=%d", repo, pageSize, page)
 		var entries []upstreamRelease
-		if resp.StatusCode == http.StatusOK {
-			err = readReleaseJSON(resp.Body, 8<<20, &entries)
-		} else {
-			err = fmt.Errorf("release API HTTP %d", resp.StatusCode)
-		}
-		resp.Body.Close()
-		if err != nil {
+		if err := c.client.Get(ctx, path, 8<<20, &entries); err != nil {
 			return nil, err
 		}
 		if entries == nil || len(entries) > pageSize {
@@ -268,6 +264,7 @@ func (c *EngineCatalog) refreshSnapshot(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, 35*time.Second)
 	defer cancel()
 	type result struct {
+		name    string
 		entries []v1.EngineRelease
 		err     error
 	}
@@ -278,26 +275,41 @@ func (c *EngineCatalog) refreshSnapshot(ctx context.Context) error {
 			if err != nil {
 				err = fmt.Errorf("fetch %s releases: %w", name, err)
 			}
-			results <- result{entries, err}
+			results <- result{name, entries, err}
 		}()
 	}
 	// Keep the bundled minimums available when old official releases omit digest metadata.
 	releases := bundledReleases()
 	var refreshErr error
+	failed := map[string]bool{}
 	for range engineNames {
 		r := <-results
 		if r.err != nil {
 			refreshErr = errors.Join(refreshErr, r.err)
-			cancel()
+			failed[r.name] = true
 		}
 		releases = append(releases, r.entries...)
 	}
-	if refreshErr != nil {
+	if len(failed) == len(engineNames) {
 		return refreshErr
+	}
+	c.mu.RLock()
+
+	for _, r := range c.current.Releases {
+		if failed[r.Name] {
+			releases = append(releases, r)
+		}
+	}
+	c.mu.RUnlock()
+	var unavailable []string
+	for _, name := range engineNames {
+		if failed[name] {
+			unavailable = append(unavailable, name)
+		}
 	}
 	slices.SortFunc(releases, func(a, b v1.EngineRelease) int { return strings.Compare(a.URL, b.URL) })
 	releases = slices.CompactFunc(releases, func(a, b v1.EngineRelease) bool { return a.URL == b.URL })
-	snapshot := releaseSnapshot{CheckedAt: time.Now().UTC(), Releases: releases}
+	snapshot := releaseSnapshot{CheckedAt: time.Now().UTC(), UnavailableEngines: unavailable, Releases: releases}
 	if c.cachePath != "" {
 		f, err := os.CreateTemp(filepath.Dir(c.cachePath), ".engine-releases-*")
 		if err != nil {
@@ -316,6 +328,9 @@ func (c *EngineCatalog) refreshSnapshot(ctx context.Context) error {
 	c.mu.Lock()
 	c.current = snapshot
 	c.mu.Unlock()
+	if refreshErr != nil {
+		return errors.Join(ErrPartialReleaseCatalog, refreshErr)
+	}
 	return nil
 }
 

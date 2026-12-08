@@ -262,7 +262,7 @@ export default function OutboundEditPage() {
                           value={link}
                           maxLength={8192}
                           autoComplete="off"
-                          placeholder="粘贴 ss:// 或 vless:// 链接"
+                          placeholder="粘贴出口分享链接"
                           onChange={(event) => setLink(event.target.value)}
                           messages={{ showPassword: '显示链接', hidePassword: '隐藏链接' }}
                         />
@@ -278,7 +278,7 @@ export default function OutboundEditPage() {
                       </Button>
                     </div>
                     <p className="text-(length:--text-xs) text-text-secondary">
-                      解析后可检查并修改参数，再保存出口。
+                      支持 socks5://、http://、https://、ss:// 和 vless://。
                     </p>
                   </fieldset>
                 </section>

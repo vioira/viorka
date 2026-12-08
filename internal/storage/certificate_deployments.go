@@ -50,7 +50,10 @@ func certificateVersionFor(ctx context.Context, tx *sql.Tx, id string, version i
 		return 0, "", nil, err
 	}
 	t := time.Now()
-	if revoked != "" || t.Before(start) || !t.Before(end) {
+	if revoked != "" {
+		return 0, "", nil, proxy.CertRevoked
+	}
+	if t.Before(start) || !t.Before(end) {
 		return 0, "", nil, proxy.CertExpired
 	}
 	var leaf x509.Certificate

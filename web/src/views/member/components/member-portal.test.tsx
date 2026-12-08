@@ -122,6 +122,22 @@ describe('member portal redesigned components', () => {
     expect(html).toContain('22ff3443••••••••34ef56');
   });
 
+  it('explains how a version-limited sing-box subscription negotiates the core version', () => {
+    const portal = makePortal();
+    const sub = portal.subscription;
+    if (!sub) throw new Error('fixture needs a subscription');
+    sub.format_urls = { ...sub.format_urls, 'sing-box': `${sub.url}?format=sing-box` };
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <SubscriptionImportCard data={portal} selectedFormat="sing-box" onSelectFormat={() => {}} />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('按内核版本导出');
+    expect(html).toContain('User-Agent');
+    expect(html).toContain('client_version=实际内核版本');
+    expect(html).not.toContain('全部 2 个可用节点兼容');
+  });
+
   it('renders protocol badges, incompatibility tag, and relay path in service directory', () => {
     const portal = makePortal({
       relay_routes: [

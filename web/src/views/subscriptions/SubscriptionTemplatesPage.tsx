@@ -131,7 +131,7 @@ export default function SubscriptionTemplatesPage() {
                 items={templates
                   .filter((item) => item.builtin)
                   .map((item) => ({
-                    label: `基于 ${item.format} 默认模板`,
+                    label: `基于 ${item.name}`,
                     onSelect: () =>
                       void navigate(
                         `/subscriptions/templates/new?from=${encodeURIComponent(item.id)}`,

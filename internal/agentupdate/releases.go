@@ -3,15 +3,12 @@ package agentupdate
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"log/slog"
-	"net/http"
 	"strings"
 	"time"
 
+	"github.com/vioira/viorka/internal/platform/githubrelease"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -50,8 +47,7 @@ type repository interface {
 	ScheduleAgentUpdate(context.Context, string) (string, error)
 }
 
-func Run(ctx context.Context, repo repository) {
-	client := &http.Client{Timeout: 20 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+func Run(ctx context.Context, repo repository, client *githubrelease.Client) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	var next time.Time
@@ -82,32 +78,13 @@ func Run(ctx context.Context, repo repository) {
 		}
 	}
 }
-func fetch(ctx context.Context, c *http.Client) (map[string]v1.AgentUpdate, error) {
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://api.github.com/repos/vioira/viorka-agent/releases/latest", nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		return nil, fmt.Errorf("release HTTP %d", resp.StatusCode)
-	}
-	b, err := io.ReadAll(io.LimitReader(resp.Body, (2<<20)+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > 2<<20 {
-		return nil, errors.New("release response too large")
-	}
+func fetch(ctx context.Context, c *githubrelease.Client) (map[string]v1.AgentUpdate, error) {
 	var r struct {
 		Tag               string `json:"tag_name"`
 		Draft, Prerelease bool
 		Assets            []struct{ Name, Digest string }
 	}
-	if err = json.Unmarshal(b, &r); err != nil {
+	if err := c.Get(ctx, "vioira/viorka-agent/releases/latest", 2<<20, &r); err != nil {
 		return nil, err
 	}
 	if r.Draft || r.Prerelease {
@@ -125,6 +102,9 @@ func fetch(ctx context.Context, c *http.Client) (map[string]v1.AgentUpdate, erro
 		if _, signed := digests[name+".sig"]; signed && ok && target.Valid() {
 			result[arch] = target
 		}
+	}
+	if len(result) == 0 {
+		return nil, errors.New("no signed stable Agent release assets")
 	}
 	return result, nil
 }

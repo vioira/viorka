@@ -22,6 +22,8 @@ Viorka 提供**站内通知中心**与**外部告警引擎**两套联动能力�
 | `offline` | 分钟（1–1440） | 从 Panel 判定节点离线起计时，重新上线恢复；Agent 发送 `4001` 正常停机免告警 |
 | `monthly` | `GB` 或周期额度 `%` | 达到或超过阈值立即触发，沿用节点已应用的计费方向、账期与额度 |
 
+CPU、内存、磁盘和速率规则在对应窗口读数降至阈值的 95% 时恢复。删除规则的最后一个指定节点会停用该规则。
+
 控制台按 1024 进位填写速率和累计流量阈值，保存相关阈值时提交 `threshold_base: 1024`。省略 `threshold_base` 的旧规则和 API 请求沿用十进制阈值，控制台按等价字节数显示。
 
 滚动窗口评估语义（`internal/alerts/evaluate.go`）：
@@ -37,8 +39,8 @@ Viorka 提供**站内通知中心**与**外部告警引擎**两套联动能力�
 
 当前仅支持 **Telegram** 与 **Bark**（不支持通用 Webhook、Email/SMTP、Slack、Discord 等）：
 
-- **Telegram**：Bot Token + `chat_id`（支持频道用户名），经 Bot API `sendMessage` 发送。
-- **Bark**：HTTPS 服务地址 + `device_key`，经 JSON POST 发送至 `/push`（设备 Key 不进入 URL 查询串）。
+- **Telegram**：Bot Token + `chat_id`（支持频道用户名），可填 Topic ID 投递到群组话题，可选择 HTTPS 正向代理。Panel 在连接时验证代理的全部 DNS 地址并连接经验证的公网 IP。
+- **Bark**：HTTPS 服务地址 + `device_key`，支持自建服务子路径，经 JSON POST 发送至服务地址下的 `/push`（设备 Key 不进入 URL 查询串）。
 - 渠道凭据使用 `.engine-key`（AAD `engine-v1:notification/<channelID>`）静态加密保存，读取接口不返回明文；更换接收目标自动取消该渠道未发消息；备份恢复后清空渠道密钥与待发队列，须重新配置。
 
 ### 消息模板
@@ -50,7 +52,7 @@ Viorka 提供**站内通知中心**与**外部告警引擎**两套联动能力�
 ### 持久投递队列（`alert_deliveries`）
 
 - 按渠道 FIFO 顺序投递，单渠道待发上限 **1,000 条**，单渠道阻塞不影响其他渠道。
-- 单次 HTTP 请求超时 **8 秒**、禁止重定向；遇到网络错误、HTTP `429` 或 `5xx` 自动指数退避重试（`5s * 2^attempt`，优先遵循 Telegram `retry_after`），最多 **5 次**。
+- 不同渠道最多四路并发，每个渠道按队列顺序发送。单次 HTTP 请求超时 **8 秒**、禁止重定向；遇到网络错误、HTTP `429` 或 `5xx` 自动指数退避重试（`5s * 2^attempt`，优先遵循 Telegram `retry_after`），最多 **5 次**。
 
 ## 管理接口
 

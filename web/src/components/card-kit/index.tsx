@@ -50,7 +50,7 @@ export function EndpointCopyButton({
       aria-label={ariaLabel ?? `复制${label}`}
       title={ariaLabel ?? `复制${label}`}
       onClick={(event) => void handleCopy(event)}
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-text-muted transition-colors hover:bg-surface hover:text-foreground"
+      className="inline-flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) text-text-muted transition-colors hover:bg-surface hover:text-foreground"
     >
       {state === 'copied' ? (
         <Check size={14} strokeWidth={1.75} className="text-success" aria-hidden="true" />

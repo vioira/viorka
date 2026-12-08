@@ -2,6 +2,7 @@ package inventory
 
 import (
 	"github.com/vioira/viorka/internal/auth"
+	v1 "github.com/vioira/viorka/protocol/v1"
 	"regexp"
 	"strings"
 	"time"
@@ -28,9 +29,10 @@ type PublishedNode struct {
 	Alias string `json:"alias" maxLength:"96"`
 }
 type StatusPublication struct {
-	Revision int64           `json:"revision" minimum:"1"`
-	Enabled  bool            `json:"enabled"`
-	Nodes    []PublishedNode `json:"nodes" maxItems:"128"`
+	ShowBilling bool            `json:"show_billing"`
+	Revision    int64           `json:"revision" minimum:"1"`
+	Enabled     bool            `json:"enabled"`
+	Nodes       []PublishedNode `json:"nodes" maxItems:"128"`
 }
 type TrafficLifetime struct {
 	Start   time.Time `json:"start"`
@@ -78,4 +80,11 @@ func (p StatusPublication) Validate() error {
 		ids[n.ID] = true
 	}
 	return nil
+}
+
+// StatusNodeData contains the stored inputs to the public projection.
+type StatusNodeData struct {
+	Node     Node
+	Probes   *v1.TelemetryTCPProbeSettings
+	Lifetime *TrafficLifetime
 }

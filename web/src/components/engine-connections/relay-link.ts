@@ -104,7 +104,7 @@ export function classifyRelayOptions(routes: RelayRoute[]): SelectableRelayOptio
         endpoint: route.published?.public ?? route.draft.public,
         selectable: false,
         verified: false,
-        caveat: '落地连接已变化，需重新编辑发布',
+        caveat: route.credential_review ? '落地凭据待确认' : '落地连接已变化，需重新编辑发布',
       };
     }
     if (

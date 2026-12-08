@@ -80,6 +80,9 @@ func OpenPostgres(ctx context.Context, connectionURL, path string) (*Store, erro
 	if err = s.migratePostgres(ctx); err != nil {
 		return nil, err
 	}
+	if err = s.backfillExportMetadata(ctx); err != nil {
+		return nil, fmt.Errorf("initialize export metadata: %w", err)
+	}
 	success = true
 	return s, nil
 }

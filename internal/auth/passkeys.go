@@ -6,6 +6,7 @@ import (
 	"github.com/go-webauthn/webauthn/protocol"
 	wa "github.com/go-webauthn/webauthn/webauthn"
 	"net/url"
+	"strings"
 	"time"
 )
 
@@ -22,6 +23,7 @@ type PasskeyRepository interface {
 	Passkeys(context.Context, string) ([]Passkey, error)
 	SavePasskey(context.Context, User, string, wa.Credential) error
 	UsePasskey(context.Context, string, wa.Credential, wa.Credential) error
+	RenamePasskey(context.Context, string, string, string) error
 	RemovePasskey(context.Context, string, string) error
 	SaveCeremony(context.Context, string, Ceremony, time.Time) error
 	TakeCeremony(context.Context, string, string, string) (Ceremony, error)
@@ -82,6 +84,9 @@ func (s *Service) TakeCeremony(ctx context.Context, token, kind, binding string)
 	if e = json.Unmarshal([]byte(c.Data), &data); e != nil {
 		return WebUser{}, data, e
 	}
+	if kind == "login" {
+		return WebUser{}, data, nil
+	}
 	u, e := s.WebUser(ctx, c.UserID)
 	return u, data, e
 }
@@ -91,10 +96,10 @@ func (s *Service) SavePasskey(ctx context.Context, u User, name string, c wa.Cre
 func (s *Service) UsePasskey(ctx context.Context, id string, old, c wa.Credential) error {
 	return s.repo.UsePasskey(ctx, id, old, c)
 }
-func (s *Service) UserForPasskey(ctx context.Context, name string) (WebUser, error) {
-	u, e := s.repo.UserByName(ctx, name)
-	if e != nil {
-		return WebUser{}, e
+func (s *Service) RenamePasskey(ctx context.Context, user, id, name string) error {
+	name = strings.TrimSpace(name)
+	if len(name) == 0 || len(name) > 64 {
+		return ErrInvalid
 	}
-	return s.WebUser(ctx, u.ID)
+	return s.repo.RenamePasskey(ctx, user, id, name)
 }

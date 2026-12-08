@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -140,6 +141,14 @@ func TestMemberLandingRelayExport(t *testing.T) {
 			t.Fatal("missing assigned route", err)
 		}
 		relay := portal.RelayRoutes[0]
+		detail, err := s.MemberDetail(ctx, "admin", "alice")
+		if err != nil || len(detail.RelayRoutes) != 1 {
+			t.Fatal("missing admin route", err)
+		}
+		adminRoute := detail.RelayRoutes[0]
+		if adminRoute.Status != relay.Status || adminRoute.Reason != relay.Reason || relay.LandingName == "" || adminRoute.LandingName != relay.LandingName {
+			t.Fatalf("member relay disagrees with portal: %+v %+v", adminRoute, relay)
+		}
 		if (relay.ConnectionEngineID == "realm") != (wantErr == nil) {
 			t.Fatal("wrong portal export eligibility", relay.Status, relay.ConnectionEngineID)
 		}
@@ -170,6 +179,20 @@ func TestMemberLandingRelayExport(t *testing.T) {
 	passPublicProbe(t, s, r)
 	check(nil)
 	checkDownload(true)
+	if _, err = s.db.ExecContext(ctx, `UPDATE user_quotas SET limit_bytes=1024 WHERE kind='relay' AND user_id='alice'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, `INSERT INTO service_quota_cursors(engine_id,service_id,user_id,kind,counter_epoch,total_bytes,sampled_at,assigned_at) SELECT engine_id,id,quota_user_id,'relay','boot',0,?,quota_assigned_at FROM relay_routes WHERE id=?`, at(time.Now().Add(-11*time.Minute)), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(subscription.ErrNoServices)
+	if portal, err := s.MemberPortal(ctx, token); err != nil || portal.RelayRoutes[0].Reason != grantMeterStale {
+		t.Fatal("stale meter", portal.RelayRoutes, err)
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE service_quota_cursors SET sampled_at=? WHERE service_id=?`, now(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
 	if _, err = s.db.Exec(`UPDATE user_quotas SET expires_at='2001-01-01' WHERE user_id='alice' AND kind='relay'`); err != nil {
 		t.Fatal(err)
 	}

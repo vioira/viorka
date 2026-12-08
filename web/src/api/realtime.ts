@@ -47,6 +47,7 @@ export function parseResourceChange(raw: string): ResourceChange {
   if (
     !record(v) ||
     ![
+      'alert.delivery',
       'certificate.updated',
       'certificate.scan.completed',
       'certificate.scanner.updated',

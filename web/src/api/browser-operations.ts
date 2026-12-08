@@ -49,6 +49,7 @@ const operations: [string, RegExp, string][] = [
   ['POST', /^\/certificates\/scanner\/run$/, 'runCertificateScan'],
   ['GET', /^\/certificates\/([^/]+)$/, 'getCertificate'],
   ['PUT', /^\/certificates\/([^/]+)\/grants$/, 'setCertificateGrants'],
+  ['POST', /^\/certificates\/([^/]+)\/versions\/revoke$/, 'revokeCertificateVersion'],
   ['POST', /^\/certificates\/([^/]+)\/deploy$/, 'deployCertificate'],
   ['POST', /^\/certificates\/([^/]+)\/nodes\/([^/]+)\/reconcile$/, 'reconcileCertificateNode'],
   ['GET', /^\/nodes\/([^/]+)\/port-allocations$/, 'listPortAllocations'],

@@ -15,6 +15,7 @@ import (
 
 var ErrUnauthorized = errors.New("unauthorized")
 var ErrConflict = errors.New("conflict")
+var ErrAccountOwnsSubscriptions = fmt.Errorf("account owns subscriptions: %w", ErrConflict)
 var ErrNotFound = errors.New("not found")
 var ErrInvalid = errors.New("invalid input")
 

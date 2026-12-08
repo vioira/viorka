@@ -11,6 +11,7 @@ import (
 )
 
 type relayRepository interface {
+	ConfirmRelayCredentials(context.Context, string, string, proxy.RelayCredentialReview) (proxy.RelayRoute, error)
 	RetestRelayPublic(context.Context, string, string, proxy.RelayRetest) (proxy.RelayPublicProbe, error)
 	ProbeRelay(context.Context, string, string, proxy.RelayAction) (scheduler.Task, error)
 	RelayRoutes(context.Context, string, string, string, string, string) ([]proxy.RelayRoute, error)
@@ -127,6 +128,18 @@ func (a *api) registerRelays(routes routeRegistry) {
 			writeJSON(w, route.status, out)
 		})
 	}
+	handle("POST /api/v1/relays/{id}/confirm-credentials", "confirmRelayCredentials", "operator", 200, proxy.RelayCredentialReview{}, proxy.RelayRoute{}, func(w http.ResponseWriter, r *http.Request, actor string, repo relayRepository) {
+		var input proxy.RelayCredentialReview
+		if !decode(w, r, &input) {
+			return
+		}
+		out, err := repo.ConfirmRelayCredentials(r.Context(), actor, r.PathValue("id"), input)
+		if err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, out)
+	})
 	handle("POST /api/v1/relays/{id}/publish", "publishRelay", "operator", 202, proxy.RelayPublishRequest{}, TaskResponse{}, func(w http.ResponseWriter, r *http.Request, actor string, repo relayRepository) {
 		var input proxy.RelayPublishRequest
 		if !decode(w, r, &input) {

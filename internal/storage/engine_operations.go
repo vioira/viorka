@@ -205,8 +205,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	}
 	var state, osName string
 	var platform v1.EnginePlatform
-	var capable, ssCapable, ssInbound bool
-	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_musl,engine_capable,ss_outbound_capable,ss_inbound_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &platform.Arch, &platform.Musl, &capable, &ssCapable, &ssInbound); errors.Is(err, sql.ErrNoRows) {
+	var capable, ssCapable, ssInbound, proxyCapable bool
+	var downloadProxy string
+	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_musl,engine_capable,ss_outbound_capable,ss_inbound_capable,agent_update_proxy,engine_download_proxy_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &platform.Arch, &platform.Musl, &capable, &ssCapable, &ssInbound, &downloadProxy, &proxyCapable); errors.Is(err, sql.ErrNoRows) {
 		return scheduler.Task{}, auth.ErrNotFound
 	} else if err != nil {
 		return scheduler.Task{}, err
@@ -304,6 +305,12 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		return scheduler.Task{}, err
 	}
 	cmd := v1.EngineCommand{IncludeConfig: a.IncludeConfig, RecoveryCheck: a.RecoveryCheck, Name: name, Version: version, ReleaseSHA256: digest, Revision: uint64(e.DesiredRevision + 1), RunIntent: e.RunIntent, AllowUnreachable: a.AllowUnreachable, Services: []*v1.EngineService{}}
+	if digest != "" && downloadProxy != "" {
+		if !proxyCapable || !v1.ValidUpdateProxy(downloadProxy) {
+			return scheduler.Task{}, proxy.ErrUnavailable
+		}
+		cmd.ReleaseProxy = downloadProxy
+	}
 	if name == "sing-box" && (e.SingboxMetering || a.SingboxMetering != nil) {
 		if err = guardSingboxEngineAction(ctx, tx, e, a); err != nil {
 			return scheduler.Task{}, err
@@ -495,11 +502,8 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			if err = checkUDPPublicEndpoints(ctx, tx, id, target.Draft); err != nil {
 				return scheduler.Task{}, err
 			}
-			metadata, marshalErr := json.Marshal(target.Draft)
-			if marshalErr != nil {
-				return scheduler.Task{}, marshalErr
-			}
-			if _, err = tx.ExecContext(ctx, `UPDATE engine_targets SET public_snapshot=?,updated_by=? WHERE engine_id=?`, string(metadata), actor, id); err != nil {
+			previous.Draft = target.Draft
+			if err = s.updatePublicSnapshot(ctx, tx, previous, actor); err != nil {
 				return scheduler.Task{}, err
 			}
 			if err = audit(ctx, tx, actor, "engine.metadata.apply", "engine", id); err != nil {
@@ -594,7 +598,14 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if _, err = tx.ExecContext(ctx, `INSERT INTO tasks(id,node_id,task_type,idempotency_key,revision,state,payload_json,created_at,updated_at,deadline_at,max_attempts) VALUES(?,?,?,?,?,'queued','{}',?,?,?,10)`, taskID, node, a.Operation, a.IdempotencyKey, cmd.Revision, now(), now(), at(time.Now().Add(5*time.Minute))); err != nil {
 		return "", err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
+	exportMetadata := ""
+	if a.Operation == "engine.apply" {
+		exportMetadata, err = s.publicExportMetadata(engineTarget{ID: id, Node: node, Command: cmd, Draft: draft, Credentials: credentials})
+		if err != nil {
+			return "", err
+		}
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

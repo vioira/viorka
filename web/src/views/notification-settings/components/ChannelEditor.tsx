@@ -2,6 +2,7 @@ import { useState } from 'react';
 import type { AlertChannel } from '@/api/alerts';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
+import { PasswordField } from '@/components/arc/password-field/password-field';
 import { Select } from '@/components/arc/select/select';
 export default function ChannelEditor({
   initial,
@@ -20,6 +21,11 @@ export default function ChannelEditor({
   const [secret, setSecret] = useState('');
   const tg = v.kind === 'telegram';
   const needsSecret = !hasSecret || v.kind !== initial.kind || (!tg && v.target !== initial.target);
+  const targetChanged =
+    v.kind !== initial.kind ||
+    v.target !== initial.target ||
+    v.proxy !== initial.proxy ||
+    v.topic_id !== initial.topic_id;
   return (
     <form
       onSubmit={(e) => {
@@ -46,6 +52,8 @@ export default function ChannelEditor({
             set({
               ...v,
               kind: k as AlertChannel['kind'],
+              proxy: undefined,
+              topic_id: undefined,
               target: k === 'bark' ? 'https://api.day.app' : '',
             });
             setSecret('');
@@ -59,17 +67,41 @@ export default function ChannelEditor({
           value={v.target}
           onChange={(e) => set({ ...v, target: e.target.value })}
         />
-        <Input
+        {tg && (
+          <>
+            <Input
+              label="Topic ID"
+              type="number"
+              min={1}
+              max={2147483647}
+              step={1}
+              description="发送到群组话题时填写。"
+              value={v.topic_id ?? ''}
+              onChange={(e) =>
+                set({ ...v, topic_id: e.target.value ? Number(e.target.value) : undefined })
+              }
+            />
+            <Input
+              label="HTTPS 正向代理"
+              type="url"
+              placeholder="https://proxy.example.com:443"
+              description="留空使用默认网络。代理必须解析到公网地址。"
+              value={v.proxy ?? ''}
+              onChange={(e) => set({ ...v, proxy: e.target.value || undefined })}
+            />
+          </>
+        )}
+        <PasswordField
           label={tg ? 'Bot Token' : '设备 Key'}
-          type="password"
+          messages={{ showPassword: '显示凭证', hidePassword: '隐藏凭证' }}
           autoComplete="new-password"
           required={needsSecret}
           description={needsSecret ? undefined : '已保存凭证，留空继续使用。'}
           value={secret}
           onChange={(e) => setSecret(e.target.value)}
         />
-        {hasSecret && (v.kind !== initial.kind || v.target !== initial.target) && (
-          <p className="text-text-secondary">保存新的接收目标会取消该渠道尚未发出的通知。</p>
+        {hasSecret && targetChanged && (
+          <p className="text-text-secondary">更改投递目标会取消该渠道排队中的通知。</p>
         )}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={pending}>

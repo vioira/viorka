@@ -13,8 +13,14 @@ export async function loginLoader({ request }: LoaderFunctionArgs) {
   return null;
 }
 
-// A page tab changes local content only; explicit revalidation and navigation
-// to another resource still refresh the authoritative session loader.
+const filterKeys: Record<string, readonly string[]> = {
+  '/': ['range', 'traffic', 'insight'],
+  '/proxy/services': ['q', 'status', 'node', 'engine', 'access', 'after'],
+  '/proxy/relays': ['q', 'status', 'sort', 'filterEntry', 'filterLanding'],
+};
+
+// Keep typing and filter changes local. Mutations, explicit revalidation and
+// navigation to another resource still refresh the authoritative session.
 export const revalidateSession: ShouldRevalidateFunction = ({
   currentUrl,
   nextUrl,
@@ -28,7 +34,9 @@ export const revalidateSession: ShouldRevalidateFunction = ({
   ) {
     const before = new URLSearchParams(currentUrl.search);
     const after = new URLSearchParams(nextUrl.search);
-    for (const key of ['tab', 'view']) {
+    const path = currentUrl.pathname.replace(/\/$/, '') || '/';
+    const localKeys = filterKeys[path] ?? (/^\/nodes\/[^/]+$/.test(path) ? ['range'] : []);
+    for (const key of ['tab', 'view', ...localKeys]) {
       before.delete(key);
       after.delete(key);
     }

@@ -24,7 +24,28 @@ import (
 // Fingerprints stay in storage, including when a route is returned by REST.
 type relayPath struct {
 	proxy.RelayPath
-	Fingerprint string `json:"fingerprint"`
+	ExportProof              string `json:"fingerprint"` // Also readable on publications saved before credentials were tracked separately.
+	CredentialFingerprint    string `json:"credential_fingerprint,omitempty"`
+	legacyProofNeedsRevision bool   // Shared SS2022 server keys were omitted from the old proof.
+}
+
+// The dial identity can also be reconstructed from historical publications.
+func (p relayPath) dialFingerprint() string {
+	protocol := p.LandingProtocol
+	if protocol == "" {
+		protocol = "vless"
+	}
+	return digestJSON([]any{p.LandingEngineID, p.LandingServiceID, p.Dial, p.LandingListen, protocol})
+}
+
+func (p relayPath) matchesLanding(current relayPath) bool {
+	if p.dialFingerprint() != current.dialFingerprint() {
+		return false
+	}
+	if p.CredentialFingerprint != "" {
+		return p.CredentialFingerprint == current.CredentialFingerprint
+	}
+	return p.ExportProof != "" && p.ExportProof == current.ExportProof && (!current.legacyProofNeedsRevision || p.LandingRevision == current.LandingRevision)
 }
 
 func (p relayPath) rule(id string) proxy.Service {
@@ -71,11 +92,12 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 		return path, node, err
 	}
 	var listen proxy.Endpoint
-	var name string
+	var name, sharedServerKey string
 	if shared != nil {
 		if shared.view.Status != "available" {
 			return path, node, proxy.ErrRelayLanding
 		}
+		sharedServerKey = shared.serverKey
 		node, listen, name, edit.LandingRevision = shared.node, shared.listen, shared.view.ServiceName, shared.revision
 	} else {
 		connections, err := s.engineConnectionsTx(ctx, tx, actor, edit.LandingEngineID, true)
@@ -103,17 +125,29 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 			return path, node, proxy.ErrRelayLanding
 		}
 	}
-	path = relayPath{RelayPath: proxy.RelayPath{RelayEdit: edit, Dial: proxy.Endpoint{Host: node.Host, Port: node.Port}, LandingListen: listen, LandingName: name, LandingProtocol: node.Protocol}, Fingerprint: s.relayFingerprint(node, listen)}
+	path = relayPath{
+		RelayPath: proxy.RelayPath{
+			RelayEdit: edit, Dial: proxy.Endpoint{Host: node.Host, Port: node.Port},
+			LandingListen: listen, LandingName: name, LandingProtocol: node.Protocol,
+		},
+		ExportProof:              s.relayExportProof(node, listen),
+		legacyProofNeedsRevision: node.SharedUsers && node.Protocol == "shadowsocks" && v1.ShadowsocksKeySize(node.Method) > 0,
+		CredentialFingerprint:    s.relayDigest([]any{"relay-credentials", node.SharedUsers, node.Method, node.Username, node.Password, node.UUID, node.ServerName, node.PublicKey, node.ShortID, sharedServerKey}),
+	}
 	return path, node, nil
 }
 
-func (s *Store) relayFingerprint(n subscription.ClientNode, listen proxy.Endpoint) string {
+func (s *Store) relayExportProof(n subscription.ClientNode, listen proxy.Endpoint) string {
 	// Keep verified VLESS routes and unsubmitted drafts valid across upgrades.
 	if n.Protocol == "vless" {
 		return digestJSON([]any{n.Host, n.Port, n.UUID, n.ServerName, n.PublicKey, n.ShortID, listen})
 	}
+	return s.relayDigest([]any{"relay-landing", n.ServiceRef, n.Host, n.Port, listen, n.Protocol, n.Method, n.Username, n.Password, n.UUID, n.ServerName})
+}
+
+func (s *Store) relayDigest(fields []any) string {
 	mac := hmac.New(sha256.New, s.engineKey)
-	mac.Write([]byte(digestJSON([]any{"relay-landing", n.ServiceRef, n.Host, n.Port, listen, n.Protocol, n.Method, n.Username, n.Password, n.UUID, n.ServerName})))
+	mac.Write([]byte(digestJSON(fields)))
 	return hex.EncodeToString(mac.Sum(nil))
 }
 
@@ -373,11 +407,15 @@ func (s *Store) SaveRelay(ctx context.Context, actor, id string, edit proxy.Rela
 			comparison.LandingProtocol = ""
 		}
 		if prev.Draft == comparison.RelayPath {
-			var fingerprint string
-			if err := tx.QueryRowContext(ctx, `SELECT json_extract(draft_json,'$.fingerprint') FROM relay_routes WHERE id=?`, id).Scan(&fingerprint); err != nil {
+			var raw string
+			if err := tx.QueryRowContext(ctx, `SELECT draft_json FROM relay_routes WHERE id=?`, id).Scan(&raw); err != nil {
 				return out, err
 			}
-			if fingerprint == comparison.Fingerprint {
+			var saved relayPath
+			if err := json.Unmarshal([]byte(raw), &saved); err != nil {
+				return out, err
+			}
+			if saved.matchesLanding(comparison) {
 				return prev, tx.Commit()
 			}
 		}

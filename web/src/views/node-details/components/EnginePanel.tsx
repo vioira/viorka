@@ -19,7 +19,11 @@ import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EngineConnectionsDialog from '@/components/engine-connections';
-import { needsRelayPublication, summarizeServiceRelays } from '@/components/proxy/relay-meta';
+import {
+  needsRelayPublication,
+  proxyServicePath,
+  summarizeServiceRelays,
+} from '@/components/proxy/relay-meta';
 import RelayDiagnostics from '@/views/relay-routes/components/RelayDiagnostics';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
@@ -474,6 +478,17 @@ export default function EnginePanel({
               </div>
             </div>
             <EngineServiceTable
+              grantsPath={
+                session.user.role === 'admin'
+                  ? (id) =>
+                      engine.draft.services.some(
+                        (service) =>
+                          service.id === id && service.shared_users && !service.pending_delete,
+                      )
+                        ? `${proxyServicePath(engine.id, id)}&tab=grants`
+                        : undefined
+                  : undefined
+              }
               sharedGrants={engine.shared_grants}
               meteredShared={engine.name === 'sing-box'}
               services={realm && relaysLoaded ? manualRealmServices : draft.services}

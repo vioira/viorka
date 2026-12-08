@@ -96,16 +96,17 @@ type MemberGrantView struct {
 }
 
 type MemberSubscriptionView struct {
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	Revoked    bool              `json:"revoked"`
-	Port       int               `json:"mihomo_port"`
-	Version    int64             `json:"version"`
-	RuleIDs    []string          `json:"rule_ids"`
-	CreatedAt  string            `json:"created_at"`
-	UpdatedAt  string            `json:"updated_at"`
-	LastAccess *AccessSummary    `json:"last_access,omitempty"`
-	Services   []MemberGrantView `json:"services"`
+	OwnerRetired bool              `json:"owner_retired,omitempty"`
+	ID           string            `json:"id"`
+	Name         string            `json:"name"`
+	Revoked      bool              `json:"revoked"`
+	Port         int               `json:"mihomo_port"`
+	Version      int64             `json:"version"`
+	RuleIDs      []string          `json:"rule_ids"`
+	CreatedAt    string            `json:"created_at"`
+	UpdatedAt    string            `json:"updated_at"`
+	LastAccess   *AccessSummary    `json:"last_access,omitempty"`
+	Services     []MemberGrantView `json:"services"`
 }
 
 type MemberSummary struct {
@@ -174,6 +175,12 @@ type MemberOnboardResponse struct {
 	Member     MemberDetail      `json:"member"`
 	URL        string            `json:"url,omitempty"`
 	FormatURLs map[string]string `json:"format_urls,omitempty"`
+}
+
+type MemberProfileRequest struct {
+	Version  int64  `json:"version"`
+	Username string `json:"username"`
+	Email    string `json:"email"`
 }
 
 type MemberStatusRequest struct {

@@ -2,12 +2,15 @@ package storage
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"io"
 	"log/slog"
 	"os"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"syscall"
 	"time"
 
@@ -19,6 +22,31 @@ import (
 var certDirKey = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
 const scannerActor = "system:scanner"
+const scanHookActor = "system:certificate-hook"
+
+func (s *Store) ConfigureCertificateScanToken(token string) {
+	if token != "" {
+		s.certificateScanTokenHash = auth.Hash(token)
+	} else {
+		s.certificateScanTokenHash = ""
+	}
+}
+
+// TriggerCertificateScan grants the renewal hook only a scan of the configured
+// directory. It exposes neither certificate material nor scan records.
+func (s *Store) TriggerCertificateScan(ctx context.Context, token string) error {
+	if s.certificateScanTokenHash == "" || subtle.ConstantTimeCompare([]byte(auth.Hash(token)), []byte(s.certificateScanTokenHash)) != 1 {
+		return auth.ErrUnauthorized
+	}
+	run, err := s.scanCertificates(ctx, scanHookActor, "manual")
+	if err != nil {
+		return err
+	}
+	if run.Status != "succeeded" {
+		return proxy.CertScanIO
+	}
+	return nil
+}
 
 // Configure once at startup, before serving requests.
 func (s *Store) ConfigureCertificateDirectory(dir string) { s.certificateDir = dir }
@@ -43,7 +71,7 @@ func certificateSlots(now time.Time, daily, zone string) (time.Time, time.Time, 
 	return today, slot(local.AddDate(0, 0, 1)), nil
 }
 func (s *Store) scannerSettings(ctx context.Context, q engineQuery) (proxy.CertificateScannerStatus, string, error) {
-	out := proxy.CertificateScannerStatus{Configured: s.certificateDir != "", Directory: s.certificateDir, RecentRuns: []proxy.CertificateScanRun{}}
+	out := proxy.CertificateScannerStatus{Configured: s.certificateDir != "", Directory: s.certificateDir, TriggerConfigured: s.certificateScanTokenHash != "", RecentRuns: []proxy.CertificateScanRun{}}
 	var last string
 	err := q.QueryRowContext(ctx, `SELECT enabled,daily_time,timezone,revision,last_scan_at,last_scheduled_slot FROM certificate_scan_settings WHERE id=1`).Scan(&out.Enabled, &out.DailyTime, &out.Timezone, &out.Revision, &out.LastScanAt, &last)
 	if err == nil && out.Enabled && out.Configured {
@@ -157,8 +185,27 @@ func (s *Store) UpdateCertificateScanner(ctx context.Context, actor string, r pr
 	}
 	return s.CertificateScanner(ctx, actor)
 }
-func certReadFile(root *os.Root, name string, max int64) (string, error) {
+
+// Pin the directory's inode before allowing any reads relative to it.
+func certChildDirectory(root *os.Root, name string) (*os.Root, error) {
 	info, err := root.Lstat(name)
+	if err != nil || !info.IsDir() {
+		return nil, proxy.CertScanIO
+	}
+	dir, err := root.OpenRoot(name)
+	if err != nil {
+		return nil, proxy.CertScanIO
+	}
+	opened, err := dir.Stat(".")
+	if err != nil || !os.SameFile(info, opened) {
+		dir.Close()
+		return nil, proxy.CertScanIO
+	}
+	return dir, nil
+}
+
+func certReadFile(root *os.Root, name string, max int64) (string, error) {
+	info, err := root.Stat(name)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > max {
 		return "", proxy.CertScanIO
 	}
@@ -177,26 +224,49 @@ func certReadFile(root *os.Root, name string, max int64) (string, error) {
 	}
 	return string(raw), nil
 }
-func readCertificateDirectory(root *os.Root, name string) (proxy.CertificateMaterial, error) {
+
+// Certbot puts live/<lineage> links outside the live tree. Resolve only its
+// canonical numbered filename within the matching archive lineage. Never open
+// the supplied link relative to the (much broader) configuration directory.
+func readCertificatePEM(dir, parent *os.Root, lineage, name string, max int64) (string, error) {
+	if parent != nil {
+		target, err := dir.Readlink(name)
+		if err == nil && strings.HasPrefix(target, "../") {
+			stem := strings.TrimSuffix(name, ".pem")
+			prefix := "../../archive/" + lineage + "/" + stem
+			version, ok := strings.CutPrefix(target, prefix)
+			number, hasSuffix := strings.CutSuffix(version, ".pem")
+			if !ok || !hasSuffix || number == "" || strings.Trim(number, "0123456789") != "" {
+				return "", proxy.CertScanIO
+			}
+			archive, err := certChildDirectory(parent, "archive")
+			if err != nil {
+				return "", err
+			}
+			defer archive.Close()
+			line, err := certChildDirectory(archive, lineage)
+			if err != nil {
+				return "", err
+			}
+			defer line.Close()
+			return certReadFile(line, stem+number+".pem", max)
+		}
+	}
+	return certReadFile(dir, name, max)
+}
+
+func readCertificateDirectory(root, parent *os.Root, name string) (proxy.CertificateMaterial, error) {
 	var empty proxy.CertificateMaterial
-	info, err := root.Lstat(name)
-	if err != nil || !info.IsDir() {
-		return empty, proxy.CertScanIO
-	}
-	dir, err := root.OpenRoot(name)
-	if err != nil {
-		return empty, proxy.CertScanIO
-	}
-	defer dir.Close()
-	opened, err := dir.Stat(".")
-	if err != nil || !os.SameFile(info, opened) {
-		return empty, proxy.CertScanIO
-	}
-	chain, err := certReadFile(dir, "fullchain.pem", proxy.MaxCertificateChainBytes)
+	dir, err := certChildDirectory(root, name)
 	if err != nil {
 		return empty, err
 	}
-	key, err := certReadFile(dir, "privkey.pem", proxy.MaxCertificateKeyBytes)
+	defer dir.Close()
+	chain, err := readCertificatePEM(dir, parent, name, "fullchain.pem", proxy.MaxCertificateChainBytes)
+	if err != nil {
+		return empty, err
+	}
+	key, err := readCertificatePEM(dir, parent, name, "privkey.pem", proxy.MaxCertificateKeyBytes)
 	if err != nil {
 		return empty, err
 	}
@@ -340,7 +410,7 @@ func (s *Store) scanCertificates(ctx context.Context, actor, trigger string) (pr
 		}
 	}
 	auditActor := actor
-	if actor == scannerActor {
+	if actor == scannerActor || actor == scanHookActor {
 		auditActor = ""
 	}
 	if err = audit(saveCtx, tx, auditActor, "certificate.scan", "certificate_scan", run.ID); err != nil {
@@ -356,7 +426,17 @@ func (s *Store) scanDirectories(ctx context.Context, run *proxy.CertificateScanR
 	if err != nil || !info.IsDir() {
 		return proxy.CertScanIO
 	}
-	root, err := os.OpenRoot(s.certificateDir)
+	var root, parent *os.Root
+	if filepath.Base(s.certificateDir) == "live" {
+		parent, err = os.OpenRoot(filepath.Dir(s.certificateDir))
+		if err != nil {
+			return proxy.CertScanIO
+		}
+		defer parent.Close()
+		root, err = certChildDirectory(parent, "live")
+	} else {
+		root, err = os.OpenRoot(s.certificateDir)
+	}
 	if err != nil {
 		return proxy.CertScanIO
 	}
@@ -381,7 +461,7 @@ func (s *Store) scanDirectories(ctx context.Context, run *proxy.CertificateScanR
 				continue
 			}
 			item := proxy.CertificateScanItem{SourceDirKey: name}
-			m, err := readCertificateDirectory(root, name)
+			m, err := readCertificateDirectory(root, parent, name)
 			if err == nil {
 				item, err = s.importCertDirectory(ctx, name, m)
 			}

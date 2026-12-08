@@ -124,7 +124,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		revision = observedRevision
 		credentials = map[string]engineCredential{}
 		for _, service := range observed.Command.Services {
-			v := proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}
+			v, credential := observedService(service)
 			var host string
 			var port int
 			e := tx.QueryRowContext(ctx, `SELECT public_host,public_port FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=?`, id, service.ID).Scan(&host, &port)
@@ -133,7 +133,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			}
 			v.PublicHost, v.PublicPort = host, port
 			draft.Services = append(draft.Services, v)
-			credentials[service.ID] = engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
+			credentials[service.ID] = credential
 		}
 	} else {
 		plaintext, err := s.openEngine(id, sealed)
@@ -256,4 +256,8 @@ func realityPublicKey(privateKey string) (string, error) {
 		return "", err
 	}
 	return base64.RawURLEncoding.EncodeToString(key.PublicKey().Bytes()), nil
+}
+
+func observedService(service *v1.EngineService) (proxy.Service, engineCredential) {
+	return proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}, engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
 }

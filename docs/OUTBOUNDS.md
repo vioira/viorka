@@ -17,7 +17,8 @@ Viorka 支持集中管理共享出口配置，并在 `sing-box` 托管引擎中�
 
 ### 分享链接解析（`POST /api/v1/outbounds/parse`）
 
-- 仅本地解析 `vless://`（`tcp`/`raw`、`none`/`reality`，兼容 3x-ui 的 `spx` 与 `support-x25519mlkem768` 查询参数）与 `ss://`（明文或 base64url userinfo，拒绝插件与未知查询参数）。
+- 支持 `socks5://`、`http://` 与 `https://` 代理地址。默认端口分别为 1080、80、443，HTTPS 启用到代理的 TLS。可携带百分号编码的用户名与密码、IPv6 方括号地址和 `#名称`。代理地址允许根路径，拒绝其他路径和查询参数。
+- 支持 `vless://`（`tcp`/`raw`、`none`/`reality`，兼容 3x-ui 的 `spx` 与 `support-x25519mlkem768` 查询参数）与 `ss://`（明文或 base64url userinfo，拒绝插件与未知查询参数）。
 - **绝不发起任何外部网络请求**；解析结果回填至编辑器由用户复核后保存。
 
 ### 管理接口与并发安全

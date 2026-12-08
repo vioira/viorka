@@ -2,7 +2,14 @@ import { ArrowUpRight, Check, Copy, Save, Trash2, UserMinus } from 'lucide-react
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { Session } from '@/api/auth';
-import { type Account, changeUserRole, removeUser, type TeamRole } from '@/api/users';
+import {
+  type Account,
+  changeUserRole,
+  deleteDisabledUser,
+  removeUser,
+  restoreUser,
+  type TeamRole,
+} from '@/api/users';
 import { Avatar } from '@/components/arc/avatar/avatar';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -55,7 +62,7 @@ export default function MemberDetailDrawer({
 
   const item = useDrawerItem(account);
   const [draftRole, setDraftRole] = useState<TeamRole>(item?.role ?? 'viewer');
-  const [pendingAction, setPendingAction] = useState<'role' | 'remove' | null>(null);
+  const [pendingAction, setPendingAction] = useState<'role' | 'remove' | 'restore' | null>(null);
   const [confirmRemove, setConfirmRemove] = useState(false);
 
   useEffect(() => {
@@ -68,7 +75,9 @@ export default function MemberDetailDrawer({
 
   const isSelf = item?.id === session.user.id;
   const isInvited = item?.status === 'invited';
-  const roleDirty = Boolean(item && !isInvited && draftRole !== item.role);
+  const disabled = item?.status === 'disabled';
+  const active = item?.status === 'active';
+  const roleDirty = Boolean(item && active && draftRole !== item.role);
   const roleMeta = item ? ROLE_DEFINITIONS[item.role] : null;
 
   function handleDrawerOpenChange(next: boolean) {
@@ -121,13 +130,18 @@ export default function MemberDetailDrawer({
     if (!item || isSelf || pendingAction !== null) return;
     setPendingAction('remove');
     try {
-      await removeUser(session, item.id);
+      if (disabled) await deleteDisabledUser(session, item.id);
+      else await removeUser(session, item.id);
       setConfirmRemove(false);
       onOpenChange(false);
       toast({
         id: `member-removed-${item.id}`,
         type: 'success',
-        title: isInvited ? `已撤销 ${item.username} 的邀请` : `已移除成员 ${item.username}`,
+        title: disabled
+          ? `已删除账号 ${item.username}`
+          : isInvited
+            ? `已撤销 ${item.username} 的邀请`
+            : `已停用账号 ${item.username}`,
         description: isInvited
           ? '一次性邀请链接已立即失效。'
           : '其登录会话已失效，历史操作保留在审计日志中。',
@@ -145,6 +159,25 @@ export default function MemberDetailDrawer({
     }
   }
 
+  async function handleRestore() {
+    if (!item || !disabled || pendingAction) return;
+    setPendingAction('restore');
+    try {
+      await restoreUser(session, item.id);
+      onOpenChange(false);
+      toast({ id: `account-restore-${item.id}`, type: 'success', title: '已恢复账号' });
+      await onChanged();
+    } catch (error) {
+      toast({
+        id: `account-restore-${item.id}`,
+        type: 'error',
+        title: '未能恢复账号',
+        description: error instanceof Error ? error.message : '请刷新后重试。',
+      });
+    } finally {
+      setPendingAction(null);
+    }
+  }
   return (
     <>
       <Drawer open={open} onOpenChange={handleDrawerOpenChange}>
@@ -161,7 +194,7 @@ export default function MemberDetailDrawer({
           footer={
             item ? (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {!isInvited && roleDirty ? (
+                {active && roleDirty ? (
                   <Button
                     type="button"
                     variant="secondary"
@@ -177,7 +210,7 @@ export default function MemberDetailDrawer({
                     </Button>
                   </DrawerClose>
                 )}
-                {!isInvited && (
+                {active && (
                   <Button
                     type="button"
                     loading={pendingAction === 'role'}
@@ -202,8 +235,12 @@ export default function MemberDetailDrawer({
                       <Badge size="sm" tone={roleMeta.tone} outline={roleMeta.outline}>
                         {roleMeta.label}
                       </Badge>
-                      <Badge size="sm" tone={isInvited ? 'warning' : 'success'} dot>
-                        {isInvited ? '待接受邀请' : '已启用'}
+                      <Badge
+                        size="sm"
+                        tone={disabled ? 'neutral' : isInvited ? 'warning' : 'success'}
+                        dot
+                      >
+                        {disabled ? '已停用' : isInvited ? '待接受邀请' : '已启用'}
                       </Badge>
                       {isSelf && (
                         <Badge size="sm" tone="info" outline>
@@ -263,7 +300,7 @@ export default function MemberDetailDrawer({
                 </dl>
               </section>
 
-              {open && !isInvited && item.role !== 'admin' && (
+              {open && active && item.role !== 'admin' && (
                 <EngineAccess
                   key={item.id}
                   session={session}
@@ -275,34 +312,36 @@ export default function MemberDetailDrawer({
               {open && !isInvited && (
                 <SubscriptionOwnership key={item.id} session={session} account={item} />
               )}
-              <section aria-label="角色分配" className="space-y-3 border-t border-border pt-5">
-                {isInvited ? (
-                  <div className="space-y-1.5">
-                    <h3 className="text-(length:--text-sm) font-medium text-foreground">
-                      邀请状态说明
-                    </h3>
-                    <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
-                      受邀成员尚未完成注册，接受邀请前不支持修改角色。一次性邀请链接仅在创建时展示一次，如需调整角色或重新发送链接，请先撤销当前邀请再重新创建。
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    <RadioGroup
-                      label="调整实例角色"
-                      value={draftRole}
-                      onValueChange={(value) => setDraftRole(value as TeamRole)}
-                      options={ROLE_RADIO_OPTIONS}
-                    />
-                    <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
-                      {isSelf && roleDirty
-                        ? '修改当前账号角色后，系统将立即结束当前会话并跳转至登录页。'
-                        : isLastKnownAdmin && draftRole !== 'admin'
-                          ? '当前列表仅检测到一位管理员。系统至少保留一名已启用的管理员，不能降级最后一位管理员。'
-                          : '保存角色变更后，该成员的活跃登录会话将立即失效并需重新登录。'}
-                    </p>
-                  </>
-                )}
-              </section>
+              {!disabled && (
+                <section aria-label="角色分配" className="space-y-3 border-t border-border pt-5">
+                  {isInvited ? (
+                    <div className="space-y-1.5">
+                      <h3 className="text-(length:--text-sm) font-medium text-foreground">
+                        邀请状态说明
+                      </h3>
+                      <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
+                        受邀成员尚未完成注册，接受邀请前不支持修改角色。一次性邀请链接仅在创建时展示一次，如需调整角色或重新发送链接，请先撤销当前邀请再重新创建。
+                      </p>
+                    </div>
+                  ) : (
+                    <>
+                      <RadioGroup
+                        label="调整实例角色"
+                        value={draftRole}
+                        onValueChange={(value) => setDraftRole(value as TeamRole)}
+                        options={ROLE_RADIO_OPTIONS}
+                      />
+                      <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
+                        {isSelf && roleDirty
+                          ? '修改当前账号角色后，系统将立即结束当前会话并跳转至登录页。'
+                          : isLastKnownAdmin && draftRole !== 'admin'
+                            ? '当前列表仅检测到一位管理员。系统至少保留一名已启用的管理员，不能降级最后一位管理员。'
+                            : '保存角色变更后，该成员的活跃登录会话将立即失效并需重新登录。'}
+                      </p>
+                    </>
+                  )}
+                </section>
+              )}
 
               <section aria-label="账号管理" className="space-y-3 border-t border-border pt-5">
                 {isSelf ? (
@@ -327,14 +366,26 @@ export default function MemberDetailDrawer({
                 ) : (
                   <>
                     <h3 className="text-(length:--text-sm) font-medium text-foreground">
-                      {isInvited ? '撤销邀请' : '移除成员'}
+                      {disabled ? '删除账号' : isInvited ? '撤销邀请' : '停用账号'}
                     </h3>
                     <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
-                      {isInvited
-                        ? '撤销后一次性邀请链接将立即失效，受邀人无法再通过此链接注册。'
-                        : '移除后该成员的活跃会话将立即失效，无法再登录控制台；其历史操作记录仍保留在审计日志中。'}
+                      {disabled
+                        ? '恢复后可凭原有凭据重新登录。如账号名下仍有订阅，永久删除前请先移交订阅。'
+                        : isInvited
+                          ? '撤销后一次性邀请链接将立即失效，受邀人无法再通过此链接注册。'
+                          : '移除后该成员的活跃会话将立即失效，无法再登录控制台；其历史操作记录仍保留在审计日志中。'}
                     </p>
                     <div>
+                      {disabled && (
+                        <Button
+                          type="button"
+                          loading={pendingAction === 'restore'}
+                          disabled={pendingAction !== null}
+                          onClick={() => void handleRestore()}
+                        >
+                          恢复账号
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         variant="danger"
@@ -342,7 +393,7 @@ export default function MemberDetailDrawer({
                         onClick={() => setConfirmRemove(true)}
                       >
                         <UserMinus size={16} strokeWidth={1.75} aria-hidden="true" />
-                        {isInvited ? '撤销邀请' : '移除成员'}
+                        {disabled ? '删除账号' : isInvited ? '撤销邀请' : '停用账号'}
                       </Button>
                     </div>
                   </>
@@ -363,15 +414,19 @@ export default function MemberDetailDrawer({
         <DialogContent
           title={
             item
-              ? isInvited
-                ? `撤销 ${item.username} 的邀请？`
-                : `移除成员 ${item.username}？`
+              ? disabled
+                ? `永久删除账号 ${item.username}？`
+                : isInvited
+                  ? `撤销 ${item.username} 的邀请？`
+                  : `停用账号 ${item.username}？`
               : '确认移除？'
           }
           description={
-            isInvited
-              ? '邀请链接将立即失效，对方无法再通过该链接注册账号。'
-              : '该成员的登录会话会立即失效并失去控制台访问权限，历史操作记录保留在审计日志中。'
+            disabled
+              ? '用户名将被释放，登录凭据会被删除，账号无法恢复。'
+              : isInvited
+                ? '邀请链接将立即失效，对方无法再通过该链接注册账号。'
+                : '该成员的登录会话会立即失效并失去控制台访问权限，历史操作记录保留在审计日志中。'
           }
           footer={
             <>
@@ -387,7 +442,7 @@ export default function MemberDetailDrawer({
                 onClick={() => void handleConfirmRemove()}
               >
                 <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
-                {isInvited ? '确认撤销' : '确认移除'}
+                {disabled ? '永久删除账号' : isInvited ? '确认撤销' : '停用账号'}
               </Button>
             </>
           }

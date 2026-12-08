@@ -1,5 +1,5 @@
-import { ArrowDown, ArrowUp, Copy, Eye, History, Info, Plus, RefreshCw, X } from 'lucide-react';
-import { useId, useState } from 'react';
+import { ArrowDown, ArrowUp, Eye, History, Info, Plus, RefreshCw, X } from 'lucide-react';
+import { useId, useRef, useState } from 'react';
 import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
 import {
   previewSubscriptionTemplate,
@@ -10,11 +10,12 @@ import {
 } from '@/api/subscriptions';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Input } from '@/components/arc/input/input';
 import { Textarea } from '@/components/arc/textarea/textarea';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
-import EditorWorkspace from './components/EditorWorkspace';
+import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
 import TemplateHistoryDrawer from './components/TemplateHistoryDrawer';
 import TemplateReviewDialog, { templateParams } from './components/TemplateReviewDialog';
 import { useSubscriptionsContext } from './context';
@@ -137,6 +138,7 @@ function TemplateWorkbenchForm({
   const [name, setName] = useState(initialName);
   const [stage, setStage] = useState<PipelineStage>('config');
   const [body, setBody] = useState(source.body);
+  const bodyEditor = useRef<HTMLTextAreaElement>(null);
   const [script, setScript] = useState(source.script);
   const [replacements, setReplacements] = useState<EditableReplacement[]>(() =>
     source.replacements.map((item, index) => ({ ...item, key: `initial-${index}` })),
@@ -233,19 +235,22 @@ function TemplateWorkbenchForm({
     }
   }
 
-  async function copyPreview() {
-    if (!preview) return;
-    try {
-      await navigator.clipboard.writeText(preview);
-      toast({ type: 'success', title: '预览内容已复制' });
-    } catch {
+  function insertVariable(token: string) {
+    const editor = bodyEditor.current;
+    if (!editor) return;
+    const { selectionStart, selectionEnd } = editor;
+    if (editor.value.length - (selectionEnd - selectionStart) + token.length > editor.maxLength) {
       toast({
-        id: 'template-preview-copy',
+        id: 'template-body-limit',
         type: 'error',
-        title: '未能复制预览内容',
-        description: '请手动选中预览内容复制。',
+        title: '模板正文已达长度上限',
+        description: '请先缩短正文再插入变量。',
       });
+      return;
     }
+    editor.setRangeText(token, selectionStart, selectionEnd, 'end');
+    setBody(editor.value);
+    editor.focus();
   }
 
   const dirty =
@@ -261,8 +266,10 @@ function TemplateWorkbenchForm({
 
   return (
     <>
-      <EditorWorkspace
-        breadcrumb={existing ? `配置模板 / ${source.name}` : '新建配置模板'}
+      <ProxyWorkbench
+        parentPath="/subscriptions/templates"
+        parentLabel="配置模板"
+        breadcrumbLabel={existing ? source.name : '新建配置模板'}
         title={existing ? source.name : '创建配置模板'}
         subtitle={
           existing
@@ -373,7 +380,7 @@ function TemplateWorkbenchForm({
                 <div className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-(length:--text-xs) text-text-secondary">
-                      点击追加模板变量
+                      在光标处插入变量
                     </span>
                     <div className="flex flex-wrap gap-1.5">
                       {templateVariables.map((item) => (
@@ -383,14 +390,7 @@ function TemplateWorkbenchForm({
                           size="sm"
                           variant="secondary"
                           className="font-mono"
-                          onClick={() => {
-                            setBody((previous) =>
-                              previous.endsWith('\n') || !previous
-                                ? `${previous}${item.token}`
-                                : `${previous}\n${item.token}`,
-                            );
-                            toast({ type: 'info', title: `已追加变量 ${item.token}` });
-                          }}
+                          onClick={() => insertVariable(item.token)}
                         >
                           {item.token}
                         </Button>
@@ -398,6 +398,7 @@ function TemplateWorkbenchForm({
                     </div>
                   </div>
                   <Textarea
+                    ref={bodyEditor}
                     label={`${format} 配置正文`}
                     rows={22}
                     value={body}
@@ -656,17 +657,7 @@ function TemplateWorkbenchForm({
                     {preview !== null ? '已生成脱敏示例配置' : '点击右上角生成完整配置预览'}
                   </span>
                 )}
-                {preview && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => void copyPreview()}
-                  >
-                    <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                    复制预览
-                  </Button>
-                )}
+                {preview && <CopyButton value={preview} label="复制预览" variant="plain" />}
               </div>
               <Textarea
                 label="预览内容"
@@ -680,7 +671,7 @@ function TemplateWorkbenchForm({
             </div>
           </aside>
         </div>
-      </EditorWorkspace>
+      </ProxyWorkbench>
 
       {confirming && (
         <TemplateReviewDialog

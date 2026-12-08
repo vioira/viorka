@@ -128,7 +128,7 @@ func (s *Store) submitRelay(ctx context.Context, actor, id, operation string, in
 		if err != nil {
 			return empty, err
 		}
-		if current.Fingerprint != path.Fingerprint || current.LandingRevision != path.LandingRevision {
+		if !path.matchesLanding(current) || current.LandingRevision != path.LandingRevision {
 			return empty, proxy.ErrRelayLanding
 		}
 		if err = s.lockPublicEndpoints(ctx, tx, []proxy.Service{path.rule(id)}); err != nil {

@@ -162,8 +162,8 @@ export default function UsersPage() {
               )}
             </div>
           ) : (
-            <Badge size="sm" tone="success" dot>
-              已启用
+            <Badge size="sm" tone={row.status === 'active' ? 'success' : 'neutral'} dot>
+              {row.status === 'active' ? '已启用' : '已停用'}
             </Badge>
           ),
       },

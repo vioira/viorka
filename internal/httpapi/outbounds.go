@@ -31,7 +31,7 @@ type OutboundDeleteRequest struct {
 func outboundProblem(w http.ResponseWriter, err error) {
 	switch {
 	case errors.Is(err, proxy.ErrInvalid):
-		fail(w, 400, "outbound_invalid", "出口或分流参数无效。链接支持 Shadowsocks 和 VLESS TCP（无 TLS 或 REALITY），请检查地址、凭证及参数；HTTP 出口仅支持明确的 TCP 规则。")
+		fail(w, 400, "outbound_invalid", "出口或分流参数无效。请检查地址、凭据与规则。HTTP 出口须显式匹配 TCP。")
 	case errors.Is(err, proxy.ErrConflict):
 		fail(w, 409, "outbound_conflict", "名称重复或出口仍被引用，请更换名称或先移除引用并应用配置。")
 	case errors.Is(err, proxy.ErrPresetStale):
@@ -80,7 +80,7 @@ func (a *api) registerOutbounds(routes routeRegistry) {
 		}
 		c, err := proxy.ParseOutboundLink(req.Link)
 		if err != nil {
-			message := "无法导入链接。请检查 SS 或 VLESS TCP 链接的地址、凭证和参数。"
+			message := "无法导入链接。请检查 SOCKS5、HTTP(S)、Shadowsocks 或 VLESS TCP 链接的地址、凭据和参数。"
 			switch {
 			case errors.Is(err, proxy.ErrOutboundPlugin):
 				message = "该 Shadowsocks 链接需要插件，请使用无插件的出口。"

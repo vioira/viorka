@@ -45,10 +45,12 @@ function formatCurrency(amount: number, currency: string) {
 export default function DetailWorkspace({
   node,
   rates,
+  showBilling = true,
   now,
 }: {
   node: StatusNode;
   rates: StatusPage['rates'];
+  showBilling?: boolean;
   now: number;
 }) {
   const [exact, setExact] = useState(false);
@@ -250,100 +252,106 @@ export default function DetailWorkspace({
       </article>
 
       <article className="v-card flex min-w-0 flex-col justify-between gap-4 xl:col-span-5">
-        <div className="space-y-3.5 tabular-nums">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1px] border-border pb-3">
-            <h2 className="v-card-title">租用与费用</h2>
-            <div className="flex flex-wrap items-center gap-2">
-              {canToggleCNY && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  onClick={() => setCurrencyMode((m) => (m === 'native' ? 'cny' : 'native'))}
-                  aria-label="切换显示币种"
-                >
-                  <Repeat size={14} aria-hidden="true" />
-                  <span>{showCNY ? node.currency : '人民币'}</span>
-                </Button>
-              )}
-              {node.expires && remainingDays !== null ? (
-                <Badge
-                  tone={remainingDays <= 0 ? 'danger' : remainingDays <= 7 ? 'warning' : 'neutral'}
-                >
-                  {renew(node.expires, now)}
-                </Badge>
-              ) : (
-                <Badge tone="neutral">未设到期</Badge>
-              )}
+        {showBilling && (
+          <div className="space-y-3.5 tabular-nums">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1px] border-border pb-3">
+              <h2 className="v-card-title">租用与费用</h2>
+              <div className="flex flex-wrap items-center gap-2">
+                {canToggleCNY && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCurrencyMode((m) => (m === 'native' ? 'cny' : 'native'))}
+                    aria-label="切换显示币种"
+                  >
+                    <Repeat size={14} aria-hidden="true" />
+                    <span>{showCNY ? node.currency : '人民币'}</span>
+                  </Button>
+                )}
+                {node.expires && remainingDays !== null ? (
+                  <Badge
+                    tone={
+                      remainingDays <= 0 ? 'danger' : remainingDays <= 7 ? 'warning' : 'neutral'
+                    }
+                  >
+                    {renew(node.expires, now)}
+                  </Badge>
+                ) : (
+                  <Badge tone="neutral">未设到期</Badge>
+                )}
+              </div>
             </div>
-          </div>
 
-          <div className="flex flex-wrap items-baseline justify-between gap-3">
-            <div className="min-w-0 space-y-1">
-              <span className="text-(length:--text-xs) text-text-secondary">周期资费</span>
-              <p className="text-(length:--text-xl) font-medium text-foreground wrap-anywhere">
-                {node.price == null
-                  ? '未登记'
-                  : Number(node.price) === 0
-                    ? '免费'
-                    : showCNY && periodTotalCNY !== null
-                      ? `${formatCurrency(periodTotalCNY, 'CNY')} / ${node.months === 1 ? '月' : `${node.months} 个月`}`
-                      : `${formatCurrency(periodTotalNative ?? 0, node.currency || 'CNY')} / ${node.months === 1 ? '月' : `${node.months} 个月`}`}
-              </p>
+            <div className="flex flex-wrap items-baseline justify-between gap-3">
+              <div className="min-w-0 space-y-1">
+                <span className="text-(length:--text-xs) text-text-secondary">周期资费</span>
+                <p className="text-(length:--text-xl) font-medium text-foreground wrap-anywhere">
+                  {node.price == null
+                    ? '未登记'
+                    : Number(node.price) === 0
+                      ? '免费'
+                      : showCNY && periodTotalCNY !== null
+                        ? `${formatCurrency(periodTotalCNY, 'CNY')} / ${node.months === 1 ? '月' : `${node.months} 个月`}`
+                        : `${formatCurrency(periodTotalNative ?? 0, node.currency || 'CNY')} / ${node.months === 1 ? '月' : `${node.months} 个月`}`}
+                </p>
+              </div>
+              {monthlyEstimate !== null && (
+                <div className="text-right">
+                  <span className="block text-(length:--text-xs) text-text-secondary">
+                    折合月付参考
+                  </span>
+                  <span className="text-(length:--text-sm) font-medium text-foreground">
+                    {showCNY || node.currency === 'CNY'
+                      ? `${formatCurrency(monthlyEstimate, 'CNY')} / 月`
+                      : `${formatCurrency((periodTotalNative ?? 0) / (node.months ?? 1), node.currency)} / 月`}
+                  </span>
+                </div>
+              )}
             </div>
-            {monthlyEstimate !== null && (
-              <div className="text-right">
-                <span className="block text-(length:--text-xs) text-text-secondary">
-                  折合月付参考
-                </span>
-                <span className="text-(length:--text-sm) font-medium text-foreground">
-                  {showCNY || node.currency === 'CNY'
-                    ? `${formatCurrency(monthlyEstimate, 'CNY')} / 月`
-                    : `${formatCurrency((periodTotalNative ?? 0) / (node.months ?? 1), node.currency)} / 月`}
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
+                <span className="text-text-secondary">到期时间</span>
+                <span className="font-medium text-foreground">
+                  {node.expires ? new Date(node.expires).toLocaleDateString('zh-CN') : '未登记'}
                 </span>
               </div>
-            )}
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
-              <span className="text-text-secondary">到期时间</span>
-              <span className="font-medium text-foreground">
-                {node.expires ? new Date(node.expires).toLocaleDateString('zh-CN') : '未登记'}
-              </span>
-            </div>
-            {periodProgress && (
-              <div className="space-y-1">
-                <div
-                  role="progressbar"
-                  aria-label="当前租用周期进度"
-                  aria-valuenow={Math.round(periodProgress.percent)}
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)"
-                >
+              {periodProgress && (
+                <div className="space-y-1">
                   <div
-                    className="h-full rounded-full bg-accent"
-                    style={{ width: `${periodProgress.percent}%` }}
-                  />
+                    role="progressbar"
+                    aria-label="当前租用周期进度"
+                    aria-valuenow={Math.round(periodProgress.percent)}
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)"
+                  >
+                    <div
+                      className="h-full rounded-full bg-accent"
+                      style={{ width: `${periodProgress.percent}%` }}
+                    />
+                  </div>
+                  <div className="flex justify-between text-(length:--text-xs) text-text-muted">
+                    <span>{new Date(periodProgress.start).toLocaleDateString('zh-CN')}</span>
+                    <span>已过 {Math.round(periodProgress.percent)}%</span>
+                  </div>
                 </div>
-                <div className="flex justify-between text-(length:--text-xs) text-text-muted">
-                  <span>{new Date(periodProgress.start).toLocaleDateString('zh-CN')}</span>
-                  <span>已过 {Math.round(periodProgress.percent)}%</span>
-                </div>
-              </div>
-            )}
+              )}
+            </div>
+
+            <p className="text-(length:--text-xs) text-text-secondary">
+              {remainingCNY !== null
+                ? `剩余租期估值 ${formatCurrency(remainingCNY, 'CNY')}${fxDate ? `（汇率 ${fxDate}）` : ''}`
+                : node.price == null && !node.expires
+                  ? '未登记周期资费与到期时间，当前不计入公开资产估值。'
+                  : '当前缺少完整估值参数，未折算剩余租期金额。'}
+            </p>
           </div>
+        )}
 
-          <p className="text-(length:--text-xs) text-text-secondary">
-            {remainingCNY !== null
-              ? `剩余租期估值 ${formatCurrency(remainingCNY, 'CNY')}${fxDate ? `（汇率 ${fxDate}）` : ''}`
-              : node.price == null && !node.expires
-                ? '未登记周期资费与到期时间，当前不计入公开资产估值。'
-                : '当前缺少完整估值参数，未折算剩余租期金额。'}
-          </p>
-        </div>
-
-        <div className="space-y-2.5 border-t-[1px] border-border pt-4">
+        <div
+          className={showBilling ? 'space-y-2.5 border-t-[1px] border-border pt-4' : 'space-y-2.5'}
+        >
           <h3 className="text-(length:--text-xs) font-medium text-text-secondary">运行环境</h3>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-(length:--text-xs) tabular-nums">
             <div className="min-w-0 space-y-0.5">

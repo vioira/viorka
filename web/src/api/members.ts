@@ -58,6 +58,7 @@ export interface MemberGrantView extends SubscriptionService {
 }
 
 export interface MemberSubscriptionView {
+  owner_retired?: boolean;
   id: string;
   name: string;
   revoked: boolean;
@@ -263,6 +264,13 @@ export const activateMemberSubscription = (
     method: 'POST',
     csrfToken: session.csrf_token,
     json: input,
+  });
+
+export const claimRestoredMemberSubscription = (session: Session, id: string, version: number) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}/subscription/claim-restored`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: { version },
   });
 
 export const lockdownMemberSubscription = (session: Session, id: string, version: number) =>
@@ -479,4 +487,22 @@ export const getMemberPortal = (token: string, signal: AbortSignal) =>
   apiRequest<MemberPortal>(`/subscription-links/${encodeURIComponent(token)}/portal`, {
     credentials: 'omit',
     signal,
+  });
+
+export const updateMemberProfile = (
+  session: Session,
+  id: string,
+  profile: { username: string; email: string; version: number },
+) =>
+  apiRequest<MemberDetail>(`/members/${encodeURIComponent(id)}`, {
+    method: 'PATCH',
+    csrfToken: session.csrf_token,
+    json: profile,
+  });
+export const deleteDisabledMember = (session: Session, id: string, version: number) =>
+  apiRequest(`/members/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    csrfToken: session.csrf_token,
+    json: { version },
+    responseType: 'void',
   });

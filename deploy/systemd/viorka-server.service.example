@@ -1,6 +1,5 @@
-# Example service for the API-only scaffold. Do not use for public management API yet.
 [Unit]
-Description=Viorka Control Plane (Scaffold)
+Description=Viorka Control Plane
 After=network-online.target
 Wants=network-online.target
 
@@ -8,10 +7,19 @@ Wants=network-online.target
 Type=simple
 User=viorka
 Group=viorka
+StateDirectory=viorka
+StateDirectoryMode=0700
+UMask=0077
+WorkingDirectory=/var/lib/viorka
+Environment=VIORKA_DATABASE=/var/lib/viorka/viorka.db
+Environment=VIORKA_WEB_DIR=/usr/local/share/viorka/web/dist
 Environment=VIORKA_LISTEN=127.0.0.1:8080
+EnvironmentFile=-/etc/viorka/panel.env
+ExecReload=/bin/kill -HUP $MAINPID
 ExecStart=/usr/local/bin/viorka-server
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=30s
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true

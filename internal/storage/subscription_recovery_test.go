@@ -83,6 +83,26 @@ func recoveryReply(d *v1.TaskDispatch, actual *v1.EngineCommand) v1.TaskReply {
 	return v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded", Engine: &v1.EngineResult{Name: d.Engine.Name, Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "running", Recovery: &v1.EngineRecovery{EngineID: d.ResourceID, Command: actual, Status: "running"}, RecoveryRevision: &revision}}
 }
 
+func TestSubscriptionRecoveryPageLookahead(t *testing.T) {
+	s := engineFixture(t)
+	ctx := context.Background()
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id, restored_at, state) VALUES ('sing', ?, 'pending'), ('xray', ?, 'pending')`, now(), now()); err != nil {
+		t.Fatal(err)
+	}
+	full, next, err := s.SubscriptionRecoveries(ctx, "admin", "", 2)
+	if err != nil || len(full) != 2 || full[0].EngineID != "sing" || full[1].EngineID != "xray" || next != "" {
+		t.Fatalf("exactly full page: %v, cursor %q, error %v", full, next, err)
+	}
+	first, next, err := s.SubscriptionRecoveries(ctx, "admin", "", 1)
+	if err != nil || len(first) != 1 || first[0].EngineID != "sing" || next != "sing" {
+		t.Fatalf("page with lookahead: %v, cursor %q, error %v", first, next, err)
+	}
+	last, next, err := s.SubscriptionRecoveries(ctx, "admin", next, 1)
+	if err != nil || len(last) != 1 || last[0].EngineID != "xray" || next != "" {
+		t.Fatalf("final page: %v, cursor %q, error %v", last, next, err)
+	}
+}
+
 func TestSubscriptionRecoveryMatchAndEndpointConfirmation(t *testing.T) {
 	ctx := context.Background()
 	s, _, token, actual := restoredSubscriptionFixture(t)
@@ -180,6 +200,7 @@ func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
 	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: 1, IdempotencyKey: "stale", Confirm: true}); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatalf("stale restored draft could be applied: %v", err)
 	}
+	checkSingleMemberAvailability(t, s, false)
 	if err = s.ConfirmSubscriptionEndpoint(ctx, "admin", "sing", "one", "example.net", 443, "example.net", 443, true); err != nil {
 		t.Fatal(err)
 	}
@@ -187,6 +208,26 @@ func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
 	if err != nil || !strings.Contains(string(result.Body), actual.Services[0].Uuid) {
 		t.Fatalf("did not use current node credential: %s %v", result.Body, err)
 	}
+	// The observation still wins after a divergent target is staged. The list
+	// must keep using the confirmed, adopted credential without decrypting it.
+	if _, err = s.db.ExecContext(ctx, `UPDATE subscription_restore_endpoints SET export_metadata=NULL WHERE engine_id='sing'`); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.backfillExportMetadata(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE engine_targets SET revision=revision+1,public_snapshot='{"services":[]}',export_metadata='{"services":{}}' WHERE engine_id='sing'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, `UPDATE subscription_restore_engines SET observed_encrypted='no decryption allowed' WHERE engine_id='sing'`); err != nil {
+		t.Fatal(err)
+	}
+	checkSingleMemberAvailability(t, s, true)
+	if _, err = s.db.ExecContext(ctx, `DELETE FROM subscription_restore_endpoints WHERE engine_id='sing'`); err != nil {
+		t.Fatal(err)
+	}
+	checkSingleMemberAvailability(t, s, false)
+
 }
 
 func TestSubscriptionRecoveryShowsServicesPublishedAfterRestore(t *testing.T) {

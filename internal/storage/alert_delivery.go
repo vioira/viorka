@@ -6,10 +6,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/vioira/viorka/internal/alerts"
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/realtime"
 )
 
 func enqueueAlert(ctx context.Context, tx *sql.Tx, id string, m alerts.Message, when time.Time) error {
@@ -55,7 +57,7 @@ func (s *Store) TestAlertChannel(ctx context.Context, id, actor string) error {
 	if e = audit(ctx, tx, actor, "notifications.test", "notification_channel", id); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return s.commitChanges(tx, realtime.Change{Kind: "alert.delivery"})
 }
 
 type alertJob struct {
@@ -128,11 +130,14 @@ func (s *Store) completeAlertJob(ctx context.Context, j alertJob, result alerts.
 	if _, e = tx.ExecContext(ctx, "UPDATE alert_channels SET last_state=?,last_at=?,last_detail=? WHERE id=?", state, at(now), result.Detail, j.ch.ID); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return s.commitChanges(tx, realtime.Change{Kind: "alert.delivery"})
 }
 func (s *Store) RunAlertDelivery(ctx context.Context) { s.runAlertDelivery(ctx, alerts.Client) }
 
 func (s *Store) runAlertDelivery(ctx context.Context, client *http.Client) {
+	var workers sync.WaitGroup
+	defer workers.Wait()
+	slots := make(chan struct{}, 4)
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for {
@@ -141,25 +146,44 @@ func (s *Store) runAlertDelivery(ctx context.Context, client *http.Client) {
 			return
 		case <-timer.C:
 		}
-		work, stop := context.WithTimeout(ctx, 12*time.Second)
-		j, e := s.claimAlertJob(work)
-		if e == nil {
-			result := alerts.SendResult{Detail: "渠道凭证不可用，请重新填写"}
-			if j.attempt > 5 {
-				result.Detail = "已达到投递尝试上限"
-			} else if j.secret != "" {
-				result = alerts.Send(work, client, j.ch, j.secret, j.msg)
-			}
-			e = s.completeAlertJob(work, j, result)
+		select {
+		case <-ctx.Done():
+			return
+		case slots <- struct{}{}:
 		}
+		work, stop := context.WithTimeout(ctx, 3*time.Second)
+		j, err := s.claimAlertJob(work)
 		stop()
+		if err == nil {
+			workers.Go(func() {
+				defer func() { <-slots }()
+				s.sendAlertJob(ctx, client, j)
+			})
+			timer.Reset(0)
+			continue
+		}
+		<-slots
 		wait := time.Second
-		if e == nil {
-			wait = 0
-		} else if !errors.Is(e, sql.ErrNoRows) && ctx.Err() == nil {
+		if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
 			slog.Error("notification delivery storage unavailable")
 			wait = 5 * time.Second
 		}
 		timer.Reset(wait)
+	}
+}
+
+func (s *Store) sendAlertJob(ctx context.Context, client *http.Client, j alertJob) {
+	result := alerts.SendResult{Detail: "渠道凭证不可用，请重新填写"}
+	if j.attempt > 5 {
+		result.Detail = "已达到投递尝试上限"
+	} else if j.secret != "" {
+		work, stop := context.WithTimeout(ctx, 12*time.Second)
+		result = alerts.Send(work, client, j.ch, j.secret, j.msg)
+		stop()
+	}
+	work, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	if err := s.completeAlertJob(work, j, result); err != nil && ctx.Err() == nil {
+		slog.Error("notification delivery result could not be recorded")
 	}
 }

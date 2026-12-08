@@ -25,11 +25,14 @@ export async function writeClipboard(text: string): Promise<void> {
   area.value = text;
   area.setAttribute("readonly", "");
   area.style.cssText = "position:fixed;top:0;left:0;width:1px;height:1px;opacity:0;pointer-events:none;";
-  document.body.appendChild(area);
+  // A modal traps focus. Keep the temporary selection inside its active focus scope.
+  const container = active?.closest('dialog, [role="dialog"], [role="alertdialog"]') ?? document.body;
+  container.appendChild(area);
+  area.focus({ preventScroll: true });
   area.select();
   area.setSelectionRange(0, text.length);
   let ok = false;
-  try { ok = document.execCommand("copy"); } catch { ok = false; }
+  try { ok = document.activeElement === area && document.execCommand("copy"); } catch { ok = false; }
   area.remove();
   if (selection) { selection.removeAllRanges(); ranges.forEach(range => selection.addRange(range)); }
   active?.focus?.({ preventScroll: true });

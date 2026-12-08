@@ -13,6 +13,7 @@ export interface NotificationItem {
   id: string;
   title: string;
   description?: string;
+  action?: ReactNode;
   time: string;
   read?: boolean;
   tone?: "info" | "success" | "warning";
@@ -116,7 +117,7 @@ function NotificationVisual({ item }: { item: NotificationItem }) {
   </span>;
 }
 
-export function NotificationCenter({ notifications: initial, label = "Notifications", onReadChange, onMarkAllRead, onDismiss, open, onOpenChange, avoidCollisions = true, controlled = false, busy = false, status, onRefresh, renderEmpty }: NotificationCenterProps) {
+export function NotificationCenter({ notifications: initial, label = "通知中心", onReadChange, onMarkAllRead, onDismiss, open, onOpenChange, avoidCollisions = true, controlled = false, busy = false, status, onRefresh, renderEmpty }: NotificationCenterProps) {
   const reduce = useReducedMotion();
   const layoutId = useId();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -221,20 +222,21 @@ export function NotificationCenter({ notifications: initial, label = "Notificati
               <article className={[styles.item, item.read ? styles.itemRead : "", expandedId === item.id ? styles.itemExpanded : ""].filter(Boolean).join(" ")} style={{ "--index": Math.min(index, 7) } as CSSProperties}>
                 <div className={styles.itemMain}>
                   <NotificationVisual item={item} />
-                  <button ref={(node) => { if (node) itemRefs.current.set(item.id, node); else itemRefs.current.delete(item.id); }} type="button" className={styles.itemToggle} aria-expanded={expandedId === item.id} aria-label={`${item.title}${item.read ? "，已读" : "，未读"}. ${expandedId === item.id ? "收起详情" : "展开详情"}`} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>
+                  <button ref={(node) => { if (node) itemRefs.current.set(item.id, node); else itemRefs.current.delete(item.id); }} type="button" className={styles.itemToggle} aria-expanded={expandedId === item.id} aria-label={`${item.title}${item.read ? "，已读" : "，未读"}。${expandedId === item.id ? "收起详情" : "展开详情"}`} onClick={() => setExpandedId((current) => current === item.id ? null : item.id)}>
                     <span className={styles.itemTitle}><strong>{item.title}</strong>
                       <AnimatePresence initial={false} custom={bulk}>{!item.read && <motion.span key="dot" className={styles.unreadDot} aria-hidden="true" custom={bulk}
                         variants={{ exit: (isBulk: boolean) => reduce ? fadeOut : { opacity: 0, scale: .3, transition: { ...exitFast, delay: isBulk ? cascade(index) : 0 } } }}
                         initial={reduce ? { opacity: 0 } : { opacity: 0, scale: .3 }} animate={{ opacity: 1, scale: 1 }} exit="exit" transition={reduce ? instant : motionTokens.spring.snappy} />}</AnimatePresence>
                     </span>
-                    <span className={styles.itemPreview}>{item.description ?? (item.actor ? `From ${item.actor.name}` : "查看通知详情")}</span>
+                    <span className={styles.itemPreview}>{item.description ?? (item.actor ? `来自${item.actor.name}` : "查看通知详情")}</span>
                   </button>
                   <time className={styles.time}>{item.time}</time>
                 </div>
                 <AnimatePresence initial={false}>
                   {expandedId === item.id && <motion.div className={styles.details} initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? fadeOut : { height: 0, opacity: 0, transition: { height: motionTokens.spring.smooth, opacity: exitFast } }} transition={height}>
-                    <p>{item.description ?? (item.actor ? `${item.actor.name} shared an update with you.` : "This update is ready to review.")}</p>
+                    <p>{item.description ?? (item.actor ? `${item.actor.name} 发来一条通知。` : "暂无更多详情。")}</p>
                     <div className={styles.itemActions}>
+                      {item.action}
                       <button type="button" disabled={disabled} onClick={() => void toggleRead(item)}><MorphWidth reduce={reduce} morphKey={item.read ? "read" : "unread"}>
                         <span className={styles.actionIcon}><AnimatePresence mode="popLayout" initial={false}><Swap key={item.read ? "unread" : "read"} className={styles.actionGlyph} initial={reduce ? { opacity: 0 } : iconIn} animate={shown} exit={reduce ? fadeOut : { ...iconIn, transition: exitFast }} transition={reduce ? instant : motionTokens.spring.snappy}>{item.read ? <CircleDot size={14} strokeWidth={1.75} aria-hidden="true" /> : <Check size={14} strokeWidth={1.75} aria-hidden="true" />}</Swap></AnimatePresence></span>
                         <SwapText reduce={reduce}>{item.read ? "标记未读" : "标记已读"}</SwapText>

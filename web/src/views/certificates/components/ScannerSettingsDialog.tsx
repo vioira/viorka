@@ -193,8 +193,14 @@ export default function ScannerSettingsDialog({
                     : '未设置环境变量 VIORKA_CERTIFICATES_DIR'}
                 </p>
                 <p className="mt-1 text-text-secondary">
-                  每个一级子目录对应一张证书，例如 edge/fullchain.pem 与
-                  edge/privkey.pem，仅读取常规 PEM 文件。
+                  每个一级子目录对应一张证书，例如 edge/fullchain.pem 与 edge/privkey.pem。支持
+                  Certbot live 目录指向同名 archive 子目录的版本链接。
+                </p>
+                <p className="mt-2 text-text-secondary">
+                  续期钩子
+                  {scanner.trigger_configured
+                    ? '已启用，可携带专用令牌调用 POST /api/v1/certificates/scanner/trigger。'
+                    : '未启用，可用 VIORKA_CERTIFICATE_SCAN_TOKEN 配置专用令牌。'}
                 </p>
               </div>
 
@@ -255,7 +261,9 @@ export default function ScannerSettingsDialog({
                             {formatShortDate(run.finished_at || run.started_at)}
                           </span>
                           <Badge size="sm" tone="neutral">
-                            {scanTriggerLabel(run.trigger)}
+                            {run.triggered_by === 'system:certificate-hook'
+                              ? '续期钩子'
+                              : scanTriggerLabel(run.trigger)}
                           </Badge>
                           {run.status === 'failed' || run.status === 'partial_failed' ? (
                             <Badge size="sm" tone="danger">

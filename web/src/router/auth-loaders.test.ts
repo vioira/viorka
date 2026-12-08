@@ -104,11 +104,29 @@ it('keeps the session on detail tab switches and revalidates other navigation', 
   );
   await vi.waitFor(() => expect(router.state.initialized).toBe(true));
   expect(fetcher).toHaveBeenCalledTimes(1);
-  await router.navigate('/nodes/a?tab=settings');
+  await router.navigate('/nodes/a?tab=settings&range=24h');
   expect(fetcher).toHaveBeenCalledTimes(1);
   await router.navigate('/nodes/b?tab=settings');
   expect(fetcher).toHaveBeenCalledTimes(2);
   router.revalidate();
   await vi.waitFor(() => expect(fetcher).toHaveBeenCalledTimes(3));
   router.dispose();
+});
+
+it('keeps the session while typing proxy filters and refreshes it on a resource change', async () => {
+  const fetcher = respond(200, session);
+  const router = createMemoryRouter(
+    [{ path: '/proxy/services', loader: requireSession, shouldRevalidate: revalidateSession }],
+    { initialEntries: ['/proxy/services'] },
+  );
+  try {
+    await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+    await router.navigate('/proxy/services?q=x');
+    await router.navigate('/proxy/services?q=xr&status=running');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await router.navigate('/proxy/services?q=xr&status=running&service=abc');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    router.dispose();
+  }
 });

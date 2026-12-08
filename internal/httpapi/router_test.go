@@ -86,7 +86,7 @@ func setupConfiguredMiddleware(t *testing.T, role string, telemetryEnabled bool,
 		gate.ConfigureTelemetry(ingress)
 	}
 
-	ts.Config.Handler = NewRouter(Dependencies{Telemetry: ingress, Audit: s, History: s, DailyTraffic: s, TCPHistory: s, Auth: users, Agents: agents, Nodes: s, Tasks: scheduler.New(s), Gateway: gate, Ready: s.Ping, Origin: ts.URL, Shutdown: ctx})
+	ts.Config.Handler = NewRouter(Dependencies{Telemetry: ingress, Audit: s, History: s, DailyTraffic: s, TCPHistory: s, Auth: users, Agents: agents, Nodes: s, Tasks: scheduler.New(s), Gateway: gate, Ready: s, Origin: ts.URL, Shutdown: ctx})
 	if wrap != nil {
 		ts.Config.Handler = wrap(ts.Config.Handler)
 	}
@@ -162,6 +162,27 @@ func TestAuthenticationBoundaries(t *testing.T) {
 	}
 	res.Body.Close()
 }
+
+type readyDriver string
+
+func (d readyDriver) DriverName() string         { return string(d) }
+func (d readyDriver) Ping(context.Context) error { return nil }
+
+func TestReadyReportsConfiguredDriverAndVersion(t *testing.T) {
+	for _, driver := range []readyDriver{"sqlite", "postgres"} {
+		router := NewRouter(Dependencies{Ready: driver})
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/readyz", nil))
+		var response ReadyResponse
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil {
+			t.Fatal(err)
+		}
+		if w.Code != http.StatusOK || response != (ReadyResponse{Version: Version, Status: "ready", Scope: string(driver)}) {
+			t.Errorf("%s readiness returned HTTP %d, %+v", driver, w.Code, response)
+		}
+	}
+}
+
 func TestStrictRequestsAndStorageFailure(t *testing.T) {
 	f := setup(t, "admin")
 	res := f.request("POST", "/api/v1/nodes", map[string]string{"name": "test", "kind": "nat", "role": "admin"}, true)

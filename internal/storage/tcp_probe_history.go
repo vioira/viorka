@@ -63,23 +63,39 @@ func saveTCPHistory(ctx context.Context, tx *sql.Tx, node monitoring.NodeHistory
 
 // Select the latest complete snapshot per display bucket, never average overlapping windows.
 func (s *Store) TCPProbeHistory(ctx context.Context, node string, allowed []string, start, end, now time.Time, period int) (monitoring.TCPHistory, error) {
-	out := monitoring.TCPHistory{Start: start.UTC(), End: end.UTC(), PeriodSeconds: period, Points: []monitoring.TCPHistoryPoint{}}
+	items, err := s.TCPProbeHistories(ctx, map[string][]string{node: allowed}, start, end, now, period)
+	return items[node], err
+}
+
+func (s *Store) TCPProbeHistories(ctx context.Context, targets map[string][]string, start, end, now time.Time, period int) (map[string]monitoring.TCPHistory, error) {
 	if err := monitoring.ValidateTCPHistoryRange(start, end, now, period); err != nil {
-		return out, err
+		return nil, err
 	}
-	if len(allowed) == 0 {
+	out := make(map[string]monitoring.TCPHistory, len(targets))
+	allowed := make(map[string]map[string]bool, len(targets))
+	var ids []any
+	for id, list := range targets {
+		out[id] = monitoring.TCPHistory{Start: start.UTC(), End: end.UTC(), PeriodSeconds: period, Points: []monitoring.TCPHistoryPoint{}}
+		if len(list) == 0 {
+			continue
+		}
+		ids = append(ids, id)
+		keep := make(map[string]bool, len(list))
+		for _, target := range list {
+			keep[target] = true
+		}
+		allowed[id] = keep
+	}
+	if len(ids) == 0 {
 		return out, nil
 	}
-	keep := make(map[string]bool, len(allowed))
-	for _, target := range allowed {
-		keep[target] = true
-	}
-	const where = " WHERE node_id=? AND bucket_start>=? AND bucket_start<=? AND sampled_at>=? AND sampled_at<?"
-	query := "SELECT bucket_start,sampled_at,targets_json FROM tcp_probe_history_old" + where +
-		" UNION ALL SELECT bucket_start,sampled_at,targets_json FROM tcp_probe_history" + where + " ORDER BY bucket_start"
+	where := " WHERE node_id IN (" + placeholders(len(ids)) + ") AND bucket_start>=? AND bucket_start<=? AND sampled_at>=? AND sampled_at<?"
+	query := "SELECT node_id,bucket_start,sampled_at,targets_json FROM tcp_probe_history_old" + where +
+		" UNION ALL SELECT node_id,bucket_start,sampled_at,targets_json FROM tcp_probe_history" + where + " ORDER BY node_id,bucket_start"
 	var args []any
 	for range 2 {
-		args = append(args, node, start.Unix()/60*60, end.Unix()/60*60, start.UnixMilli(), end.UnixMilli())
+		args = append(args, ids...)
+		args = append(args, start.Unix()/60*60, end.Unix()/60*60, start.UnixMilli(), end.UnixMilli())
 	}
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
@@ -88,8 +104,8 @@ func (s *Store) TCPProbeHistory(ctx context.Context, node string, allowed []stri
 	defer rows.Close()
 	for rows.Next() {
 		var bucket, sampled int64
-		var raw string
-		if err := rows.Scan(&bucket, &sampled, &raw); err != nil {
+		var raw, id string
+		if err := rows.Scan(&id, &bucket, &sampled, &raw); err != nil {
 			return out, err
 		}
 		probes, err := decodeTCPObservations(raw)
@@ -98,7 +114,7 @@ func (s *Store) TCPProbeHistory(ctx context.Context, node string, allowed []stri
 		}
 		filtered := probes[:0]
 		for _, probe := range probes {
-			if keep[probe.Target] {
+			if allowed[id][probe.Target] {
 				filtered = append(filtered, probe)
 			}
 		}
@@ -106,10 +122,12 @@ func (s *Store) TCPProbeHistory(ctx context.Context, node string, allowed []stri
 			continue
 		}
 		bucket = bucket / int64(period) * int64(period)
-		if len(out.Points) == 0 || out.Points[len(out.Points)-1].BucketStart != bucket {
-			out.Points = append(out.Points, monitoring.TCPHistoryPoint{BucketStart: bucket})
+		history := out[id]
+		if len(history.Points) == 0 || history.Points[len(history.Points)-1].BucketStart != bucket {
+			history.Points = append(history.Points, monitoring.TCPHistoryPoint{BucketStart: bucket})
 		}
-		out.Points[len(out.Points)-1].AddMinute(v1.TelemetryTCPProbeBatch{SampledAt: time.UnixMilli(sampled).UTC(), Targets: filtered})
+		history.Points[len(history.Points)-1].AddMinute(v1.TelemetryTCPProbeBatch{SampledAt: time.UnixMilli(sampled).UTC(), Targets: filtered})
+		out[id] = history
 	}
 	return out, rows.Err()
 }

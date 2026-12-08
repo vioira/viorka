@@ -46,6 +46,13 @@ export const revokeSession = (s: Session, id: string) =>
     csrfToken: s.csrf_token,
     responseType: 'void',
   });
+export const renamePasskey = (s: Session, id: string, name: string) =>
+  apiRequest(`/auth/passkeys/${id}`, {
+    method: 'PATCH',
+    csrfToken: s.csrf_token,
+    json: { name },
+    responseType: 'void',
+  });
 export const removePasskey = (s: Session, id: string) =>
   apiRequest(`/auth/passkeys/${id}`, {
     method: 'DELETE',
@@ -132,12 +139,11 @@ export async function registerPasskey(s: Session, password: string, name: string
     responseType: 'void',
   });
 }
-export async function loginWithPasskey(username: string) {
+export async function loginWithPasskey() {
   requireWebAuthn();
-  if (!username.trim()) throw new Error('请先输入用户名，再使用通行密钥登录。');
   const { publicKey: options } = await apiRequest<{ publicKey: Assertion }>(
     '/auth/passkeys/login/begin',
-    { method: 'POST', json: { username, password: '' } },
+    { method: 'POST', json: {} },
   );
   const key = await navigator.credentials.get({
     publicKey: {

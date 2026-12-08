@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { diffLines } from 'diff';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
   type AffectedSubscription,
@@ -22,9 +23,16 @@ export function templateParams(query: string): Record<string, string> {
   return params;
 }
 
-function Comparison({ value }: { value: TemplateComparison }) {
+export function Comparison({ value }: { value: TemplateComparison }) {
   const { services, changed, start_line, before, after, truncated, before_invalid, after_invalid } =
     value;
+  const changes = useMemo(
+    () =>
+      changed && !before_invalid && !after_invalid
+        ? diffLines(before, after, { maxEditLength: 512 })
+        : undefined,
+    [changed, before, after, before_invalid, after_invalid],
+  );
   return (
     <section className="min-w-0 space-y-3" aria-label="脱敏输出差异">
       <p role="status" className="text-sm">
@@ -36,20 +44,49 @@ function Comparison({ value }: { value: TemplateComparison }) {
             : '两份脱敏输出相同。'}
         {truncated && '差异较长，仅显示前段。'}
       </p>
-      {(changed || before_invalid || after_invalid) && (
-        <div className="grid min-w-0 gap-4 md:grid-cols-2">
-          {[
-            { name: '当前版本', text: before, invalid: before_invalid },
-            { name: '待保存版本', text: after, invalid: after_invalid },
-          ].map((side) => (
-            <div key={side.name} className="min-w-0 space-y-2">
-              <h3 className="text-sm font-medium">{side.name}</h3>
-              <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-md) border border-(--border-subtle) p-3 text-xs">
-                {side.invalid ? '无法生成配置' : side.text || '此处无内容'}
-              </pre>
-            </div>
-          ))}
-        </div>
+      {changes ? (
+        <>
+          <p className="text-(length:--text-xs) text-text-secondary">
+            − 当前版本删除的行，+ 待保存版本新增的行
+          </p>
+          <pre className="max-h-80 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-control) border border-border-subtle text-(length:--text-xs)">
+            {changes.map((change, index) => {
+              const prefix = change.added ? '+' : change.removed ? '−' : ' ';
+              const lines = change.value.replace(/\n$/, '').split('\n');
+              return (
+                <span
+                  // biome-ignore lint/suspicious/noArrayIndexKey: Diff chunks are a read-only snapshot.
+                  key={index}
+                  className={`block px-3 ${change.added ? 'bg-(--success-muted)' : change.removed ? 'bg-(--danger-muted)' : ''}`}
+                >
+                  {lines.map((line) => `${prefix} ${line}`).join('\n')}
+                  {!truncated && !change.value.endsWith('\n') && ' （无末尾换行）'}
+                </span>
+              );
+            })}
+          </pre>
+        </>
+      ) : (
+        (changed || before_invalid || after_invalid) && (
+          <div className="grid min-w-0 gap-4 md:grid-cols-2">
+            {!before_invalid && !after_invalid && (
+              <p className="text-(length:--text-xs) text-text-secondary md:col-span-2">
+                变更行较多，以下并排显示两个版本的差异片段。
+              </p>
+            )}
+            {[
+              { name: '当前版本', text: before, invalid: before_invalid },
+              { name: '待保存版本', text: after, invalid: after_invalid },
+            ].map((side) => (
+              <div key={side.name} className="min-w-0 space-y-2">
+                <h3 className="text-sm font-medium">{side.name}</h3>
+                <pre className="max-h-56 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-control) border border-(--border-subtle) p-3 text-xs">
+                  {side.invalid ? '无法生成配置' : side.text || '此处无内容'}
+                </pre>
+              </div>
+            ))}
+          </div>
+        )
       )}
     </section>
   );

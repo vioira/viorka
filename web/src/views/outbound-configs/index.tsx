@@ -13,6 +13,9 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, EndpointCopyButton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import Pagination from '@/components/pagination';
+import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+
 import OutboundInspectorDrawer, {
   outboundCredentialStatus,
   outboundProtocolLabel,
@@ -35,12 +38,9 @@ export default function OutboundConfigsPage() {
   const dialogFormId = useId();
   const navigate = useNavigate();
   const session = useOutletContext<Session>();
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [items, setItems] = useState<Outbound[] | null>(null);
-  const [next, setNext] = useState('');
-  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [protocolFilter, setProtocolFilter] = useState<ProtocolFilter>('all');
 
@@ -50,39 +50,32 @@ export default function OutboundConfigsPage() {
   const [copyName, setCopyName] = useState('');
   const [busy, setBusy] = useState(false);
 
-  const abort = useRef<AbortController | null>(null);
   const focus = useRef<HTMLElement | null>(null);
 
-  const load = useCallback(
-    async (after = '') => {
-      abort.current?.abort();
-      const controller = new AbortController();
-      abort.current = controller;
-      setLoading(true);
-      try {
-        const result = await listOutbounds(after, controller.signal);
-        if (controller.signal.aborted) return;
-        setItems((old) => (after ? [...(old ?? []), ...result.items] : result.items));
-        setNext(result.next_cursor);
-      } catch (error) {
-        if (!controller.signal.aborted)
-          toast({
-            id: 'outbounds-load',
-            type: 'error',
-            title: '未能读取出口配置',
-            description: error instanceof Error ? error.message : '请刷新列表重试。',
-          });
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    },
-    [toast],
+  const fetchItems = useCallback(
+    async (after: string, signal: AbortSignal, limit: number) =>
+      (await listOutbounds(after, signal, limit)).items,
+    [],
   );
-
+  const list = useCursorList({
+    enabled: true,
+    defaultPageSize: 50,
+    fetchItems,
+    errorMessage: '请刷新列表重试。',
+  });
+  const { loading, refresh: load } = list;
+  const items = list.loaded ? list.items : null;
   useEffect(() => {
-    void load();
-    return () => abort.current?.abort();
-  }, [load]);
+    if (list.error)
+      toast({
+        id: 'outbounds-load',
+        type: 'error',
+        title: '未能读取出口配置',
+        description: list.error,
+        action: { label: '重新加载', onClick: list.retry },
+      });
+    else dismiss('outbounds-load');
+  }, [list.error, list.retry, toast, dismiss]);
 
   async function remove() {
     if (!deleting || busy) return;
@@ -91,7 +84,7 @@ export default function OutboundConfigsPage() {
       await deleteOutbound(deleting, session);
       setDeleting(null);
       toast({ type: 'success', title: '出口已删除' });
-      await load();
+      await load(true);
     } catch (error) {
       toast({
         id: 'outbound-delete',
@@ -155,7 +148,7 @@ export default function OutboundConfigsPage() {
           <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
             <SearchField
               hideLabel
-              label="搜索出口配置"
+              label="搜索本页出口配置"
               placeholder="名称或服务器地址"
               value={query}
               onValueChange={setQuery}
@@ -178,7 +171,12 @@ export default function OutboundConfigsPage() {
           </div>
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
-          <Button loading={loading} variant="secondary" disabled={loading} onClick={() => load()}>
+          <Button
+            loading={loading}
+            variant="secondary"
+            disabled={loading}
+            onClick={() => void load()}
+          >
             <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
             刷新列表
           </Button>
@@ -202,8 +200,8 @@ export default function OutboundConfigsPage() {
               headingLevel={3}
               compact
               variant={hasFilter ? 'no-results' : 'empty'}
-              title={items.length ? '没有匹配的出口配置' : '尚未添加出口配置'}
-              description={hasFilter ? undefined : '可手动填写或导入 SS、VLESS 链接。'}
+              title={items.length || list.page > 1 ? '本页没有匹配的出口配置' : '尚未添加出口配置'}
+              description={hasFilter ? undefined : '可手动填写出口配置，或导入代理链接。'}
               action={
                 hasFilter ? (
                   <Button
@@ -332,12 +330,19 @@ export default function OutboundConfigsPage() {
           </div>
         )}
 
-        {next && (
-          <div className="flex justify-center pt-2">
-            <Button variant="secondary" disabled={loading} onClick={() => load(next)}>
-              加载更多出口
-            </Button>
-          </div>
+        {(list.hasNext || list.page > 1) && (
+          <Pagination
+            label="出口配置分页"
+            page={list.page}
+            hasNext={list.hasNext}
+            onPageChange={list.goToPage}
+            busy={list.loading}
+            pageSize={{
+              value: list.pageSize,
+              options: cursorListPageSizes,
+              onChange: list.changePageSize,
+            }}
+          />
         )}
       </section>
 
@@ -393,7 +398,7 @@ export default function OutboundConfigsPage() {
                 await copyOutbound(copying, copyName, session);
                 setCopying(null);
                 toast({ type: 'success', title: '出口已复制' });
-                await load();
+                await load(true);
               } catch (error) {
                 toast({
                   id: 'outbound-copy',

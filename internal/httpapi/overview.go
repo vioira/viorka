@@ -152,7 +152,7 @@ func (a *api) overviewLive(ctx context.Context, out *inventory.Overview, now tim
 	hasRX, hasTX := false, false
 	after := ""
 	for {
-		nodes, err := a.Nodes.Nodes(ctx, 100, after)
+		nodes, err := a.Nodes.OverviewLiveNodes(ctx, 100, after)
 		if err != nil {
 			return err
 		}

@@ -4,7 +4,12 @@ import { isMetricTrends, type MetricTrends, mergeMetricTrends } from './metric-t
 export type Category = { id: string; kind: 'group' | 'tag'; name: string; shared: boolean };
 export type Catalog = { revision: number; items: Category[] };
 export type PublishedNode = { id: string; alias: string };
-export type Publication = { revision: number; enabled: boolean; nodes: PublishedNode[] };
+export type Publication = {
+  revision: number;
+  enabled: boolean;
+  show_billing?: boolean;
+  nodes: PublishedNode[];
+};
 export type ProbePoint = { at: string; ping: number; loss: number };
 export type ProbeLine = {
   slot: number;
@@ -95,6 +100,7 @@ export type StatusDirectoryNode = Pick<
   'id' | 'alias' | 'online' | 'kind' | 'group' | 'country' | 'subdivision' | 'city'
 >;
 export type StatusPage = {
+  show_billing?: boolean;
   at: string;
   live: boolean;
   nodes: StatusNode[];

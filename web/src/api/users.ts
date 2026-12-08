@@ -6,7 +6,7 @@ export type Account = {
   username: string;
   email: string;
   role: TeamRole;
-  status: 'active' | 'invited';
+  status: 'active' | 'invited' | 'disabled';
   expires_at?: string;
 };
 export interface Invitation {
@@ -39,5 +39,18 @@ export const acceptInvitation = (token: string, password: string) =>
   apiRequest('/auth/accept-invitation', {
     method: 'POST',
     json: { token, password },
+    responseType: 'void',
+  });
+
+export const restoreUser = (session: Session, id: string) =>
+  apiRequest(`/users/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    responseType: 'void',
+  });
+export const deleteDisabledUser = (session: Session, id: string) =>
+  apiRequest(`/users/${encodeURIComponent(id)}/disabled`, {
+    method: 'DELETE',
+    csrfToken: session.csrf_token,
     responseType: 'void',
   });

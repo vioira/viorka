@@ -30,6 +30,7 @@ import {
   relayTone,
   relayVerificationSteps,
 } from '@/components/proxy/relay-meta';
+import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
 import RelayDiagnostics from './components/RelayDiagnostics';
 import RelayDraftDrawer from './components/RelayDraftDrawer';
 import RelayPublishDialog from './components/RelayPublishDialog';
@@ -63,11 +64,22 @@ export default function RelayRoutesPage() {
   const [params, setParams] = useSearchParams();
   const { data, busy, reload } = useRelays();
 
-  const [lens, setLens] = useState<RelayLens>('all');
-  const [query, setQuery] = useState('');
-  const [entryFilter, setEntryFilter] = useState(() => params.get('filterEntry') ?? 'all');
-  const [landingFilter, setLandingFilter] = useState(() => params.get('filterLanding') ?? 'all');
-  const [sort, setSort] = useState<RelaySort>('attention');
+  const lens = queryChoice(params.get('status'), 'all', ['available', 'pending', 'attention']);
+  const query = params.get('q') ?? '';
+  const entryFilter = params.get('filterEntry') || 'all';
+  const landingFilter = params.get('filterLanding') || 'all';
+  const sort = queryChoice(params.get('sort'), 'attention', ['name']);
+  function updateFilter(key: string, value: string, fallback: string) {
+    void setParams(patchQuery(params, { [key]: value === fallback ? null : value }), {
+      replace: true,
+      preventScrollReset: true,
+    });
+  }
+  const setLens = (value: RelayLens) => updateFilter('status', value, 'all');
+  const setQuery = (value: string) => updateFilter('q', value, '');
+  const setEntryFilter = (value: string) => updateFilter('filterEntry', value, 'all');
+  const setLandingFilter = (value: string) => updateFilter('filterLanding', value, 'all');
+  const setSort = (value: RelaySort) => updateFilter('sort', value, 'attention');
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   const [editRoute, setEditRoute] = useState<RelayRoute | null>(null);
@@ -187,16 +199,23 @@ export default function RelayRoutesPage() {
     (sort !== 'attention' ? 1 : 0);
 
   function resetFilters() {
-    setLens('all');
-    setQuery('');
-    setEntryFilter('all');
-    setLandingFilter('all');
-    setSort('attention');
+    void setParams(
+      patchQuery(params, {
+        q: null,
+        status: null,
+        sort: null,
+        filterEntry: null,
+        filterLanding: null,
+      }),
+      { replace: true, preventScrollReset: true },
+    );
   }
 
-  function openRoute(routeId: string) {
+  function openRoute(routeId: string, clearFilters = false) {
     rememberFocus();
     const next = new URLSearchParams(params);
+    if (clearFilters)
+      for (const key of ['q', 'status', 'filterEntry', 'filterLanding']) next.delete(key);
     next.set('route', routeId);
     next.delete('create');
     next.delete('landing');
@@ -529,7 +548,7 @@ export default function RelayRoutesPage() {
                       <div
                         key={step.key}
                         title={`${step.title}：${step.detail}`}
-                        className="min-w-0 space-y-0.5 rounded-lg border-[1px] border-border-subtle bg-surface px-2.5 py-1.5"
+                        className="min-w-0 space-y-0.5 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface px-2.5 py-1.5"
                       >
                         <div className="flex items-center gap-1.5 font-medium text-foreground">
                           <span
@@ -617,13 +636,9 @@ export default function RelayRoutesPage() {
           route={editRoute ?? undefined}
           returnFocus={returnFocus}
           onSaved={(saved, shouldReview) => {
-            setQuery('');
-            setLens('all');
-            setEntryFilter('all');
-            setLandingFilter('all');
             setEditRoute(null);
             if (shouldReview && needsRelayPublication(saved)) setReviewRoute(saved);
-            openRoute(saved.id);
+            openRoute(saved.id, true);
             void reload();
           }}
           onClose={() => {

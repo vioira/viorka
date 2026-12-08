@@ -266,7 +266,7 @@ export default function SubscriptionRulesPage() {
                 } ${!rule.enabled ? 'opacity-70' : ''}`}
               >
                 <div className="flex min-w-0 flex-1 items-start gap-3">
-                  <span className="inline-flex shrink-0 items-center justify-center rounded-lg border-[1px] border-border bg-background px-2 py-1 font-mono text-(length:--text-xs) font-medium text-foreground tabular-nums">
+                  <span className="inline-flex shrink-0 items-center justify-center rounded-(--radius-control) border-[1px] border-border bg-background px-2 py-1 font-mono text-(length:--text-xs) font-medium text-foreground tabular-nums">
                     #{rule.position}
                   </span>
                   <div className="min-w-0 flex-1 space-y-2">
@@ -290,7 +290,7 @@ export default function SubscriptionRulesPage() {
                         rule.conditions.map((condition) => (
                           <span
                             key={`${condition.kind}:${condition.pattern}`}
-                            className="inline-flex max-w-full items-center gap-1.5 rounded-md border-[1px] border-border-subtle bg-background px-2 py-0.5"
+                            className="inline-flex max-w-full items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border-subtle bg-background px-2 py-0.5"
                           >
                             <span className="shrink-0 text-text-secondary">
                               {condition.kind === 'regex' ? '正则' : '包含'}

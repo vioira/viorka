@@ -45,7 +45,8 @@ curl -fsS http://127.0.0.1:8080/api/v1/version
 | `VIORKA_LISTEN` | `127.0.0.1:8080` | HTTP/HTTPS 监听地址 |
 | `VIORKA_ORIGIN` | `http://127.0.0.1:8080` | 首次启动写入数据库的公开 Origin（不含路径/查询/userinfo） |
 | `VIORKA_ALLOWED_ORIGINS` | 空 | 额外可信浏览器 Origin，逗号分隔，最多 32 项，禁止通配符 |
-| `VIORKA_CERTIFICATES_DIR` | 空 | 证书库扫描的只读绝对目录。每个一级子目录放置常规文件 `fullchain.pem` 与 `privkey.pem`，配置后重启 Panel。 |
+| `VIORKA_CERTIFICATES_DIR` | 空 | 证书库扫描的只读绝对目录。每个一级子目录放置 `fullchain.pem` 与 `privkey.pem`，也可直接指定 Certbot 的 `live` 目录，需保证同级 `archive` 对 Panel 只读可访问。 |
+| `VIORKA_CERTIFICATE_SCAN_TOKEN` | 空 | 续期钩子专用令牌，可用 `openssl rand -hex 32` 生成。配置后重启 Panel，以 `Authorization: Bearer <token>` 向 `POST /api/v1/certificates/scanner/trigger` 发送无请求体的 HTTPS 请求。扫描全部成功返回 204。 |
 | `VIORKA_TLS_CERT` / `VIORKA_TLS_KEY` | 空 | Go 原生 TLS 证书与私钥路径，须成对配置（强制 TLS 1.2+） |
 | `VIORKA_PROXY_TERMINATES_TLS` | `false` | 设为 `true` 表示由受信任反向代理终止 TLS |
 | `VIORKA_TRUSTED_PROXIES` | 空 | 可信代理 CIDR 列表（最多 32 项，禁止 `/0`），用于解析 `X-Forwarded-For` |

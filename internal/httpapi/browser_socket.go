@@ -113,6 +113,9 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			wanted := tcpWanted.Load()
 			return wanted != nil && wanted.Node == c.NodeID
 		}
+		if c.Kind == "alert.delivery" {
+			return admin
+		}
 		if c.Kind == "subscription.access" {
 			return admin && overviewWanted.Load()
 		}
@@ -489,7 +492,7 @@ func validBrowserChanges(items []browserChangeSubscription) bool {
 	}
 	for _, item := range items {
 		switch item.Kind {
-		case "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
+		case "alert.delivery", "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
 			if !item.All {
 				return false
 			}

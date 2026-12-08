@@ -19,10 +19,10 @@ import (
 	"strings"
 )
 
-func snapshotDB(path string, readOnly bool) (*sql.DB, error) {
+func snapshotURL(path string, readOnly bool) (string, error) {
 	absolute, e := filepath.Abs(path)
 	if e != nil {
-		return nil, e
+		return "", e
 	}
 	u := url.URL{Scheme: "file", Path: absolute}
 	q := u.Query()
@@ -31,7 +31,15 @@ func snapshotDB(path string, readOnly bool) (*sql.DB, error) {
 	}
 	q.Add("_pragma", "foreign_keys(1)")
 	u.RawQuery = q.Encode()
-	db, e := sql.Open("sqlite", u.String())
+	return u.String(), nil
+}
+
+func snapshotDB(path string, readOnly bool) (*sql.DB, error) {
+	uri, e := snapshotURL(path, readOnly)
+	if e != nil {
+		return nil, e
+	}
+	db, e := sql.Open("sqlite", uri)
 	if e == nil {
 		db.SetMaxOpenConns(1)
 	}
@@ -117,7 +125,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		}
 	}
 	var publication, category int64
-	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1`).Scan(&publication, &category); e != nil {
+	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1 AND show_billing IN (0,1)`).Scan(&publication, &category); e != nil {
 		return fmt.Errorf("invalid status publication: %w", e)
 	}
 	if e := validateSnapshotDomains(ctx, db); e != nil {
@@ -208,7 +216,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return fmt.Errorf("invalid Agent update policy in snapshot")
 	}
 	var invalidEngineCapabilities bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_download_proxy_capable NOT IN (0,1) OR engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")
 	}
 	for _, table := range []string{"member_tags", "member_tag_bindings", "singbox_user_jobs", "singbox_grant_meters", "singbox_meter_collection", "shared_recovery_scans", "shared_recovery_jobs", "shared_recovery_orphans", "shared_grant_quota_cursors", "shared_user_jobs", "shared_user_grants", "shared_user_services", "user_quotas", "service_quota_cursors", "quota_service_masks", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
@@ -229,6 +237,25 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_probes WHERE typeof(refresh_failures)!='integer' OR refresh_failures NOT BETWEEN 0 AND 3)`).Scan(&invalidProbeFailures); e != nil || invalidProbeFailures {
 		return fmt.Errorf("invalid public probe refresh state in snapshot")
 	}
+	rows, e = db.QueryContext(ctx, `SELECT path_json,landing_confirmation FROM relay_publications WHERE landing_confirmation!=''`)
+	if e != nil {
+		return e
+	}
+	for rows.Next() {
+		var raw, confirmation string
+		if e = rows.Scan(&raw, &confirmation); e == nil {
+			_, e = confirmedRelayPath(raw, confirmation)
+		}
+		if e != nil {
+			rows.Close()
+			return fmt.Errorf("validate relay credential confirmation: %w", e)
+		}
+	}
+	if e = rows.Err(); e != nil {
+		rows.Close()
+		return e
+	}
+	rows.Close()
 	var invalidTransport bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE transport NOT IN ('tcp','udp'))`).Scan(&invalidTransport); e != nil || invalidTransport {
 		return fmt.Errorf("invalid relay transport in snapshot")
@@ -327,6 +354,96 @@ func validateSnapshotDomains(ctx context.Context, db *sql.DB) error {
 	return rows.Err()
 }
 
+// PreserveRestoreRevocations carries irreversible local decisions into the
+// temporary restore image. Both PostgreSQL exports and SQLite use this format.
+func PreserveRestoreRevocations(ctx context.Context, snapshot, previous string) error {
+	if _, err := os.Stat(previous); os.IsNotExist(err) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	prior, err := snapshotURL(previous, true)
+	if err != nil {
+		return err
+	}
+	dest, err := snapshotDB(snapshot, false)
+	if err != nil {
+		return err
+	}
+	defer dest.Close()
+	tx, err := dest.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `ATTACH DATABASE ? AS prior`, prior); err != nil {
+		return err
+	}
+	var hasVersions, hasRetirements bool
+	if err = tx.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='certificate_versions'),
+		EXISTS(SELECT 1 FROM pragma_table_info('users','prior') WHERE name='deleted_at')`).Scan(&hasVersions, &hasRetirements); err != nil {
+		return err
+	}
+	if hasVersions {
+		_, err = tx.ExecContext(ctx, `UPDATE main.certificate_versions AS v SET revoked_at=p.revoked_at
+			FROM prior.certificate_versions AS p WHERE p.revoked_at!='' AND v.revoked_at=''
+			AND v.certificate_id=p.certificate_id AND v.version=p.version AND v.leaf_sha256=p.leaf_sha256`)
+		if err != nil {
+			return err
+		}
+	}
+	if hasRetirements {
+		if err := preserveRetiredUsers(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func preserveRetiredUsers(ctx context.Context, tx *sql.Tx) error {
+	var retired bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM prior.users WHERE deleted_at!='')`).Scan(&retired); err != nil || !retired {
+		return err
+	}
+	// Insert missing tombstones too. Otherwise a second restore could revive
+	// accounts whose creation fell between the two backups.
+	_, err := tx.ExecContext(ctx, `INSERT INTO main.users(id,username,password_hash,role,created_at,email,disabled,allocation_version,deleted_at)
+		SELECT id,username,CASE WHEN role!='member' THEN '' END,role,created_at,'',1,allocation_version,deleted_at
+		FROM prior.users WHERE deleted_at!='' ON CONFLICT(id) DO UPDATE SET username=excluded.username,email='',
+		disabled=1,password_hash=excluded.password_hash,role=excluded.role,deleted_at=excluded.deleted_at,
+		allocation_version=max(users.allocation_version,excluded.allocation_version)`)
+	if err != nil {
+		return err
+	}
+	var admin bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM main.users WHERE disabled=0 AND role='admin')`).Scan(&admin); err != nil {
+		return err
+	}
+	if !admin {
+		return errors.New("snapshot would have no active administrator after applying account retirements")
+	}
+	// Keep historical actor references and the original subscription owner.
+	// An administrator can explicitly transfer surviving members' subscriptions.
+	// Keep the detached grant identity so the Agent can reconcile its removal.
+	_, err = tx.ExecContext(ctx, `
+		DELETE FROM main.passkeys WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
+		DELETE FROM main.engine_node_grants WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
+		DELETE FROM main.member_tag_bindings WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
+		UPDATE main.relay_routes SET quota_drain_user_id=quota_user_id,quota_user_id=NULL
+			WHERE quota_user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
+		UPDATE main.shared_user_grants SET linked=0,desired_present=0,credential_encrypted='',version=version+1,
+			next_check='',last_error='verify_restored_version',
+			restore_pending=CASE WHEN engine_id IN (SELECT id FROM main.engines WHERE name='sing-box') THEN 1 ELSE 0 END
+			WHERE (linked=1 OR desired_present=1 OR credential_encrypted!='') AND
+			(user_id IN (SELECT id FROM main.users WHERE deleted_at!='') OR
+			user_id IN (SELECT s.user_id FROM main.subscriptions s JOIN main.users o ON o.id=s.owner_id WHERE o.deleted_at!=''));
+		DELETE FROM main.subscriptions WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
+		UPDATE main.subscriptions SET token_hash=NULL,token_encrypted='',version=version+1
+			WHERE token_hash IS NOT NULL AND owner_id IN (SELECT id FROM main.users WHERE deleted_at!='');`)
+	return err
+}
+
 // PrepareRestoreWithKey checks the archive before replacing the local database
 // or opening an empty PostgreSQL destination that would generate a fresh key.
 func PrepareRestoreWithKey(ctx context.Context, snapshot, keyPath string) error {
@@ -359,7 +476,7 @@ func PrepareRestoredSnapshot(ctx context.Context, path string) error {
 		return e
 	}
 	defer tx.Rollback()
-	_, e = tx.ExecContext(ctx, `DELETE FROM alert_deliveries; DELETE FROM alert_states; UPDATE alert_channels SET secret_encrypted='',last_state='',last_at='',last_detail=''; UPDATE nodes SET socks5_capable=0,http_capable=0,certificate_capable=0,agent_update_delivery=0,agent_management_connected=0,agent_auto_update=0,agent_update_capable=0, outage_since=NULL,offline_alert_since=NULL; UPDATE backup_policy SET enabled=0,s3_json=json_set(s3_json,'$.enabled',json('false')),secret_encrypted='',revision=revision+1; UPDATE system_settings SET auto_backup=0,revision=revision+1; UPDATE node_registration_tokens SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE revoked_at IS NULL; DELETE FROM web_sessions; DELETE FROM agent_sessions; DELETE FROM agent_challenges; DELETE FROM user_invitations; UPDATE nodes SET enrollment_revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE enrollment_token_hash IS NOT NULL AND enrollment_revoked_at IS NULL; UPDATE nodes SET state='offline' WHERE state='online'; UPDATE tasks SET state='failed',last_error='Panel database restored' WHERE state IN ('queued','dispatched','accepted','running'); UPDATE managed_engine_recoveries SET snapshot_encrypted='' WHERE snapshot_encrypted!=''; UPDATE engine_operations SET active=0 WHERE task_id IN (SELECT id FROM tasks WHERE state='failed' AND last_error='Panel database restored'); UPDATE subscriptions SET token_hash=NULL,token_encrypted='',version=version+1; DELETE FROM subscription_restore_endpoints; DELETE FROM subscription_restore_engines; INSERT INTO subscription_restore_engines(engine_id,restored_at,state) SELECT id,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'pending' FROM engines WHERE ownership='managed';`)
+	_, e = tx.ExecContext(ctx, `DELETE FROM alert_deliveries; DELETE FROM alert_states; UPDATE alert_channels SET secret_encrypted='',last_state='',last_at='',last_detail=''; UPDATE nodes SET socks5_capable=0,http_capable=0,certificate_capable=0,agent_update_delivery=0,agent_management_connected=0,agent_auto_update=0,agent_update_capable=0, outage_since=NULL,offline_alert_since=NULL; UPDATE backup_policy SET enabled=0,s3_json=json_set(s3_json,'$.enabled',json('false')),secret_encrypted='',revision=revision+1; UPDATE system_settings SET auto_backup=0,revision=revision+1; UPDATE node_registration_tokens SET revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE revoked_at IS NULL; DELETE FROM web_sessions; DELETE FROM webauthn_challenges; DELETE FROM agent_sessions; DELETE FROM agent_challenges; DELETE FROM user_invitations; UPDATE nodes SET enrollment_revoked_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') WHERE enrollment_token_hash IS NOT NULL AND enrollment_revoked_at IS NULL; UPDATE nodes SET state='offline' WHERE state='online'; UPDATE tasks SET state='failed',last_error='Panel database restored' WHERE state IN ('queued','dispatched','accepted','running'); UPDATE managed_engine_recoveries SET snapshot_encrypted='' WHERE snapshot_encrypted!=''; UPDATE engine_operations SET active=0 WHERE task_id IN (SELECT id FROM tasks WHERE state='failed' AND last_error='Panel database restored'); UPDATE subscriptions SET token_hash=NULL,token_encrypted='',version=version+1; DELETE FROM subscription_restore_endpoints; DELETE FROM subscription_restore_engines; INSERT INTO subscription_restore_engines(engine_id,restored_at,state) SELECT id,strftime('%Y-%m-%dT%H:%M:%fZ','now'),'pending' FROM engines WHERE ownership='managed';`)
 	if e != nil {
 		return e
 	}
@@ -372,7 +489,7 @@ func PrepareRestoredSnapshot(ctx context.Context, path string) error {
 		last_error=CASE WHEN linked=0 THEN 'verify_restored_version' ELSE 'restore_verification_required' END;
 		UPDATE shared_user_grants SET restore_pending=1,last_error='restore_verification_required' WHERE engine_id IN (SELECT id FROM engines WHERE name='sing-box');
 		UPDATE singbox_grant_meters SET active=0;
-		DELETE FROM shared_recovery_scans; UPDATE nodes SET engine_musl=0,shared_users_capable=0,relay_admission_capable=0,singbox_users_capable=0; DELETE FROM shared_grant_quota_cursors; DELETE FROM service_quota_cursors`); e != nil {
+		DELETE FROM shared_recovery_scans; UPDATE nodes SET engine_download_proxy_capable=0,engine_musl=0,shared_users_capable=0,relay_admission_capable=0,singbox_users_capable=0; DELETE FROM shared_grant_quota_cursors; DELETE FROM service_quota_cursors`); e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state='restore_pending',active_task_id='',attempts=0,staged_version=0,desired_version=coalesce(nullif(queued_version,0),desired_version),queued_version=0,

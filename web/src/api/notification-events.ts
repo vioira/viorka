@@ -19,6 +19,7 @@ export function parseNotificationEvent(data: string, snapshot: boolean): Notific
         typeof item.id === 'string' &&
         'node_id' in item &&
         typeof item.node_id === 'string' &&
+        (!('node_name' in item) || typeof item.node_name === 'string') &&
         'created_at' in item &&
         typeof item.created_at === 'string' &&
         'message' in item &&

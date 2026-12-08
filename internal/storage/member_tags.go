@@ -270,7 +270,7 @@ func (s *Store) SetMemberTags(ctx context.Context, actor, memberID string, tagID
 		return out, err
 	}
 	var exists bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='member')`, memberID).Scan(&exists); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='member' AND deleted_at='')`, memberID).Scan(&exists); err != nil {
 		return out, err
 	}
 	if !exists {
@@ -332,7 +332,7 @@ func (s *Store) BatchUpdateMemberTags(ctx context.Context, actor string, req sub
 	}
 	for _, memberID := range memberIDs {
 		var exists bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='member')`, memberID).Scan(&exists); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='member' AND deleted_at='')`, memberID).Scan(&exists); err != nil {
 			return out, err
 		}
 		if !exists {

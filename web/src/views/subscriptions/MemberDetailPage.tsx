@@ -252,6 +252,7 @@ function MemberPage({ memberId }: { memberId: string }) {
                     reads.current?.appliedLocally();
                     setMember(next);
                   }}
+                  onDeleted={() => void navigate('/subscriptions', { replace: true })}
                   onReloadList={() => {
                     void reads.current?.refresh();
                     void tagCatalog.refresh();

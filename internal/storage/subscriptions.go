@@ -33,7 +33,7 @@ func subscriptionBaseTx(ctx context.Context, tx *sql.Tx, actor, id string, write
 	if err != nil {
 		return v, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT id,user_id,name,owner_id,mihomo_port,version,created_at,updated_at,token_hash IS NULL FROM subscriptions WHERE id=?`, id).Scan(&v.ID, &v.UserID, &v.Name, &v.OwnerID, &v.Port, &v.Version, &v.CreatedAt, &v.UpdatedAt, &v.Revoked)
+	err = tx.QueryRowContext(ctx, `SELECT s.id,s.user_id,s.name,s.owner_id,s.mihomo_port,s.version,s.created_at,s.updated_at,s.token_hash IS NULL,o.deleted_at!='' FROM subscriptions s JOIN users o ON o.id=s.owner_id WHERE s.id=?`, id).Scan(&v.ID, &v.UserID, &v.Name, &v.OwnerID, &v.Port, &v.Version, &v.CreatedAt, &v.UpdatedAt, &v.Revoked, &v.OwnerRetired)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, subscription.ErrNotFound
 	}
@@ -281,7 +281,7 @@ func (s *Store) rotateSubscriptionTx(ctx context.Context, tx *sql.Tx, actor, id 
 	if err != nil {
 		return "", err
 	}
-	if current.Version != version {
+	if current.Version != version || current.OwnerRetired && !revoke {
 		return "", subscription.ErrConflict
 	}
 	var encrypted string

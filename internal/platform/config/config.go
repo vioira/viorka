@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/hex"
 	"fmt"
 	"net"
 	"net/netip"
@@ -11,7 +12,9 @@ import (
 )
 
 type Config struct {
-	CertificatesDir                                                                     string
+	GitHubToken                                                                         string
+	GitHubAPIProxy                                                                      *url.URL
+	CertificatesDir, CertificateScanToken                                               string
 	RelayProbeSource, RelayProbeAuthFile                                                string
 	ProxyTerminatesTLS                                                                  bool
 	WebDir                                                                              string
@@ -44,6 +47,12 @@ func FromEnv() (Config, error) {
 			return c, fmt.Errorf("VIORKA_CERTIFICATES_DIR must be a clean absolute path to a non-symlink directory")
 		}
 	}
+	c.CertificateScanToken = get("VIORKA_CERTIFICATE_SCAN_TOKEN")
+	if c.CertificateScanToken != "" {
+		if _, err := hex.DecodeString(c.CertificateScanToken); err != nil || len(c.CertificateScanToken) != 64 || c.CertificatesDir == "" {
+			return c, fmt.Errorf("VIORKA_CERTIFICATE_SCAN_TOKEN requires 64 hexadecimal characters and VIORKA_CERTIFICATES_DIR")
+		}
+	}
 	c.RelayProbeSource = get("VIORKA_RELAY_PROBE_SOURCE")
 	c.RelayProbeAuthFile = get("VIORKA_RELAY_PROBE_AUTH_FILE")
 	c.WebDir = get("VIORKA_WEB_DIR")
@@ -67,6 +76,17 @@ func FromEnv() (Config, error) {
 		}
 	default:
 		return c, fmt.Errorf("VIORKA_DATABASE_DRIVER must be sqlite or postgres")
+	}
+	c.GitHubToken = strings.TrimSpace(get("VIORKA_GITHUB_TOKEN"))
+	if strings.ContainsAny(c.GitHubToken, "\r\n") {
+		return c, fmt.Errorf("invalid VIORKA_GITHUB_TOKEN")
+	}
+	if raw := get("VIORKA_GITHUB_API_PROXY"); raw != "" {
+		u, err := url.Parse(raw)
+		if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+			return c, fmt.Errorf("VIORKA_GITHUB_API_PROXY must be an HTTP(S) forward proxy address")
+		}
+		c.GitHubAPIProxy = u
 	}
 	c.IPInfoToken = strings.TrimSpace(get("VIORKA_IPINFO_TOKEN"))
 	switch get("VIORKA_IPINFO_FALLBACK") {

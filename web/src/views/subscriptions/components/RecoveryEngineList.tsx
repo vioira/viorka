@@ -4,35 +4,38 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import EmptyStates from '@/components/empty-states';
+import Pagination from '@/components/pagination';
 import { recoveryQueueHint, recoveryStage } from './recovery-meta';
 
 export interface RecoveryEngineListProps {
   items: RecoveryStatus[];
-  totalLoaded: number;
+  pageLength: number;
   selectedId: string;
   query: string;
   onQueryChange: (value: string) => void;
   hasFilter: boolean;
   onClearFilters: () => void;
   onSelect: (engineId: string) => void;
-  cursor: string;
+  page: number;
+  hasNext: boolean;
   loading: boolean;
-  onLoadMore: () => void;
+  onPageChange: (value: number) => void;
   inDrawer?: boolean;
 }
 
 export default function RecoveryEngineList({
   items,
-  totalLoaded,
+  pageLength,
   selectedId,
   query,
   onQueryChange,
   hasFilter,
   onClearFilters,
   onSelect,
-  cursor,
+  page,
+  hasNext,
   loading,
-  onLoadMore,
+  onPageChange,
   inDrawer = false,
 }: RecoveryEngineListProps) {
   return (
@@ -40,15 +43,14 @@ export default function RecoveryEngineList({
       <div className={`space-y-2.5 ${inDrawer ? 'pb-3' : 'border-b border-border-subtle p-3.5'}`}>
         <SearchField
           hideLabel
-          label="搜索节点或引擎"
-          placeholder="搜索节点名或引擎"
+          label="搜索本页节点或引擎"
+          placeholder="搜索本页节点名或引擎"
           value={query}
           onValueChange={onQueryChange}
         />
         <div className="flex items-center justify-between gap-2 text-(length:--text-xs) text-text-secondary tabular-nums">
           <span>
-            {hasFilter ? `匹配 ${items.length} / ${totalLoaded} 项` : `已加载 ${totalLoaded} 项`}
-            {cursor ? '+' : ''}
+            {hasFilter ? `本页匹配 ${items.length} / ${pageLength} 项` : `本页 ${pageLength} 项`}
           </span>
           {hasFilter && (
             <button
@@ -137,19 +139,15 @@ export default function RecoveryEngineList({
         </ul>
       )}
 
-      {cursor && (
+      {(page > 1 || hasNext) && (
         <div className={inDrawer ? 'pt-3' : 'border-t border-border-subtle p-2.5'}>
-          <Button
-            type="button"
-            size="sm"
-            variant="secondary"
-            className="w-full"
-            loading={loading}
-            disabled={loading}
-            onClick={onLoadMore}
-          >
-            加载更多引擎
-          </Button>
+          <Pagination
+            label="核对引擎分页"
+            page={page}
+            hasNext={hasNext}
+            busy={loading}
+            onPageChange={onPageChange}
+          />
         </div>
       )}
     </div>

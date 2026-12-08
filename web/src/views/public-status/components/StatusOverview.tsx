@@ -23,12 +23,14 @@ function total<T>(items: T[], read: (v: T) => number | null) {
   return { value, count };
 }
 const summaryCard =
-  'relative min-w-0 min-h-[100px] sm:min-h-28 flex flex-col justify-between gap-2 rounded-2xl border border-border bg-surface p-3 sm:px-4 sm:py-3.5 tabular-nums';
+  'relative min-w-0 min-h-[100px] sm:min-h-28 flex flex-col justify-between gap-2 rounded-(--radius-surface) border border-border bg-surface p-3 sm:p-4 tabular-nums';
 function Summary({
+  showBilling,
   nodes,
   rates,
   now,
 }: {
+  showBilling: boolean;
   nodes: StatusNode[];
   rates: StatusPage['rates'];
   now: number;
@@ -61,12 +63,16 @@ function Summary({
   const amount = inbound + outbound;
   return (
     <section aria-label="当前筛选范围汇总" className="space-y-3">
-      <div className="grid grid-cols-2 gap-2.5 sm:gap-3 lg:grid-cols-4">
+      <div
+        className={`grid gap-2.5 sm:gap-3 ${showBilling ? 'grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}
+      >
         <article className={summaryCard}>
-          <span className="text-xs font-medium tracking-wider text-text-secondary">在线节点</span>
-          <strong className="text-2xl font-semibold">
+          <span className="text-(length:--text-xs) font-medium text-text-secondary">在线节点</span>
+          <strong className="text-(length:--text-2xl) font-medium">
             {online}
-            <small className="ml-1 text-sm text-text-secondary">/ {nodes.length}</small>
+            <small className="ml-1 text-(length:--text-sm) text-text-secondary">
+              / {nodes.length}
+            </small>
           </strong>
           <div
             aria-hidden
@@ -87,12 +93,16 @@ function Summary({
                   <Info size={15} />
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" aria-label="汇总分级" className="space-y-2 text-sm">
+              <PopoverContent
+                align="end"
+                aria-label="汇总分级"
+                className="space-y-2 text-(length:--text-sm)"
+              >
                 <h2 className="font-medium">汇总分级</h2>
                 <p>实时带宽为上下行之和。0 B/s 为空闲，低于 1 MB/s 为轻载，达到 1 MB/s 为活跃。</p>
                 <p>
-                  累计流量以 100 GB 和 1 TB 为中度、重度起点。剩余租期估值按 1,000 元和 10,000
-                  元分档。各项优先显示数据覆盖情况。
+                  累计流量以 100 GB 和 1 TB 为中度、重度起点。
+                  {showBilling && '剩余租期估值按 1,000 元和 10,000 元分档。'}
                 </p>
               </PopoverContent>
             </Popover>
@@ -145,26 +155,28 @@ function Summary({
                       : '轻度'
           }
         />
-        <Stat
-          label="资产概览"
-          action={<RenewalReminder nodes={nodes} now={now} />}
-          formatted={value.value.toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })}
-          known={value.count > 0}
-          context={
-            dates.size ? `汇率日期 ${[...dates].sort().join('、')}` : '剩余租期估值（人民币）'
-          }
-          grade={
-            !nodes.length
-              ? '暂无读数'
-              : value.count < nodes.length
-                ? `${nodes.length - value.count} 台未计入`
-                : value.value >= 10000
-                  ? '万元及以上'
-                  : value.value >= 1000
-                    ? '千元及以上'
-                    : '千元以下'
-          }
-        />
+        {showBilling && (
+          <Stat
+            label="资产概览"
+            action={<RenewalReminder nodes={nodes} now={now} />}
+            formatted={value.value.toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })}
+            known={value.count > 0}
+            context={
+              dates.size ? `汇率日期 ${[...dates].sort().join('、')}` : '剩余租期估值（人民币）'
+            }
+            grade={
+              !nodes.length
+                ? '暂无读数'
+                : value.count < nodes.length
+                  ? `${nodes.length - value.count} 台未计入`
+                  : value.value >= 10000
+                    ? '万元及以上'
+                    : value.value >= 1000
+                      ? '千元及以上'
+                      : '千元以下'
+            }
+          />
+        )}
       </div>
     </section>
   );
@@ -188,19 +200,19 @@ function Stat({
 }) {
   return (
     <article className={summaryCard}>
-      <div className="flex items-center justify-between gap-1 text-xs font-medium tracking-wider text-text-secondary">
+      <div className="flex items-center justify-between gap-1 text-(length:--text-xs) font-medium text-text-secondary">
         <span>{label}</span>
         <span className="absolute top-2 right-3">{action}</span>
       </div>
       <strong
-        className={`wrap-anywhere text-2xl sm:text-[28px] font-semibold leading-tight ${label === '实时带宽' && known ? 'text-warning' : ''}`}
+        className={`wrap-anywhere text-(length:--text-2xl) font-medium leading-tight ${label === '实时带宽' && known ? 'text-warning' : ''}`}
       >
         {known ? formatted.split(' ')[0] : '—'}{' '}
-        <small className="text-sm font-medium text-text-secondary">
+        <small className="text-(length:--text-sm) font-medium text-text-secondary">
           {known ? formatted.split(' ').slice(1).join(' ') : ''}
         </small>
       </strong>
-      <div className="flex flex-wrap items-end justify-between gap-1 text-xs text-text-secondary">
+      <div className="flex flex-wrap items-end justify-between gap-1 text-(length:--text-xs) text-text-secondary">
         <span className={compactContext ? 'sr-only sm:not-sr-only' : undefined}>{context}</span>
         {compactContext && (
           <span className="sm:hidden" aria-hidden>
@@ -246,13 +258,18 @@ export default function StatusOverview({
     );
   return (
     <div className="space-y-2.5 sm:space-y-4">
-      <Summary nodes={nodes} now={now} rates={page.rates} />
+      <Summary
+        showBilling={page.show_billing !== false}
+        nodes={nodes}
+        now={now}
+        rates={page.rates}
+      />
       <div className="space-y-2.5 sm:space-y-4">
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap sm:justify-between sm:gap-3">
           <div
             aria-label="公开分组"
             role="group"
-            className="flex min-w-0 max-w-full overflow-x-auto sm:flex-wrap gap-1 rounded-2xl border border-border bg-surface p-1"
+            className="flex min-w-0 max-w-full overflow-x-auto sm:flex-wrap gap-1 rounded-(--radius-control) border border-border bg-surface p-1"
           >
             {[null, ...new Set(page.nodes.map((n) => n.group).filter(Boolean))].map((g) => (
               <Button
@@ -288,7 +305,7 @@ export default function StatusOverview({
         <div
           aria-label="地区筛选"
           role="group"
-          className="flex overflow-x-auto items-center gap-1 rounded-2xl border border-border bg-surface p-1 sm:flex-wrap sm:gap-2 sm:px-3 sm:py-2"
+          className="flex overflow-x-auto items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:flex-wrap sm:gap-2 sm:px-3 sm:py-2"
         >
           {[...countries].map(([code, count]) => (
             <Button
@@ -299,7 +316,9 @@ export default function StatusOverview({
               onClick={() => setCountry(country === code ? null : code)}
             >
               <CountryFlag code={code} /> {code || '未知地区'}{' '}
-              <small className="rounded-md bg-surface-raised px-1.5 text-xs">{count}</small>
+              <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs)">
+                {count}
+              </small>
             </Button>
           ))}
         </div>
@@ -307,7 +326,14 @@ export default function StatusOverview({
       {nodes.length ? (
         <div className="grid gap-2 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
           {nodes.map((n) => (
-            <NodeCard key={n.id} node={n} now={now} snapshotAt={page.at} link={!preview} />
+            <NodeCard
+              showBilling={page.show_billing !== false}
+              key={n.id}
+              node={n}
+              now={now}
+              snapshotAt={page.at}
+              link={!preview}
+            />
           ))}
         </div>
       ) : (

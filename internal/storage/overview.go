@@ -451,7 +451,7 @@ func (s *Store) overviewMembers(ctx context.Context, nowTime time.Time, out *inv
  LEFT JOIN subscriptions s ON s.user_id=u.id
  LEFT JOIN user_quotas sq ON sq.user_id=u.id AND sq.kind='subscription'
  LEFT JOIN user_quotas rq ON rq.user_id=u.id AND rq.kind='relay'
- WHERE u.role='member' ORDER BY u.id`)
+ WHERE u.role='member' AND u.deleted_at='' ORDER BY u.id`)
 	if err != nil {
 		return err
 	}
@@ -760,4 +760,22 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		})
 	}
 	return out, nil
+}
+
+// OverviewLiveNodes reads just the identity and presence used by the live KPI projection.
+func (s *Store) OverviewLiveNodes(ctx context.Context, limit int, after string) ([]inventory.OverviewLiveNode, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT id,name,state FROM nodes WHERE id>? ORDER BY id LIMIT ?", after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var nodes []inventory.OverviewLiveNode
+	for rows.Next() {
+		var node inventory.OverviewLiveNode
+		if err := rows.Scan(&node.ID, &node.Name, &node.State); err != nil {
+			return nil, err
+		}
+		nodes = append(nodes, node)
+	}
+	return nodes, rows.Err()
 }

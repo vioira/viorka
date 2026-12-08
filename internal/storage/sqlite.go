@@ -19,13 +19,15 @@ import (
 )
 
 type Store struct {
-	monitoringCache       monitoringCache
-	engineReleaseResolver atomic.Pointer[engineReleaseResolver]
-	certificateDir        string
-	certificateScanMu     sync.Mutex
-	relayProbeCursor      atomic.Pointer[string]
-	alertConfigMu         sync.Mutex
-	alertReadings         alertReadingCache
+	sessionTouches           sessionTouchCache
+	monitoringCache          monitoringCache
+	engineReleaseResolver    atomic.Pointer[engineReleaseResolver]
+	certificateDir           string
+	certificateScanTokenHash string
+	certificateScanMu        sync.Mutex
+	relayProbeCursor         atomic.Pointer[string]
+	alertConfigMu            sync.Mutex
+	alertReadings            alertReadingCache
 
 	db        *sql.DB
 	events    *realtime.Hub
@@ -79,9 +81,19 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
+	if err = s.backfillExportMetadata(ctx); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("initialize export metadata: %w", err)
+	}
 	return s, nil
 }
-func (s *Store) Close() error                   { return s.db.Close() }
+func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) DriverName() string {
+	if s.postgres {
+		return "postgres"
+	}
+	return "sqlite"
+}
 func (s *Store) Ping(ctx context.Context) error { return s.db.PingContext(ctx) }
 func stamp(t time.Time) string                  { return t.UTC().Format(time.RFC3339Nano) }
 

@@ -29,6 +29,8 @@ export interface AlertChannel {
   id: string;
   name: string;
   kind: 'telegram' | 'bark';
+  proxy?: string;
+  topic_id?: number;
   target: string;
 }
 export interface AlertMessage {

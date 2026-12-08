@@ -220,7 +220,7 @@ export function AgentUpdates({
           </div>
         ) : (
           <div className="wrap-anywhere p-4 text-(length:--text-sm) sm:px-5">
-            GitHub 下载代理　{status ? status.proxy || '直连 GitHub' : '未知'}
+            Agent 与引擎下载代理　{status ? status.proxy || '直连 GitHub' : '未知'}
           </div>
         )}
         {status?.recent && (

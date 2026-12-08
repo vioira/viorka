@@ -56,6 +56,7 @@ type TCPHistory struct {
 	Points        []TCPHistoryPoint `json:"points"`
 }
 type TCPHistoryRepository interface {
+	TCPProbeHistories(context.Context, map[string][]string, time.Time, time.Time, time.Time, int) (map[string]TCPHistory, error)
 	TCPProbeHistory(context.Context, string, []string, time.Time, time.Time, time.Time, int) (TCPHistory, error)
 }
 

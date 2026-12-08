@@ -98,9 +98,9 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 		return err
 	}
 	defer tx.Rollback()
-	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_musl=?,relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
+	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_download_proxy_capable=?,engine_musl=?,relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
  origin_migration=CASE WHEN origin_migration='' THEN '' WHEN ?=0 THEN 'upgrade_required'
- WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), engineCapable, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
+ WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, engineCapable && slices.Contains(h.Capabilities, v1.EngineDownloadProxyCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability), engineCapable, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
 	if err != nil {
 		return err
 	}
@@ -273,13 +273,21 @@ func (s *Store) DeleteNode(ctx context.Context, actor, id string) error {
 	if _, err = tx.ExecContext(ctx, `UPDATE status_publication SET revision=revision+1 WHERE id=1 AND EXISTS(SELECT 1 FROM status_nodes WHERE node_id=?)`, id); err != nil {
 		return err
 	}
+	alertChanged, err := removeAlertNode(ctx, tx, id)
+	if err != nil {
+		return err
+	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM nodes WHERE id=?`, id); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, actor, "node.delete", "node", id); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "nodes", NodeID: id}, realtime.Change{Kind: "notifications"}, realtime.Change{Kind: "tasks"})
+	changes := []realtime.Change{{Kind: "nodes", NodeID: id}, {Kind: "notifications"}, {Kind: "tasks"}}
+	if alertChanged {
+		changes = append(changes, realtime.Change{Kind: "settings"}, realtime.Change{Kind: "alert.delivery"})
+	}
+	return s.commitChanges(tx, changes...)
 }
 
 // SaveInventory persists the latest observation, including unavailable fields.

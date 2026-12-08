@@ -14,9 +14,10 @@
 实现位于 `internal/auth/` 与 `internal/httpapi/`：
 
 - **密码策略**：bcrypt 默认代价哈希，通过 4 槽并发信号量限流，未知用户名执行恒定时间虚拟校验以缓解用户枚举；新设密码长度要求 `12–72` 字节。
-- **会话 Cookie**：`viorka_session` 为 64 位十六进制随机令牌，数据库仅存 SHA-256 哈希，TTL 12 小时；设置 `HttpOnly`、`SameSite=Strict`，HTTPS 公开地址启用 `Secure`。支持多端并发会话、单会话注销与全部注销，记录每个会话最多 100 个来源 IP。
+- **会话 Cookie**：`viorka_session` 为 64 位十六进制随机令牌，数据库仅存 SHA-256 哈希，TTL 12 小时；设置 `HttpOnly`、`SameSite=Strict`，HTTPS 公开地址启用 `Secure`。支持多端并发会话、单会话注销与全部注销，按会话和来源 IP 以 60 秒为间隔记录活动，每个会话保留最近使用的 100 个来源 IP。
 - **CSRF 与 Origin 校验**：所有非 `GET`/`HEAD` 已认证请求必须匹配精确 Origin（`active_origin` 或 `VIORKA_ALLOWED_ORIGINS`）并通过恒定时间 `X-CSRF-Token` 校验（失败返回 `403 csrf_rejected`）。
-- **通行密钥（WebAuthn / Passkey）**：要求安全上下文（`https://` 或 `http://localhost`），RP ID 为 `active_origin` 主机名（不包含 `VIORKA_ALLOWED_ORIGINS`），强制 `UserVerification=required` 与 `ResidentKey=required`，单用户上限 20 枚。注册须先验证当前密码并绑定当前会话，仪式 Cookie（`viorka_webauthn_{register,login}`）5 分钟单次有效；登录检查 `CloneWarning`。
+- **通行密钥（WebAuthn / Passkey）**：要求安全上下文（`https://` 或 `http://localhost`），RP ID 为 `active_origin` 主机名（不包含 `VIORKA_ALLOWED_ORIGINS`），强制 `UserVerification=required` 与 `ResidentKey=required`，单用户上限 20 枚。注册须先验证当前密码并绑定当前会话，仪式 Cookie（`viorka_webauthn_{register,login}`）5 分钟单次有效；登录直接开始可发现凭据验证，按认证器返回的 userHandle 读取启用账号，验证凭据归属、签名和 `CloneWarning`。登录选项不包含账号专属凭据列表。用户可在安全设置中重命名自己的通行密钥。
+- 管理员可在团队成员页恢复已停用的控制台账号，恢复后需要重新登录。永久删除须先停用账号并移交名下订阅，删除会释放用户名、移除登录凭据并保留审计关联。
 - 订阅用户由管理员直接创建，无密码与控制台会话。成员页通过 `GET /api/v1/subscription-links/{token}/portal` 按链接令牌读取对应成员的资源。控制台 API、浏览器 WebSocket 与私有事件流均要求 `viewer` 或更高权限。
 - **邀请机制**：仅管理员可签发邀请，64 位十六进制单次令牌存 SHA-256 哈希，有效期 24 小时。
 
@@ -26,9 +27,9 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 
 | 角色 | 实例权限范围 |
 | --- | --- |
-| `viewer` | 只读查看节点、指标、任务、总览、自己创建的订阅、应用规则/模板列表、站内通知；被授予 `can_export` 的节点可导出连接信息 |
-| `operator` | 继承 `viewer`，可执行 `node.inspect`、管理协议预设与共享出口、管理自己的订阅与订阅恢复；对被授予 `can_manage` 的节点可编辑/发布引擎与中转 |
-| `admin` | 全实例管理：用户/邀请、节点增删/改名/计费/监控设置/流量校准/吊销/重注册、批量令牌、Agent 更新、节点引擎授权、订阅规则/模板、公开状态页、告警设置、备份恢复、审计日志 |
+| `viewer` | 查看节点、指标、任务、总览和站内通知，读取订阅分发规则与模板列表，测试规则匹配。可导出获授 `can_export` 节点的连接信息 |
+| `operator` | 继承 `viewer`，可执行 `node.inspect`、管理协议预设与共享出口，查询获授 `can_export` 节点的订阅候选服务。在获授 `can_manage` 的节点上可管理引擎、中转及订阅恢复核对，采纳恢复配置或撤销孤立授权还需 `can_export` |
+| `admin` | 全实例管理：用户/邀请、节点增删/改名/计费/监控设置/流量校准/吊销/重注册、批量令牌、Agent 更新、节点引擎授权、订阅成员列表与详情、成员授权与配额、成员订阅和链接的签发/轮换/撤销、恢复后认领成员订阅、订阅规则与模板管理、公开状态页、告警设置、备份恢复、审计日志 |
 
 - **节点引擎授权（`engine_node_grants`）**：`admin` 默认拥有所有节点权限；`operator` 与 `viewer` 必须按节点显式授予 `can_manage`（仅 `operator` 生效）或 `can_export`，越权返回 `403 engine_forbidden`。
 - **中转与订阅双侧复核**：托管中转分别校验入口管理权与落地导出权；每次订阅拉取重新核验订阅所有者的账户状态、角色与所有已选节点的实时导出权。
@@ -51,7 +52,7 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 
 - **业务密钥（`<db>.engine-key`）**：32 字节 AES-256-GCM 密钥（`0600`），配合资源 ID 绑定的 AAD（`engine-v1:<id>`）静态加密引擎目标/操作/凭据、共享出口、托管恢复快照、批量注册令牌、订阅令牌、外部告警渠道凭据与 S3 Secret Access Key。
 - **备份加密（`<db>.backups/encryption.key`）**：独立 32 字节 AES-256-GCM 密钥加密 `.backup` 快照，S3 远端仅存储密文，不上传任何密钥。
-- **审计与脱敏**：63 类管理操作写入 `audit_logs` 并记录解析后的来源 IP；订阅访问日志最多保留 20 条并对 User-Agent 中的 URL、令牌、64 位十六进制串与 UUID 脱敏，不记录访客 IP。
+- **审计与脱敏**。账号退役、订阅接管、证书吊销等管理操作写入 `audit_logs` 并记录解析后的来源 IP。每份订阅保留最近 20 条访问日志，对 User-Agent 中的 URL、令牌、64 位十六进制串和 UUID 脱敏，省略访客 IP。
 
 ## 沙箱与防 SSRF 边界
 

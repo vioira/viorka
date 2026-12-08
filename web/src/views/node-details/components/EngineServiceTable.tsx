@@ -29,6 +29,7 @@ function sharedGrantStatus(
 
 export default function EngineServiceTable({
   services,
+  grantsPath,
   sharedGrants,
   meteredShared = false,
   managedRelay,
@@ -51,6 +52,7 @@ export default function EngineServiceTable({
     onInspect: (trigger: HTMLElement | null) => void;
   };
   services: EngineService[];
+  grantsPath?: (serviceId: string) => string | undefined;
   sharedGrants?: EngineRecord['shared_grants'];
   meteredShared?: boolean;
   realm: boolean;
@@ -151,6 +153,10 @@ export default function EngineServiceTable({
             sortable: false,
             render: (_: unknown, service: EngineService) => {
               const info = relayOptions(service);
+              const grants =
+                service.shared_users && !service.pending_delete
+                  ? grantsPath?.(service.id)
+                  : undefined;
               if (!info.loaded) {
                 return <span className="text-(length:--text-xs) text-text-muted">未读取</span>;
               }
@@ -239,6 +245,8 @@ export default function EngineServiceTable({
           document.getElementById(group)?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ??
           null;
         const info = relayOptions(service);
+        const grants =
+          service.shared_users && !service.pending_delete ? grantsPath?.(service.id) : undefined;
         return (
           <div
             id={group}
@@ -246,16 +254,26 @@ export default function EngineServiceTable({
             role="group"
             aria-label={`${service.name} 的操作`}
           >
-            {!realm && (
-              <Button
-                variant="ghost"
-                size="sm"
-                aria-label={`查看 ${service.name} 的连接信息`}
-                disabled={service.shared_users || !canReveal || service.pending_delete}
-                onClick={(event) => onReveal(service.id, event.currentTarget)}
+            {!realm && grants ? (
+              <Link
+                to={grants}
+                aria-label={`查看 ${service.name} 的客户授权`}
+                className="inline-flex min-h-(--control-height-sm) items-center text-(length:--text-sm) font-medium text-accent hover:underline"
               >
-                连接信息
-              </Button>
+                客户授权
+              </Link>
+            ) : (
+              !realm && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label={`查看 ${service.name} 的连接信息`}
+                  disabled={service.shared_users || !canReveal || service.pending_delete}
+                  onClick={(event) => onReveal(service.id, event.currentTarget)}
+                >
+                  连接信息
+                </Button>
+              )
             )}
             <DropdownMenu
               label="更多"

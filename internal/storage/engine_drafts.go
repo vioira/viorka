@@ -47,7 +47,7 @@ func engineAccess(ctx context.Context, q engineQuery, actor, node string, manage
 	return nil
 }
 
-const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
+const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT ss_outbound_capable FROM nodes WHERE id=e.node_id),(SELECT ss_inbound_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
  WHEN n.state='online' AND (n.engine_capable=0 OR n.os!='linux' OR n.arch NOT IN ('amd64','arm64')) THEN 'unsupported'
  WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'pending' END
  FROM subscription_restore_engines r JOIN nodes n ON n.id=e.node_id LEFT JOIN tasks t ON t.id=r.task_id
@@ -60,7 +60,7 @@ const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FRO
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.SSOutboundCapable, &e.SSInboundCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}

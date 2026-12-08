@@ -377,3 +377,36 @@ func TestEngineUpgradeInspectionReconcilesLostResult(t *testing.T) {
 		t.Fatal(stop.Engine)
 	}
 }
+
+func TestEngineDownloadProxyRequiresNegotiationAndPinsPrefix(t *testing.T) {
+	ctx := t.Context()
+	s := engineFixture(t)
+	prefix := "https://mirror.example.org/github"
+	if err := s.SetAgentUpdatePolicy(ctx, "admin", "other", nil, &prefix); err != nil {
+		t.Fatal(err)
+	}
+	action := proxy.Action{Operation: "engine.install", Confirm: true, IdempotencyKey: "install-proxy"}
+	if _, err := s.InstallEngine(ctx, "admin", "other", "sing-box", action); !errors.Is(err, proxy.ErrUnavailable) {
+		t.Fatal(err)
+	}
+	caps := []string{v1.EngineCapability, v1.EngineDownloadProxyCapability}
+	hello := v1.Hello{OS: "linux", Arch: "arm64", Capabilities: caps}
+	if err := s.Online(ctx, "other", hello); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.InstallEngine(ctx, "admin", "other", "sing-box", action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	direct := ""
+	if err := s.SetAgentUpdatePolicy(ctx, "admin", "other", nil, &direct); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.ClaimEngineCapabilities(ctx, "other", caps[:1], false); err != nil || d != nil {
+		t.Fatal(d, err)
+	}
+	d, err := s.ClaimEngineCapabilities(ctx, "other", caps, false)
+	if err != nil || d == nil || d.TaskID != task.ID || d.Engine.ReleaseProxy != prefix || d.Engine.Validate(d.Operation) != nil {
+		t.Fatal(d, err)
+	}
+}

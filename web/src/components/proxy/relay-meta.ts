@@ -121,6 +121,7 @@ export function publicProbeDetailText(detail?: string) {
 }
 
 export function relayStatusLabel(route: RelayRoute) {
+  if (route.credential_review) return '落地凭据待确认';
   if (route.reason === 'awaiting_apply' && route.task_state === 'failed') return '发布失败';
   if (route.reason === 'awaiting_apply' && route.task_state === 'cancelled') return '发布已取消';
   if (route.stopped_at && !route.removed_at)
@@ -248,6 +249,9 @@ export function relayNextHint(route: RelayRoute): string {
   if (route.reason === 'draft') {
     return '草稿尚未发布到入口节点，审查并发布后将自动执行公网探测。';
   }
+  if (route.credential_review) {
+    return `拨号目标一致。确认落地修订 r${route.credential_review.landing_revision} 的客户端凭据后，线路沿用现有 Realm 规则及公网验证记录。`;
+  }
   if (route.reason === 'landing_changed') {
     return '落地服务的连接参数已变更，请重新编辑草稿确认最新拨号目标并发布。';
   }
@@ -353,7 +357,7 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     dialState = 'failed';
     dialStatus = '权限失效';
     dialDetail = '已失去落地服务的导出授权';
-  } else if (route.reason === 'landing_changed') {
+  } else if (route.reason === 'landing_changed' && !route.credential_review) {
     dialState = 'failed';
     dialStatus = '落地已变更';
     dialDetail = `引用落地 r${path.landing_revision} 已过期，需重新确认`;

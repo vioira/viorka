@@ -23,6 +23,7 @@ type CertificateSummary struct {
 	ExpiringSoon           bool                          `json:"expiring_soon"`
 	LatestVersion          int64                         `json:"latest_version"`
 	TargetVersion          int64                         `json:"target_version"`
+	LatestRevoked          bool                          `json:"latest_revoked"`
 	LatestFingerprint      string                        `json:"latest_fingerprint"`
 	GrantedNodeCount       int64                         `json:"granted_node_count"`
 	ReferencedServiceCount int64                         `json:"referenced_service_count"`
@@ -207,16 +208,21 @@ type CertificateAlert struct {
 }
 
 type CertificateScannerStatus struct {
-	RecentAlerts []CertificateAlert   `json:"recent_alerts"`
-	Configured   bool                 `json:"configured"`
-	Directory    string               `json:"directory"`
-	Enabled      bool                 `json:"enabled"`
-	DailyTime    string               `json:"daily_time"`
-	Timezone     string               `json:"timezone"`
-	Revision     int64                `json:"revision"`
-	LastScanAt   string               `json:"last_scan_at"`
-	NextScanAt   string               `json:"next_scan_at"`
-	RecentRuns   []CertificateScanRun `json:"recent_runs"`
+	TriggerConfigured bool                 `json:"trigger_configured"`
+	RecentAlerts      []CertificateAlert   `json:"recent_alerts"`
+	Configured        bool                 `json:"configured"`
+	Directory         string               `json:"directory"`
+	Enabled           bool                 `json:"enabled"`
+	DailyTime         string               `json:"daily_time"`
+	Timezone          string               `json:"timezone"`
+	Revision          int64                `json:"revision"`
+	LastScanAt        string               `json:"last_scan_at"`
+	NextScanAt        string               `json:"next_scan_at"`
+	RecentRuns        []CertificateScanRun `json:"recent_runs"`
+}
+
+type RevokeCertificateVersionRequest struct {
+	Version int64 `json:"version"`
 }
 
 type UpdateCertificateScannerRequest struct {

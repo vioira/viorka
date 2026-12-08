@@ -72,6 +72,8 @@ type Engine struct {
 	SingboxMeteringDrained bool                        `json:"singbox_metering_drained"`
 	RealmUDPCapable        bool                        `json:"realm_udp_capable"`
 	CertificateCapable     bool                        `json:"certificate_capable"`
+	SSInboundCapable       bool                        `json:"ss_inbound_capable"`
+	SSOutboundCapable      bool                        `json:"ss_outbound_capable"`
 	Hysteria2Capable       bool                        `json:"hysteria2_capable"`
 	TUICCapable            bool                        `json:"tuic_capable"`
 	SOCKS5Capable          bool                        `json:"socks5_capable"`

@@ -24,8 +24,9 @@ func newOpenAPI() *huma.OpenAPI {
 			}
 			return name
 		}), SecuritySchemes: map[string]*huma.SecurityScheme{
-			"cookieAuth":  {Type: "apiKey", In: "cookie", Name: "viorka_session"},
-			"agentBearer": {Type: "http", Scheme: "bearer", Description: "Short-lived Agent session token"},
+			"cookieAuth":     {Type: "apiKey", In: "cookie", Name: "viorka_session"},
+			"scanHookBearer": {Type: "http", Scheme: "bearer", Description: "Certificate directory scan trigger only"},
+			"agentBearer":    {Type: "http", Scheme: "bearer", Description: "Short-lived Agent session token"},
 		}}}
 }
 
@@ -97,7 +98,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		})
 	}
 	errors := []int{}
-	if role == "agent" {
+	if role == "scan_hook" {
+		op.Security = []map[string][]string{{"scanHookBearer": {}}}
+		errors = append(errors, 400, 401, 409, 429, 503)
+		op.Description = "Triggers one scan of the configured certificate directory. Accepts only an Authorization bearer, with no Origin, Cookie, query, or body. Partial and failed scans return an error."
+	} else if role == "agent" {
 		op.Security = []map[string][]string{{"agentBearer": {}}}
 		errors = append(errors, 401, 403, 503)
 	} else if role != "" {
@@ -108,7 +113,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Parameters = append(op.Parameters, &huma.Param{Name: "X-CSRF-Token", In: "header", Required: true, Schema: &huma.Schema{Type: "string"}})
 		}
 	}
-	if (role != "" && role != "agent" && method != http.MethodGet) || id == "login" || id == "acceptInvitation" || id == "beginPasskeyLogin" || id == "finishPasskeyLogin" {
+	if (role != "" && role != "agent" && role != "scan_hook" && method != http.MethodGet) || id == "login" || id == "acceptInvitation" || id == "beginPasskeyLogin" || id == "finishPasskeyLogin" {
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "Origin", In: "header", Required: true, Description: "Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS", Schema: &huma.Schema{Type: "string"}})
 	}
 	if input != nil {
@@ -281,12 +286,12 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 20, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Own sessions only; created_at and ID descending. Pass next_cursor as after. Each record includes the latest 100 distinct IPs and first/last use timestamps. Expired records derive ended_at from expiry. User-Agent is client-reported, at most 2048 bytes."
-	case "revokeSession", "removePasskey", "listPasskeys":
+	case "revokeSession", "removePasskey", "renamePasskey", "listPasskeys":
 		errors = append(errors, 404, 409)
 		op.Description += "Own resources only. Passkey public key material is never returned."
 	case "beginPasskeyLogin", "finishPasskeyLogin", "beginPasskeyRegistration", "finishPasskeyRegistration":
 		errors = append(errors, 401, 403, 409, 429, 503)
-		op.Description += "WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login requires username. Ceremony failures require a new begin."
+		op.Description += "WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin."
 
 	case "listCertificates":
 		for _, key := range []string{"after", "source", "status", "query", "node_id", "sni"} {
@@ -297,7 +302,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "deployCertificate", "reconcileCertificateNode":
 		op.RequestBody.Required = false
 		errors = append(errors, 404, 409)
-	case "getCertificate", "setCertificateGrants", "deleteCertificate", "previewCertificateVersion", "uploadCertificateVersion", "createCertificate", "updateCertificateScanner", "runCertificateScan":
+	case "revokeCertificateVersion", "getCertificate", "setCertificateGrants", "deleteCertificate", "previewCertificateVersion", "uploadCertificateVersion", "createCertificate", "updateCertificateScanner", "runCertificateScan":
 		errors = append(errors, 400, 404, 409)
 	case "copyProtocolPreset", "deleteProtocolPreset", "listProtocolPresets", "createProtocolPreset", "getProtocolPreset", "previewProtocolPreset", "updateProtocolPreset":
 		errors = append(errors, 400, 404, 409)
@@ -370,7 +375,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "createMemberTag", "updateMemberTag", "deleteMemberTag", "setMemberTags", "batchUpdateMemberTags":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Administrator-only member tag management operation."
-	case "onboardMember", "getMember", "setMemberStatus", "activateMemberSubscription", "lockdownMemberSubscription", "addMemberGrant", "removeMemberGrant", "updateMemberSubscription", "deleteMemberSubscription", "listMemberSubscriptionAccess", "clearMemberSubscriptionAccess":
+	case "claimRestoredMemberSubscription", "onboardMember", "getMember", "setMemberStatus", "activateMemberSubscription", "lockdownMemberSubscription", "addMemberGrant", "removeMemberGrant", "updateMemberSubscription", "deleteMemberSubscription", "listMemberSubscriptionAccess", "clearMemberSubscriptionAccess":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Administrator-only unified member and personal subscription lifecycle operation."
 	case "listProxyServiceGrants":
@@ -504,29 +509,30 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 
 func operationSummary(id string) string {
 	return map[string]string{
-		"listCertificates": "List certificate metadata", "getCertificate": "Read certificate versions and scoped deployments", "createCertificate": "Import a certificate and private key", "previewCertificateVersion": "Validate a certificate version and its impact", "uploadCertificateVersion": "Save a confirmed certificate version", "deleteCertificate": "Delete an unused certificate", "setCertificateGrants": "Replace certificate node grants", "deployCertificate": "Select a certificate deployment target", "reconcileCertificateNode": "Request node certificate reconciliation", "getCertificateScanner": "Read certificate scanner settings and history", "updateCertificateScanner": "Set daily certificate scan schedule", "runCertificateScan": "Scan the certificate import directory",
+		"revokeCertificateVersion": "Permanently revoke one certificate version for Panel distribution", "triggerCertificateScan": "Trigger a directory scan from a renewal hook", "renamePasskey": "Rename an owned passkey", "listCertificates": "List certificate metadata", "getCertificate": "Read certificate versions and scoped deployments", "createCertificate": "Import a certificate and private key", "previewCertificateVersion": "Validate a certificate version and its impact", "uploadCertificateVersion": "Save a confirmed certificate version", "deleteCertificate": "Delete an unused certificate", "setCertificateGrants": "Replace certificate node grants", "deployCertificate": "Select a certificate deployment target", "reconcileCertificateNode": "Request node certificate reconciliation", "getCertificateScanner": "Read certificate scanner settings and history", "updateCertificateScanner": "Set daily certificate scan schedule", "runCertificateScan": "Scan the certificate import directory",
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
-		"checkRealityTarget":         "Check a REALITY TLS handshake target",
-		"realityProbeOptions":        "List REALITY candidates and available probe nodes",
-		"listProxyServices":          "List proxy services and associated relay routes",
-		"getMemberGrantLink":         "Export a member's service connection link",
-		"getPortalGrantLink":         "Export a service connection link using the member's subscription token",
-		"listProxyServiceGrants":     "List members authorized on a proxy service",
-		"listMembers":                "List ordinary members and personal subscription summaries",
-		"listMemberTags":             "List member tags and bound member counts",
-		"createMemberTag":            "Create a member tag with semantic tone",
-		"updateMemberTag":            "Rename a member tag or change its semantic tone",
-		"deleteMemberTag":            "Delete a member tag and remove its bindings",
-		"setMemberTags":              "Replace the tags assigned to an ordinary member",
-		"batchUpdateMemberTags":      "Batch add or remove tags across multiple ordinary members",
-		"onboardMember":              "Create an ordinary user and optionally activate personal subscription",
-		"getMember":                  "Read unified member workspace details",
-		"setMemberStatus":            "Enable or disable an ordinary user account",
-		"activateMemberSubscription": "Activate a personal subscription for an ordinary user",
-		"lockdownMemberSubscription": "Atomically rotate subscription link and all shared service credentials",
-		"addMemberGrant":             "Link a service to an ordinary user's personal subscription",
-		"removeMemberGrant":          "Unlink a service from an ordinary user's personal subscription",
-		"listSubscriptionRules":      "List client application rules", "testSubscriptionRules": "Test client application rules", "createSubscriptionRule": "Create client application rule", "updateSubscriptionRule": "Update client application rule", "deleteSubscriptionRule": "Delete client application rule",
+		"checkRealityTarget":              "Check a REALITY TLS handshake target",
+		"realityProbeOptions":             "List REALITY candidates and available probe nodes",
+		"listProxyServices":               "List proxy services and associated relay routes",
+		"getMemberGrantLink":              "Export a member's service connection link",
+		"getPortalGrantLink":              "Export a service connection link using the member's subscription token",
+		"listProxyServiceGrants":          "List members authorized on a proxy service",
+		"listMembers":                     "List ordinary members and personal subscription summaries",
+		"listMemberTags":                  "List member tags and bound member counts",
+		"createMemberTag":                 "Create a member tag with semantic tone",
+		"updateMemberTag":                 "Rename a member tag or change its semantic tone",
+		"deleteMemberTag":                 "Delete a member tag and remove its bindings",
+		"setMemberTags":                   "Replace the tags assigned to an ordinary member",
+		"batchUpdateMemberTags":           "Batch add or remove tags across multiple ordinary members",
+		"onboardMember":                   "Create an ordinary user and optionally activate personal subscription",
+		"getMember":                       "Read unified member workspace details",
+		"setMemberStatus":                 "Enable or disable an ordinary user account",
+		"activateMemberSubscription":      "Activate a personal subscription for an ordinary user",
+		"claimRestoredMemberSubscription": "Claim a revoked personal subscription whose owner was permanently deleted after backup",
+		"lockdownMemberSubscription":      "Atomically rotate subscription link and all shared service credentials",
+		"addMemberGrant":                  "Link a service to an ordinary user's personal subscription",
+		"removeMemberGrant":               "Unlink a service from an ordinary user's personal subscription",
+		"listSubscriptionRules":           "List client application rules", "testSubscriptionRules": "Test client application rules", "createSubscriptionRule": "Create client application rule", "updateSubscriptionRule": "Update client application rule", "deleteSubscriptionRule": "Delete client application rule",
 		"listTemplateAffectedSubscriptions": "List subscriptions affected by a template", "compareSubscriptionTemplate": "Compare redacted template output", "listSubscriptionTemplateHistory": "List previous template versions", "getSubscriptionTemplateVersion": "Read a previous template version", "restoreSubscriptionTemplateVersion": "Restore a previous template version",
 		"listMemberServiceCandidates": "List selectable published services and shared-service drafts", "getMemberSubscriptionLink": "Read the active subscription link", "updateMemberSubscription": "Update personal subscription", "rotateMemberSubscription": "Rotate subscription link", "revokeMemberSubscription": "Revoke subscription link", "deleteMemberSubscription": "Delete personal subscription", "listMemberSubscriptionAccess": "List recent subscription accesses", "clearMemberSubscriptionAccess": "Clear recent subscription accesses", "downloadSubscription": "Download client configuration",
 		"rotateMemberGrant": "Rotate one member credential for a shared service", "revokeRecoveryOrphanUser": "Request revocation of one node-only identity", "listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",

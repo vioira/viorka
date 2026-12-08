@@ -10,11 +10,17 @@ services:
     environment:
       VIORKA_LISTEN: 0.0.0.0:8080
       VIORKA_DATABASE: /app/data/viorka.db
+      VIORKA_DATABASE_DRIVER: ${VIORKA_DATABASE_DRIVER:-sqlite}
+      VIORKA_DATABASE_URL: ${VIORKA_DATABASE_URL:-}
+      VIORKA_GITHUB_TOKEN: ${VIORKA_GITHUB_TOKEN:-}
+      VIORKA_GITHUB_API_PROXY: ${VIORKA_GITHUB_API_PROXY:-}
       VIORKA_WEB_DIR: /app/web/dist
       VIORKA_TRUSTED_PROXIES: ${VIORKA_TRUSTED_PROXIES:-}
       VIORKA_ORIGIN: ${VIORKA_ORIGIN:?请设置公开 HTTPS Origin，例如 https://panel.example.com}
       VIORKA_TLS_CERT: /app/tls/fullchain.pem
       VIORKA_TLS_KEY: /app/tls/privkey.pem
+      VIORKA_CERTIFICATES_DIR: ${VIORKA_CERTIFICATES_DIR:-}
+      VIORKA_CERTIFICATE_SCAN_TOKEN: ${VIORKA_CERTIFICATE_SCAN_TOKEN:-}
     ports:
       - '${VIORKA_BIND_IP:-127.0.0.1}:${VIORKA_PORT:-8443}:8080'
     volumes:

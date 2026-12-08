@@ -52,6 +52,7 @@ type NodeState struct {
 }
 
 type Repository interface {
+	OverviewLiveNodes(context.Context, int, string) ([]OverviewLiveNode, error)
 	MetricNodeStates(context.Context, []string) ([]NodeState, error)
 	SaveNodeBilling(context.Context, string, string, BillingUpdate) (Billing, error)
 	RenameNode(context.Context, string, string, string, string) error

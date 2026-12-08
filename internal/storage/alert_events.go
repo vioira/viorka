@@ -68,7 +68,7 @@ func (s *Store) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, c v1.Te
 }
 func (s *Store) commitAlertEvents(tx *sql.Tx, changed bool, changes ...realtime.Change) error {
 	if changed {
-		changes = append(changes, realtime.Change{Kind: "notifications"})
+		changes = append(changes, realtime.Change{Kind: "notifications"}, realtime.Change{Kind: "alert.delivery"})
 	}
 	return s.commitChanges(tx, changes...)
 }

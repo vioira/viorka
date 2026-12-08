@@ -10,7 +10,7 @@ import {
   Waypoints,
 } from 'lucide-react';
 import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
-import { Link, useNavigate, useOutletContext, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import {
@@ -45,8 +45,9 @@ import {
   nodeEnginePath,
   summarizeServiceRelays,
 } from '@/components/proxy/relay-meta';
-import { cursorForPage, firstCursor } from '@/hooks/cursor-page';
+import { type Cursor, cursorForPage, firstCursor } from '@/hooks/cursor-page';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
+import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
@@ -73,26 +74,51 @@ export default function ProxyServicesPage() {
   const canManage = session.user.role !== 'viewer';
 
   const [data, setData] = useState<Awaited<ReturnType<typeof listProxyServices>> | null>(null);
-  const [cursor, setCursor] = useState(firstCursor);
+  const location = useLocation();
+  const rawAfter = params.get('after') ?? '';
+  const after = /^[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}$/.test(rawAfter) ? rawAfter : '';
+  const trail: string[] | undefined = location.state?.serviceTrail;
+  const cursor = useMemo<Cursor>(
+    () => (after ? { after, history: trail ?? [] } : firstCursor),
+    [after, trail],
+  );
+  const detachedPage = !!after && !trail;
+  function setCursor(next: Cursor) {
+    void setParams(patchQuery(params, { after: next.after }), {
+      state: { serviceTrail: detachedPage && next.after ? undefined : next.history },
+      preventScrollReset: true,
+    });
+  }
   const [shownCursor, setShownCursor] = useState(firstCursor);
   const [loading, setLoading] = useState(true);
   const [reload, setReload] = useState(0);
   const [, report] = useToastFeedback('error');
 
-  const [lens, setLens] = useState<StatusLens>('all');
-  const [query, setQuery] = useState('');
-  const [node, setNode] = useState('all');
-  const [engine, setEngine] = useState('all');
-  const [relayFilter, setRelayFilter] = useState<RelayFilter>('all');
+  const lens = queryChoice(params.get('status'), 'all', ['running', 'pending', 'attention']);
+  const query = params.get('q') ?? '';
+  const rawNode = params.get('node') ?? '';
+  const node = /^[A-Za-z0-9_-]{1,64}$/.test(rawNode) ? rawNode : 'all';
+  const engine = queryChoice(params.get('engine'), 'all', engineNames);
+  const relayFilter = queryChoice(params.get('access'), 'all', ['relayed', 'direct']);
+  function updateFilter(key: string, value: string, defaultValue = 'all') {
+    void setParams(
+      patchQuery(params, { [key]: value === defaultValue ? null : value, after: null }),
+      { replace: true, preventScrollReset: true },
+    );
+  }
+  const setLens = (value: StatusLens) => updateFilter('status', value);
+  const setQuery = (value: string) => updateFilter('q', value, '');
+  const setNode = (value: string) => updateFilter('node', value);
+  const setEngine = (value: string) => updateFilter('engine', value);
+  const setRelayFilter = (value: RelayFilter) => updateFilter('access', value);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
-  const [search, setSearch] = useState('');
+  const [search, setSearch] = useState(query.trim());
   useEffect(() => {
     const value = query.trim();
     if (value === search) return;
     const timer = setTimeout(() => {
       setSearch(value);
-      setCursor(firstCursor);
     }, 200);
     return () => clearTimeout(timer);
   }, [query, search]);
@@ -254,14 +280,14 @@ export default function ProxyServicesPage() {
     next.set('service', row.id);
     if (tab === 'grants') next.set('tab', tab);
     else next.delete('tab');
-    setParams(next, { replace: selectedId === row.id });
+    setParams(next, { replace: selectedId === row.id, state: location.state });
   }
 
   function closeInspector() {
     const next = new URLSearchParams(params);
     next.delete('service');
     next.delete('tab');
-    setParams(next, { replace: true });
+    setParams(next, { replace: true, state: location.state });
   }
 
   function startAddRelay(row: ServiceRow) {
@@ -271,13 +297,18 @@ export default function ProxyServicesPage() {
   }
 
   function resetFilters() {
-    setLens('all');
-    setQuery('');
+    void setParams(
+      patchQuery(params, {
+        status: null,
+        q: null,
+        node: null,
+        engine: null,
+        access: null,
+        after: null,
+      }),
+      { replace: true, preventScrollReset: true },
+    );
     setSearch('');
-    setCursor(firstCursor);
-    setNode('all');
-    setEngine('all');
-    setRelayFilter('all');
   }
 
   const hasActiveFilter =
@@ -329,7 +360,6 @@ export default function ProxyServicesPage() {
         label="按运行与同步状态筛选服务"
         onChange={(nextLens) => {
           setLens(nextLens);
-          setCursor(firstCursor);
         }}
       />
 
@@ -353,7 +383,6 @@ export default function ProxyServicesPage() {
                 value={node}
                 onValueChange={(value) => {
                   setNode(value);
-                  setCursor(firstCursor);
                 }}
                 options={nodeOptions}
               />
@@ -365,7 +394,6 @@ export default function ProxyServicesPage() {
                 value={relayFilter}
                 onValueChange={(value) => {
                   setRelayFilter(value as RelayFilter);
-                  setCursor(firstCursor);
                 }}
                 options={accessOptions}
               />
@@ -375,7 +403,6 @@ export default function ProxyServicesPage() {
               value={engine}
               onValueChange={(value) => {
                 setEngine(value);
-                setCursor(firstCursor);
               }}
               options={engineOptions}
             />
@@ -412,7 +439,6 @@ export default function ProxyServicesPage() {
                     value={node}
                     onValueChange={(value) => {
                       setNode(value);
-                      setCursor(firstCursor);
                     }}
                     options={nodeOptions}
                   />
@@ -421,7 +447,6 @@ export default function ProxyServicesPage() {
                     value={relayFilter}
                     onValueChange={(value) => {
                       setRelayFilter(value as RelayFilter);
-                      setCursor(firstCursor);
                     }}
                     options={accessOptions}
                   />
@@ -437,9 +462,8 @@ export default function ProxyServicesPage() {
                           aria-pressed={engine === opt.value}
                           onClick={() => {
                             setEngine(opt.value);
-                            setCursor(firstCursor);
                           }}
-                          className={`rounded-lg border-[1px] px-2.5 py-1.5 text-(length:--text-xs) ${
+                          className={`rounded-(--radius-control) border-[1px] px-2.5 py-1.5 text-(length:--text-xs) ${
                             engine === opt.value
                               ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
                               : 'border-border bg-surface text-text-secondary'
@@ -795,16 +819,33 @@ export default function ProxyServicesPage() {
           </div>
         )}
 
-        {(shownCursor.history.length > 0 || data?.next_cursor) && (
-          <Pagination
-            label="代理服务分页"
-            page={shownCursor.history.length + 1}
-            busy={loading}
-            hasNext={Boolean(data?.next_cursor)}
-            onPageChange={(page) =>
-              setCursor(cursorForPage(shownCursor, page, data?.next_cursor ?? ''))
-            }
-          />
+        {detachedPage ? (
+          <div className="flex justify-end gap-2">
+            <Button variant="secondary" disabled={loading} onClick={() => setCursor(firstCursor)}>
+              返回首页
+            </Button>
+            <Button
+              variant="secondary"
+              disabled={loading || !data?.next_cursor}
+              onClick={() =>
+                data?.next_cursor && setCursor({ after: data.next_cursor, history: [] })
+              }
+            >
+              下一页
+            </Button>
+          </div>
+        ) : (
+          (shownCursor.history.length > 0 || data?.next_cursor) && (
+            <Pagination
+              label="代理服务分页"
+              page={shownCursor.history.length + 1}
+              busy={loading}
+              hasNext={Boolean(data?.next_cursor)}
+              onPageChange={(page) =>
+                setCursor(cursorForPage(shownCursor, page, data?.next_cursor ?? ''))
+              }
+            />
+          )
         )}
       </section>
 

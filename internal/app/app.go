@@ -13,6 +13,7 @@ import (
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/platform/config"
 	"github.com/vioira/viorka/internal/platform/geoip"
+	"github.com/vioira/viorka/internal/platform/githubrelease"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/relayprobe"
 	"github.com/vioira/viorka/internal/scheduler"
@@ -30,17 +31,17 @@ import (
 func Run(cfg config.Config) error {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
-	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	publicChecker, err := relayprobe.New(cfg.RelayProbeSource, cfg.RelayProbeAuthFile)
 	if err != nil {
 		return err
 	}
-	store, backups, err := openStorage(startup, cfg)
+	store, backups, err := openStorage(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
+	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if err = store.InitSettings(startup, cfg.Origin); err != nil {
 		return err
 	}
@@ -63,7 +64,9 @@ func Run(cfg config.Config) error {
 	if err = store.Recover(startup); err != nil {
 		return err
 	}
-	catalog := proxy.NewEngineCatalog(cfg.DatabasePath + ".engine-releases.json")
+	releaseClient := githubrelease.New(cfg.GitHubToken, cfg.GitHubAPIProxy)
+	defer releaseClient.CloseIdleConnections()
+	catalog := proxy.NewEngineCatalogWithClient(cfg.DatabasePath+".engine-releases.json", releaseClient)
 	store.SetEngineReleaseResolver(catalog.Resolve)
 	background, finish := context.WithCancel(ctx)
 	catalogDone := make(chan struct{})
@@ -98,12 +101,13 @@ func Run(cfg config.Config) error {
 		}
 	}()
 	store.ConfigureCertificateDirectory(cfg.CertificatesDir)
+	store.ConfigureCertificateScanToken(cfg.CertificateScanToken)
 	certificateDone := make(chan struct{})
 	go func() { defer close(certificateDone); store.RunCertificateSchedule(background) }()
 	publicDone := make(chan struct{})
 	go func() { defer close(publicDone); store.RunRelayPublicProbes(background, publicChecker) }()
 	updatesDone := make(chan struct{})
-	go func() { defer close(updatesDone); agentupdate.Run(background, store) }()
+	go func() { defer close(updatesDone); agentupdate.Run(background, store, releaseClient) }()
 	deliveryDone := make(chan struct{})
 	go func() { defer close(deliveryDone); store.RunAlertDelivery(background) }()
 	backupDone := make(chan struct{})
@@ -168,31 +172,54 @@ func Run(cfg config.Config) error {
 			slog.Error("final metric history flush failed")
 		}
 	}()
-	srv := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.NewRouter(httpapi.Dependencies{EngineCatalog: catalog, Web: os.DirFS(cfg.WebDir), Locations: loginLocations, TrustedProxies: cfg.TrustedProxies, Telemetry: telemetry, Audit: store, History: store, DailyTraffic: store, TCPHistory: store, Settings: settings.New(store), Backups: backups, Auth: users, Agents: agents, Nodes: store, Tasks: scheduler.New(store), Gateway: gate, Ready: store.Ping, Origin: cfg.Origin, AllowedOrigins: cfg.AllowedOrigins, Shutdown: ctx}), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	srv := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.NewRouter(httpapi.Dependencies{EngineCatalog: catalog, Web: os.DirFS(cfg.WebDir), Locations: loginLocations, TrustedProxies: cfg.TrustedProxies, Telemetry: telemetry, Audit: store, History: store, DailyTraffic: store, TCPHistory: store, Settings: settings.New(store), Backups: backups, Auth: users, Agents: agents, Nodes: store, Tasks: scheduler.New(store), Gateway: gate, Ready: store, Origin: cfg.Origin, AllowedOrigins: cfg.AllowedOrigins, Shutdown: ctx}), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	var cert panelCertificate
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	var renew <-chan time.Time
+	if cfg.TLSCert != "" {
+		if err := cert.reload(cfg.TLSCert, cfg.TLSKey); err != nil {
+			return fmt.Errorf("load panel TLS key pair: %w", err)
+		}
+		srv.TLSConfig.GetCertificate = cert.get
+		ticker := time.NewTicker(time.Minute)
+		defer ticker.Stop()
+		renew = ticker.C
+	}
 	result := make(chan error, 1)
 	go func() {
 		if cfg.TLSCert != "" {
-			result <- srv.ListenAndServeTLS(cfg.TLSCert, cfg.TLSKey)
+			result <- srv.ListenAndServeTLS("", "")
 		} else {
 			result <- srv.ListenAndServe()
 		}
 	}()
 	slog.Info("viorka API starting", "listen", cfg.ListenAddr)
-	select {
-	case err = <-result:
-		if errors.Is(err, http.ErrServerClosed) {
-			return nil
+	for {
+		select {
+		case <-hup:
+		case <-renew:
+		case err = <-result:
+			if errors.Is(err, http.ErrServerClosed) {
+				return nil
+			}
+			return err
+		case <-ctx.Done():
+			gate.Close()
+			shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			err = srv.Shutdown(shutdown)
+			if err != nil {
+				srv.Close()
+			}
+			return err
 		}
-		return err
-	case <-ctx.Done():
-		gate.Close()
-		shutdown, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		err = srv.Shutdown(shutdown)
-		if err != nil {
-			srv.Close()
+		if cfg.TLSCert != "" {
+			if err := cert.reload(cfg.TLSCert, cfg.TLSKey); err != nil {
+				slog.Warn("panel TLS reload failed, retaining active certificate", "error", err)
+			}
 		}
-		return err
 	}
 }
 
@@ -202,6 +229,11 @@ func openStorage(ctx context.Context, cfg config.Config) (*storage.Store, *setti
 		return nil, nil, err
 	}
 	prepare := func(ctx context.Context, snapshot string) error {
+		if cfg.DatabaseDriver != "postgres" {
+			if err := storage.PreserveRestoreRevocations(ctx, snapshot, cfg.DatabasePath); err != nil {
+				return fmt.Errorf("preserve local revocations: %w", err)
+			}
+		}
 		return storage.PrepareRestoreWithKey(ctx, snapshot, cfg.DatabasePath+".engine-key")
 	}
 	var store *storage.Store

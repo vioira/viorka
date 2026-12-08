@@ -344,6 +344,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
               key={selected.id}
               node={selected}
               rates={page.rates}
+              showBilling={page.show_billing !== false}
               streamState={!page.live ? 'disabled' : streamConnected ? 'connected' : 'disconnected'}
               snapshotAt={page.at}
               now={now}

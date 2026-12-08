@@ -77,7 +77,7 @@ func TestAlertIncidentAndOutbox(t *testing.T) {
 	sample(210, 80)
 	sample(240, 95)
 	count(2)
-	sample(270, 85)
+	sample(270, 80)
 	sample(300, 80)
 	sample(330, 80)
 	count(3)
@@ -325,4 +325,99 @@ func TestBarkWorkerDeliversSavedChannel(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("missing provider receipt")
+}
+
+func TestDeletingFinalAlertNodeDoesNotBroadenRule(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	metricNode(t, s, "one")
+	metricNode(t, s, "two")
+	before, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.Config.Rules[0].Nodes = []string{"one"}
+	before.Config.Rules = append(before.Config.Rules, alerts.Rule{ID: "cpu", Name: "CPU", Metric: "cpu", Mode: "average", Enabled: true, WindowMinutes: 1, Threshold: 10, Nodes: []string{"one", "two"}, Channels: []string{}, Template: alerts.DefaultTemplate})
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: before.Config}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.DeleteNode(ctx, "admin", "one"); err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if after.Config.Rules[0].Enabled || len(after.Config.Rules[0].Nodes) != 0 || !after.Config.Rules[1].Applies("two") || after.Config.Rules[1].Applies("one") || after.Config.Revision != before.Config.Revision+2 {
+		t.Fatal(after.Config.Rules)
+	}
+}
+
+func TestBlockedChannelDoesNotDelayOtherChannels(t *testing.T) {
+	s := testStore(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	slowStarted := make(chan struct{})
+	slowAgain := make(chan struct{})
+	release := make(chan struct{})
+	fast := make(chan struct{})
+	slow := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-slowStarted:
+			close(slowAgain)
+		default:
+			close(slowStarted)
+		}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":200}`))
+	}))
+	defer slow.Close()
+	other := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(fast); _, _ = w.Write([]byte(`{"code":200}`)) }))
+	defer other.Close()
+	view.Config.Channels = []alerts.Channel{{ID: "slow", Name: "A", Kind: "bark", Target: slow.URL}, {ID: "fast", Name: "B", Kind: "bark", Target: other.URL}}
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: view.Config, Secrets: map[string]string{"slow": "fixture", "fast": "fixture"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.TestAlertChannel(ctx, "slow", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { defer close(done); s.runAlertDelivery(ctx, slow.Client()) }()
+	defer func() { cancel(); close(release); <-done }()
+	select {
+	case <-slowStarted:
+	case <-ctx.Done():
+		t.Fatal("first channel did not start")
+	}
+	for _, id := range []string{"slow", "fast"} {
+		if err := s.TestAlertChannel(ctx, id, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	select {
+	case <-fast:
+	case <-slowAgain:
+		t.Fatal("concurrent messages on one channel")
+	case <-ctx.Done():
+		t.Fatal("slow channel blocked the other channel")
+	}
+	select {
+	case <-slowAgain:
+		t.Fatal("concurrent messages on one channel")
+	default:
+	}
 }

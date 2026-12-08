@@ -1,11 +1,11 @@
 import { ChevronRight } from 'lucide-react';
-import { useState } from 'react';
 import { Link } from 'react-router';
 import type { Overview } from '@/api/overview';
 import { Badge } from '@/components/arc/badge/badge';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar } from '@/components/usage/UsageBar';
+import { useQueryChoice } from '@/hooks/use-query-choice';
 import { formatBytes } from '@/utils/byte-units';
 import {
   clientFormatLabel,
@@ -30,7 +30,7 @@ export function OperationalInsights({
   awaitingStats,
   isAdmin,
 }: OperationalInsightsProps) {
-  const [rightTab, setRightTab] = useState<'members' | 'activity'>('members');
+  const [rightTab, setRightTab] = useQueryChoice('insight', 'members', ['members', 'activity']);
   const protocols = overview?.protocols ?? [];
   const totalServices = protocols.reduce((sum, item) => sum + item.count, 0);
   const relays = overview?.relays;
@@ -395,7 +395,12 @@ export function OperationalInsights({
                     <li key={`${member.id}-${member.kind}`} className="space-y-1.5">
                       <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
                         <div className="flex min-w-0 items-center gap-2">
-                          <span className="truncate font-medium">{member.username}</span>
+                          <Link
+                            className="truncate font-medium hover:text-accent hover:underline"
+                            to={`/subscriptions/members/${encodeURIComponent(member.id)}?tab=quota`}
+                          >
+                            {member.username}
+                          </Link>
                           {member.status !== 'active' ? (
                             <Badge tone="danger" size="sm" pill>
                               {member.status === 'expired' ? '已过期' : '已耗尽'}
@@ -433,7 +438,12 @@ export function OperationalInsights({
                   >
                     <div className="min-w-0">
                       <p className="truncate text-(length:--text-xs) font-medium">
-                        {entry.action_label}
+                        <Link
+                          to={`/operations/audit-logs?record=${encodeURIComponent(entry.id)}`}
+                          className="hover:text-accent hover:underline"
+                        >
+                          {entry.action_label}
+                        </Link>
                       </p>
                       <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">
                         {entry.actor || '系统'}
@@ -462,7 +472,12 @@ export function OperationalInsights({
                   >
                     <div className="min-w-0">
                       <p className="truncate text-(length:--text-xs) font-medium">
-                        {task.operation_name}
+                        <Link
+                          to={`/operations/tasks?task=${encodeURIComponent(task.id)}`}
+                          className="hover:text-accent hover:underline"
+                        >
+                          {task.operation_name}
+                        </Link>
                       </p>
                       <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary tabular-nums">
                         {task.node_name} {formatCompactTime(task.updated_at)}

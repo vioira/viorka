@@ -24,7 +24,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 - **按客户端导出**。Quantumult X 跳过 Hysteria2 和 TUIC，Loon 跳过 TUIC。SS 2022 的 `2022-blake3-chacha20-poly1305` 仅在 Mihomo、sing-box 与通用格式中导出。混合订阅保留兼容服务的相对顺序，某格式没有可用服务时返回无可用服务错误。
 - **Xray 的 VLESS REALITY 版本兼容**（`internal/subscription/compatibility.go`）。当前托管 Xray 版本为 `26.10.31`。
   - Mihomo 可导出 Xray `26.9.8` 及以上的节点。YAML 使用 `client-fingerprint: chrome` 和 `reality-opts.support-x25519mlkem768: true`，客户端内核须支持该选项。Xray `26.7.11` 至 `26.9.7` 的默认 REALITY 客户端版本限制仍按原规则过滤。
-  - Xray `26.9.8` 及以上的节点只导出给 sing-box 内核 `1.14.5` 及以上的请求。Panel 优先使用 User-Agent 里的 sing-box 内核版本。请求未带内核版本时，可用 `?format=sing-box&client_version=1.14.5` 声明实际内核版本。旧版或版本未知的请求仍可拉取其中兼容的其他服务。Mihomo 和 sing-box 都会跳过 Xray 版本未知的 VLESS REALITY 节点。
+  - Xray `26.9.8` 及以上的节点只导出给 sing-box 内核 `1.14.5` 及以上的请求。Panel 优先使用 User-Agent 里的 sing-box 内核版本。请求未带内核版本时，可用 `?format=sing-box&client_version=1.14.5` 声明实际内核版本。旧版或版本未知的请求仍可拉取其中兼容的其他服务。如果所有可导出的节点都受此版本限制，下载返回 HTTP 409（`subscription_no_services`），并提示所需内核版本与补充参数的方法。Mihomo 和 sing-box 都会跳过 Xray 版本未知的 VLESS REALITY 节点。
   - Stash 配置和分享链接继续为较新的 Xray 节点标记 `support-x25519mlkem768=true`。通用分享链接的连通性取决于导入端的握手支持。
 - **规模上限**：每名所有者最多 **500** 份订阅；单份订阅最多 **100** 个服务与 **100** 条应用规则；全局规则或模板达到 **100** 项后无法新建。空库初始化八种格式的内置模板及规则。
 
@@ -32,13 +32,13 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 - **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载、门户与单链导出按来源 IP 和有效令牌哈希分别限流，有效请求共用每分钟 600 次的全局额度，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
 - **凭证保管**。64 位十六进制随机 Bearer 令牌以 SHA-256 哈希和 `.engine-key` 密文保存。管理员可通过 `GET /api/v1/members/{id}/subscription/link` 再次复制链接。轮换（`rotate`）或吊销（`revoke`）立即使旧链接失效。客户端已经保存的节点凭据需单独撤销。
-- **实时权限复核**：管理员通过成员工作台管理个人订阅，成员通过自己的门户访问链接。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。
+- **实时权限复核**：管理员通过成员工作台管理个人订阅，成员通过自己的门户访问链接。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。模板在事务外渲染，分发前复核该订阅的权限、选择、发布修订、计量和探活状态；渲染期间发生相关变更时，本次结果被丢弃。
 - **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/members/{id}/subscription/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。门户复制连接链接或打开二维码时，单链请求按 `format=link` 留痕，未通过额度或服务校验的请求也会保留结果。单链访问不计入首页订阅下载次数。
 - **首页拉取统计**按 UTC 秒和客户端格式汇总过去 24 小时的成功下载。汇总只存格式、时间和计数，清理单个成员的访问日志后仍保留汇总。升级会导入旧访问日志中尚存的成功记录。升级或恢复备份后的首个 24 小时窗口可能不完整，首页会标记覆盖缺口。
 
 ## 为普通用户分配订阅与中转
 
-管理员通过 `POST /api/v1/members` 创建无密码的订阅用户，可同时开通个人订阅、设置额度并关联服务。稍后开通使用 `POST /api/v1/members/{id}/subscription`，更新额度和独享中转分配使用 `PUT /api/v1/members/{id}/allocation`。一个账号至多拥有一份个人订阅，每份订阅只属于该账号。成员列表使用 `q`、`status` 和 `after` 查询与翻页。
+管理员通过 `POST /api/v1/members` 创建无密码的订阅用户，可同时开通个人订阅、设置额度并关联服务。稍后开通使用 `POST /api/v1/members/{id}/subscription`，更新额度和独享中转分配使用 `PUT /api/v1/members/{id}/allocation`。一个账号至多拥有一份个人订阅，每份订阅只属于该账号。成员列表使用 `q`、`status` 和 `after` 查询与翻页，按批读取服务状态元数据。管理员可用 `PATCH /api/v1/members/{id}` 编辑用户名和邮箱。停用后可用 `DELETE /api/v1/members/{id}` 删除成员及其个人订阅，两项操作均提交当前分配版本。共享授权按原流程撤销，独享中转保留阻断和计量关联。
 
 持有有效订阅链接的用户可在 `/member` 查看服务状态、等待原因、最近计量时间和两类本期用量，并复制下载链接。额度耗尽、到期或暂无节点时，门户仍可打开。用户禁用或链接失效后，门户数据接口返回 `404`。没有可导出条目时，已识别客户端收到 `subscription_no_services`。其余服务正常时，某一条授权等待节点确认仅影响该条目。
 
@@ -74,6 +74,8 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 ### 模板渲染与 Goja 沙箱（`/api/v1/subscription-templates`）
 
 每种格式各有一份受保护的默认模板（格式创建后固定，默认模板不可删除），支持复制为自定义模板并保留最近 **10 个历史版本**（`/history`、`/restore`）。
+
+Mihomo、Stash 和 sing-box 另提供「自动测速分流」预设。在应用规则中选用预设，或从「新建模板」复制后调整。局域网域名与私有地址直连，其他流量走自动测速组。候选节点来自当前订阅导出的服务。测速由客户端执行，间隔 5 分钟。新安装或升级后，已有规则继续引用原模板。[Mihomo url-test](https://wiki.metacubex.one/en/config/proxy-groups/url-test/)、[Stash 策略组](https://stash.wiki/en/proxy-protocols/proxy-groups)、[sing-box URLTest](https://sing-box.sagernet.org/configuration/outbound/urltest/)
 
 单次渲染流水线：
 

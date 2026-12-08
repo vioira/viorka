@@ -133,7 +133,7 @@ const TimelineMarks = memo(function TimelineMarks({
           <span
             key={bucket}
             data-selected={selected === index || undefined}
-            className="min-w-0 flex-1 rounded-xs group-data-[tcp-active=true]/tcp-timeline:[&:not([data-selected=true])]:opacity-(--probe-inactive-opacity) data-[selected=true]:relative data-[selected=true]:z-10 data-[selected=true]:scale-110 motion-reduce:data-[selected=true]:scale-100"
+            className="min-w-0 flex-1 group-data-[tcp-active=true]/tcp-timeline:[&:not([data-selected=true])]:opacity-(--probe-inactive-opacity) data-[selected=true]:relative data-[selected=true]:z-10 data-[selected=true]:scale-110 motion-reduce:data-[selected=true]:scale-100"
             style={{ background: `var(--probe-${color})` }}
           />
         );

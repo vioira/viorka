@@ -26,6 +26,7 @@ func TestCertificateWebRoutes(t *testing.T) {
 		{"POST", "/missing/nodes/node/reconcile", `{}`, 404, "certificate_not_found"},
 		{"POST", "", `{"name":"test","fullchain_pem":"bad","privkey_pem":"private-test-value"}`, 400, "certificate_invalid_pem"},
 		{"POST", "/missing/versions/preview", `{"base_version":1,"fullchain_pem":"bad","privkey_pem":"private-test-value"}`, 400, "certificate_invalid_pem"},
+		{"POST", "/missing/versions/revoke", `{"version":1}`, 404, "certificate_not_found"},
 		{"POST", "/missing/versions", `{"base_version":1,"deploy":false,"fullchain_pem":"bad","privkey_pem":"private-test-value"}`, 400, "certificate_invalid_pem"},
 		{"DELETE", "/missing", "", 404, "certificate_not_found"},
 		{"POST", "/scanner/run", "", 400, "certificate_dir_unconfigured"},
@@ -119,6 +120,40 @@ func TestCertificateGatewayNegotiatesWithManagedLinuxAgents(t *testing.T) {
 		metadata, err := f.store.Node(t.Context(), node)
 		if err != nil || metadata.CertificateCapable != tc.want {
 			t.Fatal("stored capability differs from acknowledged capability", err)
+		}
+	}
+}
+
+func TestScanHookHasOnlyTriggerAccess(t *testing.T) {
+	f := setup(t, "admin")
+	token := strings.Repeat("f", 64)
+	f.store.ConfigureCertificateDirectory(t.TempDir())
+	f.store.ConfigureCertificateScanToken(token)
+	for _, tc := range []struct {
+		path, bearer, header string
+		status               int
+	}{
+		{"/scanner/trigger", token, "", 204},
+		{"/scanner/trigger", strings.Repeat("a", 64), "", 401},
+		{"/scanner/trigger", token, "Origin", 400},
+		{"/scanner/trigger", token, "Cookie", 400},
+		{"/scanner/trigger?foo=1", token, "", 400},
+		{"/scanner/run", token, "", 401},
+	} {
+		req, err := http.NewRequest("POST", f.server.URL+"/api/v1/certificates"+tc.path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+tc.bearer)
+		if tc.header != "" {
+			req.Header.Set(tc.header, f.server.URL)
+		}
+		res, err := f.server.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body := read(res); res.StatusCode != tc.status || strings.Contains(body, token) {
+			t.Fatal(tc.path, res.StatusCode, body)
 		}
 	}
 }

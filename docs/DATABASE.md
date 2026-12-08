@@ -28,6 +28,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - 两套 SQL 按相同的表组和依赖顺序定义建库基线。主键非空、外键、索引和种子数据随表定义。计量视图在依赖的订阅和共享授权表之后创建。
 - 此开发期基线从空 SQLite 文件或空 PostgreSQL schema 初始化。旧库和旧快照会因基线校验失败而被拒绝，应用不会自行重置数据。
 - 已执行迁移的 SHA-256 校验和记录在 `schema_migrations(version, sha256)`，每次启动与快照校验均核对摘要，防止漂移。
+- 成员列表读取公开服务状态与发布凭据的指纹。升级时，Panel 在开始接收请求前按每批最多 16 个引擎补齐当前目标、活跃发布和最近已应用发布的指纹，并补齐已确认的恢复端点。中断后会跳过已提交记录。
 - 建库基线要求订阅用户的 `users.password_hash` 为 `NULL`，控制台角色必须有密码哈希。
 
 ## 静态加密密钥（`.engine-key`）
@@ -57,6 +58,12 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0015_engine_musl.up.sql` | 节点的 musl 能力与引擎任务的构建要求 | `nodes`、`engine_operations` |
 | `0016_relay_probe_refresh.up.sql` | 公网中转定时复测计数及到期索引 | `relay_public_probes` |
 | `0017_task_expiry_indexes.up.sql` | 活跃任务截止时间与终态历史清理的部分索引 | `tasks` |
+| `0018_public_billing.up.sql` | 公开费用隐私开关，默认关闭 | `status_publication` |
+| `0019_discoverable_login.up.sql` | 允许登录挑战不预绑定账号 | `webauthn_challenges` |
+| `0020_account_retirement.up.sql` | 账号退役、会话 IP 裁剪和服务导出状态摘要 | `users`、`login_ips`、`engine_targets`、`engine_operations`、`subscription_restore_endpoints` |
+| `0021_engine_download_proxy.up.sql` | 引擎下载代理能力与订阅围栏查询索引 | `nodes`、`engine_operations`、`relay_public_bindings`、`port_allocations` |
+| `0022_relay_landing_confirmation.up.sql` | 中转落地凭据的独立确认记录 | `relay_publications` |
+| `0023_subscription_routing_presets.up.sql` | 安装三份可选的自动测速分流模板 | `subscription_templates` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -82,4 +89,5 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - 所有 SQL 均使用参数化查询，网络 I/O（WSS 派发、外部告警、S3 上传、公网探测）一律在数据库事务外执行。
 - 备份快照统一导出为 SQLite 文件：完整 SQLite 备份使用 `VACUUM INTO`，排除监控历史时逐表复制选定数据，PostgreSQL 在 `REPEATABLE READ READ ONLY` 只读事务中全表导出至带完整迁移的 SQLite 文件。
 - 恢复前通过 `ValidateSnapshot` 检查 `PRAGMA quick_check`、`PRAGMA foreign_key_check`、`schema_migrations` 摘要及关键表结构，并经 `PrepareRestoredSnapshot` 清理会话、吊销令牌、清空告警/S3 密钥与隔离托管引擎后再接管运行。
+- 恢复旧快照会按用户 ID 保留现库的永久删除记录，清除旧密码、通行密钥、成员订阅和共享授权凭据。同名新用户保留独立身份。原控制台账号拥有的其他成员订阅保留内容和原属主，管理员可在对应成员的「订阅链接与安全」中接管该条订阅，再另行签发链接。若合并删除记录后没有可用管理员，恢复会终止。现库已丢失时，仅能依据备份自身的删除记录。
 - 恢复时，证书部署进入 `restore_pending`，清除旧的执行租约关联、握手观测和重试记录。节点重连后重新上报证书能力。

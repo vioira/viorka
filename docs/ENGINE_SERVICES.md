@@ -12,7 +12,12 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v9` 托管代理
 | `xray` | `>= 26.10.31, < 27.0.0` | `linux/amd64`、`linux/arm64` | Hysteria2、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
 | `realm` | `>= 2.9.6, < 3.0.0` | `linux/amd64`、`linux/arm64` | TCP/UDP 端口转发与单跳托管中转（不直接导出代理协议节点） |
 
-Panel 启动时及每小时检查三个官方 GitHub Releases 仓库，按 Linux 架构和节点上报的 musl 能力筛选有 SHA-256 的稳定版。musl 节点的 sing-box 版本目录只列出提供对应 `-musl` 包的版本。Xray 使用该架构的 Linux 静态包，Realm 使用静态 musl 包。管理员可在节点引擎页手动检查更新。目录刷新失败时保留上次成功结果，首次离线启动可使用内置版本。缓存位于 `<db>.engine-releases.json`。
+Panel 启动时及每小时检查三个官方 GitHub Releases 仓库，按 Linux 架构和节点上报的 musl 能力筛选有 SHA-256 的稳定版。musl 节点的 sing-box 版本目录只列出提供对应 `-musl` 包的版本。Xray 使用该架构的 Linux 静态包，Realm 使用静态 musl 包。管理员可在节点引擎页手动检查更新。各仓库独立刷新，失败仓库保留上次成功结果，首次离线启动可使用内置版本。缓存位于 `<db>.engine-releases.json`。
+
+Panel 查询 Agent 和引擎发行信息共用带 ETag 的 GitHub API 客户端。可为 Panel 设置 `VIORKA_GITHUB_TOKEN` 提高 API 配额，可通过 `VIORKA_GITHUB_API_PROXY` 设置仅用于此 API 的 HTTP(S) 正向代理。留空时沿用进程的 `HTTPS_PROXY` / `NO_PROXY`。发生限流时，客户端遵循 GitHub 的重试时间。
+
+节点设置的 GitHub 下载代理同时用于 Agent 更新与引擎安装、升级。引擎代理需要 Agent 声明 `engine.download.proxy.v1`。任务提交时锁定代理前缀、版本和 SHA-256，已排队任务沿用原值。非内置版本的官方 GitHub 元数据仍由 Agent 独立核对。
+
 
 托管节点默认安装范围内的最新版本，也可在安装时选择具体版本。确认后，任务锁定版本与摘要。更新目录不会触发节点升级。管理员手动升级时只能选择同一大版本内的更高版本，正在运行的引擎在校验配置后重启，健康检查失败时尝试回滚。已启用共享计量的 sing-box 可以直接升级，升级和成功回滚都会保留个人授权和计量计数器。
 
@@ -115,6 +120,10 @@ SOCKS5 提供 TCP CONNECT。HTTP 代理支持普通 HTTP 请求，也支持通�
 在协议配置中填写默认 UDP 端口及证书域名（SNI）。节点协商 `engine.certificate.v1` 后，可以为服务选择覆盖该 SNI、已获节点授权的面板证书。原有服务也可继续使用本地证书标识。
 
 管理员可在「证书管理」上传证书链和私钥，也可配置 `VIORKA_CERTIFICATES_DIR`，按一级子目录导入。手动续期先预览已发布服务的影响范围，再选择保存或部署。相同内容跳过重复轮换。离线节点在重连后核对目标，停止的引擎维持停止。部署结果按服务展示握手指纹和版本；握手失败时，Agent 尝试恢复仍有效且未撤销的旧版本。
+
+管理员可在版本历史中永久吊销指定版本。Panel 停止分发该版本，后续同步携带已吊销版本列表。已下发的任务和正在运行的服务需通过部署有效替代版本完成轮换。此操作仅作用于 Panel 的分发策略，证书颁发机构的撤销需另行办理。
+
+目录导入接受证书子目录中的相对链接。使用 Certbot 时将扫描根指定为 `live`，支持指向同名 `../../archive/<lineage>/fullchainN.pem` 和 `privkeyN.pem` 的链接。扫描令牌可用于续期钩子，权限限于触发固定目录扫描，结果详情由管理员在扫描历史中查看。
 
 默认目录为 `/etc/viorka-agent/certificates`，可在 Agent 进程本地通过 `VIORKA_ENGINE_TLS_DIR` 指定其他绝对目录。每个证书标识对应一个子目录，例如 `edge`。将可信证书链保存为 `edge/fullchain.pem`，配对私钥保存为 `edge/privkey.pem`（0600）。目录由管理员管理，禁止组或其他用户写入，证书与私钥使用常规文件。首次配置后重新连接 Agent，使 Panel 取得 UDP 入站能力。签发与续期由节点管理员负责。
 

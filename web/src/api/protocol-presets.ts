@@ -24,9 +24,9 @@ export interface ProtocolPreset {
   referenceable: boolean;
   reference_issues: Record<string, string>;
 }
-export const listProtocolPresets = (after = '', signal?: AbortSignal) =>
+export const listProtocolPresets = (after = '', signal?: AbortSignal, limit = 50) =>
   apiRequest<{ items: ProtocolPreset[]; next_cursor: string }>('/protocol-presets', {
-    query: { after, limit: 50 },
+    query: { after, limit },
     signal,
   });
 export const createProtocolPreset = (config: PresetConfig, session: Session) =>

@@ -200,9 +200,15 @@ func TestCertificateManagement(t *testing.T) {
 	if _, err = s.UploadCertificateVersion(ctx, "admin", id, 2, preview.Confirmation, true, m); err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.RevokeCertificateVersion(ctx, "admin", id, 1); err != nil {
+		t.Fatal(err)
+	}
 	rotate, err := s.ClaimCertificate(ctx, "node")
 	if err != nil || rotate == nil || len(rotate.CertificateSync.Engines) != 1 || rotate.CertificateSync.Engines[0].ExpectedRevision != engine.Engine.Revision {
 		t.Fatal("rotation", err)
+	}
+	if rv := rotate.CertificateSync.RevokedVersions; len(rv) != 1 || rv[0] != 1 {
+		t.Fatal("missing revoked version on next sync", rv)
 	}
 	evidenceResult := &v1.CertificateSyncResult{CertificateID: id, StagedVersion: 3, ActiveVersion: 3, ObservedLeafSHA256: m.Meta.LeafSHA256, Engines: []*v1.CertificateSyncEngineResult{{EngineID: "sing", Name: "sing-box", Revision: engine.Engine.Revision, Status: "running", Applied: true, Services: []*v1.CertificateSyncServiceResult{{ServiceID: "hy", Sni: svc.ServerName, ObservedLeafSHA256: m.Meta.LeafSHA256}}}}}
 	reply = v1.TaskReply{TaskID: rotate.TaskID, ResourceID: id, Attempt: *rotate.Attempt, State: "succeeded", CertificateSyncResult: evidenceResult}
@@ -564,5 +570,107 @@ func TestCertificateLeaseRecoveryAndQueuedVersion(t *testing.T) {
 	rotation, err := s.ClaimCertificate(ctx, "node")
 	if err != nil || rotation == nil || rotation.CertificateSync == nil || rotation.CertificateSync.Version != 2 || len(rotation.CertificateSync.Engines) != 1 {
 		t.Fatal("queued version never dispatched", err)
+	}
+}
+
+func TestCertificateVersionRevocationAndRestore(t *testing.T) {
+	ctx := t.Context()
+	s := engineFixture(t)
+	m := proxy.CertificateMaterial{Meta: proxy.CertificateVersionMeta{Domains: []string{"edge.example"}, LeafSHA256: strings.Repeat("a", 64), NotBefore: at(time.Now().Add(-time.Hour)), NotAfter: at(time.Now().Add(time.Hour))}, Leaf: &x509.Certificate{DNSNames: []string{"edge.example"}}, Key: []byte("private"), Chain: []byte("chain"), ContentSHA256: strings.Repeat("b", 64)}
+	cert, err := s.CreateCertificate(ctx, "admin", "edge", nil, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := cert.Certificate.ID
+	before := filepath.Join(t.TempDir(), "before.db")
+	if err = s.Backup(ctx, before); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.RevokeCertificateVersion(ctx, "viewer", id, 1); !errors.Is(err, proxy.ErrForbidden) {
+		t.Fatal(err)
+	}
+	if _, err = s.RevokeCertificateVersion(ctx, "admin", id, 2); !errors.Is(err, proxy.CertMissing) {
+		t.Fatal(err)
+	}
+	revoked, err := s.RevokeCertificateVersion(ctx, "admin", id, 1)
+	if err != nil || !revoked.Certificate.LatestRevoked || !revoked.Versions[0].Revoked {
+		t.Fatal(revoked, err)
+	}
+	again, err := s.RevokeCertificateVersion(ctx, "admin", id, 1)
+	if err != nil || again.Versions[0].RevokedAt != revoked.Versions[0].RevokedAt {
+		t.Fatal(again, err)
+	}
+	if _, err = s.DeployCertificate(ctx, "admin", id, proxy.DeployCertificateRequest{Version: 1}); !errors.Is(err, proxy.CertRevoked) {
+		t.Fatal(err)
+	}
+	if _, err = s.PreviewCertificateVersion(ctx, "admin", id, 1, m); !errors.Is(err, proxy.CertInvalid) {
+		t.Fatal(err)
+	}
+	after := filepath.Join(t.TempDir(), "after.db")
+	if err = s.Backup(ctx, after); err != nil {
+		t.Fatal(err)
+	}
+	if err = PreserveRestoreRevocations(ctx, before, after); err != nil {
+		t.Fatal(err)
+	}
+	recovered, err := snapshotDB(before, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer recovered.Close()
+	var stamp string
+	if err = recovered.QueryRow("SELECT revoked_at FROM certificate_versions WHERE certificate_id=? AND version=1", id).Scan(&stamp); err != nil || stamp != again.Versions[0].RevokedAt {
+		t.Fatal(stamp, err)
+	}
+}
+
+func TestCertificateScannerFollowsOnlyConfinedLinks(t *testing.T) {
+	base := t.TempDir()
+	for _, path := range []string{"live/edge", "archive/edge", "archive/other"} {
+		if err := os.MkdirAll(filepath.Join(base, path), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, path := range []string{"archive/edge/fullchain2.pem", "archive/other/fullchain2.pem"} {
+		if err := os.WriteFile(filepath.Join(base, path), []byte(path), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	parent, err := os.OpenRoot(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer parent.Close()
+	dir, err := parent.OpenRoot("live/edge")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	for _, tc := range []struct{ target, want string }{
+		{"../../archive/edge/fullchain2.pem", "archive/edge/fullchain2.pem"},
+		{"../../archive/other/fullchain2.pem", ""},
+		{"../../archive/edge/../other/fullchain2.pem", ""},
+		{filepath.Join(base, "archive/edge/fullchain2.pem"), ""},
+	} {
+		if err := dir.Symlink(tc.target, "fullchain.pem"); err != nil {
+			t.Fatal(err)
+		}
+		got, err := readCertificatePEM(dir, parent, "edge", "fullchain.pem", 512)
+		if got != tc.want || (err == nil) != (tc.want != "") {
+			t.Fatal(tc.target, got, err)
+		}
+		if err := dir.Remove("fullchain.pem"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// A nested redirect within archive/edge cannot escape the lineage root.
+	if err := parent.Symlink("../other/fullchain2.pem", "archive/edge/fullchain3.pem"); err != nil {
+		t.Fatal(err)
+	}
+	if err := dir.Symlink("../../archive/edge/fullchain3.pem", "fullchain.pem"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := readCertificatePEM(dir, parent, "edge", "fullchain.pem", 512); !errors.Is(err, proxy.CertScanIO) {
+		t.Fatal(err)
 	}
 }

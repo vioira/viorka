@@ -23,7 +23,7 @@ func constraint(err error) error {
 	return err
 }
 func (s *Store) Accounts(ctx context.Context, limit int, after string) ([]auth.Account, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,role,'active','' FROM users WHERE disabled=0 AND role!='member' AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
+	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,role,CASE WHEN disabled=0 THEN 'active' ELSE 'disabled' END,'' FROM users WHERE deleted_at='' AND role!='member' AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
 	if e != nil {
 		return nil, e
 	}
@@ -171,7 +171,7 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 		if e = transferAdminOwnership(ctx, tx, actor, id); e != nil {
 			return e
 		}
-		updated, err := tx.ExecContext(ctx, `UPDATE users SET disabled=1 WHERE id=? AND role!='member'`, id)
+		updated, err := tx.ExecContext(ctx, `UPDATE users SET disabled=1 WHERE id=? AND deleted_at='' AND role!='member'`, id)
 		if err != nil {
 			return err
 		}

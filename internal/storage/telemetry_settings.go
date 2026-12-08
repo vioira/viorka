@@ -63,11 +63,18 @@ func (s *Store) TrafficSettingsForNodes(ctx context.Context, nodes []string) (ma
 func readTelemetrySettings(ctx context.Context, q interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }, node string) (inventory.NodeTelemetrySettings, error) {
+	row := q.QueryRowContext(ctx, "SELECT n.id,"+telemetrySettingsColumns+" FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?", node)
+	return scanTelemetrySettings(row, &node)
+}
+
+const telemetrySettingsColumns = `COALESCE(t.probe_method,'icmp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]')`
+
+func scanTelemetrySettings(row interface{ Scan(...any) error }, node *string) (inventory.NodeTelemetrySettings, error) {
 	v := inventory.NodeTelemetrySettings{TelemetrySettings: v1.DefaultTelemetrySettings(), ProbeMethod: "icmp"}
 	var revision, c, r, w sql.NullInt64
 	var mode, level, traffic, probe sql.NullString
 	var global, globalNames string
-	err := q.QueryRowContext(ctx, `SELECT COALESCE(t.probe_method,'icmp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]') FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&v.ProbeMethod, &revision, &c, &r, &w, &mode, &level, &traffic, &probe, &global, &globalNames)
+	err := row.Scan(node, &v.ProbeMethod, &revision, &c, &r, &w, &mode, &level, &traffic, &probe, &global, &globalNames)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, auth.ErrNotFound
 	}

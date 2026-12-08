@@ -98,6 +98,8 @@ func subscriptionProblem(w http.ResponseWriter, err error) {
 		fail(w, 404, "subscription_not_found", "订阅不存在或链接已失效。")
 	case errors.Is(err, subscription.ErrUnsupported):
 		fail(w, 406, "subscription_client_unknown", "未识别客户端，请检查应用规则或指定已启用的格式。")
+	case errors.Is(err, subscription.ErrSingBoxVersion):
+		fail(w, 409, "subscription_no_services", "这些节点需要 sing-box 内核 "+subscription.MinSingBoxHybridClientVersion+" 或更高版本。请检查内核版本。若 User-Agent 未上报内核版本，可在订阅链接中用 client_version 填写实际版本。")
 	case errors.Is(err, subscription.ErrNoServices):
 		fail(w, 409, "subscription_no_services", "没有可用于此客户端的服务，请检查发布、权限和兼容状态。")
 	default:

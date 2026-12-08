@@ -35,14 +35,17 @@ it('converts WebAuthn base64url options and serializes the signed assertion', as
         challenge: '-_8',
         rpId: 'example.com',
         userVerification: 'required',
-        allowCredentials: [{ id: '_wCA', type: 'public-key' }],
       },
     })
     .mockResolvedValueOnce({ user: { id: 'owner' } });
-  await expect(loginWithPasskey('owner')).resolves.toEqual({ user: { id: 'owner' } });
+  await expect(loginWithPasskey()).resolves.toEqual({ user: { id: 'owner' } });
   const options = get.mock.calls[0][0].publicKey;
   expect([...new Uint8Array(options.challenge)]).toEqual([251, 255]);
-  expect([...new Uint8Array(options.allowCredentials[0].id)]).toEqual([255, 0, 128]);
+  expect(options.allowCredentials).toBeUndefined();
+  expect(apiRequest).toHaveBeenCalledWith('/auth/passkeys/login/begin', {
+    method: 'POST',
+    json: {},
+  });
   expect(options.userVerification).toBe('required');
   expect(apiRequest).toHaveBeenLastCalledWith(
     '/auth/passkeys/login/finish',
@@ -68,7 +71,7 @@ it('converts WebAuthn base64url options and serializes the signed assertion', as
 });
 it('rejects insecure contexts without starting a challenge', async () => {
   vi.stubGlobal('window', { isSecureContext: false });
-  await expect(loginWithPasskey('owner')).rejects.toThrow('HTTPS');
+  await expect(loginWithPasskey()).rejects.toThrow('HTTPS');
   expect(apiRequest).not.toHaveBeenCalled();
 });
 it('explains authenticator cancellation without reporting success', () => {

@@ -78,7 +78,9 @@ export default function SubscriptionImportCard({
         ? { label: '有效', tone: 'success' }
         : incompatibleCount > 0
           ? { label: `${compatibleCount}/${availableEntries.length} 节点兼容`, tone: 'warning' }
-          : { label: `全部 ${availableEntries.length} 个可用节点兼容`, tone: 'success' };
+          : singBoxMinVersion
+            ? { label: '按内核版本导出', tone: 'info' }
+            : { label: `全部 ${availableEntries.length} 个可用节点兼容`, tone: 'success' };
 
   async function handleCopyPrimary() {
     if (!activeUrl) return;
@@ -176,7 +178,9 @@ export default function SubscriptionImportCard({
 
             {singBoxMinVersion && (
               <p className="rounded-(--radius-control) bg-(--info-muted) px-3 py-2 text-(length:--text-xs) text-(--status-information-text)">
-                当前包含需要新内核协议的节点，请确保 sing-box 版本不低于 {singBoxMinVersion}。
+                部分节点需要 sing-box 内核 {singBoxMinVersion} 或更高版本。订阅优先读取 User-Agent
+                中的内核版本。客户端未上报时，请在此链接末尾追加{' '}
+                <code>&amp;client_version=实际内核版本</code>。版本过低或未知时会跳过这些节点。
               </p>
             )}
 

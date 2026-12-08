@@ -48,3 +48,35 @@ func TestChannelRequestsAndProviderReceipt(t *testing.T) {
 		t.Fatal(res)
 	}
 }
+
+func TestTopicBarkPathAndProxyAddressPolicy(t *testing.T) {
+	for _, tc := range []struct {
+		ch   Channel
+		path string
+	}{
+		{Channel{Kind: "telegram", Target: "-42", TopicID: 17}, "/bottest-key/sendMessage"},
+		{Channel{Kind: "bark", Target: "https://bark.example/mobile/alerts/"}, "/mobile/alerts/push"},
+	} {
+		client := &http.Client{Transport: captureTransport(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path != tc.path {
+				t.Fatal(r.URL.Path)
+			}
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Fatal(err)
+			}
+			if tc.ch.TopicID > 0 && body["message_thread_id"] != float64(17) {
+				t.Fatal(body)
+			}
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"ok":true,"code":200}`))}, nil
+		})}
+		if !Send(t.Context(), client, tc.ch, "test-key", Message{}).Accepted {
+			t.Fatal(tc.ch)
+		}
+	}
+	for _, addr := range []string{"127.0.0.1:80", "169.254.169.254:80", "168.63.129.16:80", "[::1]:443"} {
+		if _, err := dialPublicProxy(t.Context(), "tcp", addr); err == nil || !strings.Contains(err.Error(), "public addresses") {
+			t.Fatalf("%s: %v", addr, err)
+		}
+	}
+}

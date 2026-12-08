@@ -44,7 +44,7 @@ func memberGrantUsageTx(ctx context.Context, tx *sql.Tx, userID, engineID, servi
 }
 
 func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) ([]string, []auth.MemberRelay, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.draft_json,coalesce(p.path_json,''),r.quota_user_id IS NOT NULL,r.stopped_at,
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.draft_json,coalesce(p.path_json,''),r.quota_user_id IS NOT NULL,
 		coalesce(n.name,''),coalesce(n.geo_country_code,''),
 		coalesce(ln.name,''),coalesce(ln.geo_country_code,''),
 		r.landing_engine_id,r.landing_service_id,coalesce(c.sampled_at,'')
@@ -53,9 +53,9 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 		JOIN (`+relayBillingBindings+`) b ON b.service_id=r.id
 		LEFT JOIN engines e ON e.id=r.engine_id
 		LEFT JOIN nodes n ON n.id=e.node_id
-		LEFT JOIN engines le ON le.id=r.landing_engine_id
+		LEFT JOIN engines le ON le.id=coalesce(json_extract(p.path_json,'$.landing_engine_id'),r.landing_engine_id)
 		LEFT JOIN nodes ln ON ln.id=le.node_id
-		LEFT JOIN service_quota_cursors c ON c.engine_id=r.engine_id AND c.service_id=r.id AND c.user_id=b.user_id AND c.kind='relay'
+		LEFT JOIN service_quota_cursors c ON c.engine_id=r.engine_id AND c.service_id=r.id AND c.user_id=b.user_id AND c.kind='relay' AND c.assigned_at=b.assigned_at
 		WHERE b.user_id=? ORDER BY r.id`, userID)
 	if err != nil {
 		return nil, nil, err
@@ -65,10 +65,10 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 	relays := []auth.MemberRelay{}
 	for rows.Next() {
 		var route auth.MemberRelay
-		var draft, published, stoppedAt string
+		var draft, published string
 		var explicit bool
 		if err := rows.Scan(
-			&route.ID, &draft, &published, &explicit, &stoppedAt,
+			&route.ID, &draft, &published, &explicit,
 			&route.NodeName, &route.NodeCountryCode,
 			&route.LandingNodeName, &route.LandingCountryCode,
 			&route.LandingEngineID, &route.LandingServiceID, &route.MeterSampledAt,
@@ -79,34 +79,85 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 		if err = json.Unmarshal([]byte(draft), &path); err != nil {
 			return nil, nil, err
 		}
-		route.Name = path.Name
+		route.Name, route.LandingName, route.Protocol = path.Name, path.LandingName, path.LandingProtocol
 		if published != "" {
 			if err = json.Unmarshal([]byte(published), &path); err != nil {
 				return nil, nil, err
 			}
+			route.LandingName, route.Protocol = path.LandingName, path.LandingProtocol
 			route.PublicHost, route.PublicPort = path.Public.Host, path.Public.Port
 			if path.LandingEngineID != "" && path.LandingServiceID != "" {
 				route.LandingEngineID, route.LandingServiceID = path.LandingEngineID, path.LandingServiceID
 			}
-			route.Status = "available"
-		} else if stoppedAt != "" {
-			route.Status = "unavailable"
-			route.Reason = "disabled"
-		} else {
-			route.Status = "pending"
-			route.Reason = "awaiting_apply"
 		}
 		if explicit {
 			ids = append(ids, route.ID)
 		}
 		relays = append(relays, route)
 	}
-	return ids, relays, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+	rows.Close()
+	if len(relays) == 0 {
+		return ids, relays, nil
+	}
+	var owner, subID string
+	var revoked bool
+	err = tx.QueryRowContext(ctx, `SELECT id,owner_id, token_hash IS NULL FROM subscriptions WHERE user_id=?`, userID).Scan(&subID, &owner, &revoked)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil, nil, err
+	}
+	permissionLost := false
+	if owner != "" && !revoked {
+		_, err = subscriptionActor(ctx, tx, owner, false)
+		if err == nil {
+			_, err = authorizedSubscriptionRefsTx(ctx, tx, subID, owner)
+		}
+		if err != nil && !errors.Is(err, subscription.ErrForbidden) {
+			return nil, nil, err
+		}
+		permissionLost = err != nil
+	}
+	for i := range relays {
+		r := &relays[i]
+		if owner == "" || revoked {
+			r.Status, r.Reason = "unavailable", "grant_suspended"
+			continue
+		}
+		if permissionLost {
+			r.Status, r.Reason = "unavailable", "permission_lost"
+			continue
+		}
+		detail, node, err := s.relayDetailTx(ctx, tx, owner, r.ID, true)
+		if errors.Is(err, subscription.ErrForbidden) || errors.Is(err, proxy.ErrForbidden) {
+			r.Status, r.Reason = "unavailable", "permission_lost"
+			continue
+		}
+		if err != nil {
+			return nil, nil, err
+		}
+		if node != nil && detail.ServingPath != nil {
+			path := detail.ServingPath
+			r.EntryEngineID, r.SharedLanding = node.EngineID, node.SharedUsers
+			r.Status, r.Reason = "available", ""
+			r.PublicHost, r.PublicPort = path.Public.Host, path.Public.Port
+			r.LandingEngineID, r.LandingServiceID = path.LandingEngineID, path.LandingServiceID
+			r.LandingName, r.Protocol = path.LandingName, node.Protocol
+		} else {
+			r.Status, r.Reason = "unavailable", detail.Reason
+			switch detail.Reason {
+			case "draft", "awaiting_apply", "awaiting_public", "quota_suspending", "restore_verification_required":
+				r.Status = "pending"
+			}
+		}
+	}
+	return ids, relays, nil
 }
 
 func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string) (subscription.MemberDetail, error) {
 	out := subscription.MemberDetail{RelayRouteIDs: []string{}, RelayRoutes: []auth.MemberRelay{}, Tags: []subscription.MemberTag{}}
-	if err := tx.QueryRowContext(ctx, `SELECT id,username,email,disabled,created_at,allocation_version FROM users WHERE id=? AND role='member'`, id).
+	if err := tx.QueryRowContext(ctx, `SELECT id,username,email,disabled,created_at,allocation_version FROM users WHERE id=? AND role='member' AND deleted_at=''`, id).
 		Scan(&out.ID, &out.Username, &out.Email, &out.Disabled, &out.CreatedAt, &out.Version); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, auth.ErrNotFound
@@ -126,15 +177,7 @@ func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string
 	if err != nil {
 		return out, err
 	}
-	for i := range relays {
-		if out.Disabled {
-			relays[i].Status, relays[i].Reason = "unavailable", "grant_suspended"
-		} else if out.SubscriptionQuota.Status != "active" {
-			relays[i].Status, relays[i].Reason = "unavailable", "grant_suspended"
-		} else if out.RelayQuota.Status != "active" {
-			relays[i].Status, relays[i].Reason = "unavailable", "quota_suspended"
-		}
-	}
+	applyMemberRelayQuotas(relays, out.Disabled, out.SubscriptionQuota, out.RelayQuota, time.Now())
 	out.RelayRouteIDs, out.RelayRoutes = ids, relays
 
 	var subID string
@@ -166,16 +209,31 @@ func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string
 			})
 		}
 		out.Subscription = &subscription.MemberSubscriptionView{
-			ID:         sub.ID,
-			Name:       sub.Name,
-			Revoked:    sub.Revoked,
-			Port:       sub.Port,
-			Version:    sub.Version,
-			RuleIDs:    sub.RuleIDs,
-			CreatedAt:  sub.CreatedAt,
-			UpdatedAt:  sub.UpdatedAt,
-			LastAccess: sub.LastAccess,
-			Services:   grants,
+			OwnerRetired: sub.OwnerRetired,
+			ID:           sub.ID,
+			Name:         sub.Name,
+			Revoked:      sub.Revoked,
+			Port:         sub.Port,
+			Version:      sub.Version,
+			RuleIDs:      sub.RuleIDs,
+			CreatedAt:    sub.CreatedAt,
+			UpdatedAt:    sub.UpdatedAt,
+			LastAccess:   sub.LastAccess,
+			Services:     grants,
+		}
+	}
+	if out.Subscription != nil {
+		for i := range out.RelayRoutes {
+			r := &out.RelayRoutes[i]
+			var landing *subscription.ServiceView
+			for j := range out.Subscription.Services {
+				g := &out.Subscription.Services[j]
+				if g.EngineID == r.LandingEngineID && g.ServiceID == r.LandingServiceID {
+					landing = &g.ServiceView
+					break
+				}
+			}
+			applyMemberRelayLanding(r, landing)
 		}
 	}
 	hasSub := out.Subscription != nil
@@ -266,7 +324,7 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 	}
 	var afterCreated string
 	if after != "" {
-		err = tx.QueryRowContext(ctx, `SELECT created_at FROM users WHERE role='member' AND id=?`, after).Scan(&afterCreated)
+		err = tx.QueryRowContext(ctx, `SELECT created_at FROM users WHERE role='member' AND deleted_at='' AND id=?`, after).Scan(&afterCreated)
 		if errors.Is(err, sql.ErrNoRows) {
 			return out, subscription.ErrInvalid
 		}
@@ -278,36 +336,39 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 	t := time.Now().UTC()
 	const batchSize = 100
 	var scanCreated, scanID string
+	relayAvailable := make(map[memberRelayOwner]bool)
 	for {
 		rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,u.email,u.disabled,u.created_at,u.allocation_version,
-			coalesce(s.id,''),coalesce(s.owner_id,''),s.token_hash IS NULL,
+			coalesce(s.id,''),s.token_hash IS NULL,coalesce(last.at,''),coalesce(last.format,''),coalesce(last.result,''),
 			coalesce(r.limit_bytes,0),coalesce(r.reset_day,1),coalesce(r.expires_at,''),coalesce(r.used_bytes,0),coalesce(r.period_start,''),
 			coalesce(q.limit_bytes,0),coalesce(q.reset_day,1),coalesce(q.expires_at,''),coalesce(q.used_bytes,0),coalesce(q.period_start,''),
 			(SELECT count(*) FROM relay_routes route WHERE route.deleted=0 AND route.quota_user_id=u.id)
 			FROM users u
 			LEFT JOIN subscriptions s ON s.user_id=u.id
+			LEFT JOIN subscription_accesses last ON last.id=(SELECT a.id FROM subscription_accesses a WHERE a.subscription_id=s.id ORDER BY a.id DESC LIMIT 1)
 			LEFT JOIN user_quotas r ON r.user_id=u.id AND r.kind='relay'
 			LEFT JOIN user_quotas q ON q.user_id=u.id AND q.kind='subscription'
-			WHERE u.role='member' AND (?='' OR (u.created_at,u.id)<(?,?))
+			WHERE u.role='member' AND u.deleted_at='' AND (?='' OR (u.created_at,u.id)<(?,?))
 			ORDER BY u.created_at DESC,u.id DESC LIMIT ?`, scanID, scanCreated, scanID, batchSize)
 		if err != nil {
 			return out, err
 		}
-		type listRow struct {
-			summary subscription.MemberSummary
-			owner   string
-		}
+		type listRow struct{ summary subscription.MemberSummary }
 		batch := make([]listRow, 0, batchSize)
 		for rows.Next() {
 			var rec listRow
 			m := &rec.summary
 			var relayStart, subStart string
-			err = rows.Scan(&m.ID, &m.Username, &m.Email, &m.Disabled, &m.CreatedAt, &m.Version, &m.SubscriptionID, &rec.owner, &m.SubscriptionRevoked,
+			var last subscription.AccessSummary
+			err = rows.Scan(&m.ID, &m.Username, &m.Email, &m.Disabled, &m.CreatedAt, &m.Version, &m.SubscriptionID, &m.SubscriptionRevoked, &last.At, &last.Format, &last.Result,
 				&m.RelayQuota.LimitBytes, &m.RelayQuota.ResetDay, &m.RelayQuota.ExpiresAt, &m.RelayQuota.UsedBytes, &relayStart,
 				&m.SubscriptionQuota.LimitBytes, &m.SubscriptionQuota.ResetDay, &m.SubscriptionQuota.ExpiresAt, &m.SubscriptionQuota.UsedBytes, &subStart,
 				&m.RelayCount)
 			if err != nil {
 				break
+			}
+			if last.At != "" {
+				m.LastAccess = &last
 			}
 			applyMemberQuotaPeriod(&m.RelayQuota, relayStart, t)
 			applyMemberQuotaPeriod(&m.SubscriptionQuota, subStart, t)
@@ -329,39 +390,26 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 		if err != nil {
 			return out, err
 		}
+		subIDs := make([]string, 0, len(batch))
+		for _, rec := range batch {
+			if rec.summary.HasSubscription {
+				subIDs = append(subIDs, rec.summary.SubscriptionID)
+			}
+		}
+		counts, err := s.memberServiceSummaryTx(ctx, tx, subIDs, t, relayAvailable)
+		if err != nil {
+			return out, err
+		}
 		for _, rec := range batch {
 			item := rec.summary
 			candidate := out.NextCursor == "" &&
 				(after == "" || item.CreatedAt < afterCreated || (item.CreatedAt == afterCreated && item.ID < after)) &&
 				matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
 				matchesMemberTags(item.Tags, tagIDs, tagMode, filter.Untagged)
-			item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, 0, 0)
-			if item.Category == "healthy" || (item.HasSubscription && candidate && (status == "all" || status == item.Category)) {
-				refs, err := subscriptionRefsTx(ctx, tx, item.SubscriptionID)
-				if err != nil {
-					return out, err
-				}
-				item.ServiceTotal = len(refs)
-				for _, ref := range refs {
-					service, _, err := s.subscriptionServiceTx(ctx, tx, rec.owner, item.SubscriptionID, ref.ref, ref.invalidated)
-					if err != nil {
-						return out, err
-					}
-					switch service.Status {
-					case "available":
-						item.ServiceAvailable++
-					case "pending":
-						item.ServicePending++
-					default:
-						item.ServiceAttention++
-					}
-					// Rows outside this page only need their category for the counts.
-					if (!candidate || len(out.Items) == limit) && item.ServicePending+item.ServiceAttention > 0 {
-						break
-					}
-				}
-				item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, item.ServicePending, item.ServiceAttention)
-			}
+			c := counts[item.SubscriptionID]
+			item.ServiceAvailable, item.ServicePending, item.ServiceAttention = c.available, c.pending, c.attention
+			item.ServiceTotal = c.available + c.pending + c.attention
+			item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, c.pending, c.attention)
 			out.Counts.All++
 			switch item.Category {
 			case "healthy":
@@ -379,13 +427,6 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 			if len(out.Items) == limit {
 				out.NextCursor = out.Items[len(out.Items)-1].ID
 				continue
-			}
-			if item.HasSubscription {
-				last, err := subscriptionLastAccessTx(ctx, tx, item.SubscriptionID)
-				if err != nil {
-					return out, err
-				}
-				item.LastAccess = last
 			}
 			out.Items = append(out.Items, item)
 		}
@@ -426,7 +467,7 @@ func (s *Store) SetMemberDisabled(ctx context.Context, actor, id string, version
 	}
 	var currentDisabled bool
 	var currentVersion int64
-	err = tx.QueryRowContext(ctx, `SELECT disabled,allocation_version FROM users WHERE id=? AND role='member'`, id).Scan(&currentDisabled, &currentVersion)
+	err = tx.QueryRowContext(ctx, `SELECT disabled,allocation_version FROM users WHERE id=? AND role='member' AND deleted_at=''`, id).Scan(&currentDisabled, &currentVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrNotFound
 	}
@@ -442,7 +483,7 @@ func (s *Store) SetMemberDisabled(ctx context.Context, actor, id string, version
 		val = 1
 		action = "member.disable"
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE users SET disabled=?,allocation_version=allocation_version+1 WHERE id=? AND role='member' AND allocation_version=?`, val, id, version)
+	res, err := tx.ExecContext(ctx, `UPDATE users SET disabled=?,allocation_version=allocation_version+1 WHERE id=? AND role='member' AND deleted_at='' AND allocation_version=?`, val, id, version)
 	if err != nil {
 		return err
 	}
@@ -575,17 +616,24 @@ func (s *Store) createAndBindMemberSubTx(ctx context.Context, tx *sql.Tx, actor,
 	return subID, secret, nil
 }
 
-func (s *Store) OnboardMember(ctx context.Context, actor string, req subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error) {
-	var out subscription.MemberOnboardResponse
-	name, email := strings.TrimSpace(req.Username), strings.TrimSpace(req.Email)
+func validateMemberProfile(name, email string) error {
 	if name == "" || len(name) > 64 || strings.IndexFunc(name, unicode.IsControl) >= 0 || len(email) > 254 {
-		return out, auth.ErrInvalid
+		return auth.ErrInvalid
 	}
 	if email != "" {
 		a, err := mail.ParseAddress(email)
 		if err != nil || a.Address != email {
-			return out, auth.ErrInvalid
+			return auth.ErrInvalid
 		}
+	}
+	return nil
+}
+
+func (s *Store) OnboardMember(ctx context.Context, actor string, req subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error) {
+	var out subscription.MemberOnboardResponse
+	name, email := strings.TrimSpace(req.Username), strings.TrimSpace(req.Email)
+	if err := validateMemberProfile(name, email); err != nil {
+		return out, err
 	}
 	alloc := auth.AllocationInput{
 		RelayQuota:        req.RelayQuota,
@@ -667,7 +715,7 @@ func (s *Store) ActivateMemberSubscription(ctx context.Context, actor, memberID 
 	}
 	var username string
 	var disabled bool
-	err = tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member'`, memberID).Scan(&username, &disabled)
+	err = tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member' AND deleted_at=''`, memberID).Scan(&username, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, auth.ErrNotFound
 	}
@@ -706,7 +754,7 @@ func (s *Store) AddMemberGrant(ctx context.Context, actor, memberID string, ref 
 	}
 	var username string
 	var disabled bool
-	err = tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member'`, memberID).Scan(&username, &disabled)
+	err = tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member' AND deleted_at=''`, memberID).Scan(&username, &disabled)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, auth.ErrNotFound
 	}
@@ -852,7 +900,7 @@ func (s *Store) LockdownMemberSubscription(ctx context.Context, actor, memberID 
 	if err != nil {
 		return out, 0, err
 	}
-	if current.Version != version {
+	if current.Version != version || current.OwnerRetired {
 		return out, 0, subscription.ErrConflict
 	}
 

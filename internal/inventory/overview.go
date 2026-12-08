@@ -17,6 +17,8 @@ type OverviewAttention struct {
 	OccurredAt string `json:"occurred_at,omitempty"`
 }
 
+type OverviewLiveNode struct{ ID, Name, State string }
+
 type OverviewThroughput struct {
 	RXBytesPerSecond *float64 `json:"rx_bytes_per_second,omitempty"`
 	TXBytesPerSecond *float64 `json:"tx_bytes_per_second,omitempty"`

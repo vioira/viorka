@@ -23,7 +23,8 @@
 ```
 
 - `method` 必须在服务端 `browserOperations` 白名单内；服务端进程内直接调用对应的已注册处理器，完整复用角色检查、节点引擎授权、字段校验、审计来源 IP、并发版本冲突与幂等语义。
-- 证书列表、详情、授权、目标版本、节点核对和扫描器共用 8 个白名单操作。上传、预览及提交 PEM 经 REST。分发和核对的进度通过 `certificate.updated` 刷新，扫描及到期告警通过 `certificate.scan.completed`、`certificate.alerts.updated` 刷新。
+- 证书列表、详情、授权、目标版本、版本吊销、节点核对和扫描器均有对应的白名单操作。上传、预览及提交 PEM 经 REST。分发和核对的进度通过 `certificate.updated` 刷新，扫描及到期告警通过 `certificate.scan.completed`、`certificate.alerts.updated` 刷新。
+- 管理员订阅 `{"kind":"alert.delivery","all":true}` 接收渠道投递状态失效事件。重新读取通知设置可取得提交后的状态。
 - 失败响应的 `data` 为标准 `{"code","message"}` 错误对象；任务响应中的 `202` 表示已受理。无服务引用的证书可以设置目标版本，此时响应中下发节点数为零。
 - 断线、超时或取消不会撤销服务端已提交事务；客户端**不自动重发**在途请求，须通过任务状态或幂等键核对结果。
 

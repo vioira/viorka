@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -13,7 +14,7 @@ func TestSubscriptionTemplatesDefaultsAndReferences(t *testing.T) {
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	templates, err := s.SubscriptionTemplates(ctx, "admin")
-	if err != nil || len(templates) != len(subscription.Formats()) {
+	if err != nil || len(templates) != len(subscription.Formats())+3 {
 		t.Fatalf("defaults: %v %v", templates, err)
 	}
 	rules, err := s.SubscriptionRules(ctx, "admin")
@@ -35,6 +36,7 @@ func TestSubscriptionTemplatesDefaultsAndReferences(t *testing.T) {
 		}
 	}
 	var mihomo subscription.Template
+	reservedNodeName := regexp.MustCompile(`节点选择 \([0-9a-f]{8}\)`)
 	for _, template := range templates {
 		if template.ID == "mihomo" {
 			mihomo = template
@@ -45,6 +47,24 @@ func TestSubscriptionTemplatesDefaultsAndReferences(t *testing.T) {
 		}
 		if template.ID == "loon" && !strings.Contains(string(preview.Body), "chrome147") {
 			t.Fatal("Loon conditional replacement missing")
+		}
+		if strings.HasSuffix(template.ID, "-url-test") {
+			// Both the group membership and the actual proxy must use the same
+			// disambiguated tag when a service is named like the group.
+			node := subscription.ClientNode{ServiceRef: subscription.ServiceRef{NodeID: "node", EngineID: "engine", ServiceID: "service"}, Name: "节点选择", Protocol: "http", Host: "example.invalid", Port: 8080, Username: "user", Password: "example"}
+			output, err := subscription.RenderTemplate(ctx, template, 7890, []subscription.ClientNode{node}, subscription.TemplateRequest{})
+			if err != nil {
+				t.Fatalf("render routing preset %s: %v", template.ID, err)
+			}
+			groupType := "url-test"
+			if template.Format == subscription.SingBox {
+				groupType = "urltest"
+			}
+			rendered := string(output.Body)
+			name := reservedNodeName.FindString(rendered)
+			if template.References != 0 || !strings.Contains(rendered, groupType) || !strings.Contains(rendered, "home.arpa") || name == "" || strings.Count(rendered, name) != 2 || strings.Contains(rendered, "{{") {
+				t.Fatalf("invalid routing preset %s", template.ID)
+			}
 		}
 	}
 	_, token, err := createTestSub(ctx, s, "admin", edit)

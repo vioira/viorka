@@ -3,12 +3,14 @@ package alerts
 import (
 	"math"
 	"net/url"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 const Builtin = "node-offline"
@@ -38,10 +40,12 @@ type Rule struct {
 	Template      string   `json:"template"`
 }
 type Channel struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Kind   string `json:"kind" enum:"telegram,bark"`
-	Target string `json:"target"`
+	Proxy   string `json:"proxy,omitempty"`
+	TopicID int64  `json:"topic_id,omitempty"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind" enum:"telegram,bark"`
+	Target  string `json:"target"`
 }
 type Message struct {
 	Title string `json:"title"`
@@ -137,12 +141,12 @@ func (c Config) Validate() error {
 		channels[ch.ID] = true
 		switch ch.Kind {
 		case "telegram":
-			if !chatID.MatchString(ch.Target) {
+			if !chatID.MatchString(ch.Target) || ch.TopicID < 0 || ch.TopicID > 2147483647 || !v1.ValidUpdateProxy(ch.Proxy) || strings.Contains(strings.TrimPrefix(ch.Proxy, "https://"), "/") {
 				return auth.ErrInvalid
 			}
 		case "bark":
 			u, e := url.Parse(ch.Target)
-			if e != nil || len(ch.Target) > 512 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
+			if ch.Proxy != "" || ch.TopicID != 0 || e != nil || len(ch.Target) > 512 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || strings.ContainsAny(u.Path, "\\?#") || u.Path != "" && path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/") && u.Path != "/" {
 				return auth.ErrInvalid
 			}
 		default:

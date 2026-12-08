@@ -66,6 +66,8 @@ type MemberSubscription struct {
 	LastAccess *MemberAccessSummary `json:"last_access,omitempty"`
 }
 type MemberRelay struct {
+	EntryEngineID       string   `json:"-"`
+	SharedLanding       bool     `json:"-"`
 	ConnectionEngineID  string   `json:"connection_engine_id,omitempty"`
 	ID                  string   `json:"id"`
 	Name                string   `json:"name"`

@@ -306,7 +306,7 @@ function NodeCategoryEditor({
                   role="radio"
                   aria-checked={groupId === ''}
                   onClick={() => setGroupId('')}
-                  className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-(length:--text-xs) ${
+                  className={`flex w-full items-center justify-between rounded-(--radius-control) px-2.5 py-1.5 text-left text-(length:--text-xs) ${
                     groupId === ''
                       ? 'bg-(--accent-subtle) font-medium text-foreground'
                       : 'text-text-secondary hover:bg-surface-muted'
@@ -322,7 +322,7 @@ function NodeCategoryEditor({
                     role="radio"
                     aria-checked={groupId === g.id}
                     onClick={() => setGroupId(g.id)}
-                    className={`flex w-full items-center justify-between gap-2 rounded-lg px-2.5 py-1.5 text-left text-(length:--text-xs) ${
+                    className={`flex w-full items-center justify-between gap-2 rounded-(--radius-control) px-2.5 py-1.5 text-left text-(length:--text-xs) ${
                       groupId === g.id
                         ? 'bg-(--accent-subtle) font-medium text-foreground'
                         : 'text-foreground hover:bg-surface-muted'

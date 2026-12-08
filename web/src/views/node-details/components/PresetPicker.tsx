@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { Check, ChevronDown, ExternalLink, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { EngineRecord } from '@/api/engines';
@@ -10,7 +10,8 @@ import {
   transportLabel,
 } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
-import { Select } from '@/components/arc/select/select';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
+import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 
@@ -21,6 +22,7 @@ export type InboundCapabilities = Pick<
   | 'singbox_metering'
   | 'hysteria2_capable'
   | 'tuic_capable'
+  | 'ss_inbound_capable'
   | 'certificate_capable'
   | 'socks5_capable'
   | 'http_capable'
@@ -33,6 +35,8 @@ export function presetIssue(
   const issue = preset.reference_issues?.[engine];
   if (issue === '') {
     const p = preset.config.protocol;
+    if (p === 'shadowsocks' && !capabilities?.ss_inbound_capable)
+      return '节点未声明 Shadowsocks 入站能力，请检查 Agent 版本';
     if (isPlainProxy(p) && !capabilities?.[`${p}_capable`])
       return `节点未声明 ${protocolLabel(p)} 入站能力，请检查 Agent 版本`;
     if (
@@ -67,6 +71,9 @@ export default function PresetPicker({
 }) {
   const { toast } = useToastStack();
   const [items, setItems] = useState<ProtocolPreset[] | null>(null);
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const search = query.trim().toLowerCase();
   const [next, setNext] = useState('');
   const [loading, setLoading] = useState(true);
   const abort = useRef<AbortController | null>(null);
@@ -104,19 +111,27 @@ export default function PresetPicker({
   useEffect(() => {
     onResolve(selected);
   }, [selected, onResolve]);
-  // Resolve an existing reference even when it is on a later page.
+  // Both a saved reference and a text match may be on a later page.
   useEffect(() => {
-    if (value && items && !selected && next && !loading && !autoPages.current.has(next)) {
+    if (
+      ((value && !selected) || (open && search)) &&
+      items &&
+      next &&
+      !loading &&
+      !autoPages.current.has(next)
+    ) {
       autoPages.current.add(next);
       void load(next);
     }
-  }, [value, items, selected, next, loading, load]);
+  }, [value, items, selected, open, search, next, loading, load]);
   const issue = (preset: ProtocolPreset) =>
     presetIssue(preset, engine, capabilities) || selectionIssue?.(preset) || '';
   const status = selected
     ? issue(selected)
-    : value && items?.length !== 0
-      ? '引用配置尚未读取，请加载更多或刷新。'
+    : value
+      ? items === null || next || loading
+        ? '正在查找引用的配置，请稍后或刷新。'
+        : '引用的配置已不可用，请重新选择。'
       : '';
   const summary = selected
     ? [
@@ -128,6 +143,34 @@ export default function PresetPicker({
         .filter(Boolean)
         .join(' / ')
     : '';
+  const groups = new Map<string, ProtocolPreset[]>();
+  for (const preset of items ?? []) {
+    const config = preset.config;
+    const protocol = protocolLabel(config.protocol);
+    const searchable = [
+      config.name,
+      protocol,
+      transportLabel(config),
+      config.method,
+      config.security,
+      config.port,
+    ]
+      .join(' ')
+      .toLowerCase();
+    if (!searchable.includes(search)) continue;
+    const group = groups.get(protocol);
+    if (group) group.push(preset);
+    else groups.set(protocol, [preset]);
+  }
+  const triggerLabel =
+    selected?.config.name ??
+    (items === null
+      ? loading
+        ? '正在读取协议配置…'
+        : '协议配置尚未读取'
+      : items.length
+        ? '请选择协议配置'
+        : '尚无协议配置');
   return (
     <section className="min-w-0" aria-label="选择协议配置" aria-busy={loading}>
       <div className="mb-2 flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
@@ -142,33 +185,96 @@ export default function PresetPicker({
       </div>
       <div className="flex items-start gap-2">
         <div className="min-w-0 flex-1">
-          <Select
-            label="协议配置"
-            hideLabel
-            value={selected ? value : ''}
-            placeholder={
-              items === null
-                ? loading
-                  ? '正在读取协议配置…'
-                  : '协议配置尚未读取'
-                : items.length === 0
-                  ? '尚无协议配置'
-                  : '请选择协议配置'
-            }
-            disabled={items === null || items.length === 0}
-            options={(items ?? []).map((preset) => {
-              const reason = issue(preset);
-              return {
-                value: preset.id,
-                label: `${preset.config.name}（${protocolLabel(preset.config.protocol)} / ${transportLabel(preset.config)}）${reason ? ` 不可用：${reason}` : ''}`,
-                disabled: Boolean(reason),
-              };
-            })}
-            onValueChange={(id) => {
-              const preset = items?.find((item) => item.id === id);
-              if (preset && !issue(preset)) onSelect(preset);
+          <Popover
+            open={open}
+            onOpenChange={(visible) => {
+              setOpen(visible);
+              setQuery('');
             }}
-          />
+          >
+            <PopoverTrigger asChild>
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full min-w-0 justify-between!"
+                disabled={!items?.length}
+                aria-label={`协议配置，${triggerLabel}`}
+              >
+                <span className="min-w-0 truncate">{triggerLabel}</span>
+                <ChevronDown size={16} aria-hidden="true" className="shrink-0" />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              aria-label="选择协议配置"
+              className="w-[min(24rem,calc(100vw-20px))]! space-y-2"
+            >
+              <SearchField
+                label="搜索协议配置"
+                hideLabel
+                placeholder="搜索名称、协议或端口"
+                value={query}
+                onValueChange={setQuery}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') event.preventDefault();
+                }}
+              />
+              <div className="max-h-[min(45vh,var(--radix-popover-content-available-height))] space-y-2 overflow-y-auto overscroll-contain">
+                {Array.from(groups, ([protocol, presets]) => (
+                  <fieldset key={protocol} className="min-w-0">
+                    <legend className="px-2 text-(length:--text-xs) font-medium text-text-secondary">
+                      {protocol}
+                    </legend>
+                    {presets.map((preset) => {
+                      const reason = issue(preset);
+                      return (
+                        <Button
+                          key={preset.id}
+                          type="button"
+                          variant="ghost"
+                          className="h-auto! w-full min-w-0 justify-start! text-left whitespace-normal!"
+                          disabled={Boolean(reason)}
+                          aria-pressed={value === preset.id}
+                          onClick={() => {
+                            onSelect(preset);
+                            setOpen(false);
+                            setQuery('');
+                          }}
+                        >
+                          <span className="min-w-0 flex-1 wrap-anywhere">
+                            <span className="block">{preset.config.name}</span>
+                            <span className="block text-(length:--text-xs) text-text-secondary tabular-nums">
+                              {reason || `${transportLabel(preset.config)} / ${preset.config.port}`}
+                            </span>
+                          </span>
+                          {value === preset.id && <Check size={16} aria-hidden="true" />}
+                        </Button>
+                      );
+                    })}
+                  </fieldset>
+                ))}
+                {groups.size === 0 && (
+                  <p role="status" className="px-2 text-(length:--text-sm) text-text-secondary">
+                    {loading
+                      ? '正在搜索配置…'
+                      : next
+                        ? '已读取的配置中没有匹配项。'
+                        : '没有匹配的协议配置。'}
+                  </p>
+                )}
+                {next && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    loading={loading}
+                    onClick={() => load(next)}
+                  >
+                    加载更多配置
+                  </Button>
+                )}
+              </div>
+            </PopoverContent>
+          </Popover>
         </div>
         <Tooltip content="刷新配置">
           <Button
@@ -199,25 +305,10 @@ export default function PresetPicker({
           <span className="sr-only">（在新标签页打开）</span>
         </Link>
       )}
-      {(status || next) && (
-        <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
-          {status && (
-            <p className="min-w-0 text-(length:--text-xs) text-text-secondary" role="status">
-              {status}
-            </p>
-          )}
-          {next && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={loading}
-              onClick={() => load(next)}
-            >
-              加载更多配置
-            </Button>
-          )}
-        </div>
+      {status && (
+        <p className="mt-2 min-w-0 text-(length:--text-xs) text-text-secondary" role="status">
+          {status}
+        </p>
       )}
     </section>
   );

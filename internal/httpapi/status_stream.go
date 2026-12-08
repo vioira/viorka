@@ -397,10 +397,14 @@ func (a *api) runStatusBroadcast(ctx context.Context, repo statusRepository, b *
 				feed = nil
 				continue
 			}
-			for id, change := range dirty {
-				read, cancel := context.WithTimeout(ctx, 8*time.Second)
-				node, err := a.readChangedStatusNode(read, repo, feed.nodes[id], change, time.Now().UTC())
-				cancel()
+			read, cancel := context.WithTimeout(ctx, 8*time.Second)
+			err := a.refreshStatusSources(read, repo, feed, dirty, time.Now().UTC())
+			cancel()
+			if err != nil {
+				return err
+			}
+			for id := range dirty {
+				node, err := a.projectStatusNode(feed.nodes[id].source)
 				if err != nil {
 					return err
 				}

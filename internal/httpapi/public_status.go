@@ -2,8 +2,10 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"slices"
+	"sync"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -22,14 +24,16 @@ type statusRepository interface {
 	CategoryCatalog(context.Context) (inventory.CategoryCatalog, error)
 	SaveCategories(context.Context, string, inventory.CategoryCatalog) error
 	AssignCategories(context.Context, string, inventory.CategoryAssignment) error
-	StatusLifetime(context.Context, string, time.Time) (*inventory.TrafficLifetime, error)
-	TelemetrySettings(context.Context, string) (v1.TelemetrySettings, error)
+	StatusNodeData(context.Context, []inventory.PublishedNode, time.Time) (map[string]inventory.StatusNodeData, error)
+	StatusLifetimes(context.Context, []string, time.Time) (map[string]*inventory.TrafficLifetime, error)
+	PublicHistoryProbes(context.Context, string, int64) (*v1.TelemetryTCPProbeSettings, error)
 }
 type StatusPage struct {
-	At    time.Time               `json:"at"`
-	Nodes []StatusNode            `json:"nodes"`
-	Rates inventory.ExchangeRates `json:"rates"`
-	Live  bool                    `json:"live"`
+	ShowBilling bool                    `json:"show_billing"`
+	At          time.Time               `json:"at"`
+	Nodes       []StatusNode            `json:"nodes"`
+	Rates       inventory.ExchangeRates `json:"rates"`
+	Live        bool                    `json:"live"`
 }
 
 // overview projects the shared snapshot without mutating the node-detail feed.
@@ -51,7 +55,54 @@ type StatusDirectoryNode struct {
 	Subdivision string `json:"subdivision,omitempty"`
 	City        string `json:"city,omitempty"`
 }
+type historyCacheKey struct {
+	node        string
+	duration    time.Duration
+	publication int64
+	probes      string
+}
+type historyCacheEntry struct {
+	at   time.Time
+	body json.RawMessage
+}
+type publicHistoryCache struct {
+	mu      sync.Mutex
+	entries map[historyCacheKey]historyCacheEntry
+}
+
+func (c *publicHistoryCache) get(key historyCacheKey, now time.Time) json.RawMessage {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if v, ok := c.entries[key]; ok && now.Sub(v.at) < 15*time.Second {
+		return v.body
+	}
+	return nil
+}
+func (c *publicHistoryCache) put(key historyCacheKey, now time.Time, body json.RawMessage) {
+	// The anonymous cache retains at most 8 MiB of serialized history.
+	if len(body) > 512<<10 {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[historyCacheKey]historyCacheEntry)
+	}
+	if len(c.entries) >= 16 {
+		var oldest historyCacheKey
+		var at time.Time
+		for k, v := range c.entries {
+			if at.IsZero() || v.at.Before(at) {
+				oldest, at = k, v.at
+			}
+		}
+		delete(c.entries, oldest)
+	}
+	c.entries[key] = historyCacheEntry{now, body}
+}
+
 type statusCache struct {
+	history           publicHistoryCache
 	live              statusAudience
 	build             chan struct{}
 	readers           chan struct{}
@@ -246,21 +297,19 @@ func (a *api) statusHistory(w http.ResponseWriter, r *http.Request, repo statusR
 		return
 	}
 	ctx := r.Context()
-	p, err := repo.StatusPublication(ctx)
+	publication, _, on, err := repo.StatusVersion(ctx)
 	if err != nil {
 		problem(w, err)
 		return
 	}
-	id := r.PathValue("id")
-	public := false
-	for _, n := range p.Nodes {
-		if n.ID == id {
-			public = p.Enabled
-			break
-		}
-	}
-	if !public {
+	if !on {
 		problem(w, auth.ErrNotFound)
+		return
+	}
+	id := r.PathValue("id")
+	probes, err := repo.PublicHistoryProbes(ctx, id, publication)
+	if err != nil {
+		problem(w, err)
 		return
 	}
 	duration, period, probe := time.Hour, 30, 60
@@ -289,32 +338,43 @@ func (a *api) statusHistory(w http.ResponseWriter, r *http.Request, repo statusR
 		return
 	}
 	now := time.Now().UTC()
-	end := time.Unix(now.Unix()/int64(period)*int64(period), 0).UTC()
-	start := end.Add(-duration)
-	buckets, err := a.History.MetricHistory(ctx, id, start, end, period)
+	config, err := json.Marshal(probes)
 	if err != nil {
 		problem(w, err)
 		return
 	}
-	_, charts := monitoring.NewMetricTrendWindows(buckets, start, end)
-	cfg, err := repo.TelemetrySettings(ctx, id)
-	if err != nil {
-		problem(w, err)
-		return
-	}
-	history, err := a.TCPHistory.TCPProbeHistory(ctx, id, configuredTCPProbeTargets(cfg.TcpProbe), now.Add(-duration), now, now, probe)
-	if err != nil {
-		problem(w, err)
-		return
+	key := historyCacheKey{id, duration, publication, string(config)}
+	body := a.status.history.get(key, now)
+	if body == nil {
+		end := time.Unix(now.Unix()/int64(period)*int64(period), 0).UTC()
+		start := end.Add(-duration)
+		buckets, err := a.History.MetricHistory(ctx, id, start, end, period)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		_, charts := monitoring.NewMetricTrendWindows(buckets, start, end)
+		history, err := a.TCPHistory.TCPProbeHistory(ctx, id, configuredTCPProbeTargets(probes), now.Add(-duration), now, now, probe)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		body, err = json.Marshal(StatusHistory{charts, statusLines(probes, history, nil), now.Add(-duration), now, probe})
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		a.status.history.put(key, now, body)
 	}
 	rev, _, enabled, err := repo.StatusVersion(ctx)
 	if err != nil {
 		problem(w, err)
 		return
 	}
-	if !enabled || rev != p.Revision {
+	if !enabled || rev != publication {
 		problem(w, auth.ErrNotFound)
 		return
 	}
-	writeJSON(w, 200, StatusHistory{charts, statusLines(cfg.TcpProbe, history, nil), now.Add(-duration), now, probe})
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	_, _ = w.Write(body)
 }

@@ -36,7 +36,7 @@ export function GitHubProxyFields({
   return (
     <>
       <Select
-        label="GitHub 下载代理"
+        label={update ? 'Agent 与引擎下载代理' : 'GitHub 下载代理'}
         placeholder="尚未读取"
         disabled={disabled}
         options={options}

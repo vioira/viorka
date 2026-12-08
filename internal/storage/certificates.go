@@ -322,6 +322,54 @@ func (s *Store) UploadCertificateVersion(ctx context.Context, actor, id string, 
 	}
 	return s.finishCertificate(ctx, tx, actor, id, "certificate.upload", changes...)
 }
+func (s *Store) RevokeCertificateVersion(ctx context.Context, actor, id string, version int64) (proxy.CertificateDetail, error) {
+	var out proxy.CertificateDetail
+	if version < 1 || version > 1<<53-1 {
+		return out, auth.ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return out, err
+	}
+	defer tx.Rollback()
+	if _, err = certificateRole(ctx, tx, actor, true); err != nil {
+		return out, err
+	}
+	var revoked string
+	if err = tx.QueryRowContext(ctx, `SELECT revoked_at FROM certificate_versions WHERE certificate_id=? AND version=?`, id, version).Scan(&revoked); err != nil {
+		return out, certNotFound(err)
+	}
+	if revoked != "" {
+		return readCertificateDetail(ctx, tx, id, actor, true)
+	}
+	// Every future sync carries the entire list; preserve the wire bound.
+	var count int
+	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM certificate_versions WHERE certificate_id=? AND revoked_at!=''`, id).Scan(&count); err != nil {
+		return out, err
+	}
+	if count >= 1024 {
+		return out, auth.ErrConflict
+	}
+	stamp := now()
+	if _, err = tx.ExecContext(ctx, `UPDATE certificate_versions SET revoked_at=? WHERE certificate_id=? AND version=?`, stamp, id, version); err != nil {
+		return out, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE certificates SET updated_at=? WHERE id=?`, stamp, id); err != nil {
+		return out, err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state='failed',last_error_code=?,last_error_message=?,next_retry_at='',updated_at=? WHERE certificate_id=? AND desired_version=? AND active_task_id='' AND state!='restore_pending'`, string(proxy.CertRevoked), proxy.CertRevoked.Message(), stamp, id, version); err != nil {
+		return out, err
+	}
+	if err = audit(ctx, tx, actor, "certificate.version.revoke", "certificate", id, map[string]any{"version": version}); err != nil {
+		return out, err
+	}
+	out, err = readCertificateDetail(ctx, tx, id, actor, true)
+	if err != nil {
+		return out, err
+	}
+	return out, s.commitChanges(tx, certChanged(id))
+}
+
 func (s *Store) SetCertificateGrants(ctx context.Context, actor, id string, nodes []string) (proxy.CertificateDetail, error) {
 	var out proxy.CertificateDetail
 	if nodes == nil {

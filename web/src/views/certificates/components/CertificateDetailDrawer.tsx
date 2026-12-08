@@ -14,6 +14,7 @@ import {
   formatShortDate,
   getCertificate,
   reconcileCertificateNode,
+  revokeCertificateVersion,
   setCertificateGrants,
   shortFingerprint,
 } from '@/api/certificates';
@@ -57,6 +58,10 @@ export default function CertificateDetailDrawer({
   const [deploying, setDeploying] = useState(false);
   const [reconcilingNode, setReconcilingNode] = useState<string | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [revokeVersion, setRevokeVersion] = useState<number | null>(null);
+  const revokeTrigger = useRef<HTMLButtonElement | null>(null);
+  const versionsHeading = useRef<HTMLHeadingElement | null>(null);
+  const [revoking, setRevoking] = useState(false);
   const [confirmDeploy, setConfirmDeploy] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const controllerRef = useRef<AbortController | null>(null);
@@ -126,6 +131,7 @@ export default function CertificateDetailDrawer({
 
   useEffect(() => {
     setGrantEdits({});
+    setRevokeVersion(null);
     if (!certificateId) {
       controllerRef.current?.abort();
       setConfirmDelete(false);
@@ -219,6 +225,30 @@ export default function CertificateDetailDrawer({
     }
   }
 
+  async function handleRevoke() {
+    if (!cert || !canManage || revokeVersion === null || revoking) return;
+    setRevoking(true);
+    try {
+      setDetail(await revokeCertificateVersion(cert.id, revokeVersion, session));
+      setRevokeVersion(null);
+      onChanged();
+      toast({
+        id: `cert-revoked-${cert.id}`,
+        type: 'success',
+        title: `已吊销证书版本 v${revokeVersion}`,
+      });
+    } catch (error) {
+      toast({
+        id: `cert-revoke-error-${cert.id}`,
+        type: 'error',
+        title: '未能吊销证书版本',
+        description: error instanceof Error ? error.message : '请刷新后重试。',
+      });
+    } finally {
+      setRevoking(false);
+    }
+  }
+
   async function handleDeployAll() {
     if (!cert || !canManage || deploying) return;
     setDeploying(true);
@@ -301,6 +331,7 @@ export default function CertificateDetailDrawer({
   const canDeploy = Boolean(
     canManage &&
       cert &&
+      !cert.latest_revoked &&
       (cert.referenced_service_count > 0 || cert.target_version < cert.latest_version),
   );
 
@@ -309,7 +340,7 @@ export default function CertificateDetailDrawer({
       <Drawer
         open={certificateId !== null}
         onOpenChange={(open) => {
-          if (!open) onClose();
+          if (!open && revokeVersion === null && !confirmDeploy && !confirmDelete) onClose();
         }}
       >
         <DrawerContent
@@ -654,7 +685,11 @@ export default function CertificateDetailDrawer({
 
               {/* Version history */}
               <section aria-label="版本历史" className="space-y-2.5">
-                <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
+                <h3
+                  tabIndex={-1}
+                  ref={versionsHeading}
+                  className="text-(length:--text-xs) font-medium text-text-secondary"
+                >
                   版本历史（{active.versions.length}）
                 </h3>
                 <div className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background text-(length:--text-xs)">
@@ -675,7 +710,7 @@ export default function CertificateDetailDrawer({
                           </Badge>
                           {ver.revoked && (
                             <Badge size="sm" tone="danger">
-                              已撤销
+                              已吊销
                             </Badge>
                           )}
                           <span className="font-mono text-foreground">
@@ -691,9 +726,24 @@ export default function CertificateDetailDrawer({
                           ，入库时间 {formatShortDate(ver.created_at)}
                         </p>
                       </div>
-                      <span className="font-mono text-text-secondary">
-                        到期 {formatCalendarDate(ver.not_after)}
-                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-text-secondary">
+                          到期 {formatCalendarDate(ver.not_after)}
+                        </span>
+                        {canManage && !ver.revoked && (
+                          <Button
+                            variant="secondary"
+                            size="sm"
+                            onClick={(event) => {
+                              revokeTrigger.current = event.currentTarget;
+                              setRevokeVersion(ver.version);
+                            }}
+                            aria-label={`吊销证书版本 v${ver.version}`}
+                          >
+                            吊销版本
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   ))}
                 </div>
@@ -702,6 +752,50 @@ export default function CertificateDetailDrawer({
           )}
         </DrawerContent>
       </Drawer>
+
+      <Dialog
+        open={revokeVersion !== null}
+        onOpenChange={(open) => {
+          if (!open && !revoking) setRevokeVersion(null);
+        }}
+      >
+        <DialogContent
+          title="吊销证书版本"
+          onKeyDown={(event) => {
+            // The confirmation can receive focus before Radix registers it above the drawer.
+            if (event.key === 'Escape' && !revoking) {
+              event.preventDefault();
+              setRevokeVersion(null);
+            }
+          }}
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            const button = revokeTrigger.current;
+            (button?.isConnected ? button : versionsHeading.current)?.focus();
+          }}
+          description={`吊销「${cert?.name ?? ''}」v${revokeVersion} 后，面板将永久禁止分发此版本。已运行的服务需要另行部署有效证书。`}
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={revoking}
+                onClick={() => setRevokeVersion(null)}
+              >
+                取消
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={revoking}
+                onClick={() => void handleRevoke()}
+              >
+                确认吊销
+              </Button>
+            </>
+          }
+        />
+      </Dialog>
 
       <Dialog
         open={confirmDeploy}

@@ -151,7 +151,7 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 	return s.commitChanges(tx, changes...)
 }
 func (s *Store) Notifications(ctx context.Context, user string) ([]settings.Notification, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT n.id,n.node_id,n.created_at,n.title,n.event_kind,n.message,EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=?) FROM notifications n ORDER BY n.created_at DESC,n.id DESC LIMIT 100`, user)
+	rows, e := s.db.QueryContext(ctx, `SELECT n.id,n.node_id,node.name,n.created_at,n.title,n.event_kind,n.message,EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=?) FROM notifications n JOIN nodes node ON node.id=n.node_id ORDER BY n.created_at DESC,n.id DESC LIMIT 100`, user)
 	if e != nil {
 		return nil, e
 	}
@@ -159,7 +159,7 @@ func (s *Store) Notifications(ctx context.Context, user string) ([]settings.Noti
 	items := []settings.Notification{}
 	for rows.Next() {
 		var v settings.Notification
-		if e = rows.Scan(&v.ID, &v.NodeID, &v.CreatedAt, &v.Title, &v.EventKind, &v.Message, &v.Read); e != nil {
+		if e = rows.Scan(&v.ID, &v.NodeID, &v.NodeName, &v.CreatedAt, &v.Title, &v.EventKind, &v.Message, &v.Read); e != nil {
 			return nil, e
 		}
 		items = append(items, v)

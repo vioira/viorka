@@ -125,3 +125,27 @@ func TestRestoreEngineCacheWithLegacyAssets(t *testing.T) {
 	}
 	t.Fatal("missing bundled musl asset")
 }
+
+func TestPartialCatalogRefreshKeepsVerifiedVersions(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "releases.json")
+	c := NewEngineCatalog(path)
+	c.client.Transport = catalogTransport(func(r *http.Request) (*http.Response, error) {
+		if strings.Contains(r.URL.Path, "/Xray-core/") {
+			return nil, errors.New("repository unavailable")
+		}
+		body := "[]"
+		if strings.Contains(r.URL.Path, "/sing-box/") {
+			body = `[{"tag_name":"v1.14.9","assets":[{"name":"sing-box-1.14.9-linux-amd64.tar.gz","digest":"sha256:` + strings.Repeat("a", 64) + `"}]}]`
+		}
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	if err := c.Refresh(t.Context()); !errors.Is(err, ErrPartialReleaseCatalog) {
+		t.Fatal(err)
+	}
+	for _, catalog := range []*EngineCatalog{c, NewEngineCatalog(path)} {
+		view := catalog.ForNode(v1.EnginePlatform{Arch: "amd64"})
+		if !slices.Equal(view.UnavailableEngines, []string{"xray"}) || !slices.Contains(view.Items[0].Versions, "1.14.9") || !slices.Contains(view.Items[1].Versions, v1.EngineMinimumVersion("xray")) {
+			t.Fatal(view)
+		}
+	}
+}

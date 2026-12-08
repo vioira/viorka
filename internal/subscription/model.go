@@ -6,17 +6,19 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"unicode"
 )
 
 var (
-	ErrInvalid     = errors.New("invalid subscription")
-	ErrConflict    = errors.New("subscription conflict")
-	ErrForbidden   = errors.New("subscription forbidden")
-	ErrNotFound    = errors.New("subscription not found")
-	ErrUnsupported = errors.New("unsupported subscription client")
-	ErrTemplate    = errors.New("subscription template failed")
-	ErrNoServices  = errors.New("no eligible subscription services")
+	ErrInvalid        = errors.New("invalid subscription")
+	ErrConflict       = errors.New("subscription conflict")
+	ErrForbidden      = errors.New("subscription forbidden")
+	ErrNotFound       = errors.New("subscription not found")
+	ErrUnsupported    = errors.New("unsupported subscription client")
+	ErrTemplate       = errors.New("subscription template failed")
+	ErrNoServices     = errors.New("no eligible subscription services")
+	ErrSingBoxVersion = fmt.Errorf("sing-box core version missing or too old: %w", ErrNoServices)
 
 	ErrDedicatedServiceAssigned = fmt.Errorf("dedicated proxy service already assigned: %w", ErrConflict)
 )
@@ -97,18 +99,19 @@ type AccessSummary struct {
 	Result string `json:"result"`
 }
 type Subscription struct {
-	LastAccess *AccessSummary `json:"last_access,omitempty"`
-	ID         string         `json:"id"`
-	UserID     string         `json:"user_id"`
-	Name       string         `json:"name"`
-	OwnerID    string         `json:"owner_id"`
-	CreatedAt  string         `json:"created_at"`
-	UpdatedAt  string         `json:"updated_at"`
-	RuleIDs    []string       `json:"rule_ids"`
-	Services   []ServiceView  `json:"services"`
-	Port       int            `json:"mihomo_port" minimum:"1" maximum:"65535"`
-	Version    int64          `json:"version"`
-	Revoked    bool           `json:"revoked"`
+	LastAccess   *AccessSummary `json:"last_access,omitempty"`
+	ID           string         `json:"id"`
+	UserID       string         `json:"user_id"`
+	Name         string         `json:"name"`
+	OwnerID      string         `json:"owner_id"`
+	OwnerRetired bool           `json:"-"`
+	CreatedAt    string         `json:"created_at"`
+	UpdatedAt    string         `json:"updated_at"`
+	RuleIDs      []string       `json:"rule_ids"`
+	Services     []ServiceView  `json:"services"`
+	Port         int            `json:"mihomo_port" minimum:"1" maximum:"65535"`
+	Version      int64          `json:"version"`
+	Revoked      bool           `json:"revoked"`
 }
 
 type Edit struct {
@@ -226,7 +229,7 @@ func ValidateRule(v RuleEdit) error {
 		switch c.Kind {
 		case "contains":
 		case "regex":
-			if _, err := regexp.Compile("(?i)" + c.Pattern); err != nil {
+			if _, err := matchPattern(c.Pattern); err != nil {
 				return fmt.Errorf("%w: invalid expression", ErrInvalid)
 			}
 		default:
@@ -264,6 +267,31 @@ func ValidateEdit(v Edit) error {
 	return nil
 }
 
+// Rules can be edited at runtime. Bound the cache by distinct patterns across all revisions.
+var matchPatterns = struct {
+	sync.Mutex
+	values map[string]*regexp.Regexp
+	ring   [256]string
+	next   int
+}{values: make(map[string]*regexp.Regexp)}
+
+func matchPattern(pattern string) (*regexp.Regexp, error) {
+	matchPatterns.Lock()
+	defer matchPatterns.Unlock()
+	if rx := matchPatterns.values[pattern]; rx != nil {
+		return rx, nil
+	}
+	rx, err := regexp.Compile("(?i)" + pattern)
+	if err != nil {
+		return nil, err
+	}
+	delete(matchPatterns.values, matchPatterns.ring[matchPatterns.next])
+	matchPatterns.ring[matchPatterns.next] = pattern
+	matchPatterns.next = (matchPatterns.next + 1) % len(matchPatterns.ring)
+	matchPatterns.values[pattern] = rx
+	return rx, nil
+}
+
 // SelectFormat expects rules in their persisted priority order. An explicit
 // format overrides the User-Agent, but only if an enabled selected rule allows
 // that format. User-Agent is not an authentication or device identity signal.
@@ -292,7 +320,7 @@ func SelectFormat(rules []Rule, userAgent, format string) (string, string, error
 			case "contains":
 				matched = strings.Contains(strings.ToLower(userAgent), strings.ToLower(c.Pattern))
 			case "regex":
-				rx, err := regexp.Compile("(?i)" + c.Pattern)
+				rx, err := matchPattern(c.Pattern)
 				if err != nil {
 					return "", "", fmt.Errorf("%w: stored expression is invalid", ErrInvalid)
 				}

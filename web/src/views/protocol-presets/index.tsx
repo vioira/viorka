@@ -20,6 +20,9 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import Pagination from '@/components/pagination';
+import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+
 import PresetInspectorDrawer from './components/PresetInspectorDrawer';
 
 type CompatibilityFilter = 'all' | 'referenceable' | 'archived';
@@ -40,12 +43,9 @@ type PresetRow = {
 export default function ProtocolPresetsPage() {
   const session = useOutletContext<Session>();
   const navigate = useNavigate();
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [items, setItems] = useState<ProtocolPreset[] | null>(null);
-  const [next, setNext] = useState('');
-  const [loading, setLoading] = useState(true);
   const [query, setQuery] = useState('');
   const [compat, setCompat] = useState<CompatibilityFilter>('all');
   const [inspecting, setInspecting] = useState<ProtocolPreset | null>(null);
@@ -55,39 +55,32 @@ export default function ProtocolPresetsPage() {
   );
   const [copyName, setCopyName] = useState('');
   const [saving, setSaving] = useState(false);
-  const controller = useRef<AbortController | null>(null);
   const focusRef = useRef<HTMLElement | null>(null);
 
-  const load = useCallback(
-    async (after = '') => {
-      controller.current?.abort();
-      const abort = new AbortController();
-      controller.current = abort;
-      setLoading(true);
-      try {
-        const result = await listProtocolPresets(after, abort.signal);
-        if (abort.signal.aborted) return;
-        setItems((previous) => (after ? [...(previous ?? []), ...result.items] : result.items));
-        setNext(result.next_cursor);
-      } catch (error) {
-        if (!abort.signal.aborted)
-          toast({
-            id: 'presets-load',
-            type: 'error',
-            title: '未能读取协议配置',
-            description: error instanceof Error ? error.message : '请刷新列表重试。',
-          });
-      } finally {
-        if (!abort.signal.aborted) setLoading(false);
-      }
-    },
-    [toast],
+  const fetchItems = useCallback(
+    async (after: string, signal: AbortSignal, limit: number) =>
+      (await listProtocolPresets(after, signal, limit)).items,
+    [],
   );
-
+  const list = useCursorList({
+    enabled: true,
+    defaultPageSize: 50,
+    fetchItems,
+    errorMessage: '请刷新列表重试。',
+  });
+  const { loading, refresh: load } = list;
+  const items = list.loaded ? list.items : null;
   useEffect(() => {
-    void load();
-    return () => controller.current?.abort();
-  }, [load]);
+    if (list.error)
+      toast({
+        id: 'presets-load',
+        type: 'error',
+        title: '未能读取协议配置',
+        description: list.error,
+        action: { label: '重新加载', onClick: list.retry },
+      });
+    else dismiss('presets-load');
+  }, [list.error, list.retry, toast, dismiss]);
 
   const allRows = useMemo<PresetRow[]>(
     () =>
@@ -166,7 +159,7 @@ export default function ProtocolPresetsPage() {
         title: action.kind === 'copy' ? '已复制预设' : '已删除预设',
       });
       setAction(null);
-      await load();
+      await load(true);
     } catch (err) {
       toast({
         id: 'preset-action-failed',
@@ -191,8 +184,8 @@ export default function ProtocolPresetsPage() {
           <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
             <SearchField
               hideLabel
-              label="搜索协议配置"
-              placeholder="名称、协议、端口或参数"
+              label="搜索本页协议配置"
+              placeholder="本页名称、协议、端口或参数"
               value={query}
               onValueChange={setQuery}
             />
@@ -209,7 +202,12 @@ export default function ProtocolPresetsPage() {
           />
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
-          <Button loading={loading} variant="secondary" disabled={loading} onClick={() => load()}>
+          <Button
+            loading={loading}
+            variant="secondary"
+            disabled={loading}
+            onClick={() => void load()}
+          >
             <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
             刷新列表
           </Button>
@@ -233,7 +231,7 @@ export default function ProtocolPresetsPage() {
               headingLevel={3}
               compact
               variant={hasFilter ? 'no-results' : 'empty'}
-              title={items.length ? '没有匹配的协议配置' : '尚未添加协议配置'}
+              title={items.length || list.page > 1 ? '本页没有匹配的协议配置' : '尚未添加协议配置'}
               action={
                 hasFilter ? (
                   <Button
@@ -369,12 +367,19 @@ export default function ProtocolPresetsPage() {
           </div>
         )}
 
-        {next && (
-          <div className="flex justify-center pt-2">
-            <Button variant="secondary" disabled={loading} onClick={() => load(next)}>
-              加载更多配置
-            </Button>
-          </div>
+        {(list.hasNext || list.page > 1) && (
+          <Pagination
+            label="协议配置分页"
+            page={list.page}
+            hasNext={list.hasNext}
+            onPageChange={list.goToPage}
+            busy={list.loading}
+            pageSize={{
+              value: list.pageSize,
+              options: cursorListPageSizes,
+              onChange: list.changePageSize,
+            }}
+          />
         )}
       </section>
 

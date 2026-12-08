@@ -71,7 +71,7 @@ func (s *Store) TransferSubscriptionOwners(ctx context.Context, actor, source, r
 		return 0, err
 	}
 	var exists bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role!='member')`, source).Scan(&exists); err != nil {
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND deleted_at='' AND role!='member')`, source).Scan(&exists); err != nil {
 		return 0, err
 	}
 	if !exists {

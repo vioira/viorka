@@ -77,7 +77,7 @@ const BORDER = 2;
 /** A swipe this far right has faded most of the way out. */
 const SWIPE_FADE = 280;
 const EMPTY: ToastRecord[] = [];
-const typeLabels: Record<ToastType, string> = { success: "Success", info: "Info", warning: "Warning", error: "Error", loading: "In progress" };
+const typeLabels: Record<ToastType, string> = { success: "成功", info: "提示", warning: "警告", error: "错误", loading: "处理中" };
 const icons = { success: CircleCheck, info: Info, warning: TriangleAlert, error: CircleX };
 
 const standard = [...motionTokens.ease.standard] as [number, number, number, number];
@@ -163,7 +163,7 @@ const ToastStackContext = createContext<ToastStore | null>(null);
 
 function useStore() {
   const store = useContext(ToastStackContext);
-  if (!store) throw new Error("Render toast stack consumers inside <ToastStackProvider>.");
+  if (!store) throw new Error("通知组件需要挂载在 ToastStackProvider 内。");
   return store;
 }
 
@@ -374,7 +374,7 @@ function ToastItem({ toast, target, stackDirection, expanded, front, hidden, pau
           </AnimatePresence>
         </span>
         <div className={styles.copy}>
-          <span className={styles.srOnly}>{typeLabels[toast.type]}: </span>
+          <span className={styles.srOnly}>{typeLabels[toast.type]}，</span>
           <span className={styles.title}><AnimatePresence mode="popLayout" initial={false}><Swap key={toast.title} className={styles.line} {...swap}>{toast.title}</Swap></AnimatePresence></span>
           <AnimatePresence mode="popLayout" initial={false}>{toast.description ? <Swap key={toast.description} className={styles.description} {...swap}>{toast.description}</Swap> : null}</AnimatePresence>
         </div>
@@ -384,7 +384,7 @@ function ToastItem({ toast, target, stackDirection, expanded, front, hidden, pau
             <button type="button" className={styles.action} onClick={runAction}>{toast.action.label}</button>
           </motion.div> : null}
         </AnimatePresence>
-        <button ref={closeRef} type="button" className={styles.close} aria-label="Dismiss notification" onClick={() => store.dismiss(id)}>
+        <button ref={closeRef} type="button" className={styles.close} aria-label="关闭通知" onClick={() => store.dismiss(id)}>
           <X width={16} height={16} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </motion.div>
@@ -392,7 +392,7 @@ function ToastItem({ toast, target, stackDirection, expanded, front, hidden, pau
   </motion.li>;
 }
 
-export function ToastStack({ label = "Notifications", position = "bottom-right", contained = false, visibleToasts = 3, hotkey = true, className }: ToastStackProps) {
+export function ToastStack({ label = "通知", position = "bottom-right", contained = false, visibleToasts = 3, hotkey = true, className }: ToastStackProps) {
   const store = useStore();
   const toasts = useSyncExternalStore(store.subscribe, store.getSnapshot, getServerSnapshot);
   const reduce = !!useReducedMotion();

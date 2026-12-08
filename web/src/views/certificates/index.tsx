@@ -24,7 +24,9 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import DataTable, { type DataColumn } from '@/components/data-table';
+import Pagination from '@/components/pagination';
 import { useServerEvent } from '@/hooks/realtime';
+import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
 import CertificateDetailDrawer from './components/CertificateDetailDrawer';
 import CertificateUploadDialog from './components/CertificateUploadDialog';
 import ScannerSettingsDialog from './components/ScannerSettingsDialog';
@@ -46,13 +48,8 @@ type CertificateRow = {
 
 export default function CertificatesPage() {
   const session = useOutletContext<Session>();
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
   const isAdmin = session.user.role === 'admin';
-
-  const [items, setItems] = useState<CertificateSummary[] | null>(null);
-  const [nextCursor, setNextCursor] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [loadError, setLoadError] = useState('');
 
   const [scanner, setScanner] = useState<CertificateScannerStatus | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -77,7 +74,6 @@ export default function CertificatesPage() {
   }>({ open: false, mode: 'create', target: null });
   const [scannerOpen, setScannerOpen] = useState(false);
 
-  const listAbortRef = useRef<AbortController | null>(null);
   const scannerAbortRef = useRef<AbortController | null>(null);
   const nodesAbortRef = useRef<AbortController | null>(null);
   const focusRef = useRef<HTMLElement[]>([]);
@@ -92,45 +88,41 @@ export default function CertificatesPage() {
       focusRef.current.push(document.activeElement);
   }, []);
 
-  const loadCertificates = useCallback(
-    async (after = '') => {
-      listAbortRef.current?.abort();
-      const abort = new AbortController();
-      listAbortRef.current = abort;
-      setLoading(true);
-      if (!after) setNextCursor('');
-      try {
-        const result = await listCertificates(
-          {
-            after,
-            limit: 50,
-            query: search,
-            source: sourceFilter === 'all' ? '' : sourceFilter,
-            status: statusFilter === 'all' ? '' : statusFilter,
-          },
-          abort.signal,
-        );
-        if (abort.signal.aborted) return;
-        setItems((previous) => (after ? [...(previous ?? []), ...result.items] : result.items));
-        setNextCursor(result.next_cursor);
-        setLoadError('');
-      } catch (error) {
-        if (!abort.signal.aborted) {
-          const message = error instanceof Error ? error.message : '请刷新证书列表重试。';
-          setLoadError(message);
-          toast({
-            id: 'certificates-load',
-            type: 'error',
-            title: '未能读取证书列表',
-            description: message,
-          });
-        }
-      } finally {
-        if (!abort.signal.aborted) setLoading(false);
-      }
+  const fetchPage = useCallback(
+    async (after: string, signal: AbortSignal, limit: number) => {
+      const page = await listCertificates(
+        {
+          after,
+          limit,
+          query: search,
+          source: sourceFilter === 'all' ? '' : sourceFilter,
+          status: statusFilter === 'all' ? '' : statusFilter,
+        },
+        signal,
+      );
+      return { items: page.items, nextCursor: page.next_cursor };
     },
-    [toast, search, sourceFilter, statusFilter],
+    [search, sourceFilter, statusFilter],
   );
+  const list = useCursorList({
+    enabled: true,
+    fetchPage,
+    defaultPageSize: 50,
+    errorMessage: '请刷新证书列表重试。',
+  });
+  const { refresh: loadCertificates, error: loadError, loading } = list;
+  const items = list.loaded ? list.items : null;
+  useEffect(() => {
+    if (loadError)
+      toast({
+        id: 'certificates-load',
+        type: 'error',
+        title: '未能读取证书列表',
+        description: loadError,
+        action: { label: '重新加载', onClick: list.retry },
+      });
+    else dismiss('certificates-load');
+  }, [loadError, list.retry, toast, dismiss]);
 
   const loadScanner = useCallback(async () => {
     scannerAbortRef.current?.abort();
@@ -223,10 +215,6 @@ export default function CertificatesPage() {
     ],
   );
 
-  useEffect(() => {
-    void loadCertificates();
-    return () => listAbortRef.current?.abort();
-  }, [loadCertificates]);
   useEffect(() => {
     void loadScanner();
     return () => scannerAbortRef.current?.abort();
@@ -489,7 +477,7 @@ export default function CertificatesPage() {
 
             <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary">
               {scanner?.configured && (
-                <span>
+                <span className="min-w-0 wrap-anywhere">
                   只读目录：<code className="font-mono text-foreground">{scanner.directory}</code>
                 </span>
               )}
@@ -609,9 +597,9 @@ export default function CertificatesPage() {
           loading={loading}
           loaded={items !== null}
           error={items === null ? loadError : ''}
-          onRetry={() => void loadCertificates()}
+          onRetry={list.retry}
           unknownMessage="证书列表尚未读取"
-          emptyMessage={hasFilter ? '没有匹配的证书' : '尚未导入或上传证书'}
+          emptyMessage={hasFilter || list.page > 1 ? '本页没有匹配的证书' : '尚未导入或上传证书'}
           emptyState={{
             variant: hasFilter ? 'no-results' : 'empty',
             action: hasFilter ? (
@@ -631,18 +619,19 @@ export default function CertificatesPage() {
           }}
         />
 
-        {nextCursor && (
-          <div className="flex justify-center">
-            <Button
-              type="button"
-              variant="secondary"
-              loading={loading}
-              disabled={loading}
-              onClick={() => void loadCertificates(nextCursor)}
-            >
-              加载更多证书
-            </Button>
-          </div>
+        {(list.page > 1 || list.hasNext) && (
+          <Pagination
+            label="证书分页"
+            page={list.page}
+            hasNext={list.hasNext}
+            onPageChange={list.goToPage}
+            busy={list.loading}
+            pageSize={{
+              value: list.pageSize,
+              options: cursorListPageSizes,
+              onChange: list.changePageSize,
+            }}
+          />
         )}
       </section>
 

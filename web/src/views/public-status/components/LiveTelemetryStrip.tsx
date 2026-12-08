@@ -30,7 +30,7 @@ function SpeedPulseStrip({ speeds }: { speeds: StatusNode['speeds'] }) {
           return (
             <span
               key={`tx-${item.at}`}
-              className="min-w-0 flex-1 rounded-t-xs"
+              className="min-w-0 flex-1"
               style={{
                 height: `${height}%`,
                 backgroundColor: item.tx == null ? 'var(--border)' : 'var(--traffic-upload)',
@@ -46,7 +46,7 @@ function SpeedPulseStrip({ speeds }: { speeds: StatusNode['speeds'] }) {
           return (
             <span
               key={`rx-${item.at}`}
-              className="min-w-0 flex-1 rounded-b-xs"
+              className="min-w-0 flex-1"
               style={{
                 height: `${height}%`,
                 backgroundColor: item.rx == null ? 'var(--border)' : 'var(--traffic-download)',

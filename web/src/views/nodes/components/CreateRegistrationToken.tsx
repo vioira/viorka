@@ -1,4 +1,4 @@
-import { Copy, KeyRound, Plus, RefreshCw } from 'lucide-react';
+import { KeyRound, Plus, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
@@ -8,6 +8,7 @@ import {
   type RegistrationToken,
 } from '@/api/registration';
 import { Button } from '@/components/arc/button/button';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -141,21 +142,7 @@ export default function CreateRegistrationToken({
                   onFocus={(event) => event.currentTarget.select()}
                 />
               </div>
-              <Button
-                variant="secondary"
-                className="shrink-0"
-                aria-label="复制注册令牌"
-                onClick={async () => {
-                  try {
-                    await navigator.clipboard.writeText(result.token);
-                    success('注册令牌已复制。');
-                  } catch {
-                    error('无法访问剪贴板，请选中令牌后手动复制。');
-                  }
-                }}
-              >
-                <Copy size={16} aria-hidden="true" />
-              </Button>
+              <CopyButton iconOnly className="shrink-0" value={result.token} label="复制注册令牌" />
             </div>
             <dl className="grid gap-4 text-(length:--text-sm) sm:grid-cols-2">
               <div className="space-y-1">

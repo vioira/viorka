@@ -1,9 +1,10 @@
-import { Copy, Eye } from 'lucide-react';
+import { Eye } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import type { AuditRecord } from '@/api/audit';
 import { Button } from '@/components/arc/button/button';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
-import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import type { EmptyStatesProps } from '@/components/empty-states';
 
@@ -36,34 +37,15 @@ export default function AuditTable({
   emptyMessage: string;
   onRetry: () => void;
 }) {
-  const [selected, setSelected] = useState<AuditRecord | null>(null);
-  const [open, setOpen] = useState(false);
-  const trigger = useRef<HTMLButtonElement | null>(null);
-  const { toast } = useToastStack();
-  async function copyRecord() {
-    if (!selected) return;
-    try {
-      await navigator.clipboard.writeText(
-        [
-          `记录 ID：${selected.id}`,
-          `类型：${selected.kind === 'user' ? '用户操作' : '系统事件'}`,
-          `操作：${selected.action}`,
-          `操作者：${selected.actor}`,
-          `对象：${selected.target || '未记录'}`,
-          `来源 IP：${selected.ip}`,
-          `时间（UTC）：${selected.time}`,
-        ].join('\n'),
-      );
-      toast({ id: 'audit-copy', type: 'success', title: '已复制审计记录' });
-    } catch {
-      toast({
-        id: 'audit-copy',
-        type: 'error',
-        title: '复制失败',
-        description: '请在详情中选择文本手动复制。',
-      });
-    }
+  const [params, setParams] = useSearchParams();
+  const selected = records.find((row) => row.id === params.get('record'));
+  function select(id?: string) {
+    const updated = new URLSearchParams(params);
+    if (id) updated.set('record', id);
+    else updated.delete('record');
+    void setParams(updated, { replace: true, preventScrollReset: true });
   }
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const columns: DataColumn<AuditRecord>[] = [
     {
       key: 'time',
@@ -143,8 +125,7 @@ export default function AuditTable({
           aria-label={`查看审计记录：${row.action}，${row.actor}`}
           onClick={(event) => {
             trigger.current = event.currentTarget;
-            setSelected(row);
-            setOpen(true);
+            select(row.id);
           }}
         >
           <Eye size={16} aria-hidden="true" />
@@ -168,7 +149,12 @@ export default function AuditTable({
         onRetry={onRetry}
         emptyMessage={emptyMessage}
       />
-      <Drawer open={open} onOpenChange={setOpen}>
+      <Drawer
+        open={Boolean(selected)}
+        onOpenChange={(open) => {
+          if (!open) select();
+        }}
+      >
         <DrawerContent
           title="审计记录详情"
           description="操作记录用于追溯，不代表异步任务已执行成功。"
@@ -202,10 +188,18 @@ export default function AuditTable({
                 <dt className="text-text-secondary">UTC 时间</dt>
                 <dd className="select-text wrap-anywhere font-mono">{selected.time}</dd>
               </dl>
-              <Button variant="secondary" onClick={copyRecord}>
-                <Copy size={16} aria-hidden="true" />
-                复制审计记录
-              </Button>
+              <CopyButton
+                label="复制审计记录"
+                value={[
+                  `记录 ID：${selected.id}`,
+                  `类型：${selected.kind === 'user' ? '用户操作' : '系统事件'}`,
+                  `操作：${selected.action}`,
+                  `操作者：${selected.actor}`,
+                  `对象：${selected.target || '未记录'}`,
+                  `来源 IP：${selected.ip}`,
+                  `时间（UTC）：${selected.time}`,
+                ].join('\n')}
+              />
             </div>
           )}
         </DrawerContent>

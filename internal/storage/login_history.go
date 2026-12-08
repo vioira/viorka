@@ -4,16 +4,61 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"sync"
+	"time"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/realtime"
 )
 
+// Session activity is advisory. Authentication and expiry are checked on every request.
+type sessionTouchKey struct{ hash, ip string }
+type sessionTouchCache struct {
+	sync.Mutex
+	entries map[sessionTouchKey]time.Time
+	ring    [4096]sessionTouchKey
+	next    int
+}
+
+func (c *sessionTouchCache) recent(key sessionTouchKey) bool {
+	c.Lock()
+	defer c.Unlock()
+	previous, ok := c.entries[key]
+	return ok && time.Since(previous) < time.Minute
+}
+
+// Publish the throttle entry before a waiter can recheck the committed write.
+func (c *sessionTouchCache) commit(tx *sql.Tx, key sessionTouchKey) error {
+	c.Lock()
+	defer c.Unlock()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	if c.entries == nil {
+		c.entries = make(map[sessionTouchKey]time.Time)
+	}
+	if _, ok := c.entries[key]; !ok {
+		delete(c.entries, c.ring[c.next])
+		c.ring[c.next] = key
+		c.next = (c.next + 1) % len(c.ring)
+	}
+	c.entries[key] = time.Now()
+	return nil
+}
+
 func (s *Store) TouchSession(ctx context.Context, hash string, m auth.LoginMetadata) error {
+	key := sessionTouchKey{hash, m.IP}
+	if s.sessionTouches.recent(key) {
+		return nil
+	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
 	}
 	defer tx.Rollback()
+	if s.sessionTouches.recent(key) {
+		return nil
+	}
 	ts := now()
 	var id string
 	e = tx.QueryRowContext(ctx, `SELECT h.id FROM login_history h JOIN web_sessions s ON s.token_hash=h.token_hash WHERE h.token_hash=? AND s.expires_at>? AND h.ended_at=''`, hash, ts).Scan(&id)
@@ -31,7 +76,10 @@ func (s *Store) TouchSession(ctx context.Context, hash string, m auth.LoginMetad
 			return e
 		}
 	}
-	return tx.Commit()
+	if _, e = tx.ExecContext(ctx, `DELETE FROM login_ips WHERE session_id=? AND ip NOT IN (SELECT ip FROM login_ips WHERE session_id=? ORDER BY last_used_at DESC,ip LIMIT 100)`, id, id); e != nil {
+		return e
+	}
+	return s.sessionTouches.commit(tx, key)
 }
 func (s *Store) SessionHistory(ctx context.Context, user, hash, after string, limit int) ([]auth.SessionRecord, error) {
 	if limit < 1 || limit > 100 {

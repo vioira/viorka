@@ -29,7 +29,7 @@ func (s *Store) SubscriptionRecoveries(ctx context.Context, actor, after string,
 	if err != nil {
 		return nil, "", err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.engine_id FROM subscription_restore_engines r JOIN engines e ON e.id=r.engine_id WHERE r.engine_id>? AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_manage=1)) ORDER BY r.engine_id LIMIT ?`, after, admin, actor, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT r.engine_id FROM subscription_restore_engines r JOIN engines e ON e.id=r.engine_id WHERE r.engine_id>? AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_manage=1)) ORDER BY r.engine_id LIMIT ?`, after, admin, actor, limit+1)
 	if err != nil {
 		return nil, "", err
 	}
@@ -48,6 +48,11 @@ func (s *Store) SubscriptionRecoveries(ctx context.Context, actor, after string,
 	if err != nil {
 		return nil, "", err
 	}
+	next := ""
+	if len(ids) > limit {
+		ids = ids[:limit]
+		next = ids[limit-1]
+	}
 	items := make([]subscription.RestoreStatus, 0, len(ids))
 	for _, id := range ids {
 		v, err := s.subscriptionRecovery(ctx, actor, id, false)
@@ -55,10 +60,6 @@ func (s *Store) SubscriptionRecoveries(ctx context.Context, actor, after string,
 			return nil, "", err
 		}
 		items = append(items, v)
-	}
-	next := ""
-	if len(ids) == limit {
-		next = ids[len(ids)-1]
 	}
 	return items, next, nil
 }
@@ -497,18 +498,18 @@ func (s *Store) ConfirmSubscriptionEndpoint(ctx context.Context, actor, engine, 
 		return subscription.ErrConflict
 	}
 	if changed {
-		raw, err := json.Marshal(target.Draft)
-		if err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, `UPDATE engine_targets SET public_snapshot=?,updated_by=? WHERE engine_id=? AND revision=?`, string(raw), actor, engine, target.Revision); err != nil {
+		if err = s.updatePublicSnapshot(ctx, tx, target, actor); err != nil {
 			return err
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE subscription_restore_engines SET draft_needs_review=1 WHERE engine_id=?`, engine); err != nil {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_restore_endpoints(engine_id,service_id,public_host,public_port,confirmed_at) VALUES(?,?,?,?,?) ON CONFLICT(engine_id,service_id) DO UPDATE SET public_host=excluded.public_host,public_port=excluded.public_port,confirmed_at=excluded.confirmed_at`, engine, service, host, port, now()); err != nil {
+	metadata, err := s.confirmedEndpointMetadata(ctx, tx, engine, node, service, host, port)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_restore_endpoints(engine_id,service_id,public_host,public_port,confirmed_at,export_metadata) VALUES(?,?,?,?,?,?) ON CONFLICT(engine_id,service_id) DO UPDATE SET public_host=excluded.public_host,public_port=excluded.public_port,confirmed_at=excluded.confirmed_at,export_metadata=excluded.export_metadata`, engine, service, host, port, now(), metadata); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, actor, "subscription.endpoint.confirm", "engine", engine); err != nil {

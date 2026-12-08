@@ -1,10 +1,10 @@
-import { Copy, Folder, Globe, Tags, X } from 'lucide-react';
+import { Folder, Globe, Tags, X } from 'lucide-react';
 import { useState } from 'react';
 import type { Session } from '@/api/auth';
 import type { NodeRecord } from '@/api/nodes';
 import { assignCategories, readCatalog } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
-import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { NodeCategoryPopover, type useCategoryCatalog } from '@/components/node-classification';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import RenameNode from './RenameNode';
@@ -25,28 +25,9 @@ export default function NodeIdentitySettings({
   const [removingTagId, setRemovingTagId] = useState<string | null>(null);
   const [, reportCategoryError] = useToastFeedback('error', `node-detail-cat-${node.id}`);
   const [, reportCategorySuccess] = useToastFeedback('success');
-  const { toast } = useToastStack();
 
   const group = node.categories?.find((c) => c.kind === 'group');
   const tags = node.categories?.filter((c) => c.kind === 'tag') ?? [];
-
-  async function copyNodeId() {
-    try {
-      await navigator.clipboard.writeText(node.id);
-      toast({
-        id: `copy-node-id-${node.id}`,
-        type: 'success',
-        title: '已复制节点 ID',
-      });
-    } catch {
-      toast({
-        id: `copy-node-id-${node.id}`,
-        type: 'error',
-        title: '复制失败',
-        description: '请手动选择并复制节点 ID。',
-      });
-    }
-  }
 
   return (
     <section aria-labelledby="node-identity-heading" data-node-management="" className="space-y-3">
@@ -184,10 +165,7 @@ export default function NodeIdentitySettings({
               {node.id}
             </div>
           </div>
-          <Button type="button" variant="ghost" size="sm" onClick={() => void copyNodeId()}>
-            <Copy size={14} aria-hidden="true" />
-            复制 ID
-          </Button>
+          <CopyButton variant="plain" value={node.id} label="复制节点 ID" />
         </div>
       </div>
     </section>

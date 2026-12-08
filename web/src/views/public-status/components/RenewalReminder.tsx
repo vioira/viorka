@@ -55,7 +55,9 @@ export default function RenewalReminder({ nodes, now }: { nodes: StatusNode[]; n
                 {due.length}
               </Badge>
             </div>
-            <p className="text-xs text-text-secondary">{summary || '当前范围内没有待续费节点。'}</p>
+            <p className="text-(length:--text-xs) text-text-secondary">
+              {summary || '当前范围内没有待续费节点。'}
+            </p>
           </div>
         </header>
         {due.length > 0 && (
@@ -68,8 +70,8 @@ export default function RenewalReminder({ nodes, now }: { nodes: StatusNode[]; n
                   className="flex items-center justify-between gap-3 rounded-(--radius-control) border border-border bg-surface px-3 py-2"
                 >
                   <div className="min-w-0 space-y-1 wrap-anywhere">
-                    <p className="text-sm font-medium">{node.alias}</p>
-                    <div className="flex flex-wrap gap-x-3 text-xs text-text-secondary">
+                    <p className="text-(length:--text-sm) font-medium">{node.alias}</p>
+                    <div className="flex flex-wrap gap-x-3 text-(length:--text-xs) text-text-secondary">
                       <time
                         dateTime={node.expires}
                         title={new Date(node.expires).toLocaleDateString()}

@@ -153,6 +153,21 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 	clock := time.Now().UTC()
 	if _, err = s.db.Exec(`
 		DROP TABLE subscription_fetch_counts; DROP TABLE subscription_fetch_coverage;
+		CREATE TABLE webauthn_challenges_old(token_hash TEXT NOT NULL PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,binding TEXT NOT NULL,data TEXT NOT NULL,expires_at TEXT NOT NULL);
+		INSERT INTO webauthn_challenges_old SELECT * FROM webauthn_challenges WHERE user_id IS NOT NULL;
+		DROP TABLE webauthn_challenges;
+		ALTER TABLE webauthn_challenges_old RENAME TO webauthn_challenges;
+		ALTER TABLE engine_targets DROP COLUMN export_metadata;
+		ALTER TABLE engine_operations DROP COLUMN export_metadata;
+		DROP INDEX unprojected_restore_endpoints;
+		ALTER TABLE subscription_restore_endpoints DROP COLUMN export_metadata;
+		ALTER TABLE users DROP COLUMN deleted_at;
+		ALTER TABLE status_publication DROP COLUMN show_billing;
+		ALTER TABLE nodes DROP COLUMN engine_download_proxy_capable;
+		ALTER TABLE relay_publications DROP COLUMN landing_confirmation;
+		DELETE FROM subscription_templates WHERE id IN ('mihomo-url-test','sing-box-url-test','stash-url-test');
+		UPDATE subscription_templates SET name='Mihomo 自动测速分流' WHERE id='mihomo';
+		DROP INDEX engine_operation_history; DROP INDEX relay_binding_route; DROP INDEX port_allocation_public_port;
 		ALTER TABLE nodes DROP COLUMN engine_musl;
 		ALTER TABLE engine_operations DROP COLUMN requires_engine_musl;
 		ALTER TABLE relay_public_probes DROP COLUMN refresh_failures;
@@ -177,6 +192,10 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+	}
+	var presetName, originalName string
+	if err := s.db.QueryRow(`SELECT p.name,t.name FROM subscription_templates p,subscription_templates t WHERE p.id='mihomo-url-test' AND t.id='mihomo'`).Scan(&presetName, &originalName); err != nil || originalName != "Mihomo 自动测速分流" || presetName != "Mihomo 自动测速分流 (2)" {
+		t.Fatalf("routing preset upgrade: original=%q, preset=%q, error=%v", originalName, presetName, err)
 	}
 	overview, err := s.Overview(ctx, "admin")
 	if err != nil || overview.Members == nil || overview.Members.Fetches24h != 2 || !overview.Members.Fetches24hPartial {

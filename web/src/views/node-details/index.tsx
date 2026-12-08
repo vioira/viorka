@@ -7,7 +7,7 @@ import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
 import { useCategoryCatalog } from '@/components/node-classification';
 import { PageTabsList } from '@/components/page-tabs';
 import { Teleport } from '@/components/teleport';
-import type { MetricRange } from '@/views/nodes/components/NodeMetricHistory';
+import { useQueryChoice } from '@/hooks/use-query-choice';
 import NodeMonitoring from '@/views/nodes/components/NodeMonitoring';
 import EngineServices from './components/EngineServices';
 import NodeOverview from './components/NodeOverview';
@@ -37,7 +37,13 @@ function NodePage({ id }: { id: string }) {
   ].includes(requested)
     ? requested
     : 'overview';
-  const [metricRange, setMetricRange] = useState<MetricRange>('live');
+  const [metricRange, setMetricRange] = useQueryChoice('range', 'live', [
+    '1h',
+    '6h',
+    '24h',
+    '2d',
+    '7d',
+  ]);
   const [visited, setVisited] = useState(() => new Set([tab]));
   useEffect(() => {
     setVisited((previous) => new Set([...previous, tab]));

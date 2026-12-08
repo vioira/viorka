@@ -252,7 +252,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 			}
 		}
 		for _, ua := range []string{"sing-box/1.14.4", "sing-box"} {
-			if _, err := s.FetchSubscription(ctx, aliceLink, ua, ""); !errors.Is(err, subscription.ErrNoServices) {
+			if _, err := s.FetchSubscription(ctx, aliceLink, ua, ""); !errors.Is(err, subscription.ErrSingBoxVersion) || !errors.Is(err, subscription.ErrNoServices) {
 				t.Fatalf("%s received unsupported nodes: %v", ua, err)
 			}
 		}
@@ -300,6 +300,14 @@ func TestPersonalSharedServiceQuotaStatus(t *testing.T) {
 		}
 		if svc := detail.Subscription.Services[0]; svc.Status != status || svc.Reason != reason {
 			t.Fatalf("workbench status = %s/%s, want %s/%s", svc.Status, svc.Reason, status, reason)
+		}
+		list, err := s.Members(ctx, "admin", subscription.MemberListQuery{Limit: 10})
+		if err != nil || len(list.Items) != 1 {
+			t.Fatal(list, err)
+		}
+		summary := list.Items[0]
+		if summary.ServiceTotal != 1 || (summary.ServiceAvailable == 1) != (status == "available") || (summary.ServicePending == 1) != (status == "pending") {
+			t.Fatalf("summary differs from %s: %+v", status, summary)
 		}
 		member, err := s.MemberPortal(ctx, token)
 		if detail.Disabled {

@@ -14,7 +14,13 @@ import {
 import { useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
-import { deleteRelay, type RelayRoute, retestPublic, submitRelay } from '@/api/relays';
+import {
+  confirmRelayCredentials,
+  deleteRelay,
+  type RelayRoute,
+  retestPublic,
+  submitRelay,
+} from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
@@ -140,6 +146,25 @@ export default function RelayDiagnostics({
         type: 'error',
         title: '线路操作失败',
         description: e instanceof Error ? e.message : undefined,
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function confirmCredentials(target: RelayRoute) {
+    if (!target.credential_review || busy) return;
+    setBusy(true);
+    try {
+      await confirmRelayCredentials(target.id, target.credential_review, session);
+      toast({ type: 'success', title: '已确认落地凭据' });
+      await onChange();
+    } catch (error) {
+      toast({
+        id: 'relay-credentials',
+        type: 'error',
+        title: '未能确认落地凭据',
+        description: error instanceof Error ? error.message : undefined,
       });
     } finally {
       setBusy(false);
@@ -325,7 +350,16 @@ export default function RelayDiagnostics({
 
                   {r.can_manage && (
                     <div className="flex flex-wrap items-center gap-2">
-                      {needsReconfirmLanding ? (
+                      {r.credential_review ? (
+                        <Button
+                          size="sm"
+                          disabled={busy}
+                          loading={busy}
+                          onClick={() => void confirmCredentials(r)}
+                        >
+                          确认落地凭据
+                        </Button>
+                      ) : needsReconfirmLanding ? (
                         <Button size="sm" onClick={() => onEdit(r)}>
                           <Pencil size={15} strokeWidth={1.75} aria-hidden="true" />
                           重新确认落地

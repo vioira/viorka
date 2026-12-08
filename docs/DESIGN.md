@@ -2,7 +2,7 @@
 
 本文档是 Viorka Web 前端视觉风格、设计令牌、组件选型、四类产品表面布局与交互状态的**单一事实源（SSOT）**，服务于日常研发、代码评审与 AI 编码代理协作。
 
-文档基于当前代码已落地的视觉体系与布局架构编写，严格区分**现行标准**与**历史遗留债务**（见第 7 节），不虚构未实现的能力，也不将过渡补丁视为规范。
+本文档记录当前实现的视觉与布局规范。历史设计债务的处理结果见第 7 节。
 
 ---
 
@@ -301,7 +301,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **认证类表面**（`/login`、`/accept-invitation`）：
   - 统一规范为居中视口（`grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 sm:p-8`）+ 卡片容器 + `AppearanceSwitch`。
   - `/login` 为双栏品牌卡片（`max-w-200`，宽屏左 `--brand-panel` 品牌区 + 右账密/Passkey 登录表单，表单控件局部加高至 `52px`；窄屏折单列）。
-  - `/accept-invitation` 应向同一居中卡片 + `--workspace-wash` + `AppearanceSwitch` 壳层收敛（当前裸页状态列入第 7 节债务）；邀请 token 从 URL hash 读取后立即 `history.replaceState` 抹除。
+  - `/accept-invitation` 使用居中卡片、`--workspace-wash` 背景和 `AppearanceSwitch`。邀请 token 从 URL hash 读取后立即通过 `history.replaceState` 抹除。
 - **异常与会话加载页**：
   - `404`（`NotFoundPage`）：通过 `web/src/layouts/StatusLayout.tsx`（`max-w-160` 居中）渲染 `EmptyStates variant="not-found"` + 返回入口。**明确约定：`StatusLayout.tsx` 仅用于系统异常页，不服务于 `/status` 公开状态页。**
   - `RouteFeedback`（会话恢复加载 / 路由错误边界）：居中紧凑卡片（`max-w-88`，`--radius-panel`），顶部 Logo + 分隔线 + `<h1>`（`--text-xl`）+ 状态说明与重试按钮，路由错误同步推送至全局 `ToastStack`。
@@ -378,31 +378,17 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 ---
 
-## 7. 已知设计债务与待修复清单
+## 7. 设计债务核对记录
 
-以下为当前代码审计实测出的真实偏差与缺陷，后续改动触及相关区域时按优先级顺手收敛，不作为新功能仿效模板：
+本节原列的 P2/P3 项已在对应页面及共享组件中收敛。
 
-### P1：功能/渲染缺陷类
-
-3. **告警规则列表窄屏重复渲染**：`web/src/views/notification-settings/components/RuleList.tsx:63,132` 既渲染了手写 `<ul className="... md:hidden">`，又未给下方 `DataTable` 加 `hidden md:block`（或直接移除冗余手写列表，统一依赖 `SortableDataTable` 自带 `<= 620px` 折卡片能力）。
-
-### P2：跨表面与壳层一致性类
-
-6. **独立全屏编辑器壳层分裂**：`web/src/views/subscriptions/components/EditorWorkspace.tsx` 未对齐 `web/src/components/proxy/ProxyWorkbench.tsx`——移动端未隐藏页内返回按钮（与顶栏 `ArrowLeft` 重复），桌面端 `#panel-header` 未输出可点击二级面包屑。
-7. **邀请接受页缺少外观控制与壳层对齐**。 `web/src/views/accept-invitation/index.tsx` 为无边框裸页，缺少居中卡片、`--workspace-wash` 与 `AppearanceSwitch`。
-8. **通知与告警页 Tabs 未接入 `PageTabsList` 与 URL 同步**：`web/src/views/notification-settings/index.tsx` 使用普通 `TabsList` 与本地 state，刷新丢失当前标签。
-9. **页面标题中点残留**：`web/index.html:24` 仍为 `<title>Viorka · by Vioira</title>`（`web/src/` 内已清零）。
-10. **Arc 组件残留少量英文无障碍/回退文案**：`web/src/components/arc/toast-stack/toast-stack.tsx` 内部 `typeLabels` 与关闭按钮 `aria-label`，以及 `notification-center.tsx:236` 回退文案尚未中文化。
-
-### P3：样式令牌与工程清理类
-
-11. **`index.css` 残留 29 个未消费的 shadcn 默认 oklch 变量**：`web/src/assets/styles/index.css:63-131` 中的 `--card`、`--popover`、`--primary`、`--chart-1..5`、`--sidebar*`、`--radius` 等在全仓 0 引用，易误导后续开发。
-12. **零散非令牌字号/圆角与 `transition-all`**：
-    - `views/public-status/`（`StatusOverview.tsx`、`NodeCard.tsx`、`RenewalReminder.tsx`）等处存在少量 `rounded-2xl` / `rounded-[14px]` / 原始字号类及 2 处 `tracking-wider`（`StatusOverview.tsx:65,190`）。
-    - `views/login/index.tsx` 使用硬编码 `rounded-[30px]` 与定制断点 `min-[800px]:`。
-    - `layouts/PanelNavigation.tsx:141` 内联覆写 6 个主题变量（属于激活滑块特殊实现，后续可抽象为专用导航变体）。
-13. **剪贴板写法未收口**：11 个文件仍直接调用裸 `navigator.clipboard.writeText`，缺少降级保护，应逐步收敛到 `CopyButton` / `useCopyFeedback`。
-14. **历史空目录与分页不统一**：`web/src/components/arc/card/`、`web/src/components/config-inspector/`、`web/src/components/discard-changes/` 为 0 文件空目录；部分资源列表（协议预设、出口配置、证书、恢复核对）仍使用「加载更多」而非统一 `Pagination`。
+| 范围 | 当前实现 |
+| --- | --- |
+| 编辑与认证壳层 | 协议预设、出口和订阅模板共用 `ProxyWorkbench` 的面包屑、移动端返回与离开确认。邀请接受页提供外观切换。 |
+| 通知与告警 | `PageTabsList` 从 `?tab=channels`、`?tab=templates` 恢复标签，默认显示规则。告警规则由单一 `DataTable` 在窄屏折卡。 |
+| 文案与反馈 | 页面标题使用空格分隔。Toast、通知中心回退和无障碍文案使用中文。业务复制操作复用 Arc 的复制控件或反馈钩子。 |
+| 主题与布局 | Tailwind 入口保留使用中的语义映射。业务卡片与控件按第 3 节选择圆角。侧栏按钮直接使用导航色彩令牌。 |
+| 资源列表 | 协议预设、出口、证书和恢复核对队列使用共享 `Pagination`。证书查询由服务端筛选，协议预设、出口和引擎队列筛选当前页。 |
 
 ---
 

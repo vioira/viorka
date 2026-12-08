@@ -20,6 +20,7 @@ const (
 	CertInvalid          CertificateError = "certificate_invalid_pem"
 	CertMismatch         CertificateError = "certificate_key_mismatch"
 	CertExpired          CertificateError = "certificate_expired"
+	CertRevoked          CertificateError = "certificate_revoked"
 	CertChain            CertificateError = "certificate_chain_invalid"
 	CertSNI              CertificateError = "certificate_sni_missing"
 	CertMissing          CertificateError = "certificate_not_found"
@@ -163,7 +164,9 @@ func (e CertificateError) Message() string {
 	case CertMismatch:
 		return "私钥与叶子证书不匹配，请选择同一对证书和私钥。"
 	case CertExpired:
-		return "证书尚未生效、已过期或已撤销，请检查证书有效期。"
+		return "证书尚未生效或已过期，请检查证书有效期。"
+	case CertRevoked:
+		return "此证书版本已吊销，请部署有效的替代版本。"
 	case CertChain:
 		return "请提供含 DNS SAN 的服务器证书及其完整受信任证书链。"
 	case CertSNIMismatch:

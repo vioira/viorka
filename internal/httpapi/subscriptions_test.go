@@ -292,7 +292,7 @@ func TestSubscriptionTemplateHTTP(t *testing.T) {
 	f := setup(t, "admin")
 	expectStatus(t, f.request("GET", "/api/v1/subscription-templates", nil, false), 401)
 	templates := decodeResponse[SubscriptionTemplatesResponse](t, f.request("GET", "/api/v1/subscription-templates", nil, true), 200)
-	if len(templates.Items) != len(subscription.Formats()) {
+	if len(templates.Items) != len(subscription.Formats())+3 {
 		t.Fatal("missing default templates")
 	}
 	var loon subscription.Template

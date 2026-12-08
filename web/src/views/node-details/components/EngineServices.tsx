@@ -78,7 +78,14 @@ export default function EngineServices({
         if (controller.signal.aborted) return;
         setCatalog(result);
         if (checkUpstream)
-          toast({ id: `engine-catalog-${nodeId}`, type: 'success', title: '已检查引擎更新' });
+          toast({
+            id: `engine-catalog-${nodeId}`,
+            type: result.unavailable_engines?.length ? 'warning' : 'success',
+            title: result.unavailable_engines?.length ? '部分引擎版本未能更新' : '已检查引擎更新',
+            description: result.unavailable_engines?.length
+              ? `${result.unavailable_engines.join('、')} 沿用之前的版本目录。`
+              : undefined,
+          });
       } catch (error) {
         if (controller.signal.aborted) return;
         if (error instanceof ApiError && error.status === 403) setCatalog(undefined);

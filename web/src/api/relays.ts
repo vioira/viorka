@@ -35,7 +35,13 @@ export interface RelayPublicProbe {
   detail: string;
   at: string;
 }
+export interface RelayCredentialReview {
+  draft_version: number;
+  target_revision: number;
+  landing_revision: number;
+}
 export interface RelayRoute {
+  credential_review?: RelayCredentialReview;
   public_probe?: RelayPublicProbe;
   publish_base?: { revision: number; draft_version: number; starts_realm: boolean };
   serving_revision: number;
@@ -139,6 +145,16 @@ export const submitRelay = (
       request_key: key,
       review: op === 'publish' ? r.publish_base : undefined,
     },
+    csrfToken: session.csrf_token,
+  });
+export const confirmRelayCredentials = (
+  id: string,
+  review: RelayCredentialReview,
+  session: Session,
+) =>
+  apiRequest<RelayRoute>(`/relays/${id}/confirm-credentials`, {
+    method: 'POST',
+    json: review,
     csrfToken: session.csrf_token,
   });
 export const retestPublic = (route: RelayRoute, check: RelayPublicProbe, session: Session) =>

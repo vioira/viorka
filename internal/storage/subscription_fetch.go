@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"regexp"
-	"slices"
+
 	"strings"
 	"time"
 	"unicode"
@@ -85,7 +85,8 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if !subscription.ValidToken(token) || len(override) > 32 {
 		return out, subscription.ErrNotFound
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	start := time.Now()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
 	}
@@ -147,6 +148,9 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if errors.Is(err, subscription.ErrForbidden) {
 		return finish("forbidden", subscription.ErrForbidden)
 	}
+	if errors.Is(err, subscription.ErrSingBoxVersion) {
+		return finish("no_services", err)
+	}
 	if err != nil {
 		return out, err
 	}
@@ -164,6 +168,10 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if err != nil {
 		return out, err
 	}
+	before, err := s.subscriptionFingerprint(ctx, tx, id, start)
+	if err != nil {
+		return out, err
+	}
 	// Release the database transaction before evaluating user scripts.
 	if err = tx.Commit(); err != nil {
 		return out, err
@@ -173,7 +181,7 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if renderErr != nil {
 		result = "unavailable"
 	}
-	logTx, err := s.db.BeginTx(ctx, nil)
+	logTx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return subscription.Rendered{}, err
 	}
@@ -181,17 +189,25 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	// A route may be stopped or switched while a template script renders.
 	// Fence that download against the owner's current ordered endpoints.
 	if renderErr == nil {
-		var current []subscription.ClientNode
-		_, err = subscriptionActor(ctx, logTx, owner, false)
-		if err == nil {
-			current, err = s.subscriptionExportNodesTx(ctx, logTx, id, owner, client)
-		}
-		if errors.Is(err, subscription.ErrForbidden) {
-			renderErr, result = err, "forbidden"
-		} else if err != nil {
+		after, err := s.subscriptionFingerprint(ctx, logTx, id, time.Now())
+		if err != nil {
 			return subscription.Rendered{}, err
-		} else if !slices.Equal(current, nodes) {
-			renderErr, result = subscription.ErrNoServices, "no_services"
+		}
+		if after != before {
+			// Discard a response whose authorization or backing data changed.
+			// Preserve permission-loss reporting without reading any credentials.
+			_, err = subscriptionActor(ctx, logTx, owner, false)
+			if err == nil {
+				_, err = authorizedSubscriptionRefsTx(ctx, logTx, id, owner)
+			}
+			switch {
+			case errors.Is(err, subscription.ErrForbidden):
+				renderErr, result = err, "forbidden"
+			case err != nil:
+				return subscription.Rendered{}, err
+			default:
+				renderErr, result = subscription.ErrNoServices, "no_services"
+			}
 		}
 	}
 	if err = checkMemberDownload(ctx, logTx, id); err != nil {
@@ -229,6 +245,7 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 		return nil, err
 	}
 	nodes := make([]subscription.ClientNode, 0, len(refs))
+	versionFiltered := false
 	for _, ref := range refs {
 		view, node, err := s.subscriptionServiceTx(ctx, tx, owner, id, ref.ref, ref.invalidated)
 		if err != nil {
@@ -239,7 +256,13 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 		}
 		if node != nil && client.Compatible(*node) {
 			nodes = append(nodes, *node)
+		} else if node != nil && client.NeedsNewerSingBox(*node) {
+			versionFiltered = true
 		}
+	}
+	// A relay can only be exported alongside an eligible direct landing.
+	if len(nodes) == 0 && versionFiltered {
+		return nil, subscription.ErrSingBoxVersion
 	}
 	return s.appendMemberRelays(ctx, tx, id, owner, nodes)
 }

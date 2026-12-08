@@ -37,12 +37,14 @@ const focusOptions = [
 export default function NodeStatusDetail({
   node,
   rates,
+  showBilling = true,
   snapshotAt,
   streamState,
   now,
 }: {
   node: StatusNode;
   rates: StatusPage['rates'];
+  showBilling?: boolean;
   snapshotAt: string;
   streamState: 'connected' | 'disconnected' | 'disabled';
   now: number;
@@ -138,7 +140,7 @@ export default function NodeStatusDetail({
         cpuPoints={(live ? node.metric_trends : activeHistory?.charts)?.cpu?.points}
       />
 
-      <DetailWorkspace node={node} rates={rates} now={now} />
+      <DetailWorkspace showBilling={showBilling} node={node} rates={rates} now={now} />
 
       <section aria-label="数据观测" aria-busy={!live && loading} className="space-y-4">
         <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky md:top-3 md:z-20">

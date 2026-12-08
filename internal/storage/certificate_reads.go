@@ -29,13 +29,8 @@ const certificateSelect = `SELECT c.id,c.name,c.source,coalesce(c.source_dir_key
  (SELECT count(*) FROM certificate_node_grants g WHERE g.certificate_id=c.id AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants a WHERE a.node_id=g.node_id AND a.user_id=?)))
  FROM certificates c JOIN certificate_versions v ON v.certificate_id=c.id AND v.version=c.latest_version`
 
-type certRow struct {
-	proxy.CertificateSummary
-	revoked bool
-}
-
-func readCertRow(row interface{ Scan(...any) error }) (certRow, error) {
-	var c certRow
+func readCertRow(row interface{ Scan(...any) error }) (proxy.CertificateSummary, error) {
+	var c proxy.CertificateSummary
 	var domains, revoked string
 	err := row.Scan(&c.ID, &c.Name, &c.Source, &c.SourceDirKey, &c.LatestVersion, &c.TargetVersion, &c.LastScanError, &c.LastScannedAt, &c.UpdatedAt, &domains, &c.Issuer, &c.NotBefore, &c.NotAfter, &c.LatestFingerprint, &revoked, &c.GrantedNodeCount)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -54,7 +49,7 @@ func readCertRow(row interface{ Scan(...any) error }) (certRow, error) {
 	remaining := time.Until(expiry)
 	c.DaysRemaining = int64(math.Floor(remaining.Hours() / 24))
 	c.ExpiringSoon = remaining <= 14*24*time.Hour
-	c.revoked = revoked != ""
+	c.LatestRevoked = revoked != ""
 	return c, nil
 }
 
@@ -201,7 +196,7 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 		if err != nil {
 			return out, err
 		}
-		batch := []certRow{}
+		batch := []proxy.CertificateSummary{}
 		for rows.Next() {
 			c, e := readCertRow(rows)
 			if e != nil {
@@ -219,7 +214,7 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 			after = c.ID
 			if f.SNI != "" && f.NodeID != "" {
 				version, _, err := availableCertificate(ctx, tx, f.NodeID, c.ID, f.SNI)
-				if errors.Is(err, proxy.CertExpired) || errors.Is(err, proxy.CertSNIMismatch) || errors.Is(err, proxy.ErrConflict) {
+				if errors.Is(err, proxy.CertExpired) || errors.Is(err, proxy.CertRevoked) || errors.Is(err, proxy.CertSNIMismatch) || errors.Is(err, proxy.ErrConflict) {
 					continue
 				}
 				if err != nil {
@@ -247,7 +242,7 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 				if err != nil {
 					return out, err
 				}
-				if c.revoked || c.DaysRemaining < 0 || time.Now().Before(before) || (&x509.Certificate{DNSNames: c.Domains}).VerifyHostname(f.SNI) != nil {
+				if c.LatestRevoked || c.DaysRemaining < 0 || time.Now().Before(before) || (&x509.Certificate{DNSNames: c.Domains}).VerifyHostname(f.SNI) != nil {
 					continue
 				}
 			}
@@ -264,14 +259,14 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 			c.DeploymentSummary = certificateProgress(refs)
 			c.ReferencedServiceCount = int64(len(refs))
 			p := c.DeploymentSummary
-			if f.Status == "unreferenced" && len(refs) != 0 || f.Status == "issue" && p.FailedNodes+p.PendingNodes+p.UnknownNodes == 0 && c.LastScanError == "" {
+			if f.Status == "unreferenced" && len(refs) != 0 || f.Status == "issue" && p.FailedNodes+p.PendingNodes+p.UnknownNodes == 0 && c.LastScanError == "" && !c.LatestRevoked {
 				continue
 			}
 			if int64(len(out.Items)) == f.Limit {
 				out.NextCursor = out.Items[len(out.Items)-1].ID
 				return out, tx.Commit()
 			}
-			out.Items = append(out.Items, c.CertificateSummary)
+			out.Items = append(out.Items, c)
 		}
 		if len(batch) < 100 {
 			return out, tx.Commit()
@@ -300,7 +295,7 @@ func readCertificateDetail(ctx context.Context, tx *sql.Tx, id, actor string, ad
 	if err != nil {
 		return out, err
 	}
-	out.Certificate = c.CertificateSummary
+	out.Certificate = c
 	out.Certificate.DeploymentSummary = certificateProgress(out.Deployments)
 	out.Certificate.ReferencedServiceCount = int64(len(out.Deployments))
 	counts := map[string]int64{}

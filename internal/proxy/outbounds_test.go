@@ -37,6 +37,34 @@ func TestParsePlainVLESSOutbound(t *testing.T) {
 	}
 }
 
+func TestParseProxyURL(t *testing.T) {
+	for _, tc := range []struct {
+		raw  string
+		want OutboundConfig
+	}{
+		{"socks5://a%40b:p%3Ass%2B%25@[2001:db8::1]:2345/#Office%20proxy", OutboundConfig{Name: "Office proxy", Type: "socks", Server: "2001:db8::1", ServerPort: 2345, Username: "a@b", Password: "p:ss+%"}},
+		{"socks5://proxy.example", OutboundConfig{Name: "proxy.example", Type: "socks", Server: "proxy.example", ServerPort: 1080}},
+		{"http://proxy.example/", OutboundConfig{Name: "proxy.example", Type: "http", Server: "proxy.example", ServerPort: 80}},
+		{"https://user:key@proxy.example", OutboundConfig{Name: "proxy.example", Type: "http", Server: "proxy.example", ServerPort: 443, Tls: true, Username: "user", Password: "key"}},
+	} {
+		got, err := ParseOutboundLink(tc.raw)
+		if err != nil || got != tc.want {
+			t.Errorf("incorrect import for %s on port %d", tc.want.Type, tc.want.ServerPort)
+		}
+	}
+	for _, raw := range []string{
+		"http://@proxy.example", "http://:@proxy.example", "socks5://user@proxy.example", "https://:pw@proxy.example",
+		"http://user:%0A@proxy.example", "http://user:%FF@proxy.example", "socks5://proxy.example:0",
+		"http://proxy.example:65536", "https://proxy.example:", "http://proxy.example/%2F",
+		"http://proxy.example/admin", "https://proxy.example?", "socks5://proxy.example?udp=1",
+		"http://127.1", "https://[proxy.example]", "http://2001:db8::2:443", "https://proxy.example#%FF",
+	} {
+		if _, err := ParseOutboundLink(raw); err != ErrInvalid {
+			t.Error("expected invalid proxy URL")
+		}
+	}
+}
+
 func TestRealityShareOptions(t *testing.T) {
 	base := "vless://12345678-1234-4234-8234-123456789012@example.com:443?"
 	reality := "security=reality&sni=example.org&pbk=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA&"

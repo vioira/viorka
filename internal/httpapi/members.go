@@ -12,6 +12,8 @@ import (
 )
 
 type memberWorkbenchRepository interface {
+	UpdateMemberProfile(context.Context, string, string, subscription.MemberProfileRequest) (subscription.MemberDetail, error)
+	DeleteDisabledMember(context.Context, string, string, int64) error
 	Members(context.Context, string, subscription.MemberListQuery) (subscription.MemberList, error)
 	MemberDetail(context.Context, string, string) (subscription.MemberDetail, error)
 	OnboardMember(context.Context, string, subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error)
@@ -21,6 +23,7 @@ type memberWorkbenchRepository interface {
 	LockdownMemberSubscription(context.Context, string, string, int64) (subscription.MemberOnboardResponse, int, error)
 	SubscriptionCandidates(context.Context, string, string, int, string) ([]subscription.ServiceView, string, error)
 	UpdateMemberSubscription(context.Context, string, string, subscription.Edit) (subscription.MemberDetail, error)
+	ClaimRestoredMemberSubscription(context.Context, string, string, int64) (subscription.MemberDetail, error)
 	MemberSubscriptionLink(context.Context, string, string) (subscription.MemberOnboardResponse, error)
 	RotateMemberSubscription(context.Context, string, string, int64, bool) (subscription.MemberOnboardResponse, error)
 	DeleteMemberSubscription(context.Context, string, string, int64) error
@@ -157,6 +160,37 @@ func (a *api) registerMembers(routes routeRegistry) {
 		writeJSON(w, 200, detail)
 	}))
 
+	routes.handle("PATCH /api/v1/members/{id}", "updateMemberProfile", "admin", 200, subscription.MemberProfileRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var in subscription.MemberProfileRequest
+		if !decode(w, r, &in) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		next, err := repo.UpdateMemberProfile(r.Context(), s.User.ID, r.PathValue("id"), in)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, next)
+	}))
+	routes.handle("DELETE /api/v1/members/{id}", "deleteDisabledMember", "admin", 204, SubscriptionVersionRequest{}, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var in SubscriptionVersionRequest
+		if !decode(w, r, &in) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		if err := repo.DeleteDisabledMember(r.Context(), s.User.ID, r.PathValue("id"), in.Version); err != nil {
+			memberProblem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	routes.handle("PUT /api/v1/members/{id}/status", "setMemberStatus", "admin", 200, subscription.MemberStatusRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var input subscription.MemberStatusRequest
 		if !decode(w, r, &input) {
@@ -306,6 +340,23 @@ func (a *api) registerMembers(routes routeRegistry) {
 			return
 		}
 		detail, err := repo.UpdateMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input)
+		if err != nil {
+			memberProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("POST /api/v1/members/{id}/subscription/claim-restored", "claimRestoredMemberSubscription", "admin", 200, SubscriptionVersionRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var input SubscriptionVersionRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		detail, err := repo.ClaimRestoredMemberSubscription(r.Context(), s.User.ID, r.PathValue("id"), input.Version)
 		if err != nil {
 			memberProblem(w, err)
 			return

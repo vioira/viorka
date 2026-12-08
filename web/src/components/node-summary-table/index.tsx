@@ -218,7 +218,7 @@ function CategoryPill({
     <Globe size={12} className="shrink-0 text-success" aria-hidden="true" />
   ) : null;
   const baseClass = isGroup
-    ? 'inline-flex max-w-36 items-center gap-1.5 rounded-lg border-[1px] border-border bg-background px-2 py-0.5 text-(length:--text-xs) font-medium text-foreground'
+    ? 'inline-flex max-w-36 items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-background px-2 py-0.5 text-(length:--text-xs) font-medium text-foreground'
     : 'inline-flex max-w-28 items-center gap-1 rounded-full border-[1px] border-border-subtle bg-surface-muted px-2 py-0.5 text-(length:--text-xs) text-text-secondary';
 
   if (onClick) {
@@ -443,7 +443,7 @@ function NodeCard({
                     event.stopPropagation();
                     onToggleSelect?.(node.id);
                   }}
-                  className={`inline-flex size-5 shrink-0 items-center justify-center rounded-md border-[1px] transition-opacity duration-250 ease-out motion-reduce:transition-none ${
+                  className={`inline-flex size-5 shrink-0 items-center justify-center rounded-(--radius-control) border-[1px] transition-opacity duration-250 ease-out motion-reduce:transition-none ${
                     selected
                       ? 'border-accent bg-accent text-accent-foreground'
                       : batchActive
@@ -496,7 +496,7 @@ function NodeCard({
                           type="button"
                           data-card-interactive="1"
                           onClick={(event) => event.stopPropagation()}
-                          className="shrink-0 rounded-md border-[1px] border-border-subtle bg-surface-muted px-1.5 py-0.5 text-(length:--text-xs) leading-none text-text-secondary hover:border-border-strong hover:text-foreground"
+                          className="shrink-0 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted px-1.5 py-0.5 text-(length:--text-xs) leading-none text-text-secondary hover:border-border-strong hover:text-foreground"
                         >
                           {hasDualStack ? '双栈' : node.ipv4 ? 'IPv4' : 'IPv6'}
                         </button>

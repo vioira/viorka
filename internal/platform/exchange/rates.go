@@ -25,9 +25,11 @@ type Cache struct {
 
 const endpoint = "https://api.frankfurter.dev/v2/rates?base=USD"
 
+var quoteClient = &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
 func (c *Cache) Rates(ctx context.Context, repo Repository, now time.Time) (inventory.ExchangeRates, error) {
 	return c.rates(ctx, repo, now, func(ctx context.Context, day string) (map[string]inventory.ExchangeQuote, error) {
-		return fetch(ctx, http.DefaultClient, endpoint, day)
+		return fetch(ctx, quoteClient, endpoint, day)
 	})
 }
 func (c *Cache) rates(ctx context.Context, repo Repository, now time.Time, load func(context.Context, string) (map[string]inventory.ExchangeQuote, error)) (inventory.ExchangeRates, error) {

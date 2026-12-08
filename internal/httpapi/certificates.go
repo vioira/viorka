@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -26,6 +27,8 @@ type certificateRepository interface {
 	ReconcileCertificateNode(context.Context, string, string, string, proxy.CertificateReconcile) (proxy.ReconcileCertificateNodeResponse, error)
 	CertificateScanner(context.Context, string) (proxy.CertificateScannerStatus, error)
 	UpdateCertificateScanner(context.Context, string, proxy.UpdateCertificateScannerRequest) (proxy.CertificateScannerStatus, error)
+	TriggerCertificateScan(context.Context, string) error
+	RevokeCertificateVersion(context.Context, string, string, int64) (proxy.CertificateDetail, error)
 	RunCertificateScan(context.Context, string) (proxy.CertificateScanRun, error)
 }
 
@@ -152,6 +155,13 @@ func (a *api) registerCertificates(routes routeRegistry) {
 		}
 		return repo.CreateCertificate(r.Context(), actor, req.Name, req.NodeIDs, m)
 	})
+	route("POST /api/v1/certificates/{id}/versions/revoke", "revokeCertificateVersion", "admin", 200, proxy.RevokeCertificateVersionRequest{}, proxy.CertificateDetail{}, func(w http.ResponseWriter, r *http.Request, actor string, repo certificateRepository) (any, error) {
+		var req proxy.RevokeCertificateVersionRequest
+		if !decode(w, r, &req) {
+			return nil, nil
+		}
+		return repo.RevokeCertificateVersion(r.Context(), actor, r.PathValue("id"), req.Version)
+	})
 	route("POST /api/v1/certificates/{id}/versions/preview", "previewCertificateVersion", "admin", 200, proxy.PreviewCertificateVersionRequest{}, proxy.CertificateVersionPreview{}, func(w http.ResponseWriter, r *http.Request, actor string, repo certificateRepository) (any, error) {
 		var req proxy.PreviewCertificateVersionRequest
 		if !decodeLimit(w, r, &req, 512<<10) {
@@ -216,4 +226,33 @@ func (a *api) registerCertificates(routes routeRegistry) {
 		defer cancel()
 		return repo.RunCertificateScan(ctx, actor)
 	})
+	routes.handle("POST /api/v1/certificates/scanner/trigger", "triggerCertificateScan", "scan_hook", 204, nil, nil, a.triggerCertificateScan)
+}
+
+func (a *api) triggerCertificateScan(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Cookie")) != 0 || r.ContentLength != 0 || len(r.TransferEncoding) != 0 {
+		problem(w, auth.ErrInvalid)
+		return
+	}
+	if !a.allow(w, r) {
+		return
+	}
+	token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+	if !ok || len(token) != 64 || len(r.Header.Values("Authorization")) != 1 {
+		problem(w, auth.ErrUnauthorized)
+		return
+	}
+	repo, ok := a.Nodes.(certificateRepository)
+	if !ok {
+		problem(w, proxy.ErrUnavailable)
+		return
+	}
+	ctx, cancel := context.WithTimeout(a.Shutdown, 30*time.Second)
+	defer cancel()
+	if err := repo.TriggerCertificateScan(ctx, token); err != nil {
+		certificateProblem(w, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }

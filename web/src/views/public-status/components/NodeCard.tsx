@@ -54,7 +54,7 @@ const Segments = memo(function Segments({
         <span
           // biome-ignore lint/suspicious/noArrayIndexKey: Each mark represents a fixed position on the scale.
           key={i}
-          className="min-w-0 flex-1 rounded-xs bg-border"
+          className="min-w-0 flex-1 bg-border"
           style={
             i < active
               ? { backgroundColor: typeof color === 'string' ? color : color[i] }
@@ -90,10 +90,12 @@ function Traffic({
           {up ? '上行' : '下行'}
         </span>
         <strong
-          className={`ml-auto whitespace-nowrap text-xl font-semibold leading-none ${rate == null ? 'text-text-secondary' : rate >= MB ? 'text-warning' : 'text-success'}`}
+          className={`ml-auto whitespace-nowrap text-(length:--text-xl) font-medium leading-none ${rate == null ? 'text-text-secondary' : rate >= MB ? 'text-warning' : 'text-success'}`}
         >
           {value}
-          <small className="ml-0.5 text-xs font-normal text-text-secondary">{unit}</small>
+          <small className="ml-0.5 text-(length:--text-xs) font-normal text-text-secondary">
+            {unit}
+          </small>
         </strong>
       </div>
       <div className="flex items-center gap-2">
@@ -178,6 +180,7 @@ function Quality({ line, now }: { line: ProbeLine; now: number }) {
 }
 export default function NodeCard({
   node: n,
+  showBilling = true,
   now,
   snapshotAt,
   link = true,
@@ -186,6 +189,7 @@ export default function NodeCard({
   now: number;
   snapshotAt: string;
   link?: boolean;
+  showBilling?: boolean;
 }) {
   const f = n.fast,
     d = n.full;
@@ -211,12 +215,12 @@ export default function NodeCard({
   const stale = f && Date.parse(f.expires_at) <= now;
   return (
     <article
-      className={`status-node-card min-w-0 rounded-[14px] border p-3.5 sm:p-[18px] sm:pb-[15px] ${n.online ? 'bg-surface border-border' : 'bg-[var(--danger-muted)] border-danger'} flex flex-col gap-3 text-(length:--text-sm) tabular-nums`}
+      className={`status-node-card min-w-0 rounded-(--radius-surface) border p-4 ${n.online ? 'bg-surface border-border' : 'bg-(--danger-muted) border-danger'} flex flex-col gap-3 text-(length:--text-sm) tabular-nums`}
     >
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="min-w-0">
           <h2
-            className={`flex items-start gap-2 text-base font-semibold ${n.online ? '' : 'text-danger'}`}
+            className={`flex items-start gap-2 text-base font-medium ${n.online ? '' : 'text-danger'}`}
           >
             <CountryFlag code={n.country} standalone className="mt-1" />
             {link ? (
@@ -265,14 +269,14 @@ export default function NodeCard({
           </PopoverTrigger>
           <PopoverContent>
             <p>{n.os || '系统未知'}</p>
-            <dl className="space-y-2 text-sm">
+            <dl className="space-y-2 text-(length:--text-sm)">
               {[
                 ['快速采样', f?.sampled_at],
                 ['磁盘与负载', d?.sampled_at],
                 ['地址族观测', n.ip_at],
                 ['运行时长采样', n.uptime_at],
                 ['流量账期结束', f?.period_end],
-                ['租用到期', n.expires],
+                ...(showBilling ? [['租用到期', n.expires]] : []),
               ].map(([label, date]) => (
                 <div key={label}>
                   <dt className="text-text-secondary">{label}</dt>
@@ -322,11 +326,11 @@ export default function NodeCard({
           {!f ? '等待资源采样' : stale ? '资源采样已过期' : '磁盘与负载采样已过期'}
         </p>
       )} */}
-      <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-2 border-t border-border pt-3 text-xs">
+      <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-2 border-t border-border pt-3 text-(length:--text-xs)">
         <Traffic node={n} direction="tx" now={now} />
         <Traffic node={n} direction="rx" now={now} />
       </div>
-      <div className="space-y-2 border-t border-border pt-3 text-xs text-text-secondary">
+      <div className="space-y-2 border-t border-border pt-3 text-(length:--text-xs) text-text-secondary">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="inline-flex items-center gap-1.5">
             <Database size={14} />
@@ -369,30 +373,32 @@ export default function NodeCard({
                 '未知'
               ) : (
                 <>
-                  <strong className="text-base font-semibold text-(--info)">{age}</strong>
+                  <strong className="text-base font-medium text-(--info)">{age}</strong>
                   <span className="ml-0.5">{showDays ? '天' : '小时'}</span>
                 </>
               )}
             </dd>
           </div>
-          <div className="flex flex-wrap items-center justify-between gap-1">
-            <dt className="inline-flex items-center gap-2">
-              <CalendarDays size={13} aria-hidden />
-              到期
-            </dt>
-            <dd className="ml-auto" title={n.expires ? stamp(n.expires) : undefined}>
-              {n.expires ? (
-                renew(n.expires, now)
-              ) : (
-                <>
-                  <span aria-hidden className="text-base">
-                    —
-                  </span>
-                  <span className="sr-only">未登记</span>
-                </>
-              )}
-            </dd>
-          </div>
+          {showBilling && (
+            <div className="flex flex-wrap items-center justify-between gap-1">
+              <dt className="inline-flex items-center gap-2">
+                <CalendarDays size={13} aria-hidden />
+                到期
+              </dt>
+              <dd className="ml-auto" title={n.expires ? stamp(n.expires) : undefined}>
+                {n.expires ? (
+                  renew(n.expires, now)
+                ) : (
+                  <>
+                    <span aria-hidden className="text-base">
+                      —
+                    </span>
+                    <span className="sr-only">未登记</span>
+                  </>
+                )}
+              </dd>
+            </div>
+          )}
         </dl>
         <div className="flex flex-wrap items-center gap-1.5">
           {Array.from(new Set(n.tags.filter(Boolean))).map((label) => (
@@ -400,17 +406,19 @@ export default function NodeCard({
               <span className="whitespace-normal wrap-anywhere">{label}</span>
             </Badge>
           ))}
-          <Badge
-            tone={n.price == null ? 'neutral' : 'success'}
-            outline
-            icon={<CircleDollarSign aria-hidden />}
-          >
-            {n.price == null
-              ? '价格未登记'
-              : Number(n.price) === 0
-                ? '免费'
-                : `${n.price} ${n.currency} / ${n.months === 1 ? '月' : `${n.months} 个月`}`}
-          </Badge>
+          {showBilling && (
+            <Badge
+              tone={n.price == null ? 'neutral' : 'success'}
+              outline
+              icon={<CircleDollarSign aria-hidden />}
+            >
+              {n.price == null
+                ? '价格未登记'
+                : Number(n.price) === 0
+                  ? '免费'
+                  : `${n.price} ${n.currency} / ${n.months === 1 ? '月' : `${n.months} 个月`}`}
+            </Badge>
+          )}
         </div>
       </footer>
     </article>

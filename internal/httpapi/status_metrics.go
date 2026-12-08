@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"context"
 	"fmt"
 	"slices"
 	"time"
@@ -151,17 +150,17 @@ type statusNodeSource struct {
 	history        monitoring.TCPHistory
 }
 
-func (a *api) statusNodeSource(ctx context.Context, repo statusRepository, entry inventory.PublishedNode, now time.Time, displayTargets []string) (statusNodeSource, error) {
-	n, err := a.Nodes.Node(ctx, entry.ID)
-	if err != nil {
-		return statusNodeSource{}, err
-	}
+func newStatusNodeSource(entry inventory.PublishedNode, data inventory.StatusNodeData, history monitoring.TCPHistory, displayTargets []string, showBilling bool) statusNodeSource {
+	n := data.Node
 	out := StatusNode{
 		PublishedNode: entry, CPUCores: n.CPUCores, Online: n.State == "online", Kind: n.Kind, Country: n.Location.CountryCode,
 		Subdivision: n.Location.Subdivision, City: n.Location.City,
 		OS: n.OS, Arch: n.Arch, LastSeenAt: n.LastSeenAt, Tags: []string{}, Speeds: []StatusSpeed{},
 		Uptime: n.UptimeSeconds, UptimeAt: n.UptimeSampledAt,
-		Price: n.Billing.Price, Currency: n.Billing.Currency, Months: n.Billing.PeriodMonths, Expires: n.Billing.ExpiresAt,
+		Lifetime: data.Lifetime,
+	}
+	if showBilling {
+		out.Price, out.Currency, out.Months, out.Expires = n.Billing.Price, n.Billing.Currency, n.Billing.PeriodMonths, n.Billing.ExpiresAt
 	}
 	for _, c := range n.Categories {
 		if c.Shared {
@@ -180,23 +179,7 @@ func (a *api) statusNodeSource(ctx context.Context, repo statusRepository, entry
 			out.OS = n.Inventory.OSName
 		}
 	}
-	out.Lifetime, err = repo.StatusLifetime(ctx, n.ID, now)
-	if err != nil {
-		return statusNodeSource{}, err
-	}
-	cfg, err := repo.TelemetrySettings(ctx, n.ID)
-	if err != nil {
-		return statusNodeSource{}, err
-	}
-	var history monitoring.TCPHistory
-	if cfg.TcpProbe != nil && len(cfg.TcpProbe.Targets) > 0 && a.TCPHistory != nil {
-		start := now.Truncate(3 * time.Minute).Add(-time.Hour)
-		history, err = a.TCPHistory.TCPProbeHistory(ctx, n.ID, cfg.TcpProbe.Targets, start, now, now, 60)
-		if err != nil {
-			return statusNodeSource{}, err
-		}
-	}
-	return statusNodeSource{base: out, probes: cfg.TcpProbe, history: history, displayTargets: displayTargets}, nil
+	return statusNodeSource{base: out, probes: data.Probes, history: history, displayTargets: displayTargets}
 }
 
 func (a *api) projectStatusNode(source statusNodeSource) (StatusNode, error) {

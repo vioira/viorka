@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -21,6 +22,8 @@ type engineRepository interface {
 	SetEngineGrant(context.Context, string, string, proxy.Grant) error
 }
 type EngineDetailSummary struct {
+	SSInboundCapable         bool   `json:"ss_inbound_capable"`
+	SSOutboundCapable        bool   `json:"ss_outbound_capable"`
 	SingboxUsersCapable      bool   `json:"singbox_users_capable"`
 	SingboxMetering          bool   `json:"singbox_metering"`
 	RecoverySlotFree         bool   `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
@@ -62,7 +65,7 @@ func summarizeEngine(e proxy.Engine) EngineDetailSummary {
 			}
 		}
 	}
-	return EngineDetailSummary{SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
+	return EngineDetailSummary{SSInboundCapable: e.SSInboundCapable, SSOutboundCapable: e.SSOutboundCapable, SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
 }
 
 type EnginesResponse struct {
@@ -110,7 +113,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 				return
 			}
 			if refresh {
-				if err := a.EngineCatalog.Refresh(r.Context()); err != nil {
+				if err := a.EngineCatalog.Refresh(r.Context()); err != nil && !errors.Is(err, proxy.ErrPartialReleaseCatalog) {
 					fail(w, 503, "engine_catalog_unavailable", "检查引擎更新失败，请稍后重试。上次可用的版本目录仍然保留。")
 					return
 				}

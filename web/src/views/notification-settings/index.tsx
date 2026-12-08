@@ -15,7 +15,10 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/arc/tabs/tabs';
+import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
+import { PageTabsList } from '@/components/page-tabs';
+import { useServerEvent } from '@/hooks/realtime';
+import { useQueryChoice } from '@/hooks/use-query-choice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import type { PanelContext } from '@/layouts/PanelContext';
 import ChannelEditor from './components/ChannelEditor';
@@ -52,10 +55,10 @@ function NotificationWorkspace({ token }: { token: string }) {
   const [zoneOpen, setZoneOpen] = useState(false);
   const [templateId, selectTemplate] = useState('default');
   const [data, setData] = useState<AlertSettings | null>(null);
-  const [area, choose] = useState<Area>('rules');
+  const [area, choose] = useQueryChoice('tab', 'rules', ['rules', 'channels', 'templates']);
   const [edit, open] = useState<Editor | null>(null);
   const [status, inspect] = useState<AlertRule | null>(null);
-  const [remove, confirm] = useState<{ id: string; name: string } | null>(null);
+  const [remove, confirm] = useState<{ area: Area; id: string; name: string } | null>(null);
   const [zone, setZone] = useState('');
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -95,6 +98,36 @@ function NotificationWorkspace({ token }: { token: string }) {
     void refresh(ctl.signal);
     return () => ctl.abort();
   }, [refresh]);
+  const [deliveryChange, setDeliveryChange] = useState(0);
+  useServerEvent(
+    (event) => {
+      if (
+        event.type === 'ready' ||
+        (event.type === 'change' && event.change.kind === 'alert.delivery')
+      ) {
+        setDeliveryChange((n) => n + 1);
+      }
+    },
+    [{ kind: 'alert.delivery', all: true }],
+  );
+  useEffect(() => {
+    if (!deliveryChange) return;
+    const controller = new AbortController();
+    const timer = setTimeout(() => {
+      void getAlertSettings(controller.signal)
+        .then((next) => {
+          if (!controller.signal.aborted)
+            setData((old) => (old ? { ...old, delivery: next.delivery } : old));
+        })
+        .catch((e: Error) => {
+          if (!controller.signal.aborted) error(e.message);
+        });
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [deliveryChange, error]);
   async function save(c: AlertConfig, secrets?: Record<string, string>) {
     if (busy.current) return;
     busy.current = true;
@@ -167,42 +200,36 @@ function NotificationWorkspace({ token }: { token: string }) {
           open(null);
         }}
       >
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border pb-2">
-          <div className="max-w-full min-w-0">
-            <TabsList borderless aria-label="通知与告警分类">
-              {(Object.keys(areas) as Area[]).map((key) => {
-                const Icon = { rules: Activity, channels: Send, templates: FileText }[key];
-                return (
-                  <TabsTrigger key={key} value={key} disabled={pending} aria-label={areas[key]}>
-                    <span className="flex items-center gap-2">
-                      <Icon className="hidden sm:block" aria-hidden="true" size={16} />
-                      {areas[key]}
-                      {c && (
-                        <span className="tabular-nums text-(length:--text-xs)">
-                          {c[key].length}
-                        </span>
-                      )}
-                    </span>
-                  </TabsTrigger>
-                );
-              })}
-            </TabsList>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button
-              variant="ghost"
-              disabled={pending || loading}
-              onClick={() => void refresh()}
-              aria-label="刷新通知设置"
-              title="刷新通知设置"
-            >
-              <RefreshCw aria-hidden="true" size={16} />
-            </Button>
-            <Button disabled={disabled} onClick={create}>
-              <Plus size={16} aria-hidden="true" />
-              添加{objects[area]}
-            </Button>
-          </div>
+        <PageTabsList aria-label="通知与告警分类">
+          {(Object.keys(areas) as Area[]).map((key) => {
+            const Icon = { rules: Activity, channels: Send, templates: FileText }[key];
+            return (
+              <TabsTrigger key={key} value={key} disabled={pending} aria-label={areas[key]}>
+                <span className="flex items-center gap-2">
+                  <Icon className="hidden sm:block" aria-hidden="true" size={16} />
+                  {areas[key]}
+                  {c && (
+                    <span className="tabular-nums text-(length:--text-xs)">{c[key].length}</span>
+                  )}
+                </span>
+              </TabsTrigger>
+            );
+          })}
+        </PageTabsList>
+        <div className="flex flex-wrap justify-end gap-2 border-b border-border py-2">
+          <Button
+            variant="ghost"
+            disabled={pending || loading}
+            onClick={() => void refresh()}
+            aria-label="刷新通知设置"
+            title="刷新通知设置"
+          >
+            <RefreshCw aria-hidden="true" size={16} />
+          </Button>
+          <Button disabled={disabled} onClick={create}>
+            <Plus size={16} aria-hidden="true" />
+            添加{objects[area]}
+          </Button>
         </div>
         {!data || !c ? (
           <p className="py-4 text-text-secondary" role="status">
@@ -223,7 +250,7 @@ function NotificationWorkspace({ token }: { token: string }) {
                   rememberFocus();
                   open({ kind: 'rules', value });
                 }}
-                onDelete={confirm}
+                onDelete={({ id, name }) => confirm({ area: 'rules', id, name })}
               />
             </TabsContent>
             <TabsContent value="channels">
@@ -235,7 +262,7 @@ function NotificationWorkspace({ token }: { token: string }) {
                   rememberFocus();
                   open({ kind: 'channels', value });
                 }}
-                onDelete={confirm}
+                onDelete={({ id, name }) => confirm({ area: 'channels', id, name })}
               />
             </TabsContent>
             <TabsContent value="templates">
@@ -287,7 +314,9 @@ function NotificationWorkspace({ token }: { token: string }) {
                             <Button
                               variant="ghost"
                               disabled={disabled || c.rules.some((r) => r.template === template.id)}
-                              onClick={() => confirm(template)}
+                              onClick={() =>
+                                confirm({ area: 'templates', id: template.id, name: template.name })
+                              }
                             >
                               删除模板
                             </Button>
@@ -433,8 +462,8 @@ function NotificationWorkspace({ token }: { token: string }) {
         }}
       >
         <DialogContent
-          title={`删除${objects[area]}`}
-          description={`将删除“${remove?.name ?? ''}”。${area === 'channels' ? '该渠道尚未发出的通知也会取消。' : '此操作无法撤销。'}`}
+          title={remove ? `删除${objects[remove.area]}` : '删除'}
+          description={`将删除“${remove?.name ?? ''}”。${remove?.area === 'channels' ? '该渠道尚未发出的通知也会取消。' : '此操作无法撤销。'}`}
           footer={
             <>
               <Button variant="secondary" disabled={pending} onClick={() => confirm(null)}>
@@ -445,7 +474,10 @@ function NotificationWorkspace({ token }: { token: string }) {
                 loading={pending}
                 onClick={() => {
                   if (c && remove)
-                    void save({ ...c, [area]: c[area].filter((x) => x.id !== remove.id) });
+                    void save({
+                      ...c,
+                      [remove.area]: c[remove.area].filter((x) => x.id !== remove.id),
+                    });
                 }}
               >
                 确认删除

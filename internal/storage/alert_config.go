@@ -109,7 +109,7 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		p, exists := prior[ch.ID]
 		delete(prior, ch.ID)
 		secret := edit.Secrets[ch.ID]
-		if exists && (p.Kind != ch.Kind || p.Target != ch.Target) {
+		if exists && (p.Kind != ch.Kind || p.Target != ch.Target || p.TopicID != ch.TopicID || p.Proxy != ch.Proxy) {
 			if _, e = tx.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE channel_id=?", ch.ID); e != nil {
 				return e
 			}
@@ -195,4 +195,44 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		return e
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "settings"})
+}
+
+// An empty node selector means every node. Disable rules whose final explicit
+// target was removed before persisting the new scope.
+func removeAlertNode(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
+	cfg, err := readAlertConfig(ctx, tx)
+	if err != nil {
+		return false, err
+	}
+	changed := false
+	for i := range cfg.Rules {
+		r := &cfg.Rules[i]
+		idx := slices.Index(r.Nodes, node)
+		if idx < 0 {
+			continue
+		}
+		changed = true
+		r.Nodes = slices.Delete(r.Nodes, idx, idx+1)
+		if len(r.Nodes) == 0 {
+			r.Enabled = false
+			if r.ID == alerts.Builtin {
+				if _, err = tx.ExecContext(ctx, "UPDATE system_settings SET offline_alert_minutes=0,revision=revision+1 WHERE id=1 AND offline_alert_minutes!=0"); err != nil {
+					return false, err
+				}
+				if _, err = tx.ExecContext(ctx, "UPDATE nodes SET offline_alert_since=NULL WHERE offline_alert_since IS NOT NULL"); err != nil {
+					return false, err
+				}
+			}
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	cfg.Revision++
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return false, err
+	}
+	_, err = tx.ExecContext(ctx, "UPDATE alert_config SET revision=?,config_json=? WHERE id=1", cfg.Revision, string(raw))
+	return true, err
 }

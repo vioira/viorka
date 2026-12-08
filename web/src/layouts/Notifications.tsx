@@ -1,5 +1,6 @@
 import { Eye } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import { applyNotificationDelta, parseNotificationEvent } from '@/api/notification-events';
 import {
@@ -22,6 +23,7 @@ export default function Notifications({
   realtime: boolean;
   session: Session;
 }) {
+  const [open, setOpen] = useState(false);
   const [items, setItems] = useState<Notification[]>([]);
   const [, setError] = useToastFeedback('error');
   const [loaded, setLoaded] = useState(false);
@@ -146,6 +148,7 @@ export default function Notifications({
   return (
     <NotificationCenter
       controlled
+      open={open}
       renderEmpty={(view, showAll) =>
         !loaded && loading ? (
           <InitialSkeleton label="正在读取通知" lines={3} className="p-6" />
@@ -171,7 +174,16 @@ export default function Notifications({
       notifications={items.map((item) => ({
         id: item.id,
         title: item.title ?? '节点离线',
-        description: `${item.message}\n节点：${item.node_id}\n时间：${new Date(item.created_at).toLocaleString('zh-CN')}`,
+        description: `${item.message}\n${new Date(item.created_at).toLocaleString('zh-CN')}`,
+        action: (
+          <Link
+            className="text-sm font-medium text-accent"
+            to={`/nodes/${encodeURIComponent(item.node_id)}`}
+            onClick={() => setOpen(false)}
+          >
+            查看节点{item.node_name ? ` ${item.node_name}` : ''}
+          </Link>
+        ),
         time: new Date(item.created_at).toLocaleTimeString('zh-CN', {
           hour: '2-digit',
           minute: '2-digit',
@@ -183,6 +195,7 @@ export default function Notifications({
       onReadChange={(item, read) => changeRead(item.id, read)}
       onRefresh={() => void refresh()}
       onOpenChange={(open) => {
+        setOpen(open);
         if (open && !loading && !(realtime && synchronized.current)) void refresh();
       }}
     />

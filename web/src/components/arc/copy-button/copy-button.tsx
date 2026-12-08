@@ -59,7 +59,7 @@ export function CopyButton({ value, label = "复制", className, iconOnly = fals
 
   async function handleCopy() {
     const success = await copy(value);
-    toast({id:"configuration-copy",type:success?"success":"error",title:success?"已复制配置":"复制失败，请手动选择配置内容"});
+    toast({id:"clipboard-copy",type:success?"success":"error",title:success?"已复制到剪贴板":"复制失败，请选中内容后手动复制"});
     if (success) onCopied?.();
   }
 

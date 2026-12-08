@@ -111,13 +111,7 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 	if err != nil {
 		return out, err
 	}
-	for i := range relays {
-		if out.SubscriptionQuota.Status != "active" {
-			relays[i].Status, relays[i].Reason = "unavailable", "grant_suspended"
-		} else if out.RelayQuota.Status != "active" {
-			relays[i].Status, relays[i].Reason = "unavailable", "quota_suspended"
-		}
-	}
+	applyMemberRelayQuotas(relays, false, out.SubscriptionQuota, out.RelayQuota, time.Now())
 	out.RelayRouteIDs, out.RelayRoutes = ids, relays
 
 	var sub auth.MemberSubscription
@@ -151,28 +145,14 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 		return out, err
 	}
 	withRelayLinks := token != "" && !sub.Revoked && len(relays) > 0 && out.RelayQuota.Status == "active" && out.SubscriptionQuota.Status == "active"
-	if withRelayLinks {
-		_, err := subscriptionActor(ctx, tx, manager, false)
-		if err == nil {
-			err = checkSubscriptionRefAccessTx(ctx, tx, manager, refs)
-		}
-		if err != nil && !errors.Is(err, subscription.ErrForbidden) {
-			return out, err
-		}
-		withRelayLinks = err == nil
-	}
 	countryByNode := map[string]string{}
 	type serviceKey struct{ engineID, serviceID string }
-	serviceByKey := make(map[serviceKey]auth.MemberService, len(refs))
-	var landings []subscription.ClientNode
+	serviceByKey := make(map[serviceKey]subscription.ServiceView, len(refs))
 	sub.Services = make([]auth.MemberService, 0, len(refs))
 	for _, ref := range refs {
-		view, node, err := s.subscriptionServiceTx(ctx, tx, manager, sub.ID, ref.ref, ref.invalidated)
+		view, _, err := s.subscriptionServiceTx(ctx, tx, manager, sub.ID, ref.ref, ref.invalidated)
 		if err != nil {
 			return out, err
-		}
-		if withRelayLinks && node != nil && !node.Relay {
-			landings = append(landings, *node)
 		}
 		countryCode, cached := countryByNode[view.NodeID]
 		if !cached && view.NodeID != "" {
@@ -205,36 +185,19 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 			Reason:              view.Reason,
 		}
 		sub.Services = append(sub.Services, svc)
-		serviceByKey[serviceKey{engineID: view.EngineID, serviceID: view.ServiceID}] = svc
+		serviceByKey[serviceKey{engineID: view.EngineID, serviceID: view.ServiceID}] = view
 	}
 	for i := range out.RelayRoutes {
-		key := serviceKey{engineID: out.RelayRoutes[i].LandingEngineID, serviceID: out.RelayRoutes[i].LandingServiceID}
-		if landing, ok := serviceByKey[key]; ok {
-			if out.RelayRoutes[i].LandingName == "" {
-				out.RelayRoutes[i].LandingName = landing.Name
-			}
-			if out.RelayRoutes[i].LandingNodeName == "" {
-				out.RelayRoutes[i].LandingNodeName = landing.NodeName
-			}
-			if out.RelayRoutes[i].LandingCountryCode == "" {
-				out.RelayRoutes[i].LandingCountryCode = landing.NodeCountryCode
-			}
-			out.RelayRoutes[i].Protocol = landing.Protocol
-			out.RelayRoutes[i].IncompatibleFormats = landing.IncompatibleFormats
-			out.RelayRoutes[i].SingBoxMinVersion = landing.SingBoxMinVersion
+		r := &out.RelayRoutes[i]
+		landing, ok := serviceByKey[serviceKey{r.LandingEngineID, r.LandingServiceID}]
+		if !ok {
+			applyMemberRelayLanding(r, nil)
+			continue
 		}
-	}
-	if len(landings) > 0 {
-		nodes, err := s.appendMemberRelays(ctx, tx, sub.ID, manager, landings)
-		if err != nil {
-			return out, err
-		}
-		engines := make(map[string]string, len(nodes)-len(landings))
-		for _, relay := range nodes[len(landings):] {
-			engines[relay.ServiceID] = relay.EngineID
-		}
-		for i := range out.RelayRoutes {
-			out.RelayRoutes[i].ConnectionEngineID = engines[out.RelayRoutes[i].ID]
+		applyMemberRelayLanding(r, &landing)
+		r.LandingCountryCode = countryByNode[landing.NodeID]
+		if withRelayLinks && r.Status == "available" {
+			r.ConnectionEngineID = r.EntryEngineID
 		}
 	}
 	out.Subscription = &sub
@@ -352,4 +315,39 @@ func checkMemberDownload(ctx context.Context, tx *sql.Tx, id string) error {
 		return subscription.ErrForbidden
 	}
 	return nil
+}
+
+func applyMemberRelayQuotas(relays []auth.MemberRelay, disabled bool, sub, relay auth.MemberQuota, clock time.Time) {
+	cutoff := max(quotaPeriodStart(clock, relay.ResetDay), at(clock.Add(-quotaMeterMaxAge)))
+	for i := range relays {
+		r := &relays[i]
+		switch {
+		case disabled || sub.Status != "active":
+			r.Status, r.Reason = "unavailable", grantSuspended
+		case relay.Status != "active":
+			r.Status, r.Reason = "unavailable", "quota_suspended"
+		case relay.LimitBytes > 0 && r.MeterSampledAt < cutoff && (r.Status == "available" || r.Reason == "quota_suspending" || r.Reason == "quota_suspended"):
+			r.Status, r.Reason = "pending", grantMeterStale
+		}
+	}
+}
+
+func applyMemberRelayLanding(r *auth.MemberRelay, landing *subscription.ServiceView) {
+	if landing != nil {
+		if landing.ServiceName != "" {
+			r.LandingName = landing.ServiceName
+		}
+		if landing.NodeName != "" {
+			r.LandingNodeName = landing.NodeName
+		}
+		r.IncompatibleFormats, r.SingBoxMinVersion = landing.IncompatibleFormats, landing.SingBoxMinVersion
+	}
+	if r.Status != "available" {
+		return
+	}
+	if landing == nil || landing.Status == "available" && (r.Protocol != landing.Protocol || r.SharedLanding != landing.SharedUsers) {
+		r.Status, r.Reason = "unavailable", "landing_unavailable"
+		return
+	}
+	r.Status, r.Reason = landing.Status, landing.Reason
 }

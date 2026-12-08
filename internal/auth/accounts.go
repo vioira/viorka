@@ -29,6 +29,8 @@ type AccountRepository interface {
 	LogoutAll(context.Context, string) error
 	Invite(context.Context, string, Account, string, time.Time) error
 	AcceptInvitation(context.Context, string, User) error
+	RestoreAccount(context.Context, string, string) error
+	DeleteDisabledAccount(context.Context, string, string) error
 	RemoveAccount(context.Context, string, string) error
 	ChangeRole(context.Context, string, string, string) error
 }
@@ -105,6 +107,12 @@ func (s *Service) AcceptInvitation(ctx context.Context, token, password string) 
 		return e
 	}
 	return s.repo.AcceptInvitation(ctx, Hash(token), User{ID: Random(), PasswordHash: string(h)})
+}
+func (s *Service) RestoreAccount(ctx context.Context, actor, id string) error {
+	return s.repo.RestoreAccount(ctx, actor, id)
+}
+func (s *Service) DeleteDisabledAccount(ctx context.Context, actor, id string) error {
+	return s.repo.DeleteDisabledAccount(ctx, actor, id)
 }
 func (s *Service) RemoveAccount(ctx context.Context, actor, id string) error {
 	if id == actor {

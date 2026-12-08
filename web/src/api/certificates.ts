@@ -36,6 +36,7 @@ export interface CertificateSummary {
   latest_version: number;
   target_version: number;
   latest_fingerprint: string;
+  latest_revoked?: boolean;
   granted_node_count: number;
   referenced_service_count: number;
   deployment_summary: CertificateDeploymentProgress;
@@ -220,6 +221,7 @@ export interface CertificateAlert {
 }
 
 export interface CertificateScannerStatus {
+  trigger_configured?: boolean;
   configured: boolean;
   directory: string;
   enabled: boolean;
@@ -299,6 +301,13 @@ export const uploadCertificateVersion = (
     json: payload,
     csrfToken: session.csrf_token,
     timeoutMs: 20000,
+  });
+
+export const revokeCertificateVersion = (id: string, version: number, session: Session) =>
+  apiRequest<CertificateDetail>(`/certificates/${encodeURIComponent(id)}/versions/revoke`, {
+    method: 'POST',
+    json: { version },
+    csrfToken: session.csrf_token,
   });
 
 export const deployCertificate = (
@@ -481,10 +490,12 @@ export function summarizeDeploymentProgress(progress: CertificateDeploymentProgr
 export function certificateExpiry({
   days_remaining,
   expiring_soon,
-}: Pick<CertificateSummary, 'days_remaining' | 'expiring_soon'>): {
+  latest_revoked,
+}: Pick<CertificateSummary, 'days_remaining' | 'expiring_soon' | 'latest_revoked'>): {
   label: string;
   tone: 'danger' | 'warning' | 'neutral';
 } {
+  if (latest_revoked) return { label: '已吊销', tone: 'danger' };
   if (days_remaining < 0) return { label: '已过期', tone: 'danger' };
   return {
     label: days_remaining === 0 ? '不足 1 天' : `剩余 ${days_remaining} 天`,

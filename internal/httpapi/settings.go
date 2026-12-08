@@ -234,6 +234,20 @@ func (a *api) registerSettings(routes routeRegistry) {
 		}
 		w.WriteHeader(204)
 	}))
+	routes.handle("POST /api/v1/users/{id}/restore", "restoreUser", "admin", 204, nil, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		if err := a.Auth.RestoreAccount(r.Context(), s.User.ID, r.PathValue("id")); err != nil {
+			problem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	routes.handle("DELETE /api/v1/users/{id}/disabled", "deleteDisabledUser", "admin", 204, nil, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		if err := a.Auth.DeleteDisabledAccount(r.Context(), s.User.ID, r.PathValue("id")); err != nil {
+			problem(w, err)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	routes.handle("PUT /api/v1/users/{id}/role", "changeUserRole", "admin", 204, RoleRequest{}, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var v RoleRequest
 		if !decode(w, r, &v) {

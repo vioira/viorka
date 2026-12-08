@@ -11,6 +11,7 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/monitoring"
 )
 
 type statusStreamNode struct {
@@ -18,6 +19,7 @@ type statusStreamNode struct {
 	index  int
 }
 type statusFeed struct {
+	displayTargets     []string
 	page               StatusPage
 	revision, category int64
 	nodes              map[string]*statusStreamNode
@@ -57,21 +59,21 @@ func (a *api) loadStatusFeed(ctx context.Context, repo statusRepository) (*statu
 }
 
 func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub inventory.StatusPublication) (*statusFeed, error) {
-	f := &statusFeed{revision: pub.Revision, nodes: map[string]*statusStreamNode{}, page: StatusPage{At: time.Now().UTC(), Nodes: []StatusNode{}}}
-	var displayTargets []string
+	f := &statusFeed{revision: pub.Revision, nodes: map[string]*statusStreamNode{}, page: StatusPage{ShowBilling: pub.ShowBilling, At: time.Now().UTC(), Nodes: []StatusNode{}}}
+
 	if a.Settings != nil {
 		settings, err := a.Settings.Get(ctx)
 		if err != nil {
 			return nil, err
 		}
 		f.page.Live = settings.RealtimeUpdates
-		displayTargets = settings.TCPProbeDisplayTargets
+		f.displayTargets = settings.TCPProbeDisplayTargets
 	}
-	for i, entry := range pub.Nodes {
-		source, err := a.statusNodeSource(ctx, repo, entry, f.page.At, displayTargets)
-		if err != nil {
-			return nil, err
-		}
+	sources, err := a.statusSources(ctx, repo, pub.Nodes, f.page.At, f.displayTargets, pub.ShowBilling)
+	if err != nil {
+		return nil, err
+	}
+	for i, source := range sources {
 		node, err := a.projectStatusNode(source)
 		if err != nil {
 			return nil, err
@@ -83,6 +85,32 @@ func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub in
 		return nil, err
 	}
 	return f, nil
+}
+
+func (a *api) statusSources(ctx context.Context, repo statusRepository, entries []inventory.PublishedNode, now time.Time, displayTargets []string, showBilling bool) ([]statusNodeSource, error) {
+	data, err := repo.StatusNodeData(ctx, entries, now)
+	if err != nil {
+		return nil, err
+	}
+	targets := make(map[string][]string, len(data))
+	for id, v := range data {
+		if v.Probes != nil && len(v.Probes.Targets) > 0 {
+			targets[id] = v.Probes.Targets
+		}
+	}
+	var histories map[string]monitoring.TCPHistory
+	if len(targets) > 0 && a.TCPHistory != nil {
+		start := now.Truncate(3 * time.Minute).Add(-time.Hour)
+		histories, err = a.TCPHistory.TCPProbeHistories(ctx, targets, start, now, now, 60)
+		if err != nil {
+			return nil, err
+		}
+	}
+	out := make([]statusNodeSource, len(entries))
+	for i, entry := range entries {
+		out[i] = newStatusNodeSource(entry, data[entry.ID], histories[entry.ID], displayTargets, showBilling)
+	}
+	return out, nil
 }
 
 func (a *api) statusRates(ctx context.Context, repo statusRepository, page *StatusPage) error {
@@ -112,18 +140,37 @@ type statusDelta struct {
 	Rates *inventory.ExchangeRates              `json:"rates,omitempty"`
 }
 
-func (a *api) readChangedStatusNode(ctx context.Context, repo statusRepository, state *statusStreamNode, change statusDirty, now time.Time) (StatusNode, error) {
-	entry := state.source.base.PublishedNode
-	var err error
-	if change.metadata {
-		state.source, err = a.statusNodeSource(ctx, repo, entry, now, state.source.displayTargets)
-	} else if change.lifetime {
-		state.source.base.Lifetime, err = repo.StatusLifetime(ctx, entry.ID, now)
+// Rebuild stored inputs once per event burst. Gateway-only metric changes
+// reuse their existing metadata, probe history and lifetime.
+func (a *api) refreshStatusSources(ctx context.Context, repo statusRepository, feed *statusFeed, dirty map[string]statusDirty, now time.Time) error {
+	var entries []inventory.PublishedNode
+	var lifetimes []string
+	for id, change := range dirty {
+		if change.metadata {
+			entries = append(entries, feed.nodes[id].source.base.PublishedNode)
+		} else if change.lifetime {
+			lifetimes = append(lifetimes, id)
+		}
 	}
-	if err != nil {
-		return StatusNode{}, err
+	if len(entries) > 0 {
+		sources, err := a.statusSources(ctx, repo, entries, now, feed.displayTargets, feed.page.ShowBilling)
+		if err != nil {
+			return err
+		}
+		for _, source := range sources {
+			feed.nodes[source.base.ID].source = source
+		}
 	}
-	return a.projectStatusNode(state.source)
+	if len(lifetimes) > 0 {
+		totals, err := repo.StatusLifetimes(ctx, lifetimes, now)
+		if err != nil {
+			return err
+		}
+		for _, id := range lifetimes {
+			feed.nodes[id].source.base.Lifetime = totals[id]
+		}
+	}
+	return nil
 }
 
 const statusWindowDuration = 2 * time.Second

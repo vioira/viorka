@@ -15,7 +15,8 @@ VIORKA_PORT=443
 VIORKA_TLS_DIR=/absolute/path/to/tls
 ```
 
-- `VIORKA_TLS_DIR` 以只读挂载到 `/app/tls`，须包含 `fullchain.pem` 与 `privkey.pem`（建议目录 `0700`、私钥 `0600`）。证书更新后需重启容器生效。
+- `VIORKA_TLS_DIR` 以只读挂载到 `/app/tls`，须包含 `fullchain.pem` 与 `privkey.pem`（建议目录 `0700`、私钥 `0600`）。Panel 每分钟重新读取证书对，也可在续期钩子中向 Panel 发送 SIGHUP。加载失败时继续使用上一次成功加载的证书，已有连接持续服务。
+- 使用 Certbot 为集中证书库导入证书时，在自定义 Compose 配置中将所需的 `live` 和 `archive` 目录分别只读挂载到 `/acme/live` 和 `/acme/archive`，并在 `deploy/.env` 设置 `VIORKA_CERTIFICATES_DIR=/acme/live`。续期钩子可使用 `VIORKA_CERTIFICATE_SCAN_TOKEN` 触发扫描。
 - 容器基于 `gcr.io/distroless/static-debian12:nonroot`，以 `0:0` 运行以读取宿主机 root 持有的证书并写入数据卷，同时移除全部 Linux capabilities（`cap_drop: [ALL]`、`no-new-privileges: true`）、根文件系统只读（`/tmp` 64m tmpfs）、`stop_grace_period: 30s`。
 - 命名卷 `viorka-data` 挂载于 `/app/data`，持久化数据库、`.engine-key`、初始密码与 `.backups/`；`docker compose down` 保留数据卷，`down -v` 会清空数据卷。
 
@@ -88,7 +89,8 @@ VIORKA_TLS_KEY=/etc/viorka/privkey.pem \
 ```
 
 - 从非仓库根目录启动时，须通过 `VIORKA_WEB_DIR` 指定 `web/dist` 绝对路径。
-- `deploy/systemd/viorka-server.service.example` 仅提供基础单元模板，生产使用前请按实际路径、TLS 与环境变量调整。
+- `deploy/systemd/viorka-server.service.example` 使用系统用户和组 `viorka`、私有状态目录 `/var/lib/viorka` 和静态目录 `/usr/local/share/viorka/web/dist`。将实际配置写入 `/etc/viorka/panel.env`，续期后可运行 `systemctl reload viorka-server`。
+- 两种容器镜像均通过内置 `viorka-server healthcheck` 探测本地 `/readyz`。该接口在存储可用时返回实际驱动与 Panel 版本。原生 HTTPS 模式使用配置的证书链和 `VIORKA_ORIGIN` 主机名校验本地连接。
 
 ## 公开 Origin 切换与多浏览器来源
 

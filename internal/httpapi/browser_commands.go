@@ -17,7 +17,7 @@ import (
 // for both transports; no loopback HTTP request or arbitrary URL is accepted.
 var browserOperations = map[string]bool{
 	"listCertificates": true, "getCertificate": true, "getCertificateScanner": true, "updateCertificateScanner": true, "runCertificateScan": true,
-	"deployCertificate": true, "setCertificateGrants": true, "reconcileCertificateNode": true,
+	"revokeCertificateVersion": true, "deployCertificate": true, "setCertificateGrants": true, "reconcileCertificateNode": true,
 	"saveNodeSettings": true, "saveNodeBilling": true, "renameNode": true, "createRegistrationToken": true, "listRegistrationTokens": true, "revokeRegistrationToken": true, "listRegistrationRecords": true,
 	"deleteNode": true, "revokeNode": true, "resetEnrollment": true, "renewEnrollment": true, "revokeEnrollment": true,
 	"getNode": true, "listNodeTasks": true, "getTask": true, "createTask": true,

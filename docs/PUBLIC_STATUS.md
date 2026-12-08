@@ -4,7 +4,7 @@ Viorka 内置可选的匿名访客状态页 `/status`（以及单节点观测页
 
 ## 发布控制与节点分类
 
-- **发布配置**（`GET/PUT /api/v1/settings/status-page`、`POST /api/v1/settings/status-page/preview`，仅管理员）：控制总开关，最多发布 **128 个**节点，配置每个节点的公开别名与排序；修改使用乐观版本号防并发覆盖。关闭整页或撤下单个节点后，后续匿名访问返回 `404`，在线公开 SSE 收到 `withdrawn` 事件。
+- **发布配置**（`GET/PUT /api/v1/settings/status-page`、`POST /api/v1/settings/status-page/preview`，仅管理员）：控制总开关与价格隐私。价格、租期、到期日和相关估值默认隐藏，管理员启用 `show_billing` 并发布后才对访客展示。最多发布 **128 个**节点，配置每个节点的公开别名与排序；修改使用乐观版本号防并发覆盖。关闭整页或撤下单个节点后，后续匿名访问返回 `404`，在线公开 SSE 收到 `withdrawn` 事件。
 - **节点分组与标签**（`GET/PUT /api/v1/node-categories`、`PATCH /api/v1/node-categories/members`）：全局目录最多 **256 项**（`group` 单选、`tag` 多选），默认仅后台可见；显式勾选 `shared` 后才在公开节点卡片展示。
 
 ## 访客可见数据与脱敏边界
@@ -15,7 +15,7 @@ Viorka 内置可选的匿名访客状态页 `/status`（以及单节点观测页
 
 - **在线与实时带宽**：在线/总节点数、有效双向实时带宽总和（单位 `B/s`）；带宽有效性独立于管理 WSS 状态，参考快照 `fast.expires_at` / `full.expires_at`。
 - **累计流量**：基于 `node_daily_traffic` 汇总出入站累计流量，并标注最早记录日与缺口标记。
-- **资源与租用信息**：国家/省市（GeoIP）、节点类型、OS/架构、公网地址族、CPU/内存/Swap、文件系统容量、磁盘 I/O、负载、连接数、进程数、运行时长、TCP 线路延迟与失败率（仅展示配置名称或「线路 N」）、到期日、周期价格与剩余租期折算估值。
+- **资源与租用信息**：国家/省市（GeoIP）、节点类型、OS/架构、公网地址族、CPU/内存/Swap、文件系统容量、磁盘 I/O、负载、连接数、进程数、运行时长、TCP 线路延迟与失败率（仅展示配置名称或「线路 N」）。启用费用公开后可查看到期日、周期价格与剩余租期折算估值。
 - **外币汇率折算（`internal/platform/exchange`）**：当已发布节点含非 CNY 价格时，按 UTC 日期拉取并持久化 `https://api.frankfurter.dev/v2/rates?base=USD`（3 秒超时、1 MiB 上限、失败 15 分钟重试），将剩余租期折算为人民币并在页面标注实际报价日期。
 
 ## 公开接口与实时流（SSE）
@@ -24,7 +24,7 @@ Viorka 内置可选的匿名访客状态页 `/status`（以及单节点观测页
 | --- | --- | --- |
 | `GET /status`（可选 `?node=<id>`） | 匿名 | 公开快照，5 秒缓存，受 32 路并发读取槽保护；未开启返回 404 |
 | `GET /status/nodes` | 匿名 | 公开节点轻量目录（ID、别名、在线、类型、分组与地区） |
-| `GET /status/nodes/{id}/history?range=1h\|6h\|24h\|2d\|7d` | 匿名 | 当前已公开节点的 8 组资源趋势（最多 120 桶）与 TCP 探测历史，受 4 路并发历史槽保护 |
+| `GET /status/nodes/{id}/history?range=1h\|6h\|24h\|2d\|7d` | 匿名 | 当前已公开节点的 8 组资源趋势（最多 120 桶）与 TCP 探测历史，受 4 路并发历史槽保护。相同节点、窗口、发布修订及探针配置共享最多 15 秒的缓存，每次响应前再核对发布状态 |
 | `GET /status/events`（可选 `?node=<id>` 或 `?node=<id>&view=summary`） | 匿名 | 公开 SSE 实时流，受 64 路公开连接限流与共享 `statusBroadcast` 生产者保护 |
 
 ### 公开 SSE 广播机制

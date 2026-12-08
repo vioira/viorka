@@ -22,7 +22,7 @@ func TestWindowBoundariesAndRecovery(t *testing.T) {
 		sec  int
 		v    float64
 		want string
-	}{{0, 100, "insufficient"}, {30, 91, "insufficient"}, {60, 90, "high"}, {90, 85, "mixed"}, {120, 84, "mixed"}, {150, 80, "normal"}, {250, 99, "insufficient"}} {
+	}{{0, 100, "insufficient"}, {30, 91, "insufficient"}, {60, 90, "high"}, {90, 85, "mixed"}, {120, 84, "mixed"}, {150, 80, "mixed"}, {180, 80, "mixed"}, {210, 80, "normal"}, {310, 99, "insufficient"}} {
 		ds, status := sample(tc.sec, &tc.v)
 		if status != tc.want {
 			t.Fatalf("at %d: %s, want %s", tc.sec, status, tc.want)
@@ -31,11 +31,11 @@ func TestWindowBoundariesAndRecovery(t *testing.T) {
 			t.Fatal(ds)
 		}
 	}
-	if ds, _ := sample(280, nil); len(ds) != 0 {
+	if ds, _ := sample(340, nil); len(ds) != 0 {
 		t.Fatal(ds)
 	}
 	v := 96.
-	if ds, _ := sample(310, &v); len(ds) != 0 {
+	if ds, _ := sample(370, &v); len(ds) != 0 {
 		t.Fatal("missing sample formed a window")
 	}
 	r.Mode = "average"
@@ -145,7 +145,7 @@ func TestBinaryTrafficThresholdsAndLegacyBoundaries(t *testing.T) {
 					Traffic:    &v1.TelemetryTraffic{MonthStart: start, RXBytes: &zero, TXBytes: &tc.volume},
 				}
 				ds := w.Evaluate(rules, v1.TelemetryBatch{NodeID: "n", RunID: "one", Fast: []*v1.TelemetryFast{f}}, cfg, true, [3]uint64{}, at)
-				if i == 2 && (len(ds) != 2 || ds[0].High != tc.rateHigh || ds[1].High != tc.flowHigh) {
+				if i == 2 && (len(ds) == 0 || ds[len(ds)-1].Rule.ID != "volume" || ds[len(ds)-1].High != tc.flowHigh || (len(ds) == 2 && ds[0].High) != tc.rateHigh) {
 					t.Fatalf("traffic decisions = %+v", ds)
 				}
 			}

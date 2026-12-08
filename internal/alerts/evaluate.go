@@ -136,10 +136,11 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 			v := sum / float64(len(points))
 			factor := float64(max(1, r.thresholdByteFactor()))
 			threshold := r.Threshold * factor
-			d := Decision{Rule: r, At: at, Value: v, High: v > threshold, Normal: v <= threshold}
+			recovery := threshold * 0.95
+			d := Decision{Rule: r, At: at, Value: v, High: v > threshold, Normal: v <= recovery}
 			if r.Mode == "all" {
 				d.High = low > threshold
-				d.Normal = high <= threshold
+				d.Normal = high <= recovery
 				d.Value = low
 				if d.Normal {
 					d.Value = high

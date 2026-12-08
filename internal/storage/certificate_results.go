@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/proxy"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -21,6 +22,8 @@ func certificateErrorMessage(code string) string {
 	switch code {
 	case "":
 		return ""
+	case string(proxy.CertRevoked):
+		return proxy.CertRevoked.Message()
 	case "cert_node_ahead":
 		return "节点证书领先于当前目标或与同版本指纹不同，请核对源证书后重新检查。"
 	case "cert_handshake_mismatch":
