@@ -10,7 +10,7 @@
 
 ## 托管引擎
 
-`engine.manage.v9` 使用 Envelope 1.0。安装和升级任务必须携带 `release_sha256` 锁定架构对应的官方安装包。Agent 核对受信仓库、稳定版本、本机架构、SHA-256 及二进制报告的版本。服务操作沿用已安装版本。普通 `engine.inspect` 成功核验已安装引擎后返回实际版本及 `installed_revision`。
+`engine.manage.v9` 使用 Envelope 1.0。安装和升级任务必须携带 `release_sha256` 锁定节点对应的官方安装包。musl 节点在 Hello 中声明 `engine.release.musl.v1`，Panel 为这些节点选择 sing-box 的 `-musl` 构建。Xray 的 Linux 静态包及 Realm 的静态 musl 包适用于两类节点。Agent 独立核对受信仓库、稳定版本、架构、构建变体、SHA-256 及二进制报告的版本。服务操作沿用已安装版本。普通 `engine.inspect` 成功核验已安装引擎后返回实际版本及 `installed_revision`。
 
 `EngineService.short_ids` 为必填数组。VLESS 服务包含 1 至 8 个不重复（忽略大小写）的偶数位十六进制值，每项 2 至 16 位。Realm 使用空数组。sing-box 和 Xray 接收完整列表，单条客户端链接使用第一项。
 
@@ -18,7 +18,7 @@ sing-box 的 `engine.apply` 可携带 `outbounds` 和 `routing`，引用 ID 必�
 
 失败的 `EngineResult` 可携带 `diagnostic`。其中 `stage` 为固定执行阶段，`message` 最多 512 字符且不得含控制字符。`interrupted` 仅用于 `engine_result_unknown`，`http_status` 与 `exit_code` 为可选结构化数值。Agent 在产生副作用前持久化执行阶段，重投已中断任务时报告最后阶段。诊断禁止包含原始日志、配置、凭据或下载 URL。
 
-安装、升级、应用配置和启动引擎前可在 `verify_binary`、`install_dependencies` 阶段修复白名单依赖。系统包来源、名称、版本固定，执行 APK 签名校验。只读检查只检测和报告。相关错误码为 `engine_dependency_missing`、`engine_dependency_install_failed`、`engine_binary_unusable`。
+Agent 在 `verify_binary` 阶段执行二进制并核对版本。缺少 ELF 指定的加载器时返回 `engine_dependency_missing`，其他执行或版本错误返回 `engine_binary_unusable`。Panel 保留对旧 Agent 上报的 `install_dependencies` 阶段和 `engine_dependency_install_failed` 错误码的支持。
 
 ### 注册恢复托管引擎
 

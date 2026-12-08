@@ -69,6 +69,7 @@ export default function AuditTable({
       key: 'time',
       label: '时间',
       width: 192,
+      mobileRole: 'subtitle',
       render: (_, row) => (
         <span className="whitespace-nowrap text-text-secondary">
           <LocalTime value={row.time} />
@@ -79,9 +80,10 @@ export default function AuditTable({
       key: 'action',
       label: '操作',
       width: 208,
+      mobileRole: 'title',
       render: (_, row) => (
-        <div className="min-w-0 flex items-center">
-          <p className="max-w-48 truncate font-medium" title={row.action}>
+        <div className="min-w-0 flex flex-wrap items-center">
+          <p className="max-w-full truncate font-medium sm:max-w-48" title={row.action}>
             {row.action}
           </p>
           <span className="mx-1">/</span>
@@ -96,7 +98,7 @@ export default function AuditTable({
       label: '操作者',
       width: 160,
       render: (_, row) => (
-        <span className="block max-w-36 truncate" title={row.actor}>
+        <span className="block max-w-full truncate sm:max-w-36" title={row.actor}>
           {row.actor}
         </span>
       ),
@@ -105,8 +107,12 @@ export default function AuditTable({
       key: 'target',
       label: '对象',
       width: 240,
+      mobileRole: 'wide',
       render: (_, row) => (
-        <span className="block max-w-56 truncate text-text-secondary" title={row.target}>
+        <span
+          className="block max-w-full text-text-secondary wrap-anywhere sm:max-w-56 sm:truncate"
+          title={row.target}
+        >
           {row.target || '未记录'}
         </span>
       ),
@@ -116,7 +122,10 @@ export default function AuditTable({
       label: '来源 IP',
       width: 160,
       render: (_, row) => (
-        <span className="block max-w-36 truncate font-mono text-text-secondary" title={row.ip}>
+        <span
+          className="block max-w-full truncate font-mono text-text-secondary sm:max-w-36"
+          title={row.ip}
+        >
           {row.ip}
         </span>
       ),
@@ -126,8 +135,10 @@ export default function AuditTable({
       label: '详情',
       width: 104,
       sortable: false,
+      mobileRole: 'actions',
       render: (_, row) => (
         <Button
+          size="sm"
           variant="secondary"
           aria-label={`查看审计记录：${row.action}，${row.actor}`}
           onClick={(event) => {

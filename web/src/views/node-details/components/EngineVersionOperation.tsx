@@ -72,9 +72,7 @@ export default function EngineVersionOperation({
   if (version && !versions.includes(version))
     options.push({ value: version, label: `v${version}（目录已变更）` });
   const fieldLabel = upgrading ? '升级到版本' : '安装版本';
-  const versionLabel = entry
-    ? `${fieldLabel}（${entry.minimum_version.split('.')[0]}.x，最低 v${entry.minimum_version}）`
-    : fieldLabel;
+  const versionLabel = entry ? `${fieldLabel}（最低 v${entry.minimum_version}）` : fieldLabel;
   const validChoice = submitted.current !== null || (!!version && versions.includes(version));
 
   return (
@@ -84,7 +82,7 @@ export default function EngineVersionOperation({
       description={
         upgrading
           ? `${name} 将从 v${installed} 升级到 v${version || latest}。${running ? '引擎将重启，现有连接会中断。' : '升级后保持停止。'}`
-          : `安装前会校验 ${name} 官方制品的摘要。节点已有同类第三方实例时会拒绝安装。`
+          : '节点已有同类第三方实例时会拒绝安装。'
       }
       variant={variant}
       confirmVariant={upgrading ? 'danger' : 'primary'}

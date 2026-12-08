@@ -25,7 +25,7 @@ export default function TasksPage() {
     setParams(next, { replace: true });
   }
 
-  const trigger = useRef<HTMLButtonElement | null>(null);
+  const trigger = useRef<HTMLElement | null>(null);
 
   return (
     <>

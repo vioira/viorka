@@ -68,8 +68,8 @@ export default function SingboxMeteringControl({
   const enabledServices = engine.published_draft?.services.filter((service) => service.enabled);
   const effect =
     !unconfirmed && engine.status === 'running' && enabledServices
-      ? `切换会重启此 sing-box 实例。全部 ${enabledServices.length} 项已启用服务的现有连接都会中断，包括普通入口的连接。`
-      : '运行中切换会重启此 sing-box 实例，所有入口的现有连接都会中断，包括普通入口的连接。已停止的实例会保持停止。';
+      ? `切换将重启此 sing-box 实例，中断全部 ${enabledServices.length} 项已启用服务的现有连接。`
+      : '运行中切换将重启此 sing-box 实例并中断全部现有连接；已停止则保持停止。';
 
   return (
     <div
@@ -94,10 +94,7 @@ export default function SingboxMeteringControl({
         {canManage && blocked && <p className="text-text-secondary wrap-anywhere">{blocked}</p>}
       </div>
       <div id={scopeId} className="w-full space-y-1 text-(length:--text-sm) text-text-secondary">
-        <p>
-          此设置仅作用于当前节点的这个 sing-box
-          实例。启用后，新建共享入口可为每位用户分配个人凭据并分别统计流量。已有入口沿用原来的凭据模式。
-        </p>
+        <p>启用后，新建共享入口可按用户分配独立凭据并分别计量，已有入口不受影响。</p>
         <p>{effect}</p>
       </div>
       {canManage && (blocked === singboxMeteringUnavailable || checking) && (

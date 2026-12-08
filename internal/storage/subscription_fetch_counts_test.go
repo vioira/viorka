@@ -128,7 +128,9 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 	clock := time.Now().UTC()
 	if _, err = s.db.Exec(`
 		DROP TABLE subscription_fetch_counts; DROP TABLE subscription_fetch_coverage;
-		DELETE FROM schema_migrations WHERE version='0014_subscription_fetch_counts.up.sql';
+		ALTER TABLE nodes DROP COLUMN engine_musl;
+		ALTER TABLE engine_operations DROP COLUMN requires_engine_musl;
+		DELETE FROM schema_migrations WHERE version IN ('0014_subscription_fetch_counts.up.sql','0015_engine_musl.up.sql');
 		INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','fixture'),('member','member',NULL,'member','fixture');
 		INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','member','admin','sub',7890,'fixture','fixture')`); err != nil {
 		t.Fatal(err)

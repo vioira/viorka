@@ -18,6 +18,7 @@ import (
 
 type engineSessionCapabilities struct {
 	engineProfile string
+	musl          bool
 
 	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
 }
@@ -37,6 +38,7 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 	}
 	return s.claimEngine(ctx, node, engineSessionCapabilities{
 		engineProfile:  profile,
+		musl:           slices.Contains(capabilities, v1.EngineMuslCapability),
 		relayAdmission: slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
 		sharedUsers:    slices.Contains(capabilities, v1.EngineUserCapability),
 		singboxUsers:   slices.Contains(capabilities, v1.EngineSingboxUserCapability),
@@ -91,6 +93,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
  WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1
  AND (?='' OR o.operation IN ('engine.recover','engine.stop','engine.uninstall') OR EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.name=?))
+ AND (o.requires_engine_musl=0 OR (n.engine_musl=1 AND ?=1))
  AND (o.requires_shared_users=0 OR (n.shared_users_capable=1 AND ?=1))
  AND (o.requires_singbox_users=0 OR (n.singbox_users_capable=1 AND ?=1))
  AND (o.operation='engine.inspect' OR NOT EXISTS(SELECT 1 FROM singbox_user_jobs b WHERE b.engine_id=o.engine_id AND b.action='sync' AND b.reconciled=0))
@@ -114,7 +117,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
    AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update'))
  AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?)
  AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1
- ) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.engineProfile, caps.engineProfile, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
+ ) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
 	if errors.Is(err, sql.ErrNoRows) {
 		if caps.sharedUsers {
 			grant, err := s.claimSharedUser(ctx, tx, node)

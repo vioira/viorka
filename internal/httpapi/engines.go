@@ -7,10 +7,11 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/scheduler"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type engineRepository interface {
-	EngineVersionNode(context.Context, string, string) (string, error)
+	EngineVersionNode(context.Context, string, string) (v1.EnginePlatform, error)
 	EngineConfiguration(context.Context, string, string, string) (proxy.EngineConfigurationResult, error)
 	RetryEngineSync(context.Context, string, string) error
 	proxy.Repository
@@ -101,7 +102,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 			if !ok {
 				return
 			}
-			arch, err := repo.EngineVersionNode(r.Context(), s.User.ID, r.PathValue("id"))
+			platform, err := repo.EngineVersionNode(r.Context(), s.User.ID, r.PathValue("id"))
 			if err != nil {
 				problem(w, err)
 				return
@@ -113,7 +114,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 				}
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, a.EngineCatalog.ForNode(arch))
+			writeJSON(w, http.StatusOK, a.EngineCatalog.ForNode(platform))
 		})
 	}
 	routes.handle("GET /api/v1/nodes/{id}/engine-catalog", "nodeEngineCatalog", "viewer", 200, nil, proxy.NodeEngineCatalog{}, nodeCatalog("viewer", false))

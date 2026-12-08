@@ -6,7 +6,11 @@ import {
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates, { type EmptyStatesProps } from '@/components/empty-states';
 
-export type { DataColumn } from '@/components/arc/sortable-data-table/sortable-data-table';
+export type {
+  DataColumn,
+  DataColumnMobileRole,
+  DataTableMobileMode,
+} from '@/components/arc/sortable-data-table/sortable-data-table';
 
 export type DataTableProps<T extends Record<string, unknown>> = Omit<
   SortableDataTableProps<T>,

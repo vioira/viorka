@@ -12,7 +12,7 @@ Viorka 在 Linux `amd64`/`arm64` 节点上通过 `engine.manage.v9` 托管代理
 | `xray` | `>= 26.10.31, < 27.0.0` | `linux/amd64`、`linux/arm64` | Hysteria2、SOCKS5、HTTP 代理、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`） |
 | `realm` | `>= 2.9.6, < 3.0.0` | `linux/amd64`、`linux/arm64` | TCP/UDP 端口转发与单跳托管中转（不直接导出代理协议节点） |
 
-Panel 启动时及每小时检查三个官方 GitHub Releases 仓库，按 Linux 架构筛选有 SHA-256 的稳定版。管理员可在节点引擎页手动检查更新。目录刷新失败时保留上次成功结果，首次离线启动可使用内置版本。缓存位于 `<db>.engine-releases.json`。
+Panel 启动时及每小时检查三个官方 GitHub Releases 仓库，按 Linux 架构和节点上报的 musl 能力筛选有 SHA-256 的稳定版。musl 节点的 sing-box 版本目录只列出提供对应 `-musl` 包的版本。Xray 使用该架构的 Linux 静态包，Realm 使用静态 musl 包。管理员可在节点引擎页手动检查更新。目录刷新失败时保留上次成功结果，首次离线启动可使用内置版本。缓存位于 `<db>.engine-releases.json`。
 
 托管节点默认安装范围内的最新版本，也可在安装时选择具体版本。确认后，任务锁定版本与摘要。更新目录不会触发节点升级。管理员手动升级时只能选择同一大版本内的更高版本，正在运行的引擎在校验配置后重启，健康检查失败时尝试回滚。已启用共享计量的 sing-box 可以直接升级，升级和成功回滚都会保留个人授权和计量计数器。
 

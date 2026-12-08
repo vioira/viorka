@@ -73,6 +73,7 @@ export default function RealmRelayTable({
       key: 'endpoint',
       label: '公网入口与监听',
       sortable: false,
+      mobileRole: 'wide',
       render: (_, { route: r }) => {
         const path = r.serving_path ?? r.published ?? r.draft;
         const nat = isNatMapped(path);
@@ -97,6 +98,7 @@ export default function RealmRelayTable({
       key: 'landing',
       label: '转发落地',
       sortable: false,
+      mobileRole: 'wide',
       render: (_, { route: r }) => {
         const path = r.serving_path ?? r.published ?? r.draft;
         return (
@@ -125,6 +127,7 @@ export default function RealmRelayTable({
       key: 'status',
       label: '订阅状态',
       sortable: false,
+      mobileRole: 'status',
       render: (_, { route: r }) => (
         <Badge size="sm" dot tone={relayTone(r)}>
           {relayStatusLabel(r)}
@@ -135,6 +138,7 @@ export default function RealmRelayTable({
       key: 'actions',
       label: '操作',
       sortable: false,
+      mobileRole: 'actions',
       render: (_, { route: r }) => {
         const canPublish =
           canManage &&

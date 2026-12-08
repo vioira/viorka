@@ -68,7 +68,7 @@ func NewEngineCatalog(cachePath string) *EngineCatalog {
 	}
 	defer f.Close()
 	var saved releaseSnapshot
-	if err := readReleaseJSON(f, 2<<20, &saved); err != nil || !validReleaseSnapshot(saved, c.current.Releases) {
+	if err := readReleaseJSON(f, 2<<20, &saved); err != nil || !restoreReleaseSnapshot(&saved, c.current.Releases) {
 		slog.Warn("invalid engine release cache, using bundled releases")
 		return c
 	}
@@ -76,19 +76,25 @@ func NewEngineCatalog(cachePath string) *EngineCatalog {
 	return c
 }
 
-func validReleaseSnapshot(saved releaseSnapshot, seeds []v1.EngineRelease) bool {
-	if saved.CheckedAt.IsZero() || len(saved.Releases) > 2400+len(seeds) {
+func restoreReleaseSnapshot(saved *releaseSnapshot, seeds []v1.EngineRelease) bool {
+	if saved.CheckedAt.IsZero() || len(saved.Releases) > 3200+len(seeds) {
 		return false
 	}
 	assets := make(map[string]string, len(saved.Releases))
 	for _, r := range saved.Releases {
-		repo, asset, ok := v1.EngineReleaseAsset(r.Name, r.Version, r.Arch)
-		if !ok || !v1.ValidEngineReleaseDigest(r.SHA256) || r.URL != releaseURL(repo, r.Version, asset) || assets[r.URL] != "" {
+		platform := v1.EnginePlatform{Arch: r.Arch, Musl: r.Musl}
+		repo, asset, ok := platform.ReleaseAsset(r.Name, r.Version)
+		if !ok || r.Musl != platform.UsesMuslAsset(r.Name) || !v1.ValidEngineReleaseDigest(r.SHA256) || r.URL != releaseURL(repo, r.Version, asset) || assets[r.URL] != "" {
 			return false
 		}
 		assets[r.URL] = r.SHA256
 	}
 	for _, r := range seeds {
+		// Caches from before musl selection have only the original seeds.
+		if r.Musl && assets[r.URL] == "" {
+			saved.Releases = append(saved.Releases, r)
+			continue
+		}
 		if assets[r.URL] != r.SHA256 {
 			return false
 		}
@@ -96,11 +102,23 @@ func validReleaseSnapshot(saved releaseSnapshot, seeds []v1.EngineRelease) bool 
 	return true
 }
 
+func releasePlatforms(name string) []v1.EnginePlatform {
+	var platforms []v1.EnginePlatform
+	for _, arch := range linuxArchitectures {
+		platforms = append(platforms, v1.EnginePlatform{Arch: arch})
+		musl := v1.EnginePlatform{Arch: arch, Musl: true}
+		if musl.UsesMuslAsset(name) {
+			platforms = append(platforms, musl)
+		}
+	}
+	return platforms
+}
+
 func bundledReleases() []v1.EngineRelease {
 	var releases []v1.EngineRelease
 	for _, name := range engineNames {
-		for _, arch := range linuxArchitectures {
-			if r, ok := v1.EngineReleaseFor(name, v1.EngineMinimumVersion(name), arch); ok {
+		for _, platform := range releasePlatforms(name) {
+			if r, ok := platform.ReleaseFor(name, v1.EngineMinimumVersion(name)); ok {
 				releases = append(releases, r)
 			}
 		}
@@ -108,19 +126,19 @@ func bundledReleases() []v1.EngineRelease {
 	return releases
 }
 
-func (c *EngineCatalog) Resolve(name, version, arch string) (v1.EngineRelease, bool) {
+func (c *EngineCatalog) Resolve(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	var best v1.EngineRelease
 	for _, r := range c.current.Releases {
-		if r.Name == name && r.Arch == arch && (version == "" || version == r.Version) && (best.Version == "" || v1.CompareEngineVersions(r.Version, best.Version) > 0) {
+		if r.Name == name && r.Arch == platform.Arch && r.Musl == platform.UsesMuslAsset(name) && (version == "" || version == r.Version) && (best.Version == "" || v1.CompareEngineVersions(r.Version, best.Version) > 0) {
 			best = r
 		}
 	}
 	return best, best.Version != ""
 }
 
-func (c *EngineCatalog) ForNode(arch string) NodeEngineCatalog {
+func (c *EngineCatalog) ForNode(platform v1.EnginePlatform) NodeEngineCatalog {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	var out NodeEngineCatalog
@@ -130,7 +148,7 @@ func (c *EngineCatalog) ForNode(arch string) NodeEngineCatalog {
 	for _, name := range engineNames {
 		item := EngineVersionList{Name: name, MinimumVersion: v1.EngineMinimumVersion(name), Versions: []string{}}
 		for _, r := range c.current.Releases {
-			if r.Name == name && r.Arch == arch {
+			if r.Name == name && r.Arch == platform.Arch && r.Musl == platform.UsesMuslAsset(name) {
 				item.Versions = append(item.Versions, r.Version)
 			}
 		}
@@ -170,6 +188,7 @@ func (c *EngineCatalog) fetch(ctx context.Context, name string) ([]v1.EngineRele
 	var found []v1.EngineRelease
 	// Follow page numbers on the fixed API origin. Never follow a URL from release metadata.
 	const pageSize = 10
+	platforms := releasePlatforms(name)
 	for page := 1; page <= 40; page++ {
 		url := fmt.Sprintf("https://api.github.com/repos/%s/releases?per_page=%d&page=%d", repo, pageSize, page)
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -202,15 +221,15 @@ func (c *EngineCatalog) fetch(ctx context.Context, name string) ([]v1.EngineRele
 			if version == minimum {
 				reachedMinimum = true
 			}
-			for _, arch := range linuxArchitectures {
-				_, asset, _ := v1.EngineReleaseAsset(name, version, arch)
+			for _, platform := range platforms {
+				_, asset, _ := platform.ReleaseAsset(name, version)
 				for _, a := range entry.Assets {
 					digest, ok := strings.CutPrefix(a.Digest, "sha256:")
 					if a.Name == asset && ok && v1.ValidEngineReleaseDigest(digest) {
-						if pinned, ok := v1.EngineReleaseFor(name, version, arch); ok && digest != pinned.SHA256 {
+						if pinned, ok := platform.ReleaseFor(name, version); ok && digest != pinned.SHA256 {
 							return nil, errors.New("bundled engine digest changed upstream")
 						}
-						found = append(found, v1.EngineRelease{Name: name, Version: version, Arch: arch, URL: releaseURL(repo, version, asset), SHA256: digest})
+						found = append(found, v1.EngineRelease{Name: name, Version: version, Arch: platform.Arch, Musl: platform.Musl, URL: releaseURL(repo, version, asset), SHA256: digest})
 						break
 					}
 				}

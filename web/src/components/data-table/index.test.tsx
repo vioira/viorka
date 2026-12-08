@@ -99,4 +99,48 @@ describe('table data availability', () => {
     expect(html).toContain('/no-results.svg');
     expect(html).toContain('查看全部节点');
   });
+
+  it('defaults to mobile horizontal sticky-first-column mode and supports opt-in card mode', () => {
+    const defaultHtml = render({
+      rows: [{ id: 'node-1', name: '东京节点' }],
+      columns: [
+        { key: 'name', label: '名称', sortable: false },
+        { key: 'id', label: '标识', sortable: false },
+      ],
+    });
+    expect(defaultHtml).toContain('data-mobile-mode="scroll"');
+    expect(defaultHtml).not.toContain('data-has-sortable=');
+    expect(defaultHtml).toContain('data-has-body-fields="true"');
+    expect(defaultHtml).not.toContain('data-has-subtitle=');
+    expect(defaultHtml).not.toContain('data-has-status=');
+    expect(defaultHtml).toMatch(/data-label="名称"[^>]*data-mobile-role="title"/);
+    expect(defaultHtml).toMatch(/data-label="标识"[^>]*data-mobile-role="meta"/);
+
+    type TaskRow = { id: string; op: string; state: string; note: string };
+    const cardHtml = renderToStaticMarkup(
+      <ToastStackProvider>
+        <DataTable<TaskRow>
+          mobileMode="card"
+          rows={[{ id: 't-1', op: '安装引擎', state: 'failed', note: '校验失败' }]}
+          rowKey="id"
+          caption="任务"
+          columns={[
+            { key: 'id', label: '任务 ID', sortable: false, mobileRole: 'subtitle' },
+            { key: 'op', label: '类型', mobileRole: 'title' },
+            { key: 'state', label: '状态', mobileRole: 'status' },
+            { key: 'note', label: '说明', sortable: false, mobileRole: 'wide' },
+          ]}
+        />
+      </ToastStackProvider>,
+    );
+    expect(cardHtml).toContain('data-mobile-mode="card"');
+    expect(cardHtml).toContain('data-has-sortable="true"');
+    expect(cardHtml).toContain('data-has-subtitle="true"');
+    expect(cardHtml).toContain('data-has-status="true"');
+    expect(cardHtml).toContain('data-has-body-fields="true"');
+    expect(cardHtml).toMatch(/data-label="任务 ID"[^>]*data-mobile-role="subtitle"/);
+    expect(cardHtml).toMatch(/data-label="类型"[^>]*data-mobile-role="title"/);
+    expect(cardHtml).toMatch(/data-label="状态"[^>]*data-mobile-role="status"/);
+    expect(cardHtml).toMatch(/data-label="说明"[^>]*data-mobile-role="wide"/);
+  });
 });

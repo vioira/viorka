@@ -109,6 +109,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"singbox_stopped_shared_subscription", TestStoppedSingboxSharedServiceAcceptsMultipleMembers},
 		{"proxy_services", TestProxyServices},
 		{"engine_presence", TestEnginePresenceScopesPeersAndAssignment},
+		{"engine_musl_release", TestEngineInstallPinsMuslAsset},
 		{"reality_override", TestRealityOverrideRoundTripAndInheritance},
 		{"relay_reviewed_nat", TestRelayReviewedNATPortAndRevokedAssignment},
 		{"relay_public_gate", TestRelayPublicProbeSubscriptionGate},

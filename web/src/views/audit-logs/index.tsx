@@ -129,7 +129,10 @@ export default function AuditLogsPage() {
           </p>
         )}
       </div>
-      <section aria-label="审计记录" className="v-card">
+      <section
+        aria-label="审计记录"
+        className="min-w-0 sm:rounded-(--radius-surface) sm:border-[1px] sm:border-border sm:bg-surface sm:p-5"
+      >
         <AuditTable
           loaded={!admin || loaded}
           loading={loading}

@@ -203,9 +203,10 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, proxy.ErrForbidden
 		}
 	}
-	var state, osName, arch string
+	var state, osName string
+	var platform v1.EnginePlatform
 	var capable, ssCapable, ssInbound bool
-	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_capable,ss_outbound_capable,ss_inbound_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &arch, &capable, &ssCapable, &ssInbound); errors.Is(err, sql.ErrNoRows) {
+	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_musl,engine_capable,ss_outbound_capable,ss_inbound_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &platform.Arch, &platform.Musl, &capable, &ssCapable, &ssInbound); errors.Is(err, sql.ErrNoRows) {
 		return scheduler.Task{}, auth.ErrNotFound
 	} else if err != nil {
 		return scheduler.Task{}, err
@@ -298,7 +299,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, proxy.ErrConflict
 		}
 	}
-	version, digest, err := s.resolveEngineCommandVersion(e, a, arch)
+	version, digest, err := s.resolveEngineCommandVersion(e, a, platform)
 	if err != nil {
 		return scheduler.Task{}, err
 	}
@@ -534,6 +535,11 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	taskID, err := s.queueEngineOperation(ctx, tx, actor, node, id, a, cmd, e.Draft, credentials, requestJSON, true)
 	if err != nil {
 		return scheduler.Task{}, err
+	}
+	if digest != "" && platform.UsesMuslAsset(name) {
+		if _, err = tx.ExecContext(ctx, `UPDATE engine_operations SET requires_engine_musl=1 WHERE task_id=?`, taskID); err != nil {
+			return scheduler.Task{}, err
+		}
 	}
 	changes := []realtime.Change{{Kind: "tasks", NodeID: node, TaskID: taskID}, {Kind: "engines", NodeID: node, EngineID: id}}
 	if a.Operation == "engine.apply" {

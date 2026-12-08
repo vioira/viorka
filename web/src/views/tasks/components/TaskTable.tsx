@@ -20,7 +20,7 @@ export default function TaskTable({
   loaded: boolean;
   state: string;
   onClearFilter: () => void;
-  onOpen: (id: string, trigger: HTMLButtonElement) => void;
+  onOpen: (id: string, trigger: HTMLElement | null) => void;
 }) {
   const columns: DataColumn<TaskRecord>[] = [
     {
@@ -28,25 +28,28 @@ export default function TaskTable({
       width: 190,
       label: '任务 ID',
       sortable: false,
+      mobileRole: 'subtitle',
       render: (_, task) => (
-        <Button
-          variant="ghost"
+        <button
+          type="button"
+          className="inline-flex max-w-full items-center text-left font-mono text-text-secondary underline-offset-4 hover:text-foreground hover:underline focus-visible:underline"
           aria-label={`查看任务 ${task.id}`}
           onClick={(event) => {
             onOpen(task.id, event.currentTarget);
           }}
         >
-          <span className="max-w-28 truncate font-mono" title={task.id}>
+          <span className="max-w-full truncate sm:max-w-28" title={task.id}>
             {task.id}
           </span>
-        </Button>
+        </button>
       ),
     },
     {
       key: 'operation_name',
       width: 136,
       label: '类型',
-      render: (_, task) => <span className="font-medium">{task.operation_name}</span>,
+      mobileRole: 'title',
+      render: (_, task) => <span className="font-medium wrap-anywhere">{task.operation_name}</span>,
     },
     {
       key: 'node_name',
@@ -55,7 +58,7 @@ export default function TaskTable({
       render: (_, task) => (
         <Link
           to={`/nodes/${encodeURIComponent(task.node_id)}`}
-          className="inline-flex max-w-40 items-center font-medium text-accent hover:underline focus-visible:underline"
+          className="inline-flex max-w-full items-center font-medium text-accent hover:underline focus-visible:underline sm:max-w-40"
           title={`${task.node_name} (${task.node_id})`}
           aria-label={`查看节点 ${task.node_name || task.node_id} 详情`}
         >
@@ -67,6 +70,7 @@ export default function TaskTable({
       key: 'state',
       width: 112,
       label: '状态',
+      mobileRole: 'status',
       render: (_, task) => (
         <TaskStatus
           state={task.state}
@@ -112,13 +116,23 @@ export default function TaskTable({
       width: 264,
       label: '说明',
       sortable: false,
+      mobileRole: 'wide',
       render: (_, task) => (
-        <span className="block max-w-64 text-text-secondary">{taskNote(task)}</span>
+        <span
+          className={`block wrap-anywhere sm:max-w-64 ${
+            task.state === 'failed' ? 'text-danger' : 'text-text-secondary'
+          }`}
+        >
+          {taskNote(task)}
+        </span>
       ),
     },
   ];
   return (
-    <section aria-label="任务列表" className="v-card">
+    <section
+      aria-label="任务列表"
+      className="min-w-0 sm:rounded-(--radius-surface) sm:border-[1px] sm:border-border sm:bg-surface sm:p-5"
+    >
       <DataTable
         loaded={loaded}
         loading={loading}
@@ -137,6 +151,12 @@ export default function TaskTable({
         rowKey="id"
         caption="持久化任务"
         minWidth={1270}
+        onRowClick={(task) => {
+          onOpen(
+            task.id,
+            document.activeElement instanceof HTMLElement ? document.activeElement : null,
+          );
+        }}
         emptyMessage={state === 'all' ? '暂无任务' : '没有匹配的任务'}
         unknownMessage="任务尚未读取"
       />

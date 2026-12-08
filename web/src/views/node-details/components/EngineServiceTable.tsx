@@ -97,7 +97,6 @@ export default function EngineServiceTable({
       label: '公网入口',
       render: (_, service) => (
         <div className="min-w-0 wrap-anywhere">
-          <span className="mr-2 min-[621px]:sr-only">公网</span>
           {service.public_host && service.public_port ? (
             <span className="font-mono text-(length:--text-xs) tabular-nums">
               {endpoint(service.public_host, service.public_port)}
@@ -112,6 +111,7 @@ export default function EngineServiceTable({
       key: 'listen_port',
       label: realm ? '监听与转发' : '监听与协议参数',
       numeric: false,
+      mobileRole: 'wide',
       render: (_, service) => (
         <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-1 text-(length:--text-xs) wrap-anywhere tabular-nums">
           <dt className="text-text-secondary">监听</dt>
@@ -204,6 +204,7 @@ export default function EngineServiceTable({
       label: '状态',
       sortable: false,
       width: 108,
+      mobileRole: 'status',
       render: (_, service) =>
         service.pending_delete ? (
           <span className="text-(length:--text-xs) font-medium text-danger">待删除</span>
@@ -222,6 +223,7 @@ export default function EngineServiceTable({
       label: '操作',
       sortable: false,
       width: realm ? 124 : 216,
+      mobileRole: 'actions',
       render: (_, service) => {
         if (managedRelay(service.id))
           return (

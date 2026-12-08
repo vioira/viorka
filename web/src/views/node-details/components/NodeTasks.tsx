@@ -142,7 +142,7 @@ export default function NodeTasks({ id }: { id: string }) {
           刷新任务
         </Button>
       </div>
-      <div className="v-card">
+      <div className="min-w-0 sm:rounded-(--radius-surface) sm:border-[1px] sm:border-border sm:bg-surface sm:p-5">
         <DataTable
           loading={loading}
           loaded={loaded}
@@ -158,8 +158,9 @@ export default function NodeTasks({ id }: { id: string }) {
               label: '任务 ID',
               width: 190,
               sortable: false,
+              mobileRole: 'subtitle',
               render: (_, task) => (
-                <span className="block max-w-28 truncate font-mono" title={task.id}>
+                <span className="block max-w-full truncate font-mono sm:max-w-28" title={task.id}>
                   {task.id}
                 </span>
               ),
@@ -168,6 +169,7 @@ export default function NodeTasks({ id }: { id: string }) {
               key: 'operation_name',
               label: '类型',
               width: 176,
+              mobileRole: 'title',
               render: (_, task) => (
                 <span className="font-medium wrap-anywhere">{task.operation_name}</span>
               ),
@@ -176,6 +178,7 @@ export default function NodeTasks({ id }: { id: string }) {
               key: 'state',
               label: '状态',
               width: 112,
+              mobileRole: 'status',
               render: (_, task) => (
                 <TaskStatus
                   state={task.state}

@@ -10,6 +10,14 @@ import styles from "./sortable-data-table.module.css";
 
 export type SortDirection = "asc" | "desc";
 export type SortState = { key: string; direction: SortDirection };
+export type DataColumnMobileRole =
+  | "title"
+  | "subtitle"
+  | "status"
+  | "meta"
+  | "wide"
+  | "actions";
+export type DataTableMobileMode = "scroll" | "card";
 
 export type DataColumn<T> = {
   key: string;
@@ -20,6 +28,8 @@ export type DataColumn<T> = {
   numeric?: boolean;
   /** Fixed width such as 120 or "20%". Other columns are measured once and held, so sorting never reflows them. */
   width?: number | string;
+  /** Viorka: semantic card slot when the table collapses below 620px. */
+  mobileRole?: DataColumnMobileRole;
 };
 
 export type SortableDataTableProps<T extends Record<string, unknown>> = {
@@ -38,6 +48,8 @@ export type SortableDataTableProps<T extends Record<string, unknown>> = {
   minWidth?: number;
   /** Keep the first data column visible when the desktop table scrolls horizontally. */
   stickyFirstColumn?: boolean;
+  /** Viorka: mobile layout below 620px. Defaults to "scroll" (sticky-first-column horizontal table); "card" renders structured key-value cards. */
+  mobileMode?: DataTableMobileMode;
   /** Sort applied on the first render. */
   defaultSort?: SortState;
   onSortChange?: (sort: SortState) => void;
@@ -136,12 +148,12 @@ function SelectBox({ checked, mixed = false, disabled = false, label, nav, reduc
   </label>;
 }
 
-function SkeletonRows<T>({ columns, numeric, selectable }: { columns: DataColumn<T>[]; numeric: Set<string>; selectable: boolean }) {
+function SkeletonRows<T>({ columns, mobileRoles, numeric, selectable }: { columns: DataColumn<T>[]; mobileRoles: DataColumnMobileRole[]; numeric: Set<string>; selectable: boolean }) {
   return [0, 1, 2].map(row => (
     <tr key={row} data-placeholder="loading" aria-hidden="true" style={{ "--index": row } as CSSProperties}>
       {selectable && <td className={styles.selectCell}><span className={`${styles.skeletonBox} ${skeletonStyles.pulse}`} /></td>}
       {columns.map((column, index) => (
-        <td key={column.key} data-primary={index === 0 || undefined} data-numeric={numeric.has(column.key) || undefined}>
+        <td key={column.key} data-primary={index === 0 || undefined} data-mobile-role={mobileRoles[index]} data-numeric={numeric.has(column.key) || undefined}>
           <span className={`${styles.skeletonLine} ${skeletonStyles.pulse}`} />
         </td>
       ))}
@@ -149,8 +161,9 @@ function SkeletonRows<T>({ columns, numeric, selectable }: { columns: DataColumn
   ));
 }
 
-export function SortableDataTable<T extends Record<string, unknown>>({ rows, columns, rowKey, caption = "Data table", emptyMessage = "No rows to show", emptyContent, busy, showSkeleton, minWidth, stickyFirstColumn, defaultSort, onSortChange, selectable = false, onRowClick: onRowClickProp, selectedKeys, defaultSelectedKeys, onSelectionChange, itemName = { one: "row", other: "rows" } }: SortableDataTableProps<T>) {
+export function SortableDataTable<T extends Record<string, unknown>>({ rows, columns, rowKey, caption = "Data table", emptyMessage = "No rows to show", emptyContent, busy, showSkeleton, minWidth, stickyFirstColumn, mobileMode = "scroll", defaultSort, onSortChange, selectable = false, onRowClick: onRowClickProp, selectedKeys, defaultSelectedKeys, onSelectionChange, itemName = { one: "row", other: "rows" } }: SortableDataTableProps<T>) {
   const reduced = useReducedMotion() ?? false;
+  const wrapperRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
   const selectAllRef = useRef<HTMLInputElement>(null);
   const anchor = useRef<string | null>(null);
@@ -172,6 +185,15 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
   }, [rows, sort]);
 
   const numeric = useMemo(() => new Set(columns.filter(column => column.numeric ?? (rows.some(row => typeof row[column.key] === "number") && rows.every(row => typeof row[column.key] === "number" || isEmpty(row[column.key])))).map(column => column.key)), [columns, rows]);
+  const mobileRoles = useMemo<DataColumnMobileRole[]>(() => {
+    const explicitTitle = columns.findIndex(column => column.mobileRole === "title");
+    const titleIndex = explicitTitle >= 0 ? explicitTitle : 0;
+    return columns.map((column, index) => column.mobileRole ?? (index === titleIndex ? "title" : "meta"));
+  }, [columns]);
+  const hasSortable = useMemo(() => columns.some(column => column.sortable !== false), [columns]);
+  const hasSubtitle = mobileRoles.includes("subtitle");
+  const hasStatus = mobileRoles.includes("status");
+  const hasBodyFields = mobileRoles.some(role => role === "meta" || role === "wide");
   const getRowKey = (row: T) => String(typeof rowKey === "function" ? rowKey(row) : row[rowKey]);
   const keys = sortedRows.map(getRowKey);
   const order = keys.join("\u0000");
@@ -188,8 +210,9 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
     const table = tableRef.current;
     if (!table || widths || !hasRows) return;
     const measure = () => {
+      const containerWidth = wrapperRef.current?.getBoundingClientRect().width ?? 0;
       const total = table.getBoundingClientRect().width;
-      if (!total || getComputedStyle(table).display !== "table") return false;
+      if (!total || containerWidth <= 620 || getComputedStyle(table).display !== "table") return false;
       const next: Record<string, number> = {};
       table.querySelectorAll<HTMLElement>("thead th[data-key]").forEach(cell => { next[cell.dataset.key ?? ""] = cell.getBoundingClientRect().width / total * 100; });
       setLocked({ signature, widths: next });
@@ -197,7 +220,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
     };
     if (measure()) return;
     const observer = new ResizeObserver(() => { if (measure()) observer.disconnect(); });
-    observer.observe(table);
+    observer.observe(wrapperRef.current ?? table);
     return () => observer.disconnect();
   }, [signature, widths, hasRows]);
 
@@ -305,13 +328,15 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
     next.focus();
   }
 
-  return <div className={styles.wrapper} onKeyDown={onKeyDown}>
-    <div className={styles.scroller} onScroll={stickyFirstColumn ? event => {
+  const trackScroll = Boolean(stickyFirstColumn || mobileMode === "scroll");
+
+  return <div ref={wrapperRef} className={styles.wrapper} data-mobile-mode={mobileMode} onKeyDown={onKeyDown}>
+    <div className={styles.scroller} data-mobile-mode={mobileMode} onScroll={trackScroll ? event => {
       const scroller = event.currentTarget;
       scroller.toggleAttribute("data-scrolled", scroller.scrollLeft > 0);
     } : undefined}>
       {band ? <span className={styles.band} style={{ left: band.left, width: band.width }} aria-hidden="true" /> : null}
-      <table ref={tableRef} role="table" className={styles.table} style={minWidth === undefined ? undefined : { "--table-min-width": `${minWidth}px` } as CSSProperties} data-sticky-first={stickyFirstColumn || undefined} data-empty={empty || undefined} data-fixed={widths && !empty ? "" : undefined} data-selectable={selectable || undefined} data-clickable={Boolean(onRowClickProp) || undefined}>
+      <table ref={tableRef} role="table" className={styles.table} style={minWidth === undefined ? undefined : { "--table-min-width": `${minWidth}px` } as CSSProperties} data-sticky-first={stickyFirstColumn || undefined} data-mobile-mode={mobileMode} data-empty={empty || undefined} data-fixed={widths && !empty ? "" : undefined} data-selectable={selectable || undefined} data-clickable={Boolean(onRowClickProp) || undefined} data-has-sortable={hasSortable || undefined} data-has-subtitle={hasSubtitle || undefined} data-has-status={hasStatus || undefined} data-has-body-fields={hasBodyFields || undefined}>
         <caption>{caption}</caption>
         <colgroup>
           {selectable ? <col className={styles.selectCol} /> : null}
@@ -337,9 +362,9 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
           const selected = selectable && selection.has(key);
           return <motion.tr key={key} role="row" layout={reduced ? false : "position"} layoutDependency={order} transition={motionTokens.spring.smooth} data-selected={selected || undefined} onClick={event => handleRowClick(event, row, key)} onMouseDown={event => { if (selectable && event.shiftKey && (!onRowClickProp || (event.target as HTMLElement).closest("[data-select-cell]"))) event.preventDefault(); }}>
             {selectable ? <td role="cell" data-select-cell="" className={styles.selectCell}><SelectBox checked={selected} label={`Select ${String(row[columns[0]?.key as string] ?? key)}`} nav="row" reduced={reduced} onToggle={extend => toggleRow(key, extend)} /></td> : null}
-            {columns.map((column, columnIndex) => <td key={column.key} role="cell" data-label={column.label} data-primary={columnIndex === 0 || undefined} data-sorted={sort?.key === column.key || undefined} data-numeric={numeric.has(column.key) || undefined}>{column.render ? column.render(row[column.key], row) : String(row[column.key] ?? "–")}</td>)}
+            {columns.map((column, columnIndex) => <td key={column.key} role="cell" data-label={column.label} data-primary={columnIndex === 0 || undefined} data-mobile-role={mobileRoles[columnIndex]} data-sorted={sort?.key === column.key || undefined} data-numeric={numeric.has(column.key) || undefined}>{column.render ? column.render(row[column.key], row) : String(row[column.key] ?? "–")}</td>)}
           </motion.tr>;
-        }) : showSkeleton ? <SkeletonRows columns={columns} numeric={numeric} selectable={selectable} /> : (
+        }) : showSkeleton ? <SkeletonRows columns={columns} mobileRoles={mobileRoles} numeric={numeric} selectable={selectable} /> : (
           <tr role="row" data-placeholder="empty">
             <td role="cell" className={styles.empty} colSpan={columns.length + (selectable ? 1 : 0)}>
               <div className={styles.emptyContent}>{emptyContent ?? emptyMessage}</div>

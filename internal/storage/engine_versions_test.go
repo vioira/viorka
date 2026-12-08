@@ -16,11 +16,11 @@ func TestEngineInstallLocksCatalogSelection(t *testing.T) {
 	s := engineFixture(t)
 	latest := "1.16.0"
 	digest := strings.Repeat("b", 64)
-	s.SetEngineReleaseResolver(func(name, version, arch string) (v1.EngineRelease, bool) {
+	s.SetEngineReleaseResolver(func(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool) {
 		if version == "" {
 			version = latest
 		}
-		return v1.EngineRelease{Name: name, Version: version, Arch: arch, SHA256: digest}, true
+		return v1.EngineRelease{Name: name, Version: version, Arch: platform.Arch, Musl: platform.UsesMuslAsset(name), SHA256: digest}, true
 	})
 	if _, err := s.EngineVersionNode(ctx, "viewer", "other"); !errors.Is(err, proxy.ErrForbidden) {
 		t.Fatal(err)
@@ -47,6 +47,55 @@ func TestEngineInstallLocksCatalogSelection(t *testing.T) {
 	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false)
 	if err != nil || d == nil || d.Engine.Version != "1.16.0" || d.Engine.ReleaseSHA256 != firstDigest {
 		t.Fatal(d, err)
+	}
+}
+
+func TestEngineInstallPinsMuslAsset(t *testing.T) {
+	ctx := t.Context()
+	s := engineFixture(t)
+	caps := []string{v1.EngineCapability, v1.EngineMuslCapability}
+	hello := v1.Hello{OS: "linux", Arch: "arm64", Capabilities: caps}
+	if err := s.Online(ctx, "other", hello); err != nil {
+		t.Fatal(err)
+	}
+	platform, err := s.EngineVersionNode(ctx, "admin", "other")
+	if err != nil || platform != (v1.EnginePlatform{Arch: "arm64", Musl: true}) {
+		t.Fatalf("unexpected node platform %+v, %v", platform, err)
+	}
+	version := v1.EngineMinimumVersion("sing-box")
+	requested, ok := platform.ReleaseFor("sing-box", version)
+	if !ok || !requested.Musl {
+		t.Fatal("missing pinned musl build")
+	}
+	action := proxy.Action{Operation: "engine.install", Confirm: true, IdempotencyKey: "musl", Version: version}
+	queued, err := s.InstallEngine(ctx, "admin", "other", "sing-box", action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hello.Capabilities = []string{v1.EngineCapability}
+	if err := s.Online(ctx, "other", hello); err != nil {
+		t.Fatal(err)
+	}
+	if platform, err := s.EngineVersionNode(ctx, "admin", "other"); err != nil || platform.Musl {
+		t.Fatalf("stale musl capability after reconnect: %+v, %v", platform, err)
+	}
+	retry, err := s.InstallEngine(ctx, "admin", "other", "sing-box", action)
+	if err != nil || retry.ID != queued.ID {
+		t.Fatalf("re-resolved immutable task: %+v, %v", retry, err)
+	}
+	if d, err := s.ClaimEngineCapabilities(ctx, "other", caps, false); d != nil || err != nil {
+		t.Fatalf("dispatched musl package after platform change: %+v, %v", d, err)
+	}
+	hello.Capabilities = caps
+	if err := s.Online(ctx, "other", hello); err != nil {
+		t.Fatal(err)
+	}
+	if d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false); d != nil || err != nil {
+		t.Fatalf("dispatched musl package to legacy session: %+v, %v", d, err)
+	}
+	d, err := s.ClaimEngineCapabilities(ctx, "other", caps, false)
+	if err != nil || d == nil || d.Engine.ReleaseSHA256 != requested.SHA256 || d.TaskID != queued.ID {
+		t.Fatalf("unexpected musl release: %+v, %v", d, err)
 	}
 }
 
@@ -101,8 +150,8 @@ func TestSingboxMeteringDisableCanBeRetriedAtNewRevision(t *testing.T) {
 				t.Fatal(err)
 			}
 			const nextVersion = "1.16.0"
-			s.SetEngineReleaseResolver(func(name, version, arch string) (v1.EngineRelease, bool) {
-				return v1.EngineRelease{Name: name, Version: nextVersion, Arch: arch, SHA256: strings.Repeat("d", 64)}, true
+			s.SetEngineReleaseResolver(func(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool) {
+				return v1.EngineRelease{Name: name, Version: nextVersion, Arch: platform.Arch, Musl: platform.UsesMuslAsset(name), SHA256: strings.Repeat("d", 64)}, true
 			})
 			claim := func() *v1.TaskDispatch {
 				t.Helper()
@@ -205,8 +254,8 @@ func TestSingboxUpgradeWithConfirmedGrantsAndMeters(t *testing.T) {
 		t.Fatal(err)
 	}
 	const nextVersion = "1.16.0"
-	s.SetEngineReleaseResolver(func(name, version, arch string) (v1.EngineRelease, bool) {
-		return v1.EngineRelease{Name: name, Version: nextVersion, Arch: arch, SHA256: strings.Repeat("d", 64)}, true
+	s.SetEngineReleaseResolver(func(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool) {
+		return v1.EngineRelease{Name: name, Version: nextVersion, Arch: platform.Arch, Musl: platform.UsesMuslAsset(name), SHA256: strings.Repeat("d", 64)}, true
 	})
 	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability}
 	upgrade := func(key string) *v1.TaskDispatch {
@@ -276,8 +325,8 @@ func TestEngineUpgradeInspectionReconcilesLostResult(t *testing.T) {
 	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
 		t.Fatal(err)
 	}
-	s.SetEngineReleaseResolver(func(name, version, arch string) (v1.EngineRelease, bool) {
-		return v1.EngineRelease{Name: name, Version: "26.11.1", Arch: arch, SHA256: strings.Repeat("d", 64)}, true
+	s.SetEngineReleaseResolver(func(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool) {
+		return v1.EngineRelease{Name: name, Version: "26.11.1", Arch: platform.Arch, Musl: platform.UsesMuslAsset(name), SHA256: strings.Repeat("d", 64)}, true
 	})
 	d := actionEngine(t, s, "xray", "upgrade", "engine.upgrade", draft.Version)
 	if _, err := s.db.Exec(`UPDATE tasks SET deadline_at='2000' WHERE id=?`, d.TaskID); err != nil {

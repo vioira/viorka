@@ -288,6 +288,7 @@ export default function EngineOutbounds({
             label: '操作',
             sortable: false,
             width: 156,
+            mobileRole: 'actions',
             render: (_, { id, config, defaultExit, ruleCount }) =>
               defaultExit || ruleCount > 0 ? (
                 <Button variant="ghost" onClick={onViewRouting}>

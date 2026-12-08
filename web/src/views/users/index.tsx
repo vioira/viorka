@@ -134,6 +134,7 @@ export default function UsersPage() {
         key: 'role',
         label: '角色',
         width: 116,
+        mobileRole: 'status',
         render: (_, row) => {
           const def = ROLE_DEFINITIONS[row.role];
           return (
@@ -147,6 +148,7 @@ export default function UsersPage() {
         key: 'status',
         label: '状态',
         width: 224,
+        mobileRole: 'wide',
         render: (_, row) =>
           row.status === 'invited' ? (
             <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
@@ -171,6 +173,7 @@ export default function UsersPage() {
         sortable: false,
         numeric: true,
         width: 104,
+        mobileRole: 'actions',
         render: (_, row) => (
           <Button
             type="button"
@@ -240,7 +243,10 @@ export default function UsersPage() {
         </div>
       </div>
 
-      <section aria-label="团队成员列表" className="v-card">
+      <section
+        aria-label="团队成员列表"
+        className="min-w-0 sm:rounded-(--radius-surface) sm:border-[1px] sm:border-border sm:bg-surface sm:p-5"
+      >
         {accounts.loaded && isMultiPage && (
           <p className="mb-3 text-(length:--text-xs) text-text-secondary tabular-nums">
             当前展示第 {accounts.page} 页记录，顶部计数与搜索筛选仅作用于当前页。

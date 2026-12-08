@@ -1,14 +1,13 @@
-import { RefreshCw } from 'lucide-react';
+import { ChevronRight, RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { recheckSingboxMetering } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 
-export const singboxMeteringUnavailable = 'Panel 尚未收到 Agent 的 sing-box 共享开户能力。';
+export const singboxMeteringUnavailable = '当前节点未检测到共享开户能力。';
 
-export const singboxMeteringCheck =
-  '启用时会检查内核的 nftables、连接跟踪（conntrack）和套接字打标（SO_MARK）权限。';
+export const singboxMeteringCheck = '依赖内核 nftables、conntrack 与 SO_MARK 权限。';
 
 export function useSingboxMeteringRecheck(
   nodeId: string,
@@ -41,7 +40,7 @@ export function useSingboxMeteringRecheck(
         id,
         type: capable ? 'success' : 'warning',
         title: capable ? '节点支持共享开户与按用户计量' : '节点尚未满足共享开户条件',
-        description: capable ? undefined : '请核对检测区域列出的环境要求后重试。',
+        description: capable ? undefined : '请核对环境要求后重试。',
       });
     } catch (error) {
       if (!controller.signal.aborted)
@@ -72,32 +71,45 @@ export default function SingboxMeteringHelp({
   recheck: () => Promise<void>;
 }) {
   return (
-    <div className="space-y-2 text-(length:--text-xs) text-text-secondary">
-      <ol className="list-decimal space-y-1 pl-4">
-        <li>
-          在节点运行 <code>nft --version</code>。若找不到命令，请安装发行版的 <code>nftables</code>{' '}
-          软件包。Debian 或 Ubuntu 可用 <code>sudo apt install nftables</code>。
-        </li>
-        <li>安装后点击「重新检测环境」。Agent 的默认配置已满足要求。</li>
-      </ol>
-      <Button
-        type="button"
-        size="sm"
-        variant="secondary"
-        loading={checking}
-        disabled={disabled}
-        onClick={() => void recheck()}
-      >
-        <RefreshCw size={14} aria-hidden="true" />
-        重新检测环境
-      </Button>
-      <p>检测期间 Agent 会短暂重连管理连接，代理服务继续运行。</p>
+    <div className="space-y-2.5 rounded-(--radius-control) border border-border-subtle bg-surface-muted p-3 text-(length:--text-xs) text-text-secondary">
       <p>
-        若检测后仍无法勾选，请确认节点使用 Linux（amd64 或 arm64）和 systemd 或 OpenRC，并以 root
-        运行支持共享开户的 Agent。如果自定义过 <code>telemetry_v3</code> 或 <code>engine</code>，
-        请确认 Telemetry v3 已启用，且引擎配置允许 sing-box。
+        在节点安装 <code className="font-mono text-foreground">nftables</code>（如{' '}
+        <code className="font-mono text-foreground">sudo apt install nftables</code>
+        ）后重新检测。
       </p>
-      <p>{singboxMeteringCheck}</p>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <Button
+          type="button"
+          size="sm"
+          variant="secondary"
+          loading={checking}
+          disabled={disabled}
+          onClick={() => void recheck()}
+        >
+          <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
+          重新检测环境
+        </Button>
+        <span>检测会短暂重连 Agent，不影响代理服务</span>
+      </div>
+      <details className="group border-t border-border-subtle pt-2">
+        <summary className="inline-flex cursor-pointer list-none items-center gap-1 rounded-(--radius-control) text-text-secondary transition-colors duration-(--duration-fast) hover:text-foreground [&::-webkit-details-marker]:hidden">
+          <ChevronRight
+            size={14}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className="shrink-0 transition-transform duration-(--duration-fast) group-open:rotate-90 motion-reduce:transition-none"
+          />
+          <span>查看完整环境要求</span>
+        </summary>
+        <ul className="mt-2 list-disc space-y-1 pl-4">
+          <li>Linux（amd64/arm64）、systemd 或 OpenRC，Agent 以 root 运行</li>
+          <li>内核支持 nftables、conntrack 与 SO_MARK</li>
+          <li>
+            自定义配置需启用 <code className="font-mono text-foreground">telemetry_v3</code> 且允许{' '}
+            <code className="font-mono text-foreground">sing-box</code>
+          </li>
+        </ul>
+      </details>
     </div>
   );
 }

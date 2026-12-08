@@ -25,7 +25,6 @@ const qualities: Record<string, string> = {
   persist_failed: '本地保存失败',
   unknown: '未知',
 };
-// Arc folds table rows into compact mobile records. Keep each measurement named.
 function deviceColumns<T extends Record<string, unknown>>(
   columns: DataColumn<T>[],
 ): DataColumn<T>[] {
@@ -34,7 +33,6 @@ function deviceColumns<T extends Record<string, unknown>>(
     sortable: index === 0,
     render: (value, row) => (
       <span className="tabular-nums wrap-anywhere">
-        {index > 0 && <span className="sm:hidden">{column.label}：</span>}
         {column.render ? column.render(value, row) : String(value ?? '未知')}
       </span>
     ),
@@ -247,6 +245,7 @@ export default function TelemetryMonitoring({
             {
               key: 'quality',
               label: '数据质量',
+              mobileRole: 'status',
               render: (_, i) => (
                 <span
                   className="rounded px-2 py-1 text-(length:--text-xs)"

@@ -481,19 +481,17 @@ describe('发布差异', () => {
     const off = runtime(meteringEngine, 'admin');
     expect(off).toMatch(/<button(?=[^>]*role="switch")(?=[^>]*aria-checked="false")/);
     expect(off).toContain('未启用');
-    expect(off).not.toContain('nft --version');
+    expect(off).not.toContain('sudo apt install nftables');
     const unavailable = { ...meteringEngine, singbox_users_capable: false };
     const blocked = runtime(unavailable, 'admin');
     expect(blocked).toMatch(/<button(?=[^>]*role="switch")(?=[^>]*disabled)/);
-    expect(blocked).toContain('nft --version');
     expect(blocked).toContain('sudo apt install nftables');
-    expect(blocked).toContain('安装后点击「重新检测环境」');
     expect(blocked).toMatch(/<button[^>]*type="button"[^>]*>(?:(?!<\/button>).)*重新检测环境/s);
-    expect(blocked).toContain('默认配置已满足要求');
-    expect(blocked).toContain('若检测后仍无法勾选');
+    expect(blocked).toContain('查看完整环境要求');
+    expect(blocked).toMatch(/<details(?![^>]*\bopen\b)[^>]*>/);
     expect(blocked).toContain('telemetry_v3');
-    expect(runtime(unavailable, 'admin', false)).not.toContain('nft --version');
-    expect(runtime(unavailable, 'operator')).not.toContain('nft --version');
+    expect(runtime(unavailable, 'admin', false)).not.toContain('sudo apt install nftables');
+    expect(runtime(unavailable, 'operator')).not.toContain('sudo apt install nftables');
     const on = runtime({ ...meteringEngine, singbox_metering: true }, 'admin');
     expect(on).toMatch(
       /<button(?=[^>]*role="switch")(?=[^>]*aria-checked="true")(?=[^>]*disabled)/,

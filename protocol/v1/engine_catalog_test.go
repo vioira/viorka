@@ -22,10 +22,16 @@ func TestEngineVersionPolicy(t *testing.T) {
 	for _, name := range []string{"sing-box", "xray", "realm"} {
 		for _, arch := range []string{"amd64", "arm64"} {
 			version := EngineMinimumVersion(name)
-			seed, ok := EngineReleaseFor(name, version, arch)
-			repo, asset, valid := EngineReleaseAsset(name, version, arch)
-			if !ok || !valid || !ValidEngineReleaseDigest(seed.SHA256) || seed.URL != "https://github.com/"+repo+"/releases/download/v"+version+"/"+asset {
-				t.Fatalf("invalid seed for %s %s", name, arch)
+			for _, musl := range []bool{false, true} {
+				platform := EnginePlatform{Arch: arch, Musl: musl}
+				seed, ok := platform.ReleaseFor(name, version)
+				repo, asset, valid := platform.ReleaseAsset(name, version)
+				if !ok || !valid || !ValidEngineReleaseDigest(seed.SHA256) || seed.URL != "https://github.com/"+repo+"/releases/download/v"+version+"/"+asset {
+					t.Fatalf("invalid seed for %s %+v", name, platform)
+				}
+				if name == "sing-box" && strings.HasSuffix(asset, "-musl.tar.gz") != musl {
+					t.Fatalf("wrong sing-box asset for %+v: %s", platform, asset)
+				}
 			}
 		}
 	}

@@ -41,6 +41,7 @@ const currentColumns: DataColumn<ServicePresence>[] = [
     key: 'peers',
     label: '来源 IP',
     sortable: false,
+    mobileRole: 'wide',
     render: (_, row) =>
       row.peers.length ? (
         <ul className="space-y-1 font-mono text-(length:--text-xs) tabular-nums">
@@ -64,6 +65,7 @@ const historyColumns: DataColumn<ServicePresence>[] = [
     key: 'recent_peers',
     label: '来源 IP 与最后出现时间',
     sortable: false,
+    mobileRole: 'wide',
     render: (_, row) => (
       <ul className="space-y-2 tabular-nums">
         {row.recent_peers.map((peer) => (

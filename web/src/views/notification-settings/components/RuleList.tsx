@@ -59,77 +59,7 @@ export default function RuleList({
           />
         </div>
       </div>
-      {rows.length > 0 && (
-        <ul aria-label="告警规则" className="space-y-3 md:hidden">
-          {rows.map(({ rule }) => (
-            <li
-              key={rule.id}
-              className="space-y-3 rounded-(--radius-panel) border border-border bg-surface p-4"
-            >
-              <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                  <h3 className="break-all font-medium text-foreground">{rule.name}</h3>
-                  <p>
-                    {metricLabels[rule.metric]}
-                    {rule.id === 'node-offline' ? '（系统内置）' : ''}
-                  </p>
-                </div>
-                <Switch
-                  aria-label={`启用${rule.name}`}
-                  disabled={disabled}
-                  checked={rule.enabled}
-                  onCheckedChange={(enabled) => onToggle({ ...rule, enabled })}
-                />
-              </div>
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1">
-                <dt>触发条件</dt>
-                <dd>{ruleCondition(rule)}</dd>
-                <dt>节点范围</dt>
-                <dd>
-                  {rule.nodes.length
-                    ? `指定 ${rule.nodes.length} 台节点`
-                    : '全部节点（含后续新增）'}
-                </dd>
-                <dt>推送目标</dt>
-                <dd className="break-all">
-                  {[
-                    '站内通知',
-                    ...config.channels
-                      .filter((ch) => rule.channels.includes(ch.id))
-                      .map((ch) => ch.name),
-                  ].join('、')}
-                </dd>
-                <dt>重复提醒</dt>
-                <dd>{rule.repeat_minutes ? `每 ${rule.repeat_minutes} 分钟` : '仅提醒一次'}</dd>
-              </dl>
-              <div className="flex flex-wrap gap-2 border-t border-border pt-2">
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  disabled={disabled}
-                  onClick={() => onStatus(rule)}
-                >
-                  查看状态
-                </Button>
-                <Button size="sm" variant="ghost" disabled={disabled} onClick={() => onEdit(rule)}>
-                  编辑
-                </Button>
-                {rule.id !== 'node-offline' && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={disabled}
-                    onClick={() => onDelete(rule)}
-                  >
-                    删除
-                  </Button>
-                )}
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className={rows.length ? 'v-card hidden md:block' : 'v-card'}>
+      <div className="min-w-0 sm:rounded-(--radius-surface) sm:border-[1px] sm:border-border sm:bg-surface sm:p-5">
         <DataTable
           caption="告警规则"
           rows={rows}
@@ -141,10 +71,11 @@ export default function RuleList({
               sortable: false,
               key: 'name',
               label: '规则名称',
+              mobileRole: 'title',
               render: (_, { rule: r }) => (
                 <div className="space-y-1 break-all">
                   <strong className="font-medium">{r.name}</strong>
-                  <p className="text-text-secondary">
+                  <p className="text-(length:--text-xs) font-normal text-text-secondary">
                     {metricLabels[r.metric]}
                     {r.id === 'node-offline' ? '（系统内置）' : ''}
                   </p>
@@ -155,6 +86,7 @@ export default function RuleList({
               sortable: false,
               key: 'enabled',
               label: '启用',
+              mobileRole: 'status',
               render: (_, { rule: r }) => (
                 <Switch
                   checked={r.enabled}
@@ -203,16 +135,32 @@ export default function RuleList({
               sortable: false,
               key: 'actions',
               label: '操作',
+              mobileRole: 'actions',
               render: (_, { rule }) => (
                 <div className="flex flex-wrap gap-1">
-                  <Button variant="ghost" disabled={disabled} onClick={() => onStatus(rule)}>
+                  <Button
+                    size="sm"
+                    variant="secondary"
+                    disabled={disabled}
+                    onClick={() => onStatus(rule)}
+                  >
                     查看状态
                   </Button>
-                  <Button variant="ghost" disabled={disabled} onClick={() => onEdit(rule)}>
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    disabled={disabled}
+                    onClick={() => onEdit(rule)}
+                  >
                     编辑
                   </Button>
                   {rule.id !== 'node-offline' && (
-                    <Button variant="ghost" disabled={disabled} onClick={() => onDelete(rule)}>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={disabled}
+                      onClick={() => onDelete(rule)}
+                    >
                       删除
                     </Button>
                   )}

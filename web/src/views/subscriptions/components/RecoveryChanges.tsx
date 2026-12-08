@@ -16,6 +16,7 @@ const columns: DataColumn<RecoveryChangeRow>[] = [
     key: 'field',
     label: '字段',
     sortable: false,
+    mobileRole: 'subtitle',
     render: (value) => (
       <span className="font-mono text-(length:--text-xs) text-text-secondary wrap-anywhere">
         {String(value)}
@@ -26,6 +27,7 @@ const columns: DataColumn<RecoveryChangeRow>[] = [
     key: 'before',
     label: '面板记录',
     sortable: false,
+    mobileRole: 'wide',
     render: (value) => {
       const text = String(value);
       return (
@@ -43,6 +45,7 @@ const columns: DataColumn<RecoveryChangeRow>[] = [
     key: 'after',
     label: '节点当前配置',
     sortable: false,
+    mobileRole: 'wide',
     render: (value) => {
       const text = String(value);
       return (

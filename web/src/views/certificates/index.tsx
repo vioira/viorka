@@ -313,6 +313,7 @@ export default function CertificatesPage() {
       key: 'domainsText',
       label: '覆盖域名',
       sortable: false,
+      mobileRole: 'wide',
       render: (_, row) => (
         <div className="min-w-0 space-y-0.5 font-mono text-(length:--text-xs) text-foreground wrap-anywhere">
           {row.cert.domains.slice(0, 3).map((domain) => (
@@ -421,6 +422,7 @@ export default function CertificatesPage() {
       key: 'id',
       label: '操作',
       sortable: false,
+      mobileRole: 'actions',
       render: (_, row) => (
         <div className="flex flex-wrap items-center justify-end gap-1.5">
           <Button

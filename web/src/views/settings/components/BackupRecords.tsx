@@ -35,10 +35,11 @@ export default function BackupRecords({
             key: 'id',
             label: 'ID',
             sortable: false,
+            mobileRole: 'subtitle',
             render: (_, row) => (
               <span
                 title={row.id}
-                className="block max-w-36 truncate font-mono text-(length:--text-xs)"
+                className="block max-w-full truncate font-mono text-(length:--text-xs) sm:max-w-36"
               >
                 {row.id}
               </span>
@@ -48,6 +49,7 @@ export default function BackupRecords({
             key: 'status',
             label: '状态',
             sortable: false,
+            mobileRole: 'status',
             render: (_, row) =>
               ({ running: '执行中', succeeded: '成功', failed: '失败' })[row.status],
           },
@@ -55,8 +57,9 @@ export default function BackupRecords({
             key: 'filename',
             label: '文件名',
             sortable: false,
+            mobileRole: 'title',
             render: (_, row) => (
-              <span title={row.filename} className="block max-w-64 truncate">
+              <span title={row.filename} className="block max-w-full truncate sm:max-w-64">
                 {row.filename}
               </span>
             ),
@@ -100,6 +103,7 @@ export default function BackupRecords({
             key: 'actions',
             label: '操作',
             sortable: false,
+            mobileRole: 'actions',
             render: (_, row) => (
               <div className="flex flex-wrap items-center gap-2">
                 <Button

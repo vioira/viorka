@@ -11,11 +11,11 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-type engineReleaseResolver func(name, version, arch string) (v1.EngineRelease, bool)
+type engineReleaseResolver func(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool)
 
 // SetEngineReleaseResolver supplies an in-memory catalog lookup. It must never
 // perform network or database I/O: resolution is part of the task transaction.
-func (s *Store) SetEngineReleaseResolver(resolve func(name, version, arch string) (v1.EngineRelease, bool)) {
+func (s *Store) SetEngineReleaseResolver(resolve func(name, version string, platform v1.EnginePlatform) (v1.EngineRelease, bool)) {
 	if resolve == nil {
 		s.engineReleaseResolver.Store(nil)
 		return
@@ -24,24 +24,24 @@ func (s *Store) SetEngineReleaseResolver(resolve func(name, version, arch string
 	s.engineReleaseResolver.Store(&resolver)
 }
 
-func (s *Store) EngineVersionNode(ctx context.Context, actor, node string) (arch string, err error) {
+func (s *Store) EngineVersionNode(ctx context.Context, actor, node string) (platform v1.EnginePlatform, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return "", err
+		return platform, err
 	}
 	defer tx.Rollback()
 	if err = engineAccess(ctx, tx, actor, node, false); err != nil {
-		return "", err
+		return platform, err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN os='linux' AND engine_capable=1 THEN coalesce(arch,'') ELSE '' END FROM nodes WHERE id=?`, node).Scan(&arch)
+	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN os='linux' AND engine_capable=1 THEN coalesce(arch,'') ELSE '' END,engine_musl FROM nodes WHERE id=?`, node).Scan(&platform.Arch, &platform.Musl)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
 	return
 }
 
-func (s *Store) resolveEngineCommandVersion(e proxy.Engine, a proxy.Action, arch string) (string, string, error) {
-	if arch != "amd64" && arch != "arm64" {
+func (s *Store) resolveEngineCommandVersion(e proxy.Engine, a proxy.Action, platform v1.EnginePlatform) (string, string, error) {
+	if platform.Arch != "amd64" && platform.Arch != "arm64" {
 		return "", "", proxy.ErrUnavailable
 	}
 	if a.Operation != "engine.install" && a.Operation != "engine.upgrade" {
@@ -60,15 +60,15 @@ func (s *Store) resolveEngineCommandVersion(e proxy.Engine, a proxy.Action, arch
 	var r v1.EngineRelease
 	var found bool
 	if resolve := s.engineReleaseResolver.Load(); resolve != nil {
-		r, found = (*resolve)(e.Name, a.Version, arch)
+		r, found = (*resolve)(e.Name, a.Version, platform)
 	} else {
 		version := a.Version
 		if version == "" {
 			version = v1.EngineMinimumVersion(e.Name)
 		}
-		r, found = v1.EngineReleaseFor(e.Name, version, arch)
+		r, found = platform.ReleaseFor(e.Name, version)
 	}
-	if !found || !v1.ValidEngineReleaseDigest(r.SHA256) || r.Name != e.Name || r.Arch != arch || !v1.EngineVersionSupported(e.Name, r.Version) || a.Version != "" && a.Version != r.Version {
+	if !found || !v1.ValidEngineReleaseDigest(r.SHA256) || r.Name != e.Name || r.Arch != platform.Arch || r.Musl != platform.UsesMuslAsset(e.Name) || !v1.EngineVersionSupported(e.Name, r.Version) || a.Version != "" && a.Version != r.Version {
 		return "", "", proxy.ErrUnavailable
 	}
 	if a.Operation == "engine.upgrade" {
