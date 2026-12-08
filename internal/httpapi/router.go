@@ -57,13 +57,11 @@ type api struct {
 	probeSlots chan struct{}
 	status     statusCache
 	Dependencies
-	originMu            sync.RWMutex
-	limitMu             sync.Mutex
-	authLimits          map[string]map[string]authLimit
-	subscriptionLimitMu sync.Mutex
-	subscriptionStart   time.Time
-	subscriptionCount   int
-	streams             chan struct{}
+	originMu           sync.RWMutex
+	limitMu            sync.Mutex
+	authLimits         map[string]map[string]authLimit
+	subscriptionLimits subscriptionLimits
+	streams            chan struct{}
 }
 
 func (a *api) activeOrigin() string {
@@ -114,6 +112,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	a.registerPublicStatus(routes)
 	a.registerEngines(routes)
 	a.registerProtocolPresets(routes)
+	a.registerPortAllocations(routes)
 	a.registerCertificates(routes)
 	a.registerRealityProbe(routes)
 	a.registerOutbounds(routes)

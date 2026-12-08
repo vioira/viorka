@@ -229,6 +229,9 @@ func TestRecoveryKeepsOutboundCredentialsIndependent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if _, err = s.db.Exec(`INSERT INTO outbound_configs(id,name,version,config_encrypted,created_at) VALUES('existing','exit',1,'existing-ciphertext','now')`); err != nil {
+		t.Fatal(err)
+	}
 	c := &v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 4, RunIntent: "stopped", Services: []*v1.EngineService{}, Outbounds: []*v1.EngineOutbound{{ID: "old-exit", Name: "exit", Type: "socks", Server: "example.net", ServerPort: 1080, Username: "user", Password: "retained-secret"}}, Routing: &v1.EngineRouting{OutboundIds: []string{"old-exit"}, Rules: []*v1.EngineRouteRule{}, Final: "old-exit"}}
 	if _, err = s.Enroll(ctx, auth.Hash(e.Token), "key", &v1.EngineRecovery{EngineID: "recovered-sing", Command: c, Status: "stopped"}); err != nil {
 		t.Fatal(err)
@@ -241,7 +244,7 @@ func TestRecoveryKeepsOutboundCredentialsIndependent(t *testing.T) {
 		t.Fatal("routing mapping lost")
 	}
 	outbound, err := s.readOutbound(ctx, s.db, engine.Draft.Routing.Final)
-	if err != nil || outbound.Config.Password != "retained-secret" {
+	if err != nil || outbound.Config.Password != "retained-secret" || outbound.Config.Name == "exit" {
 		t.Fatal("outbound credentials lost", err)
 	}
 	var next v1.EngineCommand

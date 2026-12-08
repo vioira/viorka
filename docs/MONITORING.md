@@ -24,7 +24,7 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 - **实时内存缓存（`telemetryLiveCache`）**：全局上限 **32 MiB**，保留每节点最近 **10 分钟**（最多 600 个样本），为管理端与公开状态页提供 8 组趋势曲线（`cpu`、`memory`、`network`、`connections`、`load`、`disk`、`disk_io`、`processes`，每图上限 120 点，缺失区间保留显式断线，不补零）。
 - **30 秒权威聚合桶（`TelemetryRecorder`）**：
   - `CPU`、`Memory`、`Swap` 取均值（Mean）；网卡速率、TCP/UDP 连接数、进程数与磁盘 I/O 取峰值（Peak）；容量、负载、流量计数与运行时长取桶内最新快照。
-  - 待刷盘内存上限 **32 MiB**（单节点 4 MiB、每节点最多 256 个 TCP 探测点）；后台每 5 秒批量事务落盘（单批上限 512 条 / 8 MiB，失败按 5s–60s 退避）。
+  - 待刷盘内存上限 **32 MiB**（单节点 4 MiB、每节点最多 256 个 TCP 探测点）；后台每 5 秒批量事务落盘（按待写桶与探针点计费，每批上限 512 条 / 8 MiB，有积压时每轮最多 8 批，失败按 5s–60s 退避）。
 - **历史保留与查询**：
   - 采用双 UTC 周表轮换（`metrics_history` / `metrics_history_old` 与 `tcp_probe_history` / `tcp_probe_history_old`），保留 **7–14 天**。
   - `GET /api/v1/nodes/{id}/metrics/history` 支持 `10m` / `1h` / `6h` / `24h` / `2d` / `7d`，默认粒度分别为 30、30、180、720、1440、3600 秒。仅 `range=10m` 支持显式指定 `period_seconds=60`。
@@ -43,7 +43,7 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 
 - 管理员在全局设置或节点设置中配置最多 **30 个**公网探测目标及展示名称（`ValidateTCPProbeTargets` 严格拒绝私网与特殊保留段 IP）。
 - 新面板内置电信、联通、移动三个目标。全局或节点独立配置均可拖拽排序。节点列表与公开状态页默认按节点顺序显示前 3 个，可在全局设置按地址选取最多 8 个；独立节点仅显示与所选地址匹配的目标，详情显示全部。
-- Agent 随 `full` 分组上报延迟与失败率，Panel 聚合成 1 分钟 `tcp_probe_history` 桶（保留 7–14 天），通过 `GET /api/v1/nodes/{id}/tcp-probes/history` 按 `60` / `300` / `900` / `3600` 秒粒度查询（最多 240 桶）。
+- Agent 随 `full` 分组上报延迟与失败率，Panel 聚合成 1 分钟 `tcp_probe_history` 桶（保留 7–14 天），通过 `GET /api/v1/nodes/{id}/tcp-probes/history` 按 `60` / `300` / `900` / `3600` 秒粒度查询（最多 240 桶）。展示桶保留最近一次完整窗口快照，同时按目标给出区间 `min_ping`、`max_ping`、`max_loss`。全丢包的区间省略延迟极值。
 - 控制台节点卡片通过实时指标摘要更新探针。Agent 重启后，Panel 仍可展示当前目标最近一轮有效实测，直到更新结果送达或该轮过期。过期时间按探测时间和首次接收时间中较早者起算，为上报间隔的三倍，至少 90 秒。
 
 ## 主机运行时长与在线状态

@@ -14,6 +14,7 @@ import (
 	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 )
@@ -36,6 +37,34 @@ func snapshotDB(path string, readOnly bool) (*sql.DB, error) {
 	}
 	return db, e
 }
+
+// ValidateBackupSnapshot operates only on a private, temporary snapshot. A
+// matching prefix of migration receipts can be advanced before domain checks.
+func ValidateBackupSnapshot(ctx context.Context, path string) error {
+	db, err := snapshotDB(path, false)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	files, err := migrations.Files.ReadDir(".")
+	if err != nil {
+		return err
+	}
+	var count int
+	if err = db.QueryRowContext(ctx, `SELECT count(*) FROM schema_migrations`).Scan(&count); err != nil {
+		return fmt.Errorf("read snapshot schema: %w", err)
+	}
+	if count == 0 || count > len(files) {
+		return fmt.Errorf("incompatible snapshot schema")
+	}
+	if count < len(files) {
+		if err = (&Store{db: db}).migrate(ctx, path, false); err != nil {
+			return fmt.Errorf("upgrade temporary snapshot: %w", err)
+		}
+	}
+	return ValidateSnapshot(ctx, path)
+}
+
 func ValidateSnapshot(ctx context.Context, path string) error {
 	db, e := snapshotDB(path, true)
 	if e != nil {
@@ -196,6 +225,10 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		OR EXISTS(SELECT 1 FROM member_tag_bindings b JOIN users u ON u.id=b.user_id WHERE u.role!='member')`).Scan(&invalidMemberTags); e != nil || invalidMemberTags {
 		return fmt.Errorf("invalid member tag metadata in snapshot")
 	}
+	var invalidProbeFailures bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_probes WHERE typeof(refresh_failures)!='integer' OR refresh_failures NOT BETWEEN 0 AND 3)`).Scan(&invalidProbeFailures); e != nil || invalidProbeFailures {
+		return fmt.Errorf("invalid public probe refresh state in snapshot")
+	}
 	var invalidTransport bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_bindings WHERE transport NOT IN ('tcp','udp'))`).Scan(&invalidTransport); e != nil || invalidTransport {
 		return fmt.Errorf("invalid relay transport in snapshot")
@@ -292,6 +325,27 @@ func validateSnapshotDomains(ctx context.Context, db *sql.DB) error {
 		}
 	}
 	return rows.Err()
+}
+
+// PrepareRestoreWithKey checks the archive before replacing the local database
+// or opening an empty PostgreSQL destination that would generate a fresh key.
+func PrepareRestoreWithKey(ctx context.Context, snapshot, keyPath string) error {
+	if info, err := os.Lstat(keyPath); os.IsNotExist(err) {
+		db, err := snapshotDB(snapshot, true)
+		if err != nil {
+			return err
+		}
+		err = checkAllEncryptedTables(ctx, db, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)")
+		db.Close()
+		if err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != 32 {
+		return fmt.Errorf("engine key must be a private 32-byte regular file")
+	}
+	return PrepareRestoredSnapshot(ctx, snapshot)
 }
 
 func PrepareRestoredSnapshot(ctx context.Context, path string) error {

@@ -35,8 +35,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 实现位于 `internal/storage/engine_crypto.go`：
 
 - 路径固定为 `<VIORKA_DATABASE>.engine-key`（`0600` 普通文件，32 字节 AES-256-GCM 密钥，AAD 按用途绑定 `"engine-v1:<resource_id>"` 或 `"cert-v1:<certificate_id>:v<version>"`）。
-- 缺少密钥文件时，两种驱动均在发现 `alert_channels` 有加密凭据、`certificate_versions` 有私钥密文、`shared_user_grants` 有个人凭据密文或 `engine_operations` 有记录时拒绝启动。PostgreSQL 还检查 `engine_credentials`、`engine_targets`、`outbound_configs`、`engine_recovery_metadata` 是否有记录，以及 `backup_policy`、`subscription_restore_engines` 是否有密文。未触发这些检查时会自动生成密钥。
-- 随库备份并恢复匹配的 `.engine-key`。批量注册令牌、订阅令牌和托管恢复快照等其他密文也依赖该密钥，启动检查通过仅表示未触发上述条件。
+- SQLite 与 PostgreSQL 启动时使用同一清单检查密钥所保护的非空密文，覆盖注册与订阅令牌、引擎配置与恢复记录、任务回报、用户授权及其修订、证书和外部服务凭据。存在这些数据时，必须恢复匹配的 `.engine-key` 才能打开数据库。
 
 ## 应用表清单
 
@@ -56,6 +55,8 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0012_member_quotas.up.sql` | 普通用户与额度（双额度、共享身份与任务、逐授权计量及恢复清单） | `user_quotas`、`service_quota_cursors`、`quota_service_masks`、`shared_user_services`、`shared_user_grants`、`shared_user_jobs`、`shared_grant_quota_cursors`、`shared_recovery_scans`、`shared_recovery_orphans`、`shared_recovery_jobs`、`singbox_user_jobs`、`singbox_grant_meters`、`singbox_meter_collection` |
 | `0014_subscription_fetch_counts.up.sql` | 首页订阅拉取汇总及完整覆盖起点 | `subscription_fetch_counts`、`subscription_fetch_coverage` |
 | `0015_engine_musl.up.sql` | 节点的 musl 能力与引擎任务的构建要求 | `nodes`、`engine_operations` |
+| `0016_relay_probe_refresh.up.sql` | 公网中转定时复测计数及到期索引 | `relay_public_probes` |
+| `0017_task_expiry_indexes.up.sql` | 活跃任务截止时间与终态历史清理的部分索引 | `tasks` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -79,6 +80,6 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 ## 事务与一致性快照
 
 - 所有 SQL 均使用参数化查询，网络 I/O（WSS 派发、外部告警、S3 上传、公网探测）一律在数据库事务外执行。
-- 备份快照统一导出为 SQLite 文件：SQLite 使用 `VACUUM INTO`，PostgreSQL 在 `REPEATABLE READ READ ONLY` 只读事务中全表导出至带完整迁移的 SQLite 文件。
+- 备份快照统一导出为 SQLite 文件：完整 SQLite 备份使用 `VACUUM INTO`，排除监控历史时逐表复制选定数据，PostgreSQL 在 `REPEATABLE READ READ ONLY` 只读事务中全表导出至带完整迁移的 SQLite 文件。
 - 恢复前通过 `ValidateSnapshot` 检查 `PRAGMA quick_check`、`PRAGMA foreign_key_check`、`schema_migrations` 摘要及关键表结构，并经 `PrepareRestoredSnapshot` 清理会话、吊销令牌、清空告警/S3 密钥与隔离托管引擎后再接管运行。
 - 恢复时，证书部署进入 `restore_pending`，清除旧的执行租约关联、握手观测和重试记录。节点重连后重新上报证书能力。

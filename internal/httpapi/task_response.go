@@ -9,6 +9,7 @@ import (
 
 // TaskResponse keeps display names in the REST boundary, separate from dispatch operations.
 type TaskResponse struct {
+	BlockedReason  string                `json:"blocked_reason,omitempty"`
 	AgentUpdate    *agentupdate.TaskInfo `json:"agent_update,omitempty"`
 	ID             string                `json:"id"`
 	NodeID         string                `json:"node_id"`
@@ -47,7 +48,7 @@ func taskResponse(task scheduler.Task) TaskResponse {
 		}
 	}
 	return TaskResponse{
-		AgentUpdate: task.AgentUpdate, ID: task.ID,
+		BlockedReason: task.BlockedReason, AgentUpdate: task.AgentUpdate, ID: task.ID,
 		NodeID:         task.NodeID,
 		Operation:      task.Operation,
 		IdempotencyKey: task.IdempotencyKey,

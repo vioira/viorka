@@ -249,3 +249,26 @@ it('uses the newest observation for each target even when it failed or arrived o
   expect(latestTCPProbe(batches, 'example.com:443')).toEqual(newest.targets[0]);
   expect(latestTCPProbe(batches, 'missing:443')).toBeUndefined();
 });
+
+it('preserves interval spikes beside the most recent snapshot in chart and block tooltips', () => {
+  const target = 'example.com:443';
+  const extrema = { min_ping: 13, max_ping: 705, max_loss: 80 };
+  const point = { ...probe(12, 25), bucket_start: start / 1000, extrema: { [target]: extrema } };
+  const history = {
+    start: new Date(start).toISOString(),
+    end: new Date(start + 3600000).toISOString(),
+    period_seconds: 60,
+    points: [point],
+  };
+  expect(parseTCPHistory(history)).toEqual(history);
+  const slot = tcpHistorySlots(history.points, target, start, start + 60000, 60)[0];
+  expect(slot.point?.ping).toBe(25);
+  expect(slot.extrema).toEqual(extrema);
+  expect(tcpHistoryBlocks(history, target, '1h', start + 3600000)[0].extrema).toEqual(extrema);
+  expect(
+    parseTCPHistory({
+      ...history,
+      points: [{ ...point, extrema: { [target]: { max_loss: 101 } } }],
+    }),
+  ).toBeUndefined();
+});

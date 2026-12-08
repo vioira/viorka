@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"time"
 )
@@ -10,12 +11,24 @@ import (
 func (b *Backups) RunSchedule(ctx context.Context, settings *Service) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
+	var lastAlert time.Time
 	for {
 		work, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		err := b.scheduled(work, settings, time.Now().UTC())
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.Error("scheduled backup or retention failed")
+			slog.Error("scheduled backup or retention failed", "error", err)
+			if notifier, ok := b.store.(interface{ NotifyBackupFailure(context.Context) error }); ok && time.Since(lastAlert) >= time.Hour {
+				report, stop := context.WithTimeout(ctx, 5*time.Second)
+				if notifyErr := notifier.NotifyBackupFailure(report); notifyErr != nil {
+					slog.Error("record backup failure alert", "error", notifyErr)
+				} else {
+					lastAlert = time.Now()
+				}
+				stop()
+			}
+		} else if err == nil {
+			lastAlert = time.Time{}
 		}
 		select {
 		case <-ctx.Done():
@@ -29,32 +42,28 @@ func (b *Backups) scheduled(ctx context.Context, _ *Service, now time.Time) erro
 	if err != nil {
 		return err
 	}
-	b.mu.Lock()
-	err = b.prune(ctx, p)
-	b.mu.Unlock()
-	if err != nil {
-		return err
-	}
-	if !p.Enabled {
-		return nil
-	}
 	schedule, err := cronParser.Parse(p.Cron)
 	if err != nil {
 		return err
 	}
 	minute := now.UTC().Truncate(time.Minute)
-	if !schedule.Next(minute.Add(-time.Minute)).Equal(minute) {
-		return nil
+	if !p.Enabled || !schedule.Next(minute.Add(-time.Minute)).Equal(minute) {
+		b.mu.Lock()
+		defer b.mu.Unlock()
+		return b.prune(ctx, p)
 	}
-	list, err := b.List()
-	if err != nil {
-		return err
+	list, scanErr := b.listRecords()
+	if list == nil && scanErr != nil {
+		return scanErr
 	}
 	for _, v := range list {
 		if v.Trigger == "scheduled" && !v.CreatedAt.Before(minute) {
-			return nil
+			return scanErr
 		}
 	}
-	_, err = b.Create(ctx, "")
-	return err
+	record, err := b.Create(ctx, "")
+	if record.RemoteStatus == "failed" {
+		err = errors.Join(err, errors.New(record.ErrorDetail))
+	}
+	return errors.Join(scanErr, err)
 }

@@ -89,8 +89,14 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	var d v1.TaskDispatch
 	var encrypted, deadline string
 	var attempt uint64
-	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,lease_until=?,updated_at=? WHERE id=(
- SELECT t.id FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
+	// The immutable command contains the exact certificate version and fingerprint.
+	// Check candidates in creation order and leave unready operations in the queue.
+	var cursorTime, cursorID string
+	var raw []byte
+	var blockedChanges []realtime.Change
+	for {
+		var created string
+		err = tx.QueryRowContext(ctx, `SELECT t.id,t.task_type,t.idempotency_key,t.attempt,t.deadline_at,t.created_at,o.engine_id,o.command_encrypted FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
  WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1
  AND (?='' OR o.operation IN ('engine.recover','engine.stop','engine.uninstall') OR EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.name=?))
  AND (o.requires_engine_musl=0 OR (n.engine_musl=1 AND ?=1))
@@ -116,8 +122,38 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id
    AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update'))
  AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?)
- AND t.deadline_at>? AND t.attempt<t.max_attempts ORDER BY t.created_at,t.id LIMIT 1
- ) RETURNING id,task_type,idempotency_key,attempt,deadline_at`, at(time.Now().Add(45*time.Second)), now(), node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline)
+ AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted)
+		if err != nil {
+			break
+		}
+		raw, err = s.openEngine(d.ResourceID, encrypted)
+		if err != nil {
+			return nil, err
+		}
+		d.Engine = nil
+		if err = json.Unmarshal(raw, &d.Engine); err != nil {
+			return nil, err
+		}
+		ready, err := engineCertificatesStaged(ctx, tx, node, d.Engine)
+		if err != nil {
+			return nil, err
+		}
+		if ready {
+			break
+		}
+		r, err := tx.ExecContext(ctx, `UPDATE tasks SET last_error='waiting_certificate_staging' WHERE id=? AND coalesce(last_error,'')!='waiting_certificate_staging'`, d.TaskID)
+		if err != nil {
+			return nil, err
+		}
+		count, err := r.RowsAffected()
+		if err != nil {
+			return nil, err
+		}
+		if count > 0 {
+			blockedChanges = append(blockedChanges, realtime.Change{Kind: "tasks", NodeID: node, TaskID: d.TaskID}, realtime.Change{Kind: "engines", NodeID: node, EngineID: d.ResourceID})
+		}
+		cursorTime, cursorID = created, d.TaskID
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		if caps.sharedUsers {
 			grant, err := s.claimSharedUser(ctx, tx, node)
@@ -128,42 +164,22 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 				return nil, err
 			}
 			if grant != nil {
-				return grant, s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: grant.TaskID})
+				return grant, s.commitChanges(tx, append(blockedChanges, realtime.Change{Kind: "tasks", NodeID: node, TaskID: grant.TaskID})...)
 			}
 		}
 		if changed || checkQueued {
 			return nil, s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node}, realtime.Change{Kind: "engines", NodeID: node}, realtime.Change{Kind: "tasks", NodeID: node})
 		}
-		return nil, tx.Commit()
+		return nil, s.commitChanges(tx, blockedChanges...)
 	}
 	if err != nil {
 		return nil, err
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT engine_id,command_encrypted FROM engine_operations WHERE task_id=?`, d.TaskID).Scan(&d.ResourceID, &encrypted); err != nil {
+	attempt++
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state='dispatched',attempt=?,lease_until=?,updated_at=?,last_error=NULL WHERE id=?`, attempt, at(time.Now().Add(45*time.Second)), now(), d.TaskID); err != nil {
 		return nil, err
 	}
-	b, err := s.openEngine(d.ResourceID, encrypted)
-	if err != nil {
-		return nil, err
-	}
-	if err = json.Unmarshal(b, &d.Engine); err != nil {
-		return nil, err
-	}
-	if d.Engine.UsesPanelCertificate() {
-		for _, svc := range d.Engine.Services {
-			if svc.CertificateSource != "panel" {
-				continue
-			}
-			var ready bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM certificate_deployments d JOIN certificate_node_grants g USING(certificate_id,node_id) JOIN certificate_versions v ON v.certificate_id=d.certificate_id AND v.version=d.staged_version WHERE d.node_id=? AND d.certificate_id=? AND d.staged_version=? AND d.desired_version=d.staged_version AND d.state IN ('active','stopped_ready','syncing') AND d.active_task_id='' AND v.leaf_sha256=? AND v.revoked_at='' AND v.not_before<=? AND v.not_after>?)`, node, svc.CertificateID, svc.CertificateVersion, svc.CertificateSHA256, time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339)).Scan(&ready); err != nil {
-				return nil, err
-			}
-			if !ready {
-				return nil, nil
-			}
-		}
-	}
-	hash := sha256.Sum256(b)
+	hash := sha256.Sum256(raw)
 	d.ConfigSHA256 = hex.EncodeToString(hash[:])
 	d.ResourceKind = "engine"
 	d.Attempt = &attempt
@@ -171,11 +187,29 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	if err != nil {
 		return nil, err
 	}
-	if err = s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: d.TaskID}, realtime.Change{Kind: "engines", NodeID: node, EngineID: d.ResourceID}); err != nil {
+	if err = s.commitChanges(tx, append(blockedChanges, realtime.Change{Kind: "tasks", NodeID: node, TaskID: d.TaskID}, realtime.Change{Kind: "engines", NodeID: node, EngineID: d.ResourceID})...); err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
+func engineCertificatesStaged(ctx context.Context, tx *sql.Tx, node string, command *v1.EngineCommand) (bool, error) {
+	if command.UsesPanelCertificate() {
+		for _, svc := range command.Services {
+			if svc.CertificateSource != "panel" {
+				continue
+			}
+			var ready bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM certificate_deployments d JOIN certificate_node_grants g USING(certificate_id,node_id) JOIN certificate_versions v ON v.certificate_id=d.certificate_id AND v.version=d.staged_version WHERE d.node_id=? AND d.certificate_id=? AND d.staged_version=? AND d.desired_version=d.staged_version AND d.state IN ('active','stopped_ready','syncing') AND d.active_task_id='' AND v.leaf_sha256=? AND v.revoked_at='' AND v.not_before<=? AND v.not_after>?)`, node, svc.CertificateID, svc.CertificateVersion, svc.CertificateSHA256, time.Now().UTC().Format(time.RFC3339), time.Now().UTC().Format(time.RFC3339)).Scan(&ready); err != nil {
+				return false, err
+			}
+			if !ready {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
+}
+
 func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskReply) error {
 	if v.CertificateSyncResult != nil || v.CertificateInspectResult != nil || v.AgentUpdate != nil || v.Attempt == 0 || v.Inspection != nil || v.TrafficCalibration != nil || v.TrafficBefore != nil {
 		return auth.ErrInvalid

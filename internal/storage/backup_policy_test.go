@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vioira/viorka/internal/alerts"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/settings"
 )
@@ -80,5 +81,31 @@ func TestBackupPolicyStorageEncryptionConflictAndRestore(t *testing.T) {
 	}
 	if enabled != 0 || encrypted != "" || !strings.Contains(raw, `"enabled":false`) {
 		t.Fatal("restore reenabled old storage credentials")
+	}
+}
+
+func TestBackupFailureEnqueuesNotification(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Config.Channels = []alerts.Channel{{ID: "backup", Name: "备份", Kind: "bark", Target: "https://api.day.app"}}
+	if err = s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: cfg.Config, Secrets: map[string]string{"backup": "test-key"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = s.NotifyBackupFailure(ctx); err != nil {
+		t.Fatal(err)
+	}
+	var audit, delivery int
+	if err = s.db.QueryRowContext(ctx, `SELECT
+        (SELECT count(*) FROM audit_logs WHERE action='backup.schedule.failed' AND actor_id IS NULL),
+        (SELECT count(*) FROM alert_deliveries WHERE channel_id='backup' AND title='Viorka 自动备份异常')
+    `).Scan(&audit, &delivery); err != nil || audit != 1 || delivery != 1 {
+		t.Fatalf("audit=%d deliveries=%d error=%v", audit, delivery, err)
 	}
 }

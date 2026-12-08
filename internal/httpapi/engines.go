@@ -29,6 +29,7 @@ type EngineDetailSummary struct {
 	PublishedEnabledServices int    `json:"published_enabled_services"`
 	LastError                string `json:"last_error"`
 	SyncState                string `json:"sync_state"`
+	BlockedReason            string `json:"blocked_reason,omitempty"`
 	ActiveTaskState          string `json:"active_task_state" doc:"当前未完成引擎任务的真实状态；没有活动任务时为空"`
 	SyncError                string `json:"sync_error"`
 	ObservedAt               string `json:"observed_at"`
@@ -61,7 +62,7 @@ func summarizeEngine(e proxy.Engine) EngineDetailSummary {
 			}
 		}
 	}
-	return EngineDetailSummary{SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
+	return EngineDetailSummary{SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
 }
 
 type EnginesResponse struct {
@@ -94,6 +95,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 		}
 		return r, ok
 	}
+	a.registerAccountAccess(routes)
 	a.registerEnginePresence(routes)
 	a.registerRelays(routes)
 	nodeCatalog := func(role string, refresh bool) http.HandlerFunc {

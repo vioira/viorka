@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -180,6 +181,12 @@ func TestBatchRegistrationSnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := PrepareRestoredSnapshot(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(ctx, path); err == nil || !strings.Contains(err.Error(), "encryption key missing") {
+		t.Fatalf("opening restored tokens without a key: %v", err)
+	}
+	if err := os.WriteFile(path+".engine-key", s.engineKey, 0600); err != nil {
 		t.Fatal(err)
 	}
 	restored, err := Open(ctx, path)

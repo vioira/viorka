@@ -17,6 +17,7 @@ type AuditDTO = {
   action_label: string;
   resource_type: string;
   resource_id: string;
+  target_user_id?: string;
   source_ip: string;
   created_at: string;
 };
@@ -59,7 +60,13 @@ export async function listAuditLogs(kind: string, after = '', signal?: AbortSign
         kind: v.kind,
         actor: v.actor || v.actor_id || '系统',
         action: v.action_label,
-        target: [v.resource_type, v.resource_id].filter(Boolean).join(' / '),
+        target: [
+          v.resource_type,
+          v.resource_id,
+          v.target_user_id ? `目标用户 ${v.target_user_id}` : '',
+        ]
+          .filter(Boolean)
+          .join(' / '),
         ip: v.source_ip || '未记录',
         time: v.created_at,
       }),

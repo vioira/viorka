@@ -1,10 +1,14 @@
 import { Check, Circle, Copy, RefreshCw, ScanSearch } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
+import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
+import { apiRequest } from '@/api/client';
 import { inspectNode } from '@/api/node-tasks';
 import { engineStages } from '@/api/task-diagnostics';
 import { getTask, parseTask, type TaskRecord } from '@/api/tasks';
 import { Button } from '@/components/arc/button/button';
+import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
+import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
@@ -28,8 +32,10 @@ export default function TaskDetails({
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
   const key = useRef<string | null>(null);
   const toastId = useId();
+  const { copy } = useCopyFeedback();
   const { toast, dismiss } = useToastStack();
   useServerEvent(
     (event) => {
@@ -88,12 +94,12 @@ export default function TaskDetails({
   }, [id, retry, toastId, toast, dismiss]);
   async function copyKey() {
     if (!task) return;
-    try {
-      await navigator.clipboard.writeText(task.idempotency_key);
-      toast({ type: 'success', title: '已复制任务幂等键' });
-    } catch {
-      toast({ id: `${toastId}-copy`, type: 'error', title: '复制失败，请从任务载荷中手动复制。' });
-    }
+    const copied = await copy(task.idempotency_key);
+    toast({
+      id: `${toastId}-copy`,
+      type: copied ? 'success' : 'error',
+      title: copied ? '已复制任务幂等键' : '复制失败，请从任务载荷中手动复制。',
+    });
   }
   async function recheck() {
     if (!task || !fresh || locked.current || session.user.role === 'viewer') return;
@@ -115,6 +121,49 @@ export default function TaskDetails({
         type: 'error',
         title: '检查任务提交未确认',
         description: `${cause instanceof Error ? cause.message : '请重试。'} 再次提交将复用同一请求标识。`,
+      });
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
+  const forceFinish =
+    task?.operation === 'agent.update' &&
+    task.attempt > 0 &&
+    ['dispatched', 'accepted', 'running'].includes(task.state) &&
+    Date.parse(task.deadline_at) <= Date.now();
+  const canCancel =
+    task &&
+    ((task.state === 'queued' &&
+      task.attempt === 0 &&
+      (session.user.role === 'admin' ||
+        (session.user.role === 'operator' && task.operation === 'node.inspect'))) ||
+      (forceFinish && session.user.role === 'admin'));
+  async function cancelTask() {
+    if (!task || !canCancel || locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    try {
+      await apiRequest(`/tasks/${encodeURIComponent(task.id)}/cancel`, {
+        method: 'POST',
+        csrfToken: session.csrf_token,
+        json: { force: !!forceFinish },
+        responseType: 'void',
+      });
+      setConfirmCancel(false);
+      setFresh(false);
+      setRetry((v) => v + 1);
+      toast({
+        id: `${toastId}-cancel`,
+        type: 'success',
+        title: forceFinish ? '已结束等待，更新结果未知' : '任务已取消',
+      });
+    } catch (error) {
+      toast({
+        id: `${toastId}-cancel`,
+        type: 'error',
+        title: '无法结束任务',
+        description: error instanceof Error ? error.message : '请刷新后重试。',
       });
     } finally {
       locked.current = false;
@@ -149,6 +198,7 @@ export default function TaskDetails({
           <TaskStatus
             state={task.state}
             errorCode={task.error_code}
+            blockedReason={task.blocked_reason}
             diagnostic={task.diagnostic}
             updateDiagnostic={task.update_diagnostic}
           />
@@ -188,7 +238,16 @@ export default function TaskDetails({
         )}
         <dt className="text-text-secondary">目标节点</dt>
         <dd className="wrap-anywhere">
-          {task?.node_name ?? '未知'}
+          {task ? (
+            <Link
+              className="text-accent hover:underline"
+              to={`/nodes/${encodeURIComponent(task.node_id)}`}
+            >
+              {task.node_name || task.node_id}
+            </Link>
+          ) : (
+            '未知'
+          )}
           {task && (
             <span className="mt-1 block font-mono text-(length:--text-xs) text-text-secondary">
               {task.node_id}
@@ -283,6 +342,42 @@ export default function TaskDetails({
           <Copy size={16} aria-hidden="true" />
           复制幂等键
         </Button>
+        {canCancel && (
+          <Button
+            variant="danger"
+            disabled={!fresh || loading || busy}
+            onClick={() => setConfirmCancel(true)}
+          >
+            {forceFinish ? '结束更新等待' : '取消任务'}
+          </Button>
+        )}
+        <Dialog
+          open={confirmCancel && !!canCancel}
+          onOpenChange={(v) => {
+            if (!busy) setConfirmCancel(v);
+          }}
+        >
+          <DialogContent
+            title={forceFinish ? '结束更新结果等待？' : '取消排队任务？'}
+            description={
+              forceFinish
+                ? `节点 ${task?.node_name} 的更新必须已经超期且管理连接已断开。结束后记录为结果未知，节点将解除任务锁定。`
+                : `任务 ${id} 将从待派发队列移除。`
+            }
+            footer={
+              <>
+                <DialogClose asChild>
+                  <Button variant="secondary" disabled={busy}>
+                    返回
+                  </Button>
+                </DialogClose>
+                <Button variant="danger" loading={busy} onClick={cancelTask}>
+                  {forceFinish ? '结束等待' : '取消任务'}
+                </Button>
+              </>
+            }
+          />
+        </Dialog>
         {task?.state === 'failed' && task.operation === 'node.inspect' && (
           <Button
             variant="secondary"
@@ -295,7 +390,7 @@ export default function TaskDetails({
           </Button>
         )}
       </div>
-      {task?.state === 'failed' && (
+      {task?.state === 'failed' && task.operation === 'node.inspect' && (
         <p className="text-(length:--text-xs) text-text-secondary">
           {session.user.role === 'viewer'
             ? '只读用户不能提交检查任务。'

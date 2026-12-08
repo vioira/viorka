@@ -14,7 +14,9 @@ import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
+import PortPicker from './PortPicker';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
+import { useServiceEditorChanges } from './ServiceEditor';
 import { singboxMeteringUnavailable } from './SingboxMeteringHelp';
 
 const sharedShadowsocksMethods = [
@@ -70,6 +72,7 @@ export default function PresetServiceEditor({
   editing,
   nodeName,
   returnFocus,
+  onDirtyChange,
   onClose,
   onSave,
 }: {
@@ -82,6 +85,7 @@ export default function PresetServiceEditor({
   editing: boolean;
   nodeName: string;
   returnFocus: () => void;
+  onDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
   onSave: (service: EngineService) => void;
 }) {
@@ -97,6 +101,12 @@ export default function PresetServiceEditor({
   const [portOverride, setPortOverride] = useState<string | null>(null);
   const port =
     portOverride ?? (value.port_override === undefined ? '' : String(value.port_override));
+  useServiceEditorChanges(
+    service,
+    value,
+    onDirtyChange,
+    port !== String(service.port_override ?? '') || sharedPreference !== service.shared_users,
+  );
   const listenPort = port ? Number(port) : (preset?.config.port ?? value.listen_port);
   const publicPort = followServicePort
     ? value.public_host.trim()
@@ -290,6 +300,24 @@ export default function PresetServiceEditor({
               }}
             />
 
+            {ready && (
+              <PortPicker
+                node={nodeId}
+                transport={quic ? 'udp' : 'tcp'}
+                onPick={(m) => {
+                  setFollowListenHost(false);
+                  setFollowServicePort(false);
+                  setPortOverride(String(m.private_port));
+                  setValue({
+                    ...value,
+                    listen_host: m.private_host,
+                    listen_port: m.private_port,
+                    public_host: m.public_host,
+                    public_port: m.public_port,
+                  });
+                }}
+              />
+            )}
             {supportsShared && (engine === 'xray' || administrator || sharedUsers) && (
               <Checkbox
                 label="使用个人凭据共享入口"

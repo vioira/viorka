@@ -71,6 +71,7 @@ export interface PresetImpact {
   node_state: string;
   engine: string;
   run_intent: string;
+  blocks_save: boolean;
   changed: boolean;
   draft_only: boolean;
   issue: string;
@@ -80,6 +81,9 @@ export interface PresetImpact {
     name: string;
     port_overridden: boolean;
     sni_overridden: boolean;
+    target_overridden: boolean;
+    before_target: string;
+    after_target: string;
     before_port: number;
     after_port: number;
     before_sni: string;
@@ -105,4 +109,17 @@ export const updateProtocolPreset = (id: string, edit: PresetEdit, session: Sess
     method: 'PUT',
     json: edit,
     csrfToken: session.csrf_token,
+  });
+
+export const copyProtocolPreset = (id: string, name: string, session: Session) =>
+  apiRequest<ProtocolPreset>(`/protocol-presets/${encodeURIComponent(id)}/copy`, {
+    method: 'POST',
+    json: { name },
+    csrfToken: session.csrf_token,
+  });
+export const deleteProtocolPreset = (id: string, session: Session) =>
+  apiRequest(`/protocol-presets/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    csrfToken: session.csrf_token,
+    responseType: 'void',
   });

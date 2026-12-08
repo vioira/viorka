@@ -9,6 +9,7 @@ type Record struct {
 	Actor        string
 	Action       string
 	ResourceType string
+	TargetUserID string
 	ResourceID   string
 	SourceIP     string
 	CreatedAt    string

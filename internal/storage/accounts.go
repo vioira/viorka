@@ -156,6 +156,9 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 		return e
 	}
 	defer tx.Rollback()
+	if e = activeAdmin(ctx, tx, actor); e != nil {
+		return e
+	}
 	r, e := tx.ExecContext(ctx, `DELETE FROM user_invitations WHERE id=?`, id)
 	if e != nil {
 		return e
@@ -163,6 +166,9 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 	n, _ := r.RowsAffected()
 	if n == 0 {
 		if e = protectAdmin(ctx, tx, id); e != nil {
+			return e
+		}
+		if e = transferAdminOwnership(ctx, tx, actor, id); e != nil {
 			return e
 		}
 		updated, err := tx.ExecContext(ctx, `UPDATE users SET disabled=1 WHERE id=? AND role!='member'`, id)
@@ -187,7 +193,7 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 	if e = audit(ctx, tx, actor, "user.remove", "user", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id})
+	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }
 func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -197,6 +203,14 @@ func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 	defer tx.Rollback()
 	if role != "admin" {
 		if e = protectAdmin(ctx, tx, id); e != nil {
+			return e
+		}
+	}
+	if e = activeAdmin(ctx, tx, actor); e != nil {
+		return e
+	}
+	if role != "admin" {
+		if e = transferAdminOwnership(ctx, tx, actor, id); e != nil {
 			return e
 		}
 	}
@@ -214,8 +228,16 @@ func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 	if _, e = tx.ExecContext(ctx, `DELETE FROM web_sessions WHERE user_id=?`, id); e != nil {
 		return e
 	}
+	if role == "viewer" {
+		if _, e = tx.ExecContext(ctx, `UPDATE engine_node_grants SET can_manage=0 WHERE user_id=?`, id); e != nil {
+			return e
+		}
+	}
+	if e = s.syncMemberGrants(ctx, tx); e != nil {
+		return e
+	}
 	if e = audit(ctx, tx, actor, "user.role", "user", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id})
+	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }

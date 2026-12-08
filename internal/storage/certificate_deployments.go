@@ -60,6 +60,27 @@ func certificateVersionFor(ctx context.Context, tx *sql.Tx, id string, version i
 	return version, fingerprint, &leaf, nil
 }
 
+func validateTargetCertificate(ctx context.Context, tx *sql.Tx, node string, svc *v1.EngineService) error {
+	if svc.CertificateVersion == nil {
+		return proxy.ErrInvalid
+	}
+	var allowed bool
+	if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM certificate_node_grants WHERE certificate_id=? AND node_id=?)", svc.CertificateID, node).Scan(&allowed); err != nil {
+		return err
+	}
+	if !allowed {
+		return proxy.CertNotGranted
+	}
+	_, fingerprint, leaf, err := certificateVersionFor(ctx, tx, svc.CertificateID, int64(*svc.CertificateVersion))
+	if err != nil {
+		return err
+	}
+	if fingerprint != svc.CertificateSHA256 || leaf.VerifyHostname(svc.ServerName) != nil {
+		return proxy.CertSNIMismatch
+	}
+	return nil
+}
+
 func bindPanelCertificate(ctx context.Context, tx *sql.Tx, e proxy.Engine, svc proxy.Service, wire *v1.EngineService) error {
 	if !e.CertificateCapable {
 		return proxy.CertUnsupported

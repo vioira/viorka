@@ -75,6 +75,7 @@ export default function TaskTable({
         <TaskStatus
           state={task.state}
           errorCode={task.error_code}
+          blockedReason={task.blocked_reason}
           diagnostic={task.diagnostic}
           updateDiagnostic={task.update_diagnostic}
         />

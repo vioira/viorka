@@ -47,40 +47,35 @@ func expireCertificateClaims(ctx context.Context, tx *sql.Tx, node string) error
 
 // Process offline nodes as well, so a lost result cannot remain "syncing"
 // until the next authenticated connection.
-func (s *Store) expireCertificateTasks(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
+func expireCertificateTasks(ctx context.Context, tx *sql.Tx) (bool, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT DISTINCT d.node_id FROM certificate_deployments d JOIN tasks t ON t.id=d.active_task_id
  WHERE t.state IN ('failed','cancelled') OR (t.state IN ('dispatched','accepted') AND (t.lease_until<=? OR t.deadline_at<=?)) LIMIT 64`, now(), now())
 	if err != nil {
-		return err
+		return false, err
 	}
 	var nodes []string
 	for rows.Next() {
 		var node string
 		if err = rows.Scan(&node); err != nil {
 			rows.Close()
-			return err
+			return false, err
 		}
 		nodes = append(nodes, node)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return err
+		return false, err
 	}
 	if len(nodes) == 0 {
-		return tx.Commit()
+		return false, nil
 	}
 	for _, node := range nodes {
 		if err = expireCertificateClaims(ctx, tx, node); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return s.commitChanges(tx, certChanged(""), realtime.Change{Kind: "tasks"})
+	return true, nil
 }
 
 func (s *Store) ClaimCertificate(ctx context.Context, node string) (*v1.TaskDispatch, error) {

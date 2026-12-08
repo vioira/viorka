@@ -96,8 +96,8 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		}
 		checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
-		value, err := a.Settings.Get(checkCtx)
-		return err == nil && value.RealtimeUpdates
+		enabled, err := a.Settings.RealtimeUpdates(checkCtx)
+		return err == nil && enabled
 	}
 	actor := session.User.ID
 	admin := session.User.Role == "admin"

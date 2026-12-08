@@ -130,13 +130,13 @@
   --syntax-number: #9a4a06;
   --syntax-keyword: #7c3aed;
   --syntax-property: #0369a1;
-  --probe-inactive-opacity: 0.68;
-  --probe-excellent: #2fc66e;
-  --probe-good: #9fe339;
-  --probe-moderate: #cbd83a;
-  --probe-elevated: #e2a928;
-  --probe-critical: #dc2626;
-  --probe-unknown: #dce5de;
+  --probe-inactive-opacity: 0.85;
+  --probe-excellent: #167141;
+  --probe-good: #56730b;
+  --probe-moderate: #786400;
+  --probe-elevated: #8c5107;
+  --probe-critical: #b62027;
+  --probe-unknown: var(--text-muted);
 }
 
 /* Selected Palette: Emerald Pulse (翠脉新生) — Dark */
@@ -154,7 +154,7 @@
   --border: rgba(242, 246, 243, 0.09);
   --border-subtle: rgba(242, 246, 243, 0.06);
   --border-strong: #56645c;
-  --skeleton: #27302b;
+  --skeleton-fill: #27302b;
   --accent: var(--palette-emerald-pulse);
   --accent-strong: #24cca8;
   --accent-subtle: rgba(52, 211, 153, 0.14);
@@ -212,13 +212,13 @@
   --syntax-number: #fbbf24;
   --syntax-keyword: #c084fc;
   --syntax-property: #7dd3fc;
-  --probe-inactive-opacity: 0.48;
+  --probe-inactive-opacity: 0.85;
   --probe-excellent: #2fc66e;
   --probe-good: #9fe339;
   --probe-moderate: #cbd83a;
   --probe-elevated: #e2a928;
   --probe-critical: #f47067;
-  --probe-unknown: #27302b;
+  --probe-unknown: var(--text-muted);
 }
 
 /* Mobile navigation inherits unified theme neutrals & brand selection tokens. */

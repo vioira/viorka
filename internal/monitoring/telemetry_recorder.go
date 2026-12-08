@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -41,8 +42,9 @@ type telemetryNode struct {
 // process. Admission is all-or-nothing and flushes serialize independently of
 // ingestion. Callers must structurally validate the whole batch first.
 type TelemetryRecorder struct {
+	nodeLocks    telemetryNodeLocks
 	mu           sync.Mutex
-	flushMu      sync.Mutex
+	flushGate    chan struct{}
 	repo         TelemetryRepository
 	nodes        map[string]*telemetryNode
 	bytes        int
@@ -65,7 +67,7 @@ func NewTelemetryRecorder(ctx context.Context, repo TelemetryRepository, now tim
 	if err != nil {
 		return nil, err
 	}
-	r := &TelemetryRecorder{repo: repo, nodes: map[string]*telemetryNode{}}
+	r := &TelemetryRecorder{repo: repo, flushGate: make(chan struct{}, 1), nodes: map[string]*telemetryNode{}}
 	for _, n := range saved {
 		if _, ok := r.nodes[n.Node]; ok || len(r.nodes) >= MaxNodes {
 			return nil, ErrTelemetryOverloaded
@@ -118,6 +120,8 @@ func (r *TelemetryRecorder) BindRun(node, run string, now time.Time) error {
 	if node == "" || len(node) > 128 || run == "" || len(run) > 128 {
 		return ErrTelemetryRun
 	}
+	unlock := r.nodeLocks.lock(node)
+	defer unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	n := r.nodes[node]
@@ -176,9 +180,14 @@ func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, repor
 	if err := batch.ValidateIdentity(batch.NodeID, now, reportSeconds); err != nil {
 		return reply, err
 	}
+	unlock := r.nodeLocks.lock(batch.NodeID)
+	defer unlock()
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	n := r.nodes[batch.NodeID]
+	if n != nil {
+		r.discardCommittedTCP(n)
+	}
+	r.mu.Unlock()
 	if n == nil || n.activeRun != batch.RunID {
 		reply.ErrorCode = "stale_session"
 		return reply, ErrTelemetryRun
@@ -223,7 +232,7 @@ func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, repor
 			return reply, err
 		}
 		if f.TcpProbes != nil {
-			addTCPHistory(&next, f.TcpProbes)
+			addTCPHistory(&next, f.TcpProbes, n.version+1)
 		}
 		if next.System == nil || f.SampledAt.UnixMilli() >= next.System.SampledAt {
 			unavailable := false
@@ -268,13 +277,23 @@ func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, repor
 		}
 	}
 	size := historyMemory(next)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.bytes-n.bytes+size > telemetryPendingBudget || size > 4<<20 || len(next.TCPProbes) > 256 {
 		reply.ErrorCode = "overloaded"
 		return reply, ErrTelemetryOverloaded
 	}
 	if accepted > 0 {
 		if onAccepted != nil {
-			if err := onAccepted(); err != nil {
+			// Reserve growth before releasing the shared accounting lock. A flush
+			// skips this node during preparation, and only its writer can publish next.
+			reserved := max(0, size-n.bytes)
+			r.bytes += reserved
+			r.mu.Unlock()
+			err := onAccepted()
+			r.mu.Lock()
+			r.bytes -= reserved
+			if err != nil {
 				reply.ErrorCode = "overloaded"
 				return reply, errors.Join(ErrTelemetryOverloaded, err)
 			}
@@ -295,6 +314,8 @@ func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, repor
 	return v1.TelemetryReceipt{BatchID: batch.BatchID, State: "accepted", AcceptedCount: accepted, DuplicateCount: duplicates}, nil
 }
 func (r *TelemetryRecorder) Forget(node string) {
+	unlock := r.nodeLocks.lock(node)
+	defer unlock()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if n := r.nodes[node]; n != nil {
@@ -302,10 +323,27 @@ func (r *TelemetryRecorder) Forget(node string) {
 		delete(r.nodes, node)
 	}
 }
+
+// Caller holds r.mu and either owns the node's writer gate or found it idle.
+func (r *TelemetryRecorder) discardCommittedTCP(n *telemetryNode) {
+	points := n.data.TCPProbes
+	kept := slices.DeleteFunc(points, func(p TCPHistoryPoint) bool { return p.recorderVersion <= n.persistedVersion })
+	if len(kept) != len(points) {
+		n.data.TCPProbes = append([]TCPHistoryPoint(nil), kept...)
+		size := historyMemory(n.data)
+		r.bytes += size - n.bytes
+		n.bytes = size
+	}
+}
+
 func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool) error {
-	r.flushMu.Lock()
-	defer r.flushMu.Unlock()
-	for {
+	select {
+	case r.flushGate <- struct{}{}:
+		defer func() { <-r.flushGate }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	for round := 0; force || round < 8; round++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -331,10 +369,17 @@ func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool
 		}
 		versions := map[string]snapshotVersion{}
 		count, size := 0, 0
+		more := false
+		var busyNode <-chan struct{}
 		cutoff := now.Add(-10 * time.Minute).Unix()
 		slowCutoff := now.Add(-slowUptimeBucketAge).Unix()
 		for _, id := range ids {
+			if done := r.nodeLocks.idle(id); done != nil {
+				busyNode = done
+				continue
+			}
 			n := r.nodes[id]
+			r.discardCommittedTCP(n)
 			kept := n.data.Buckets[:0]
 			for _, b := range n.data.Buckets {
 				uncommitted := n.bucketVersions[b.Start] > n.persistedVersion
@@ -355,9 +400,6 @@ func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool
 			if !n.dirty {
 				continue
 			}
-			if count+len(n.data.Buckets)+len(n.data.TCPProbes) > 512 || size+n.bytes > 8<<20 {
-				continue
-			}
 			snapshot := n.data
 			snapshot.Buckets = nil
 			snapshot = cloneHistory(snapshot)
@@ -366,14 +408,28 @@ func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool
 					snapshot.Buckets = append(snapshot.Buckets, b)
 				}
 			}
+			cost := len(snapshot.Buckets) + len(snapshot.TCPProbes)
+			bytes := historyMemory(snapshot)
+			if count+cost > 512 || size+bytes > 8<<20 {
+				more = true
+				continue
+			}
 			snapshots = append(snapshots, snapshot)
 			versions[id] = snapshotVersion{n, n.version}
 			r.flushAfter = id
-			count += len(n.data.Buckets) + len(n.data.TCPProbes)
-			size += n.bytes
+			count += cost
+			size += bytes
 		}
 		r.mu.Unlock()
 		if len(snapshots) == 0 {
+			if force && busyNode != nil {
+				select {
+				case <-ctx.Done():
+					return ctx.Err()
+				case <-busyNode:
+					continue
+				}
+			}
 			return nil
 		}
 		r.mu.Lock()
@@ -390,41 +446,26 @@ func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool
 		r.diagnostics.flushSuccess = now
 		r.failures = 0
 		r.retryAt = time.Time{}
-		for _, snapshot := range snapshots {
-			id := snapshot.Node
-			version := versions[id]
-			if n := r.nodes[id]; n != nil && n == version.owner {
-				// All buckets in this version committed atomically, even if a
-				// newer observation arrived while storage was writing.
-				n.persistedVersion = version.version
-				// Remove only points committed by this flush. Concurrent newer points stay pending.
-				kept := n.data.TCPProbes[:0]
-				for _, point := range n.data.TCPProbes {
-					committed := false
-					for _, saved := range snapshot.TCPProbes {
-						if saved.BucketStart == point.BucketStart && saved.SampledAt.Equal(point.SampledAt) {
-							committed = true
-							break
-						}
-					}
-					if !committed {
-						kept = append(kept, point)
-					}
-				}
-				n.data.TCPProbes = append([]TCPHistoryPoint(nil), kept...)
-				updated := historyMemory(n.data)
-				r.bytes += updated - n.bytes
-				n.bytes = updated
-				if n.version == version.version {
-					n.dirty = false
-				}
+		for id, committed := range versions {
+			n := r.nodes[id]
+			if n != committed.owner {
+				continue
+			}
+			// Publish the durable watermark even if an admission started during
+			// I/O. Its private copy can only publish points with newer versions
+			// or retain committed points for cleanup when this node is idle.
+			n.persistedVersion = committed.version
+			n.dirty = n.version > committed.version
+			if r.nodeLocks.idle(id) == nil {
+				r.discardCommittedTCP(n)
 			}
 		}
 		r.mu.Unlock()
-		if !force {
+		if !force && !more {
 			return nil
 		}
 	}
+	return nil
 }
 func (r *TelemetryRecorder) Run(ctx context.Context) {
 	ticker := time.NewTicker(5 * time.Second)

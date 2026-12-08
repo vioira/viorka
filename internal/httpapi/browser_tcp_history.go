@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 	"sort"
 	"time"
@@ -27,7 +28,8 @@ type browserTCPHistoryFrame struct {
 }
 
 // A single selected history shares the layout's socket. Only committed changes
-// enter pending; normal updates never re-query the database.
+// enter pending. New minutes merge in memory; changed or expired observations
+// in a coarse bucket can require a bounded read to recompute its extrema.
 type browserTCPHistory struct {
 	a                    *api
 	subscription         browserTCPHistorySubscription
@@ -98,7 +100,7 @@ func (h *browserTCPHistory) due(now time.Time) bool {
 		}
 	}
 	for _, p := range h.points {
-		if p.SampledAt.Before(now.Add(-h.duration)) {
+		if p.SampledAt.Before(now.Add(-h.duration)) || (!p.FirstSample.IsZero() && p.FirstSample.Before(now.Add(-h.duration))) {
 			return true
 		}
 	}
@@ -135,9 +137,21 @@ func (h *browserTCPHistory) send(ctx context.Context, send func(browserFrame) bo
 		}
 	}
 
+	// Replacements of an older minute can lower or remove a previous peak.
+	// Re-read just that interval; newly appended minutes merge in memory.
+	repair := map[int64]bool{}
+	for key, p := range h.points {
+		if !p.FirstSample.IsZero() && p.FirstSample.Before(start) && !p.SampledAt.Before(start) {
+			repair[key] = true
+		}
+	}
 	for minute, p := range h.pending {
 		if p.SampledAt.Before(start) || !p.SampledAt.Before(now) {
 			continue
+		}
+		bucket := minute / int64(h.period) * int64(h.period)
+		if old, ok := h.points[bucket]; ok && h.period > 60 && minute <= old.SampledAt.Truncate(time.Minute).Unix() && !p.SampledAt.Equal(old.SampledAt) {
+			repair[bucket] = true
 		}
 		filtered := currentTCPProbes(&p.TelemetryTCPProbeBatch, configured)
 		if filtered == nil {
@@ -159,6 +173,9 @@ func (h *browserTCPHistory) send(ctx context.Context, send func(browserFrame) bo
 		}
 	}
 
+	if len(repair) > 8 {
+		h.reset = true
+	}
 	if h.reset {
 		if h.a.TCPHistory == nil {
 			return fail("history_unavailable", 503, "TCP 历史存储不可用，请稍后重试")
@@ -178,9 +195,37 @@ func (h *browserTCPHistory) send(ctx context.Context, send func(browserFrame) bo
 			}
 			p.BucketStart = p.SampledAt.Unix() / int64(h.period) * int64(h.period)
 			key := p.BucketStart
-			if old, ok := h.points[key]; !ok || p.SampledAt.After(old.SampledAt) {
+			if repair[key] {
+				continue
+			}
+			point := h.points[key]
+			if h.period == 60 || point.SampledAt.IsZero() {
+				point = monitoring.TCPHistoryPoint{BucketStart: key}
+			} else {
+				point.Extrema = maps.Clone(point.Extrema)
+			}
+			point.AddMinute(p.TelemetryTCPProbeBatch)
+			h.points[key] = point
+		}
+		for key := range repair {
+			from := time.Unix(key, 0).UTC()
+			until := from.Add(time.Duration(h.period) * time.Second)
+			if start.After(from) {
+				from = start
+			}
+			if now.Before(until) {
+				until = now
+			}
+			data, err := h.a.TCPHistory.TCPProbeHistory(queryCtx, h.subscription.Node, configured, from, until, now, h.period)
+			if err != nil {
+				return fail("history_unavailable", 503, "TCP 历史读取失败，请刷新重试")
+			}
+			delete(h.points, key)
+			for _, p := range data.Points {
 				h.points[key] = p
 			}
+			// Clients must also replace a point with an unchanged latest timestamp.
+			h.reset = true
 		}
 	}
 	for key, p := range h.pending {

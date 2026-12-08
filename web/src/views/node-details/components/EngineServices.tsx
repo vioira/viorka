@@ -49,9 +49,7 @@ export default function EngineServices({
   const { toast } = useToastStack();
   const [engines, setEngines] = useState<EngineSummary[] | null>(null);
   const [params, setParams] = useSearchParams();
-  const [active, setActive] = useState<string>(
-    () => engineNames.find((name) => name === params.get('engine')) ?? 'sing-box',
-  );
+  const active = engineNames.find((name) => name === params.get('engine')) ?? 'sing-box';
   const [loading, setLoading] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
@@ -102,17 +100,8 @@ export default function EngineServices({
   const dirty = useRef(false);
   const patches = useRef(new Map<string, EngineSummary>());
 
-  // Keep active engine in sync if URL query changes externally (e.g. clicking link from Relays).
-  const queryEngine = params.get('engine');
-  useEffect(() => {
-    if (queryEngine && engineNames.includes(queryEngine as (typeof engineNames)[number])) {
-      setActive(queryEngine);
-    }
-  }, [queryEngine]);
-
   const handleSelectEngine = useCallback(
     (name: string) => {
-      setActive(name);
       const next = new URLSearchParams(params);
       next.set('engine', name);
       setParams(next, { replace: true, preventScrollReset: true });

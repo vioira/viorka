@@ -1,5 +1,6 @@
 import { memo, useState } from 'react';
 import { nodeTime } from '@/api/nodes';
+import type { ProbeExtrema } from '@/api/tcp-probe-history';
 import type { TCPProbe } from '@/api/telemetry';
 import { Button } from '@/components/arc/button/button';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
@@ -43,7 +44,19 @@ function metricText(value: number, metric: Metric) {
   return metric === 'loss' ? String(Number(value.toFixed(1))) : value.toFixed(1);
 }
 
-type ProbeSlot = { start: number; end: number; point?: Pick<TCPProbe, Metric> };
+export function rangeText(extrema: ProbeExtrema | undefined, metric: Metric) {
+  if (!extrema) return '';
+  if (metric === 'loss') return `最高丢包率 ${metricText(extrema.max_loss, 'loss')}%`;
+  if (extrema.min_ping === undefined || extrema.max_ping === undefined) return '';
+  return `延迟范围 ${metricText(extrema.min_ping, 'ping')} 至 ${metricText(extrema.max_ping, 'ping')} ms`;
+}
+
+type ProbeSlot = {
+  start: number;
+  end: number;
+  point?: Pick<TCPProbe, Metric>;
+  extrema?: ProbeExtrema;
+};
 export function TCPProbeRow({
   name,
   ping,
@@ -157,6 +170,7 @@ function Timeline({
   const slot = displayed[index];
   if (!slot) return <div className="h-(--control-height-md)" />;
   const { start: bucket, point } = slot;
+  const range = rangeText(slot.extrema, metric);
   const bucketLabel = `${nodeTime(new Date(bucket * 1000).toISOString())} 至 ${nodeTime(new Date(slot.end * 1000).toISOString())}`;
   const format = period >= 3600 ? dateTimeFormat : timeFormat;
   const timeLabel = `${format.format(bucket * 1000)} - ${format.format(slot.end * 1000)}`;
@@ -195,6 +209,7 @@ function Timeline({
                   ? '无探测数据'
                   : '历史尚未读取'}
             </span>
+            {range && <span>{range}</span>}
           </div>
         }
       >
@@ -234,7 +249,7 @@ function Timeline({
               ].start,
             );
           }}
-          aria-label={`${name}，${bucketLabel}，${label} ${point ? valueText(point, metric) : '无数据'}${point && point[metric] >= 0 ? unit : ''}，左右方向键查看时间格`}
+          aria-label={`${name}，${bucketLabel}，${label} ${point ? valueText(point, metric) : '无数据'}${point && point[metric] >= 0 ? unit : ''}${range ? `，${range}` : ''}，左右方向键查看时间格`}
         />
       </Tooltip>
       <TimelineMarks

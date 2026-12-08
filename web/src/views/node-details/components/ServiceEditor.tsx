@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useId, useLayoutEffect, useState } from 'react';
 import type { EngineService } from '@/api/engines';
 import { isPlainProxy, isQuicProtocol } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
@@ -7,6 +7,21 @@ import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
+import PortPicker from './PortPicker';
+
+export function useServiceEditorChanges(
+  initial: EngineService,
+  value: EngineService,
+  onDirtyChange: (dirty: boolean) => void,
+  otherChanges = false,
+) {
+  const keys = Object.keys({ ...initial, ...value }) as (keyof EngineService)[];
+  const dirty = otherChanges || keys.some((key) => value[key] !== initial[key]);
+  useLayoutEffect(() => {
+    onDirtyChange(dirty);
+    return () => onDirtyChange(false);
+  }, [dirty, onDirtyChange]);
+}
 
 export default function ServiceEditor({
   service,
@@ -15,6 +30,7 @@ export default function ServiceEditor({
   certificateCapable = false,
   editing,
   returnFocus,
+  onDirtyChange,
   onClose,
   onSave,
 }: {
@@ -24,11 +40,13 @@ export default function ServiceEditor({
   certificateCapable?: boolean;
   editing: boolean;
   returnFocus: () => void;
+  onDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
   onSave: (service: EngineService) => void;
 }) {
   const formId = useId();
   const [value, setValue] = useState(service);
+  useServiceEditorChanges(service, value, onDirtyChange);
   const [followServicePort, setFollowServicePort] = useState(
     !editing && Boolean(service.public_host),
   );
@@ -146,6 +164,22 @@ export default function ServiceEditor({
           }}
         >
           <div className="grid min-w-0 gap-4 min-[480px]:grid-cols-2">
+            <div className="min-[480px]:col-span-2">
+              <PortPicker
+                node={nodeId}
+                transport={quic || value.protocol === 'udp' ? 'udp' : 'tcp'}
+                onPick={(m) => {
+                  setFollowServicePort(false);
+                  setValue({
+                    ...value,
+                    listen_host: m.private_host,
+                    listen_port: m.private_port,
+                    public_host: m.public_host,
+                    public_port: m.public_port,
+                  });
+                }}
+              />
+            </div>
             {fields.map((field) => (
               <div
                 key={field.key}

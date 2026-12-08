@@ -8,6 +8,7 @@ import (
 )
 
 type AuditRecord struct {
+	TargetUserID string `json:"target_user_id,omitempty" doc:"节点授权的目标用户或订阅归属移交的接收者"`
 	ID           string `json:"id"`
 	Kind         string `json:"kind" enum:"user,system"`
 	ActorID      string `json:"actor_id"`
@@ -66,7 +67,7 @@ func (a *api) registerAudit(routes routeRegistry) {
 			if v.ActorID == "" {
 				k = "system"
 			}
-			result.Items = append(result.Items, AuditRecord{v.ID, k, v.ActorID, v.Actor, v.Action, audit.ActionLabel(v.Action), v.ResourceType, v.ResourceID, v.SourceIP, v.CreatedAt})
+			result.Items = append(result.Items, AuditRecord{v.TargetUserID, v.ID, k, v.ActorID, v.Actor, v.Action, audit.ActionLabel(v.Action), v.ResourceType, v.ResourceID, v.SourceIP, v.CreatedAt})
 		}
 		writeJSON(w, 200, result)
 	}))

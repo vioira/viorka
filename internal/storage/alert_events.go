@@ -15,7 +15,7 @@ import (
 // Windows belong to the admitted telemetry run. Commit the incident, inbox
 // entry and all channel jobs together before advancing admission watermarks.
 func (s *Store) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, c v1.TelemetrySettings, http bool, floor [3]uint64, now time.Time, w *alerts.Windows) error {
-	if !s.hasMetricRules.Load() {
+	if cfg := s.monitoringCache.alerts.Load(); cfg != nil && !cfg.metricRules {
 		return nil
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
@@ -25,9 +25,12 @@ func (s *Store) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, c v1.Te
 		return e
 	}
 	defer tx.Rollback()
-	cfg, e := readAlertConfig(ctx, tx)
+	cfg, e := s.cachedAlertConfig(ctx, tx)
 	if e != nil {
 		return e
+	}
+	if !cfg.metricRules {
+		return nil
 	}
 	next := w.Candidate()
 	decisions := next.Evaluate(cfg.Rules, b, c, http, floor, now)
@@ -51,7 +54,7 @@ func (s *Store) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, c v1.Te
 			}
 			states[d.Rule.ID] = st
 		}
-		sent, e := st.apply(ctx, tx, cfg, b.NodeID, name, d, now)
+		sent, e := st.apply(ctx, tx, cfg.Config, b.NodeID, name, d, now)
 		if e != nil {
 			return e
 		}

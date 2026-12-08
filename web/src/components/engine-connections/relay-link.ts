@@ -115,7 +115,7 @@ export function classifyRelayOptions(routes: RelayRoute[]): SelectableRelayOptio
       const caveat = !route.online
         ? '入口节点当前离线，沿用上次确认的公网入口'
         : route.public_stale
-          ? '公网验证已超过 24 小时，建议重新检测'
+          ? '公网验证已超过 24 小时，等待周期复测'
           : isQuicProtocol(route.serving_path.landing_protocol)
             ? '公网入口已返回 QUIC 版本协商响应'
             : '已通过入口拨号与公网 TCP 验证';

@@ -69,6 +69,14 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 	return nil
 }
 
+// SubscriptionTokenExists is the cheap admission check before rendering. The
+// endpoint still revalidates ownership and revocation in its own transaction.
+func (s *Store) SubscriptionTokenExists(ctx context.Context, hash string) (bool, error) {
+	var exists bool
+	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE token_hash=?)`, hash).Scan(&exists)
+	return exists, err
+}
+
 // FetchSubscription authenticates the independent bearer token and checks the
 // owner's current authorization for every selected, still-existing service in
 // one transaction. User-Agent affects format selection and compatibility only.

@@ -47,11 +47,28 @@ export default function BackupRecords({
           },
           {
             key: 'status',
-            label: '状态',
+            label: '本地状态',
             sortable: false,
             mobileRole: 'status',
             render: (_, row) =>
-              ({ running: '执行中', succeeded: '成功', failed: '失败' })[row.status],
+              row.status === 'unreadable'
+                ? row.error_detail || '记录无法读取'
+                : { running: '执行中', succeeded: '成功', failed: '失败' }[row.status],
+          },
+          {
+            key: 'remote_status',
+            label: 'S3 副本',
+            sortable: false,
+            render: (_, row) =>
+              (row.status === 'unreadable' ? '未知' : row.error_detail) ||
+              (row.remote_status &&
+                {
+                  succeeded: '已上传',
+                  failed: '上传失败',
+                  uploading: '上传中',
+                  unknown: '待确认',
+                }[row.remote_status]) ||
+              '—',
           },
           {
             key: 'filename',
@@ -79,7 +96,11 @@ export default function BackupRecords({
             sortable: false,
             render: (_, row) => (
               <span className="tabular-nums whitespace-nowrap">
-                {row.expires_at ? new Date(row.expires_at).toLocaleString() : '不限天数'}
+                {row.expires_at
+                  ? new Date(row.expires_at).toLocaleString()
+                  : row.status === 'unreadable'
+                    ? '未知'
+                    : '不限天数'}
               </span>
             ),
           },
@@ -87,7 +108,8 @@ export default function BackupRecords({
             key: 'trigger',
             label: '触发方式',
             sortable: false,
-            render: (_, row) => (row.trigger === 'manual' ? '手动' : '计划'),
+            render: (_, row) =>
+              row.trigger === 'manual' ? '手动' : row.trigger === 'scheduled' ? '计划' : '未知',
           },
           {
             key: 'created_at',
@@ -128,7 +150,10 @@ export default function BackupRecords({
                       aria-label={`删除备份 ${row.id}`}
                       title="删除备份"
                       disabled={
-                        pending || row.status === 'running' || row.id === data?.pending_restore
+                        pending ||
+                        row.status === 'running' ||
+                        row.status === 'unreadable' ||
+                        row.id === data?.pending_restore
                       }
                     >
                       <Trash2 size={16} aria-hidden="true" />

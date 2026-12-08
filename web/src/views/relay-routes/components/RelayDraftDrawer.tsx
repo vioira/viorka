@@ -13,6 +13,7 @@ import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RelayChainStrip from '@/components/proxy/RelayChainStrip';
 import { endpointText } from '@/components/proxy/relay-meta';
+import PortPicker from '@/views/node-details/components/PortPicker';
 import RelayLandingPicker from './RelayLandingPicker';
 import { useRelayDraftSources } from './use-relay-draft-sources';
 
@@ -281,6 +282,20 @@ export default function RelayDraftDrawer({
                 setHost(null);
               }}
             />
+            {selected && currentLanding && !incompatibleLanding && (
+              <PortPicker
+                key={selected.node_id}
+                node={selected.node_id}
+                transport={isQuicProtocol(currentLanding.landing_protocol) ? 'udp' : 'tcp'}
+                onPick={(mapping) => {
+                  setHost(mapping.public_host);
+                  setPort(String(mapping.public_port));
+                  setCustomListen(true);
+                  setListenHost(mapping.private_host);
+                  setListenPort(String(mapping.private_port));
+                }}
+              />
+            )}
             <div className="grid gap-4 sm:grid-cols-[minmax(0,1fr)_minmax(0,0.65fr)]">
               <Input
                 label="公网 IP 或域名"

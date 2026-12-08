@@ -9,7 +9,12 @@ import (
 	"strconv"
 )
 
+type CopyPresetRequest struct {
+	Name string `json:"name" minLength:"1" maxLength:"128"`
+}
 type presetRepository interface {
+	CopyProtocolPreset(context.Context, string, string, string) (proxy.Preset, error)
+	DeleteProtocolPreset(context.Context, string, string) error
 	ProtocolPresets(context.Context, string, string, int) ([]proxy.Preset, error)
 	CreateProtocolPreset(context.Context, string, proxy.PresetConfig) (proxy.Preset, error)
 	ProtocolPreset(context.Context, string, string) (proxy.PresetDetail, error)
@@ -22,6 +27,35 @@ type ProtocolPresetsResponse struct {
 }
 
 func (a *api) registerProtocolPresets(routes routeRegistry) {
+	routes.handle("POST /api/v1/protocol-presets/{id}/copy", "copyProtocolPreset", "operator", 201, CopyPresetRequest{}, proxy.Preset{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		var input CopyPresetRequest
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := a.Nodes.(presetRepository)
+		if !ok {
+			presetProblem(w, proxy.ErrUnavailable)
+			return
+		}
+		p, err := repo.CopyProtocolPreset(r.Context(), session.User.ID, r.PathValue("id"), input.Name)
+		if err != nil {
+			presetProblem(w, err)
+			return
+		}
+		writeJSON(w, 201, p)
+	}))
+	routes.handle("DELETE /api/v1/protocol-presets/{id}", "deleteProtocolPreset", "operator", 204, nil, nil, a.user("operator", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
+		repo, ok := a.Nodes.(presetRepository)
+		if !ok {
+			presetProblem(w, proxy.ErrUnavailable)
+			return
+		}
+		if err := repo.DeleteProtocolPreset(r.Context(), session.User.ID, r.PathValue("id")); err != nil {
+			presetProblem(w, err)
+			return
+		}
+		w.WriteHeader(204)
+	}))
 	routes.handle("GET /api/v1/protocol-presets/{id}", "getProtocolPreset", "viewer", 200, nil, proxy.PresetDetail{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
 		repo, ok := a.Nodes.(presetRepository)
 		if !ok {
@@ -123,6 +157,10 @@ func (a *api) registerProtocolPresets(routes routeRegistry) {
 
 func presetProblem(w http.ResponseWriter, err error) {
 	switch {
+	case errors.Is(err, proxy.ErrPresetBlocked):
+		fail(w, 409, "protocol_preset_blocked", "引用服务校验失败，请按预览中的提示修正后重试")
+	case errors.Is(err, proxy.ErrPresetInUse):
+		fail(w, 409, "protocol_preset_in_use", "预设仍被服务草稿、已发布目标或执行中的任务引用，请先解除引用")
 	case errors.Is(err, proxy.ErrPresetStale):
 		fail(w, 409, "protocol_preset_stale", "配置或影响范围已变化，请重新读取配置并预览后保存")
 	case errors.Is(err, proxy.ErrPresetLimit):

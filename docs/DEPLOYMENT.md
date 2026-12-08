@@ -113,13 +113,15 @@ VIORKA_ALLOWED_ORIGINS=https://console.example.com,https://admin.example.com
 
 备份由 `internal/settings/backups.go` 管理，目录固定为 `<VIORKA_DATABASE>.backups/`（`0700`），文件权限 `0600`：
 
-- **统一加密格式**：SQLite 与 PostgreSQL 均导出为一致性 SQLite 快照，经一致性校验后使用 `<db>.backups/encryption.key`（32 字节 AES-256-GCM，AAD 为备份 ID）加密保存为 `.backup`；单快照明文上限 **256 MiB**。
-- **定时与保留策略**：支持 5 段 UTC Cron（默认 `0 3 * * *`）、保留天数（默认 14）与最大份数（默认 0 不限）；后台每分钟执行过期与超额清理（即使关闭自动备份仍继续清理，处于恢复计划中的快照受保护）；停机错过的 Cron 不补跑。
-- **可选 S3 远端副本**：支持 AWS S3 或兼容 HTTPS Endpoint（可配 Region、Bucket、前缀与 Path-style），仅上传加密 `.backup`，**不上传任何密钥**。Secret Access Key 使用 `.engine-key` 加密保存，本地文件仍用于下载与恢复；迁移主机时必须另行安全备份 `.backups/encryption.key`、`.record` 元数据与 `<db>.engine-key`。
+- **统一加密格式**：SQLite 与 PostgreSQL 均导出为一致性 SQLite 快照，经一致性校验后使用 `<db>.backups/encryption.key`（32 字节 AES-256-GCM，每 256 KiB 单独 gzip 压缩并加密，按备份 ID、格式与顺序鉴别各块和结束标记）加密保存为 `.backup`；单快照明文上限 **256 MiB**。恢复兼容旧版单块加密文件。备份策略可排除本周与上周的指标、探针历史及其重放数据，按日流量和计费记录仍会保存。
+- **定时与保留策略**：支持 5 段 UTC Cron（默认 `0 3 * * *`）、保留天数（默认 14）与最大份数（默认 0 不限）；后台每分钟执行过期与超额清理（即使关闭自动备份仍继续清理，处于恢复计划中的快照受保护）；停机错过的 Cron 不补跑。到期的计划优先创建新快照，再逐项清理。定时备份或清理失败会记录服务日志、审计并经已配置的告警渠道通知。
+- 单个 `.record` 无法读取时，备份列表标记该条记录，其他记录仍可下载和按策略保留。若现有备份归档或加密的远端元数据缺少对应的 `.backups/encryption.key`，请从安全副本恢复原密钥，然后再创建或清理备份。
+- 最大份数分别适用于本地成功快照和已确认上传的 S3 副本。上传失败或关闭 S3 后，仍保留最近成功上传的记录及其本地文件，直到新的远端副本替代它们或达到保留天数。
+- **可选 S3 远端副本**：支持 AWS S3 或兼容 HTTPS Endpoint（可配 Region、Bucket、前缀与 Path-style），仅上传加密 `.backup`，**不上传任何密钥**。Secret Access Key 使用 `.engine-key` 加密保存，备份记录分别显示本地和远端状态，上传失败后仍可下载、恢复本地文件；迁移主机时必须另行安全备份 `.backups/encryption.key`、`.record` 元数据与 `<db>.engine-key`。
 - **重启恢复流程**：
   1. 管理员在「系统设置 → 备份」选择快照并验证当前密码，写入 `.backups/restore.json`（重启前可通过 `DELETE /api/v1/backups/restore` 取消）。
   2. 停止并重新启动唯一的 Panel 进程。
-  3. 启动流程验证快照完整性与迁移校验和，保留 `.before-restore-*` 副本后替换 SQLite 文件（或在 PostgreSQL 单事务内清空并导入全部业务表）。
+  3. 启动时验证快照完整性与迁移校验和。快照含有业务密文且缺少 `.engine-key` 时，Panel 保留恢复计划，补回原密钥后可重新启动。校验通过后先保存 `.before-restore-*` 副本，再替换 SQLite 文件或在 PostgreSQL 单事务内分批导入业务表。
   4. `PrepareRestoredSnapshot` 自动执行安全清理：清空活跃会话/挑战/邀请/告警队列与状态、清除 S3 与外部告警渠道密钥、关闭自动备份与 Agent 自动更新、吊销注册与订阅令牌、将执行中任务标为失败、并将托管引擎标记为待恢复核对（详见 [客户端订阅](SUBSCRIPTIONS.md#从备份恢复)）。
   5. 若快照或密钥校验失败，进程中止启动并保留原库；排查无果时可离线删除 `.backups/restore.json` 恢复正常启动。
 
@@ -150,12 +152,20 @@ VIORKA_IPINFO_TOKEN=
 
 ## 中转线路公网探测点
 
-Panel 在托管 Realm 确认运行后按线路传输协议检查公网入口。TCP 线路支持下列两种探测点。Hysteria2 和 TUIC 线路需要具备独立外网视角的 Panel，通过 UDP 收到与请求匹配的 QUIC 版本协商响应后才可分发。HTTPS CONNECT 探测点只支持 TCP。
+Panel 在托管 Realm 确认运行后按线路传输协议检查公网入口。Hysteria2 和 TUIC 线路要求探测点收到与请求匹配的 QUIC 版本协商响应。独立网络上的 Panel 或 Viorka 外部探测程序支持此检查；现有标准 HTTPS CONNECT 代理可继续验证 TCP。
 
 | 部署网络 | 配置方式 |
 | --- | --- |
 | Panel 具备独立外网视角且与入口不在同网段 | `VIORKA_RELAY_PROBE_SOURCE=panel` |
 | Panel 与入口同内网、共享 NAT 或网络关系不确定 | `VIORKA_RELAY_PROBE_SOURCE=https://probe.example.net:8443` 并设置 `VIORKA_RELAY_PROBE_AUTH_FILE=/run/secrets/probe-auth`（单行 `Basic ...` 或 `Bearer ...`） |
+
+`make build` 生成 `bin/viorka-relay-probe`。在独立网络的探测主机上放置匹配目标系统的二进制、TLS 证书、授权文件和目标白名单。白名单每行一个允许的公网数字 IP 与端口，IPv6 地址用方括号包裹。确保 Panel 能以配置的 HTTPS 域名验证探测点的 TLS 证书。在探测点上执行以下命令，并把监听地址替换为已授权的接口地址。
+
+```sh
+./viorka-relay-probe -listen 192.0.2.10:8443 -cert tls.crt -key tls.key -auth-file probe-auth -allow-file targets.txt
+```
+
+探测程序用 `CONNECT` 检查 TCP，用 `POST /v1/probe/quic-vn` 检查 UDP。它校验凭证、数字目标白名单与本机网段，最多同时执行 4 次握手。
 
 - 留空时探测点不可用，中转线路不会进入订阅分发。
 - Panel 侧使用系统 DNS 解析客户端域名并严格校验全部返回 IP 属于授权公网地址（拒绝私网、特殊保留段及 `.localhost`/`.local`/`.internal`/`.arpa`/`.onion`），向外部代理发起 `CONNECT` 时只传递核准后的数字 IP 与端口。

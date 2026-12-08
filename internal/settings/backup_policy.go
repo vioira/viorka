@@ -10,12 +10,13 @@ import (
 )
 
 type BackupPolicy struct {
-	Revision      int      `json:"revision"`
-	Enabled       bool     `json:"enabled"`
-	Cron          string   `json:"cron"`
-	RetentionDays int      `json:"retention_days" minimum:"0" maximum:"36500"`
-	MaxCopies     int      `json:"max_copies" minimum:"0" maximum:"10000"`
-	S3            S3Config `json:"s3"`
+	Revision       int      `json:"revision"`
+	Enabled        bool     `json:"enabled"`
+	Cron           string   `json:"cron"`
+	RetentionDays  int      `json:"retention_days" minimum:"0" maximum:"36500"`
+	ExcludeHistory bool     `json:"exclude_history"`
+	MaxCopies      int      `json:"max_copies" minimum:"0" maximum:"10000"`
+	S3             S3Config `json:"s3"`
 }
 type S3Config struct {
 	Enabled          bool   `json:"enabled"`

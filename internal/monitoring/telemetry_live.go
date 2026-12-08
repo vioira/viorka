@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"sync"
 	"time"
 
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -35,6 +36,8 @@ type TelemetryLiveSnapshot struct {
 	Points     []TelemetryLivePoint `json:"points"`
 }
 type telemetryLiveEntry struct {
+	reservedBytes        int
+	reservedNode         bool
 	run                  string
 	groupSequence        [3]uint64
 	snapshot             json.RawMessage // immutable, bounded by the validated source batch
@@ -49,30 +52,28 @@ type telemetryLiveEntry struct {
 	activityAt           time.Time
 }
 
-// Owned exclusively by TelemetryIngress.mu. prepare does not mutate the cache;
-// history admission must succeed before commit. Decoding bounded snapshots on
-// reads gives callers independent objects without exposing mutable cache state.
+// mu protects the ingress bindings, committed entries and budget reservations.
+// Each node serializes preparation with activation, forgetting and admission.
+// Entries are immutable after commit, so expensive encoding can run unlocked.
 type telemetryLiveCache struct {
-	entries    map[string]telemetryLiveEntry
-	bytes      int
-	generation uint64
+	mu            sync.Mutex
+	reservedNodes int
+	entries       map[string]telemetryLiveEntry
+	bytes         int
+	generation    uint64
 }
 
 func newTelemetryLiveCache() *telemetryLiveCache {
 	return &telemetryLiveCache{entries: map[string]telemetryLiveEntry{}}
 }
 func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, settings v1.TelemetrySettings, floor [3]uint64, persistedHostAt int64) (telemetryLiveEntry, error) {
+	c.mu.Lock()
 	old, exists := c.entries[batch.NodeID]
-	if !exists && len(c.entries) >= MaxNodes {
-		return telemetryLiveEntry{}, ErrTelemetryOverloaded
-	}
+	c.mu.Unlock()
 	next := old
 	var snapshot TelemetrySnapshot
 	if old.run != batch.RunID {
-		if c.generation == math.MaxInt64 {
-			return telemetryLiveEntry{}, ErrTelemetryOverloaded
-		}
-		next = telemetryLiveEntry{run: batch.RunID, generation: c.generation + 1, tcpProbes: old.tcpProbes, tcpProbesExpireAt: old.tcpProbesExpireAt}
+		next = telemetryLiveEntry{run: batch.RunID, tcpProbes: old.tcpProbes, tcpProbesExpireAt: old.tcpProbesExpireAt}
 	} else if err := json.Unmarshal(old.snapshot, &snapshot); err != nil {
 		return telemetryLiveEntry{}, err
 	}
@@ -178,15 +179,39 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 	if next.tcpProbes != nil {
 		next.bytes += 128 + len(next.tcpProbes.Targets)*tcpProbeTargetBudget
 	}
-	if c.bytes-old.bytes+next.bytes > telemetryLiveBudget {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if !exists && len(c.entries)+c.reservedNodes >= MaxNodes || c.bytes-old.bytes+next.bytes > telemetryLiveBudget {
 		return telemetryLiveEntry{}, ErrTelemetryOverloaded
+	}
+	if next.run != old.run {
+		if c.generation == math.MaxInt64 {
+			return telemetryLiveEntry{}, ErrTelemetryOverloaded
+		}
+		c.generation++
+		next.generation = c.generation
+	}
+	next.reservedBytes = max(0, next.bytes-old.bytes)
+	next.reservedNode = !exists
+	c.bytes += next.reservedBytes
+	if next.reservedNode {
+		c.reservedNodes++
 	}
 	return next, nil
 }
+func (c *telemetryLiveCache) release(next telemetryLiveEntry) {
+	c.bytes -= next.reservedBytes
+	if next.reservedNode {
+		c.reservedNodes--
+	}
+}
 func (c *telemetryLiveCache) commit(node string, next telemetryLiveEntry) {
+	c.release(next)
+	next.reservedNode = false
+	next.reservedBytes = 0
 	c.bytes += next.bytes - c.entries[node].bytes
 	c.entries[node] = next
-	c.generation = max(c.generation, next.generation)
+
 }
 func (c *telemetryLiveCache) forget(node string) {
 	c.bytes -= c.entries[node].bytes

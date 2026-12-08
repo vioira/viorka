@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/x509"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
@@ -73,6 +75,16 @@ func TestProtocolPresetPersistenceAndReference(t *testing.T) {
 	}
 	service.PresetID = unsupported.ID
 	if _, err = s.SaveEngineDraft(ctx, "admin", "xray", proxy.Draft{Services: []proxy.Service{service}}); !errors.Is(err, proxy.ErrPresetUnsupported) {
+		t.Fatal(err)
+	}
+	if err = s.DeleteProtocolPreset(ctx, "admin", p.ID); !errors.Is(err, proxy.ErrPresetInUse) {
+		t.Fatal("deleted referenced preset", err)
+	}
+	copy, err := s.CopyProtocolPreset(ctx, "operator", unsupported.ID, "another")
+	if err != nil || copy.Config.Transport != unsupported.Config.Transport || copy.ID == unsupported.ID {
+		t.Fatal(copy, err)
+	}
+	if err = s.DeleteProtocolPreset(ctx, "operator", copy.ID); err != nil {
 		t.Fatal(err)
 	}
 	service.PresetID = "missing"
@@ -344,6 +356,9 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if _, err = s.db.Exec(`INSERT INTO port_allocations(id,node_id,public_host,public_port,private_host,private_port,transport,owner,created_at) VALUES('udp','node','example.net',443,'127.0.0.1',8443,'udp','provider','now')`); err != nil {
 				t.Fatal(err)
 			}
+			if _, err = s.SaveEngineDraft(ctx, "admin", tc.engine, draft); !errors.Is(err, proxy.ErrConflict) {
+				t.Fatal("misdirected UDP mapping accepted by draft", err)
+			}
 			if _, err = s.EngineAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "misdirected"}); !errors.Is(err, proxy.ErrConflict) {
 				t.Fatal("conflicting UDP mapping accepted", err)
 			}
@@ -522,5 +537,93 @@ func TestPlainProxyPresetDeployment(t *testing.T) {
 			replyEngine(t, s, rotated, "running")
 			checkExport(rotated.Engine.Services)
 		})
+	}
+}
+
+func TestPresetUpdateSharedShadowsocks(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability, v1.ShadowsocksInboundCapability}
+	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec("UPDATE engines SET singbox_metering=1 WHERE id='sing'"); err != nil {
+		t.Fatal(err)
+	}
+	p, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Name: "Shared SS", Protocol: "shadowsocks", Method: "aes-128-gcm", Port: 8443, Transport: "tcp"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{{ID: "ss", Name: "ss", PresetID: p.ID, SharedUsers: true, ListenHost: "127.0.0.1", Enabled: true}}})
+	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "apply-shared-preset"}); err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+	if err != nil || d == nil {
+		t.Fatal(err)
+	}
+	replyEngine(t, s, d, "running")
+	detail, err := s.ProtocolPreset(ctx, "admin", p.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+	edit.Config.Method = "aes-256-gcm"
+	preview, err := s.PreviewProtocolPreset(ctx, "admin", p.ID, edit)
+	if err != nil || len(preview.Impacts) != 1 || !preview.Impacts[0].BlocksSave || preview.Impacts[0].Issue == "" {
+		t.Fatal("missing immutable shared method issue", preview, err)
+	}
+	edit.Confirmation = preview.Confirmation
+	if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); !errors.Is(err, proxy.ErrPresetBlocked) {
+		t.Fatal(err)
+	}
+	edit.Config = detail.Config
+	edit.Config.Port++
+	preview, err = s.PreviewProtocolPreset(ctx, "admin", p.ID, edit)
+	if err != nil || len(preview.Impacts) != 1 || preview.Impacts[0].Issue != "" {
+		t.Fatal(preview, err)
+	}
+	edit.Confirmation = preview.Confirmation
+	if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); err != nil {
+		t.Fatal(err)
+	}
+	d, err = s.ClaimEngineCapabilities(ctx, "node", caps, false)
+	if err != nil || d == nil || d.Engine.Validate("engine.apply") != nil || d.Engine.Services[0].Password != "" {
+		t.Fatal("invalid shared SS command", err)
+	}
+}
+
+func TestPresetUpdatePinnedCertificateSAN(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	if _, err := s.db.Exec("UPDATE nodes SET hysteria2_capable=1,certificate_capable=1 WHERE id='node'"); err != nil {
+		t.Fatal(err)
+	}
+	material := proxy.CertificateMaterial{Meta: proxy.CertificateVersionMeta{LeafSHA256: strings.Repeat("a", 64), Domains: []string{"edge.example"}, NotBefore: at(time.Now().Add(-time.Hour)), NotAfter: at(time.Now().Add(24 * time.Hour))}, Leaf: &x509.Certificate{DNSNames: []string{"edge.example"}}, Chain: []byte("test-chain"), Key: []byte("test-key"), ContentSHA256: strings.Repeat("b", 64)}
+	cert, err := s.CreateCertificate(ctx, "admin", "Edge", []string{"node"}, material)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preset, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Name: "QUIC", Protocol: "hysteria2", Transport: "quic", Security: "tls", Port: 4242, ServerName: "edge.example"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{{ID: "quic", Name: "edge", Enabled: true, ListenHost: "::", PresetID: preset.ID, CertificateSource: "panel", CertificateID: cert.Certificate.ID}}})
+	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: "quic-apply"}); err != nil {
+		t.Fatal(err)
+	}
+	detail, err := s.ProtocolPreset(ctx, "admin", preset.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+	edit.Config.ServerName = "different.example"
+	preview, err := s.PreviewProtocolPreset(ctx, "admin", preset.ID, edit)
+	if err != nil || len(preview.Impacts) != 1 || preview.Impacts[0].Issue != proxy.CertSNIMismatch.Message() || !preview.Impacts[0].BlocksSave {
+		t.Fatal(preview, err)
+	}
+	edit.Confirmation = preview.Confirmation
+	if _, err = s.UpdateProtocolPreset(ctx, "admin", preset.ID, edit); !errors.Is(err, proxy.ErrPresetBlocked) {
+		t.Fatal("saved SNI outside pinned certificate SAN", err)
 	}
 }

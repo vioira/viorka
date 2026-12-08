@@ -81,7 +81,12 @@ export default function PresetImpactDialog({
             <Button type="button" variant="secondary" disabled={saving} onClick={onClose}>
               返回编辑
             </Button>
-            <Button type="button" disabled={saving} loading={saving} onClick={onSave}>
+            <Button
+              type="button"
+              disabled={saving || preview.impacts.some((impact) => impact.blocks_save)}
+              loading={saving}
+              onClick={onSave}
+            >
               <Save size={16} strokeWidth={1.75} aria-hidden="true" />
               {preview.impacts.length ? '确认保存并同步' : '确认保存'}
             </Button>
@@ -158,15 +163,17 @@ export default function PresetImpactDialog({
             ) : (
               <ul className="divide-y-[1px] divide-border-subtle overflow-hidden rounded-(--radius-control) border-[1px] border-border">
                 {preview.impacts.map((impact) => {
-                  const actionLabel = impact.draft_only
-                    ? '仅草稿引用，首次部署需应用'
-                    : !impact.changed
-                      ? '有效配置未变，无需同步'
-                      : impact.issue
-                        ? `无法同步：${impact.issue}`
-                        : impact.node_state === 'online'
-                          ? '保存后自动同步'
-                          : '上线后同步最新目标';
+                  const actionLabel = impact.blocks_save
+                    ? impact.issue
+                    : impact.draft_only
+                      ? '仅草稿引用，首次部署需应用'
+                      : !impact.changed
+                        ? '有效配置未变，无需同步'
+                        : impact.issue
+                          ? `无法同步：${impact.issue}`
+                          : impact.node_state === 'online'
+                            ? '保存后自动同步'
+                            : '上线后同步最新目标';
                   const tone = impact.issue
                     ? 'danger'
                     : impact.changed && !impact.draft_only
@@ -209,6 +216,13 @@ export default function PresetImpactDialog({
                                 端口 {service.before_port} → {service.after_port}（
                                 {service.port_overridden ? '节点独立覆盖' : '继承'}）
                               </span>
+                              {preview.config.protocol === 'vless' && (
+                                <span className="break-all">
+                                  握手目标 {service.before_target || '未设置'} →{' '}
+                                  {service.after_target || '未设置'}（
+                                  {service.target_overridden ? '节点独立覆盖' : '继承'}）
+                                </span>
+                              )}
                               {(preview.config.protocol === 'vless' ||
                                 preview.config.transport === 'quic') && (
                                 <span className="break-all">

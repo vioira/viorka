@@ -75,21 +75,13 @@
   --syntax-number: #b45309;
   --syntax-keyword: #7c3aed;
   --syntax-property: #1d4ed8;
-  --probe-inactive-opacity: 0.68;
-  --probe-good-fill: #10b981;
-  --probe-good-text: #047857;
-  --probe-good-light-fill: #14b8a6;
-  --probe-good-light-text: #047857;
-  --probe-fair-fill: #f59e0b;
-  --probe-fair-text: #9a4a06;
-  --probe-fair-light-fill: #eab308;
-  --probe-fair-light-text: #9a4a06;
-  --probe-poor-fill: #ef4444;
-  --probe-poor-text: #b91c1c;
-  --probe-poor-light-fill: #f97316;
-  --probe-poor-light-text: #b91c1c;
-  --probe-unknown-fill: #dbe3ee;
-  --probe-unknown-text: #64748b;
+  --probe-inactive-opacity: 0.85;
+  --probe-excellent: #067552;
+  --probe-good: #08746e;
+  --probe-moderate: #776409;
+  --probe-elevated: #945509;
+  --probe-critical: #b4232d;
+  --probe-unknown: var(--text-muted);
 }
 
 /* Selected Palette: Cobalt Control (钴蓝智控) — Dark */
@@ -168,19 +160,11 @@
   --syntax-number: #fbbf24;
   --syntax-keyword: #c084fc;
   --syntax-property: #7dd3fc;
-  --probe-inactive-opacity: 0.42;
-  --probe-good-fill: #10b981;
-  --probe-good-text: #34d399;
-  --probe-good-light-fill: #2dd4bf;
-  --probe-good-light-text: #34d399;
-  --probe-fair-fill: #f59e0b;
-  --probe-fair-text: #fbbf24;
-  --probe-fair-light-fill: #eab308;
-  --probe-fair-light-text: #fbbf24;
-  --probe-poor-fill: #f87171;
-  --probe-poor-text: #fca5a5;
-  --probe-poor-light-fill: #fb923c;
-  --probe-poor-light-text: #fca5a5;
-  --probe-unknown-fill: #243045;
-  --probe-unknown-text: #7c8ca3;
+  --probe-inactive-opacity: 0.85;
+  --probe-excellent: #10b981;
+  --probe-good: #2dd4bf;
+  --probe-moderate: #eab308;
+  --probe-elevated: #f59e0b;
+  --probe-critical: #f87171;
+  --probe-unknown: var(--text-muted);
 }

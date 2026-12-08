@@ -109,8 +109,8 @@ type ServiceActivitySnapshot struct {
 }
 
 func (s *TelemetryIngress) ServiceActivity(node string, now time.Time) (ServiceActivitySnapshot, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
 	entry := s.live.entries[node]
 	binding := s.bindings[node]
 	if len(entry.activity) == 0 {

@@ -5,7 +5,6 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
-	"slices"
 	"time"
 
 	"github.com/vioira/viorka/internal/monitoring"
@@ -71,47 +70,46 @@ func (s *Store) TCPProbeHistory(ctx context.Context, node string, allowed []stri
 	if len(allowed) == 0 {
 		return out, nil
 	}
-	targetsJSON, err := json.Marshal(allowed)
-	if err != nil {
-		return out, err
+	keep := make(map[string]bool, len(allowed))
+	for _, target := range allowed {
+		keep[target] = true
 	}
-	query := `WITH allowed AS (SELECT value FROM json_each(?)), raw AS (
- SELECT * FROM tcp_probe_history WHERE node_id=? AND bucket_start>=? AND bucket_start<=? AND sampled_at>=? AND sampled_at<?
- UNION ALL
- SELECT * FROM tcp_probe_history_old WHERE node_id=? AND bucket_start>=? AND bucket_start<=? AND sampled_at>=? AND sampled_at<?
- ), ranked AS (
- SELECT *,row_number() OVER (PARTITION BY bucket_start/? ORDER BY sampled_at DESC) AS position FROM raw
- WHERE EXISTS (SELECT 1 FROM json_each(targets_json) probe WHERE json_extract(probe.value,'$.target') IN (SELECT value FROM allowed))
- ) SELECT bucket_start/?*?,sampled_at,targets_json
- FROM ranked WHERE position=1 ORDER BY bucket_start LIMIT 240`
-	args := []any{string(targetsJSON)}
+	const where = " WHERE node_id=? AND bucket_start>=? AND bucket_start<=? AND sampled_at>=? AND sampled_at<?"
+	query := "SELECT bucket_start,sampled_at,targets_json FROM tcp_probe_history_old" + where +
+		" UNION ALL SELECT bucket_start,sampled_at,targets_json FROM tcp_probe_history" + where + " ORDER BY bucket_start"
+	var args []any
 	for range 2 {
 		args = append(args, node, start.Unix()/60*60, end.Unix()/60*60, start.UnixMilli(), end.UnixMilli())
 	}
-	args = append(args, period, period, period)
 	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return out, err
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var point monitoring.TCPHistoryPoint
+		var bucket, sampled int64
 		var raw string
-		var sampled int64
-		if err := rows.Scan(&point.BucketStart, &sampled, &raw); err != nil {
+		if err := rows.Scan(&bucket, &sampled, &raw); err != nil {
 			return out, err
 		}
-		point.SampledAt = time.UnixMilli(sampled).UTC()
 		probes, err := decodeTCPObservations(raw)
 		if err != nil {
 			return out, err
 		}
+		filtered := probes[:0]
 		for _, probe := range probes {
-			if slices.Contains(allowed, probe.Target) {
-				point.Targets = append(point.Targets, probe)
+			if keep[probe.Target] {
+				filtered = append(filtered, probe)
 			}
 		}
-		out.Points = append(out.Points, point)
+		if len(filtered) == 0 {
+			continue
+		}
+		bucket = bucket / int64(period) * int64(period)
+		if len(out.Points) == 0 || out.Points[len(out.Points)-1].BucketStart != bucket {
+			out.Points = append(out.Points, monitoring.TCPHistoryPoint{BucketStart: bucket})
+		}
+		out.Points[len(out.Points)-1].AddMinute(v1.TelemetryTCPProbeBatch{SampledAt: time.UnixMilli(sampled).UTC(), Targets: filtered})
 	}
 	return out, rows.Err()
 }

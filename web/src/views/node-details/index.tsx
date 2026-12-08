@@ -11,6 +11,7 @@ import type { MetricRange } from '@/views/nodes/components/NodeMetricHistory';
 import NodeMonitoring from '@/views/nodes/components/NodeMonitoring';
 import EngineServices from './components/EngineServices';
 import NodeOverview from './components/NodeOverview';
+import NodePorts from './components/NodePorts';
 import NodeSettings, { type SettingsSectionId } from './components/NodeSettings';
 import NodeSwitcher from './components/NodeSwitcher';
 import NodeTasks from './components/NodeTasks';
@@ -26,7 +27,14 @@ function NodePage({ id }: { id: string }) {
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab') ?? 'overview';
-  const tab = ['overview', 'engines', 'metrics', 'tasks', 'settings'].includes(requested)
+  const tab = [
+    'overview',
+    'engines',
+    'metrics',
+    'tasks',
+    'settings',
+    ...(session.user.role === 'admin' ? ['ports'] : []),
+  ].includes(requested)
     ? requested
     : 'overview';
   const [metricRange, setMetricRange] = useState<MetricRange>('live');
@@ -58,15 +66,9 @@ function NodePage({ id }: { id: string }) {
       ? requestedSectionParam
       : 'general';
 
-  // Radix can select on both pointer-down and focus before navigation commits.
-  const selectedTab = useRef(tab);
-  useEffect(() => {
-    selectedTab.current = tab;
-  }, [tab]);
   const select = (value: string, extra?: Record<string, string | null>) => {
     const hasExtra = Boolean(extra && Object.keys(extra).length > 0);
-    if (selectedTab.current === value && !hasExtra) return;
-    selectedTab.current = value;
+    if (tab === value && !hasExtra) return;
     const next = new URLSearchParams(params);
     next.set('tab', value);
     if (value !== 'settings') next.delete('section');
@@ -99,6 +101,11 @@ function NodePage({ id }: { id: string }) {
           <TabsTrigger value="engines" disabled={!node}>
             引擎与服务
           </TabsTrigger>
+          {admin && (
+            <TabsTrigger value="ports" disabled={!node}>
+              端口池
+            </TabsTrigger>
+          )}
           <TabsTrigger value="metrics" disabled={!node}>
             指标
           </TabsTrigger>
@@ -142,7 +149,13 @@ function NodePage({ id }: { id: string }) {
             />
           )}
         </TabsContent>
-        {/* <TabsContent value="ports">端口映射尚未接入。</TabsContent> */}
+        {admin && (
+          <TabsContent value="ports">
+            {node && tab === 'ports' && (
+              <NodePorts key={id} node={id} csrfToken={session.csrf_token} />
+            )}
+          </TabsContent>
+        )}
         <TabsContent value="metrics" forceMount hidden={tab !== 'metrics'}>
           {node && visited.has('metrics') ? (
             <NodeMonitoring
@@ -163,7 +176,7 @@ function NodePage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="tasks">
           {node ? (
-            <NodeTasks key={id} id={id} />
+            <NodeTasks key={id} id={id} session={session} />
           ) : (
             <p className="text-text-secondary">节点尚未读取，请刷新节点。</p>
           )}

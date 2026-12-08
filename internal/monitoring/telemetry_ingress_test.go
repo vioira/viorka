@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/vioira/viorka/internal/alerts"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"log/slog"
 	"os"
@@ -234,5 +235,95 @@ func TestScopedResourceNegotiation(t *testing.T) {
 	view, err := s.Live(b.NodeID, now, Cursor{}, false, false)
 	if err != nil || view.Full.Resources.Memory.Current != "17" || *view.Full.Resources.Memory.Max != "134217728" || view.Full.Resources.AgentRSSBytes != nil {
 		t.Fatal(view.Full, err)
+	}
+}
+
+type delayedAlertEvaluator struct {
+	node             string
+	started, release chan struct{}
+}
+
+func (e *delayedAlertEvaluator) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, _ v1.TelemetrySettings, _ bool, _ [3]uint64, _ time.Time, _ *alerts.Windows) error {
+	if b.NodeID == e.node {
+		close(e.started)
+		select {
+		case <-e.release:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	return nil
+}
+
+func TestSlowTelemetryNodeDoesNotBlockPeers(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	b, at := ingressFixture(t)
+	r, err := NewTelemetryRecorder(ctx, &telemetryMemoryRepo{}, at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := NewTelemetryIngress(r)
+	session := strings.Repeat("a", 64)
+	for _, id := range []string{b.NodeID, "another-node"} {
+		if err := s.Activate(id, session, "generation", at.Add(time.Hour), v1.DefaultTelemetrySettings(), at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := &delayedAlertEvaluator{b.NodeID, make(chan struct{}), make(chan struct{})}
+	s.ConfigureAlerts(e)
+	admit := func(id string) error {
+		batch := b
+		batch.NodeID = id
+		raw, err := json.Marshal(batch)
+		if err != nil {
+			return err
+		}
+		_, err = s.ReceiveWebSocket(ctx, id, session, "generation", raw, false, at)
+		return err
+	}
+	first := make(chan error, 1)
+	go func() { first <- admit(b.NodeID) }()
+	select {
+	case <-e.started:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if err := admit(b.NodeID); !errors.Is(err, ErrTelemetryOverloaded) {
+		t.Fatalf("duplicate waiter occupied admission slot: %v", err)
+	}
+	if err := admit("another-node"); err != nil {
+		t.Fatal(err)
+	}
+	live, err := s.LiveWithDaily("another-node", at, Cursor{}, false, true, nil)
+	if err != nil || live.Fast == nil {
+		t.Fatal("peer not readable", live, err)
+	}
+	// Forget must wait for the old writer before removing its committed cache.
+	forgotten := make(chan struct{})
+	go func() { s.Forget(b.NodeID); close(forgotten) }()
+	flushCtx, stop := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer stop()
+	if err := r.Flush(flushCtx, at, true); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatal("forced flush claimed completion before pending admission", err)
+	}
+	close(e.release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-forgotten:
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	if live, err := s.LiveWithDaily(b.NodeID, at, Cursor{}, false, true, nil); err != nil || live.Fast != nil {
+		t.Fatal("forgotten cache resurrected", err)
+	}
+	if err := admit(b.NodeID); !errors.Is(err, ErrTelemetrySession) {
+		t.Fatal("forgotten session admitted", err)
+	}
+	r.Forget(b.NodeID)
+	if err := r.Flush(ctx, at, true); err != nil {
+		t.Fatal(err)
 	}
 }

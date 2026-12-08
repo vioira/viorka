@@ -1,14 +1,20 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Session } from '@/api/auth';
 import { getNodeTask, listNodeTasks, type NodeTask } from '@/api/node-tasks';
 import { Button } from '@/components/arc/button/button';
+import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import DataTable from '@/components/data-table';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import TaskDetails from '@/views/tasks/components/TaskDetails';
 import TaskStatus from '@/views/tasks/components/TaskStatus';
 import TaskTime from '@/views/tasks/components/TaskTime';
+import { taskNote } from '@/views/tasks/task-display';
 
-export default function NodeTasks({ id }: { id: string }) {
+export default function NodeTasks({ id, session }: { id: string; session: Session }) {
+  const [selected, setSelected] = useState('');
+  const trigger = useRef<HTMLButtonElement | null>(null);
   const [items, setItems] = useState<NodeTask[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -160,9 +166,18 @@ export default function NodeTasks({ id }: { id: string }) {
               sortable: false,
               mobileRole: 'subtitle',
               render: (_, task) => (
-                <span className="block max-w-full truncate font-mono sm:max-w-28" title={task.id}>
+                <button
+                  type="button"
+                  className="block max-w-full truncate font-mono text-accent hover:underline sm:max-w-28"
+                  title={task.id}
+                  aria-label={`查看任务 ${task.id}`}
+                  onClick={(e) => {
+                    trigger.current = e.currentTarget;
+                    setSelected(task.id);
+                  }}
+                >
                   {task.id}
-                </span>
+                </button>
               ),
             },
             {
@@ -183,6 +198,7 @@ export default function NodeTasks({ id }: { id: string }) {
                 <TaskStatus
                   state={task.state}
                   errorCode={task.error_code}
+                  blockedReason={task.blocked_reason}
                   diagnostic={task.diagnostic}
                   updateDiagnostic={task.update_diagnostic}
                 />
@@ -197,6 +213,12 @@ export default function NodeTasks({ id }: { id: string }) {
                   {task.attempt}
                 </span>
               ),
+            },
+            {
+              key: 'error_code',
+              label: '说明',
+              width: 190,
+              render: (_, task) => <span className="text-text-secondary">{taskNote(task)}</span>,
             },
             {
               key: 'created_at',
@@ -216,6 +238,32 @@ export default function NodeTasks({ id }: { id: string }) {
           加载更多任务
         </Button>
       )}
+      <Drawer
+        open={!!selected}
+        onOpenChange={(open) => {
+          if (!open) setSelected('');
+        }}
+      >
+        <DrawerContent
+          title="任务详情"
+          onCloseAutoFocus={(e) => {
+            e.preventDefault();
+            trigger.current?.focus();
+          }}
+        >
+          {selected && (
+            <TaskDetails
+              key={selected}
+              id={selected}
+              session={session}
+              onCreated={(id) => {
+                setSelected(id);
+                void load();
+              }}
+            />
+          )}
+        </DrawerContent>
+      </Drawer>
     </section>
   );
 }

@@ -64,6 +64,30 @@ func (s *Store) ProtocolPresets(ctx context.Context, actor, after string, limit 
 	return items, rows.Err()
 }
 func (s *Store) CreateProtocolPreset(ctx context.Context, actor string, c proxy.PresetConfig) (proxy.Preset, error) {
+	return s.createPreset(ctx, actor, "", "", c)
+}
+func (s *Store) CopyProtocolPreset(ctx context.Context, actor, id, name string) (proxy.Preset, error) {
+	return s.createPreset(ctx, actor, id, name, proxy.PresetConfig{})
+}
+func (s *Store) createPreset(ctx context.Context, actor, source, name string, c proxy.PresetConfig) (proxy.Preset, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return proxy.Preset{}, err
+	}
+	defer tx.Rollback()
+	if err = presetAccess(ctx, tx, actor, true); err != nil {
+		return proxy.Preset{}, err
+	}
+	action := "protocol_preset.create"
+	if source != "" {
+		prior, err := scanPreset(tx.QueryRowContext(ctx, `SELECT id,config_json,created_at FROM protocol_presets WHERE id=?`, source))
+		if err != nil {
+			return proxy.Preset{}, err
+		}
+		c = prior.Config
+		c.Name = name
+		action = "protocol_preset.copy"
+	}
 	if err := proxy.ValidatePreset(c); err != nil {
 		return proxy.Preset{}, err
 	}
@@ -85,14 +109,6 @@ func (s *Store) CreateProtocolPreset(ctx context.Context, actor string, c proxy.
 	if err != nil {
 		return p, err
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return p, err
-	}
-	defer tx.Rollback()
-	if err = presetAccess(ctx, tx, actor, true); err != nil {
-		return p, err
-	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO protocol_presets(id,name,protocol,config_json,created_at) VALUES(?,?,?,?,?) ON CONFLICT(name) DO NOTHING`, p.ID, c.Name, c.Protocol, string(raw), p.CreatedAt)
 	if err != nil {
 		return p, err
@@ -104,8 +120,39 @@ func (s *Store) CreateProtocolPreset(ctx context.Context, actor string, c proxy.
 	if n != 1 {
 		return p, proxy.ErrConflict
 	}
-	if err = audit(ctx, tx, actor, "protocol_preset.create", "protocol_preset", p.ID); err != nil {
+	if err = audit(ctx, tx, actor, action, "protocol_preset", p.ID); err != nil {
 		return p, err
 	}
 	return p, tx.Commit()
+}
+
+func (s *Store) DeleteProtocolPreset(ctx context.Context, actor, id string) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = presetAccess(ctx, tx, actor, true); err != nil {
+		return err
+	}
+	var used bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engine_drafts d CROSS JOIN json_each(d.services_json) j WHERE json_extract(j.value,'$.preset_id')=?
+        UNION ALL SELECT 1 FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') j WHERE json_extract(j.value,'$.preset_id')=?
+        UNION ALL SELECT 1 FROM engine_operations o CROSS JOIN json_each(o.public_snapshot,'$.services') j WHERE o.active=1 AND json_extract(j.value,'$.preset_id')=?)`, id, id, id).Scan(&used); err != nil {
+		return err
+	}
+	if used {
+		return proxy.ErrPresetInUse
+	}
+	var deleted string
+	if err = tx.QueryRowContext(ctx, `DELETE FROM protocol_presets WHERE id=? RETURNING id`, id).Scan(&deleted); errors.Is(err, sql.ErrNoRows) {
+		return auth.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if err = audit(ctx, tx, actor, "protocol_preset.delete", "protocol_preset", id); err != nil {
+		return err
+	}
+	return tx.Commit()
 }

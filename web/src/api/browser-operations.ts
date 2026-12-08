@@ -19,6 +19,11 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/nodes\/([^/]+)\/tasks$/, 'listNodeTasks'],
   ['POST', /^\/nodes\/([^/]+)\/tasks$/, 'createTask'],
   ['GET', /^\/tasks\/(?!summary$)([^/]+)$/, 'getTask'],
+  ['POST', /^\/tasks\/([^/]+)\/cancel$/, 'cancelTask'],
+  ['GET', /^\/nodes\/([^/]+)\/engine-access$/, 'listNodeEngineAccess'],
+  ['GET', /^\/users\/([^/]+)\/engine-access$/, 'listUserEngineAccess'],
+  ['DELETE', /^\/users\/([^/]+)\/engine-access\/([^/]+)$/, 'removeUserEngineAccess'],
+  ['POST', /^\/users\/([^/]+)\/subscription-ownership$/, 'transferSubscriptionOwnership'],
   ['GET', /^\/proxy\/services$/, 'listProxyServices'],
   ['GET', /^\/nodes\/([^/]+)\/engine-catalog$/, 'nodeEngineCatalog'],
   ['POST', /^\/nodes\/([^/]+)\/engine-catalog\/refresh$/, 'refreshNodeEngineCatalog'],
@@ -46,6 +51,14 @@ const operations: [string, RegExp, string][] = [
   ['PUT', /^\/certificates\/([^/]+)\/grants$/, 'setCertificateGrants'],
   ['POST', /^\/certificates\/([^/]+)\/deploy$/, 'deployCertificate'],
   ['POST', /^\/certificates\/([^/]+)\/nodes\/([^/]+)\/reconcile$/, 'reconcileCertificateNode'],
+  ['GET', /^\/nodes\/([^/]+)\/port-allocations$/, 'listPortAllocations'],
+  ['GET', /^\/nodes\/([^/]+)\/available-ports$/, 'listAvailablePorts'],
+  ['POST', /^\/nodes\/([^/]+)\/port-allocations$/, 'createPortAllocation'],
+  ['POST', /^\/nodes\/([^/]+)\/port-allocations\/import$/, 'importPortAllocations'],
+  ['PUT', /^\/nodes\/([^/]+)\/port-allocations\/([^/]+)$/, 'updatePortAllocation'],
+  ['DELETE', /^\/nodes\/([^/]+)\/port-allocations\/([^/]+)$/, 'deletePortAllocation'],
+  ['DELETE', /^\/protocol-presets\/([^/]+)$/, 'deleteProtocolPreset'],
+  ['POST', /^\/protocol-presets\/([^/]+)\/copy$/, 'copyProtocolPreset'],
   ['GET', /^\/protocol-presets$/, 'listProtocolPresets'],
   ['GET', /^\/protocol-presets\/([^/]+)$/, 'getProtocolPreset'],
   ['GET', /^\/outbounds$/, 'listOutbounds'],
@@ -59,7 +72,12 @@ export function browserOperation(
 ): { method: string; id?: string; task?: string; node_id?: string } | undefined {
   for (const [verb, pattern, operation] of operations) {
     const match = verb === method && pattern.exec(path);
-    if (match && operation === 'reconcileCertificateNode')
+    if (match && (operation.includes('PortAllocation') || operation === 'listAvailablePorts'))
+      return { method: operation, node_id: match[1], id: match[2] };
+    if (
+      match &&
+      (operation === 'reconcileCertificateNode' || operation === 'removeUserEngineAccess')
+    )
       return { method: operation, id: match[1], node_id: match[2] };
     if (match) return { method: operation, id: match[1], ...(match[2] ? { task: match[2] } : {}) };
   }

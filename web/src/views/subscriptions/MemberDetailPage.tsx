@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
 import { getMember, type MemberDetail } from '@/api/members';
@@ -9,16 +9,82 @@ import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { PageTabsList } from '@/components/page-tabs';
 import { Teleport } from '@/components/teleport';
-import { useServerEvent } from '@/hooks/realtime';
+import { type ServerEvent, useServerEvent } from '@/hooks/realtime';
 import { useMemberTags } from '@/hooks/use-member-tags';
 import MemberSwitcher from './components/MemberSwitcher';
 import MemberWorkspace, { type MemberWorkspaceTab } from './components/MemberWorkspace';
 import { useSubscriptionsContext } from './context';
 
+// Scope the controller to this member and admin session. Invalidations during
+// a read request one trailing snapshot while the first snapshot can still render.
+export function memberDetailReads(
+  id: string,
+  apply: (member: MemberDetail) => void,
+  fail: (error: unknown) => void,
+) {
+  const controller = new AbortController();
+  let reading = false;
+  let pending = false;
+  let localVersion = 0;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+
+  async function refresh() {
+    clearTimeout(timer);
+    timer = undefined;
+    if (controller.signal.aborted) return;
+    if (reading) {
+      pending = true;
+      return;
+    }
+    reading = true;
+    try {
+      do {
+        pending = false;
+        const version = localVersion;
+        try {
+          const next = await getMember(id, controller.signal);
+          if (!controller.signal.aborted && version === localVersion) apply(next);
+        } catch (error) {
+          if (!controller.signal.aborted && version === localVersion) fail(error);
+        }
+      } while (pending && !controller.signal.aborted);
+    } finally {
+      reading = false;
+    }
+  }
+
+  return {
+    refresh,
+    changed(event: ServerEvent) {
+      if (controller.signal.aborted) return;
+      // A new grant can belong to a node absent from the previous snapshot.
+      if (
+        event.type !== 'ready' &&
+        (event.type !== 'change' || !['engines', 'tasks', 'recovery'].includes(event.change.kind))
+      )
+        return;
+      if (reading) pending = true;
+      else timer ??= setTimeout(() => void refresh(), 500);
+    },
+    appliedLocally() {
+      localVersion++;
+      if (reading) pending = true;
+    },
+    dispose() {
+      clearTimeout(timer);
+      controller.abort();
+    },
+  };
+}
+
 const VALID_TABS: MemberWorkspaceTab[] = ['grants', 'quota', 'security', 'access'];
 
 export default function MemberDetailPage() {
   const { memberId = '' } = useParams();
+  return <MemberPage key={memberId} memberId={memberId} />;
+}
+
+function MemberPage({ memberId }: { memberId: string }) {
   const { state } = useLocation();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
@@ -33,8 +99,7 @@ export default function MemberDetailPage() {
   const [member, setMember] = useState<MemberDetail | null>(initialMember);
   const [loading, setLoading] = useState(!initialMember);
   const [missing, setMissing] = useState(false);
-  const [reloadTick, setReloadTick] = useState(0);
-  const abortRef = useRef<AbortController | null>(null);
+  const reads = useRef<ReturnType<typeof memberDetailReads> | null>(null);
 
   const tagCatalog = useMemberTags(isAdmin);
   const allTags = tagCatalog.tags ?? [];
@@ -57,65 +122,8 @@ export default function MemberDetailPage() {
     void setSearchParams(params, { replace: true, preventScrollReset: true });
   }
 
-  const loadMember = useCallback(
-    async (id: string) => {
-      if (!isAdmin || !id) {
-        setMember(null);
-        setLoading(false);
-        return;
-      }
-      abortRef.current?.abort();
-      const controller = new AbortController();
-      abortRef.current = controller;
-      setLoading(true);
-      setMissing(false);
-      try {
-        const result = await getMember(id, controller.signal);
-        if (!controller.signal.aborted) {
-          setMember(result);
-          setMissing(false);
-        }
-      } catch (error) {
-        if (!controller.signal.aborted) {
-          if (error instanceof ApiError && error.status === 404) {
-            setMember(null);
-            setMissing(true);
-          } else {
-            toast({
-              id: `member-detail-${id}`,
-              type: 'error',
-              title: '未能读取订阅用户配置',
-              description: error instanceof Error ? error.message : '请刷新重试。',
-              action: { label: '重试', onClick: () => setReloadTick((v) => v + 1) },
-            });
-          }
-        }
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    },
-    [isAdmin, toast],
-  );
-
-  useEffect(() => {
-    if (initialMember && initialMember.id === memberId) {
-      setMember(initialMember);
-    }
-    void reloadTick;
-    void loadMember(memberId);
-    return () => abortRef.current?.abort();
-  }, [initialMember, loadMember, memberId, reloadTick]);
-
   useServerEvent(
-    (event) => {
-      if (!isAdmin || !memberId) return;
-      if (
-        event.type === 'ready' ||
-        (event.type === 'change' && ['engines', 'tasks', 'recovery'].includes(event.change.kind))
-      ) {
-        setReloadTick((v) => v + 1);
-      }
-    },
+    (event) => reads.current?.changed(event),
     isAdmin
       ? [
           { kind: 'engines', all: true },
@@ -124,6 +132,44 @@ export default function MemberDetailPage() {
         ]
       : [],
   );
+
+  useEffect(() => {
+    if (!isAdmin || !memberId) {
+      setMember(null);
+      setLoading(false);
+      return;
+    }
+    const loader = memberDetailReads(
+      memberId,
+      (next) => {
+        setMember(next);
+        setMissing(false);
+        setLoading(false);
+      },
+      (error) => {
+        setLoading(false);
+        if (error instanceof ApiError && error.status === 404) {
+          setMember(null);
+          setMissing(true);
+          return;
+        }
+        toast({
+          id: `member-detail-${memberId}`,
+          type: 'error',
+          title: '未能读取订阅用户配置',
+          description: error instanceof Error ? error.message : '请刷新重试。',
+          action: { label: '重试', onClick: () => void loader.refresh() },
+        });
+      },
+    );
+    reads.current = loader;
+    setLoading(true);
+    void loader.refresh();
+    return () => {
+      loader.dispose();
+      reads.current = null;
+    };
+  }, [isAdmin, memberId, toast]);
 
   if (!isAdmin) {
     return (
@@ -169,7 +215,7 @@ export default function MemberDetailPage() {
             variant="unknown"
             title="订阅用户尚未读取"
             action={
-              <Button variant="secondary" onClick={() => setReloadTick((v) => v + 1)}>
+              <Button variant="secondary" onClick={() => void reads.current?.refresh()}>
                 重新加载
               </Button>
             }
@@ -202,9 +248,12 @@ export default function MemberDetailPage() {
                   rules={rules}
                   session={session}
                   allTags={allTags}
-                  onUpdated={(next) => setMember(next)}
+                  onUpdated={(next) => {
+                    reads.current?.appliedLocally();
+                    setMember(next);
+                  }}
                   onReloadList={() => {
-                    setReloadTick((v) => v + 1);
+                    void reads.current?.refresh();
                     void tagCatalog.refresh();
                   }}
                 />

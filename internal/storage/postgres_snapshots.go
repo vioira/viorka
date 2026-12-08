@@ -16,7 +16,11 @@ import (
 // PostgreSQL backups use the existing validated SQLite snapshot format. A
 // repeatable-read transaction supplies one consistent view across all tables;
 // SQLite constraints and schema checks remain part of every backup and restore.
-func (s *Store) backupPostgres(ctx context.Context, path string) (err error) {
+func (s *Store) BackupWithoutHistory(ctx context.Context, path string) error {
+	return s.backupLogical(ctx, path, true)
+}
+
+func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory bool) (err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -78,6 +82,12 @@ func (s *Store) backupPostgres(ctx context.Context, path string) (err error) {
 	}
 	defer source.Rollback()
 	for _, table := range tables {
+		if excludeHistory {
+			switch table {
+			case "metrics_history", "metrics_history_old", "metrics_history_replay", "tcp_probe_history", "tcp_probe_history_old", "metric_ingest_checkpoints":
+				continue
+			}
+		}
 		if err = copySnapshotTable(ctx, source, dest, table); err != nil {
 			return fmt.Errorf("snapshot table %s: %w", table, err)
 		}
@@ -129,21 +139,43 @@ func copySnapshotTable(ctx context.Context, source, dest *sql.Tx, table string) 
 		marks[i] = "?"
 		pointers[i] = &values[i]
 	}
-	query := `INSERT INTO ` + quoteIdentifier(table) + ` (` + strings.Join(quoted, ",") + `) VALUES (` + strings.Join(marks, ",") + `)`
+	prefix := `INSERT INTO ` + quoteIdentifier(table) + ` (` + strings.Join(quoted, ",") + `) VALUES `
+	tuple := "(" + strings.Join(marks, ",") + ")"
+	var batch []any
+	batchBytes := 0
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
+		}
+		count := len(batch) / len(columns)
+		_, err := dest.ExecContext(ctx, prefix+strings.TrimSuffix(strings.Repeat(tuple+",", count), ","), batch...)
+		batch = batch[:0]
+		batchBytes = 0
+		return err
+	}
 	for rows.Next() {
 		if err = rows.Scan(pointers...); err != nil {
 			return err
 		}
-		for i, value := range values {
+		for _, value := range values {
 			if b, ok := value.([]byte); ok {
-				values[i] = string(b)
+				value = string(b)
+			}
+			if s, ok := value.(string); ok {
+				batchBytes += len(s)
+			}
+			batch = append(batch, value)
+		}
+		if len(batch) >= len(columns)*100 || batchBytes >= 1<<20 {
+			if err = flush(); err != nil {
+				return err
 			}
 		}
-		if _, err = dest.ExecContext(ctx, query, values...); err != nil {
-			return err
-		}
 	}
-	return rows.Err()
+	if err = rows.Err(); err != nil {
+		return err
+	}
+	return flush()
 }
 
 // RestorePostgresSnapshot runs only during startup after an administrator has
@@ -194,5 +226,8 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	if _, err = dest.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('subscription_accesses','id'),coalesce((SELECT max(id) FROM subscription_accesses),0)+1,false)`); err != nil {
 		return err
 	}
+	s.monitoringCache.alerts.Store(nil)
+	s.monitoringCache.publication.Store(nil)
+	s.monitoringCache.realtime.Store(nil)
 	return dest.Commit()
 }

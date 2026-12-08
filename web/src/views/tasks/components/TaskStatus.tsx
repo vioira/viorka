@@ -6,11 +6,13 @@ import { taskNote } from '../task-display';
 export default function TaskStatus({
   state,
   errorCode,
+  blockedReason,
   diagnostic,
   updateDiagnostic,
 }: {
   state: string;
   errorCode: string;
+  blockedReason?: string;
   diagnostic?: EngineDiagnostic;
   updateDiagnostic?: UpdateDiagnostic;
 }) {
@@ -30,7 +32,10 @@ export default function TaskStatus({
   const status = (
     <span className={`inline-flex items-center gap-2 whitespace-nowrap ${tone}`}>
       <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
-      {(state === 'failed' && errorCode ? updateErrors[errorCode] : undefined) ??
+      {(state === 'queued' && blockedReason === 'waiting_certificate_staging'
+        ? '等待证书暂存'
+        : undefined) ??
+        (state === 'failed' && errorCode ? updateErrors[errorCode] : undefined) ??
         taskStates[state] ??
         '未知状态'}
     </span>

@@ -131,10 +131,19 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	if err != nil {
 		return nil, err
 	}
+	expired := changed > 0
+	if expired {
+		if err := settleFailedEngineTasks(ctx, tx, node); err != nil {
+			return nil, err
+		}
+	}
 	claimedID := ""
 	commit := func() error {
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+		if expired {
+			s.events.Publish(realtime.Change{Kind: "engines", NodeID: node})
 		}
 		if changed > 0 {
 			s.events.Publish(realtime.Change{Kind: "tasks", NodeID: node, TaskID: claimedID})
@@ -299,66 +308,6 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 
 const deferredRelayRemoval = `NOT EXISTS(SELECT 1 FROM relay_publications p JOIN engine_operations o ON o.task_id=p.task_id WHERE p.task_id=tasks.id AND p.operation='withdraw' AND o.active=0 AND tasks.state='queued')`
 
-// Journal reconciliation can outlive the execution deadline. Publish each
-// expired update after commit so open consoles can distinguish an expired
-// queue entry from an unconfirmed result.
-func (s *Store) expireAgentUpdates(ctx context.Context) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET state='failed',last_error=CASE WHEN attempt>0 THEN 'update_result_unknown' ELSE 'deadline_exceeded' END,updated_at=? WHERE id IN (SELECT id FROM tasks WHERE task_type='agent.update' AND state IN ('queued','dispatched','accepted','running') AND ((attempt=0 AND deadline_at<=?) OR (attempt>0 AND deadline_at<=?)) ORDER BY deadline_at,id LIMIT 64) RETURNING id,node_id`, now(), now(), at(time.Now().Add(-24*time.Hour)))
-	if err != nil {
-		return err
-	}
-	defer rows.Close()
-	var changes []realtime.Change
-	for rows.Next() {
-		change := realtime.Change{Kind: "tasks", UpdateResult: true}
-		if err := rows.Scan(&change.TaskID, &change.NodeID); err != nil {
-			return err
-		}
-		changes = append(changes, change)
-	}
-	if err = rows.Err(); err != nil {
-		return err
-	}
-	if err = rows.Close(); err != nil {
-		return err
-	}
-	return s.commitChanges(tx, changes...)
-}
-
-// Expire also processes offline nodes so queued work cannot remain pending forever.
-func (s *Store) Expire(ctx context.Context) error {
-	if err := s.expireAgentUpdates(ctx); err != nil {
-		return err
-	}
-	result, err := s.db.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='deadline_exceeded',updated_at=? WHERE task_type!='agent.update' AND state IN ('queued','dispatched','accepted','running') AND `+deferredRelayRemoval+` AND deadline_at<=?`, now(), now())
-	if err != nil {
-		return err
-	}
-	changed, err := result.RowsAffected()
-	if err == nil && changed > 0 {
-		s.events.Publish(realtime.Change{Kind: "tasks"})
-		s.events.Publish(realtime.Change{Kind: "engines"})
-	}
-	if err == nil {
-		_, err = s.db.ExecContext(ctx, `UPDATE engines SET status='unknown' WHERE id IN (SELECT o.engine_id FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.active=1 AND t.state='failed' AND NOT EXISTS(SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=t.id))`)
-		if err == nil {
-			_, err = s.db.ExecContext(ctx, `UPDATE engine_operations SET active=0 WHERE task_id IN (SELECT id FROM tasks WHERE state='failed')`)
-		}
-	}
-	if err == nil {
-		_, err = s.db.ExecContext(ctx, `UPDATE managed_engine_recoveries SET snapshot_encrypted='' WHERE snapshot_encrypted!='' AND task_id IN (SELECT id FROM tasks WHERE deadline_at<=?)`, now())
-	}
-	if err != nil {
-		return err
-	}
-	return s.expireCertificateTasks(ctx)
-}
-
 // Tasks returns this node's tasks newest first, using an exclusive task ID cursor.
 func (s *Store) Tasks(ctx context.Context, node string, limit int, after string) ([]scheduler.Task, error) {
 	var created string
@@ -398,6 +347,9 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 	err := row.Scan(&task.ID, &task.NodeID, &task.Operation, &task.IdempotencyKey, &task.State, &task.Attempt, &task.DeadlineAt, &result, &task.NodeName, &task.MaxAttempts, &task.CreatedAt, &task.UpdatedAt, &lastError, &updatePayload)
 	if err != nil {
 		return task, err
+	}
+	if task.State == "queued" && lastError == "waiting_certificate_staging" {
+		task.BlockedReason = lastError
 	}
 	if updatePayload.Valid {
 		var info agentupdate.TaskInfo

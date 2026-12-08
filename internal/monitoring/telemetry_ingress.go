@@ -6,7 +6,6 @@ import (
 	"log/slog"
 	"reflect"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/vioira/viorka/internal/alerts"
@@ -49,13 +48,13 @@ type AlertEvaluator interface {
 }
 
 type TelemetryIngress struct {
+	nodeLocks      telemetryNodeLocks
 	serviceUsage   ServiceUsageRepository
 	uptime         UptimeRepository
 	alertEvaluator AlertEvaluator
 	dailyTraffic   DailyTrafficRepository
 	live           *telemetryLiveCache
 	notify         func(string)
-	mu             sync.Mutex
 	recorder       *TelemetryRecorder
 	bindings       map[string]*telemetryBinding
 	parsing        chan struct{}
@@ -76,7 +75,8 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 	if node == "" || len(node) > 128 || len(session) != 64 || generation == "" || len(generation) > 128 || !expires.After(now) || settings.Validate() != nil {
 		return ErrTelemetrySession
 	}
-	s.mu.Lock()
+	unlock := s.nodeLocks.lock(node)
+	s.live.mu.Lock()
 	changed := false
 	defer func() {
 		if entry, ok := s.live.entries[node]; changed && ok {
@@ -90,13 +90,14 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 			s.live.entries[node] = entry
 		}
 		notify := s.notify
-		s.mu.Unlock()
+		s.live.mu.Unlock()
+		unlock()
 		if changed && notify != nil {
 			notify(node)
 		}
 	}()
 	for id, b := range s.bindings {
-		if !b.expires.After(now) {
+		if !b.expires.After(now) && (id == node || s.nodeLocks.idle(id) == nil) {
 			delete(s.bindings, id)
 		}
 	}
@@ -129,10 +130,12 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 // Forget removes negotiation on identity reset/deletion, never merely on WSS
 // disconnect. The caller coordinates deletion with active gateway sessions.
 func (s *TelemetryIngress) Forget(node string) {
-	s.mu.Lock()
+	unlock := s.nodeLocks.lock(node)
+	defer unlock()
+	s.live.mu.Lock()
 	delete(s.bindings, node)
 	s.live.forget(node)
-	s.mu.Unlock()
+	s.live.mu.Unlock()
 }
 
 // ReceiveWebSocket admits an authenticated management frame. Both cadences use
@@ -143,13 +146,13 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		if reason == "" {
 			return
 		}
-		s.mu.Lock()
+		s.live.mu.Lock()
 		binding := s.bindings[node]
 		log := binding != nil && (binding.lastRejectionLog.IsZero() || now.Sub(binding.lastRejectionLog) >= time.Minute)
 		if log {
 			binding.lastRejectionLog = now
 		}
-		s.mu.Unlock()
+		s.live.mu.Unlock()
 		if log {
 			slog.WarnContext(ctx, "Telemetry batch rejected", "node_id", node, "reason", reason)
 		}
@@ -162,10 +165,10 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	if len(raw) > v1.TelemetryMaxFrameBytes {
 		return empty, v1.ErrTelemetryPayload
 	}
-	s.mu.Lock()
+	s.live.mu.Lock()
 	b := s.bindings[node]
 	if b == nil || b.session != session || !b.expires.After(now) || b.generation != generation {
-		s.mu.Unlock()
+		s.live.mu.Unlock()
 		return empty, ErrTelemetrySession
 	}
 	elapsed := now.Sub(b.creditAt).Seconds()
@@ -175,7 +178,7 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		b.creditAt = now
 	}
 	if b.requests < 1 || b.bytes < float64(len(raw)) {
-		s.mu.Unlock()
+		s.live.mu.Unlock()
 		return empty, ErrTelemetryRate
 	}
 	b.requests--
@@ -183,7 +186,7 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	settings := b.settings
 	slowUptime := b.slowUptime
 	gen := b.generation
-	s.mu.Unlock()
+	s.live.mu.Unlock()
 	select {
 	case s.parsing <- struct{}{}:
 		defer func() { <-s.parsing }()
@@ -201,16 +204,25 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	}
 	reply := v1.TelemetryReceipt{BatchID: batch.BatchID, State: "rejected", ErrorCode: "stale_session"}
 	var notify func(string)
-	s.mu.Lock()
+	// A second upload for a slow node may retry; waiting here would consume
+	// parser slots needed to admit unrelated nodes.
+	unlock := s.nodeLocks.acquire(node, false)
+	if unlock == nil {
+		reply.ErrorCode = "overloaded"
+		return reply, ErrTelemetryOverloaded
+	}
 	defer func() {
-		s.mu.Unlock()
+		unlock()
 		if notify != nil {
 			notify(node)
 		}
 	}()
 	// Decode happens outside the lock. A superseding session/settings exchange
 	// must not let this already-in-flight request mutate history afterward.
-	if s.bindings[node] != b || b.session != session || b.generation != gen || b.slowUptime != slowUptime || !reflect.DeepEqual(b.settings, settings) || !b.expires.After(now) {
+	s.live.mu.Lock()
+	current := s.bindings[node]
+	s.live.mu.Unlock()
+	if current != b || b.session != session || b.generation != gen || b.slowUptime != slowUptime || !reflect.DeepEqual(b.settings, settings) || !b.expires.After(now) {
 		return reply, ErrTelemetrySession
 	}
 	if err = ctx.Err(); err != nil {
@@ -266,7 +278,9 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 			return reply, err
 		}
 		if received.AcceptedCount > 0 {
+			s.live.mu.Lock()
 			notify = s.notify
+			s.live.mu.Unlock()
 		}
 		return received, nil
 	}
@@ -276,12 +290,22 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		reply.ErrorCode = "overloaded"
 		return reply, err
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			s.live.mu.Lock()
+			s.live.release(next)
+			s.live.mu.Unlock()
+		}
+	}()
 	if b.run == "" {
 		if err = s.recorder.BindRun(node, batch.RunID, now); err != nil {
 			reply.ErrorCode = "overloaded"
 			return reply, err
 		}
+		s.live.mu.Lock()
 		b.run = batch.RunID
+		s.live.mu.Unlock()
 	}
 	var dailyAcks []*v1.TelemetryDailyTrafficAck
 	if len(batch.DailyTraffic) > 0 {
@@ -301,6 +325,8 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		}
 	}
 	onAccepted := func() error {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
 		if (b.serviceActivity || b.userTraffic) && s.serviceUsage != nil && len(batch.Full) > 0 {
 			if err := s.serviceUsage.RecordServiceUsage(ctx, node, batch.Full, floor[1]); err != nil {
 				return err
@@ -319,8 +345,11 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	accepted, err := s.recorder.accept(batch, now, settings.HttpReportSeconds, onAccepted)
 	if err == nil && accepted.State == "accepted" {
 		accepted.DailyTrafficAcks = dailyAcks
+		s.live.mu.Lock()
 		s.live.commit(node, next)
+		committed = true
 		notify = s.notify
+		s.live.mu.Unlock()
 	}
 	return accepted, err
 }
@@ -328,8 +357,8 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 // SetNotifier installs a startup callback. Notifications happen after both
 // accepted history and live state are visible, outside the ingress mutex.
 func (s *TelemetryIngress) SetNotifier(notify func(string)) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.live.mu.Lock()
+	defer s.live.mu.Unlock()
 	s.notify = notify
 }
 func (s *TelemetryIngress) Live(node string, now time.Time, cursor Cursor, realtime, summary bool) (TelemetryLiveSnapshot, error) {
@@ -350,7 +379,7 @@ func (s *TelemetryIngress) CurrentDailyTraffic(ctx context.Context, nodes []stri
 }
 
 func (s *TelemetryIngress) LiveWithDaily(node string, now time.Time, cursor Cursor, realtime, summary bool, daily *v1.TelemetryDailyTraffic) (TelemetryLiveSnapshot, error) {
-	s.mu.Lock()
+	s.live.mu.Lock()
 	out, err := s.live.get(node, now, cursor, realtime, summary)
 	if binding := s.bindings[node]; binding != nil {
 		applied := binding.settings
@@ -362,7 +391,7 @@ func (s *TelemetryIngress) LiveWithDaily(node string, now time.Time, cursor Curs
 			}
 		}
 	}
-	s.mu.Unlock()
+	s.live.mu.Unlock()
 	out.DailyTraffic = daily
 	return out, err
 }

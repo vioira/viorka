@@ -7,10 +7,12 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 var ErrHistoryClockRollback = monitoring.ErrPartitionClockRollback
@@ -276,21 +278,12 @@ func (s *Store) SaveTelemetryHistory(ctx context.Context, nodes []monitoring.Nod
 	return nil
 }
 
-type historyReader interface {
-	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
-}
-
-func (s *Store) loadHistoryBuckets(ctx context.Context, reader historyReader, node string, start, end int64) ([]monitoring.Bucket, error) {
+func restoreHistoryBuckets(ctx context.Context, tx *sql.Tx, start, end int64) ([]monitoring.Bucket, error) {
 	out := []monitoring.Bucket{}
 	budget := 64 << 20
 	for _, suffix := range []string{"_old", ""} {
 		query := ` FROM metrics_history` + suffix + ` WHERE bucket_start>=? AND bucket_start<?`
-		args := []any{start, end}
-		if node != "" {
-			query += ` AND node_id=?`
-			args = append(args, node)
-		}
-		rows, err := reader.QueryContext(ctx, `SELECT `+historyColumns+query+` ORDER BY node_id,bucket_start LIMIT 32769`, args...)
+		rows, err := tx.QueryContext(ctx, `SELECT `+historyColumns+query+` ORDER BY node_id,bucket_start LIMIT 32769`, start, end)
 		if err != nil {
 			return nil, err
 		}
@@ -338,49 +331,56 @@ func (s *Store) TelemetryHistory(ctx context.Context, node string, start, end, n
 	default:
 		return nil, errors.New("invalid telemetry history resolution")
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback()
-	out := []monitoring.Bucket{}
-	// Stream bounded base-bucket chunks under the same SQLite read snapshot.
-	// A seven-day query must not allocate all base buckets at once.
-	from := start.Unix()
+	// A single ordered cursor covers both weekly partitions and the offline
+	// summaries. Merge as rows arrive so the response budget bounds memory.
+	from, until := start.Unix(), end.Unix()
 	if start.Nanosecond() != 0 {
 		from++
 	}
-	endSecond := end.Unix()
 	if end.Nanosecond() != 0 {
-		endSecond++
+		until++
 	}
-	for from < endSecond {
-		until := min(endSecond, from+128*30)
-		rows, err := s.loadHistoryBuckets(ctx, tx, node, from, until)
-		if err != nil {
+	const where = " WHERE node_id=? AND bucket_start>=? AND bucket_start<?"
+	// Replay rows use only the node, chart start and payload. Keep the three
+	// non-nullable scan destinations (start, sample time, write time) populated.
+	replayColumns := "node_id,chart_start,0," + strings.Repeat("NULL,", strings.Count(historyColumns, ",")-3) + "0"
+	query := "SELECT " + historyColumns + ",'' AS replay FROM metrics_history_old" + where +
+		" UNION ALL SELECT " + historyColumns + ",'' FROM metrics_history" + where +
+		" UNION ALL SELECT " + replayColumns + ",payload FROM metrics_history_replay WHERE node_id=? AND chart_start>=? AND chart_start<? ORDER BY bucket_start,replay"
+	rows, err := s.db.QueryContext(ctx, query, node, from, until, node, from, until, node, from, until)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []monitoring.Bucket{}
+	size := 0
+	for rows.Next() {
+		var b monitoring.Bucket
+		var raw string
+		if err := rows.Scan(append(historyTargets(&b), &raw)...); err != nil {
 			return nil, err
 		}
-		replay, err := loadHistoryReplay(ctx, tx, node, from, until)
-		if err != nil {
-			return nil, err
-		}
-		if len(replay) > 0 {
-			rows = append(rows, replay...)
-			sort.SliceStable(rows, func(i, j int) bool { return rows[i].Start < rows[j].Start })
-		}
-		for _, row := range rows {
-			at := row.Start / int64(period) * int64(period)
-			if len(out) == 0 || out[len(out)-1].Start != at {
-				out = append(out, monitoring.Bucket{Node: node, Start: at})
+		if raw == "" {
+			restoreHistoryBucket(&b)
+		} else {
+			var point v1.TelemetryHistoryBucket
+			if len(raw) > 8192 || json.Unmarshal([]byte(raw), &point) != nil || point.Metrics == nil {
+				return nil, v1.ErrTelemetryPayload
 			}
-			out[len(out)-1].Merge(row)
+			b = monitoring.ProjectHistoryReplay(node, &point)
+			size += 8192
 		}
-		if historyReadSize(out) > 32<<20 {
+		at := b.Start / int64(period) * int64(period)
+		if len(out) == 0 || out[len(out)-1].Start != at {
+			out = append(out, monitoring.Bucket{Node: node, Start: at})
+			size += 2048 + 2*len(node)
+		}
+		if size > 32<<20 {
 			return nil, errors.New("history response budget exceeded")
 		}
-		from = until
+		out[len(out)-1].Merge(b)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 // RestoreTelemetryHistory returns committed buckets, checkpoints and assets
@@ -391,7 +391,7 @@ func (s *Store) RestoreTelemetryHistory(ctx context.Context, now time.Time) ([]m
 		return nil, err
 	}
 	defer tx.Rollback()
-	buckets, err := s.loadHistoryBuckets(ctx, tx, "", now.Add(-10*time.Minute).Unix(), now.Add(301*time.Second).Unix())
+	buckets, err := restoreHistoryBuckets(ctx, tx, now.Add(-10*time.Minute).Unix(), now.Add(301*time.Second).Unix())
 	if err != nil {
 		return nil, err
 	}
@@ -482,12 +482,4 @@ func (s *Store) RestoreTelemetryHistory(ctx context.Context, now time.Time) ([]m
 		out = append(out, *n)
 	}
 	return out, nil
-}
-
-func historyReadSize(rows []monitoring.Bucket) int {
-	size := 0
-	for _, b := range rows {
-		size += 2048 + 2*(len(b.Node)+len(b.FilterRevision)+len(b.TrafficFilterRevision)) + 8192*len(b.Recovered)
-	}
-	return size
 }

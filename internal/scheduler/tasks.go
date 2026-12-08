@@ -10,6 +10,7 @@ import (
 )
 
 type Task struct {
+	BlockedReason  string                `json:"blocked_reason,omitempty"`
 	AgentUpdate    *agentupdate.TaskInfo `json:"agent_update,omitempty"`
 	ID             string                `json:"id"`
 	NodeID         string                `json:"node_id"`

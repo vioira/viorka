@@ -8,7 +8,40 @@ export const tcpRanges = {
   '7d': { label: '7 天', seconds: 604800, period: 3600 },
 } as const;
 export type TCPRange = keyof typeof tcpRanges;
-export type TCPHistoryPoint = TCPProbeBatch & { bucket_start: number };
+export type ProbeExtrema = { min_ping?: number; max_ping?: number; max_loss: number };
+type HistoricalProbeBatch = TCPProbeBatch & { extrema?: Record<string, ProbeExtrema> };
+export type TCPHistoryPoint = HistoricalProbeBatch & { bucket_start: number };
+
+function validExtrema(value: ProbeExtrema) {
+  return (
+    value &&
+    Number.isInteger(value.max_loss) &&
+    value.max_loss >= 0 &&
+    value.max_loss <= 100 &&
+    ((value.min_ping === undefined && value.max_ping === undefined) ||
+      (typeof value.min_ping === 'number' &&
+        Number.isFinite(value.min_ping) &&
+        value.min_ping >= 0 &&
+        typeof value.max_ping === 'number' &&
+        Number.isFinite(value.max_ping) &&
+        value.max_ping >= value.min_ping))
+  );
+}
+
+function mergeExtrema(previous: ProbeExtrema | undefined, next: ProbeExtrema) {
+  if (!previous) return next;
+  return {
+    min_ping:
+      previous.min_ping === undefined
+        ? next.min_ping
+        : Math.min(previous.min_ping, next.min_ping ?? previous.min_ping),
+    max_ping:
+      previous.max_ping === undefined
+        ? next.max_ping
+        : Math.max(previous.max_ping, next.max_ping ?? previous.max_ping),
+    max_loss: Math.max(previous.max_loss, next.max_loss),
+  };
+}
 export type TCPHistory = {
   start: string;
   end: string;
@@ -38,6 +71,12 @@ export function parseTCPHistory(v: unknown): TCPHistory | undefined {
   for (const p of h.points) {
     if (
       !isTCPProbeBatch(p) ||
+      (p.extrema !== undefined &&
+        (!p.extrema ||
+          typeof p.extrema !== 'object' ||
+          Array.isArray(p.extrema) ||
+          Object.keys(p.extrema).length > 30 ||
+          Object.values(p.extrema).some((v) => !validExtrema(v)))) ||
       !Number.isSafeInteger(p.bucket_start) ||
       p.bucket_start % period !== 0
     )
@@ -111,19 +150,22 @@ export function mergeTCPHistory(
 
 // Use the latest actual sample in each display bucket. Never carry a sample into a gap.
 export function tcpHistorySlots(
-  points: TCPProbeBatch[],
+  points: HistoricalProbeBatch[],
   target: string,
   start: number,
   end: number,
   period: number,
 ) {
   const buckets = new Map<number, TCPProbe & { sampled_at: string }>();
+  const extrema = new Map<number, ProbeExtrema>();
   for (const point of [...points].sort(
     (a, b) => Date.parse(a.sampled_at) - Date.parse(b.sampled_at),
   )) {
     const at = Date.parse(point.sampled_at);
     if (at < start || at >= end) continue;
     const bucket = Math.floor(at / (period * 1000)) * period;
+    const range = point.extrema?.[target];
+    if (range) extrema.set(bucket, mergeExtrema(extrema.get(bucket), range));
     const old = buckets.get(bucket);
     if (!old || Date.parse(old.sampled_at) < at) {
       const probe = point.targets.find((p) => p.target === target);
@@ -131,9 +173,13 @@ export function tcpHistorySlots(
       else buckets.delete(bucket);
     }
   }
-  const slots: { start: number; point?: TCPProbe & { sampled_at: string } }[] = [];
+  const slots: {
+    start: number;
+    point?: TCPProbe & { sampled_at: string };
+    extrema?: ProbeExtrema;
+  }[] = [];
   for (let at = Math.floor(start / (period * 1000)) * period; at * 1000 < end; at += period) {
-    slots.push({ start: at, point: buckets.get(at) });
+    slots.push({ start: at, point: buckets.get(at), extrema: extrema.get(at) });
   }
   return slots;
 }
@@ -192,7 +238,7 @@ export function tcpHistoryBlocks(
   const end = Math.floor(Math.min(now, Date.parse(history.end)) / (width * 1000)) * width;
   const start =
     Math.ceil(Math.max(end - seconds, Date.parse(history.start) / 1000) / width) * width;
-  const blocks: { start: number; end: number; point?: TCPProbe }[] = [];
+  const blocks: { start: number; end: number; point?: TCPProbe; extrema?: ProbeExtrema }[] = [];
   for (let at = start; at < end; at += width) {
     const points = history.points.filter((batch) => {
       const sampled = Date.parse(batch.sampled_at) / 1000;
@@ -202,6 +248,10 @@ export function tcpHistoryBlocks(
       start: at,
       end: at + width,
       point: tcpHistorySummary({ ...history, points }, target),
+      extrema: points.reduce<ProbeExtrema | undefined>((acc, point) => {
+        const value = point.extrema?.[target];
+        return value ? mergeExtrema(acc, value) : acc;
+      }, undefined),
     });
   }
   return blocks;

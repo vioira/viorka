@@ -68,6 +68,8 @@ func Run(cfg config.Config) error {
 	background, finish := context.WithCancel(ctx)
 	catalogDone := make(chan struct{})
 	go func() { defer close(catalogDone); catalog.Run(background) }()
+	expiryDone := make(chan struct{})
+	go func() { defer close(expiryDone); store.RunTaskExpiry(background) }()
 	backgroundDone := make(chan struct{})
 	go func() {
 		defer close(backgroundDone)
@@ -87,15 +89,11 @@ func Run(cfg config.Config) error {
 				cancel()
 			case <-tick.C:
 				work, cancel := context.WithTimeout(background, 5*time.Second)
-				err := store.Expire(work)
 				if offlineErr := store.ExpireOffline(work, time.Now()); offlineErr != nil && background.Err() == nil {
 					slog.Error("node offline expiry failed")
 				}
 				cancel()
 
-				if err != nil && background.Err() == nil {
-					slog.Error("task expiry failed")
-				}
 			}
 		}
 	}()
@@ -116,6 +114,7 @@ func Run(cfg config.Config) error {
 		<-updatesDone
 		<-catalogDone
 		<-backgroundDone
+		<-expiryDone
 		<-backupDone
 		<-deliveryDone
 		<-publicDone
@@ -198,33 +197,40 @@ func Run(cfg config.Config) error {
 }
 
 func openStorage(ctx context.Context, cfg config.Config) (*storage.Store, *settings.Backups, error) {
+	pending, err := settings.NewBackups(cfg.DatabasePath, nil, storage.ValidateBackupSnapshot)
+	if err != nil {
+		return nil, nil, err
+	}
+	prepare := func(ctx context.Context, snapshot string) error {
+		return storage.PrepareRestoreWithKey(ctx, snapshot, cfg.DatabasePath+".engine-key")
+	}
+	var store *storage.Store
 	if cfg.DatabaseDriver == "postgres" {
-		store, err := storage.OpenPostgres(ctx, cfg.DatabaseURL, cfg.DatabasePath)
-		if err != nil {
-			return nil, nil, err
+		restore := func(ctx context.Context, snapshot string) error {
+			// Open only after the prepared archive passed its key check.
+			store, err = storage.OpenPostgres(ctx, cfg.DatabaseURL, cfg.DatabasePath)
+			if err != nil {
+				return err
+			}
+			return store.RestorePostgresSnapshot(ctx, snapshot)
 		}
-		backups, err := settings.NewBackups(cfg.DatabasePath, store, storage.ValidateSnapshot)
+		err = pending.ApplyPendingDatabase(ctx, cfg.DatabasePath, prepare, restore)
+		if err == nil && store == nil {
+			store, err = storage.OpenPostgres(ctx, cfg.DatabaseURL, cfg.DatabasePath)
+		}
+	} else {
+		err = pending.ApplyPending(ctx, cfg.DatabasePath, prepare, storage.CheckpointBeforeRestore)
 		if err == nil {
-			err = backups.ApplyPendingDatabase(ctx, cfg.DatabasePath, storage.PrepareRestoredSnapshot, store.RestorePostgresSnapshot)
+			store, err = storage.Open(ctx, cfg.DatabasePath)
 		}
-		if err != nil {
+	}
+	if err != nil {
+		if store != nil {
 			store.Close()
-			return nil, nil, err
 		}
-		return store, backups, nil
-	}
-	pending, err := settings.NewBackups(cfg.DatabasePath, nil, storage.ValidateSnapshot)
-	if err != nil {
 		return nil, nil, err
 	}
-	if err = pending.ApplyPending(ctx, cfg.DatabasePath, storage.PrepareRestoredSnapshot, storage.CheckpointBeforeRestore); err != nil {
-		return nil, nil, err
-	}
-	store, err := storage.Open(ctx, cfg.DatabasePath)
-	if err != nil {
-		return nil, nil, err
-	}
-	backups, err := settings.NewBackups(cfg.DatabasePath, store, storage.ValidateSnapshot)
+	backups, err := settings.NewBackups(cfg.DatabasePath, store, storage.ValidateBackupSnapshot)
 	if err != nil {
 		store.Close()
 		return nil, nil, err

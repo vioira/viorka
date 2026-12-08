@@ -33,6 +33,7 @@ type Notification struct {
 	Read      bool   `json:"read"`
 }
 type Repository interface {
+	RealtimeUpdates(context.Context) (bool, error)
 	InitSettings(context.Context, string) error
 	Settings(context.Context) (Config, error)
 	SaveSettings(context.Context, string, Config) error
@@ -44,6 +45,9 @@ type Service struct{ repo Repository }
 
 func New(repo Repository) *Service                         { return &Service{repo: repo} }
 func (s *Service) Get(ctx context.Context) (Config, error) { return s.repo.Settings(ctx) }
+func (s *Service) RealtimeUpdates(ctx context.Context) (bool, error) {
+	return s.repo.RealtimeUpdates(ctx)
+}
 func (s *Service) Notifications(ctx context.Context, user string) ([]Notification, error) {
 	return s.repo.Notifications(ctx, user)
 }

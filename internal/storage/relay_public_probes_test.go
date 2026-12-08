@@ -227,3 +227,53 @@ func TestRelayReviewedNATPortAndRevokedAssignment(t *testing.T) {
 		})
 	}
 }
+
+func TestPeriodicPublicProbeFailureThreshold(t *testing.T) {
+	s, r, _ := relayFixture(t)
+	ctx := t.Context()
+	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	replyRelay(t, s, task.ID, 1, "running")
+	get := func() proxy.RelayRoute {
+		t.Helper()
+		route, err := s.RelayRoute(ctx, "admin", r.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return route
+	}
+	passPublicProbe(t, s, get())
+	due := func() *publicProbeJob {
+		t.Helper()
+		if j, err := s.claimPublicProbe(ctx); err != nil || j != nil {
+			t.Fatalf("unexpected early probe: %v %v", j, err)
+		}
+		if _, err := s.db.ExecContext(ctx, "UPDATE relay_public_probes SET due_at=? WHERE route_id=?", at(time.Now().Add(-time.Minute)), r.ID); err != nil {
+			t.Fatal(err)
+		}
+		j, err := s.claimPublicProbe(ctx)
+		if err != nil || j == nil {
+			t.Fatalf("missing refresh: %v %v", j, err)
+		}
+		return j
+	}
+	for attempt := 1; attempt <= 3; attempt++ {
+		j := due()
+		if before := get(); before.ServingRevision != j.revision {
+			t.Fatal("refresh withdrew verified route", before)
+		}
+		if err := s.finishPublicProbe(ctx, *j, relayprobe.Result{State: "failed", Detail: "timeout", Source: "external"}); err != nil {
+			t.Fatal(err)
+		}
+		got := get()
+		if attempt < 3 && got.ServingRevision != j.revision || attempt == 3 && got.Reason != "public_failed" {
+			t.Fatalf("attempt %d: %+v", attempt, got)
+		}
+	}
+	j := due()
+	if err := s.finishPublicProbe(ctx, *j, relayprobe.Result{State: "passed", IP: netip.MustParseAddr("93.184.216.34"), Source: "external"}); err != nil || get().ServingRevision != j.revision {
+		t.Fatal("failed route did not recover", err)
+	}
+}

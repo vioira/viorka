@@ -155,7 +155,9 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		DROP TABLE subscription_fetch_counts; DROP TABLE subscription_fetch_coverage;
 		ALTER TABLE nodes DROP COLUMN engine_musl;
 		ALTER TABLE engine_operations DROP COLUMN requires_engine_musl;
-		DELETE FROM schema_migrations WHERE version IN ('0014_subscription_fetch_counts.up.sql','0015_engine_musl.up.sql');
+		ALTER TABLE relay_public_probes DROP COLUMN refresh_failures;
+		DROP INDEX tasks_active_deadline; DROP INDEX tasks_terminal_pruning;
+		DELETE FROM schema_migrations WHERE version>='0014_subscription_fetch_counts.up.sql';
 		INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','fixture'),('member','member',NULL,'member','fixture');
 		INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','member','admin','sub',7890,'fixture','fixture')`); err != nil {
 		t.Fatal(err)
@@ -170,7 +172,7 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		if s.postgres {
 			err = s.migratePostgres(ctx)
 		} else {
-			err = s.migrate(ctx, path)
+			err = s.migrate(ctx, path, true)
 		}
 		if err != nil {
 			t.Fatal(err)

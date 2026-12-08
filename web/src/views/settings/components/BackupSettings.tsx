@@ -14,6 +14,7 @@ import {
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { PasswordField } from '@/components/arc/password-field/password-field';
+import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatBytes } from '@/utils/byte-units';
@@ -22,6 +23,7 @@ import BackupRecords from './BackupRecords';
 import SettingsSection from './SettingsSection';
 export default function BackupSettings() {
   const dialogFormId = useId();
+  const { toast } = useToastStack();
   const session = useOutletContext<Session>();
   const admin = session.user.role === 'admin';
   const [data, setData] = useState<BackupList | null>(null);
@@ -54,15 +56,27 @@ export default function BackupSettings() {
       });
     return () => controller.abort();
   }, [admin, setError]);
-  async function run(action: () => Promise<unknown>, message: string) {
+  async function run<T>(
+    action: () => Promise<T>,
+    message: string,
+    warning?: (result: T) => string | undefined,
+  ) {
     if (busy.current) return false;
     busy.current = true;
     setPending(true);
     setError('');
     setNotice('');
     try {
-      await action();
-      setNotice(message);
+      const result = await action();
+      const detail = warning?.(result);
+      if (detail)
+        toast({
+          id: 'backup-create-partial',
+          type: 'warning',
+          title: message,
+          description: detail,
+        });
+      else setNotice(message);
       setPassword('');
       setOpen(false);
       await reload();
@@ -98,7 +112,13 @@ export default function BackupSettings() {
             variant="secondary"
             disabled={!admin || pending}
             loading={pending}
-            onClick={() => run(() => createBackup(session), '备份已创建并保存。')}
+            onClick={() =>
+              run(
+                () => createBackup(session),
+                '本地备份已保存',
+                (snapshot) => snapshot.error_detail,
+              )
+            }
           >
             <Archive size={16} aria-hidden="true" />
             立即备份

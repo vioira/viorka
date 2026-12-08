@@ -10,9 +10,45 @@ import (
 
 // TCPHistoryPoint is a window snapshot, never an aggregate of overlapping windows.
 type TCPHistoryPoint struct {
-	BucketStart int64 `json:"bucket_start"`
+	recorderVersion uint64                     // Set only for points pending persistence.
+	BucketStart     int64                      `json:"bucket_start"`
+	FirstSample     time.Time                  `json:"-"`
+	Extrema         map[string]TCPProbeExtrema `json:"extrema,omitempty"`
 	v1.TelemetryTCPProbeBatch
 }
+
+// Extrema describe the observed windows, without summing overlapping probes.
+type TCPProbeExtrema struct {
+	MinPing *float64 `json:"min_ping,omitempty"`
+	MaxPing *float64 `json:"max_ping,omitempty"`
+	MaxLoss uint64   `json:"max_loss"`
+}
+
+func (p *TCPHistoryPoint) AddMinute(batch v1.TelemetryTCPProbeBatch) {
+	if p.FirstSample.IsZero() || batch.SampledAt.Before(p.FirstSample) {
+		p.FirstSample = batch.SampledAt
+	}
+	if p.SampledAt.IsZero() || batch.SampledAt.After(p.SampledAt) {
+		p.TelemetryTCPProbeBatch = batch
+	}
+	if p.Extrema == nil {
+		p.Extrema = make(map[string]TCPProbeExtrema)
+	}
+	for _, target := range batch.Targets {
+		ext := p.Extrema[target.Target]
+		if target.Ping >= 0 {
+			if ext.MinPing == nil || target.Ping < *ext.MinPing {
+				ext.MinPing = &target.Ping
+			}
+			if ext.MaxPing == nil || target.Ping > *ext.MaxPing {
+				ext.MaxPing = &target.Ping
+			}
+		}
+		ext.MaxLoss = max(ext.MaxLoss, target.Loss)
+		p.Extrema[target.Target] = ext
+	}
+}
+
 type TCPHistory struct {
 	Start         time.Time         `json:"start"`
 	End           time.Time         `json:"end"`
@@ -41,8 +77,8 @@ func ValidateTCPHistoryRange(start, end, now time.Time, period int) error {
 	return nil
 }
 
-func addTCPHistory(n *NodeHistory, batch *v1.TelemetryTCPProbeBatch) {
-	point := TCPHistoryPoint{BucketStart: batch.SampledAt.UTC().Truncate(time.Minute).Unix(), TelemetryTCPProbeBatch: *batch}
+func addTCPHistory(n *NodeHistory, batch *v1.TelemetryTCPProbeBatch, version uint64) {
+	point := TCPHistoryPoint{recorderVersion: version, BucketStart: batch.SampledAt.UTC().Truncate(time.Minute).Unix(), TelemetryTCPProbeBatch: *batch}
 	point.Targets = make([]*v1.TelemetryTCPProbe, len(batch.Targets))
 	for i, probe := range batch.Targets {
 		copy := *probe

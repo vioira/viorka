@@ -127,6 +127,21 @@ func TestCertificateManagement(t *testing.T) {
 	if d := claimEngine(); d != nil {
 		t.Fatal("engine sent before certificate staging")
 	}
+	// A waiting immutable command must neither consume attempts nor starve
+	// another engine on the same authenticated node.
+	other, err := s.EngineAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.inspect", IdempotencyKey: "inspect-while-staging", Confirm: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dispatch := claimEngine()
+	if dispatch == nil || dispatch.TaskID != other.ID {
+		t.Fatalf("blocked certificate starved inspect: %+v", dispatch)
+	}
+	replyEngine(t, s, dispatch, "installed")
+	blocked, err := s.Task(ctx, task.ID)
+	if err != nil || blocked.Attempt != 0 || blocked.State != "queued" || blocked.BlockedReason != "waiting_certificate_staging" {
+		t.Fatal(blocked, err)
+	}
 	stage, err := s.ClaimCertificate(ctx, "node")
 	if err != nil || stage == nil || stage.CertificateSync == nil || len(stage.CertificateSync.Engines) != 0 || stage.CertificateSync.PrivkeyPem != string(m.Key) {
 		t.Fatal("initial staging", err)

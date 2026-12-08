@@ -2,6 +2,7 @@ import { ArrowRight, RefreshCw } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import {
   latestTCPProbe,
+  type ProbeExtrema,
   type TCPRange,
   tcpHistoryBlocks,
   tcpHistorySlots,
@@ -17,6 +18,7 @@ import InitialSkeleton from '@/components/initial-skeleton';
 import {
   dateTimeFormat,
   metrics,
+  rangeText,
   TCPProbeRow,
   timeFormat,
   valueText,
@@ -200,7 +202,7 @@ export default function TCPProbeQuality({
 export type ProbeChartRow = {
   key: string;
   name: string;
-  slots: { start: number; point?: { ping: number; loss: number } }[];
+  slots: { start: number; point?: { ping: number; loss: number }; extrema?: ProbeExtrema }[];
 };
 
 export const ProbeLineChart = memo(
@@ -243,12 +245,18 @@ export const ProbeLineChart = memo(
           axisLabel: format.format(start * 1000),
           valueLabels: Object.fromEntries(
             rows.map(({ key, slots }) => {
-              const point = slots[index]?.point;
+              const { point, extrema } = slots[index] ?? {};
               return [
                 key,
-                point
-                  ? `${valueText(point, 'ping')}${point.ping >= 0 ? ' ms' : ''}\n丢包率 ${point.loss}%`
-                  : '无采样',
+                [
+                  point
+                    ? `${valueText(point, 'ping')}${point.ping >= 0 ? ' ms' : ''}\n丢包率 ${point.loss}%`
+                    : '无采样',
+                  rangeText(extrema, 'ping'),
+                  rangeText(extrema, 'loss'),
+                ]
+                  .filter(Boolean)
+                  .join('\n'),
               ];
             }),
           ),
@@ -287,7 +295,10 @@ export const ProbeLineChart = memo(
           (slot, slotIndex) =>
             slot.start === other.slots[slotIndex].start &&
             slot.point?.ping === other.slots[slotIndex].point?.ping &&
-            slot.point?.loss === other.slots[slotIndex].point?.loss,
+            slot.point?.loss === other.slots[slotIndex].point?.loss &&
+            slot.extrema?.min_ping === other.slots[slotIndex].extrema?.min_ping &&
+            slot.extrema?.max_ping === other.slots[slotIndex].extrema?.max_ping &&
+            slot.extrema?.max_loss === other.slots[slotIndex].extrema?.max_loss,
         )
       );
     }),

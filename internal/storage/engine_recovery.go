@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"slices"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -88,6 +89,18 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 				old := config.ID
 				config.ID = auth.Random()
 				mapping[old] = config.ID
+				var nameTaken bool
+				if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM outbound_configs WHERE name=?)`, config.Name).Scan(&nameTaken); err != nil {
+					return err
+				}
+				if nameTaken {
+					suffix := "-" + config.ID[:12]
+					for len(config.Name)+len(suffix) > 128 {
+						_, width := utf8.DecodeLastRuneInString(config.Name)
+						config.Name = config.Name[:len(config.Name)-width]
+					}
+					config.Name += suffix
+				}
 				if err = config.Validate(); err != nil {
 					return proxy.ErrInvalid
 				}

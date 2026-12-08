@@ -40,6 +40,7 @@ export default function ReviewDiffDialog({
   onDone,
   onApplyAction,
 }: ReviewDiffDialogProps) {
+  const [submitting, setSubmitting] = useState(false);
   const returnFocus = useRef<HTMLElement | null>(null);
   const [targetCheck, setTargetCheck] = useState('required');
   useEffect(() => {
@@ -54,11 +55,16 @@ export default function ReviewDiffDialog({
     services.some((service) => service.enabled && !service.pending_delete);
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!submitting) onOpenChange(next);
+      }}
+    >
       <DialogContent
         title={`审查并发布 ${engine.name}`}
         className="[--dialog-width:560px]"
-        aria-describedby={undefined}
+        description={`${deletionCount ? `本次将删除 ${deletionCount} 项配置，删除的服务或规则将不再处理流量。` : ''}${relayImpacts.length ? `本次变更将影响 ${relayImpacts.length} 条关联中转线路，相关线路会暂停订阅分发并需重新确认。` : ''}发布 ${engine.name} 已保存草稿，可能重启引擎并影响全部服务。保持停止的引擎不会自动启动。`}
         onOpenAutoFocus={() => {
           returnFocus.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -69,15 +75,16 @@ export default function ReviewDiffDialog({
         }}
         footer={
           <>
-            <Button variant="secondary" onClick={() => onOpenChange(false)}>
+            <Button variant="secondary" disabled={submitting} onClick={() => onOpenChange(false)}>
               取消
             </Button>
             <EngineOperation
               key={targetCheck}
               title="发布配置"
               icon={Send}
-              variant="primary"
-              description={`${deletionCount ? `本次将删除 ${deletionCount} 项配置，删除的服务或规则将不再处理流量。` : ''}${relayImpacts.length ? `本次变更将影响 ${relayImpacts.length} 条关联中转线路，相关线路会暂停订阅分发并需重新确认。` : ''}发布 ${engine.name} 已保存草稿，可能重启引擎并影响全部服务。保持停止的引擎不会自动启动。`}
+              inline
+              onBusyChange={setSubmitting}
+              confirmVariant={deletionCount > 0 ? 'danger' : 'primary'}
               disabled={
                 !online ||
                 !canEdit ||
@@ -200,7 +207,9 @@ export default function ReviewDiffDialog({
               <RadioGroup
                 label="转发目标检查"
                 value={targetCheck}
-                onValueChange={setTargetCheck}
+                onValueChange={(value) => {
+                  if (!submitting) setTargetCheck(value);
+                }}
                 options={[
                   { value: 'required', label: '目标可达时才发布' },
                   {

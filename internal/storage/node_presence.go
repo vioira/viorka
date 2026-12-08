@@ -12,6 +12,10 @@ import (
 // nodes. Selection, state changes and notifications share a transaction so a
 // concurrent heartbeat or settings edit cannot invalidate the decision.
 func (s *Store) ExpireOffline(ctx context.Context, current time.Time) error {
+	due, err := s.presenceDue(ctx, current)
+	if err != nil || !due {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -43,11 +47,57 @@ func (s *Store) ExpireOffline(ctx context.Context, current time.Time) error {
 	for _, id := range nodes {
 		changes = append(changes, realtime.Change{Kind: "node", NodeID: id})
 	}
-	changed, err := offlineRulesDue(ctx, tx, current)
+	changed, err := s.offlineRulesDue(ctx, tx, current)
 	if err != nil {
 		return err
 	}
 	return s.commitAlertEvents(tx, changed, changes...)
+}
+
+// Avoid a write transaction on an idle tick. A positive read is only a hint:
+// ExpireOffline rechecks deadlines and authorization inside the write transaction.
+func (s *Store) presenceDue(ctx context.Context, current time.Time) (bool, error) {
+	var oldest sql.NullString
+	var seconds int
+	var offline bool
+	if err := s.db.QueryRowContext(ctx, `SELECT
+		(SELECT coalesce(last_seen_at,'') FROM nodes WHERE state='online' ORDER BY last_seen_at NULLS FIRST LIMIT 1),
+		coalesce((SELECT heartbeat_timeout_seconds FROM system_settings WHERE id=1),60),
+		EXISTS(SELECT 1 FROM nodes WHERE state='offline' AND (outage_since IS NOT NULL OR offline_alert_since IS NOT NULL))`).Scan(&oldest, &seconds, &offline); err != nil {
+		return false, err
+	}
+	if oldest.Valid && oldest.String < at(current.Add(-time.Duration(seconds)*time.Second)) {
+		return true, nil
+	}
+	if !offline {
+		return false, nil
+	}
+	cached := s.monitoringCache.alerts.Load()
+	if cached == nil {
+		tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+		if err != nil {
+			return false, err
+		}
+		cached, err = s.cachedAlertConfig(ctx, tx)
+		tx.Rollback()
+		if err != nil {
+			return false, err
+		}
+	}
+	for _, rule := range cached.Rules {
+		if !rule.Enabled || rule.Metric != "offline" {
+			continue
+		}
+		_, from, args := dueOfflineRule(rule, current)
+		var due bool
+		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1"+from+")", args...).Scan(&due); err != nil {
+			return false, err
+		}
+		if due {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func updatePresence(ctx context.Context, tx *sql.Tx, query string, args ...any) ([]string, error) {

@@ -120,7 +120,8 @@ export default function MemberWorkspace({
   const [pickerOpen, setPickerOpen] = useState(false);
 
   // Quota editing state
-  const [editingQuota, setEditingQuota] = useState(false);
+  const [quotaVersion, setQuotaVersion] = useState<number | null>(null);
+  const editingQuota = quotaVersion !== null;
   const [subQuotaDraft, setSubQuotaDraft] = useState(() => quotaDraft(member.subscription_quota));
   const [relayQuotaDraft, setRelayQuotaDraft] = useState(() => quotaDraft(member.relay_quota));
 
@@ -130,8 +131,9 @@ export default function MemberWorkspace({
   const [loadingRelays, setLoadingRelays] = useState(false);
 
   // Subscription link & security state
-  const [issuedLink, setIssuedLink] = useState<{
+  const [savedLink, setIssuedLink] = useState<{
     subId: string;
+    version: number;
     url: string;
     formatUrls: Partial<Record<SubscriptionFormat, string>>;
   } | null>(null);
@@ -140,8 +142,24 @@ export default function MemberWorkspace({
   const [showQr, setShowQr] = useState(false);
 
   // Rules & port editing
-  const [ruleIds, setRuleIds] = useState<string[]>(member.subscription?.rule_ids ?? []);
-  const [mihomoPort, setMihomoPort] = useState(String(member.subscription?.mihomo_port ?? 7890));
+  const [rulesDraft, setRulesDraft] = useState<{
+    version: number;
+    ruleIds: string[];
+    mihomoPort: string;
+  } | null>(null);
+  const ruleIds = rulesDraft?.ruleIds ?? member.subscription?.rule_ids ?? [];
+  const mihomoPort = rulesDraft?.mihomoPort ?? String(member.subscription?.mihomo_port ?? 7890);
+  function editRules(patch: { ruleIds?: string[]; mihomoPort?: string }) {
+    const sub = member.subscription;
+    if (!sub) return;
+    const draft = { version: rulesDraft?.version ?? sub.version, ruleIds, mihomoPort, ...patch };
+    setRulesDraft(
+      draft.mihomoPort === String(sub.mihomo_port) &&
+        JSON.stringify(draft.ruleIds) === JSON.stringify(sub.rule_ids)
+        ? null
+        : draft,
+    );
+  }
 
   // Access logs
   const [accessLogs, setAccessLogs] = useState<MemberAccessLog[] | null>(null);
@@ -150,24 +168,26 @@ export default function MemberWorkspace({
   const linkAbortRef = useRef<AbortController | null>(null);
 
   const sub = member.subscription;
+  const issuedLink =
+    sub && !sub.revoked && savedLink?.version === sub.version && savedLink.subId === sub.id
+      ? savedLink
+      : null;
   const hasBatchedGrants = sub?.services.some(
     (service) => service.shared_users && service.engine === 'sing-box',
   );
   const restartImpact = '应用 sing-box 共享授权时，同实例的现有连接会断开。';
 
-  // Reset local form states when switching members or loading a newer server version
+  const quotaConflict = editingQuota && quotaVersion !== member.version;
+  const rulesConflict = !!rulesDraft && rulesDraft.version !== sub?.version;
   useEffect(() => {
-    setEditingQuota(false);
-    setSubQuotaDraft(quotaDraft(member.subscription_quota));
-    setRelayQuotaDraft(quotaDraft(member.relay_quota));
-    setRuleIds(member.subscription?.rule_ids ?? []);
-    setMihomoPort(String(member.subscription?.mihomo_port ?? 7890));
-    setShowQr(false);
-    setSelectedFormat('auto');
-    setIssuedLink((prev) => (prev?.subId === member.subscription?.id ? prev : null));
-    setAccessLogs(null);
-  }, [member]);
-
+    if (quotaConflict || rulesConflict)
+      toast({
+        id: `member-edit-conflict-${member.id}`,
+        type: 'warning',
+        title: '服务器配置已更新，当前草稿已保留',
+        description: '取消编辑并载入最新配置后可继续保存。',
+      });
+  }, [member.id, quotaConflict, rulesConflict, toast]);
   useEffect(
     () => () => {
       accessAbortRef.current?.abort();
@@ -185,8 +205,14 @@ export default function MemberWorkspace({
       try {
         const res = await getMemberSubscriptionLink(member.id, controller.signal);
         if (controller.signal.aborted) return;
-        if (!res.url) throw new Error('订阅链接响应缺少链接。');
-        setIssuedLink({ subId, url: res.url, formatUrls: res.format_urls ?? {} });
+        if (!res.url || res.member.subscription?.id !== subId)
+          throw new Error('订阅链接响应缺少链接。');
+        setIssuedLink({
+          subId,
+          version: res.member.subscription.version,
+          url: res.url,
+          formatUrls: res.format_urls ?? {},
+        });
         return res.url;
       } catch (error) {
         if (!controller.signal.aborted) {
@@ -204,6 +230,7 @@ export default function MemberWorkspace({
     [member.id, toast],
   );
 
+  const lastAccessAt = sub?.last_access?.at;
   const loadAccess = useCallback(async () => {
     accessAbortRef.current?.abort();
     const controller = new AbortController();
@@ -227,16 +254,18 @@ export default function MemberWorkspace({
   }, [member.id, toast]);
 
   useEffect(() => {
-    if (tab === 'security' && sub && !sub.revoked && issuedLink?.subId !== sub.id) {
+    if (tab === 'security' && sub?.id && sub.version > 0 && !sub.revoked && !issuedLink) {
       void loadLink(sub.id);
     }
-  }, [tab, sub, issuedLink?.subId, loadLink]);
+    return () => linkAbortRef.current?.abort();
+  }, [tab, sub?.id, sub?.revoked, sub?.version, issuedLink, loadLink]);
 
   useEffect(() => {
-    if (tab === 'access' && sub && accessLogs === null) {
+    void lastAccessAt;
+    if (tab === 'access' && sub?.id) {
       void loadAccess();
     }
-  }, [tab, sub, accessLogs, loadAccess]);
+  }, [tab, sub?.id, lastAccessAt, loadAccess]);
 
   async function quickCopyLink() {
     if (!sub || sub.revoked || busy) return;
@@ -271,6 +300,7 @@ export default function MemberWorkspace({
       if (res.member.subscription && res.url) {
         setIssuedLink({
           subId: res.member.subscription.id,
+          version: res.member.subscription.version,
           url: res.url,
           formatUrls: res.format_urls ?? {},
         });
@@ -326,18 +356,18 @@ export default function MemberWorkspace({
 
   async function handleSaveQuota(event: React.FormEvent) {
     event.preventDefault();
-    if (busy) return;
+    if (busy || quotaVersion === null || quotaConflict) return;
     setBusy(true);
     try {
       const nextSubQuota = quotaPolicy(subQuotaDraft);
       const nextRelayQuota = quotaPolicy(relayQuotaDraft);
       await saveMemberAllocation(session, member.id, {
-        version: member.version,
+        version: quotaVersion,
         subscription_quota: nextSubQuota,
         relay_quota: nextRelayQuota,
         relay_route_ids: member.relay_route_ids,
       });
-      setEditingQuota(false);
+      setQuotaVersion(null);
       onReloadList();
       toast({
         id: `member-quota-${member.id}`,
@@ -456,7 +486,7 @@ export default function MemberWorkspace({
 
   async function saveRulesAndPort(event: React.FormEvent) {
     event.preventDefault();
-    if (!sub || busy) return;
+    if (!sub || !rulesDraft || rulesConflict || busy) return;
     const port = Number(mihomoPort);
     if (!Number.isInteger(port) || port < 1 || port > 65535 || ruleIds.length === 0) {
       toast({
@@ -478,11 +508,11 @@ export default function MemberWorkspace({
           engine_id,
           service_id,
         })),
-        version: sub.version,
+        version: rulesDraft.version,
       });
+      setRulesDraft(null);
       onUpdated(updated);
       onReloadList();
-      if (!sub.revoked) void loadLink(sub.id);
       toast({ id: 'member-rules-save', type: 'success', title: '分发规则与端口已保存' });
     } catch (error) {
       toast({
@@ -542,8 +572,13 @@ export default function MemberWorkspace({
           confirm.kind === 'rotate-link' ? 'rotate' : 'revoke',
         );
         onUpdated(result.member);
-        if (confirm.kind === 'rotate-link' && result.url) {
-          setIssuedLink({ subId: sub.id, url: result.url, formatUrls: result.format_urls ?? {} });
+        if (confirm.kind === 'rotate-link' && result.url && result.member.subscription) {
+          setIssuedLink({
+            subId: sub.id,
+            version: result.member.subscription.version,
+            url: result.url,
+            formatUrls: result.format_urls ?? {},
+          });
           toast({
             id: 'member-link-rotate',
             type: 'success',
@@ -561,6 +596,7 @@ export default function MemberWorkspace({
         if (result.member.subscription) {
           setIssuedLink({
             subId: result.member.subscription.id,
+            version: result.member.subscription.version,
             url: result.url,
             formatUrls: result.format_urls,
           });
@@ -614,11 +650,6 @@ export default function MemberWorkspace({
         ? issuedLink.url
         : (issuedLink.formatUrls[selectedFormat] ?? `${issuedLink.url}?format=${selectedFormat}`)
       : '';
-
-  const rulesDirty =
-    Boolean(sub) &&
-    (mihomoPort !== String(sub?.mihomo_port ?? 7890) ||
-      JSON.stringify([...ruleIds].sort()) !== JSON.stringify([...(sub?.rule_ids ?? [])].sort()));
 
   const confirmDialogMeta = (() => {
     if (!confirm) return null;
@@ -955,7 +986,7 @@ export default function MemberWorkspace({
                   onClick={() => {
                     setSubQuotaDraft(quotaDraft(member.subscription_quota));
                     setRelayQuotaDraft(quotaDraft(member.relay_quota));
-                    setEditingQuota(true);
+                    setQuotaVersion(member.version);
                   }}
                 >
                   调整额度与有效期
@@ -992,11 +1023,11 @@ export default function MemberWorkspace({
                       size="sm"
                       variant="secondary"
                       disabled={busy}
-                      onClick={() => setEditingQuota(false)}
+                      onClick={() => setQuotaVersion(null)}
                     >
                       取消
                     </Button>
-                    <Button type="submit" size="sm" loading={busy}>
+                    <Button type="submit" size="sm" loading={busy} disabled={quotaConflict}>
                       保存额度设置
                     </Button>
                   </div>
@@ -1305,10 +1336,21 @@ export default function MemberWorkspace({
                     <h3 className="text-(length:--text-sm) font-medium text-foreground">
                       客户端分发规则与端口
                     </h3>
-                    {rulesDirty && (
-                      <Button type="submit" size="sm" loading={busy}>
-                        保存规则与端口
-                      </Button>
+                    {rulesDraft && (
+                      <>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="secondary"
+                          disabled={busy}
+                          onClick={() => setRulesDraft(null)}
+                        >
+                          取消编辑
+                        </Button>
+                        <Button type="submit" size="sm" loading={busy} disabled={rulesConflict}>
+                          保存规则与端口
+                        </Button>
+                      </>
                     )}
                   </div>
                   <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
@@ -1329,11 +1371,12 @@ export default function MemberWorkspace({
                             checked={checked}
                             disabled={!rule.enabled && !checked}
                             onCheckedChange={(next) =>
-                              setRuleIds((prev) =>
-                                next === true
-                                  ? [...prev, rule.id]
-                                  : prev.filter((id) => id !== rule.id),
-                              )
+                              editRules({
+                                ruleIds:
+                                  next === true
+                                    ? [...ruleIds, rule.id]
+                                    : ruleIds.filter((id) => id !== rule.id),
+                              })
                             }
                           />
                         </div>
@@ -1347,7 +1390,7 @@ export default function MemberWorkspace({
                       min={1}
                       max={65535}
                       value={mihomoPort}
-                      onChange={(e) => setMihomoPort(e.target.value)}
+                      onChange={(e) => editRules({ mihomoPort: e.target.value })}
                     />
                   </div>
                 </form>

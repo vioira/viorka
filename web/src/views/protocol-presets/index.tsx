@@ -3,6 +3,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
+  copyProtocolPreset,
+  deleteProtocolPreset,
   isPlainProxy,
   listProtocolPresets,
   type ProtocolPreset,
@@ -11,6 +13,8 @@ import {
 } from '@/api/protocol-presets';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
+import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
+import { Input } from '@/components/arc/input/input';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -46,6 +50,11 @@ export default function ProtocolPresetsPage() {
   const [compat, setCompat] = useState<CompatibilityFilter>('all');
   const [inspecting, setInspecting] = useState<ProtocolPreset | null>(null);
 
+  const [action, setAction] = useState<{ kind: 'copy' | 'delete'; preset: ProtocolPreset } | null>(
+    null,
+  );
+  const [copyName, setCopyName] = useState('');
+  const [saving, setSaving] = useState(false);
   const controller = useRef<AbortController | null>(null);
   const focusRef = useRef<HTMLElement | null>(null);
 
@@ -143,6 +152,31 @@ export default function ProtocolPresetsPage() {
   );
 
   const hasFilter = Boolean(query) || compat !== 'all';
+
+  async function applyAction() {
+    if (!action || saving) return;
+    setSaving(true);
+    try {
+      if (action.kind === 'copy')
+        await copyProtocolPreset(action.preset.id, copyName.trim(), session);
+      else await deleteProtocolPreset(action.preset.id, session);
+      toast({
+        id: 'preset-action-saved',
+        type: 'success',
+        title: action.kind === 'copy' ? '已复制预设' : '已删除预设',
+      });
+      setAction(null);
+      await load();
+    } catch (err) {
+      toast({
+        id: 'preset-action-failed',
+        type: 'error',
+        title: err instanceof Error ? err.message : '操作失败，请刷新列表重试。',
+      });
+    } finally {
+      setSaving(false);
+    }
+  }
 
   function openPresetInspector(preset: ProtocolPreset) {
     focusRef.current =
@@ -294,6 +328,29 @@ export default function ProtocolPresetsPage() {
                     <Pencil size={14} strokeWidth={1.75} aria-hidden="true" />
                     编辑
                   </Button>
+                  {canManage && (
+                    <>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-card-interactive="1"
+                        onClick={() => {
+                          setCopyName(`${row.name} 副本`);
+                          setAction({ kind: 'copy', preset: row.preset });
+                        }}
+                      >
+                        复制
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        data-card-interactive="1"
+                        onClick={() => setAction({ kind: 'delete', preset: row.preset })}
+                      >
+                        删除
+                      </Button>
+                    </>
+                  )}
                   <Button
                     size="sm"
                     variant="ghost"
@@ -321,6 +378,45 @@ export default function ProtocolPresetsPage() {
         )}
       </section>
 
+      <Dialog
+        open={!!action}
+        onOpenChange={(open) => {
+          if (!open && !saving) setAction(null);
+        }}
+      >
+        <DialogContent
+          title={action?.kind === 'copy' ? '复制协议配置' : '删除协议配置'}
+          description={
+            action?.kind === 'delete'
+              ? `删除「${action.preset.config.name}」后将无法再引用此预设。`
+              : undefined
+          }
+          footer={
+            <>
+              <Button variant="secondary" disabled={saving} onClick={() => setAction(null)}>
+                取消
+              </Button>
+              <Button
+                variant={action?.kind === 'delete' ? 'danger' : 'primary'}
+                disabled={saving || (action?.kind === 'copy' && !copyName.trim())}
+                loading={saving}
+                onClick={applyAction}
+              >
+                {action?.kind === 'copy' ? '复制配置' : '删除配置'}
+              </Button>
+            </>
+          }
+        >
+          {action?.kind === 'copy' && (
+            <Input
+              label="副本名称"
+              maxLength={128}
+              value={copyName}
+              onChange={(e) => setCopyName(e.target.value)}
+            />
+          )}
+        </DialogContent>
+      </Dialog>
       <PresetInspectorDrawer
         preset={inspecting}
         canManage={canManage}

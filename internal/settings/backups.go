@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"github.com/vioira/viorka/internal/auth"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -27,14 +28,16 @@ type SnapshotStore interface {
 	AuditSystem(context.Context, string, string, string) error
 }
 type Backup struct {
-	ID        string     `json:"id"`
-	CreatedAt time.Time  `json:"created_at"`
-	Size      int64      `json:"size"`
-	Status    string     `json:"status"`
-	Filename  string     `json:"filename"`
-	Trigger   string     `json:"trigger"`
-	ExpiresAt *time.Time `json:"expires_at"`
-	Remote    *S3Config  `json:"-"`
+	ID           string     `json:"id"`
+	CreatedAt    time.Time  `json:"created_at"`
+	Size         int64      `json:"size"`
+	Status       string     `json:"status"`
+	Filename     string     `json:"filename"`
+	RemoteStatus string     `json:"remote_status,omitempty"`
+	ErrorDetail  string     `json:"error_detail,omitempty"`
+	Trigger      string     `json:"trigger"`
+	ExpiresAt    *time.Time `json:"expires_at"`
+	Remote       *S3Config  `json:"-"`
 }
 type Backups struct {
 	mu       sync.Mutex
@@ -56,46 +59,100 @@ func NewBackups(path string, store SnapshotStore, validate func(context.Context,
 		return nil, fmt.Errorf("backup directory must be private")
 	}
 	b := &Backups{dir: dir, store: store, validate: validate}
-	records, err := b.List()
-	if err != nil {
+	records, err := b.listRecords()
+	if records == nil && err != nil {
 		return nil, err
 	}
+	if err != nil {
+		slog.Warn("some backup records could not be read", "error", err)
+	}
 	for _, record := range records {
-		if record.Status == "running" {
+		switch {
+		case record.RemoteStatus == "uploading":
+			record.RemoteStatus = "unknown"
+			record.ErrorDetail = "上传期间服务重启，请检查 S3 副本"
+		case record.Status == "running":
 			record.Status = "failed"
-			if err = b.record(record); err != nil {
-				return nil, err
+		case record.Remote != nil && record.Status == "failed" && record.RemoteStatus == "" && record.Size > 0:
+			// Older records treated an upload failure as a local failure.
+			info, statErr := os.Lstat(filepath.Join(dir, record.ID+".backup"))
+			if statErr != nil || !info.Mode().IsRegular() || info.Size() != record.Size {
+				continue
 			}
+			record.Status = "succeeded"
+			record.RemoteStatus = "failed"
+			record.ErrorDetail = "S3 上传未确认"
+		default:
+			continue
+		}
+		if err = b.record(record); err != nil {
+			return nil, err
 		}
 	}
 	return b, nil
 }
 func (b *Backups) key() (cipher.AEAD, error) {
-	path := filepath.Join(b.dir, "encryption.key")
-	f, e := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-	if e == nil {
-		key := make([]byte, 32)
-		if _, e = rand.Read(key); e == nil {
-			_, e = f.Write(key)
-		}
-		if e == nil {
-			e = f.Sync()
-		}
-		closeErr := f.Close()
-		if e != nil {
-			return nil, e
-		}
-		if closeErr != nil {
-			return nil, closeErr
-		}
-	} else if !errors.Is(e, os.ErrExist) {
-		return nil, e
+	aead, err := b.readKey()
+	if !errors.Is(err, os.ErrNotExist) {
+		return aead, err
 	}
+	encrypted, err := b.hasEncryptedBackups()
+	if err != nil {
+		return nil, err
+	}
+	if encrypted {
+		return nil, errMissingBackupKey
+	}
+	key := make([]byte, 32)
+	if _, err = rand.Read(key); err != nil {
+		return nil, err
+	}
+	if err = writePrivate(filepath.Join(b.dir, "encryption.key"), key); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	return b.readKey()
+}
+
+var errMissingBackupKey = errors.New("backup encryption key missing; restore the matching encryption.key")
+
+// Inspection and decryption never generate a key. A key can be initialized on
+// the write path only when no backup archive or encrypted remote record exists.
+func (b *Backups) hasEncryptedBackups() (bool, error) {
+	entries, err := os.ReadDir(b.dir)
+	if err != nil {
+		return false, err
+	}
+	for _, entry := range entries {
+		ext := filepath.Ext(entry.Name())
+		switch ext {
+		case ".backup":
+			return true, nil
+		case ".record":
+			id := entry.Name()[:len(entry.Name())-len(ext)]
+			if !backupID.MatchString(id) {
+				continue
+			}
+			record, err := b.readRecordFile(id)
+			if errors.Is(err, auth.ErrNotFound) {
+				continue
+			}
+			if err != nil {
+				return false, fmt.Errorf("cannot verify encrypted backup metadata for %s: %w", id, err)
+			}
+			if record.RemoteConfig != "" {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+func (b *Backups) readKey() (cipher.AEAD, error) {
+	path := filepath.Join(b.dir, "encryption.key")
 	info, e := os.Lstat(path)
 	if e != nil {
 		return nil, e
 	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 {
+	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || info.Size() != 32 {
 		return nil, fmt.Errorf("invalid backup key permissions")
 	}
 	key, e := os.ReadFile(path)
@@ -111,11 +168,22 @@ func (b *Backups) key() (cipher.AEAD, error) {
 	}
 	return cipher.NewGCM(block)
 }
-func (b *Backups) snapshot(ctx context.Context, actor, id string) (Backup, error) {
+func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory bool) (Backup, error) {
 	var e error
 	raw := filepath.Join(b.dir, id+".sqlite")
 	defer os.Remove(raw)
-	if e = b.store.Backup(ctx, raw); e != nil {
+	if excludeHistory {
+		store, ok := b.store.(interface {
+			BackupWithoutHistory(context.Context, string) error
+		})
+		if !ok {
+			return Backup{}, fmt.Errorf("snapshot history exclusion unavailable")
+		}
+		e = store.BackupWithoutHistory(ctx, raw)
+	} else {
+		e = b.store.Backup(ctx, raw)
+	}
+	if e != nil {
 		return Backup{}, e
 	}
 	info, e := os.Stat(raw)
@@ -128,24 +196,21 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string) (Backup, error
 	if e = b.validate(ctx, raw); e != nil {
 		return Backup{}, e
 	}
-	data, e := os.ReadFile(raw)
+	in, e := os.Open(raw)
 	if e != nil {
 		return Backup{}, e
 	}
+	defer in.Close()
 	aead, e := b.key()
 	if e != nil {
 		return Backup{}, e
 	}
-	nonce := make([]byte, aead.NonceSize())
-	if _, e = rand.Read(nonce); e != nil {
-		return Backup{}, e
-	}
-	payload := aead.Seal(nonce, nonce, data, []byte(id))
-	if e = ctx.Err(); e != nil {
-		return Backup{}, e
-	}
 	path := filepath.Join(b.dir, id+".backup")
-	if e = writePrivate(path, payload); e != nil {
+	if e = writePrivateFile(path, func(w io.Writer) error { return encryptBackup(ctx, w, in, aead, id) }); e != nil {
+		return Backup{}, e
+	}
+	info, e = os.Stat(path)
+	if e != nil {
 		return Backup{}, e
 	}
 	if e = b.store.AuditSystem(ctx, actor, "backup.create", id); e != nil {
@@ -153,15 +218,18 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string) (Backup, error
 		return Backup{}, e
 	}
 	t, _ := time.Parse("20060102T150405Z", id[:16])
-	return Backup{ID: id, CreatedAt: t, Size: int64(len(payload))}, nil
+	return Backup{ID: id, CreatedAt: t, Size: info.Size()}, nil
 }
 func writePrivate(path string, data []byte) error {
+	return writePrivateFile(path, func(w io.Writer) error { _, err := w.Write(data); return err })
+}
+func writePrivateFile(path string, write func(io.Writer) error) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".pending-")
 	if e != nil {
 		return e
 	}
 	defer os.Remove(f.Name())
-	if _, e = f.Write(data); e == nil {
+	if e = write(f); e == nil {
 		e = f.Sync()
 	}
 	closeErr := f.Close()
@@ -195,26 +263,19 @@ func (b *Backups) decrypt(ctx context.Context, id, target string) error {
 	if e != nil {
 		return e
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxSnapshot+1024 {
+	if !info.Mode().IsRegular() || info.Size() > maxArchive {
 		return auth.ErrInvalid
 	}
-	data, e := os.ReadFile(path)
+	in, e := os.Open(path)
 	if e != nil {
 		return e
 	}
-	aead, e := b.key()
+	defer in.Close()
+	aead, e := b.readKey()
 	if e != nil {
 		return e
 	}
-	n := aead.NonceSize()
-	if len(data) < n {
-		return auth.ErrInvalid
-	}
-	raw, e := aead.Open(nil, data[:n], data[n:], []byte(id))
-	if e != nil {
-		return auth.ErrInvalid
-	}
-	if e = writePrivate(target, raw); e != nil {
+	if e = writePrivateFile(target, func(w io.Writer) error { return decryptBackup(ctx, w, in, aead, id) }); e != nil {
 		return e
 	}
 	if e = b.validate(ctx, target); e != nil {

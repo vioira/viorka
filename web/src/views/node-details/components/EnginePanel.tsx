@@ -24,6 +24,8 @@ import RelayDiagnostics from '@/views/relay-routes/components/RelayDiagnostics';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
 import ServiceRelays from '@/views/relay-routes/components/ServiceRelays';
+import DraftLeaveGuard from './DraftLeaveGuard';
+import { draftPortConflict } from './draft-port-conflict';
 import EngineConfiguration from './EngineConfiguration';
 import EngineOperation from './EngineOperation';
 import EnginePipeline from './EnginePipeline';
@@ -91,6 +93,7 @@ export default function EnginePanel({
   const [rotating, setRotating] = useState<EngineService | null>(null);
   const rotationFocus = useRef<HTMLElement | null>(null);
   const [selected, setSelected] = useState<EngineService | null>(null);
+  const [editorDirty, setEditorDirty] = useState(false);
   const addServiceTrigger = useRef<HTMLButtonElement>(null);
   const editorFocus = useRef<HTMLElement | null>(null);
   const [connections, setConnections] = useState<Connection[] | null>(null);
@@ -161,6 +164,16 @@ export default function EnginePanel({
   }
 
   function updateService(service: EngineService) {
+    const conflict = draftPortConflict(service, draft.services);
+    if (conflict) {
+      toast({
+        id: 'engine-port-conflict',
+        type: 'error',
+        title: '端口已被草稿占用',
+        description: `请检查服务「${conflict.name}」的监听与公网端口。`,
+      });
+      return;
+    }
     update(
       draft.services.some((item) => item.id === service.id)
         ? draft.services.map((item) => (item.id === service.id ? service : item))
@@ -173,7 +186,7 @@ export default function EnginePanel({
     (editorFocus.current ?? addServiceTrigger.current)?.focus();
   }
 
-  async function save() {
+  async function save(review = false) {
     if (locked.current || !active || !canEdit) return;
     locked.current = true;
     setSaving(true);
@@ -186,6 +199,7 @@ export default function EnginePanel({
         title: '草稿已保存',
       });
       onSaved(saved);
+      if (review) setReviewOpen(true);
     } catch (error) {
       toast({
         id: `draft-${engine.id}`,
@@ -503,11 +517,22 @@ export default function EnginePanel({
       />
 
       {/* 3. Floating Sticky Action Bar for Draft Edits */}
+      {active && (
+        <DraftLeaveGuard
+          dirty={dirty || (selected !== null && editorDirty)}
+          onDiscard={() => {
+            setSelected(null);
+            setDraft(engine.draft);
+            setDirty(false);
+          }}
+        />
+      )}
       <StickyDraftDock
         dirty={active && dirty}
         saving={saving}
         canSave={canEdit}
-        onSave={save}
+        onSave={() => save()}
+        onSaveAndReview={() => save(true)}
         onDiscard={() => {
           setDraft(engine.draft);
           setDirty(false);
@@ -568,6 +593,7 @@ export default function EnginePanel({
           engine={engine.name}
           editing={editingService}
           returnFocus={returnToService}
+          onDirtyChange={setEditorDirty}
           onClose={() => setSelected(null)}
           onSave={updateService}
         />
@@ -580,6 +606,7 @@ export default function EnginePanel({
           service={selected}
           engine={engine.name}
           returnFocus={returnToService}
+          onDirtyChange={setEditorDirty}
           onClose={() => setSelected(null)}
           onSave={updateService}
         />

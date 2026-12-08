@@ -80,7 +80,8 @@ const sharedUserLinks = `SELECT sub.user_id,l.engine_id,l.service_id FROM subscr
  JOIN subscription_service_links l ON l.subscription_id=sub.id AND l.invalidated=0
  JOIN shared_user_services s ON s.engine_id=l.engine_id AND s.service_id=l.service_id
  JOIN engines e ON e.id=s.engine_id AND e.node_id=l.node_id
- JOIN users u ON u.id=sub.user_id AND u.disabled=0 AND u.role='member'`
+ JOIN users u ON u.id=sub.user_id AND u.disabled=0 AND u.role='member'
+ JOIN users owner ON owner.id=sub.owner_id AND owner.disabled=0 AND (owner.role='admin' OR (owner.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants a WHERE a.user_id=owner.id AND a.node_id=e.node_id AND a.can_export=1)))`
 
 func (s *Store) sharedCredential(id string) (string, error) {
 	uid, err := randomServiceUUID()

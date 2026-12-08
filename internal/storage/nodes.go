@@ -129,7 +129,7 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state=CASE WHEN state='restore_pending' THEN state ELSE 'unknown' END,staged_version=0,next_retry_at='',attempts=0,updated_at=? WHERE node_id=? AND active_task_id=''`, now(), node); err != nil {
 		return err
 	}
-	changed, err := recoverOfflineRules(ctx, tx, node, time.Now())
+	changed, err := s.recoverOfflineRules(ctx, tx, node, time.Now())
 	if err != nil {
 		return err
 	}
@@ -184,7 +184,18 @@ func (s *Store) Offline(ctx context.Context, node string) error {
 	return err
 }
 func (s *Store) Recover(ctx context.Context) error {
-	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET agent_management_connected=0 WHERE agent_management_connected=1`); err != nil {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if err = settleFailedEngineTasks(ctx, tx, ""); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET agent_management_connected=0 WHERE agent_management_connected=1`); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
 		return err
 	}
 	return s.ExpireOffline(ctx, time.Now())

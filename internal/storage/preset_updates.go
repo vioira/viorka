@@ -8,8 +8,11 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"net"
 	"net/netip"
+	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -64,6 +67,45 @@ func canonicalCommand(c v1.EngineCommand) string {
 type presetReference struct {
 	id, node, name, state, engine, intent, status, draft string
 	revision, draftVersion                               int64
+}
+
+func presetServiceImpact(prior, next proxy.Service) proxy.PresetServiceImpact {
+	target := func(svc proxy.Service) string {
+		if svc.TargetHost == "" {
+			return ""
+		}
+		return net.JoinHostPort(svc.TargetHost, strconv.Itoa(svc.TargetPort))
+	}
+	return proxy.PresetServiceImpact{ID: prior.ID, Name: prior.Name, PortOverridden: prior.PortOverride != nil,
+		SNIOverridden: prior.SNIOverride != nil, TargetOverridden: prior.TargetOverride != nil, BeforePort: prior.ListenPort, AfterPort: next.ListenPort,
+		BeforeSNI: prior.ServerName, AfterSNI: next.ServerName, BeforeTarget: target(prior), AfterTarget: target(next)}
+}
+
+func validatePresetTarget(ctx context.Context, tx *sql.Tx, t engineTarget, previous []*v1.EngineService) (string, error) {
+	if t.Command.Name == "sing-box" && t.Command.SingboxMetering {
+		if err := guardSingboxListenerChanges(ctx, tx, t.ID, previous, t.Command.Services); err != nil {
+			if errors.Is(err, proxy.ErrConflict) {
+				return "共享入口已绑定协议和加密方式，请为新配置创建独立入口", nil
+			}
+			return "", err
+		}
+	}
+	if t.Command.Validate("engine.apply") != nil {
+		return "引擎配置校验失败，请检查服务参数与凭据模式", nil
+	}
+	for _, svc := range t.Command.Services {
+		if svc.CertificateSource != "panel" {
+			continue
+		}
+		if err := validateTargetCertificate(ctx, tx, t.Node, svc); err != nil {
+			var certErr proxy.CertificateError
+			if errors.As(err, &certErr) {
+				return certErr.Message(), nil
+			}
+			return "", err
+		}
+	}
+	return "", nil
 }
 
 func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string, edit proxy.PresetEdit) (proxy.PresetPreview, []engineTarget, error) {
@@ -178,6 +220,7 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 			fence = append(fence, digestJSON(active))
 		}
 		beforeCommand := canonicalCommand(t.Command)
+		previous := slices.Clone(t.Command.Services)
 		referenced := false
 		for i, service := range t.Draft.Services {
 			impact.SharedServices = append(impact.SharedServices, service.Name)
@@ -186,17 +229,24 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 			}
 			referenced = true
 			next := proxy.ResolvePreset(service, c)
-			impact.Services = append(impact.Services, proxy.PresetServiceImpact{ID: service.ID, Name: service.Name, PortOverridden: service.PortOverride != nil, SNIOverridden: service.SNIOverride != nil, BeforePort: service.ListenPort, AfterPort: next.ListenPort, BeforeSNI: service.ServerName, AfterSNI: next.ServerName})
+			impact.Services = append(impact.Services, presetServiceImpact(service, next))
 			t.Draft.Services[i] = next
 			if impact.DraftOnly {
 				continue
 			}
-			for _, commandService := range t.Command.Services {
+			for idx, current := range t.Command.Services {
+				commandService := *current
 				if commandService.ID != service.ID {
 					continue
 				}
 				if next.Protocol == "shadowsocks" {
-					cred, e := shadowsocksCredential(next.Method, t.Credentials[service.ID])
+					cred := t.Credentials[service.ID]
+					var e error
+					if next.SharedUsers && v1.ShadowsocksKeySize(next.Method) == 0 {
+						cred.Password = ""
+					} else {
+						cred, e = shadowsocksCredential(next.Method, cred)
+					}
 					if e != nil {
 						return preview, nil, e
 					}
@@ -211,6 +261,7 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 				credential := t.Credentials[service.ID]
 				credential.ShortIDs = append([]string{}, c.ShortIDs...)
 				t.Credentials[service.ID] = credential
+				t.Command.Services[idx] = &commandService
 			}
 		}
 		// A preset can be referenced solely by edits not yet published.
@@ -219,7 +270,7 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 			for _, service := range draft.Services {
 				if service.PresetID == id {
 					next := proxy.ResolvePreset(service, c)
-					impact.Services = append(impact.Services, proxy.PresetServiceImpact{ID: service.ID, Name: service.Name, PortOverridden: service.PortOverride != nil, SNIOverridden: service.SNIOverride != nil, BeforePort: service.ListenPort, AfterPort: next.ListenPort, BeforeSNI: service.ServerName, AfterSNI: next.ServerName})
+					impact.Services = append(impact.Services, presetServiceImpact(service, next))
 				}
 			}
 		}
@@ -228,6 +279,10 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 			if issue := proxy.PresetReferenceIssue(r.engine, c); issue != "" {
 				impact.Issue = issue
 				t.Error = "engine_unsupported"
+			} else if issue, e := validatePresetTarget(ctx, tx, t, previous); e != nil {
+				return preview, nil, e
+			} else if issue != "" {
+				impact.Issue, impact.BlocksSave = issue, true
 			} else if err = checkTargetPorts(ctx, tx, t); err != nil {
 				if !errors.Is(err, proxy.ErrConflict) && !errors.Is(err, proxy.ErrInvalid) {
 					return preview, nil, err
@@ -269,6 +324,11 @@ func (s *Store) UpdateProtocolPreset(ctx context.Context, actor, id string, edit
 	}
 	if edit.Confirmation == "" || !hmac.Equal([]byte(edit.Confirmation), []byte(preview.Confirmation)) {
 		return proxy.PresetDetail{}, proxy.ErrPresetStale
+	}
+	for _, impact := range preview.Impacts {
+		if impact.BlocksSave {
+			return proxy.PresetDetail{}, proxy.ErrPresetBlocked
+		}
 	}
 	raw, err := json.Marshal(preview.Config)
 	if err != nil {

@@ -53,7 +53,7 @@ func (s *Store) RetestRelayPublic(ctx context.Context, actor, id string, input p
 		return *q, tx.Commit()
 	}
 	q.ID, q.State, q.Source, q.Detail, q.At, q.Address = auth.Random(), "queued", "", "", "", ""
-	if _, err = tx.ExecContext(ctx, `UPDATE relay_public_probes SET check_id=?,requested_by=?,state='queued',source='',detail='',checked_at='',address='',due_at=?,lease_id='' WHERE route_id=? AND revision=? AND check_id=?`, q.ID, actor, now(), id, input.Revision, input.CheckID); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE relay_public_probes SET check_id=?,requested_by=?,refresh_failures=0,state='queued',source='',detail='',checked_at='',address='',due_at=?,lease_id='' WHERE route_id=? AND revision=? AND check_id=?`, q.ID, actor, now(), id, input.Revision, input.CheckID); err != nil {
 		return empty, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE relay_routes SET confirmed_revision=0 WHERE id=?`, id); err != nil {
@@ -66,6 +66,8 @@ func (s *Store) RetestRelayPublic(ctx context.Context, actor, id string, input p
 }
 
 type publicProbeJob struct {
+	previousState                                     string
+	failures                                          int
 	route, actor, epoch, lease, checkID, node, engine string
 	revision                                          int64
 	target                                            relayprobe.Target
@@ -143,14 +145,14 @@ func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
 	}
 	defer tx.Rollback()
 	j := publicProbeJob{lease: auth.Random()}
-	err = tx.QueryRowContext(ctx, `SELECT q.route_id,q.revision,q.epoch,q.check_id,q.requested_by,e.node_id,e.id
+	err = tx.QueryRowContext(ctx, `SELECT q.route_id,q.revision,q.epoch,q.check_id,q.requested_by,e.node_id,e.id,q.state,q.refresh_failures
  FROM relay_public_probes q JOIN relay_routes r ON r.id=q.route_id AND r.target_revision=q.revision AND r.verify_after=q.epoch
  JOIN engines e ON e.id=r.engine_id JOIN relay_publications p ON p.route_id=r.id AND p.revision=q.revision JOIN tasks t ON t.id=p.task_id
- WHERE q.state IN ('queued','checking') AND q.due_at<=? AND r.deleted=0 AND r.stopped_at='' AND p.operation='publish'
+ WHERE q.due_at<=? AND r.deleted=0 AND r.stopped_at='' AND p.operation='publish'
  AND e.ownership='managed' AND e.name='realm' AND t.state='succeeded' AND (json_extract(t.result_json,'$.engine.status')='running' OR r.quota_apply_revision>q.revision)
  AND r.quota_apply_revision<=e.observed_revision AND NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id)
  AND e.observed_revision>=q.revision AND e.last_absent_revision<q.revision AND e.status='running'
- ORDER BY q.due_at,q.route_id LIMIT 1`, now()).Scan(&j.route, &j.revision, &j.epoch, &j.checkID, &j.actor, &j.node, &j.engine)
+ ORDER BY q.due_at,q.route_id LIMIT 1`, now()).Scan(&j.route, &j.revision, &j.epoch, &j.checkID, &j.actor, &j.node, &j.engine, &j.previousState, &j.failures)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -160,7 +162,7 @@ func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
 	if _, err = tx.ExecContext(ctx, `UPDATE relay_routes SET id=id WHERE id=?`, j.route); err != nil {
 		return nil, err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE relay_public_probes SET state='checking',lease_id=?,due_at=? WHERE route_id=? AND revision=? AND epoch=? AND check_id=? AND state IN ('queued','checking') AND due_at<=?`, j.lease, at(time.Now().Add(30*time.Second)), j.route, j.revision, j.epoch, j.checkID, now())
+	res, err := tx.ExecContext(ctx, `UPDATE relay_public_probes SET state=CASE WHEN state='queued' THEN 'checking' ELSE state END,lease_id=?,due_at=? WHERE route_id=? AND revision=? AND epoch=? AND check_id=? AND state=? AND due_at<=?`, j.lease, at(time.Now().Add(30*time.Second)), j.route, j.revision, j.epoch, j.checkID, j.previousState, now())
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +179,7 @@ func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
 	}
 	if r.TargetRevision != j.revision || !r.CanTestPublic() || r.PublicProbe == nil || r.PublicProbe.ID != j.checkID {
 		// A landing or a restored engine may still be awaiting reconciliation.
-		_, err = tx.ExecContext(ctx, `UPDATE relay_public_probes SET state='queued',lease_id='' WHERE lease_id=? AND route_id=?`, j.lease, j.route)
+		_, err = tx.ExecContext(ctx, `UPDATE relay_public_probes SET state=CASE WHEN state='checking' THEN 'queued' ELSE state END,lease_id='',due_at=? WHERE lease_id=? AND route_id=?`, at(time.Now().Add(time.Minute)), j.lease, j.route)
 		if err != nil {
 			return nil, err
 		}
@@ -207,7 +209,7 @@ func (s *Store) finishPublicProbe(ctx context.Context, j publicProbeJob, result 
 	}
 	var live bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_public_probes q JOIN relay_routes r ON r.id=q.route_id AND r.target_revision=q.revision AND r.verify_after=q.epoch
- WHERE r.id=? AND r.deleted=0 AND r.stopped_at='' AND q.revision=? AND q.epoch=? AND q.state='checking' AND q.check_id=? AND q.lease_id=? AND q.due_at>? AND q.host=? AND q.port=?)`, j.route, j.revision, j.epoch, j.checkID, j.lease, now(), j.target.Endpoint.Host, j.target.Endpoint.Port).Scan(&live)
+ WHERE r.id=? AND r.deleted=0 AND r.stopped_at='' AND q.revision=? AND q.epoch=? AND q.check_id=? AND q.lease_id=? AND q.due_at>? AND q.host=? AND q.port=?)`, j.route, j.revision, j.epoch, j.checkID, j.lease, now(), j.target.Endpoint.Host, j.target.Endpoint.Port).Scan(&live)
 	if err != nil || !live {
 		return err
 	}
@@ -231,11 +233,25 @@ func (s *Store) finishPublicProbe(ctx context.Context, j publicProbeJob, result 
 	return s.storePublicResult(ctx, tx, j, result)
 }
 func (s *Store) storePublicResult(ctx context.Context, tx *sql.Tx, j publicProbeJob, result relayprobe.Result) error {
+	current := time.Now()
+	next := at(current.Add(24 * time.Hour))
+	failures := 0
+	// Keep the last verified result during a periodic check. Authorization
+	// changes fail closed immediately; transient network failures get two retries.
+	if j.previousState == "passed" && result.State != "passed" && result.Detail != "permission_lost" && result.Detail != "target_not_authorized" {
+		failures = min(j.failures+1, 3)
+		if failures < 3 {
+			if _, err := tx.ExecContext(ctx, `UPDATE relay_public_probes SET refresh_failures=?,due_at=?,detail=?,lease_id='' WHERE route_id=? AND revision=? AND epoch=? AND lease_id=?`, failures, at(current.Add(15*time.Minute)), result.Detail, j.route, j.revision, j.epoch, j.lease); err != nil {
+				return err
+			}
+			return s.commitChanges(tx, realtime.Change{Kind: "engines", NodeID: j.node, EngineID: j.engine})
+		}
+	}
 	address := ""
 	if result.State == "passed" {
 		address = result.IP.String()
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE relay_public_probes SET state=?,detail=?,source=?,address=?,checked_at=?,lease_id='' WHERE route_id=? AND revision=? AND epoch=? AND lease_id=?`, result.State, result.Detail, result.Source, address, now(), j.route, j.revision, j.epoch, j.lease); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE relay_public_probes SET state=?,detail=?,source=?,address=?,checked_at=?,due_at=?,refresh_failures=?,lease_id='' WHERE route_id=? AND revision=? AND epoch=? AND lease_id=?`, result.State, result.Detail, result.Source, address, at(current), next, failures, j.route, j.revision, j.epoch, j.lease); err != nil {
 		return err
 	}
 	var confirmed int64

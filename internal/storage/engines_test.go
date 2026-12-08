@@ -365,6 +365,14 @@ func TestEngineCredentialRotationCannotBeUndoneByRestore(t *testing.T) {
 	if restore.Engine.Services[0].PrivateKey != current {
 		t.Fatal("restore revived revoked key")
 	}
+	replyEngine(t, s, restore, "running")
+	if _, err = s.db.Exec(`UPDATE engines SET last_absent_revision=? WHERE id='sing'`, rotation.Engine.Revision); err != nil {
+		t.Fatal(err)
+	}
+	e = engineAt(t, s, "sing")
+	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "restore-after-reinstall", RestorePrevious: true, Confirm: true}); !errors.Is(err, proxy.ErrConflict) {
+		t.Fatal("restored across installation generations", err)
+	}
 }
 func TestEngineCipherBindsResourceAndDetectsTampering(t *testing.T) {
 	s := engineFixture(t)

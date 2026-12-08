@@ -8,7 +8,8 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 
 - `node_public_addresses` 记录 Agent 上报的公网 IPv4 和 IPv6 观测。
 - `port_allocations`：记录 `(public_host, public_port) -> (private_host, private_port)` 的 `tcp`/`udp` 映射、归属（`provider` / `node` / `manual`）与状态（`assigned` / `active` / `inactive`）。
-- **当前范围说明**：`port_allocations` 当前**尚未提供独立 REST CRUD 接口**，主要用于托管中转发布时核对同一传输协议的服务商端口映射与公网探测目标授权；服务商公网映射视为只读，Agent 不修改云商端口转发。
+- 管理员在节点详情「端口池」登记服务商已配置的映射。列表与创建使用 `GET/POST /api/v1/nodes/{nodeId}/port-allocations`，更新和删除使用 `PUT/DELETE .../port-allocations/{id}`。`POST .../port-allocations/import` 接受起始公网和节点端口及 `count`（1–256），任一端口冲突时整段回滚。停用或删除映射后，订阅导出会重新核对线路当前的公网授权。
+- 具备节点管理权的操作员或管理员可通过 `GET /api/v1/nodes/{nodeId}/available-ports` 分页选择可用映射。服务编辑器填入公网端点和节点监听端点，草稿保存与发布仍会分别复核冲突。
 
 ## 托管 Realm 单跳线路
 
@@ -17,7 +18,7 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 | 落地协议 | Realm 转发 | 公网可达性检查 |
 | --- | --- | --- |
 | VLESS REALITY、Shadowsocks、SOCKS5、HTTP | TCP | TCP 建连 |
-| Hysteria2、TUIC v5 | UDP，入口 Agent 须支持 `engine.relay.udp.v1` | Panel 从独立网络验证 QUIC 版本协商响应 |
+| Hysteria2、TUIC v5 | UDP，入口 Agent 须支持 `engine.relay.udp.v1` | Panel 或外部探测程序从独立网络验证 QUIC 版本协商响应 |
 
 - **不支持多跳中转**：落地校验明确拒绝 `realm` 引擎，且禁止入口引擎与落地引擎为同一实例。
 - **规则保护**：托管中转写入 Realm 的转发规则受 `protectRelayRules` 保护，禁止通过普通 Realm 草稿接口直接修改或删除。
@@ -37,7 +38,7 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 | 发布新修订 | 暂停该线路分发，直到 Realm 确认运行且对应传输协议的公网探测通过 |
 | 已确认运行且公网探测通过 | 输出入口公网地址和端口，保留落地协议、凭据以及该协议使用的 TLS 或 REALITY 参数 |
 | 入口单次周期拨号超时或管理连接离线 | 若配置指纹仍匹配，保留已确认版本并标记观测状态（公网记录超 24 小时标记过期） |
-| 发起公网重测 / 停用 / 落地变更 / 探测失败 | 立即从订阅输出中排除，直至新检测通过或问题解除 |
+| 手动发起公网重测 / 停用 / 落地变更 / 初次探测失败 | 立即从订阅输出中排除，直至新检测通过或问题解除 |
 | 同端口切换落地但发布失败 | 仅当入口确认保留或回滚至旧配置，且映射、监听、规则、落地指纹与旧验证全部一致时恢复旧版输出 |
 | 备份恢复 | 隔离并吊销旧订阅，待入口与落地完成恢复核对并取得恢复后的新公网探测成功结果后恢复资格 |
 
@@ -62,6 +63,7 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 ### 2. Panel 侧公网探测（`internal/relayprobe`）
 
 - 后台 `RunRelayPublicProbes` 每秒扫描 `relay_public_probes`（30 秒持久租约，进程中断后自动重新领取），仅在对应 Realm 成功应用并运行时执行；也可通过 `POST /api/v1/relays/{id}/public-probe` 手动重测。
+- 运行中的线路每 24 小时自动复测一次。周期复测期间保留前次通过结果；网络或探测点异常时隔 15 分钟重试，连续 3 次失败后暂停订阅分发。授权撤销或映射变化立即阻断分发。暂停后仍按日复测。
 - **目标防 SSRF 授权**：公网端点须存在 `relay_public_bindings` 记录，且满足：
   - `port_allocations` 存在与线路传输协议匹配的公私端口映射；或
   - VPS 节点直连同端口，或由管理员在发布时显式授权探测节点上报公网 IP 上的指定端口（既有分配记录优先）。

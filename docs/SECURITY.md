@@ -37,7 +37,7 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 
 - **安全响应头**：全站响应设置 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`、`Cache-Control: no-store`。
 - **请求时限与体积上限**：普通请求超时 10 秒（备份操作 3 分钟，流式/WS 独立控制）；HTTP 服务器设置 `ReadHeaderTimeout=5s`、`IdleTimeout=60s`、`MaxHeaderBytes=16 KiB`、`TLS MinVersion=1.2`。JSON 解码强制 `application/json`、`DisallowUnknownFields()` 并拒绝尾随内容；请求体默认上限 `16 KiB`（模板 `1 MiB`、Agent 注册 `3 MiB`、引擎草稿 `8 MiB`）。
-- **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅拉取与成员门户读取共用全局限流 `600 req/min`。
+- **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅下载、门户与单链导出使用令牌桶。来源 IP 每分钟 120 次，无效令牌的 404 响应每 IP 每分钟 12 次，有效令牌每分钟 60 次。全局每分钟最多准入 1800 次令牌检查和 600 次有效请求。
 - **公开与匿名入口**。健康检查、OpenAPI 文档、登录/邀请/Passkey 登录、Agent 引导、公开状态页（默认关闭）及带 Bearer 令牌的订阅和成员门户接口无须会话 Cookie。其余 `/api/v1/*` 默认拒绝未认证访问。
 
 ## Agent 身份、会话与吊销
@@ -56,5 +56,10 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 ## 沙箱与防 SSRF 边界
 
 - **订阅模板 JavaScript（Goja）**：严格模式执行，无文件系统/网络/进程/宿主对象绑定，强制 100 ms 超时、128 层调用栈上限、16 KiB 脚本上限与 2 MiB 输出上限。
-- **中转公网探测**：仅允许探测经 `relay_public_bindings` 与 `port_allocations`/节点上报公网 IP 授权的目标；拒绝私网、保留段、本地网段及内部域名后缀；外部 HTTPS CONNECT 代理仅接收 Panel 核准后的数字 IP 与端口。
+- **中转公网探测**：仅允许探测经 `relay_public_bindings` 与 `port_allocations`/节点上报公网 IP 授权的目标；拒绝私网、保留段、本地网段及内部域名后缀；外部 HTTPS 探测点仅接收 Panel 核准后的数字 IP 与端口；`cmd/relay-probe` 独立复核凭证、端点白名单与本机网段，执行固定 TCP 握手或 QUIC 版本协商。
 - **外部 HTTP 客户端**：IPinfo、Frankfurter 汇率、GitHub Releases、Telegram/Bark 投递与 S3 上传均配置明确超时与响应体上限，且在关键路径禁用 HTTP 重定向。
+
+
+## 节点引擎授权
+
+管理员可在团队成员详情或节点设置的安全分区管理节点授权。节点维度使用 `GET /api/v1/nodes/{id}/engine-access`，成员维度使用 `GET /api/v1/users/{id}/engine-access`。提交 `PUT /api/v1/nodes/{id}/engine-access` 授予查看权限，可单独启用凭据导出，操作员还可启用引擎管理。普通订阅用户无法获得节点授权。使用 `DELETE /api/v1/users/{id}/engine-access/{nodeId}` 或 `DELETE /api/v1/nodes/{id}/engine-access/{userId}` 可彻底收回该授权。授予和撤销会记录目标用户与节点。

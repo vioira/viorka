@@ -16,6 +16,7 @@ import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import EngineAccess from '@/components/engine-access';
 import type { useCategoryCatalog } from '@/components/node-classification';
 import { type TCPProbeRow, tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
@@ -27,6 +28,7 @@ import TrafficSettingsFields, {
   trafficValues,
 } from '@/views/nodes/components/TrafficSettingsFields';
 import { AgentUpdates } from './AgentUpdates';
+import DraftLeaveGuard from './DraftLeaveGuard';
 import NodeBillingSettings from './NodeBillingSettings';
 import NodeIdentitySettings from './NodeIdentitySettings';
 import NodeMonitoringSettings, { timingFields } from './NodeMonitoringSettings';
@@ -560,6 +562,7 @@ export default function NodeSettings({
 
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
+      {active && dirtySections.length > 0 && <DraftLeaveGuard onDiscard={discard} />}
       {/* Sub-navigation: Horizontal pills on mobile, Sticky vertical rail on desktop */}
       <aside
         aria-label="设置分类"
@@ -836,14 +839,17 @@ export default function NodeSettings({
         </form>
 
         {section === 'security' && admin && node && (
-          <NodeDangerZone node={node} session={session} onChanged={onChanged} />
+          <>
+            <EngineAccess key={id} id={id} session={session} scope="nodes" />
+            <NodeDangerZone node={node} session={session} onChanged={onChanged} />
+          </>
         )}
 
         {/* Content-Aligned Sticky Dirty Save Bar */}
         {active && admin && dirtySections.length > 0 && (
           <aside
             aria-label="未保存设置提示"
-            className="sticky bottom-4 z-10 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating)"
+            className="sticky bottom-[calc(var(--mobile-dock-offset,0px)+1rem)] z-10 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating)"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="size-2 shrink-0 rounded-full bg-warning" />

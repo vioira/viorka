@@ -102,12 +102,24 @@ func (s *Store) openPayload(aad, encoded string) ([]byte, error) {
 
 // A database may predate these tables. Check for encrypted rows before
 // creating a replacement key, including on the first open after an upgrade.
-func checkSecretTables(ctx context.Context, db *sql.DB, tableQuery string) error {
-	for _, check := range []struct{ table, query, name string }{
-		{"alert_channels", "SELECT EXISTS(SELECT 1 FROM alert_channels WHERE secret_encrypted!='')", "notification"},
-		{"shared_user_grants", "SELECT EXISTS(SELECT 1 FROM shared_user_grants WHERE credential_encrypted!='')", "shared grant"},
-		{"config_revisions", "SELECT EXISTS(SELECT 1 FROM config_revisions WHERE resource_kind='shared_user' AND desired_json!='')", "shared grant revision"},
-		{"certificate_versions", "SELECT EXISTS(SELECT 1 FROM certificate_versions WHERE privkey_encrypted!='')", "certificate"},
+func checkAllEncryptedTables(ctx context.Context, db *sql.DB, tableQuery string) error {
+	for _, check := range []struct{ table, predicate, name string }{
+		{"alert_channels", "secret_encrypted!=''", "notification"},
+		{"shared_user_grants", "credential_encrypted!=''", "shared grant"},
+		{"config_revisions", "resource_kind IN ('engine','shared_user') AND desired_json!=''", "configuration revision"},
+		{"certificate_versions", "privkey_encrypted!=''", "certificate"},
+		{"node_registration_tokens", "token_encrypted!=''", "registration token"},
+		{"engine_credentials", "encrypted!=''", "engine"},
+		{"engine_operations", "command_encrypted!='' OR credential_encrypted!=''", "engine"},
+		{"engine_targets", "command_encrypted!='' OR credential_encrypted!=''", "engine"},
+		{"engine_recovery_metadata", "snapshot_encrypted!=''", "engine recovery"},
+		{"managed_engine_recoveries", "snapshot_encrypted!=''", "managed recovery"},
+		{"outbound_configs", "config_encrypted!=''", "outbound"},
+		{"backup_policy", "secret_encrypted!=''", "backup policy"},
+		{"subscriptions", "token_encrypted!=''", "subscription"},
+		{"subscription_restore_engines", "observed_encrypted!=''", "subscription recovery"},
+		{"singbox_user_jobs", "command_encrypted!=''", "shared user job"},
+		{"tasks", "json_extract(result_json,'$.configuration_encrypted')!='' OR json_extract(result_json,'$.recovery_encrypted')!=''", "task result"},
 	} {
 		var exists bool
 		if err := db.QueryRowContext(ctx, tableQuery, check.table).Scan(&exists); err != nil {
@@ -117,7 +129,7 @@ func checkSecretTables(ctx context.Context, db *sql.DB, tableQuery string) error
 			continue
 		}
 		var encrypted bool
-		if err := db.QueryRowContext(ctx, check.query).Scan(&encrypted); err != nil {
+		if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM "+check.table+" WHERE "+check.predicate+")").Scan(&encrypted); err != nil {
 			return err
 		}
 		if encrypted {

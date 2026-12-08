@@ -199,3 +199,101 @@ func TestBackupPolicySecretPreservationAndRecordEncryption(t *testing.T) {
 		}
 	}
 }
+
+func TestUnreadableBackupRecordIsIsolated(t *testing.T) {
+	b, store := testBackups(t)
+	ctx := t.Context()
+	store.policy.MaxCopies = 1
+	first, err := b.Create(ctx, "manual")
+	if err != nil {
+		t.Fatal(err)
+	}
+	damaged := time.Now().Add(-time.Hour).UTC().Format("20060102T150405Z") + "-" + strings.Repeat("a", 64)
+	if err = os.WriteFile(filepath.Join(b.dir, damaged+".record"), []byte("{"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	restarted, err := NewBackups(strings.TrimSuffix(b.dir, ".backups"), store, b.validate)
+	if err != nil {
+		t.Fatal("startup blocked", err)
+	}
+	list, err := restarted.List()
+	if err != nil || len(list) != 2 || list[1].Status != "unreadable" || list[1].ID != damaged {
+		t.Fatal(list, err)
+	}
+	f, err := restarted.Download(first.ID)
+	if err != nil {
+		t.Fatal("healthy archive unavailable", err)
+	}
+	f.Close()
+	if _, err = restarted.Download(damaged); err == nil {
+		t.Fatal("damaged record enabled download")
+	}
+	second, err := restarted.Create(ctx, "manual")
+	if err != nil {
+		t.Fatal("damaged record blocked new backup", err)
+	}
+	if _, err = restarted.Download(first.ID); !errors.Is(err, auth.ErrNotFound) {
+		t.Fatal("retention blocked", err)
+	}
+	f, err = restarted.Download(second.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if _, err = os.Stat(filepath.Join(b.dir, damaged+".record")); err != nil {
+		t.Fatal("retention removed unreadable record", err)
+	}
+}
+
+func TestBackupKeyCannotBeReplacedOverCiphertext(t *testing.T) {
+	for _, table := range []string{"archive", "remote_record"} {
+		t.Run(table, func(t *testing.T) {
+			b, store := testBackups(t)
+			ctx := t.Context()
+			v, err := b.Create(ctx, "manual")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if table == "remote_record" {
+				v.Remote = &S3Config{Bucket: "archive", SecretKey: "test-secret"}
+				if err = b.record(v); err != nil {
+					t.Fatal(err)
+				}
+				if err = os.Remove(filepath.Join(b.dir, v.ID+".backup")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			path := filepath.Join(b.dir, "encryption.key")
+			key, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = os.Remove(path); err != nil {
+				t.Fatal(err)
+			}
+			restarted, err := NewBackups(strings.TrimSuffix(b.dir, ".backups"), store, b.validate)
+			if err != nil {
+				t.Fatal("unable to start with backup key missing", err)
+			}
+			if _, err = restarted.Create(ctx, "manual"); !errors.Is(err, errMissingBackupKey) {
+				t.Fatal("expected missing key", err)
+			}
+			if err = restarted.Prune(); !errors.Is(err, errMissingBackupKey) {
+				t.Fatal("expected missing key", err)
+			}
+			if _, err = os.Stat(path); !os.IsNotExist(err) {
+				t.Fatal("created replacement key", err)
+			}
+			if err = os.WriteFile(path, key, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if table == "archive" {
+				if err = restarted.PrepareRestore(ctx, "manual", v.ID); err != nil {
+					t.Fatal("original key could not restore archive", err)
+				}
+			} else if r, err := restarted.readRecord(v.ID); err != nil || r.Remote.SecretKey != "test-secret" {
+				t.Fatal("original key could not recover remote record", err)
+			}
+		})
+	}
+}

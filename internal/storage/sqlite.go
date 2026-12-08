@@ -19,11 +19,11 @@ import (
 )
 
 type Store struct {
+	monitoringCache       monitoringCache
 	engineReleaseResolver atomic.Pointer[engineReleaseResolver]
 	certificateDir        string
 	certificateScanMu     sync.Mutex
 	relayProbeCursor      atomic.Pointer[string]
-	hasMetricRules        atomic.Bool
 	alertConfigMu         sync.Mutex
 	alertReadings         alertReadingCache
 
@@ -64,25 +64,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	db.SetMaxOpenConns(1)
 	if _, keyErr := os.Lstat(absolute + ".engine-key"); os.IsNotExist(keyErr) {
-		if e := checkSecretTables(ctx, db, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)"); e != nil {
+		if e := checkAllEncryptedTables(ctx, db, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?)"); e != nil {
 			db.Close()
 			return nil, e
-		}
-		var tables int
-		if e := db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type='table' AND name='engine_operations'`).Scan(&tables); e != nil {
-			db.Close()
-			return nil, e
-		}
-		if tables > 0 {
-			var encrypted int
-			if e := db.QueryRowContext(ctx, `SELECT count(*) FROM engine_operations`).Scan(&encrypted); e != nil {
-				db.Close()
-				return nil, e
-			}
-			if encrypted > 0 {
-				db.Close()
-				return nil, fmt.Errorf("engine encryption key missing; restore the matching key before opening this database")
-			}
 		}
 	}
 	key, err := loadEngineKey(absolute + ".engine-key")
@@ -91,7 +75,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		return nil, err
 	}
 	s := &Store{db: db, events: realtime.New(), engineKey: key}
-	if err = s.migrate(ctx, absolute); err != nil {
+	if err = s.migrate(ctx, absolute, true); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -104,7 +88,7 @@ func stamp(t time.Time) string                  { return t.UTC().Format(time.RFC
 // Fixed-width UTC is used in comparisons, avoiding fractional-second ordering ambiguity.
 func now() string           { return at(time.Now()) }
 func at(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000000000Z") }
-func (s *Store) migrate(ctx context.Context, path string) error {
+func (s *Store) migrate(ctx context.Context, path string, backupBeforeMigration bool) error {
 	var hasReceipts, hasSchema bool
 	if err := s.db.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='schema_migrations'),
@@ -161,7 +145,7 @@ func (s *Store) migrate(ctx context.Context, path string) error {
 			return fmt.Errorf("database migration receipts are out of order: missing %s", file.Name())
 		}
 	}
-	if hasSchema && len(applied) < len(files) {
+	if backupBeforeMigration && hasSchema && len(applied) < len(files) {
 		if err = s.Backup(ctx, path+".before-"+time.Now().UTC().Format("20060102T150405.000000000")+".bak"); err != nil {
 			return err
 		}
@@ -192,7 +176,7 @@ func (s *Store) migrate(ctx context.Context, path string) error {
 // Backup uses SQLite's consistent online snapshot; the target must not already exist.
 func (s *Store) Backup(ctx context.Context, path string) error {
 	if s.postgres {
-		return s.backupPostgres(ctx, path)
+		return s.backupLogical(ctx, path, false)
 	}
 	if _, err := os.Lstat(path); !os.IsNotExist(err) {
 		return fmt.Errorf("backup target must not exist")

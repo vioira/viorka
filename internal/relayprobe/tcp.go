@@ -36,6 +36,7 @@ type Result struct {
 }
 
 type Checker struct {
+	quic       func(context.Context, string) (string, string)
 	source     string
 	lookup     func(context.Context, string, string) ([]netip.Addr, error)
 	interfaces func() ([]net.Addr, error)
@@ -51,29 +52,41 @@ func New(source, authPath string) (*Checker, error) {
 		}
 		c.source = source
 		c.connect = direct
+		c.quic = checkQUIC
 	default:
 		u, err := url.Parse(source)
 		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" || u.ForceQuery || u.RawQuery != "" || u.Fragment != "" || authPath == "" {
 			return nil, errors.New("relay probe source must be panel or an HTTPS origin with a authorization file")
 		}
-		raw, err := os.ReadFile(authPath)
+		authorization, err := ReadAuthorization(authPath)
 		if err != nil {
-			return nil, errors.New("cannot read relay probe authorization file")
-		}
-		authorization := strings.TrimSpace(string(raw))
-		scheme, credential, _ := strings.Cut(authorization, " ")
-		if (scheme != "Basic" && scheme != "Bearer") || len(credential) == 0 || len(credential) > 4096 || strings.IndexFunc(credential, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-			return nil, errors.New("invalid relay probe authorization")
+			return nil, err
 		}
 		c.source = "external"
 		// No environment proxy, redirects or credentials in a URL. CONNECT is
 		// addressed to the vetted numeric IP, so the probe point never resolves it.
 		transport := &http.Transport{DisableKeepAlives: true, MaxResponseHeaderBytes: 8192}
+		c.quic = func(ctx context.Context, addr string) (string, string) {
+			return requestQUIC(ctx, transport, source, authorization, addr)
+		}
 		c.connect = func(ctx context.Context, addr string) (string, string) {
 			return connectHTTPS(ctx, transport, source, authorization, addr)
 		}
 	}
 	return c, nil
+}
+
+func ReadAuthorization(authPath string) (string, error) {
+	raw, err := os.ReadFile(authPath)
+	if err != nil {
+		return "", errors.New("cannot read relay probe authorization file")
+	}
+	authorization := strings.TrimSpace(string(raw))
+	scheme, credential, _ := strings.Cut(authorization, " ")
+	if (scheme != "Basic" && scheme != "Bearer") || len(credential) == 0 || len(credential) > 4096 || strings.IndexFunc(credential, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
+		return "", errors.New("invalid relay probe authorization")
+	}
+	return authorization, nil
 }
 
 func connectHTTPS(ctx context.Context, transport *http.Transport, source, authorization, addr string) (string, string) {
@@ -144,11 +157,11 @@ func (c *Checker) Check(parent context.Context, t Target) Result {
 	switch t.Transport {
 	case "", "tcp":
 	case "udp":
-		if c.source != "panel" {
+		if c.quic == nil {
 			result.Detail = "udp_source_unsupported"
 			return result
 		}
-		connect = checkQUIC
+		connect = c.quic
 	default:
 		result.Detail = "transport_unsupported"
 		return result

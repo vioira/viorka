@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -22,6 +21,7 @@ type subscriptionRepository interface {
 	SubscriptionRules(context.Context, string) ([]subscription.Rule, error)
 	SaveSubscriptionRule(context.Context, string, string, subscription.RuleEdit) (subscription.Rule, error)
 	DeleteSubscriptionRule(context.Context, string, string, int64) error
+	SubscriptionTokenExists(context.Context, string) (bool, error)
 	FetchSubscription(context.Context, string, string, string, ...map[string]string) (subscription.Rendered, error)
 	PortalGrantLink(context.Context, string, string, string, string) (string, error)
 	MemberPortal(context.Context, string) (auth.MemberPortal, error)
@@ -124,22 +124,6 @@ func subscriptionPage(r *http.Request, maximum int, extras ...string) (int, stri
 		return 0, "", subscription.ErrInvalid
 	}
 	return limit, after, nil
-}
-
-func (a *api) allowSubscription(w http.ResponseWriter) bool {
-	a.subscriptionLimitMu.Lock()
-	defer a.subscriptionLimitMu.Unlock()
-	if time.Since(a.subscriptionStart) >= time.Minute {
-		a.subscriptionStart = time.Now()
-		a.subscriptionCount = 0
-	}
-	a.subscriptionCount++
-	if a.subscriptionCount > 600 {
-		w.Header().Set("Retry-After", "60")
-		fail(w, 429, "subscription_rate_limited", "请求过于频繁，请稍后重试。")
-		return false
-	}
-	return true
 }
 
 func subscriptionBrowserNavigation(r *http.Request) bool {
@@ -369,19 +353,16 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 	routes.handle("GET /api/v1/subscription-links/{token}", "downloadSubscription", "", 200, nil, nil, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
 		w.Header().Add("Vary", "Accept, Sec-Fetch-Mode, Sec-Fetch-Dest")
+		repo, ok := repository(w)
+		if !ok || !a.allowSubscription(w, r, repo) {
+			return
+		}
 		token := r.PathValue("token")
 		if subscriptionBrowserNavigation(r) {
-			if !subscription.ValidToken(token) {
-				subscriptionProblem(w, subscription.ErrNotFound)
-				return
-			}
 			// The portal API authorizes the bearer token. The fragment keeps it
 			// out of the SPA document request and supports reloading the page.
 			w.Header().Set("Location", "/member#token="+token)
 			w.WriteHeader(http.StatusFound)
-			return
-		}
-		if !a.allowSubscription(w) {
 			return
 		}
 		query, err := url.ParseQuery(r.URL.RawQuery)
@@ -400,16 +381,12 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 			}
 		}
 		if err := subscription.ValidateTemplateRequest(subscription.TemplateRequest{UserAgent: r.UserAgent(), Params: params}); err != nil {
-			subscriptionProblem(w, err)
-			return
-		}
-		repo, ok := repository(w)
-		if !ok {
+			a.publicSubscriptionProblem(w, r, err)
 			return
 		}
 		result, err := repo.FetchSubscription(r.Context(), token, r.UserAgent(), query.Get("format"), params)
 		if err != nil {
-			subscriptionProblem(w, err)
+			a.publicSubscriptionProblem(w, r, err)
 			return
 		}
 		w.Header().Set("Content-Type", result.ContentType)
@@ -419,40 +396,34 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 	})
 	routes.handle("GET /api/v1/subscription-links/{token}/grants/{engine_id}/{service_id}/connection", "getPortalGrantLink", "", 200, nil, GrantLinkResponse{}, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
-		if !a.allowSubscription(w) {
-			return
-		}
 		if r.URL.RawQuery != "" {
 			subscriptionProblem(w, subscription.ErrInvalid)
 			return
 		}
 		repo, ok := repository(w)
-		if !ok {
+		if !ok || !a.allowSubscription(w, r, repo) {
 			return
 		}
 		link, err := repo.PortalGrantLink(r.Context(), r.PathValue("token"), r.PathValue("engine_id"), r.PathValue("service_id"), r.UserAgent())
 		if err != nil {
-			subscriptionProblem(w, err)
+			a.publicSubscriptionProblem(w, r, err)
 			return
 		}
 		writeJSON(w, 200, GrantLinkResponse{URL: link})
 	})
 	routes.handle("GET /api/v1/subscription-links/{token}/portal", "getMemberPortal", "", 200, nil, auth.MemberPortal{}, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
-		if !a.allowSubscription(w) {
-			return
-		}
 		if r.URL.RawQuery != "" {
 			subscriptionProblem(w, subscription.ErrInvalid)
 			return
 		}
 		repo, ok := repository(w)
-		if !ok {
+		if !ok || !a.allowSubscription(w, r, repo) {
 			return
 		}
 		portal, err := repo.MemberPortal(r.Context(), r.PathValue("token"))
 		if err != nil {
-			subscriptionProblem(w, err)
+			a.publicSubscriptionProblem(w, r, err)
 			return
 		}
 		origin := a.activeOrigin()

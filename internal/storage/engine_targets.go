@@ -149,21 +149,10 @@ func (s *Store) writeTarget(ctx context.Context, tx *sql.Tx, t engineTarget, rev
 			}
 			continue
 		}
-		var allowed bool
-		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM certificate_node_grants WHERE certificate_id=? AND node_id=?)", svc.CertificateID, t.Node).Scan(&allowed); err != nil {
+		if err := validateTargetCertificate(ctx, tx, t.Node, svc); err != nil {
 			return err
 		}
-		if !allowed {
-			return proxy.CertNotGranted
-		}
-		_, fingerprint, leaf, err := certificateVersionFor(ctx, tx, svc.CertificateID, int64(*svc.CertificateVersion))
-		if err != nil {
-			return err
-		}
-		if fingerprint != svc.CertificateSHA256 || leaf.VerifyHostname(svc.ServerName) != nil {
-			return proxy.CertSNIMismatch
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at) SELECT id,?,target_version,'restore_pending',? FROM certificates WHERE id=? ON CONFLICT(certificate_id,node_id) DO NOTHING`, t.Node, now(), svc.CertificateID); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at) SELECT id,?,target_version,'restore_pending',? FROM certificates WHERE id=? ON CONFLICT(certificate_id,node_id) DO NOTHING`, t.Node, now(), svc.CertificateID); err != nil {
 			return err
 		}
 	}

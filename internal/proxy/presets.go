@@ -226,16 +226,20 @@ type PresetImpact struct {
 	Changed        bool                  `json:"changed"`
 	DraftOnly      bool                  `json:"draft_only"`
 	Issue          string                `json:"issue"`
+	BlocksSave     bool                  `json:"blocks_save"`
 }
 type PresetServiceImpact struct {
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	PortOverridden bool   `json:"port_overridden"`
-	SNIOverridden  bool   `json:"sni_overridden"`
-	BeforePort     int    `json:"before_port"`
-	AfterPort      int    `json:"after_port"`
-	BeforeSNI      string `json:"before_sni"`
-	AfterSNI       string `json:"after_sni"`
+	TargetOverridden bool   `json:"target_overridden"`
+	BeforeTarget     string `json:"before_target"`
+	AfterTarget      string `json:"after_target"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	PortOverridden   bool   `json:"port_overridden"`
+	SNIOverridden    bool   `json:"sni_overridden"`
+	BeforePort       int    `json:"before_port"`
+	AfterPort        int    `json:"after_port"`
+	BeforeSNI        string `json:"before_sni"`
+	AfterSNI         string `json:"after_sni"`
 }
 type PresetPreview struct {
 	Before       PresetConfig   `json:"before"`
@@ -245,4 +249,6 @@ type PresetPreview struct {
 }
 
 var ErrPresetStale = errors.New("protocol preset preview is stale")
+var ErrPresetInUse = errors.New("protocol preset is referenced")
+var ErrPresetBlocked = errors.New("preset update failed validation")
 var ErrPresetLimit = errors.New("too many referenced engines for one update")

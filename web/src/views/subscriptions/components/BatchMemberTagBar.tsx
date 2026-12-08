@@ -82,7 +82,7 @@ export default function BatchMemberTagBar({
     <div
       role="region"
       aria-label="批量订阅用户标签操作"
-      className="sticky bottom-2 z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-panel) border-[1px] border-(--table-row-selected-border) bg-(--table-row-selected) px-4 py-3 shadow-(--shadow-floating) sm:static sm:shadow-none"
+      className="sticky bottom-[calc(var(--mobile-dock-offset,0px)+0.5rem)] z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-panel) border-[1px] border-(--table-row-selected-border) bg-(--table-row-selected) px-4 py-3 shadow-(--shadow-floating) sm:static sm:shadow-none"
     >
       <div className="flex flex-wrap items-center gap-2 text-(length:--text-sm)">
         <span className="font-medium tabular-nums text-foreground">已选择 {count} 位用户</span>

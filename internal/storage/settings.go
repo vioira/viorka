@@ -18,11 +18,14 @@ func (s *Store) InitSettings(ctx context.Context, origin string) error {
 	if e != nil {
 		return e
 	}
-	c, e := readAlertConfig(ctx, s.db)
-	if e == nil {
-		s.refreshMetricRules(c)
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return err
 	}
-	return e
+	defer tx.Rollback()
+	s.monitoringCache.alerts.Store(nil)
+	_, err = s.cachedAlertConfig(ctx, tx)
+	return err
 }
 func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	var v settings.Config

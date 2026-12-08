@@ -31,6 +31,7 @@ export type TaskRecord = {
   updated_at: string;
   deadline_at: string;
   error_code: string;
+  blocked_reason?: string;
   diagnostic?: EngineDiagnostic;
   update_diagnostic?: UpdateDiagnostic;
   result: unknown;

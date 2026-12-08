@@ -54,6 +54,7 @@ export interface EngineRecord {
   last_error?: string;
   sync_state?: string;
   active_task_state?: string;
+  blocked_reason?: string;
   sync_error?: string;
   id: string;
   node_id: string;
@@ -227,6 +228,7 @@ export function engineSyncError(code: string) {
         engine_meter_counters_remaining:
           '节点仍有残留的 sing-box nftables 计量计数器。核对并处理残留后，重试同步。',
         engine_result_unknown: '执行结果未知，请先核对引擎，再重试同步。',
+        task_cancelled: '排队任务已取消，可核对目标后重新同步。',
         deadline_exceeded: '执行超时，请先核对引擎，再重试同步。',
         engine_rollback_failed: '配置回滚失败，请先恢复引擎。',
       } as Record<string, string>
@@ -234,7 +236,10 @@ export function engineSyncError(code: string) {
   );
 }
 
-export function engineTaskStatus(engine: Pick<EngineRecord, 'active_task_state'>) {
+export function engineTaskStatus(
+  engine: Pick<EngineRecord, 'active_task_state' | 'blocked_reason'>,
+) {
+  if (engine.blocked_reason === 'waiting_certificate_staging') return '等待证书暂存';
   const state = engine.active_task_state;
   return state && taskStates[state] ? `任务${taskStates[state]}` : '任务待确认';
 }

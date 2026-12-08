@@ -11,8 +11,10 @@ import { Drawer, DrawerClose, DrawerContent, useDrawerItem } from '@/components/
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import EngineAccess from '@/components/engine-access';
 import { ROLE_DEFINITIONS, ROLE_RADIO_OPTIONS } from '../roles';
 import LocalTimestamp from './LocalTimestamp';
+import SubscriptionOwnership from './SubscriptionOwnership';
 
 function useIsMobileViewport(): boolean {
   const [mobile, setMobile] = useState(false);
@@ -261,6 +263,18 @@ export default function MemberDetailDrawer({
                 </dl>
               </section>
 
+              {open && !isInvited && item.role !== 'admin' && (
+                <EngineAccess
+                  key={item.id}
+                  session={session}
+                  scope="users"
+                  id={item.id}
+                  role={item.role}
+                />
+              )}
+              {open && !isInvited && (
+                <SubscriptionOwnership key={item.id} session={session} account={item} />
+              )}
               <section aria-label="角色分配" className="space-y-3 border-t border-border pt-5">
                 {isInvited ? (
                   <div className="space-y-1.5">

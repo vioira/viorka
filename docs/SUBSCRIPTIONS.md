@@ -30,7 +30,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 ## 令牌、权限与访问记录
 
-- **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载和门户读取共用 **600 req/min** 全局限流，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
+- **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载、门户与单链导出按来源 IP 和有效令牌哈希分别限流，有效请求共用每分钟 600 次的全局额度，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
 - **凭证保管**。64 位十六进制随机 Bearer 令牌以 SHA-256 哈希和 `.engine-key` 密文保存。管理员可通过 `GET /api/v1/members/{id}/subscription/link` 再次复制链接。轮换（`rotate`）或吊销（`revoke`）立即使旧链接失效。客户端已经保存的节点凭据需单独撤销。
 - **实时权限复核**：管理员通过成员工作台管理个人订阅，成员通过自己的门户访问链接。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。
 - **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/members/{id}/subscription/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。门户复制连接链接或打开二维码时，单链请求按 `format=link` 留痕，未通过额度或服务校验的请求也会保留结果。单链访问不计入首页订阅下载次数。
@@ -49,7 +49,8 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 - 管理员为受支持的 Xray 26.x 配置共享 VLESS REALITY 入口，节点须协商 `engine.user.xray.v1`。同一公网地址和端口可分配给多位用户，每个用户在每个服务有独立 UUID。共享服务本身没有可复制的服务级代理链接。
 - 订阅可以选择已保存的共享入口。用户关联后，由管理员发布并启用的服务才具备节点在线开户条件。分发前，Panel 核对节点能力、运行与发布状态、当前授权及确认版本、账户额度、端点和客户端兼容性。
 - **轮换下载链接**在订阅详情中操作。轮换同时使管理端和普通用户的旧链接失效，保留代理凭据和本期用量。**轮换服务凭据**按用户、服务和授权版本提交至 `POST /api/v1/members/{id}/grants/{engine_id}/{service_id}/rotate`。节点确认前，该条目暂停分发。
-- 个人订阅固定归属创建时绑定的成员。取消服务关联和禁用账号会撤销涉及的共享授权。撤销在运行时生效后，旧凭据无法发起新的认证，既有长连接可继续传输。离线节点的实际状态在重连后核对。
+- 普通成员绑定个人订阅。控制台管理员在团队成员详情通过「移交订阅」将管理归属批量移交给其他启用的管理员（`POST /api/v1/users/{id}/subscription-ownership`，请求字段 `recipient_id`）。移除或降级管理员时，在同一事务中将其订阅移交给操作者；若操作者为本人，则选择最早创建的其他启用管理员。移交递增订阅版本并保留现有下载链接。
+- 取消服务关联和禁用账号会撤销涉及的共享授权。撤销在运行时生效后，旧凭据无法发起新的认证，既有长连接可继续传输。离线节点的实际状态在重连后核对。
 
 ### 订阅额度与中转额度
 

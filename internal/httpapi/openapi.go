@@ -74,6 +74,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	if id == "engineAction" {
 		op.Responses["200"] = &huma.Response{Description: "Panel metadata applied; no Agent task created", Content: map[string]*huma.MediaType{"application/json": {Schema: schema(EngineLocalApplyResponse{})}}}
 	}
+	if strings.Contains(path, "{userId}") {
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "userId", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
+	}
 	if strings.Contains(path, "{nodeId}") {
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "nodeId", In: "path", Required: true, Schema: &huma.Schema{Type: "string"}})
 	}
@@ -243,6 +246,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "getSubscriptionRecovery", "checkSubscriptionRecovery", "adoptSubscriptionRecovery", "confirmSubscriptionEndpoint":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
+	case "listPortAllocations", "listAvailablePorts":
+		errors = append(errors, 400, 403, 404)
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 100, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
+	case "updatePortAllocation", "createPortAllocation", "deletePortAllocation", "importPortAllocations":
+		errors = append(errors, 400, 403, 404, 409)
 	case "listRegistrationTokens", "listRegistrationRecords":
 		errors = append(errors, 400, 404)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
@@ -291,7 +299,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 404, 409)
 	case "getCertificate", "setCertificateGrants", "deleteCertificate", "previewCertificateVersion", "uploadCertificateVersion", "createCertificate", "updateCertificateScanner", "runCertificateScan":
 		errors = append(errors, 400, 404, 409)
-	case "listProtocolPresets", "createProtocolPreset", "getProtocolPreset", "previewProtocolPreset", "updateProtocolPreset":
+	case "copyProtocolPreset", "deleteProtocolPreset", "listProtocolPresets", "createProtocolPreset", "getProtocolPreset", "previewProtocolPreset", "updateProtocolPreset":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter."
 		if id == "createProtocolPreset" {
@@ -419,6 +427,8 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "checkSingboxMetering":
 		errors = append(errors, 400, 404, 409, 429, 504)
 		op.Description += "Requests one management WebSocket reconnect on an idle node and waits up to 20 seconds for a fresh authenticated Agent handshake. Returns the sing-box shared-user capability saved from the new handshake. Running proxy processes continue. Full kernel and permission checks occur when metering is enabled."
+	case "cancelTask", "transferSubscriptionOwnership", "listNodeEngineAccess", "listUserEngineAccess", "removeNodeEngineAccess", "removeUserEngineAccess":
+		errors = append(errors, 400, 404, 409)
 	case "deleteNode":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for observed engines, active relay references or non-engine revisions. Missing nodes return 404."
@@ -441,7 +451,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			&huma.Param{Name: "end", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "target", In: "query", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "period_seconds", In: "query", Schema: &huma.Schema{Type: "integer", Enum: []any{60, 300, 900, 3600}}})
-		op.Description = "Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/7d are 60/300/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Empty buckets are omitted. bucket_start is UTC Unix seconds."
+		op.Description = "Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/7d are 60/300/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Per-target extrema give the minimum and maximum observed latency and maximum window loss. Latency extrema are omitted when no window returned a latency. Empty buckets are omitted. bucket_start is UTC Unix seconds."
 	case "nodeMetricHistory":
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}, Default: "1h"}})

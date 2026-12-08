@@ -20,9 +20,11 @@ export interface Backup {
   id: string;
   created_at: string;
   size: number;
-  status: 'running' | 'succeeded' | 'failed';
+  status: 'running' | 'succeeded' | 'failed' | 'unreadable';
+  remote_status?: 'uploading' | 'succeeded' | 'failed' | 'unknown';
+  error_detail?: string;
   filename: string;
-  trigger: 'manual' | 'scheduled';
+  trigger: 'manual' | 'scheduled' | '';
   expires_at: string | null;
 }
 export interface BackupList {
@@ -106,6 +108,7 @@ export interface BackupPolicy {
   cron: string;
   retention_days: number;
   max_copies: number;
+  exclude_history: boolean;
   s3: {
     enabled: boolean;
     endpoint: string;

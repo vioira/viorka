@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"os"
@@ -38,16 +39,28 @@ func (b *Backups) upload(ctx context.Context, v Backup, credentialsConfig S3Conf
 	defer f.Close()
 	_, err = s3Client(*v.Remote, credentialsConfig).PutObject(ctx, &s3.PutObjectInput{Bucket: aws.String(v.Remote.Bucket), Key: aws.String(objectKey(v)), Body: f, ContentType: aws.String("application/octet-stream")})
 	if err != nil {
-		return fmt.Errorf("S3 backup upload failed: %w", err)
+		return s3BackupError("upload", err)
 	}
 	return nil
 }
 func (b *Backups) deleteRemote(ctx context.Context, v Backup, credentialsConfig S3Config) error {
 	_, err := s3Client(*v.Remote, deletionCredentials(*v.Remote, credentialsConfig)).DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(v.Remote.Bucket), Key: aws.String(objectKey(v))})
 	if err != nil {
-		return fmt.Errorf("S3 backup deletion failed: %w", err)
+		return s3BackupError("delete", err)
 	}
 	return nil
+}
+
+// Service response bodies can echo credentials and must not enter schedule logs.
+func s3BackupError(operation string, err error) error {
+	var response interface{ HTTPStatusCode() int }
+	if errors.As(err, &response) {
+		return fmt.Errorf("S3 %s returned HTTP %d", operation, response.HTTPStatusCode())
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return fmt.Errorf("S3 %s interrupted", operation)
+	}
+	return fmt.Errorf("S3 %s request failed", operation)
 }
 
 // Never send newly configured credentials to a previous storage endpoint.

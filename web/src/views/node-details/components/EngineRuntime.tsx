@@ -158,7 +158,10 @@ export default function EngineRuntime({
           </span>
         )}
         {engine.reenrollment_check === 'mismatch' && session.user.role !== 'viewer' && (
-          <Link className="text-(length:--text-sm) underline" to="/subscriptions?view=recovery">
+          <Link
+            className="text-(length:--text-sm) underline"
+            to={`/subscriptions/recovery?engine=${encodeURIComponent(engine.id)}`}
+          >
             查看配置差异
           </Link>
         )}

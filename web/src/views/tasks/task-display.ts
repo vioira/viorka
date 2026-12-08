@@ -13,8 +13,13 @@ export function taskDuration(task: TaskRecord) {
   return `${Math.floor(seconds / 3600)} 小时 ${Math.floor((seconds % 3600) / 60)} 分`;
 }
 export function taskNote(
-  task: Pick<TaskRecord, 'state' | 'error_code' | 'diagnostic' | 'update_diagnostic'>,
+  task: Pick<
+    TaskRecord,
+    'blocked_reason' | 'state' | 'error_code' | 'diagnostic' | 'update_diagnostic'
+  >,
 ) {
+  if (task.state === 'queued' && task.blocked_reason === 'waiting_certificate_staging')
+    return '等待节点暂存指定版本的证书';
   if (task.state === 'failed') {
     if (task.update_diagnostic) return updateFailureNote(task.update_diagnostic, task.error_code);
     if (task.diagnostic) {

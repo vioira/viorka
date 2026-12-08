@@ -17,6 +17,7 @@ fmt-check:
 build:
 	mkdir -p bin
 	CGO_ENABLED=0 go build -trimpath -o bin/viorka-server ./cmd/server
+	CGO_ENABLED=0 go build -trimpath -o bin/viorka-relay-probe ./cmd/relay-probe
 
 generate-openapi:
 	go run ./cmd/openapi

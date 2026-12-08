@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	auditlog "github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
@@ -100,7 +101,15 @@ func (s *Store) DeleteSession(ctx context.Context, hash string) error {
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: user})
 }
-func audit(ctx context.Context, tx *sql.Tx, actor, action, kind, id string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO audit_logs(id,actor_id,action,resource_type,resource_id,source_ip,created_at) VALUES(?,NULLIF(?,''),?,?,?,NULLIF(?,''),?)`, auth.Random(), actor, action, kind, id, auditlog.SourceIP(ctx), now())
+func audit(ctx context.Context, tx *sql.Tx, actor, action, kind, id string, details ...map[string]any) error {
+	summary := "{}"
+	if len(details) > 0 {
+		raw, err := json.Marshal(details[0])
+		if err != nil {
+			return err
+		}
+		summary = string(raw)
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO audit_logs(id,actor_id,action,resource_type,resource_id,source_ip,summary_json,created_at) VALUES(?,NULLIF(?,''),?,?,?,NULLIF(?,''),?,?)`, auth.Random(), actor, action, kind, id, auditlog.SourceIP(ctx), summary, now())
 	return err
 }

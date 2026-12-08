@@ -340,7 +340,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	if a.Operation == "engine.apply" {
 		if a.RestorePrevious {
 			var history string
-			err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1 OFFSET 1`, id).Scan(&history)
+			err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1 OFFSET 1`, id).Scan(&history)
 			if errors.Is(err, sql.ErrNoRows) {
 				return scheduler.Task{}, proxy.ErrConflict
 			}

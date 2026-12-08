@@ -82,6 +82,7 @@ type Engine struct {
 	SyncErrorMessage       string                      `json:"sync_error_message"`
 	LastError              string                      `json:"last_error"`
 	SyncState              string                      `json:"sync_state"`
+	BlockedReason          string                      `json:"blocked_reason,omitempty"`
 	ActiveTaskState        string                      `json:"active_task_state" doc:"当前未完成引擎任务的真实状态；没有活动任务时为空"`
 	SyncError              string                      `json:"sync_error"`
 	ObservedAt             string                      `json:"observed_at"`
@@ -289,6 +290,14 @@ type Action struct {
 	IdempotencyKey   string `json:"idempotency_key"`
 	Confirm          bool   `json:"confirm"`
 	AllowUnreachable bool   `json:"allow_unreachable"`
+}
+
+type NodeGrant struct {
+	Grant
+	NodeID   string `json:"node_id"`
+	NodeName string `json:"node_name"`
+	Username string `json:"username"`
+	Role     string `json:"role"`
 }
 
 type Grant struct {

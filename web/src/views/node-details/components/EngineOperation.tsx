@@ -9,6 +9,8 @@ export default function EngineOperation({
   title,
   children,
   description,
+  inline = false,
+  onBusyChange,
   disabled,
   disabledReason,
   run,
@@ -32,7 +34,9 @@ export default function EngineOperation({
   confirmVariant?: 'primary' | 'danger';
   title: string;
   icon?: LucideIcon;
-  description: string;
+  description?: string;
+  inline?: boolean;
+  onBusyChange?: (busy: boolean) => void;
   disabled: boolean;
   disabledReason?: string;
   run: (key: string) => Promise<{ id?: string; local_only?: boolean }>;
@@ -58,6 +62,7 @@ export default function EngineOperation({
     if (locked.current || disabled || confirmDisabled) return;
     locked.current = true;
     setBusy(true);
+    onBusyChange?.(true);
     key.current ??= crypto.randomUUID();
     try {
       const result = await run(key.current);
@@ -87,7 +92,22 @@ export default function EngineOperation({
     } finally {
       locked.current = false;
       setBusy(false);
+      onBusyChange?.(false);
     }
+  }
+  if (inline) {
+    return (
+      <Button
+        type="button"
+        variant={confirmVariant}
+        loading={busy}
+        disabled={disabled || confirmDisabled || busy}
+        onClick={() => void execute()}
+      >
+        <Icon size={16} aria-hidden="true" />
+        {title}
+      </Button>
+    );
   }
   const triggerDisabled = disabled || busy;
   const triggerTooltip = triggerDisabled && disabledReason ? disabledReason : '';

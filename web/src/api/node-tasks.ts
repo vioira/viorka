@@ -16,6 +16,7 @@ export type NodeTask = {
   operation_name: string;
   state: string;
   error_code: string;
+  blocked_reason?: string;
   diagnostic?: EngineDiagnostic;
   update_diagnostic?: UpdateDiagnostic;
   result?: unknown;

@@ -9,8 +9,24 @@ import (
 	"github.com/vioira/viorka/internal/alerts"
 )
 
-func offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) (bool, error) {
-	cfg, e := readAlertConfig(ctx, tx)
+func dueOfflineRule(r alerts.Rule, now time.Time) (col string, query string, args []any) {
+	col = "n.outage_since"
+	if r.ID == alerts.Builtin {
+		col = "n.offline_alert_since"
+	}
+	query = " FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE n.state='offline' AND " + col + "<=? AND (coalesce(s.started_ms,0)=0 OR (? > 0 AND s.last_sent_ms<=?))"
+	args = []any{r.ID, at(now.Add(-time.Duration(r.WindowMinutes) * time.Minute)), r.RepeatMinutes, now.Add(-time.Duration(r.RepeatMinutes) * time.Minute).UnixMilli()}
+	if len(r.Nodes) > 0 {
+		query += " AND n.id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(r.Nodes)), ",") + ")"
+		for _, id := range r.Nodes {
+			args = append(args, id)
+		}
+	}
+	return
+}
+
+func (s *Store) offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) (bool, error) {
+	cfg, e := s.cachedAlertConfig(ctx, tx)
 	if e != nil {
 		return false, e
 	}
@@ -23,18 +39,8 @@ func offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) (bool, erro
 		if !r.Enabled || r.Metric != "offline" {
 			continue
 		}
-		col := "n.outage_since"
-		if r.ID == alerts.Builtin {
-			col = "n.offline_alert_since"
-		}
-		query := "SELECT n.id,n.name," + col + " FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE n.state='offline' AND " + col + "<=? AND (coalesce(s.started_ms,0)=0 OR (? > 0 AND s.last_sent_ms<=?))"
-		args := []any{r.ID, at(now.Add(-time.Duration(r.WindowMinutes) * time.Minute)), r.RepeatMinutes, now.Add(-time.Duration(r.RepeatMinutes) * time.Minute).UnixMilli()}
-		if len(r.Nodes) > 0 {
-			query += " AND n.id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(r.Nodes)), ",") + ")"
-			for _, id := range r.Nodes {
-				args = append(args, id)
-			}
-		}
+		col, from, args := dueOfflineRule(r, now)
+		query := "SELECT n.id,n.name," + col + from
 		args = append(args, remaining)
 		rows, e := tx.QueryContext(ctx, query+" ORDER BY "+col+",n.id LIMIT ?", args...)
 		if e != nil {
@@ -61,7 +67,7 @@ func offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) (bool, erro
 			if e != nil {
 				return false, e
 			}
-			sent, e := applyAlert(ctx, tx, cfg, n.id, n.name, alerts.Decision{Rule: r, At: now, High: true, Value: now.Sub(start).Minutes()}, now)
+			sent, e := applyAlert(ctx, tx, cfg.Config, n.id, n.name, alerts.Decision{Rule: r, At: now, High: true, Value: now.Sub(start).Minutes()}, now)
 			if e != nil {
 				return false, e
 			}
@@ -70,8 +76,8 @@ func offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) (bool, erro
 	}
 	return changed, nil
 }
-func recoverOfflineRules(ctx context.Context, tx *sql.Tx, node string, now time.Time) (bool, error) {
-	cfg, e := readAlertConfig(ctx, tx)
+func (s *Store) recoverOfflineRules(ctx context.Context, tx *sql.Tx, node string, now time.Time) (bool, error) {
+	cfg, e := s.cachedAlertConfig(ctx, tx)
 	if e != nil {
 		return false, e
 	}
@@ -93,7 +99,7 @@ func recoverOfflineRules(ctx context.Context, tx *sql.Tx, node string, now time.
 		if sample.UnixMilli() <= last {
 			sample = time.UnixMilli(last + 1)
 		}
-		sent, e := applyAlert(ctx, tx, cfg, node, name, alerts.Decision{Rule: r, At: sample, Normal: true}, now)
+		sent, e := applyAlert(ctx, tx, cfg.Config, node, name, alerts.Decision{Rule: r, At: sample, Normal: true}, now)
 		if e != nil {
 			return false, e
 		}

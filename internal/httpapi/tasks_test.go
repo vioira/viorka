@@ -60,6 +60,12 @@ func TestTaskCenterAPI(t *testing.T) {
 	}
 	expectStatus(t, f.request("GET", "/api/v1/tasks/summary?limit=1", nil, true), 400)
 	expectStatus(t, f.request("GET", "/api/v1/tasks/missing", nil, true), 404)
+	expectStatus(t, f.request("POST", "/api/v1/tasks/"+first.ID+"/cancel", CancelTaskRequest{}, true), 204)
+	cancelled := decodeResponse[TaskResponse](t, f.request("GET", "/api/v1/tasks/"+first.ID, nil, true), 200)
+	if cancelled.State != "cancelled" || cancelled.Attempt != 0 {
+		t.Fatal(cancelled)
+	}
+	expectStatus(t, f.request("POST", "/api/v1/tasks/"+first.ID+"/cancel", CancelTaskRequest{}, true), 409)
 	f.store.Close()
 	for _, path := range []string{"/api/v1/tasks", "/api/v1/tasks/summary", "/api/v1/tasks/" + second.ID} {
 		expectStatus(t, f.request("GET", path, nil, true), 503)

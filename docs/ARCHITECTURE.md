@@ -50,7 +50,7 @@ viorka-agent (节点守护进程)
 | `internal/subscription` | 客户端配置与节点列表渲染、UA 应用规则、模板变量/正则/Goja JS 沙箱、预览/脱敏对比与版本历史 |
 | `internal/alerts` | 规则配置、内存滚动窗口评估、三阶段模板渲染与 Telegram/Bark 投递客户端 |
 | `internal/agentupdate` | 定时轮询 `vioira/viorka-agent` GitHub Release 并为启用自动更新的节点排入 `agent.update` |
-| `internal/relayprobe` | 中转线路公网可达性探测（Panel 支持 TCP 与 QUIC，外部 HTTPS CONNECT 代理支持 TCP） |
+| `internal/relayprobe` | 中转线路公网可达性探测（Panel 与 `cmd/relay-probe` 支持 TCP 和 QUIC，标准 HTTPS CONNECT 代理支持 TCP） |
 | `internal/scheduler` | 通用只读任务服务（`POST /api/v1/nodes/{id}/tasks` 仅允许 `node.inspect`） |
 | `internal/settings` | 系统设置、AES-256-GCM 加密备份、S3 远端副本、定时清理与重启恢复编排 |
 | `internal/audit` | 审计读取接口、来源 IP 上下文传递与 63 项操作中文标签 |

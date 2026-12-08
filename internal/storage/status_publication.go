@@ -14,7 +14,24 @@ import (
 )
 
 func (s *Store) StatusVersion(ctx context.Context) (revision, categories int64, enabled bool, err error) {
-	err = s.db.QueryRowContext(ctx, "SELECT revision,category_revision,enabled FROM status_publication WHERE id=1").Scan(&revision, &categories, &enabled)
+	if err = ctx.Err(); err != nil {
+		return
+	}
+	if v := s.monitoringCache.publication.Load(); v != nil {
+		return v.revision, v.categories, v.enabled, nil
+	}
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return 0, 0, false, err
+	}
+	defer tx.Rollback()
+	if v := s.monitoringCache.publication.Load(); v != nil {
+		return v.revision, v.categories, v.enabled, nil
+	}
+	err = tx.QueryRowContext(ctx, "SELECT revision,category_revision,enabled FROM status_publication WHERE id=1").Scan(&revision, &categories, &enabled)
+	if err == nil {
+		s.monitoringCache.publication.Store(&publicationVersion{revision, categories, enabled})
+	}
 	return
 }
 func (s *Store) StatusPublication(ctx context.Context) (inventory.StatusPublication, error) {

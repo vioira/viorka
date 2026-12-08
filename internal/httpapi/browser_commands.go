@@ -23,11 +23,12 @@ var browserOperations = map[string]bool{
 	"getNode": true, "listNodeTasks": true, "getTask": true, "createTask": true,
 	"listProxyServices": true, "nodeEngineCatalog": true, "refreshNodeEngineCatalog": true, "listEngines": true, "getEngine": true, "getEnginePresence": true,
 	"saveEngineDraft": true, "installEngine": true, "engineAction": true,
-	"engineConnections": true, "retryEngineSync": true, "grantEngineAccess": true,
+	"engineConnections": true, "retryEngineSync": true, "grantEngineAccess": true, "cancelTask": true, "listNodeEngineAccess": true, "listUserEngineAccess": true, "transferSubscriptionOwnership": true, "removeUserEngineAccess": true,
 	"getAgentUpdate": true, "setAgentUpdatePolicy": true, "startAgentUpdate": true,
 	"getTelemetrySettings": true, "getTelemetrySettingsStatus": true, "saveTelemetrySettings": true,
 	"calibrateTraffic": true, "nodeMetricHistory": true, "nodeMetricTrends": true, "nodeTCPProbeHistory": true,
-	"listProtocolPresets": true, "getProtocolPreset": true,
+	"listPortAllocations": true, "listAvailablePorts": true, "createPortAllocation": true, "updatePortAllocation": true, "importPortAllocations": true, "deletePortAllocation": true,
+	"deleteProtocolPreset": true, "copyProtocolPreset": true, "listProtocolPresets": true, "getProtocolPreset": true,
 	"listOutbounds": true, "listTasks": true, "getEngineConfiguration": true, "listSubscriptionRecoveries": true, "getSubscriptionRecovery": true,
 }
 

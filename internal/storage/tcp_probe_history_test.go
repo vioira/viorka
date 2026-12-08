@@ -148,6 +148,10 @@ func TestTCPHistoryPartitionsResolutionAndConstraints(t *testing.T) {
 	if err != nil || len(h.Points) != 2 || h.Points[1].Targets[0].Ping != -1 {
 		t.Fatal("must retain latest unknown, not older success", h, err)
 	}
+	ext := h.Points[1].Extrema["example.com:443"]
+	if ext.MinPing == nil || ext.MaxPing == nil || *ext.MinPing != 50 || *ext.MaxPing != 50 || ext.MaxLoss != 100 {
+		t.Fatalf("earlier latency was dropped by the final lost window: %+v", ext)
+	}
 	bad := after
 	bad.Targets[0].Loss = 101
 	if err = s.SaveTelemetryHistory(ctx, []monitoring.NodeHistory{{Node: "n", TCPProbes: []monitoring.TCPHistoryPoint{bad}}}, boundary); err == nil {

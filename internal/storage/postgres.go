@@ -68,21 +68,8 @@ func OpenPostgres(ctx context.Context, connectionURL, path string) (*Store, erro
 	}
 	keyPath := absolute + ".engine-key"
 	if _, err = os.Lstat(keyPath); os.IsNotExist(err) {
-		if e := checkSecretTables(ctx, db, "SELECT to_regclass(?) IS NOT NULL"); e != nil {
+		if e := checkAllEncryptedTables(ctx, db, "SELECT to_regclass(?) IS NOT NULL"); e != nil {
 			return nil, e
-		}
-		var exists bool
-		if err = db.QueryRowContext(ctx, `SELECT to_regclass('engine_operations') IS NOT NULL`).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if exists {
-			var encrypted bool
-			if err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engine_operations) OR EXISTS(SELECT 1 FROM engine_credentials) OR EXISTS(SELECT 1 FROM engine_targets) OR EXISTS(SELECT 1 FROM outbound_configs) OR EXISTS(SELECT 1 FROM backup_policy WHERE secret_encrypted!='') OR EXISTS(SELECT 1 FROM engine_recovery_metadata) OR EXISTS(SELECT 1 FROM subscription_restore_engines WHERE observed_encrypted!='')`).Scan(&encrypted); err != nil {
-				return nil, err
-			}
-			if encrypted {
-				return nil, fmt.Errorf("engine encryption key missing; restore the matching key before opening this database")
-			}
 		}
 	}
 	key, err := loadEngineKey(keyPath)

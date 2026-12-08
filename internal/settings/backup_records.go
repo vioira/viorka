@@ -6,6 +6,9 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -66,6 +69,14 @@ func (b *Backups) record(v Backup) error {
 	return dir.Sync()
 }
 func (b *Backups) List() ([]Backup, error) {
+	items, err := b.listRecords()
+	if err != nil && items == nil {
+		return nil, err
+	}
+	return items, nil
+}
+func (b *Backups) listRecords() ([]Backup, error) {
+	var failures []error
 	entries, err := os.ReadDir(b.dir)
 	if err != nil {
 		return nil, err
@@ -84,7 +95,9 @@ func (b *Backups) List() ([]Backup, error) {
 			continue
 		}
 		if err != nil {
-			return nil, err
+			failures = append(failures, fmt.Errorf("backup record %s is unreadable", id))
+			timestamp, _ := time.Parse("20060102T150405Z", id[:16])
+			v = Backup{ID: id, CreatedAt: timestamp, Filename: id + ".backup", Status: "unreadable", ErrorDetail: "备份记录无法读取，请核对记录文件与备份加密密钥"}
 		}
 		out = append(out, v)
 	}
@@ -94,28 +107,52 @@ func (b *Backups) List() ([]Backup, error) {
 		}
 		return out[i].CreatedAt.After(out[j].CreatedAt)
 	})
-	return out, nil
+	return out, errors.Join(failures...)
+}
+func (b *Backups) readRecordFile(id string) (backupRecord, error) {
+	var record backupRecord
+	if !backupID.MatchString(id) {
+		return record, auth.ErrInvalid
+	}
+	path := filepath.Join(b.dir, id+".record")
+	info, err := os.Lstat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return record, auth.ErrNotFound
+	}
+	if err != nil {
+		return record, err
+	}
+	const maxRecord = 64 << 10
+	if !info.Mode().IsRegular() || info.Size() > maxRecord {
+		return record, auth.ErrInvalid
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return record, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, maxRecord+1))
+	if err != nil {
+		return record, err
+	}
+	if len(data) > maxRecord {
+		return record, auth.ErrInvalid
+	}
+	if err = json.Unmarshal(data, &record); err != nil {
+		return record, err
+	}
+	if record.ID != id || record.Filename != id+".backup" || record.CreatedAt.IsZero() || (record.Status != "running" && record.Status != "failed" && record.Status != "succeeded") {
+		return record, auth.ErrInvalid
+	}
+	return record, nil
 }
 func (b *Backups) readRecord(id string) (Backup, error) {
-	if !backupID.MatchString(id) {
-		return Backup{}, auth.ErrInvalid
-	}
-	data, err := os.ReadFile(filepath.Join(b.dir, id+".record"))
-	if errors.Is(err, os.ErrNotExist) {
-		return Backup{}, auth.ErrNotFound
-	}
+	r, err := b.readRecordFile(id)
 	if err != nil {
 		return Backup{}, err
 	}
-	var r backupRecord
-	if err = json.Unmarshal(data, &r); err != nil {
-		return Backup{}, err
-	}
-	if r.ID != id {
-		return Backup{}, auth.ErrInvalid
-	}
 	if r.RemoteConfig != "" {
-		aead, err := b.key()
+		aead, err := b.readKey()
 		if err != nil {
 			return Backup{}, err
 		}
@@ -130,6 +167,11 @@ func (b *Backups) readRecord(id string) (Backup, error) {
 		if err = json.Unmarshal(raw, &r.Backup.Remote); err != nil {
 			return Backup{}, err
 		}
+		// Before the separate upload status, a backup with S3 enabled only
+		// succeeded after the object store confirmed the upload.
+		if r.Remote != nil && r.Status == "succeeded" && r.RemoteStatus == "" {
+			r.RemoteStatus = "succeeded"
+		}
 	}
 	return r.Backup, nil
 }
@@ -140,6 +182,9 @@ func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
 	defer b.mu.Unlock()
 	p, err := b.Policy(ctx)
 	if err != nil {
+		return Backup{}, err
+	}
+	if _, err = b.key(); err != nil {
 		return Backup{}, err
 	}
 	now := time.Now().UTC()
@@ -159,20 +204,29 @@ func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
 	if err = b.record(v); err != nil {
 		return v, err
 	}
-	snapshot, err := b.snapshot(ctx, actor, v.ID)
+	snapshot, err := b.snapshot(ctx, actor, v.ID, p.ExcludeHistory)
 	v.Size = snapshot.Size
-	if err == nil && v.Remote != nil {
-		err = b.upload(ctx, v, p.S3)
-	}
-	v.Status = "succeeded"
 	if err != nil {
 		v.Status = "failed"
+		v.ErrorDetail = "本地快照创建失败"
+		return v, errors.Join(err, b.record(v))
+	}
+	v.Status = "succeeded"
+	if v.Remote != nil {
+		v.RemoteStatus = "uploading"
+		if err = b.record(v); err != nil {
+			return v, err
+		}
+		if err = b.upload(ctx, v, p.S3); err != nil {
+			v.RemoteStatus = "failed"
+			v.ErrorDetail = "S3 上传未确认，请检查存储配置与网络"
+			slog.Warn("backup upload failed", "backup", v.ID, "error", err)
+		} else {
+			v.RemoteStatus = "succeeded"
+		}
 	}
 	if recordErr := b.record(v); recordErr != nil {
-		return v, recordErr
-	}
-	if err != nil {
-		return v, err
+		return v, errors.Join(err, recordErr)
 	}
 	if err = b.prune(ctx, p); err != nil {
 		return v, err
@@ -234,26 +288,47 @@ func (b *Backups) Download(id string) (*os.File, error) {
 	return os.Open(path)
 }
 func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
-	list, err := b.List()
-	if err != nil {
-		return err
+	list, scanErr := b.listRecords()
+	if scanErr != nil && list == nil {
+		return scanErr
 	}
 	pending, err := b.Pending()
 	if err != nil {
 		return err
 	}
-	for i, v := range list {
-		if v.ID == pending || v.Status == "running" {
+	var failures []error
+	if _, err := b.readKey(); errors.Is(err, os.ErrNotExist) {
+		encrypted, checkErr := b.hasEncryptedBackups()
+		if checkErr != nil {
+			return checkErr
+		}
+		if encrypted {
+			return errMissingBackupKey
+		}
+	} else if err != nil {
+		return err
+	}
+	localCopies, remoteCopies := 0, 0
+	for _, v := range list {
+		if v.ID == pending || v.Status == "running" || v.Status == "unreadable" {
 			continue
 		}
+		if v.Status == "succeeded" {
+			localCopies++
+		}
+		uploaded := v.Remote != nil && v.RemoteStatus == "succeeded"
+		if uploaded {
+			remoteCopies++
+		}
 		expired := p.RetentionDays > 0 && !time.Now().Before(v.CreatedAt.Add(time.Duration(p.RetentionDays)*24*time.Hour))
-		if expired || (p.MaxCopies > 0 && i >= p.MaxCopies) {
+		overLimit := p.MaxCopies > 0 && localCopies > p.MaxCopies && (!uploaded || remoteCopies > p.MaxCopies)
+		if expired || overLimit {
 			if err = b.remove(ctx, "", v.ID, p); err != nil {
-				return err
+				failures = append(failures, err)
 			}
 		}
 	}
-	return nil
+	return errors.Join(failures...)
 }
 func (b *Backups) Prune() error {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)

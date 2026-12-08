@@ -59,7 +59,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/version
 | `VIORKA_GEOIP_DATABASE` | 空 | 本地 MaxMind GeoLite2/GeoIP2 City `.mmdb` 路径 |
 | `VIORKA_IPINFO_FALLBACK` | `false` | 仅限节点 IP 的 `ipinfo.io/<IP>/json` 在线地区兜底 |
 | `VIORKA_IPINFO_TOKEN` | 空 | 可选 IPinfo Bearer Token |
-| `VIORKA_RELAY_PROBE_SOURCE` | 空 | 中转公网探测点：`panel` 或外网 HTTPS CONNECT 代理地址 |
+| `VIORKA_RELAY_PROBE_SOURCE` | 空 | 中转公网探测点：`panel`、Viorka HTTPS 外部探测程序或 TCP 专用 HTTPS CONNECT 代理地址 |
 | `VIORKA_RELAY_PROBE_AUTH_FILE` | 空 | 外部探测点凭证文件（单行 `Basic ...` 或 `Bearer ...`） |
 
 ## 启动前端开发服务

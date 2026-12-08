@@ -65,25 +65,3 @@ func (s *Store) SaveTelemetryHistoryReplay(ctx context.Context, node, run string
 	}
 	return accepted, duplicates, nil
 }
-
-func loadHistoryReplay(ctx context.Context, reader historyReader, node string, start, end int64) ([]monitoring.Bucket, error) {
-	rows, err := reader.QueryContext(ctx, `SELECT payload FROM metrics_history_replay
-		WHERE node_id=? AND chart_start>=? AND chart_start<? ORDER BY chart_start LIMIT 129`, node, start, end)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var replay []monitoring.Bucket
-	for rows.Next() {
-		var raw string
-		var point v1.TelemetryHistoryBucket
-		if err := rows.Scan(&raw); err != nil {
-			return nil, err
-		}
-		if len(replay) >= 128 || len(raw) > 8192 || json.Unmarshal([]byte(raw), &point) != nil || point.Metrics == nil {
-			return nil, v1.ErrTelemetryPayload
-		}
-		replay = append(replay, monitoring.ProjectHistoryReplay(node, &point))
-	}
-	return replay, rows.Err()
-}

@@ -31,7 +31,9 @@ func (s *TelemetryIngress) receiveHistoryReplay(ctx context.Context, b *telemetr
 		if err := s.recorder.BindRun(batch.NodeID, batch.RunID, now); err != nil {
 			return v1.TelemetryReceipt{}, err
 		}
+		s.live.mu.Lock()
 		b.run = batch.RunID
+		s.live.mu.Unlock()
 	}
 	work, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()

@@ -78,7 +78,8 @@ const publicProbeDetailLabels: Record<string, string> = {
   unreachable: '无法连接到公网入口，请核对公网 IP 或域名可达性。',
   dns: '公网入口域名解析失败，请检查 DNS 记录。',
   target_not_authorized: '入口地址或公网端口映射未获授权，请核对节点资产与配置。',
-  udp_source_unsupported: '当前外部探测点仅支持 TCP，请使用支持 UDP 的 Panel 公网探测点。',
+  udp_source_unsupported:
+    '当前探测点仅支持 TCP，请配置支持 QUIC 验证的外部探测点或独立网络的 Panel。',
   quic_response: '公网入口未返回有效的 QUIC 版本协商响应，请核对 UDP 映射与落地服务。',
   source_missing: 'Panel 尚未配置公网探测点，无法确认外网可达性。',
   source_network: 'Panel 无法确认外网视角，请配置外部探测点。',
@@ -290,7 +291,7 @@ export function relayNextHint(route: RelayRoute): string {
   }
   if (route.reason === 'available') {
     if (!route.online) return '当前保留已确认的订阅输出，但入口 Agent 离线，建议核对节点连接。';
-    if (route.public_stale) return '当前可供订阅，距上次公网验证已超过 24 小时，建议重新检测。';
+    if (route.public_stale) return '当前可供订阅，距上次公网验证已超过 24 小时，等待周期复测。';
     if (route.published && route.published.version !== route.draft.version) {
       return '当前继续使用已发布版本分发，草稿修改需审查发布后生效。';
     }

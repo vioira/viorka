@@ -106,7 +106,7 @@ func checkAuditWriters(t *testing.T, fset *token.FileSet, fn *ast.FuncDecl) {
 		switch fn.Name.Name {
 		case "AuditSystem", "finishCertificate", "saveSubscriptionTemplate", "submitRelay":
 			// The action is supplied by the caller, whose literal argument is checked above.
-		case "rotateSubscriptionTx", "SetMemberDisabled", "createTypedTask":
+		case "createPreset", "rotateSubscriptionTx", "SetMemberDisabled", "createTypedTask":
 			checkAssignedActions(t, fn, "action", "", check)
 		case "queueAgentUpdate":
 			checkAssignedActions(t, fn, "source", "agent.update.", check)

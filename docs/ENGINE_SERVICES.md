@@ -58,6 +58,8 @@ sing-box 的共享开户与按用户计量默认关闭。节点具备 `engine.us
 
   外部 REALITY 握手目标填写主机和端口。点击「检测目标」读取证书可用域名，切换 SNI 时再用该名称验证握手。「域名优选」列出 sb-install 全部内置域名，并发 1–4，每个域名在 443 端口测试三次，按成功次数、成功轮次平均耗时和域名排序。服务从所属节点测，协议配置默认从 Panel 测，也可选择授权的在线节点。上游版本固定在 `scripts/sync_reality_catalog.py`，更新后用 `--check` 核对清单，再同步 Agent 协议。
 - 预设校验器允许记录完整字段，但 `PresetReferenceIssue` 在引擎引用阶段严格阻断未落地的组合，VLESS 仅允许引用 `protocol=vless`、`transport=tcp`、`security=reality`、`site=external`、`fingerprint=chrome`。
+- 管理员或 `operator` 可通过 `POST /api/v1/protocol-presets/{id}/copy` 提交新名称复制配置。复制操作保留来源预设的参数。使用 `DELETE /api/v1/protocol-presets/{id}` 删除时，服务端检查草稿、已发布目标与执行中操作的引用。
+- 预览显示监听端口、SNI 与握手目标的独立覆盖。已发布服务的命令、共享入口模式或集中证书校验失败时，预览在对应引擎显示阻塞原因，保存前须修正。
 - 管理员或 `operator` 更新预设时，先将详情返回的 `base_digest` 与修改后的配置提交到 `POST /api/v1/protocol-presets/{id}/preview`，再携带同一配置、`base_digest` 和预览返回的 `confirmation` 调用 `PUT /api/v1/protocol-presets/{id}`。服务端复核影响范围及操作人对全部关联节点的引擎管理权。
 
 ## 托管引擎恢复（`engine.recovery.v1`）

@@ -28,7 +28,7 @@ func engineAccess(ctx context.Context, q engineQuery, actor, node string, manage
 		}
 		return err
 	}
-	if disabled {
+	if disabled || role == "member" {
 		return proxy.ErrForbidden
 	}
 	if role == "admin" {
@@ -54,12 +54,13 @@ const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FRO
  WHERE r.engine_id=e.id AND r.reason!='restore' AND r.state!='matched'),''),
  coalesce((SELECT coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,'') FROM subscription_restore_engines r LEFT JOIN tasks t ON t.id=r.task_id
  WHERE r.engine_id=e.id AND r.reason!='restore' AND r.state!='matched'),''),
+ coalesce((SELECT t.last_error FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=e.id AND o.active=1 AND t.state='queued' AND t.last_error='waiting_certificate_staging'),''),
  coalesce((SELECT t.state FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id WHERE eo.engine_id=e.id AND eo.active=1 ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),''),coalesce((SELECT json_extract(t.result_json,'$.error_code') FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id WHERE eo.engine_id=e.id ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),''),(CASE WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id AND et.sync_error!='') THEN 'failed' WHEN EXISTS(SELECT 1 FROM engine_operations eo WHERE eo.engine_id=e.id AND eo.active=1) THEN 'syncing' WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id AND et.revision>e.observed_revision) THEN 'pending' WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id) THEN 'synced' ELSE 'unpublished' END),coalesce((SELECT sync_error FROM engine_targets et WHERE et.engine_id=e.id),''),e.observed_at,e.id,e.node_id,e.name,coalesce(e.version,''),e.ownership,e.status,e.run_intent,e.desired_revision,e.observed_revision,coalesce(d.version,0),coalesce(d.services_json,'[]'),coalesce(d.updated_by,''),coalesce(d.updated_at,''),coalesce(d.routing_json,'null'),coalesce((SELECT json_extract(t.result_json,'$.engine.diagnostic.message') FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id JOIN engine_targets et ON et.engine_id=eo.engine_id WHERE eo.engine_id=e.id AND et.sync_error!='' AND json_extract(t.result_json,'$.error_code')=et.sync_error AND (eo.revision=et.revision OR (eo.revision=et.revision-1 AND eo.operation IN ('engine.start','engine.stop'))) ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),''),coalesce((SELECT public_snapshot FROM engine_targets et WHERE et.engine_id=e.id),''),coalesce((SELECT revision FROM engine_targets et WHERE et.engine_id=e.id),0)`
 
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}
@@ -271,6 +272,15 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	if err = proxy.ValidateDraft(e.Name, d); err != nil {
 		return proxy.Draft{}, err
 	}
+	if err = s.lockPublicEndpoints(ctx, tx, d.Services); err != nil {
+		return proxy.Draft{}, err
+	}
+	if err = protectRelayPublicEndpoints(ctx, tx, id, d); err != nil {
+		return proxy.Draft{}, err
+	}
+	if err = checkUDPPublicEndpoints(ctx, tx, id, d); err != nil {
+		return proxy.Draft{}, err
+	}
 	if err = recordSharedModes(ctx, tx, actor, e, d); err != nil {
 		return proxy.Draft{}, err
 	}
@@ -401,22 +411,28 @@ func (s *Store) SetEngineGrant(ctx context.Context, actor, node string, g Engine
 		return err
 	}
 	defer tx.Rollback()
-	var role string
-	if err = tx.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND disabled=0`, actor).Scan(&role); err != nil || role != "admin" {
-		return proxy.ErrForbidden
-	}
-	var exists bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?) AND EXISTS(SELECT 1 FROM users WHERE id=? AND disabled=0)`, node, g.UserID).Scan(&exists); err != nil {
+	if err = activeAdmin(ctx, tx, actor); err != nil {
 		return err
 	}
-	if !exists {
+	var role string
+	err = tx.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND disabled=0 AND EXISTS(SELECT 1 FROM nodes WHERE id=?)`, g.UserID, node).Scan(&role)
+	if errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	if role != "operator" && role != "viewer" || role == "viewer" && g.CanManage {
+		return auth.ErrInvalid
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_node_grants(user_id,node_id,can_manage,can_export) VALUES(?,?,?,?) ON CONFLICT(user_id,node_id) DO UPDATE SET can_manage=excluded.can_manage,can_export=excluded.can_export`, g.UserID, node, g.CanManage, g.CanExport); err != nil {
 		return err
 	}
-	if err = audit(ctx, tx, actor, "engine.access.grant", "node", node); err != nil {
+	if err = s.syncMemberGrants(ctx, tx); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: g.UserID})
+	if err = audit(ctx, tx, actor, "engine.access.grant", "node", node, map[string]any{"user_id": g.UserID, "can_manage": g.CanManage, "can_export": g.CanExport}); err != nil {
+		return err
+	}
+	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: g.UserID}, realtime.Change{Kind: "engines", NodeID: node})
 }

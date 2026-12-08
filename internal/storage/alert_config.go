@@ -194,13 +194,5 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 	if e = audit(ctx, tx, actor, "notifications.configure", "settings", "notifications"); e != nil {
 		return e
 	}
-	if e = s.commitChanges(tx, realtime.Change{Kind: "settings"}); e != nil {
-		return e
-	}
-	s.refreshMetricRules(c)
-	return nil
-}
-
-func (s *Store) refreshMetricRules(c alerts.Config) {
-	s.hasMetricRules.Store(slices.ContainsFunc(c.Rules, func(r alerts.Rule) bool { return r.Enabled && r.Metric != "offline" }))
+	return s.commitChanges(tx, realtime.Change{Kind: "settings"})
 }

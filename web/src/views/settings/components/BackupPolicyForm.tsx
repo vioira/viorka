@@ -81,6 +81,16 @@ export default function BackupPolicyForm() {
               onCheckedChange={(enabled) => setPolicy((p) => p && { ...p, enabled })}
             />
           </div>
+          <div className="flex items-center justify-between gap-4">
+            <span id="backup-history">排除监控与探针周历史</span>
+            <Switch
+              aria-labelledby="backup-history"
+              checked={policy?.exclude_history ?? false}
+              onCheckedChange={(exclude_history) =>
+                setPolicy((p) => p && { ...p, exclude_history })
+              }
+            />
+          </div>
           <Input
             label="Cron 表达式"
             value={policy?.cron ?? ''}

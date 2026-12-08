@@ -180,7 +180,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 | **底部悬浮操作层** | `40` | 移动端 `MobileDock`（`GlassDock`）、底部悬浮草稿条（须与 `MobileDock` 互斥或避让） |
 | **模态遮罩与面板** | `50` / `51`（嵌套按 `+2*depth` 递增） | `Dialog`、`Drawer` 遮罩与内容层 |
 | **全局通知与下拉菜单** | `60`（子确认层 `70` / `71`） | `ToastStack`、`DropdownMenu`、`UserMenu` |
-| **浮层选择器** | `80` | `Popover`、`MultiSelect`、`DatePicker` 弹层（当前 `date-picker` 为 `20`，见第 7 节债务） |
+| **浮层选择器** | `80` | `Popover`、`MultiSelect`、`DatePicker` 弹层 |
 | **顶层提示与通知中心** | `90` | `Tooltip`、`NotificationCenter` 面板 |
 | **表单下拉菜单** | `100`+（现状 `1000`） | `Select` 下拉选项列表（确保在 Dialog/Drawer 内不被裁切或遮挡） |
 
@@ -384,11 +384,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 ### P1：功能/渲染缺陷类
 
-1. **翠脉新生深色骨架令牌拼写错误**：`web/src/assets/styles/theme.css:157` 误写为 `--skeleton: #27302b`（漏掉 `-fill`），导致默认深色主题下 `sortable-data-table` 的 `var(--skeleton-fill)` 失效。
-2. **三套副调色板 TCP 探针变量孤儿化**：`web/src/assets/styles/theme/{cobalt-control,iris-nebula,nordic-slate}.css`（第 79–92、172–185 行）定义了 14 个未被消费的 `--probe-*-{fill,text}` 变量，缺少运行时实际消费的 `--probe-{excellent,good,moderate,elevated,critical,unknown}`，导致非默认主题下探针色回退至翠脉新生。
 3. **告警规则列表窄屏重复渲染**：`web/src/views/notification-settings/components/RuleList.tsx:63,132` 既渲染了手写 `<ul className="... md:hidden">`，又未给下方 `DataTable` 加 `hidden md:block`（或直接移除冗余手写列表，统一依赖 `SortableDataTable` 自带 `<= 620px` 折卡片能力）。
-4. **节点详情页移动端底部条与 Dock 重叠**：`/nodes/:nodeId` 未启用 `hideMobileDock`，移动端编辑引擎草稿时 `web/src/views/node-details/components/StickyDraftDock.tsx:47`（`fixed bottom-4 z-40`）与 `MobileDock`（`z-40`）发生层叠冲突。
-5. **DatePicker 弹层层级过低**：`web/src/components/arc/date-picker/` 弹层 `z-index` 为 `20`，低于移动顶栏（`30`）与 `Dialog`/`Drawer`（`50+`），在弹窗内使用存在被遮挡风险。
 
 ### P2：跨表面与壳层一致性类
 

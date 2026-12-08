@@ -26,12 +26,18 @@
 - **状态流转**：`queued` → `dispatched` → `accepted` → `running` → 终态（`succeeded` / `failed` / `rolled_back` / `cancelled`）。
 - **单节点串行执行**：同一节点任意时刻仅允许 1 个活跃任务在途；引擎任务优先于普通节点任务派发，任意在途 `agent.update` 会阻塞后续引擎派发。
 - **租约与回报校验**：节点任务租约 30 秒，引擎任务租约 45 秒；Agent 回报 `task.result` 必须精确匹配 `node_id`、`resource_id`、`task_id` 与 `attempt`，避免迟到消息回退状态。
-- **后台过期处理（`Store.Expire`，每秒运行）**：
-  - 超时普通任务标为 `failed`（`deadline_exceeded`），关联执行中非探测引擎状态置为 `unknown`；
+- **后台过期处理（`Store.Expire`，按最近任务截止或证书租约唤醒）**：
+  - 超时普通任务标为 `failed`（`deadline_exceeded`），仅已派发且可能修改节点的引擎操作将状态置为 `unknown`；
   - 已派发但失联的 `agent.update` 在截止时间后 24 小时仍无结果时标为 `update_result_unknown`；
   - 延迟中转撤除任务（`deferredRelayRemoval`）不因节点离线提前过期；
   - 过期托管恢复记录自动擦除 `managed_engine_recoveries.snapshot_encrypted`。
 - **启动恢复（`Store.Recover`）**：Panel 重启时重置 `agent_management_connected=0` 并执行离线检查，保留未终结任务供节点重连后继续或按截止时间收敛。
+
+节点详情与任务中心均可打开任务详情。在集中证书暂存完成前，任务保留在队列并显示「等待证书暂存」，同节点其他可执行任务继续派发。
+
+`POST /api/v1/tasks/{id}/cancel` 接受 `{"force":false}`。管理员可以取消尚未投递的队列任务，操作员可以取消待派发的 `node.inspect`。已派发的 Agent 更新超过执行截止时间且管理连接断开时，管理员可显式提交 `{"force":true}` 结束等待。该任务记录为失败并标记结果未知，后续仍可按原任务核对受支持的更新收据。
+
+失败的节点检查可以从任务详情重新提交，生成独立的只读任务。引擎配置重试沿用目标调和。每小时清理至多 512 条已结束超过 90 天的节点检查、流量校准和历史更新记录，保留各节点最近的更新任务、尚待核对的更新收据、引擎修订和资源关联证据。
 
 ## Agent 版本轮询与签名自更新（`agent.update.v1`）
 
