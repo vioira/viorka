@@ -166,3 +166,85 @@ func TestOverviewTrafficQuotaSettingsFreshnessAndEstimation(t *testing.T) {
 	}
 	check(now, "0", "", false)
 }
+
+func TestOverviewQuotaAcrossTimezoneChange(t *testing.T) {
+	december := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	oldEnd := december.AddDate(0, 1, 0)
+	shanghaiMidnight := oldEnd.Add(-8 * time.Hour)
+	newEnd := shanghaiMidnight.AddDate(0, 1, 0)
+	loc, err := time.LoadLocation("Asia/Shanghai")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name                     string
+		sampled, now, start, end time.Time
+		known                    bool
+	}{
+		{"old UTC ledger", december.AddDate(0, 0, 7), december.AddDate(0, 0, 7), december, oldEnd, true},
+		{"sample still valid at Shanghai midnight", shanghaiMidnight.Add(-time.Second), shanghaiMidnight, december, oldEnd, true},
+		{"just before actual rollover", oldEnd.Add(-time.Second), oldEnd.Add(-time.Second), december, oldEnd, true},
+		{"old sample expires at actual rollover", oldEnd.Add(-time.Second), oldEnd, december, oldEnd, false},
+		{"first new ledger sample", oldEnd, oldEnd, oldEnd, newEnd, true},
+		{"stale sample in active ledger", oldEnd, oldEnd.Add(time.Hour), oldEnd, newEnd, false},
+		{"legacy matching start", shanghaiMidnight, shanghaiMidnight, shanghaiMidnight, time.Time{}, true},
+		{"legacy mismatched start", oldEnd, oldEnd, oldEnd, time.Time{}, false},
+		{"excessive reported duration", shanghaiMidnight, shanghaiMidnight, shanghaiMidnight, shanghaiMidnight.Add(63*24*time.Hour + time.Second), false},
+		{"sample at reported end", shanghaiMidnight.Add(time.Second), shanghaiMidnight, shanghaiMidnight, shanghaiMidnight.Add(time.Second), false},
+		{"reported start still in future", shanghaiMidnight.Add(time.Second), shanghaiMidnight, shanghaiMidnight.Add(time.Second), newEnd, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f, a, ingress := overviewLiveFixture(t, tc.now)
+			node, _ := f.enroll()
+			settings := v1.DefaultTelemetrySettings()
+			flow := v1.DefaultTrafficSettings()
+			flow.Timezone, flow.QuotaBytes = loc.String(), "100"
+			settings.Traffic = &flow
+			settings, err := f.store.SaveTelemetrySettings(t.Context(), "user", node, settings)
+			if err != nil {
+				t.Fatal(err)
+			}
+			local := tc.now.In(loc)
+			dayStart := time.Date(local.Year(), local.Month(), local.Day(), 0, 0, 0, 0, loc)
+			_, err = f.store.SaveDailyTraffic(t.Context(), node, []*v1.TelemetryDailyTraffic{{
+				DayStart: dayStart, DayEnd: dayStart.AddDate(0, 0, 1), SampledAt: tc.now, Revision: 1, RXBytes: "1", TXBytes: "2",
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sample := overviewFastSample(tc.sampled)
+			sample.Errors = sample.Errors[:len(sample.Errors)-1]
+			rx, tx := uint64(60), uint64(35)
+			sample.Traffic = &v1.TelemetryTraffic{MonthStart: tc.start, PeriodEnd: tc.end, FilterRevision: sample.FilterRevision, RXBytes: &rx, TXBytes: &tx, Quality: []string{}}
+			received := tc.sampled
+			if received.After(tc.now) {
+				received = tc.now
+			}
+			receiveOverviewFast(t, ingress, node, settings, sample, received)
+
+			ranking, err := a.readOverviewTraffic(t.Context(), 1, loc, tc.now)
+			if err != nil || len(ranking.TopNodes) != 1 {
+				t.Fatalf("ranking: %+v, %v", ranking, err)
+			}
+			got := ranking.TopNodes[0]
+			if got.RX != "1" || got.TX != "2" {
+				t.Errorf("daily traffic = %s/%s, want 1/2", got.RX, got.TX)
+			}
+			if (got.QuotaUsedBytes != nil) != tc.known {
+				t.Errorf("quota known = %t, want %t", got.QuotaUsedBytes != nil, tc.known)
+			} else if tc.known && *got.QuotaUsedBytes != "95" {
+				t.Errorf("quota used = %s, want 95", *got.QuotaUsedBytes)
+			}
+			var live inventory.Overview
+			if err := a.overviewLive(t.Context(), &live, tc.now); err != nil {
+				t.Fatal(err)
+			}
+			if (len(live.Attention) > 0) != tc.known {
+				t.Errorf("quota attention = %+v, known=%t", live.Attention, tc.known)
+			}
+			if tc.known && tc.now.Equal(oldEnd.Add(-time.Second)) && (!ranking.NextChange.Equal(oldEnd) || !live.NextChange.Equal(oldEnd)) {
+				t.Errorf("ranking refresh %v and attention refresh %v should both follow ledger end %v", ranking.NextChange, live.NextChange, oldEnd)
+			}
+		})
+	}
+}

@@ -85,7 +85,7 @@ func (a *api) readOverview(ctx context.Context, actor string) (inventory.Overvie
 		result.RecentAudit[i].ActionLabel = audit.ActionLabel(result.RecentAudit[i].Action)
 	}
 	if a.Gateway != nil {
-		if err = a.overviewLive(ctx, &result); err != nil {
+		if err = a.overviewLive(ctx, &result, time.Now()); err != nil {
 			return result, err
 		}
 	}
@@ -146,8 +146,7 @@ func (a *api) readOverviewTraffic(ctx context.Context, days int, loc *time.Locat
 	return result, nil
 }
 
-func (a *api) overviewLive(ctx context.Context, out *inventory.Overview) error {
-	now := time.Now()
+func (a *api) overviewLive(ctx context.Context, out *inventory.Overview, now time.Time) error {
 	throughput := inventory.OverviewThroughput{OnlineNodes: out.Online}
 	var totalRX, totalTX float64
 	hasRX, hasTX := false, false

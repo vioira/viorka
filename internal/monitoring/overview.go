@@ -96,11 +96,19 @@ func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime b
 	if sampled != applied {
 		return out
 	}
-	start, end := applied.Period(now)
-	if !traffic.PeriodEnd.IsZero() && traffic.PeriodEnd.Before(end) {
-		end = traffic.PeriodEnd
+	// The Agent keeps the active ledger's boundaries when its reset schedule
+	// changes. Infer the end from settings only for samples that omit it.
+	start, end := traffic.MonthStart, traffic.PeriodEnd
+	if end.IsZero() {
+		var configuredStart time.Time
+		configuredStart, end = applied.Period(now)
+		if !start.Equal(configuredStart) {
+			return out
+		}
 	}
-	if !start.Equal(traffic.MonthStart) || !end.After(now) {
+	if start.IsZero() || end.Sub(start) > 63*24*time.Hour ||
+		fast.sampledAt.Before(start) || !fast.sampledAt.Before(end) ||
+		now.Before(start) || !now.Before(end) {
 		return out
 	}
 	estimated := len(traffic.Quality) == 1 && traffic.Quality[0] == "boundary_estimated"
