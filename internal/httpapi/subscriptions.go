@@ -23,6 +23,7 @@ type subscriptionRepository interface {
 	SaveSubscriptionRule(context.Context, string, string, subscription.RuleEdit) (subscription.Rule, error)
 	DeleteSubscriptionRule(context.Context, string, string, int64) error
 	FetchSubscription(context.Context, string, string, string, ...map[string]string) (subscription.Rendered, error)
+	PortalGrantLink(context.Context, string, string, string, string) (string, error)
 	MemberPortal(context.Context, string) (auth.MemberPortal, error)
 	SubscriptionRecoveries(context.Context, string, string, int) ([]subscription.RestoreStatus, string, error)
 	SubscriptionRecovery(context.Context, string, string) (subscription.RestoreStatus, error)
@@ -30,6 +31,10 @@ type subscriptionRepository interface {
 	RevokeOrphanUser(context.Context, string, string, string, int64, bool) error
 	ConfirmSubscriptionEndpoint(context.Context, string, string, string, string, int, string, int, bool) error
 	EngineAction(context.Context, string, string, proxy.Action) (scheduler.Task, error)
+}
+
+type GrantLinkResponse struct {
+	URL string `json:"url"`
 }
 
 type SubscriptionRulesResponse struct {
@@ -411,6 +416,26 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(200)
 		_, _ = w.Write(result.Body)
+	})
+	routes.handle("GET /api/v1/subscription-links/{token}/grants/{engine_id}/{service_id}/connection", "getPortalGrantLink", "", 200, nil, GrantLinkResponse{}, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		if !a.allowSubscription(w) {
+			return
+		}
+		if r.URL.RawQuery != "" {
+			subscriptionProblem(w, subscription.ErrInvalid)
+			return
+		}
+		repo, ok := repository(w)
+		if !ok {
+			return
+		}
+		link, err := repo.PortalGrantLink(r.Context(), r.PathValue("token"), r.PathValue("engine_id"), r.PathValue("service_id"), r.UserAgent())
+		if err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, GrantLinkResponse{URL: link})
 	})
 	routes.handle("GET /api/v1/subscription-links/{token}/portal", "getMemberPortal", "", 200, nil, auth.MemberPortal{}, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")

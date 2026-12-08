@@ -33,7 +33,7 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 - **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载和门户读取共用 **600 req/min** 全局限流，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
 - **凭证保管**。64 位十六进制随机 Bearer 令牌以 SHA-256 哈希和 `.engine-key` 密文保存。管理员可通过 `GET /api/v1/members/{id}/subscription/link` 再次复制链接。轮换（`rotate`）或吊销（`revoke`）立即使旧链接失效。客户端已经保存的节点凭据需单独撤销。
 - **实时权限复核**：管理员通过成员工作台管理个人订阅，成员通过自己的门户访问链接。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。
-- **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/members/{id}/subscription/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。
+- **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/members/{id}/subscription/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。门户复制连接链接或打开二维码时，单链请求按 `format=link` 留痕，未通过额度或服务校验的请求也会保留结果。单链访问不计入首页订阅下载次数。
 - **首页拉取统计**按 UTC 秒和客户端格式汇总过去 24 小时的成功下载。汇总只存格式、时间和计数，清理单个成员的访问日志后仍保留汇总。升级会导入旧访问日志中尚存的成功记录。升级或恢复备份后的首个 24 小时窗口可能不完整，首页会标记覆盖缺口。
 
 ## 为普通用户分配订阅与中转
@@ -41,6 +41,8 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 管理员通过 `POST /api/v1/members` 创建无密码的订阅用户，可同时开通个人订阅、设置额度并关联服务。稍后开通使用 `POST /api/v1/members/{id}/subscription`，更新额度和独享中转分配使用 `PUT /api/v1/members/{id}/allocation`。一个账号至多拥有一份个人订阅，每份订阅只属于该账号。成员列表使用 `q`、`status` 和 `after` 查询与翻页。
 
 持有有效订阅链接的用户可在 `/member` 查看服务状态、等待原因、最近计量时间和两类本期用量，并复制下载链接。额度耗尽、到期或暂无节点时，门户仍可打开。用户禁用或链接失效后，门户数据接口返回 `404`。没有可导出条目时，已识别客户端收到 `subscription_no_services`。其余服务正常时，某一条授权等待节点确认仅影响该条目。
+
+在订阅详情的「已关联代理服务」或 `/member` 的「直连代理服务」中，点击「复制连接链接」后可将单个服务粘贴到代理客户端，也可点击「查看二维码」扫码导入同一链接。管理员在 `/proxy/services` 打开共享服务的「连接信息」后，可在对应的授权客户行操作。共享服务使用该成员经节点确认的个人凭据，服务级凭据入口使用已应用的服务凭据。门户的「独享中转入口」也支持复制与扫码。订阅和中转额度均有效、落地服务已授权且中转公网入口验证通过时，导出的链接使用中转地址与该成员的落地凭据。
 
 ### 共享 Xray VLESS REALITY
 

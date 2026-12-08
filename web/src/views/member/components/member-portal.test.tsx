@@ -1,0 +1,155 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { MemberPortal } from '@/api/members';
+import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import QuotaCockpitCard from './QuotaCockpitCard';
+import ServiceDirectoryCard from './ServiceDirectoryCard';
+import SubscriptionImportCard from './SubscriptionImportCard';
+
+function makePortal(overrides: Partial<MemberPortal> = {}): MemberPortal {
+  return {
+    username: 'sfa',
+    server_time: '2026-12-08T07:10:00Z',
+    version: 1,
+    subscription_quota: {
+      limit_bytes: 500 * 1024 * 1024 * 1024,
+      used_bytes: 100 * 1024 * 1024 * 1024,
+      reset_day: 1,
+      expires_at: '',
+      status: 'active',
+    },
+    relay_quota: {
+      limit_bytes: 200 * 1024 * 1024 * 1024,
+      used_bytes: 0,
+      reset_day: 1,
+      expires_at: '',
+      status: 'active',
+    },
+    relay_route_ids: [],
+    relay_routes: [],
+    subscription: {
+      id: 'sub-1',
+      name: '主力订阅',
+      url: 'https://panel.example/api/v1/subscription-links/22ff3443ebb9a10c849f710d66aa8e21b7c3e4d5f60192837465abcd1234ef56',
+      format_urls: {
+        mihomo:
+          'https://panel.example/api/v1/subscription-links/22ff3443ebb9a10c849f710d66aa8e21b7c3e4d5f60192837465abcd1234ef56?format=mihomo',
+        'quantumult-x':
+          'https://panel.example/api/v1/subscription-links/22ff3443ebb9a10c849f710d66aa8e21b7c3e4d5f60192837465abcd1234ef56?format=quantumult-x',
+      },
+      services: [
+        {
+          id: 'svc-1',
+          engine_id: 'eng-1',
+          name: 'Tokyo VLESS',
+          node_name: 'jp-tyo-01',
+          node_country_code: 'JP',
+          engine: 'xray',
+          protocol: 'vless',
+          public_host: '13.114.88.21',
+          public_port: 443,
+          used_bytes: 60 * 1024 * 1024 * 1024,
+          status: 'available',
+          incompatible_formats: [],
+          meter_sampled_at: '2026-12-08T07:08:00Z',
+        },
+        {
+          id: 'svc-2',
+          engine_id: 'eng-2',
+          name: 'SG Hysteria2',
+          node_name: 'sg-sin-01',
+          node_country_code: 'SG',
+          engine: 'sing-box',
+          protocol: 'hysteria2',
+          public_host: '47.74.192.18',
+          public_port: 8443,
+          used_bytes: 40 * 1024 * 1024 * 1024,
+          status: 'available',
+          incompatible_formats: ['quantumult-x'],
+          sing_box_min_version: '1.12',
+        },
+      ],
+    },
+    ...overrides,
+  };
+}
+
+describe('member portal redesigned components', () => {
+  it('hides unused relay quota switcher when no exclusive relays are assigned', () => {
+    const html = renderToStaticMarkup(<QuotaCockpitCard data={makePortal()} />);
+    expect(html).toContain('订阅额度');
+    expect(html).toContain('本周期剩余可用');
+    expect(html).toContain('400 GB');
+    expect(html).toContain('主要消耗分布');
+    expect(html).not.toContain('独享中转');
+  });
+
+  it('shows relay quota switcher when exclusive relays exist', () => {
+    const portal = makePortal({
+      relay_routes: [
+        {
+          id: 'rel-1',
+          name: '广港专线',
+          node_name: '广州入口',
+          node_country_code: 'CN',
+          landing_name: 'Tokyo VLESS',
+          landing_country_code: 'JP',
+          protocol: 'vless',
+          public_host: 'gz.example',
+          public_port: 24443,
+          status: 'available',
+          connection_engine_id: 'eng-realm',
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(<QuotaCockpitCard data={portal} />);
+    expect(html).toContain('订阅额度');
+    expect(html).toContain('独享中转');
+  });
+
+  it('renders deep-link primary action and compatibility warning for specific format', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <SubscriptionImportCard
+          data={makePortal()}
+          selectedFormat="quantumult-x"
+          onSelectFormat={() => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('一键导入到 Quantumult X');
+    expect(html).toContain('1/2 节点兼容');
+    expect(html).toContain('22ff3443••••••••34ef56');
+  });
+
+  it('renders protocol badges, incompatibility tag, and relay path in service directory', () => {
+    const portal = makePortal({
+      relay_routes: [
+        {
+          id: 'rel-1',
+          name: '广港专线',
+          node_name: '广州入口',
+          node_country_code: 'CN',
+          landing_name: 'Tokyo VLESS',
+          landing_country_code: 'JP',
+          protocol: 'vless',
+          public_host: 'gz.example',
+          public_port: 24443,
+          status: 'available',
+          connection_engine_id: 'eng-realm',
+        },
+      ],
+    });
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <ServiceDirectoryCard data={portal} token={'a'.repeat(64)} selectedFormat="quantumult-x" />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('VLESS REALITY');
+    expect(html).toContain('Hysteria2');
+    expect(html).toContain('Quantumult X 不支持');
+    expect(html).toContain('独享中转');
+    expect(html).toContain('广州入口');
+    expect(html).toContain('gz.example:24443');
+  });
+});

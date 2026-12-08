@@ -133,23 +133,52 @@ func TestMemberLandingRelayExport(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	check := func(relayed bool) {
+	check := func(wantErr error) {
+		t.Helper()
+		portal, err := s.MemberPortal(ctx, token)
+		if err != nil || len(portal.RelayRoutes) != 1 {
+			t.Fatal("missing assigned route", err)
+		}
+		relay := portal.RelayRoutes[0]
+		if (relay.ConnectionEngineID == "realm") != (wantErr == nil) {
+			t.Fatal("wrong portal export eligibility", relay.Status, relay.ConnectionEngineID)
+		}
+		self, err := s.PortalGrantLink(ctx, token, "realm", r.ID, "portal")
+		if !errors.Is(err, wantErr) || (self == "") != (wantErr != nil) {
+			t.Fatal("unexpected portal relay export", err)
+		}
+		managed, err := s.MemberGrantLink(ctx, "admin", "alice", "realm", r.ID)
+		if !errors.Is(err, wantErr) || managed != self {
+			t.Fatal("unexpected admin relay export", err)
+		}
+		if wantErr == nil {
+			n, err := subscription.ParseClientLink(self)
+			if err != nil || n.Host != "relay.example" || n.Port != r.Draft.Public.Port {
+				t.Fatal("wrong assigned entry", err)
+			}
+		}
+	}
+	checkDownload := func(relayed bool) {
 		t.Helper()
 		res, err := s.FetchSubscription(ctx, token, "clash-verge/v2", "")
 		if err != nil || !strings.Contains(string(res.Body), "node / one") || strings.Contains(string(res.Body), "relay.example") != relayed {
 			t.Fatal("incorrect direct/relay export", err)
 		}
 	}
-	check(false)
+	check(subscription.ErrNoServices)
+	checkDownload(false)
 	passPublicProbe(t, s, r)
-	check(true)
+	check(nil)
+	checkDownload(true)
 	if _, err = s.db.Exec(`UPDATE user_quotas SET expires_at='2001-01-01' WHERE user_id='alice' AND kind='relay'`); err != nil {
 		t.Fatal(err)
 	}
-	check(false)
-	if _, err = s.db.Exec(`UPDATE user_quotas SET expires_at='2001-01-01' WHERE user_id='alice' AND kind='subscription'`); err != nil {
+	check(subscription.ErrForbidden)
+	checkDownload(false)
+	if _, err = s.db.Exec(`UPDATE user_quotas SET expires_at=CASE WHEN kind='subscription' THEN '2001-01-01' ELSE '' END WHERE user_id='alice'`); err != nil {
 		t.Fatal(err)
 	}
+	check(subscription.ErrForbidden)
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge/v2", ""); !errors.Is(err, subscription.ErrForbidden) {
 		t.Fatal(err)
 	}

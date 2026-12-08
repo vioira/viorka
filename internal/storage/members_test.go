@@ -170,6 +170,9 @@ func TestMemberResourceAllocation(t *testing.T) {
 		t.Fatal(err)
 	}
 	fetch(token, subscription.ErrForbidden)
+	if link, err := s.PortalGrantLink(ctx, token, edit.Services[0].EngineID, edit.Services[0].ServiceID, "test"); link != "" || !errors.Is(err, subscription.ErrForbidden) {
+		t.Fatal("exhausted subscription exported a service connection", err)
+	}
 	change.Version++
 	change.SubscriptionQuota.LimitBytes = 300
 	view, err = s.UpdateMemberAllocation(ctx, "admin", "alice", change)
@@ -267,5 +270,52 @@ func TestMemberSubscriptionAssignmentTime(t *testing.T) {
 	}
 	if err = s.db.QueryRowContext(ctx, `SELECT assigned_at FROM quota_subscription_services WHERE user_id=?`, item.UserID).Scan(&actual); err != nil || actual != original {
 		t.Fatalf("edit or token rotation reset the billing assignment time: %q %v", actual, err)
+	}
+}
+
+func TestMemberPortalEnrichedMetadata(t *testing.T) {
+	ctx := t.Context()
+	s, route, edit := relayFixture(t)
+	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET geo_country_code='JP' WHERE id='node'`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET geo_country_code='HK' WHERE id='other'`); err != nil {
+		t.Fatal(err)
+	}
+	alloc := auth.AllocationInput{
+		RelayQuota:        auth.QuotaConfig{LimitBytes: 1024, ResetDay: 1},
+		SubscriptionQuota: auth.QuotaConfig{LimitBytes: 2048, ResetDay: 1},
+		RelayRouteIDs:     []string{route.ID},
+	}
+	_, token, err := createTestMember(ctx, s, "admin", "alice", "alice", alloc, &edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); err != nil {
+		t.Fatal(err)
+	}
+	portal, err := s.MemberPortal(ctx, token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := time.Parse(time.RFC3339, portal.ServerTime); err != nil {
+		t.Fatalf("expected valid server_time, got %q: %v", portal.ServerTime, err)
+	}
+	if portal.Subscription == nil || portal.Subscription.LastAccess == nil || portal.Subscription.LastAccess.Format != "mihomo" || portal.Subscription.LastAccess.Result != "ok" {
+		t.Fatalf("expected last_access summary, got %+v", portal.Subscription)
+	}
+	if len(portal.Subscription.Services) != 1 {
+		t.Fatalf("expected 1 service, got %+v", portal.Subscription.Services)
+	}
+	svc := portal.Subscription.Services[0]
+	if svc.NodeCountryCode != "JP" || svc.Engine != "sing-box" || svc.Protocol == "" {
+		t.Fatalf("expected enriched service metadata, got %+v", svc)
+	}
+	if len(portal.RelayRoutes) != 1 {
+		t.Fatalf("expected 1 relay route, got %+v", portal.RelayRoutes)
+	}
+	relay := portal.RelayRoutes[0]
+	if relay.NodeCountryCode != "HK" || relay.NodeName == "" || relay.LandingCountryCode != "JP" || relay.LandingName == "" || relay.Protocol == "" {
+		t.Fatalf("expected enriched relay metadata, got %+v", relay)
 	}
 }

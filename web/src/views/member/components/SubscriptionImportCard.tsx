@@ -1,0 +1,341 @@
+import { Check, Copy, ExternalLink, Eye, EyeOff, Link2, QrCode } from 'lucide-react';
+import { useState } from 'react';
+import QRCode from 'react-qr-code';
+import type { MemberPortal } from '@/api/members';
+import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
+import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
+import { Button } from '@/components/arc/button/button';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
+import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
+import { Input } from '@/components/arc/input/input';
+import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
+import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { clientFormatMeta, maskSubscriptionUrl, type PortalFormatKey } from '../portal-utils';
+
+export interface SubscriptionImportCardProps {
+  data: MemberPortal;
+  selectedFormat: PortalFormatKey;
+  onSelectFormat: (format: PortalFormatKey) => void;
+}
+
+export default function SubscriptionImportCard({
+  data,
+  selectedFormat,
+  onSelectFormat,
+}: SubscriptionImportCardProps) {
+  const [revealUrl, setRevealUrl] = useState(false);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const { state: copyState, copy } = useCopyFeedback();
+  const { toast } = useToastStack();
+
+  const sub = data.subscription;
+  const enabledFormats = subscriptionFormats.filter((fmt) =>
+    Boolean(sub?.format_urls?.[fmt.value]),
+  );
+
+  const effectiveFormat: PortalFormatKey =
+    selectedFormat === 'auto' || sub?.format_urls?.[selectedFormat] ? selectedFormat : 'auto';
+
+  const activeUrl = sub?.url
+    ? effectiveFormat === 'auto'
+      ? sub.url
+      : (sub.format_urls?.[effectiveFormat] ?? sub.url)
+    : '';
+
+  const formatLabel =
+    effectiveFormat === 'auto'
+      ? '自动识别'
+      : (subscriptionFormats.find((f) => f.value === effectiveFormat)?.label ?? effectiveFormat);
+
+  const formatMeta = clientFormatMeta[effectiveFormat];
+  const deepLinkUrl =
+    activeUrl && formatMeta.buildDeepLink
+      ? formatMeta.buildDeepLink(activeUrl, sub?.name || 'Viorka')
+      : '';
+
+  const availableDirect = (sub?.services ?? []).filter((s) => s.status === 'available');
+  const availableRelays = data.relay_routes.filter((r) => r.status === 'available');
+  const availableEntries = [...availableDirect, ...availableRelays];
+
+  const incompatibleCount =
+    effectiveFormat === 'auto'
+      ? 0
+      : availableEntries.filter((entry) => entry.incompatible_formats?.includes(effectiveFormat))
+          .length;
+  const compatibleCount = availableEntries.length - incompatibleCount;
+
+  const singBoxMinVersion =
+    effectiveFormat === 'sing-box'
+      ? availableEntries.find((entry) => Boolean(entry.sing_box_min_version))?.sing_box_min_version
+      : undefined;
+
+  const statusBadge: { label: string; tone: BadgeTone } = !sub
+    ? { label: '尚未开通', tone: 'neutral' }
+    : sub.revoked || !activeUrl
+      ? { label: '暂不可用', tone: 'warning' }
+      : availableEntries.length === 0
+        ? { label: '有效', tone: 'success' }
+        : incompatibleCount > 0
+          ? { label: `${compatibleCount}/${availableEntries.length} 节点兼容`, tone: 'warning' }
+          : { label: `全部 ${availableEntries.length} 个可用节点兼容`, tone: 'success' };
+
+  async function handleCopyPrimary() {
+    if (!activeUrl) return;
+    const copied = await copy(activeUrl);
+    toast({
+      id: 'member-sub-copy',
+      type: copied ? 'success' : 'error',
+      title: copied ? `已复制 ${formatLabel} 订阅链接` : '复制失败，请手动复制订阅链接',
+    });
+    if (!copied) setRevealUrl(true);
+  }
+
+  function handleDeepLinkImport() {
+    if (!deepLinkUrl) return;
+    toast({
+      id: 'member-sub-import',
+      type: 'info',
+      title: `正在唤起 ${formatLabel}`,
+      description: '如浏览器未自动跳转，请改用复制链接或扫码导入。',
+    });
+    window.location.assign(deepLinkUrl);
+  }
+
+  return (
+    <section
+      className="v-card flex flex-col justify-between gap-5 lg:col-span-7"
+      aria-labelledby="member-import-title"
+    >
+      <div className="space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div className="min-w-0 space-y-0.5">
+            <h2 id="member-import-title" className="v-card-title">
+              订阅导入
+            </h2>
+            <p className="text-(length:--text-xs) text-text-secondary">
+              {!sub
+                ? '管理员尚未为您开通个人订阅'
+                : !activeUrl
+                  ? '订阅链接当前不可用或已吊销'
+                  : formatMeta.hint}
+            </p>
+          </div>
+          <Badge size="sm" tone={statusBadge.tone} className="shrink-0 tabular-nums">
+            {statusBadge.label}
+          </Badge>
+        </div>
+
+        {!sub ? (
+          <p className="rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-4 text-(length:--text-sm) text-text-secondary">
+            开通后可在此处选择客户端格式，一键导入或扫码配置。
+          </p>
+        ) : !activeUrl ? (
+          <p className="rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-4 text-(length:--text-sm) text-text-secondary">
+            当前订阅链接不可用或已吊销，请联系管理员重新签发。
+          </p>
+        ) : (
+          <div className="space-y-3.5">
+            {enabledFormats.length > 0 && (
+              <div className="flex flex-wrap gap-1.5" role="group" aria-label="选择客户端格式">
+                <button
+                  type="button"
+                  aria-pressed={effectiveFormat === 'auto'}
+                  onClick={() => onSelectFormat('auto')}
+                  className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
+                    effectiveFormat === 'auto'
+                      ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
+                      : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
+                  }`}
+                >
+                  <span>自动识别</span>
+                  <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
+                    推荐
+                  </span>
+                </button>
+                {enabledFormats.map((fmt) => {
+                  const active = effectiveFormat === fmt.value;
+                  return (
+                    <button
+                      key={fmt.value}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => onSelectFormat(fmt.value as SubscriptionFormat)}
+                      className={`rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
+                        active
+                          ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
+                          : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
+                      }`}
+                    >
+                      {fmt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
+            {singBoxMinVersion && (
+              <p className="rounded-(--radius-control) bg-(--info-muted) px-3 py-2 text-(length:--text-xs) text-(--status-information-text)">
+                当前包含需要新内核协议的节点，请确保 sing-box 版本不低于 {singBoxMinVersion}。
+              </p>
+            )}
+
+            {incompatibleCount > 0 && (
+              <p className="rounded-(--radius-control) bg-(--warning-muted) px-3 py-2 text-(length:--text-xs) text-(--status-warning-text)">
+                有 {incompatibleCount} 个可用节点不被 {formatLabel} 支持，导出时将自动跳过。
+              </p>
+            )}
+
+            <div className="flex items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-background px-3 py-1">
+              <Link2
+                size={14}
+                strokeWidth={1.75}
+                className="shrink-0 text-text-muted"
+                aria-hidden="true"
+              />
+              <input
+                type="text"
+                readOnly
+                value={revealUrl ? activeUrl : maskSubscriptionUrl(activeUrl)}
+                aria-label={`${sub.name} 的订阅链接`}
+                spellCheck={false}
+                onFocus={(e) => {
+                  if (revealUrl) e.currentTarget.select();
+                }}
+                className="h-8 min-w-0 flex-1 truncate bg-transparent font-mono text-(length:--text-xs) text-foreground focus:outline-none"
+              />
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setRevealUrl((prev) => !prev)}
+                aria-label={revealUrl ? '隐藏完整订阅链接' : '显示完整订阅链接'}
+              >
+                {revealUrl ? (
+                  <EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                {revealUrl ? '隐藏' : '显示'}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2.5">
+              {deepLinkUrl ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    className="w-full sm:w-auto"
+                    onClick={handleDeepLinkImport}
+                  >
+                    <ExternalLink size={15} strokeWidth={1.75} aria-hidden="true" />
+                    一键导入到 {formatLabel}
+                  </Button>
+                  <CopyButton value={activeUrl} label="复制链接" className="w-full sm:w-auto" />
+                </>
+              ) : (
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="w-full sm:w-auto"
+                  onClick={() => void handleCopyPrimary()}
+                >
+                  {copyState === 'copied' ? (
+                    <Check size={15} strokeWidth={1.75} aria-hidden="true" />
+                  ) : (
+                    <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
+                  )}
+                  {copyState === 'copied' ? '已复制链接' : '复制订阅链接'}
+                </Button>
+              )}
+
+              <Button
+                type="button"
+                variant="secondary"
+                className="w-full sm:w-auto"
+                aria-haspopup="dialog"
+                onClick={() => setQrOpen(true)}
+              >
+                <QrCode size={15} strokeWidth={1.75} aria-hidden="true" />
+                扫码导入
+              </Button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-3 text-(length:--text-xs) text-text-muted">
+        <span>多设备沿用同一授权，刷新订阅不消耗流量</span>
+        <button
+          type="button"
+          onClick={() => setGuideOpen(true)}
+          className="font-medium text-text-secondary hover:text-foreground hover:underline"
+        >
+          导入与安全说明
+        </button>
+      </div>
+
+      <Dialog open={qrOpen} onOpenChange={setQrOpen}>
+        <DialogContent
+          title={`${sub?.name || '个人订阅'} (${formatLabel})`}
+          description="使用代理客户端扫码导入。链接与二维码包含个人凭据，请勿分享给他人。"
+        >
+          {activeUrl && (
+            <div className="grid min-w-0 gap-4">
+              <div className="mx-auto w-56 max-w-full rounded-(--radius-control) border-[1px] border-border bg-white p-4">
+                <QRCode
+                  value={activeUrl}
+                  size={192}
+                  className="block h-auto w-full"
+                  role="img"
+                  aria-label={`${sub?.name || '个人订阅'} 的二维码`}
+                />
+              </div>
+              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
+                <div className="min-w-0 flex-1">
+                  <Input
+                    label="完整订阅链接"
+                    value={activeUrl}
+                    readOnly
+                    spellCheck={false}
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                </div>
+                <CopyButton value={activeUrl} label="复制链接" className="w-full sm:w-auto" />
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={guideOpen} onOpenChange={setGuideOpen}>
+        <DialogContent
+          title="导入与安全说明"
+          description="关于多设备授权、客户端格式与凭据保护的规则"
+        >
+          <div className="space-y-3 text-(length:--text-xs) leading-relaxed text-text-secondary">
+            <div className="space-y-1 rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-3.5">
+              <p className="font-medium text-foreground">自动识别与指定格式</p>
+              <p>
+                选择「自动识别」时，服务端按客户端请求标识自动返回匹配格式。如客户端未正确识别，可手动选择对应格式或直接点击一键导入。
+              </p>
+            </div>
+            <div className="space-y-1 rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-3.5">
+              <p className="font-medium text-foreground">授权共享与流量计量</p>
+              <p>
+                不同客户端格式与多设备导入均沿用同一份个人授权，刷新配置不消耗流量额度。经独享中转访问时，入口与落地分别计入各自额度，互不相加。
+              </p>
+            </div>
+            <div className="space-y-1 rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-3.5">
+              <p className="font-medium text-foreground">凭据安全</p>
+              <p>
+                订阅链接和单节点连接链接均包含个人入站凭据。如怀疑链接泄露，请联系管理员轮换订阅链接与入站凭据。
+              </p>
+            </div>
+          </div>
+        </DialogContent>
+      </Dialog>
+    </section>
+  );
+}

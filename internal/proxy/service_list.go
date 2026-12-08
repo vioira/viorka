@@ -54,19 +54,20 @@ type ServiceListItem struct {
 }
 
 type ServiceGrantUser struct {
-	UserID          string `json:"user_id"`
-	Username        string `json:"username"`
-	Email           string `json:"email"`
-	Disabled        bool   `json:"disabled"`
-	SubscriptionID  string `json:"subscription_id"`
-	SharedUsers     bool   `json:"shared_users"`
-	GrantVersion    int64  `json:"grant_version"`
-	ObservedVersion int64  `json:"observed_version"`
-	Status          string `json:"status"`
-	Reason          string `json:"reason"`
-	MeterSampledAt  string `json:"meter_sampled_at,omitempty"`
-	MeterGap        bool   `json:"meter_gap,omitempty"`
-	UsedBytes       int64  `json:"used_bytes"`
+	SubscriptionRevoked bool   `json:"subscription_revoked,omitempty"`
+	UserID              string `json:"user_id"`
+	Username            string `json:"username"`
+	Email               string `json:"email"`
+	Disabled            bool   `json:"disabled"`
+	SubscriptionID      string `json:"subscription_id"`
+	SharedUsers         bool   `json:"shared_users"`
+	GrantVersion        int64  `json:"grant_version"`
+	ObservedVersion     int64  `json:"observed_version"`
+	Status              string `json:"status"`
+	Reason              string `json:"reason"`
+	MeterSampledAt      string `json:"meter_sampled_at,omitempty"`
+	MeterGap            bool   `json:"meter_gap,omitempty"`
+	UsedBytes           int64  `json:"used_bytes"`
 }
 
 type ServiceGrants struct {

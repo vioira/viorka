@@ -4,6 +4,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -23,6 +24,30 @@ func TestOverviewSubscriptionFetchCounts(t *testing.T) {
 		return change.Kind == "subscription.access"
 	})
 	defer updates.Close()
+
+	ref := edit.Services[0]
+	ua := "ExampleClient/1.0\n" + token + " ss://private@example.test:443 vless://abcd@example.test/test 12345678-1234-1234-1234-123456789abc"
+	if _, err := s.PortalGrantLink(ctx, token, ref.EngineID, ref.ServiceID, ua); err != nil {
+		t.Fatal(err)
+	}
+	if link, err := s.PortalGrantLink(ctx, token, ref.EngineID, "unassigned", ua); link != "" || !errors.Is(err, subscription.ErrNotFound) {
+		t.Fatal("unexpected unassigned service result", err)
+	}
+	if _, err := s.PortalGrantLink(ctx, strings.Repeat("0", 64), ref.EngineID, ref.ServiceID, ua); !errors.Is(err, subscription.ErrNotFound) {
+		t.Fatal("accepted unknown token", err)
+	}
+	records, err := s.SubscriptionAccess(ctx, "admin", item.ID)
+	if err != nil || len(records) != 2 {
+		t.Fatal("expected two authenticated portal accesses", len(records), err)
+	}
+	for i, record := range records {
+		if record.Format != "link" || record.RuleID != "" || record.UserAgent != "ExampleClient/1.0 [redacted] [url] [url] [redacted]" || record.Result != []string{"no_services", "ok"}[i] {
+			t.Fatal("unexpected portal access metadata", i)
+		}
+	}
+	if changes, reset := updates.Drain(); reset || len(changes) > 0 {
+		t.Fatal("portal link affected the download overview")
+	}
 
 	expired := time.Now().Add(-subscriptionFetchWindow - time.Minute).Unix()
 	if _, err = s.db.Exec(`INSERT INTO subscription_fetch_counts(accessed_at,format,successes) VALUES(?,'mihomo',10)`, expired); err != nil {

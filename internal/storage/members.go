@@ -63,6 +63,7 @@ func (s *Store) MemberPortal(ctx context.Context, token string) (auth.MemberPort
 	if err != nil {
 		return out, err
 	}
+	out.ServerTime = time.Now().UTC().Format(time.RFC3339)
 	out.MemberAllocation, err = s.memberAllocationTx(ctx, tx, id, token)
 	if err != nil {
 		return out, err
@@ -129,6 +130,15 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 	if err != nil {
 		return out, err
 	}
+	if lastAccess, err := subscriptionLastAccessTx(ctx, tx, sub.ID); err != nil {
+		return out, err
+	} else if lastAccess != nil {
+		sub.LastAccess = &auth.MemberAccessSummary{
+			At:     lastAccess.At,
+			Format: lastAccess.Format,
+			Result: lastAccess.Result,
+		}
+	}
 	if token != "" {
 		rules, err := subscriptionRulesTx(ctx, tx, sub.ID)
 		if err != nil {
@@ -140,26 +150,92 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 	if err != nil {
 		return out, err
 	}
+	withRelayLinks := token != "" && !sub.Revoked && len(relays) > 0 && out.RelayQuota.Status == "active" && out.SubscriptionQuota.Status == "active"
+	if withRelayLinks {
+		_, err := subscriptionActor(ctx, tx, manager, false)
+		if err == nil {
+			err = checkSubscriptionRefAccessTx(ctx, tx, manager, refs)
+		}
+		if err != nil && !errors.Is(err, subscription.ErrForbidden) {
+			return out, err
+		}
+		withRelayLinks = err == nil
+	}
+	countryByNode := map[string]string{}
+	type serviceKey struct{ engineID, serviceID string }
+	serviceByKey := make(map[serviceKey]auth.MemberService, len(refs))
+	var landings []subscription.ClientNode
 	sub.Services = make([]auth.MemberService, 0, len(refs))
 	for _, ref := range refs {
-		view, _, err := s.subscriptionServiceTx(ctx, tx, manager, sub.ID, ref.ref, ref.invalidated)
+		view, node, err := s.subscriptionServiceTx(ctx, tx, manager, sub.ID, ref.ref, ref.invalidated)
 		if err != nil {
 			return out, err
 		}
-		sub.Services = append(sub.Services, auth.MemberService{
-			SharedUsers:    view.SharedUsers,
-			EngineID:       view.EngineID,
-			MeterSampledAt: view.MeterSampledAt,
-			GrantVersion:   view.GrantVersion,
-			ID:             view.ServiceID,
-			Name:           view.ServiceName,
-			NodeName:       view.NodeName,
-			Protocol:       view.Protocol,
-			PublicHost:     view.PublicHost,
-			PublicPort:     view.PublicPort,
-			Status:         view.Status,
-			Reason:         view.Reason,
-		})
+		if withRelayLinks && node != nil && !node.Relay {
+			landings = append(landings, *node)
+		}
+		countryCode, cached := countryByNode[view.NodeID]
+		if !cached && view.NodeID != "" {
+			if err := tx.QueryRowContext(ctx, `SELECT coalesce(geo_country_code,'') FROM nodes WHERE id=?`, view.NodeID).Scan(&countryCode); err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return out, err
+			}
+			countryByNode[view.NodeID] = countryCode
+		}
+		_, usedBytes, err := memberGrantUsageTx(ctx, tx, id, view.EngineID, view.ServiceID)
+		if err != nil {
+			return out, err
+		}
+		svc := auth.MemberService{
+			SharedUsers:         view.SharedUsers,
+			EngineID:            view.EngineID,
+			MeterSampledAt:      view.MeterSampledAt,
+			GrantVersion:        view.GrantVersion,
+			ID:                  view.ServiceID,
+			Name:                view.ServiceName,
+			NodeName:            view.NodeName,
+			NodeCountryCode:     countryCode,
+			Engine:              view.Engine,
+			Protocol:            view.Protocol,
+			PublicHost:          view.PublicHost,
+			PublicPort:          view.PublicPort,
+			UsedBytes:           usedBytes,
+			IncompatibleFormats: view.IncompatibleFormats,
+			SingBoxMinVersion:   view.SingBoxMinVersion,
+			Status:              view.Status,
+			Reason:              view.Reason,
+		}
+		sub.Services = append(sub.Services, svc)
+		serviceByKey[serviceKey{engineID: view.EngineID, serviceID: view.ServiceID}] = svc
+	}
+	for i := range out.RelayRoutes {
+		key := serviceKey{engineID: out.RelayRoutes[i].LandingEngineID, serviceID: out.RelayRoutes[i].LandingServiceID}
+		if landing, ok := serviceByKey[key]; ok {
+			if out.RelayRoutes[i].LandingName == "" {
+				out.RelayRoutes[i].LandingName = landing.Name
+			}
+			if out.RelayRoutes[i].LandingNodeName == "" {
+				out.RelayRoutes[i].LandingNodeName = landing.NodeName
+			}
+			if out.RelayRoutes[i].LandingCountryCode == "" {
+				out.RelayRoutes[i].LandingCountryCode = landing.NodeCountryCode
+			}
+			out.RelayRoutes[i].Protocol = landing.Protocol
+			out.RelayRoutes[i].IncompatibleFormats = landing.IncompatibleFormats
+			out.RelayRoutes[i].SingBoxMinVersion = landing.SingBoxMinVersion
+		}
+	}
+	if len(landings) > 0 {
+		nodes, err := s.appendMemberRelays(ctx, tx, sub.ID, manager, landings)
+		if err != nil {
+			return out, err
+		}
+		engines := make(map[string]string, len(nodes)-len(landings))
+		for _, relay := range nodes[len(landings):] {
+			engines[relay.ServiceID] = relay.EngineID
+		}
+		for i := range out.RelayRoutes {
+			out.RelayRoutes[i].ConnectionEngineID = engines[out.RelayRoutes[i].ID]
+		}
 	}
 	out.Subscription = &sub
 	return out, nil

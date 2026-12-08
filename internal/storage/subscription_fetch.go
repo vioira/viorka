@@ -17,8 +17,10 @@ import (
 	"github.com/vioira/viorka/internal/subscription"
 )
 
+const linkAccessFormat = "link"
+
 var (
-	accessURL    = regexp.MustCompile(`(?i)https?://[^\s]+`)
+	accessURL    = regexp.MustCompile(`(?i)[a-z][a-z0-9+.-]*://[^\s]+`)
 	accessSecret = regexp.MustCompile(`(?i)\b[0-9a-f]{64}\b|\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b`)
 )
 
@@ -61,7 +63,7 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 	if _, err = tx.ExecContext(ctx, `DELETE FROM subscription_accesses WHERE subscription_id=? AND id NOT IN (SELECT id FROM subscription_accesses WHERE subscription_id=? ORDER BY id DESC LIMIT 20)`, id, id); err != nil {
 		return err
 	}
-	if result == "ok" {
+	if result == "ok" && format != linkAccessFormat {
 		return recordSubscriptionFetchTx(ctx, tx, format, accessed)
 	}
 	return nil
@@ -214,28 +216,9 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 // under the same node permissions and client compatibility rules. Callers first
 // verify that the subscription owner can still manage subscriptions.
 func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, owner string, client subscription.ExportClient) ([]subscription.ClientNode, error) {
-	refs, err := subscriptionRefsTx(ctx, tx, id)
+	refs, err := authorizedSubscriptionRefsTx(ctx, tx, id, owner)
 	if err != nil {
 		return nil, err
-	}
-	// Check every existing node, including those with invalidated selections,
-	// before reading connection credentials from any of them.
-	checked := make(map[string]bool)
-	for _, ref := range refs {
-		nodeID := ref.ref.NodeID
-		if checked[nodeID] {
-			continue
-		}
-		checked[nodeID] = true
-		var exists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?)`, nodeID).Scan(&exists); err != nil {
-			return nil, err
-		}
-		if exists {
-			if err := subscriptionExportAccessTx(ctx, tx, owner, nodeID); err != nil {
-				return nil, err
-			}
-		}
 	}
 	nodes := make([]subscription.ClientNode, 0, len(refs))
 	for _, ref := range refs {
@@ -251,6 +234,37 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 		}
 	}
 	return s.appendMemberRelays(ctx, tx, id, owner, nodes)
+}
+
+func authorizedSubscriptionRefsTx(ctx context.Context, tx *sql.Tx, id, owner string) ([]storedServiceRef, error) {
+	refs, err := subscriptionRefsTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	return refs, checkSubscriptionRefAccessTx(ctx, tx, owner, refs)
+}
+
+func checkSubscriptionRefAccessTx(ctx context.Context, tx *sql.Tx, owner string, refs []storedServiceRef) error {
+	// Check every existing node, including those with invalidated selections,
+	// before reading connection credentials from any of them.
+	checked := make(map[string]bool)
+	for _, ref := range refs {
+		nodeID := ref.ref.NodeID
+		if checked[nodeID] {
+			continue
+		}
+		checked[nodeID] = true
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?)`, nodeID).Scan(&exists); err != nil {
+			return err
+		}
+		if exists {
+			if err := subscriptionExportAccessTx(ctx, tx, owner, nodeID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Expand only the verified serving path of an available selected landing.
@@ -301,13 +315,9 @@ func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner st
 		if !ok {
 			continue
 		}
-		if node.SharedUsers {
-			if !nodes[i].SharedUsers || node.Protocol != nodes[i].Protocol {
-				continue
-			}
-			node.UUID, node.Username, node.Password = nodes[i].UUID, nodes[i].Username, nodes[i].Password
+		if !bindMemberRelay(node, nodes[i]) {
+			continue
 		}
-		node.Name += "（中转）"
 		nodes = append(nodes, *node)
 		relayed[i] = true
 	}
@@ -315,4 +325,16 @@ func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner st
 		nodes[i].Name += "（直连）"
 	}
 	return nodes, nil
+}
+
+// The verified relay supplies the public endpoint; its selected landing supplies the member identity.
+func bindMemberRelay(relay *subscription.ClientNode, landing subscription.ClientNode) bool {
+	if landing.Relay || relay.Protocol != landing.Protocol || relay.SharedUsers != landing.SharedUsers {
+		return false
+	}
+	if relay.SharedUsers {
+		relay.UUID, relay.Username, relay.Password = landing.UUID, landing.Username, landing.Password
+	}
+	relay.Name += "（中转）"
+	return true
 }

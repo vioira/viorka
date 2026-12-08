@@ -37,6 +37,7 @@ export type ServiceItem = {
   pending_user_count: number;
 };
 export type ServiceGrantUser = {
+  subscription_revoked?: boolean;
   user_id: string;
   username: string;
   email: string;

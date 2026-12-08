@@ -89,7 +89,11 @@ func TestSingboxPublicationAndPersonalCredentialGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	node, err := subscription.ParseClientLink(strings.TrimSpace(string(plain)))
+	directLink, err := s.PortalGrantLink(ctx, token, "sing", svc.ID, "test")
+	if err != nil || directLink != strings.TrimSpace(string(plain)) {
+		t.Fatal("individual shared Shadowsocks link differs from the subscription", err)
+	}
+	node, err := subscription.ParseClientLink(directLink)
 	if err != nil || node.Password != wire.Password+":"+changes[0].Password {
 		t.Fatal("confirmed authorized client did not receive the paired key")
 	}

@@ -205,6 +205,13 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			Description: "Open the member portal with the bearer token in the URL fragment",
 			Headers:     map[string]*huma.Param{"Location": {Schema: &huma.Schema{Type: "string"}}},
 		}
+	case "getMemberGrantLink", "getPortalGrantLink":
+		errors = append(errors, 400, 404, 409)
+		if id == "getPortalGrantLink" {
+			errors = append(errors, 403, 429)
+			op.Description += "Authenticated portal requests write a redacted access record with format link and are excluded from download counts. "
+		}
+		op.Description += "Returns one authorized client URI for the member after checking subscription quota, owner permissions and applied credentials. For an assigned Realm route, the engine and service IDs identify the entry engine and route. The relay quota and verified serving path are also checked. Responses are private and no-store."
 	case "getMemberPortal":
 		errors = append(errors, 400, 404, 409, 429, 503)
 		op.Description += "Reads the member's subscription links, quotas and assigned service status using the path token. Revoked or rotated links and disabled members return 404. Quota expiration and exhaustion remain visible in the snapshot. Responses are no-store."
@@ -492,6 +499,8 @@ func operationSummary(id string) string {
 		"checkRealityTarget":         "Check a REALITY TLS handshake target",
 		"realityProbeOptions":        "List REALITY candidates and available probe nodes",
 		"listProxyServices":          "List proxy services and associated relay routes",
+		"getMemberGrantLink":         "Export a member's service connection link",
+		"getPortalGrantLink":         "Export a service connection link using the member's subscription token",
 		"listProxyServiceGrants":     "List members authorized on a proxy service",
 		"listMembers":                "List ordinary members and personal subscription summaries",
 		"listMemberTags":             "List member tags and bound member counts",

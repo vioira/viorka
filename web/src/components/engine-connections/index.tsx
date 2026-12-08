@@ -1,14 +1,14 @@
-import { ArrowUpRight, Check, Copy, Globe, QrCode, Waypoints } from 'lucide-react';
-import { type ReactNode, useId, useMemo, useRef, useState } from 'react';
+import { ArrowUpRight, Check, Globe, QrCode, Waypoints } from 'lucide-react';
+import { type ReactNode, useId, useMemo, useState } from 'react';
 import QRCode from 'react-qr-code';
 import { Link } from 'react-router';
 import { type Connection, engineStatus } from '@/api/engines';
 import type { RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
+import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
-import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import {
   endpointText,
@@ -39,10 +39,8 @@ function ConnectionDetails({
   onNavigateAway: () => void;
   actions?: ReactNode;
 }) {
-  const { toast } = useToastStack();
   const [selectedEntry, setSelectedEntry] = useState<'direct' | string>('direct');
   const [showQr, setShowQr] = useState(defaultShowQr);
-  const linkRef = useRef<HTMLInputElement>(null);
   const headingId = useId();
   const qrId = useId();
 
@@ -73,28 +71,6 @@ function ConnectionDetails({
   const activeLabel = activeRelayOption
     ? activeRelayOption.route.draft.name
     : `${connection.name}（节点直连）`;
-
-  async function copyLink(button: HTMLButtonElement) {
-    try {
-      await navigator.clipboard.writeText(activeUrl);
-      toast({
-        id: 'engine-connection-copy',
-        type: 'success',
-        title: activeRelayOption ? '中转连接链接已复制' : '直连连接链接已复制',
-      });
-    } catch {
-      if (document.activeElement === button) {
-        linkRef.current?.focus();
-        linkRef.current?.select();
-      }
-      toast({
-        id: 'engine-connection-copy',
-        type: 'error',
-        title: '无法复制链接',
-        description: '请选择连接链接并手动复制。',
-      });
-    }
-  }
 
   return (
     <section
@@ -246,7 +222,6 @@ function ConnectionDetails({
       <div className="space-y-2">
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
           <Input
-            ref={linkRef}
             label={
               activeRelayOption
                 ? `中转连接链接（${activeRelayOption.route.draft.name}）`
@@ -258,10 +233,7 @@ function ConnectionDetails({
             className="font-mono text-(length:--text-xs)"
             onFocus={(event) => event.currentTarget.select()}
           />
-          <Button type="button" onClick={(event) => void copyLink(event.currentTarget)}>
-            <Copy size={16} aria-hidden="true" />
-            复制链接
-          </Button>
+          <CopyButton value={activeUrl} label="复制链接" />
         </div>
         <p role="status" className="text-(length:--text-xs) text-text-secondary">
           {activeRelayOption ? activeRelayOption.caveat : '直连使用节点入口，外部连通尚未验证。'}

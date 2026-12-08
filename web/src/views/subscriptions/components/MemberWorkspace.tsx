@@ -1,6 +1,4 @@
 import {
-  ArrowDown,
-  ArrowUp,
   Ban,
   Copy,
   KeyRound,
@@ -58,15 +56,11 @@ import QuotaFields, {
 import { endpointText } from '@/components/proxy/relay-meta';
 import { formatBytes } from '@/utils/byte-units';
 import { resultLabel } from './access-result';
+import MemberGrantedServicesCard, { reorderList } from './MemberGrantedServicesCard';
 import MemberServicePickerDialog from './MemberServicePickerDialog';
 import MemberTagPopover from './MemberTagPopover';
 import { memberTagPillClass } from './member-tag-meta';
-import {
-  accessResultTone,
-  grantStatusBadge,
-  serviceRefKey,
-  unavailableReasonLabel,
-} from './service-meta';
+import { accessResultTone, unavailableReasonLabel } from './service-meta';
 
 export type MemberWorkspaceTab = 'grants' | 'quota' | 'security' | 'access';
 
@@ -420,12 +414,18 @@ export default function MemberWorkspace({
     }
   }
 
-  async function moveGrant(index: number, delta: number) {
+  async function reorderGrant(fromIndex: number, toIndex: number) {
     if (!sub || busy) return;
-    const target = index + delta;
-    if (target < 0 || target >= sub.services.length) return;
-    const reordered = [...sub.services];
-    [reordered[index], reordered[target]] = [reordered[target], reordered[index]];
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= sub.services.length ||
+      toIndex >= sub.services.length
+    ) {
+      return;
+    }
+    const reordered = reorderList(sub.services, fromIndex, toIndex);
     setBusy(true);
     try {
       const updated = await updateMemberSubscription(session, member.id, {
@@ -607,9 +607,6 @@ export default function MemberWorkspace({
       setBusy(false);
     }
   }
-
-  const firstAvailable = sub?.services.find((s) => s.status === 'available');
-  const firstAvailableKey = firstAvailable ? serviceRefKey(firstAvailable) : null;
 
   const currentUrl =
     issuedLink && sub && issuedLink.subId === sub.id
@@ -832,182 +829,16 @@ export default function MemberWorkspace({
         {tab === 'grants' && (
           <div className="grid grid-cols-1 items-start gap-5 xl:grid-cols-12">
             <div className="min-w-0 xl:col-span-7">
-              {!sub ? (
-                <div className="v-card space-y-3 py-8 text-center">
-                  <p className="text-(length:--text-sm) font-medium text-foreground">
-                    尚未开通个人订阅
-                  </p>
-                  <p className="mx-auto max-w-md text-(length:--text-xs) text-text-secondary">
-                    开通后系统将为 {member.username} 建立专属下载入口，并可直接关联共享代理服务。
-                  </p>
-                  {!member.disabled && (
-                    <Button loading={busy} onClick={() => void handleActivateSub()}>
-                      立即开通个人订阅
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <section aria-label="已关联代理服务" className="v-card space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h3 className="text-(length:--text-sm) font-medium text-foreground">
-                        已关联代理服务
-                      </h3>
-                      <p className="text-(length:--text-xs) text-text-secondary">
-                        按当前顺序导出，首位可用服务作为默认节点。
-                      </p>
-                    </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busy || member.disabled}
-                      onClick={() => setPickerOpen(true)}
-                    >
-                      <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
-                      添加服务
-                    </Button>
-                  </div>
-
-                  {sub.services.length === 0 ? (
-                    <div className="rounded-(--radius-control) border-[1px] border-dashed border-border p-6 text-center text-(length:--text-xs) text-text-secondary">
-                      尚未关联服务，点击右上角“添加服务”开通授权。
-                    </div>
-                  ) : (
-                    <ol className="divide-y divide-border-subtle rounded-(--radius-control) border-[1px] border-border">
-                      {sub.services.map((svc, idx) => {
-                        const key = serviceRefKey(svc);
-                        const isDefault = key === firstAvailableKey;
-                        const { label, tone } = grantStatusBadge(svc.status, svc.reason, '可导出');
-                        return (
-                          <li key={key} className="space-y-2.5 p-3.5">
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <div className="min-w-0 flex-1 space-y-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="w-4 text-(length:--text-xs) tabular-nums text-text-secondary">
-                                    {idx + 1}
-                                  </span>
-                                  <span className="break-all text-(length:--text-sm) font-medium text-foreground">
-                                    {svc.service_name || svc.service_id}
-                                  </span>
-                                  {isDefault && (
-                                    <Badge size="sm" tone="info">
-                                      默认节点
-                                    </Badge>
-                                  )}
-                                  {svc.shared_users ? (
-                                    <Badge size="sm" tone="neutral" className="tabular-nums">
-                                      {svc.grant_version
-                                        ? `共享凭据 v${svc.grant_version}`
-                                        : '共享凭据'}
-                                    </Badge>
-                                  ) : (
-                                    <Badge size="sm" tone="neutral">
-                                      服务级凭据
-                                    </Badge>
-                                  )}
-                                </div>
-                                <p className="break-all pl-6 font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
-                                  {svc.node_name || svc.node_id} / {svc.engine}
-                                  {svc.public_host
-                                    ? ` / ${svc.public_host}:${svc.public_port}`
-                                    : ''}
-                                </p>
-                              </div>
-                              <Badge role="status" tone={tone} className="shrink-0">
-                                {label}
-                              </Badge>
-                            </div>
-
-                            <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
-                              <div className="min-w-0 space-y-0.5 text-(length:--text-xs)">
-                                {svc.status !== 'available' && svc.reason !== 'grant_suspended' && (
-                                  <p className="text-text-secondary">
-                                    {unavailableReasonLabel(svc.reason)}
-                                  </p>
-                                )}
-                                {svc.shared_users &&
-                                  (svc.meter_sampled_at || svc.used_bytes > 0) && (
-                                    <p className="tabular-nums text-text-secondary">
-                                      已观测 {formatBytes(svc.used_bytes)}
-                                      {svc.meter_sampled_at &&
-                                        `，最近计量 ${new Date(svc.meter_sampled_at).toLocaleString()}`}
-                                    </p>
-                                  )}
-                                {Boolean(svc.observed_version) &&
-                                  svc.observed_version !== svc.grant_version && (
-                                    <p className="tabular-nums text-text-secondary">
-                                      节点已确认 v{svc.observed_version}
-                                    </p>
-                                  )}
-                                {svc.sing_box_min_version && (
-                                  <p className="text-text-secondary">
-                                    sing-box 最低版本 {svc.sing_box_min_version}
-                                  </p>
-                                )}
-                                {svc.incompatible_formats.length > 0 && (
-                                  <p className="text-(--status-warning-text)">
-                                    不兼容格式：{svc.incompatible_formats.join('、')}
-                                  </p>
-                                )}
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {svc.shared_users && Boolean(svc.grant_version) && (
-                                  <Button
-                                    type="button"
-                                    size="sm"
-                                    variant="secondary"
-                                    disabled={busy}
-                                    onClick={() => setConfirm({ kind: 'rotate-grant', grant: svc })}
-                                  >
-                                    <KeyRound size={13} strokeWidth={1.75} aria-hidden="true" />
-                                    轮换凭据
-                                  </Button>
-                                )}
-                                {sub.services.length > 1 && (
-                                  <>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="ghost"
-                                      disabled={busy || idx === 0}
-                                      aria-label={`上移 ${svc.service_name || svc.service_id}`}
-                                      onClick={() => void moveGrant(idx, -1)}
-                                    >
-                                      <ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />
-                                    </Button>
-                                    <Button
-                                      type="button"
-                                      size="sm"
-                                      variant="ghost"
-                                      disabled={busy || idx === sub.services.length - 1}
-                                      aria-label={`下移 ${svc.service_name || svc.service_id}`}
-                                      onClick={() => void moveGrant(idx, 1)}
-                                    >
-                                      <ArrowDown size={14} strokeWidth={1.75} aria-hidden="true" />
-                                    </Button>
-                                  </>
-                                )}
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="ghost"
-                                  disabled={busy}
-                                  aria-label={`取消关联 ${svc.service_name || svc.service_id}`}
-                                  onClick={() => setConfirm({ kind: 'unlink-grant', grant: svc })}
-                                >
-                                  <X size={14} strokeWidth={1.75} aria-hidden="true" />
-                                  取消关联
-                                </Button>
-                              </div>
-                            </div>
-                          </li>
-                        );
-                      })}
-                    </ol>
-                  )}
-                </section>
-              )}
+              <MemberGrantedServicesCard
+                member={member}
+                session={session}
+                busy={busy}
+                onActivateSub={() => void handleActivateSub()}
+                onAddService={() => setPickerOpen(true)}
+                onReorderGrant={(from, to) => void reorderGrant(from, to)}
+                onRotateGrant={(grant) => setConfirm({ kind: 'rotate-grant', grant })}
+                onUnlinkGrant={(grant) => setConfirm({ kind: 'unlink-grant', grant })}
+              />
             </div>
 
             {/* Exclusive Relays */}
@@ -1578,12 +1409,15 @@ export default function MemberWorkspace({
                               {resultLabel(entry.result)}
                             </Badge>
                             <span className="text-(length:--text-xs) text-text-secondary">
-                              {entry.rule_id
-                                ? (rules?.find((r) => r.id === entry.rule_id)?.name ?? '已删除规则')
-                                : entry.format
-                                  ? '显式指定格式'
-                                  : '未匹配规则'}
-                              {entry.format ? ` / ${entry.format}` : ''}
+                              {entry.format === 'link'
+                                ? '连接链接'
+                                : entry.rule_id
+                                  ? (rules?.find((r) => r.id === entry.rule_id)?.name ??
+                                    '已删除规则')
+                                  : entry.format
+                                    ? '显式指定格式'
+                                    : '未匹配规则'}
+                              {entry.format && entry.format !== 'link' ? ` / ${entry.format}` : ''}
                             </span>
                           </div>
                           <span className="text-(length:--text-xs) tabular-nums text-text-secondary">

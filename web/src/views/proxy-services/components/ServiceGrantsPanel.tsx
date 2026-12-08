@@ -4,6 +4,7 @@ import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   addMemberGrant,
+  getMemberGrantLink,
   type MemberSummary,
   removeMemberGrant,
   rotateMemberGrant,
@@ -18,6 +19,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import GrantConnectionActions from '@/components/engine-connections/GrantConnectionActions';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
 import { useMemberList } from '@/hooks/use-member-list';
@@ -202,7 +204,7 @@ export default function ServiceGrantsPanel({
 
       {data === null && loading ? (
         <InitialSkeleton label="正在读取授权客户" lines={4} />
-      ) : !data?.items.length ? (
+      ) : !data ? null : !data.items.length ? (
         <div className="space-y-1 rounded-(--radius-control) border-[1px] border-dashed border-border p-6 text-center">
           <p className="text-(length:--text-sm) font-medium text-foreground">当前零授权客户</p>
           <p className="text-(length:--text-xs) text-text-secondary">
@@ -241,6 +243,11 @@ export default function ServiceGrantsPanel({
                         已禁用
                       </Badge>
                     )}
+                    {item.subscription_revoked && !withdrawing && (
+                      <Badge size="sm" tone="warning">
+                        订阅链接已吊销
+                      </Badge>
+                    )}
                     {item.meter_gap && (
                       <Badge size="sm" tone="neutral">
                         部分用量未知
@@ -266,6 +273,25 @@ export default function ServiceGrantsPanel({
                 )}
 
                 <div className="flex flex-wrap items-center gap-1.5">
+                  {item.shared_users &&
+                    item.status === 'available' &&
+                    !item.disabled &&
+                    !item.subscription_revoked && (
+                      <GrantConnectionActions
+                        key={item.grant_version}
+                        name={`${item.username} / ${row.name}`}
+                        disabled={busy || loading}
+                        loadLink={(signal) =>
+                          getMemberGrantLink(
+                            session,
+                            item.user_id,
+                            row.engine.id,
+                            row.service.id,
+                            signal,
+                          )
+                        }
+                      />
+                    )}
                   {!withdrawing && item.shared_users && Boolean(item.grant_version) && (
                     <Button
                       type="button"

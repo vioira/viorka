@@ -44,10 +44,19 @@ func memberGrantUsageTx(ctx context.Context, tx *sql.Tx, userID, engineID, servi
 }
 
 func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) ([]string, []auth.MemberRelay, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.draft_json,coalesce(p.path_json,''),r.quota_user_id IS NOT NULL,r.stopped_at
-		FROM relay_routes r LEFT JOIN relay_publications p
-		ON p.route_id=r.id AND p.revision=r.confirmed_revision AND p.operation='publish' AND r.stopped_at=''
-		JOIN (`+relayBillingBindings+`) b ON b.service_id=r.id WHERE b.user_id=? ORDER BY r.id`, userID)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.draft_json,coalesce(p.path_json,''),r.quota_user_id IS NOT NULL,r.stopped_at,
+		coalesce(n.name,''),coalesce(n.geo_country_code,''),
+		coalesce(ln.name,''),coalesce(ln.geo_country_code,''),
+		r.landing_engine_id,r.landing_service_id,coalesce(c.sampled_at,'')
+		FROM relay_routes r
+		LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.confirmed_revision AND p.operation='publish' AND r.stopped_at=''
+		JOIN (`+relayBillingBindings+`) b ON b.service_id=r.id
+		LEFT JOIN engines e ON e.id=r.engine_id
+		LEFT JOIN nodes n ON n.id=e.node_id
+		LEFT JOIN engines le ON le.id=r.landing_engine_id
+		LEFT JOIN nodes ln ON ln.id=le.node_id
+		LEFT JOIN service_quota_cursors c ON c.engine_id=r.engine_id AND c.service_id=r.id AND c.user_id=b.user_id AND c.kind='relay'
+		WHERE b.user_id=? ORDER BY r.id`, userID)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -58,7 +67,12 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 		var route auth.MemberRelay
 		var draft, published, stoppedAt string
 		var explicit bool
-		if err := rows.Scan(&route.ID, &draft, &published, &explicit, &stoppedAt); err != nil {
+		if err := rows.Scan(
+			&route.ID, &draft, &published, &explicit, &stoppedAt,
+			&route.NodeName, &route.NodeCountryCode,
+			&route.LandingNodeName, &route.LandingCountryCode,
+			&route.LandingEngineID, &route.LandingServiceID, &route.MeterSampledAt,
+		); err != nil {
 			return nil, nil, err
 		}
 		var path proxy.RelayPath
@@ -71,6 +85,9 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 				return nil, nil, err
 			}
 			route.PublicHost, route.PublicPort = path.Public.Host, path.Public.Port
+			if path.LandingEngineID != "" && path.LandingServiceID != "" {
+				route.LandingEngineID, route.LandingServiceID = path.LandingEngineID, path.LandingServiceID
+			}
 			route.Status = "available"
 		} else if stoppedAt != "" {
 			route.Status = "unavailable"
@@ -982,17 +999,17 @@ func (s *Store) ProxyServiceGrants(ctx context.Context, actor, engineID, service
 	out.SharedUsersCapable, out.SharedUsersUnsupportedReason = describeSharedCapability(nodeCapable, e, svc)
 
 	rows, err := tx.QueryContext(ctx, `WITH linked AS (
-		SELECT u.id,u.username,u.email,u.disabled,s.id AS subscription_id,s.owner_id,l.invalidated
+		SELECT u.id,u.username,u.email,u.disabled,s.id AS subscription_id,s.owner_id,s.token_hash IS NULL AS revoked,l.invalidated
 		FROM subscription_service_links l
 		JOIN subscriptions s ON s.id=l.subscription_id
 		JOIN users u ON u.id=s.user_id AND u.role='member'
 		WHERE l.engine_id=? AND l.service_id=?
 	)
-	SELECT l.id,l.username,l.email,l.disabled,l.subscription_id,l.owner_id,l.invalidated,
+	SELECT l.id,l.username,l.email,l.disabled,l.subscription_id,l.owner_id,l.revoked,l.invalidated,
 	 CASE WHEN ?=1 AND EXISTS(SELECT 1 FROM shared_user_grants g WHERE g.engine_id=? AND g.service_id=? AND g.user_id=l.id
 	 AND g.desired_present=0 AND g.observed_present=1) THEN 1 ELSE 0 END AS withdrawal FROM linked l
 	UNION ALL
-	SELECT u.id,u.username,u.email,u.disabled,coalesce(s.id,''),coalesce(s.owner_id,''),0,1
+	SELECT u.id,u.username,u.email,u.disabled,coalesce(s.id,''),coalesce(s.owner_id,''),s.token_hash IS NULL,0,1
 	 FROM shared_user_grants g JOIN users u ON u.id=g.user_id AND u.role='member'
 	 LEFT JOIN subscriptions s ON s.user_id=u.id
 	 WHERE ?=1 AND g.engine_id=? AND g.service_id=? AND NOT EXISTS(SELECT 1 FROM linked l WHERE l.id=u.id)
@@ -1002,13 +1019,13 @@ func (s *Store) ProxyServiceGrants(ctx context.Context, actor, engineID, service
 		return out, err
 	}
 	type linkedRow struct {
-		userID, username, email, subID, ownerID string
-		disabled, invalidated, withdrawal       bool
+		userID, username, email, subID, ownerID    string
+		disabled, revoked, invalidated, withdrawal bool
 	}
 	var linked []linkedRow
 	for rows.Next() {
 		var r linkedRow
-		if err = rows.Scan(&r.userID, &r.username, &r.email, &r.disabled, &r.subID, &r.ownerID, &r.invalidated, &r.withdrawal); err != nil {
+		if err = rows.Scan(&r.userID, &r.username, &r.email, &r.disabled, &r.subID, &r.ownerID, &r.revoked, &r.invalidated, &r.withdrawal); err != nil {
 			rows.Close()
 			return out, err
 		}
@@ -1034,18 +1051,19 @@ func (s *Store) ProxyServiceGrants(ctx context.Context, actor, engineID, service
 			return out, err
 		}
 		item := proxy.ServiceGrantUser{
-			UserID:          r.userID,
-			Username:        r.username,
-			Email:           r.email,
-			Disabled:        r.disabled,
-			SubscriptionID:  r.subID,
-			SharedUsers:     view.SharedUsers,
-			GrantVersion:    view.GrantVersion,
-			ObservedVersion: obsVer,
-			Status:          view.Status,
-			Reason:          view.Reason,
-			MeterSampledAt:  view.MeterSampledAt,
-			UsedBytes:       used,
+			UserID:              r.userID,
+			Username:            r.username,
+			Email:               r.email,
+			Disabled:            r.disabled,
+			SubscriptionID:      r.subID,
+			SubscriptionRevoked: r.revoked,
+			SharedUsers:         view.SharedUsers,
+			GrantVersion:        view.GrantVersion,
+			ObservedVersion:     obsVer,
+			Status:              view.Status,
+			Reason:              view.Reason,
+			MeterSampledAt:      view.MeterSampledAt,
+			UsedBytes:           used,
 		}
 		if e.Name == "sing-box" && e.SingboxMetering {
 			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_grant_meters m

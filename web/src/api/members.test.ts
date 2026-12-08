@@ -4,7 +4,9 @@ import {
   changeMemberSubscriptionLink,
   createMemberTag,
   deleteMemberTag,
+  getMemberGrantLink,
   getMemberPortal,
+  getPortalGrantLink,
   listMembers,
   listMemberTags,
   rotateMemberGrant,
@@ -57,6 +59,33 @@ it('loads a member portal using the subscription token without session cookies',
 
   await expect(getMemberPortal(token, new AbortController().signal)).resolves.toEqual(portal);
   expect(fetch).toHaveBeenCalledOnce();
+});
+
+it('requests one grant link with the credentials for the current surface', async () => {
+  const requests: Request[] = [];
+  const result = { url: 'vless://test@example.net:443' };
+  vi.stubGlobal('fetch', async (request: Request) => {
+    requests.push(request.clone());
+    return Response.json(result);
+  });
+
+  const token = 'a'.repeat(64);
+  const signal = new AbortController().signal;
+  await expect(getMemberGrantLink(session, 'alice', 'engine', 'service', signal)).resolves.toEqual(
+    result,
+  );
+  await expect(getPortalGrantLink(token, 'engine', 'service', signal)).resolves.toEqual(result);
+  expect(
+    requests.map((r) => [
+      r.method,
+      new URL(r.url).pathname,
+      r.credentials,
+      r.headers.get('X-CSRF-Token'),
+    ]),
+  ).toEqual([
+    ['POST', '/api/v1/members/alice/grants/engine/service/connection', 'same-origin', 'csrf'],
+    ['GET', `/api/v1/subscription-links/${token}/grants/engine/service/connection`, 'omit', null],
+  ]);
 });
 
 it('uses the member ID and correct optimistic version for link and grant writes', async () => {

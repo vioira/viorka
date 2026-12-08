@@ -26,6 +26,7 @@ type memberWorkbenchRepository interface {
 	DeleteMemberSubscription(context.Context, string, string, int64) error
 	MemberSubscriptionAccess(context.Context, string, string) ([]subscription.Access, error)
 	ClearMemberSubscriptionAccess(context.Context, string, string) error
+	MemberGrantLink(context.Context, string, string, string, string) (string, error)
 	RotateMemberGrant(context.Context, string, string, string, string, int64) error
 	MemberTags(context.Context, string) (subscription.MemberTagList, error)
 	CreateMemberTag(context.Context, string, subscription.MemberTagEdit) (subscription.MemberTag, error)
@@ -247,6 +248,20 @@ func (a *api) registerMembers(routes routeRegistry) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("POST /api/v1/members/{id}/grants/{engine_id}/{service_id}/connection", "getMemberGrantLink", "admin", 200, nil, GrantLinkResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		link, err := repo.MemberGrantLink(r.Context(), s.User.ID, r.PathValue("id"), r.PathValue("engine_id"), r.PathValue("service_id"))
+		if err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		writeJSON(w, 200, GrantLinkResponse{URL: link})
 	}))
 
 	routes.handle("DELETE /api/v1/members/{id}/grants/{engine_id}/{service_id}", "removeMemberGrant", "admin", 200, nil, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {

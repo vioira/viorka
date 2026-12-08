@@ -93,6 +93,14 @@ func ParseClientLink(raw string) (ClientNode, error) {
 	return n, nil
 }
 
+// ConnectionLink returns the same client URI used by link-based subscriptions.
+func (n ClientNode) ConnectionLink() (string, error) {
+	if !n.validConnection() {
+		return "", ErrNoServices
+	}
+	return n.shareLink(n.Name), nil
+}
+
 func (n ClientNode) shareLink(name string) string {
 	u := url.URL{Scheme: n.Protocol, Host: net.JoinHostPort(n.Host, strconv.Itoa(n.Port)), Fragment: name}
 	q := url.Values{}

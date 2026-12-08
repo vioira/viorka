@@ -30,37 +30,60 @@ type MemberEdit struct {
 	AllocationInput
 }
 
+type MemberAccessSummary struct {
+	At     string `json:"at"`
+	Format string `json:"format"`
+	Result string `json:"result"`
+}
+
 type MemberService struct {
-	SharedUsers    bool   `json:"shared_users,omitempty"`
-	EngineID       string `json:"engine_id"`
-	MeterSampledAt string `json:"meter_sampled_at,omitempty"`
-	GrantVersion   int64  `json:"grant_version,omitempty"`
-	ID             string `json:"id"`
-	Name           string `json:"name"`
-	NodeName       string `json:"node_name"`
-	Protocol       string `json:"protocol,omitempty"`
-	PublicHost     string `json:"public_host,omitempty"`
-	PublicPort     int    `json:"public_port,omitempty"`
-	Status         string `json:"status"`
-	Reason         string `json:"reason,omitempty"`
+	SharedUsers         bool     `json:"shared_users,omitempty"`
+	EngineID            string   `json:"engine_id"`
+	MeterSampledAt      string   `json:"meter_sampled_at,omitempty"`
+	GrantVersion        int64    `json:"grant_version,omitempty"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	NodeName            string   `json:"node_name"`
+	NodeCountryCode     string   `json:"node_country_code,omitempty"`
+	Engine              string   `json:"engine,omitempty"`
+	Protocol            string   `json:"protocol,omitempty"`
+	PublicHost          string   `json:"public_host,omitempty"`
+	PublicPort          int      `json:"public_port,omitempty"`
+	UsedBytes           int64    `json:"used_bytes,omitempty"`
+	IncompatibleFormats []string `json:"incompatible_formats,omitempty"`
+	SingBoxMinVersion   string   `json:"sing_box_min_version,omitempty"`
+	Status              string   `json:"status"`
+	Reason              string   `json:"reason,omitempty"`
 }
 
 type MemberSubscription struct {
-	Services   []MemberService   `json:"services"`
-	ID         string            `json:"id"`
-	Name       string            `json:"name"`
-	Revoked    bool              `json:"revoked,omitempty"`
-	URL        string            `json:"url,omitempty"`
-	FormatURLs map[string]string `json:"format_urls,omitempty"`
+	Services   []MemberService      `json:"services"`
+	ID         string               `json:"id"`
+	Name       string               `json:"name"`
+	Revoked    bool                 `json:"revoked,omitempty"`
+	URL        string               `json:"url,omitempty"`
+	FormatURLs map[string]string    `json:"format_urls,omitempty"`
+	LastAccess *MemberAccessSummary `json:"last_access,omitempty"`
 }
 type MemberRelay struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	PublicHost  string `json:"public_host"`
-	PublicPort  int    `json:"public_port"`
-	LandingName string `json:"landing_name,omitempty"`
-	Status      string `json:"status,omitempty"`
-	Reason      string `json:"reason,omitempty"`
+	ConnectionEngineID  string   `json:"connection_engine_id,omitempty"`
+	ID                  string   `json:"id"`
+	Name                string   `json:"name"`
+	NodeName            string   `json:"node_name,omitempty"`
+	NodeCountryCode     string   `json:"node_country_code,omitempty"`
+	PublicHost          string   `json:"public_host"`
+	PublicPort          int      `json:"public_port"`
+	LandingName         string   `json:"landing_name,omitempty"`
+	LandingNodeName     string   `json:"landing_node_name,omitempty"`
+	LandingCountryCode  string   `json:"landing_country_code,omitempty"`
+	LandingEngineID     string   `json:"-"`
+	LandingServiceID    string   `json:"-"`
+	Protocol            string   `json:"protocol,omitempty"`
+	IncompatibleFormats []string `json:"incompatible_formats,omitempty"`
+	SingBoxMinVersion   string   `json:"sing_box_min_version,omitempty"`
+	MeterSampledAt      string   `json:"meter_sampled_at,omitempty"`
+	Status              string   `json:"status,omitempty"`
+	Reason              string   `json:"reason,omitempty"`
 }
 type MemberAllocation struct {
 	Version           int64               `json:"version"`
@@ -72,7 +95,8 @@ type MemberAllocation struct {
 }
 
 type MemberPortal struct {
-	Username string `json:"username"`
+	Username   string `json:"username"`
+	ServerTime string `json:"server_time,omitempty"`
 	MemberAllocation
 }
 

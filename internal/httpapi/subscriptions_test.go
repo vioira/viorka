@@ -116,6 +116,37 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	if err != nil || link.RawQuery != "" || !strings.HasPrefix(link.Path, "/api/v1/subscription-links/") || issued.FormatURLs["sing-box"] == "" {
 		t.Fatalf("issued links: %+v %v", issued, err)
 	}
+	grantSuffix := "/grants/" + install.ResourceID + "/selected/connection"
+	adminGrantPath := "/api/v1/members/" + issued.Member.ID + grantSuffix
+	expectStatus(t, f.request("POST", adminGrantPath, nil, false), 401)
+	exported := f.request("POST", adminGrantPath, nil, true)
+	if exported.Header.Get("Cache-Control") != "private, no-store" {
+		t.Fatal("admin service link allows caching")
+	}
+	adminLink := decodeResponse[GrantLinkResponse](t, exported, 200)
+	req, err := http.NewRequestWithContext(ctx, "GET", f.server.URL+link.Path+grantSuffix, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("User-Agent", "portal/1.0 "+issued.URL)
+	self, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if self.Header.Get("Cache-Control") != "private, no-store" {
+		t.Fatal("portal service link allows caching")
+	}
+	portalLink := decodeResponse[GrantLinkResponse](t, self, 200)
+	nodeLink, err := subscription.ParseClientLink(portalLink.URL)
+	if err != nil || portalLink != adminLink || nodeLink.Protocol != "vless" || nodeLink.Host != "example.net" || nodeLink.Port != 443 {
+		t.Fatal("wrong dedicated connection returned", err)
+	}
+	expectStatus(t, f.request("GET", link.Path+"/grants/"+install.ResourceID+"/unassigned/connection", nil, true), 404)
+	expectStatus(t, f.request("GET", link.Path+grantSuffix+"?member_id=other", nil, true), 400)
+	recent := decodeResponse[SubscriptionAccessResponse](t, f.request("GET", manage+"/access", nil, true), 200)
+	if len(recent.Items) < 2 || recent.Items[1].Format != "link" || recent.Items[1].Result != "ok" || recent.Items[1].UserAgent != "portal/1.0 [url]" || recent.Items[0].Result != "no_services" {
+		t.Fatal("portal link access metadata missing or unredacted")
+	}
 	client := *f.server.Client()
 	client.CheckRedirect = func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }
 	for _, tc := range []struct {
@@ -219,6 +250,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version + 1}, true), 409)
 	rotated := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version}, true), 200)
 	expectStatus(t, get(link.Path, "Clash-Verge/2"), 404)
+	expectStatus(t, get(link.Path+grantSuffix, "browser"), 404)
 	readLink(rotated)
 	newLink, err := url.Parse(rotated.URL)
 	if err != nil {
@@ -227,6 +259,8 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 200)
 	expectStatus(t, f.request("POST", manage+"/revoke", SubscriptionVersionRequest{Version: rotated.Member.Subscription.Version}, true), 200)
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 404)
+	expectStatus(t, f.request("GET", newLink.Path+grantSuffix, nil, false), 404)
+	expectStatus(t, f.request("POST", adminGrantPath, nil, true), 404)
 	expectStatus(t, f.request("GET", newLink.Path+"/portal", nil, false), 404)
 	expectStatus(t, f.request("GET", manageLink, nil, true), 404)
 	access := decodeResponse[SubscriptionAccessResponse](t, f.request("GET", manage+"/access", nil, true), 200)

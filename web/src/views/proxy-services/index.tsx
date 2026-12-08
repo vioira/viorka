@@ -198,6 +198,11 @@ export default function ProxyServicesPage() {
 
   async function reveal(row: ServiceRow) {
     const request = ++connectionRequest.current;
+    if (row.service.shared_users) {
+      setRevealing(false);
+      openInspector(row, 'grants');
+      return;
+    }
     connectionFocus.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setRevealing(true);
@@ -240,17 +245,22 @@ export default function ProxyServicesPage() {
     }
   }
 
-  function openInspector(row: ServiceRow) {
-    focusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  function openInspector(row: ServiceRow, tab: 'overview' | 'grants' = 'overview') {
+    if (selectedId !== row.id) {
+      focusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     const next = new URLSearchParams(params);
     next.set('service', row.id);
-    setParams(next);
+    if (tab === 'grants') next.set('tab', tab);
+    else next.delete('tab');
+    setParams(next, { replace: selectedId === row.id });
   }
 
   function closeInspector() {
     const next = new URLSearchParams(params);
     next.delete('service');
+    next.delete('tab');
     setParams(next, { replace: true });
   }
 
@@ -527,6 +537,7 @@ export default function ProxyServicesPage() {
               );
               const canConnect = Boolean(
                 row.engine.name !== 'realm' &&
+                  (!row.service.shared_users || session.user.role === 'admin') &&
                   row.node.state === 'online' &&
                   row.runtime === '运行中' &&
                   !row.service.pending_delete,
@@ -810,6 +821,8 @@ export default function ProxyServicesPage() {
 
       <ServiceInspectorDrawer
         service={relayDraftTarget ? null : selected}
+        tab={params.get('tab') === 'grants' ? 'grants' : 'overview'}
+        onTabChange={(tab) => selected && openInspector(selected, tab)}
         session={session}
         canManage={canManage}
         revealing={revealing}

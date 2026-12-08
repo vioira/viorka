@@ -6,7 +6,6 @@ import (
 	"errors"
 	"time"
 
-	auditlog "github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -185,7 +184,7 @@ func (s *Store) RegisterAgent(ctx context.Context, hash, key, name, hostname str
 		return "", err
 	}
 	// Registration is performed by the Agent; the token's administrator is provenance, not a logged-in actor.
-	if _, err = tx.ExecContext(ctx, `INSERT INTO audit_logs(id,actor_id,action,resource_type,resource_id,source_ip,created_at) VALUES(?,NULL,'node.register','node',?,NULLIF(?,''),?)`, auth.Random(), id, auditlog.SourceIP(ctx), now()); err != nil {
+	if err = audit(ctx, tx, "", "node.register", "node", id); err != nil {
 		return "", err
 	}
 	changes := []realtime.Change{{Kind: "nodes", NodeID: id}}

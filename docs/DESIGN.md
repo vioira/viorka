@@ -282,11 +282,12 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 ### 5.3 表面二：成员端门户（`/member`）
 
-- **定位**。成员用个人订阅链接直接打开门户，查看客户端格式、二维码、流量额度及直连和独享中转服务状态。页面使用根路由的独立布局。
+- **定位**：成员用个人订阅链接直接打开门户，完成客户端一键导入或扫码配置、查看流量配额周期与消耗分布，以及检视直连和独享中转服务状态。页面使用根路由的独立布局。
 - **标准布局**：
-  - 单列居中 `<main className="mx-auto min-h-svh max-w-3xl space-y-6 p-6">`，纯 `bg-background` 画布（无 `--workspace-wash`）。
-  - 流式 `<header>` 左侧显示 `<h1>`（`font-title text-(length:--text-2xl) font-medium`）和成员用户名，右侧显示 `AppearanceSwitch` 与刷新状态。
-  - 主体全部采用 `.v-card` 纵向堆叠：订阅链接与二维码卡 → 双列额度卡（`sm:grid-cols-2`）→ 服务状态明细卡。
+  - 居中流式 `<main className="mx-auto min-h-svh max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">`，纯 `bg-background` 画布（无 `--workspace-wash`）。
+  - 流式 `<header>` 左侧显示 Viorka 标志、`<h1>`（`font-title text-(length:--text-2xl) font-medium`，优先展示订阅名）、整体运行状态 `Badge`，以及账号、可用服务比与最近拉取摘要；右侧显示 `AppearanceSwitch` 与刷新状态。异常或余量预警时于顶栏下方条件呈现语义提示条。
+  - 首屏采用 12 列 Bento 双栏（`lg:grid-cols-12`，移动端单列）：左 7 列为「订阅导入」`.v-card`（客户端格式选择、兼容节点计数、脱敏/完整地址切换、一键深链导入/复制链接与 `Dialog` 扫码弹窗）；右 5 列为「配额驾驶舱」`.v-card`（未分配独享中转时聚焦单配额与主要消耗分布，已分配中转时以 `SegmentedControl` 切换订阅/中转双配额）。
+  - 下方承接「服务节点」`.v-card`（支持类型 `SegmentedControl`、异常筛选与 `SearchField`），单行呈现国旗、协议、状态、中转 `入口 → 落地` 链路与按需导出操作，点击任意行通过右侧 `Drawer` 检视公网入口与全客户端兼容清单。
 
 ### 5.4 表面三：公开状态页（`/status` 与 `/status/:nodeId`）
 

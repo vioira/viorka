@@ -92,7 +92,6 @@ export default function PresetServiceEditor({
   const [sharedPreference, setSharedPreference] = useState(service.shared_users);
   const [followPresetName, setFollowPresetName] = useState(!editing);
   const [followListenHost, setFollowListenHost] = useState(!editing);
-  const [followPublicHost, setFollowPublicHost] = useState(!editing);
   const [followServicePort, setFollowServicePort] = useState(!editing);
   const [preset, setPreset] = useState<ProtocolPreset | null>(null);
   const [portOverride, setPortOverride] = useState<string | null>(null);
@@ -286,7 +285,6 @@ export default function PresetServiceEditor({
                   ...(followListenHost && {
                     listen_host: plain ? '127.0.0.1' : service.listen_host,
                   }),
-                  ...(followPublicHost && { public_host: plain ? '' : service.public_host }),
                 });
                 setPortOverride('');
               }}
@@ -442,10 +440,7 @@ export default function PresetServiceEditor({
                 className="font-mono"
                 value={value.public_host}
                 maxLength={253}
-                onChange={(event) => {
-                  setFollowPublicHost(false);
-                  setValue({ ...value, public_host: event.target.value });
-                }}
+                onChange={(event) => setValue({ ...value, public_host: event.target.value })}
               />
               <div className="min-w-0">
                 <div className="mb-2 flex items-center justify-between gap-2">

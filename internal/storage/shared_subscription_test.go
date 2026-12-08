@@ -49,6 +49,9 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	_, bobLink := enroll("bob")
 	checkUnavailable := func(token string) {
 		t.Helper()
+		if link, err := s.PortalGrantLink(ctx, token, "xray", svc.ID, "test"); link != "" || !errors.Is(err, subscription.ErrNoServices) {
+			t.Fatal("portal exported an unconfirmed grant", err)
+		}
 		if _, err := s.FetchSubscription(ctx, token, "", subscription.Generic); !errors.Is(err, subscription.ErrNoServices) {
 			t.Fatal("unconfirmed credential exposed", err)
 		}
@@ -104,6 +107,23 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	a, b := nodes(aliceLink), nodes(bobLink)
 	if len(a) != 1 || len(b) != 1 || a[0].UUID == "" || a[0].UUID == b[0].UUID || a[0].Host != b[0].Host || a[0].Port != b[0].Port {
 		t.Fatal("expected distinct logins on the same endpoint")
+	}
+	for _, recipient := range []struct{ member, token, uuid string }{{"alice", aliceLink, a[0].UUID}, {"bob", bobLink, b[0].UUID}} {
+		link, err := s.MemberGrantLink(ctx, "admin", recipient.member, "xray", svc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		self, err := s.PortalGrantLink(ctx, recipient.token, "xray", svc.ID, "test")
+		if err != nil || self != link {
+			t.Fatal("management and portal links differ", err)
+		}
+		node, err := subscription.ParseClientLink(link)
+		if err != nil || node.UUID != recipient.uuid || node.Host != a[0].Host || node.Port != a[0].Port {
+			t.Fatal("wrong personal connection for shared listener", err)
+		}
+	}
+	if link, err := s.MemberGrantLink(ctx, "bob", "alice", "xray", svc.ID); link != "" || !errors.Is(err, subscription.ErrForbidden) {
+		t.Fatal("non-admin could export another member's link", err)
 	}
 	for _, tombstone := range []bool{false, true} {
 		t.Run(fmt.Sprintf("restore ahead of snapshot, preexisting tombstone=%t", tombstone), func(t *testing.T) {
@@ -198,6 +218,19 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	after := nodes(aliceLink)
 	if len(after) != 2 || after[0].UUID != a[0].UUID || after[1].UUID != a[0].UUID || after[1].Host != "relay.example" || len(nodes(bobLink)) != 1 {
 		t.Fatal("relay used another recipient or distribution path")
+	}
+	single, err := s.PortalGrantLink(ctx, aliceLink, "realm", r.ID, "portal")
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := subscription.ParseClientLink(single)
+	if err != nil || parsed.UUID != a[0].UUID || parsed.Host != after[1].Host || parsed.Port != after[1].Port || parsed.PublicKey != after[1].PublicKey {
+		t.Fatal("single relay link differs from the member's subscribed route", err)
+	}
+	for _, request := range []struct{ token, engine string }{{bobLink, "realm"}, {aliceLink, "xray"}} {
+		if link, err := s.PortalGrantLink(ctx, request.token, request.engine, r.ID, "portal"); link != "" || !errors.Is(err, subscription.ErrNotFound) {
+			t.Fatal("mismatched route was accessible", err)
+		}
 	}
 	t.Run("Xray REALITY subscriptions", func(t *testing.T) {
 		for _, request := range []struct {

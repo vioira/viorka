@@ -1,5 +1,4 @@
 import { AlertCircle, ArrowUpRight, Link2, RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import { engineSyncError } from '@/api/engines';
@@ -36,6 +35,8 @@ export function ServiceStatus({ value }: { value: string }) {
 
 export default function ServiceInspectorDrawer({
   service,
+  tab,
+  onTabChange,
   session,
   canManage,
   revealing,
@@ -50,6 +51,8 @@ export default function ServiceInspectorDrawer({
   returnFocus,
 }: {
   service: ServiceRow | null;
+  tab: 'overview' | 'grants';
+  onTabChange: (tab: 'overview' | 'grants') => void;
   session: Session;
   canManage: boolean;
   revealing: boolean;
@@ -65,15 +68,10 @@ export default function ServiceInspectorDrawer({
 }) {
   const row = useDrawerItem(service);
   const isAdmin = session.user.role === 'admin';
-  const [drawerTab, setDrawerTab] = useState<'overview' | 'grants'>('overview');
-  const serviceId = service?.id;
-
-  useEffect(() => {
-    if (serviceId) setDrawerTab('overview');
-  }, [serviceId]);
   const canConnect = Boolean(
     row &&
       row.engine.name !== 'realm' &&
+      (!row.service.shared_users || isAdmin) &&
       row.node.state === 'online' &&
       row.runtime === '运行中' &&
       !row.service.pending_delete,
@@ -143,8 +141,8 @@ export default function ServiceInspectorDrawer({
             {isAdmin && row.engine.name !== 'realm' && (
               <SegmentedControl
                 label="服务详情视角"
-                value={drawerTab}
-                onValueChange={(value) => setDrawerTab(value as 'overview' | 'grants')}
+                value={tab}
+                onValueChange={(value) => onTabChange(value as 'overview' | 'grants')}
                 options={[
                   { value: 'overview', label: '入口与参数' },
                   { value: 'grants', label: `授权客户 (${row.authorized_user_count})` },
@@ -152,8 +150,13 @@ export default function ServiceInspectorDrawer({
               />
             )}
 
-            {drawerTab === 'grants' && isAdmin ? (
-              <ServiceGrantsPanel row={row} session={session} onChanged={onGrantsChanged} />
+            {tab === 'grants' && isAdmin ? (
+              <ServiceGrantsPanel
+                key={row.id}
+                row={row}
+                session={session}
+                onChanged={onGrantsChanged}
+              />
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b-[1px] border-border-subtle pb-4">

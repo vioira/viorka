@@ -71,11 +71,20 @@ export interface MemberSubscriptionView {
 }
 
 export interface MemberRelaySummary {
+  connection_engine_id?: string;
   id: string;
   name: string;
+  node_name?: string;
+  node_country_code?: string;
   public_host: string;
   public_port: number;
   landing_name?: string;
+  landing_node_name?: string;
+  landing_country_code?: string;
+  protocol?: string;
+  incompatible_formats?: SubscriptionFormat[];
+  sing_box_min_version?: string;
+  meter_sampled_at?: string;
   status?: string;
   reason?: string;
 }
@@ -270,6 +279,29 @@ export const addMemberGrant = (session: Session, id: string, ref: ServiceRef) =>
     json: ref,
   });
 
+export const getMemberGrantLink = (
+  session: Session,
+  memberId: string,
+  engineId: string,
+  serviceId: string,
+  signal: AbortSignal,
+) =>
+  apiRequest<{ url: string }>(
+    `/members/${encodeURIComponent(memberId)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/connection`,
+    { method: 'POST', csrfToken: session.csrf_token, signal },
+  );
+
+export const getPortalGrantLink = (
+  token: string,
+  engineId: string,
+  serviceId: string,
+  signal: AbortSignal,
+) =>
+  apiRequest<{ url: string }>(
+    `/subscription-links/${encodeURIComponent(token)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/connection`,
+    { credentials: 'omit', signal },
+  );
+
 export const removeMemberGrant = (
   session: Session,
   id: string,
@@ -390,6 +422,26 @@ export interface AllocationEdit {
   relay_route_ids: string[];
 }
 
+export interface MemberPortalService {
+  id: string;
+  engine_id: string;
+  name: string;
+  node_name: string;
+  node_country_code?: string;
+  engine?: string;
+  protocol?: string;
+  public_host?: string;
+  public_port?: number;
+  used_bytes?: number;
+  incompatible_formats?: SubscriptionFormat[];
+  sing_box_min_version?: string;
+  shared_users?: boolean;
+  grant_version?: number;
+  status: string;
+  reason?: string;
+  meter_sampled_at?: string;
+}
+
 export interface MemberAllocation {
   version: number;
   relay_quota: UserQuota;
@@ -402,25 +454,14 @@ export interface MemberAllocation {
     revoked?: boolean;
     url?: string;
     format_urls?: Partial<Record<SubscriptionFormat, string>>;
-    services: {
-      id: string;
-      engine_id: string;
-      name: string;
-      node_name: string;
-      protocol?: string;
-      public_host?: string;
-      public_port?: number;
-      shared_users?: boolean;
-      grant_version?: number;
-      status: string;
-      reason?: string;
-      meter_sampled_at?: string;
-    }[];
+    last_access?: SubscriptionFetchSummary;
+    services: MemberPortalService[];
   };
 }
 
 export interface MemberPortal extends MemberAllocation {
   username: string;
+  server_time?: string;
 }
 
 export const saveMemberAllocation = (
