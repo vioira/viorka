@@ -12,21 +12,22 @@ import (
 )
 
 type Config struct {
-	TCPProbeDisplayTargets  []string `json:"tcp_probe_display_targets" required:"false" maxItems:"8" doc:"Null follows the first three targets. An array selects global target addresses for node lists."`
-	TCPProbeNames           []string `json:"tcp_probe_names,omitempty" maxItems:"30"`
-	TCPProbeTargets         []string `json:"tcp_probe_targets,omitempty" maxItems:"30"`
-	Revision                int      `json:"revision"`
-	PanelName               string   `json:"panel_name"`
-	PublicOrigin            string   `json:"public_origin"`
-	HeartbeatTimeoutSeconds int      `json:"heartbeat_timeout_seconds" minimum:"60" maximum:"3600" default:"60"`
-	RealtimeUpdates         bool     `json:"realtime_updates"`
-	OfflineAlertMinutes     int      `json:"offline_alert_minutes" enum:"0,5,6,7,8,9,10,15,20,25,30,60"`
-	AutoBackup              bool     `json:"auto_backup"`
+	TCPProbeDisplayTargets   []string `json:"tcp_probe_display_targets" required:"false" maxItems:"8" doc:"Null follows the first three targets. An array selects global target addresses for node lists."`
+	TCPProbeNames            []string `json:"tcp_probe_names,omitempty" maxItems:"30"`
+	TCPProbeTargets          []string `json:"tcp_probe_targets,omitempty" maxItems:"30"`
+	Revision                 int      `json:"revision"`
+	PanelName                string   `json:"panel_name"`
+	PublicOrigin             string   `json:"public_origin"`
+	HeartbeatTimeoutSeconds  int      `json:"heartbeat_timeout_seconds" minimum:"60" maximum:"3600" default:"60"`
+	RealtimeUpdates          bool     `json:"realtime_updates"`
+	OfflineAlertMinutes      int      `json:"offline_alert_minutes" enum:"0,5,6,7,8,9,10,15,20,25,30,60"`
+	SubscriptionPortalHeader bool     `json:"subscription_portal_header" required:"false"`
+	AutoBackup               bool     `json:"auto_backup"`
 }
 type Notification struct {
 	NodeName  string `json:"node_name"`
 	Title     string `json:"title"`
-	EventKind string `json:"event_kind" enum:"trigger,repeat,recovery"`
+	EventKind string `json:"event_kind" enum:"trigger,repeat,recovery,engine,backup,quota,security,rental"`
 	ID        string `json:"id"`
 	NodeID    string `json:"node_id"`
 	CreatedAt string `json:"created_at"`

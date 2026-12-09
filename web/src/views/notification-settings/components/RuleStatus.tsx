@@ -8,6 +8,7 @@ import DataTable, { type DataColumn } from '@/components/data-table';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 const judgments: Record<string, { label: string; dot: string }> = {
+  silenced: { label: '维护静默中', dot: 'bg-(--status-information-text)' },
   normal: { label: '正常', dot: 'bg-(--status-positive-text)' },
   high: { label: '达到触发条件', dot: 'bg-(--status-negative-text)' },
   mixed: { label: '窗口内部分样本超阈值', dot: 'bg-(--status-warning-text)' },

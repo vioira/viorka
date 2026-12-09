@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/alerts"
@@ -16,12 +15,9 @@ func dueOfflineRule(r alerts.Rule, now time.Time) (col string, query string, arg
 	}
 	query = " FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE n.state='offline' AND " + col + "<=? AND (coalesce(s.started_ms,0)=0 OR (? > 0 AND s.last_sent_ms<=?))"
 	args = []any{r.ID, at(now.Add(-time.Duration(r.WindowMinutes) * time.Minute)), r.RepeatMinutes, now.Add(-time.Duration(r.RepeatMinutes) * time.Minute).UnixMilli()}
-	if len(r.Nodes) > 0 {
-		query += " AND n.id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(r.Nodes)), ",") + ")"
-		for _, id := range r.Nodes {
-			args = append(args, id)
-		}
-	}
+	scope, selected := alertNodeScope(r)
+	query += scope
+	args = append(args, selected...)
 	return
 }
 
@@ -36,7 +32,7 @@ func (s *Store) offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) 
 		if remaining == 0 {
 			break
 		}
-		if !r.Enabled || r.Metric != "offline" {
+		if !r.Enabled || r.Metric != "offline" || cfg.Silenced(r.ID, now) {
 			continue
 		}
 		col, from, args := dueOfflineRule(r, now)
@@ -81,9 +77,13 @@ func (s *Store) recoverOfflineRules(ctx context.Context, tx *sql.Tx, node string
 	if e != nil {
 		return false, e
 	}
+	categories, e := alertNodeCategories(ctx, tx, cfg.Rules, node)
+	if e != nil {
+		return false, e
+	}
 	changed := false
 	for _, r := range cfg.Rules {
-		if r.Metric != "offline" || !r.Applies(node) {
+		if r.Metric != "offline" || !r.Applies(node, categories...) {
 			continue
 		}
 		var name string

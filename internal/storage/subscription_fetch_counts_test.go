@@ -152,6 +152,16 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 	defer s.Close()
 	clock := time.Now().UTC()
 	if _, err = s.db.Exec(`
+		ALTER TABLE system_settings DROP COLUMN subscription_portal_header;
+		ALTER TABLE user_quotas DROP COLUMN upload_bytes;
+		ALTER TABLE subscription_templates DROP COLUMN node_name;
+		ALTER TABLE subscription_template_history DROP COLUMN node_name;
+		DROP TABLE operational_alert_states; DROP TABLE alert_silences;
+		DROP INDEX notifications_created;
+		DROP TABLE notification_reads; DROP TABLE notifications;
+		CREATE TABLE notifications(id TEXT NOT NULL PRIMARY KEY,node_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,created_at TEXT NOT NULL,message TEXT NOT NULL,title TEXT NOT NULL DEFAULT '节点离线',event_kind TEXT NOT NULL DEFAULT 'trigger' CONSTRAINT notifications_event_kind_check CHECK(event_kind IN ('trigger','repeat','recovery')));
+		CREATE TABLE notification_reads(user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,notification_id TEXT NOT NULL REFERENCES notifications(id) ON DELETE CASCADE,PRIMARY KEY(user_id,notification_id));
+		CREATE INDEX notification_reads_notification ON notification_reads(notification_id);
 		DROP TABLE subscription_fetch_counts; DROP TABLE subscription_fetch_coverage;
 		CREATE TABLE webauthn_challenges_old(token_hash TEXT NOT NULL PRIMARY KEY,user_id TEXT NOT NULL REFERENCES users(id), kind TEXT NOT NULL,binding TEXT NOT NULL,data TEXT NOT NULL,expires_at TEXT NOT NULL);
 		INSERT INTO webauthn_challenges_old SELECT * FROM webauthn_challenges WHERE user_id IS NOT NULL;
@@ -174,6 +184,9 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		DROP INDEX tasks_active_deadline; DROP INDEX tasks_terminal_pruning;
 		DELETE FROM schema_migrations WHERE version>='0014_subscription_fetch_counts.up.sql';
 		INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','fixture'),('member','member',NULL,'member','fixture');
+		INSERT INTO nodes(id,name,kind,state,created_at) VALUES('old-node','旧节点','vps','offline','fixture');
+		INSERT INTO notifications(id,node_id,created_at,message) VALUES('old-notice','old-node','fixture','原通知');
+		INSERT INTO notification_reads(user_id,notification_id) VALUES('admin','old-notice');
 		INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at) VALUES('sub','member','admin','sub',7890,'fixture','fixture')`); err != nil {
 		t.Fatal(err)
 	}
@@ -193,6 +206,11 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	legacy, err := s.Notifications(ctx, "admin")
+	if err != nil || len(legacy) != 1 || legacy[0].ID != "old-notice" || !legacy[0].Read || legacy[0].NodeID != "old-node" {
+		t.Fatalf("lost migrated notice or read flag: %+v %v", legacy, err)
+	}
+
 	var presetName, originalName string
 	if err := s.db.QueryRow(`SELECT p.name,t.name FROM subscription_templates p,subscription_templates t WHERE p.id='mihomo-url-test' AND t.id='mihomo'`).Scan(&presetName, &originalName); err != nil || originalName != "Mihomo 自动测速分流" || presetName != "Mihomo 自动测速分流 (2)" {
 		t.Fatalf("routing preset upgrade: original=%q, preset=%q, error=%v", originalName, presetName, err)

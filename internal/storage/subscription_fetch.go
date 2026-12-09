@@ -220,6 +220,12 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if err = recordSubscriptionAccessTx(ctx, logTx, id, tokenHash, safeUA, ruleID, format, result); err != nil {
 		return subscription.Rendered{}, err
 	}
+	if result == "ok" {
+		out.Profile, err = subscriptionProfileTx(ctx, logTx, id, format, time.Now().UTC())
+		if err != nil {
+			return subscription.Rendered{}, err
+		}
+	}
 	var changes []realtime.Change
 	if result == "ok" {
 		changes = append(changes, realtime.Change{Kind: "subscription.access"})
@@ -234,6 +240,32 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 		return subscription.Rendered{}, errors.Join(subscription.ErrTemplate, renderErr)
 	}
 	return out, nil
+}
+
+func subscriptionProfileTx(ctx context.Context, tx *sql.Tx, id, format string, clock time.Time) (subscription.Profile, error) {
+	p := subscription.Profile{Format: format}
+	var used int64
+	var day int
+	var period, expiry string
+	err := tx.QueryRowContext(ctx, `SELECT s.name,coalesce(q.used_bytes,0),coalesce(q.upload_bytes,0),coalesce(q.limit_bytes,0),coalesce(q.reset_day,1),coalesce(q.period_start,''),coalesce(q.expires_at,''),
+ coalesce((SELECT public_origin FROM system_settings WHERE id=1 AND subscription_portal_header=1),'')
+ FROM subscriptions s LEFT JOIN user_quotas q ON q.user_id=s.user_id AND q.kind='subscription' WHERE s.id=?`, id).Scan(&p.Name, &used, &p.Upload, &p.Total, &day, &period, &expiry, &p.PortalOrigin)
+	if err != nil {
+		return p, err
+	}
+	if period < quotaPeriodStart(clock, day) {
+		p.Upload = 0
+	} else {
+		p.Download = used - p.Upload
+	}
+	if expiry != "" {
+		date, err := time.Parse(time.DateOnly, expiry)
+		if err != nil {
+			return p, err
+		}
+		p.Expire = date.AddDate(0, 0, 1).Unix()
+	}
+	return p, nil
 }
 
 // Both downloads and template comparisons resolve the owner's published services
@@ -264,7 +296,36 @@ func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, o
 	if len(nodes) == 0 && versionFiltered {
 		return nil, subscription.ErrSingBoxVersion
 	}
-	return s.appendMemberRelays(ctx, tx, id, owner, nodes)
+	nodes, err = s.appendMemberRelays(ctx, tx, id, owner, nodes)
+	if err != nil || len(nodes) == 0 {
+		return nodes, err
+	}
+	// Group by entry node so several services share one metadata read.
+	positions := map[string][]int{}
+	var args []any
+	for i, n := range nodes {
+		if _, ok := positions[n.NodeID]; !ok {
+			args = append(args, n.NodeID)
+		}
+		positions[n.NodeID] = append(positions[n.NodeID], i)
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.geo_country_code,n.geo_subdivision,coalesce(c.name,'') FROM nodes n
+ LEFT JOIN node_category_members m ON m.node_id=n.id AND m.kind='group' LEFT JOIN node_categories c ON c.id=m.category_id
+ WHERE n.id IN (`+placeholders(len(args))+")", args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, country, region, group string
+		if err := rows.Scan(&id, &country, &region, &group); err != nil {
+			return nil, err
+		}
+		for _, i := range positions[id] {
+			nodes[i].Country, nodes[i].Region, nodes[i].Group = country, region, group
+		}
+	}
+	return nodes, rows.Err()
 }
 
 func authorizedSubscriptionRefsTx(ctx context.Context, tx *sql.Tx, id, owner string) ([]storedServiceRef, error) {

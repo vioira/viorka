@@ -59,6 +59,7 @@ var actionLabels = map[string]string{
 	"engine.sync.retry":                   "重试引擎同步",
 	"backup.delete":                       "删除备份",
 	"backup.policy.update":                "更新备份配置",
+	"backup.manual.failed":                "手动备份或上传失败",
 	"backup.schedule.failed":              "自动备份或清理失败",
 	"backup.create":                       "创建备份",
 	"backup.restore.schedule":             "安排备份恢复",

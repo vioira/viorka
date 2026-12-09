@@ -84,7 +84,7 @@ func (s *Store) CompareSubscriptionTemplate(ctx context.Context, actor, id, subs
 		return out, err
 	}
 	before, errBefore := subscription.RenderTemplate(ctx, current, port, nodes, request)
-	after, errAfter := subscription.RenderTemplate(ctx, subscription.Template{Format: draft.Format, Body: draft.Body, Replacements: draft.Replacements, Script: draft.Script}, port, nodes, request)
+	after, errAfter := subscription.RenderTemplate(ctx, subscription.Template{Format: draft.Format, Body: draft.Body, Replacements: draft.Replacements, Script: draft.Script, NodeName: draft.NodeName}, port, nodes, request)
 	if err := ctx.Err(); err != nil {
 		return out, err
 	}

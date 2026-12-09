@@ -9,12 +9,12 @@ import (
 	"github.com/vioira/viorka/internal/subscription"
 )
 
-const subscriptionTemplateColumns = `t.id,t.name,t.format,t.body,t.replacements_json,t.script,t.version,t.builtin,(SELECT count(*) FROM subscription_rules r WHERE r.template_id=t.id)`
+const subscriptionTemplateColumns = `t.id,t.name,t.format,t.body,t.replacements_json,t.script,t.node_name,t.version,t.builtin,(SELECT count(*) FROM subscription_rules r WHERE r.template_id=t.id)`
 
 func scanSubscriptionTemplate(row subscriptionRow) (subscription.Template, error) {
 	var v subscription.Template
 	var raw string
-	err := row.Scan(&v.ID, &v.Name, &v.Format, &v.Body, &raw, &v.Script, &v.Version, &v.Builtin, &v.References)
+	err := row.Scan(&v.ID, &v.Name, &v.Format, &v.Body, &raw, &v.Script, &v.NodeName, &v.Version, &v.Builtin, &v.References)
 	if err != nil {
 		return v, err
 	}
@@ -108,10 +108,10 @@ func (s *Store) saveSubscriptionTemplate(ctx context.Context, actor, id string, 
 		return out, err
 	}
 	if edit.Version == 0 {
-		_, err = tx.ExecContext(ctx, `INSERT INTO subscription_templates(id,name,format,body,replacements_json,script) VALUES(?,?,?,?,?,?)`, id, edit.Name, edit.Format, edit.Body, string(raw), edit.Script)
+		_, err = tx.ExecContext(ctx, `INSERT INTO subscription_templates(id,name,format,body,replacements_json,script,node_name) VALUES(?,?,?,?,?,?,?)`, id, edit.Name, edit.Format, edit.Body, string(raw), edit.Script, edit.NodeName)
 	} else {
 		var result sql.Result
-		result, err = tx.ExecContext(ctx, `UPDATE subscription_templates SET name=?,body=?,replacements_json=?,script=?,version=version+1 WHERE id=? AND version=?`, edit.Name, edit.Body, string(raw), edit.Script, id, edit.Version)
+		result, err = tx.ExecContext(ctx, `UPDATE subscription_templates SET name=?,body=?,replacements_json=?,script=?,node_name=?,version=version+1 WHERE id=? AND version=?`, edit.Name, edit.Body, string(raw), edit.Script, edit.NodeName, id, edit.Version)
 		if err == nil {
 			n, e := result.RowsAffected()
 			if e != nil {

@@ -157,5 +157,5 @@ func (s *Store) RevokeSession(ctx context.Context, user, id string) error {
 	if e = audit(ctx, tx, user, "session.revoke", "session", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: user})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: user})
 }

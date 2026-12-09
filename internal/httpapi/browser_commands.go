@@ -21,7 +21,7 @@ var browserOperations = map[string]bool{
 	"saveNodeSettings": true, "saveNodeBilling": true, "renameNode": true, "createRegistrationToken": true, "listRegistrationTokens": true, "revokeRegistrationToken": true, "listRegistrationRecords": true,
 	"deleteNode": true, "revokeNode": true, "resetEnrollment": true, "renewEnrollment": true, "revokeEnrollment": true,
 	"getNode": true, "listNodeTasks": true, "getTask": true, "createTask": true,
-	"listProxyServices": true, "nodeEngineCatalog": true, "refreshNodeEngineCatalog": true, "listEngines": true, "getEngine": true, "getEnginePresence": true,
+	"searchEntities": true, "listProxyServices": true, "nodeEngineCatalog": true, "refreshNodeEngineCatalog": true, "listEngines": true, "getEngine": true, "getEnginePresence": true,
 	"saveEngineDraft": true, "installEngine": true, "engineAction": true,
 	"engineConnections": true, "retryEngineSync": true, "grantEngineAccess": true, "cancelTask": true, "listNodeEngineAccess": true, "listUserEngineAccess": true, "transferSubscriptionOwnership": true, "removeUserEngineAccess": true,
 	"getAgentUpdate": true, "setAgentUpdatePolicy": true, "startAgentUpdate": true,

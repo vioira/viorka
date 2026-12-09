@@ -179,8 +179,15 @@ type RestoreStatus struct {
 	Services         []RestoreService `json:"services"`
 }
 
+// Profile carries metadata from the final download authorization transaction.
+type Profile struct {
+	Name, Format, PortalOrigin      string
+	Upload, Download, Total, Expire int64
+}
+
 // Rendered is internal response data, never an ordinary JSON API DTO.
 type Rendered struct {
+	Profile     Profile
 	Body        []byte
 	ContentType string
 }
@@ -191,19 +198,20 @@ type ClientNode struct {
 	SharedUsers bool `json:"-"`
 	Relay       bool `json:"-"`
 	ServiceRef
-	Name          string
-	Engine        string
-	EngineVersion string
-	Host          string
-	Port          int
-	Protocol      string
-	Method        string
-	Username      string `json:"-"`
-	Password      string `json:"-"`
-	UUID          string `json:"-"`
-	ServerName    string
-	PublicKey     string
-	ShortID       string
+	Name                   string
+	Engine                 string
+	Country, Region, Group string
+	EngineVersion          string
+	Host                   string
+	Port                   int
+	Protocol               string
+	Method                 string
+	Username               string `json:"-"`
+	Password               string `json:"-"`
+	UUID                   string `json:"-"`
+	ServerName             string
+	PublicKey              string
+	ShortID                string
 }
 
 func Formats() []string {

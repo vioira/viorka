@@ -8,6 +8,7 @@ import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import type { PortalFormatKey } from '@/utils/subscription-import';
 import QuotaCockpitCard from './components/QuotaCockpitCard';
 import ServiceDirectoryCard from './components/ServiceDirectoryCard';
 import SubscriptionImportCard from './components/SubscriptionImportCard';
@@ -16,7 +17,6 @@ import {
   computeNextReset,
   formatAccessFormatLabel,
   formatPortalTime,
-  type PortalFormatKey,
 } from './portal-utils';
 import { useMemberPortal } from './use-member-portal';
 

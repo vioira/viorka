@@ -7,6 +7,7 @@ import { UserMenu } from '@/components/arc/user-menu/user-menu';
 import type { PanelRouteHandle } from '@/router';
 import { version } from '../../package.json';
 import ChangePasswordDialog from './ChangePasswordDialog';
+import CommandPalette from './CommandPalette';
 import Notifications from './Notifications';
 import PanelNavigation, {
   getActiveMenu,
@@ -202,6 +203,7 @@ export default function PanelLayout({
             />
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <CommandPalette key={session.user.id + role} role={role} />
             <AppearanceSwitch hidePaletteOnMobile />
             <Notifications key={session.user.id} session={session} realtime={realtime} />
           </div>

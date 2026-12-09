@@ -56,8 +56,10 @@ import QuotaFields, {
   quotaPolicy,
   quotaStatus,
 } from '@/components/member-quota-fields';
+import MemberQuotaMeter from '@/components/member-quota-meter';
 import { endpointText } from '@/components/proxy/relay-meta';
-import { formatBytes } from '@/utils/byte-units';
+import SubscriptionImportButton from '@/components/subscription-import-button';
+import { clientFormatMeta } from '@/utils/subscription-import';
 import { resultLabel } from './access-result';
 import MemberGrantedServicesCard, { reorderList } from './MemberGrantedServicesCard';
 import MemberServicePickerDialog from './MemberServicePickerDialog';
@@ -92,22 +94,6 @@ interface Props {
 
 function quotaTone(status: UserQuota['status']): BadgeTone {
   return status === 'active' ? 'success' : 'danger';
-}
-
-function QuotaProgress({ quota }: { quota: UserQuota }) {
-  const pct = quota.limit_bytes
-    ? Math.min(100, Math.round((quota.used_bytes / quota.limit_bytes) * 100))
-    : 0;
-  const color =
-    quota.status !== 'active' ? 'var(--danger)' : pct >= 85 ? 'var(--warning)' : 'var(--accent)';
-  return (
-    <div className="h-1.5 w-full overflow-hidden rounded-full bg-(--usage-track)">
-      <div
-        className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-(--duration-standard)"
-        style={{ width: `${pct}%`, backgroundColor: color }}
-      />
-    </div>
-  );
 }
 
 export default function MemberWorkspace({
@@ -692,7 +678,7 @@ export default function MemberWorkspace({
     issuedLink && sub && issuedLink.subId === sub.id
       ? selectedFormat === 'auto'
         ? issuedLink.url
-        : (issuedLink.formatUrls[selectedFormat] ?? `${issuedLink.url}?format=${selectedFormat}`)
+        : (issuedLink.formatUrls[selectedFormat] ?? '')
       : '';
 
   const confirmDialogMeta = (() => {
@@ -1134,16 +1120,7 @@ export default function MemberWorkspace({
                       {quotaStatus[member.subscription_quota.status]}
                     </Badge>
                   </div>
-                  <p className="text-(length:--text-lg) font-medium tabular-nums text-foreground">
-                    {formatBytes(member.subscription_quota.used_bytes)}
-                    <span className="ml-1.5 text-(length:--text-xs) font-normal text-text-secondary">
-                      /{' '}
-                      {member.subscription_quota.limit_bytes
-                        ? formatBytes(member.subscription_quota.limit_bytes)
-                        : '不限量'}
-                    </span>
-                  </p>
-                  <QuotaProgress quota={member.subscription_quota} />
+                  <MemberQuotaMeter quota={member.subscription_quota} label="订阅额度" />
                   <dl className="space-y-1 pt-1 text-(length:--text-xs) text-text-secondary">
                     <div className="flex justify-between gap-2">
                       <dt>月重置日</dt>
@@ -1184,16 +1161,7 @@ export default function MemberWorkspace({
                         : quotaStatus[member.relay_quota.status]}
                     </Badge>
                   </div>
-                  <p className="text-(length:--text-lg) font-medium tabular-nums text-foreground">
-                    {formatBytes(member.relay_quota.used_bytes)}
-                    <span className="ml-1.5 text-(length:--text-xs) font-normal text-text-secondary">
-                      /{' '}
-                      {member.relay_quota.limit_bytes
-                        ? formatBytes(member.relay_quota.limit_bytes)
-                        : '不限量'}
-                    </span>
-                  </p>
-                  <QuotaProgress quota={member.relay_quota} />
+                  <MemberQuotaMeter quota={member.relay_quota} label="独享中转额度" />
                   <dl className="space-y-1 pt-1 text-(length:--text-xs) text-text-secondary">
                     <div className="flex justify-between gap-2">
                       <dt>月重置日</dt>
@@ -1313,6 +1281,11 @@ export default function MemberWorkspace({
                             onFocus={(e) => e.currentTarget.select()}
                           />
                         </div>
+                        <SubscriptionImportButton
+                          format={selectedFormat}
+                          url={currentUrl}
+                          name={sub.name}
+                        />
                         <CopyButton value={currentUrl} label="复制链接" />
                         <Button
                           type="button"
@@ -1325,12 +1298,9 @@ export default function MemberWorkspace({
                         </Button>
                       </div>
 
-                      {selectedFormat === 'auto' && (
-                        <p className="text-(length:--text-xs) text-text-secondary">
-                          在浏览器打开链接可查看订阅与额度。
-                        </p>
-                      )}
-
+                      <p className="text-(length:--text-xs) text-text-secondary">
+                        {clientFormatMeta[selectedFormat].hint}
+                      </p>
                       {showQr && (
                         <div className="flex flex-wrap items-center gap-4 rounded-(--radius-control) border-[1px] border-border bg-background p-4">
                           <div className="rounded-(--radius-control) border-[1px] border-border bg-white p-2.5">

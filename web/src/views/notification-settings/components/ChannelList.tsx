@@ -1,5 +1,6 @@
 import { Bell, Send } from 'lucide-react';
 import type { AlertChannel, AlertSettings } from '@/api/alerts';
+import { channelLabels } from '@/api/alerts';
 import { Button } from '@/components/arc/button/button';
 import { deliveryLabel } from './delivery';
 
@@ -38,7 +39,8 @@ export default function ChannelList({
                   <div className="min-w-0">
                     <h3 className="break-all font-medium text-foreground">{ch.name}</h3>
                     <p className="break-all">
-                      {ch.kind === 'telegram' ? 'Telegram' : 'Bark'}，{ch.target}
+                      {channelLabels[ch.kind]}
+                      {ch.target ? `，${ch.target}` : ''}
                     </p>
                   </div>
                   <div className="flex gap-1">

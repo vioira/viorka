@@ -202,6 +202,7 @@ export interface SubscriptionTemplate {
   body: string;
   replacements: SubscriptionReplacement[];
   script: string;
+  node_name?: string;
   version: number;
   references: number;
   builtin: boolean;
@@ -212,6 +213,7 @@ export interface SubscriptionTemplateEdit {
   body: string;
   replacements: SubscriptionReplacement[];
   script: string;
+  node_name?: string;
   version: number;
   expected_references: number;
   confirm: boolean;

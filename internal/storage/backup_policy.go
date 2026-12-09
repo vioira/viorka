@@ -92,10 +92,8 @@ func (s *Store) NotifyBackupFailure(ctx context.Context) error {
 		return err
 	}
 	msg := alerts.Message{Title: "Viorka 自动备份异常", Body: "请检查备份记录、保留策略与服务日志。"}
-	for _, channel := range config.Channels {
-		if err = enqueueAlert(ctx, tx, channel.ID, msg, time.Now()); err != nil {
-			return err
-		}
+	if err = operationalNotice(ctx, tx, config, "", "admin", "", "backup", msg, time.Now()); err != nil {
+		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "settings"})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "settings"})
 }

@@ -2,13 +2,16 @@ package httpapi
 
 import (
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"mime"
 	"net/http"
 	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+	"unicode"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -391,6 +394,7 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 			a.publicSubscriptionProblem(w, r, err)
 			return
 		}
+		setProfileHeaders(w.Header(), result.Profile, token)
 		w.Header().Set("Content-Type", result.ContentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 		w.WriteHeader(200)
@@ -438,4 +442,40 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		}
 		writeJSON(w, 200, portal)
 	})
+}
+
+func setProfileHeaders(h http.Header, p subscription.Profile, token string) {
+	ext := "txt"
+	switch p.Format {
+	case subscription.Mihomo, subscription.Stash:
+		ext = "yaml"
+	case subscription.SingBox:
+		ext = "json"
+	case subscription.Loon, subscription.Surge, subscription.QuantumultX:
+		ext = "conf"
+	}
+	name := strings.Trim(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || strings.ContainsRune(`/\:*?"<>|`, r) {
+			return '_'
+		}
+		return r
+	}, p.Name), " .")
+	if name == "" {
+		name = "subscription"
+	}
+	disposition := mime.FormatMediaType("attachment", map[string]string{"filename": name + "." + ext})
+	if encoded, ok := strings.CutPrefix(disposition, "attachment; filename*="); ok {
+		disposition = "attachment; filename=subscription." + ext + "; filename*=" + encoded
+	}
+	h.Set("Content-Disposition", disposition)
+	h.Set("Profile-Title", "base64:"+base64.StdEncoding.EncodeToString([]byte(p.Name)))
+	h.Set("Profile-Update-Interval", "24")
+	info := fmt.Sprintf("upload=%d; download=%d; total=%d", p.Upload, p.Download, p.Total)
+	if p.Expire > 0 {
+		info += "; expire=" + strconv.FormatInt(p.Expire, 10)
+	}
+	h.Set("Subscription-Userinfo", info)
+	if p.PortalOrigin != "" {
+		h.Set("Profile-Web-Page-Url", p.PortalOrigin+"/member#token="+token)
+	}
 }

@@ -213,11 +213,26 @@ components:
           enum:
             - telegram
             - bark
+            - webhook
+            - smtp
+            - feishu
+            - dingtalk
+            - wecom
+            - discord
+            - slack
           type: string
         name:
           type: string
         proxy:
           type: string
+        smtp_from:
+          type: string
+        smtp_server:
+          type: string
+        smtp_user:
+          type: string
+        system_events:
+          type: boolean
         target:
           type: string
         topic_id:
@@ -244,6 +259,13 @@ components:
         rules:
           items:
             $ref: "#/components/schemas/AlertRule"
+          type:
+            - array
+            - "null"
+        silences:
+          items:
+            $ref: "#/components/schemas/AlertSilence"
+          maxItems: 64
           type:
             - array
             - "null"
@@ -344,6 +366,13 @@ components:
     AlertRule:
       additionalProperties: false
       properties:
+        categories:
+          items:
+            type: string
+          maxItems: 64
+          type:
+            - array
+            - "null"
         channels:
           items:
             type: string
@@ -366,6 +395,8 @@ components:
             - download
             - offline
             - monthly
+            - probe_latency
+            - probe_loss
           type: string
         mode:
           enum:
@@ -415,6 +446,34 @@ components:
         - nodes
         - channels
         - template
+      type: object
+    AlertSilence:
+      additionalProperties: false
+      properties:
+        ends_at:
+          format: date-time
+          type: string
+        id:
+          type: string
+        name:
+          type: string
+        recurrence:
+          enum:
+            - once
+            - daily
+            - weekly
+          type: string
+        rule_id:
+          type: string
+        starts_at:
+          format: date-time
+          type: string
+      required:
+        - id
+        - name
+        - starts_at
+        - ends_at
+        - recurrence
       type: object
     AlertStatusPage:
       additionalProperties: false
@@ -4301,6 +4360,11 @@ components:
             - trigger
             - repeat
             - recovery
+            - engine
+            - backup
+            - quota
+            - security
+            - rental
           type: string
         id:
           type: string
@@ -6791,6 +6855,40 @@ components:
         - secret_configured
         - path_style
       type: object
+    SearchItem:
+      additionalProperties: false
+      properties:
+        detail:
+          type: string
+        id:
+          type: string
+        kind:
+          enum:
+            - node
+            - service
+            - relay
+            - member
+          type: string
+        name:
+          type: string
+      required:
+        - kind
+        - id
+        - name
+        - detail
+      type: object
+    SearchResult:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/SearchItem"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
     Service:
       additionalProperties: false
       properties:
@@ -7361,6 +7459,8 @@ components:
         revision:
           format: int64
           type: integer
+        subscription_portal_header:
+          type: boolean
         tcp_probe_display_targets:
           description: Null follows the first three targets. An array selects global target addresses for node lists.
           items:
@@ -9060,6 +9160,9 @@ components:
           type: string
         name:
           type: string
+        node_name:
+          maxLength: 256
+          type: string
         references:
           format: int64
           type: integer
@@ -9140,6 +9243,9 @@ components:
           type: string
         name:
           maxLength: 128
+          type: string
+        node_name:
+          maxLength: 256
           type: string
         replacements:
           items:
@@ -20430,6 +20536,50 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+  /api/v1/search:
+    get:
+      description: "Minimum role: viewer. Returns up to eight visible matches per entity type. Only administrators can search subscription members."
+      operationId: searchEntities
+      parameters:
+        - in: query
+          name: q
+          required: true
+          schema:
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SearchResult"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Search nodes, services, relays and members
   /api/v1/settings:
     get:
       description: "Minimum role: viewer. "
@@ -21215,6 +21365,13 @@ paths:
           name: client_version
           schema:
             type: string
+        - description: Set to 1 with Surge to install a full profile instead of an external policy list
+          in: query
+          name: viorka-profile
+          schema:
+            enum:
+              - "1"
+            type: string
       responses:
         "200":
           content:
@@ -21228,6 +21385,27 @@ paths:
               schema:
                 type: string
           description: OK
+          headers:
+            Content-Disposition:
+              description: Attachment filename for the selected format
+              schema:
+                type: string
+            Profile-Title:
+              description: "UTF-8 subscription name with base64: prefix"
+              schema:
+                type: string
+            Profile-Update-Interval:
+              description: Suggested refresh interval, in hours
+              schema:
+                type: string
+            Profile-Web-Page-Url:
+              description: Bearer portal URL, present only when enabled by an administrator
+              schema:
+                type: string
+            Subscription-Userinfo:
+              description: Current subscription billing period in bytes, with optional UTC expiry in Unix seconds
+              schema:
+                type: string
         "302":
           description: Open the member portal with the bearer token in the URL fragment
           headers:

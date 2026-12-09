@@ -16,7 +16,7 @@ func archiveTemplate(ctx context.Context, tx *sql.Tx, t subscription.Template) e
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_template_history(template_id,version,name,body,replacements_json,script,archived_at) VALUES(?,?,?,?,?,?,?)`, t.ID, t.Version, t.Name, t.Body, string(raw), t.Script, now()); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_template_history(template_id,version,name,body,replacements_json,script,node_name,archived_at) VALUES(?,?,?,?,?,?,?,?)`, t.ID, t.Version, t.Name, t.Body, string(raw), t.Script, t.NodeName, now()); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM subscription_template_history WHERE template_id=? AND version<=?`, t.ID, t.Version-maxPreviousTemplates)
@@ -66,7 +66,7 @@ func (s *Store) SubscriptionTemplateVersion(ctx context.Context, actor, id strin
 		return current, subscription.ErrInvalid
 	}
 	var raw string
-	err = s.db.QueryRowContext(ctx, `SELECT version,name,body,replacements_json,script FROM subscription_template_history WHERE template_id=? AND version=?`, id, version).Scan(&current.Version, &current.Name, &current.Body, &raw, &current.Script)
+	err = s.db.QueryRowContext(ctx, `SELECT version,name,body,replacements_json,script,node_name FROM subscription_template_history WHERE template_id=? AND version=?`, id, version).Scan(&current.Version, &current.Name, &current.Body, &raw, &current.Script, &current.NodeName)
 	if errors.Is(err, sql.ErrNoRows) {
 		return subscription.Template{}, subscription.ErrNotFound
 	}
@@ -87,5 +87,5 @@ func (s *Store) RestoreSubscriptionTemplate(ctx context.Context, actor, id strin
 	if err != nil {
 		return subscription.Template{}, err
 	}
-	return s.saveSubscriptionTemplate(ctx, actor, id, subscription.TemplateEdit{Name: history.Name, Format: history.Format, Body: history.Body, Replacements: history.Replacements, Script: history.Script, Version: req.Version, ExpectedReferences: req.ExpectedReferences, Confirm: req.Confirm}, "subscription.template.restore")
+	return s.saveSubscriptionTemplate(ctx, actor, id, subscription.TemplateEdit{Name: history.Name, Format: history.Format, Body: history.Body, Replacements: history.Replacements, Script: history.Script, NodeName: history.NodeName, Version: req.Version, ExpectedReferences: req.ExpectedReferences, Confirm: req.Confirm}, "subscription.template.restore")
 }

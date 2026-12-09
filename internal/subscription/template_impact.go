@@ -53,6 +53,7 @@ func MaskTemplateNodes(nodes []ClientNode) []ClientNode {
 		preview := example
 		preview.ServiceRef = node.ServiceRef
 		preview.Name = node.Name
+		preview.Relay, preview.Country, preview.Region, preview.Group = node.Relay, node.Country, node.Region, node.Group
 		preview.Protocol, preview.Method = node.Protocol, node.Method
 		preview.SharedUsers = node.SharedUsers
 		preview.Username, preview.Password = "example-user", "example-password"

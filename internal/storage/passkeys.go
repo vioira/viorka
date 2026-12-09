@@ -64,7 +64,7 @@ func (s *Store) SavePasskey(ctx context.Context, u auth.User, name string, c wa.
 	if e = audit(ctx, tx, u.ID, "passkey.create", "passkey", id); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return s.commitAlertEvents(tx, true)
 }
 func (s *Store) UsePasskey(ctx context.Context, user string, old, c wa.Credential) error {
 	b, e := json.Marshal(c)
@@ -126,7 +126,7 @@ func (s *Store) RemovePasskey(ctx context.Context, user, id string) error {
 	if e = audit(ctx, tx, user, "passkey.remove", "passkey", id); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return s.commitAlertEvents(tx, true)
 }
 func (s *Store) SaveCeremony(ctx context.Context, hash string, c auth.Ceremony, expires time.Time) error {
 	tx, e := s.db.BeginTx(ctx, nil)

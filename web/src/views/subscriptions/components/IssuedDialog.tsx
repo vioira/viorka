@@ -2,27 +2,16 @@ import { Copy } from 'lucide-react';
 import { useState } from 'react';
 import QRCode from 'react-qr-code';
 import type { MemberSubscriptionLink } from '@/api/members';
-import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
+import { subscriptionFormats } from '@/api/subscriptions';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import SubscriptionImportButton from '@/components/subscription-import-button';
+import { clientFormatMeta } from '@/utils/subscription-import';
 import { useDialogFocus } from './useDialogFocus';
-
-const importHelp: Record<'auto' | SubscriptionFormat, string> = {
-  auto: '在浏览器打开链接可查看订阅与额度。导入客户端时可选择对应格式。',
-  mihomo: '在 Mihomo / Clash 客户端新建远程配置，粘贴此链接并更新配置。',
-  'sing-box':
-    '新建 sing-box 远程配置并粘贴链接。订阅优先读取 User-Agent 中的内核版本，客户端未上报时可在此链接末尾追加 &client_version=实际内核版本。',
-  loon: '在 Loon 中添加远程配置，将此链接填入配置 URL。',
-  shadowrocket: '在 Shadowrocket 中添加订阅，粘贴此链接并更新节点。',
-  'quantumult-x': '在 Quantumult X 中添加服务器资源（server_remote），粘贴此链接。',
-  surge: '在 Surge 策略组中选择外部代理列表，将此链接填入列表 URL。',
-  stash: '在 Stash 中从 URL 下载配置，粘贴此链接。',
-  generic: '在支持 Base64 节点列表的客户端中添加订阅，粘贴此链接。',
-};
 
 export default function IssuedDialog({
   issued,
@@ -96,7 +85,8 @@ export default function IssuedDialog({
                 className="font-mono text-(length:--text-xs)"
                 onFocus={(event) => event.currentTarget.select()}
               />
-              <p className="text-(length:--text-sm)">{importHelp[link.value]}</p>
+              <p className="text-(length:--text-sm)">{clientFormatMeta[link.value].hint}</p>
+              <SubscriptionImportButton format={link.value} url={link.url} name={issued.name} />
               <p className="text-(length:--text-xs) text-text-secondary">
                 链接包含访问凭证。轮换或吊销后，旧链接立即失效，已下载的节点配置仍可能使用。
               </p>

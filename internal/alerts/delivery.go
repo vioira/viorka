@@ -3,6 +3,9 @@ package alerts
 import (
 	"bytes"
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,7 +31,12 @@ var Client = &http.Client{Timeout: 8 * time.Second, CheckRedirect: func(*http.Re
 // Send only exposes classified outcomes. Provider URLs, credentials and error
 // bodies must never reach the inbox, logs, or configuration API.
 func Send(ctx context.Context, client *http.Client, ch Channel, secret string, m Message) SendResult {
+	if ch.Kind == "smtp" {
+		return sendSMTP(ctx, ch, secret, m)
+	}
 	endpoint := ""
+	signingKey := ""
+	message := m.Title + "\n" + m.Body
 	var payload map[string]any
 	switch ch.Kind {
 	case "telegram":
@@ -53,6 +62,28 @@ func Send(ctx context.Context, client *http.Client, ch Channel, secret string, m
 	case "bark":
 		endpoint = strings.TrimRight(ch.Target, "/") + "/push"
 		payload = map[string]any{"device_key": secret, "title": m.Title, "body": m.Body}
+	case "webhook":
+		hook, ok := parseSignedWebhook(secret)
+		if !ok {
+			return SendResult{Detail: "Webhook 配置无效"}
+		}
+		endpoint, signingKey = hook.URL, hook.Key
+		payload = map[string]any{"title": m.Title, "body": m.Body}
+	case "feishu", "dingtalk", "wecom", "slack", "discord":
+		if !validBotURL(ch.Kind, secret) {
+			return SendResult{Detail: "机器人地址无效"}
+		}
+		endpoint = secret
+		switch ch.Kind {
+		case "feishu":
+			payload = map[string]any{"msg_type": "text", "content": map[string]string{"text": message}}
+		case "dingtalk", "wecom":
+			payload = map[string]any{"msgtype": "text", "text": map[string]string{"content": message}}
+		case "slack":
+			payload = map[string]any{"text": message, "mrkdwn": false, "unfurl_links": false, "unfurl_media": false}
+		case "discord":
+			payload = map[string]any{"content": boundedText(message, 2000), "allowed_mentions": map[string]any{"parse": []string{}}}
+		}
 	default:
 		return SendResult{Detail: "不支持的渠道类型"}
 	}
@@ -65,23 +96,59 @@ func Send(ctx context.Context, client *http.Client, ch Channel, secret string, m
 		return SendResult{Detail: "渠道地址无效"}
 	}
 	req.Header.Set("Content-Type", "application/json")
+	if signingKey != "" {
+		stamp := strconv.FormatInt(time.Now().Unix(), 10)
+		mac := hmac.New(sha256.New, []byte(signingKey))
+		mac.Write([]byte(stamp + "."))
+		mac.Write(raw)
+		req.Header.Set("X-Viorka-Timestamp", stamp)
+		req.Header.Set("X-Viorka-Signature", "sha256="+hex.EncodeToString(mac.Sum(nil)))
+	}
+	if ch.Kind != "telegram" && ch.Kind != "bark" {
+		via := *client
+		// An injected RoundTripper can be used for offline provider contract tests.
+		if _, ok := via.Transport.(*http.Transport); ok || via.Transport == nil {
+			via.Transport = publicWebhookTransport
+		}
+		via.CheckRedirect = Client.CheckRedirect
+		client = &via
+	}
 	res, e := client.Do(req)
 	if e != nil {
 		return SendResult{Retry: true, Detail: "连接失败或超时"}
 	}
 	defer res.Body.Close()
+	data, readErr := io.ReadAll(io.LimitReader(res.Body, 64<<10))
 	var body struct {
 		OK         bool `json:"ok"`
-		Code       int  `json:"code"`
+		Code       *int `json:"code"`
+		ErrCode    *int `json:"errcode"`
 		Parameters struct {
 			RetryAfter int `json:"retry_after"`
 		} `json:"parameters"`
 	}
-	e = json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&body)
-	if res.StatusCode >= 200 && res.StatusCode < 300 && e == nil && ((ch.Kind == "telegram" && body.OK) || (ch.Kind == "bark" && body.Code == 200)) {
+	decoded := json.Unmarshal(data, &body) == nil
+	accepted := false
+	switch ch.Kind {
+	case "telegram":
+		accepted = decoded && body.OK
+	case "bark":
+		accepted = decoded && body.Code != nil && *body.Code == 200
+	case "feishu":
+		accepted = decoded && body.Code != nil && *body.Code == 0
+	case "wecom", "dingtalk":
+		accepted = decoded && body.ErrCode != nil && *body.ErrCode == 0
+	case "slack":
+		accepted = strings.TrimSpace(string(data)) == "ok"
+	case "discord":
+		accepted = res.StatusCode == 204
+	case "webhook":
+		accepted = true
+	}
+	if res.StatusCode >= 200 && res.StatusCode < 300 && readErr == nil && accepted {
 		return SendResult{Accepted: true, Detail: "渠道已接受消息"}
 	}
-	return SendResult{Retry: res.StatusCode == 429 || res.StatusCode >= 500, Delay: time.Duration(min(max(body.Parameters.RetryAfter, 0), 86400)) * time.Second, Detail: fmt.Sprintf("渠道未接受消息（HTTP %d）", res.StatusCode)}
+	return SendResult{Retry: readErr != nil || res.StatusCode == 429 || res.StatusCode >= 500, Delay: time.Duration(min(max(body.Parameters.RetryAfter, 0), 86400)) * time.Second, Detail: fmt.Sprintf("渠道未接受消息（HTTP %d）", res.StatusCode)}
 }
 
 // Resolve once and connect to a checked address so DNS rebinding cannot send

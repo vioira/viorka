@@ -44,7 +44,7 @@ const subscriptionFenceSQL = `WITH sub AS (SELECT * FROM subscriptions WHERE id=
     FROM engines_in_scope e LEFT JOIN engine_targets t ON t.engine_id=e.id LEFT JOIN engine_drafts d ON d.engine_id=e.id
  UNION ALL SELECT json_array('endpoint',t.engine_id,json_extract(svc.value,'$.id'),json_extract(svc.value,'$.public_host'),json_extract(svc.value,'$.public_port'))
     FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.services') svc WHERE t.engine_id IN (SELECT engine_id FROM relevant)
- UNION ALL SELECT json_array('node',n.id,n.name,n.state,n.kind,n.shared_users_capable,n.singbox_users_capable,n.relay_admission_capable,
+ UNION ALL SELECT json_array('node',n.id,n.name,n.geo_country_code,n.geo_subdivision,(SELECT c.name FROM node_category_members m JOIN node_categories c ON c.id=m.category_id WHERE m.node_id=n.id AND m.kind='group'),n.state,n.kind,n.shared_users_capable,n.singbox_users_capable,n.relay_admission_capable,
     json_extract(n.inventory_json,'$.public_ipv4'),json_extract(n.inventory_json,'$.public_ipv6'),g.can_export)
     FROM nodes n LEFT JOIN engine_node_grants g ON g.node_id=n.id AND g.user_id=(SELECT owner_id FROM sub)
     WHERE n.id IN (SELECT node_id FROM links UNION SELECT node_id FROM engines_in_scope)

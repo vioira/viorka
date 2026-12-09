@@ -14,6 +14,7 @@ import (
 )
 
 type alertReader interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
@@ -39,7 +40,8 @@ func readAlertConfig(ctx context.Context, q alertReader) (alerts.Config, error) 
 		}
 	}
 	c.Revision = rev
-	return c, nil
+	c.Silences, err = loadSilences(ctx, q)
+	return c, err
 }
 func (s *Store) AlertSettings(ctx context.Context) (alerts.View, error) {
 	tx, e := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
@@ -75,9 +77,6 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 	s.alertConfigMu.Lock()
 	defer s.alertConfigMu.Unlock()
 	c := edit.Config
-	if e := c.Validate(); e != nil {
-		return e
-	}
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -96,6 +95,12 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 	if e != nil {
 		return e
 	}
+	if c.Silences == nil {
+		c.Silences = old.Silences
+	}
+	if e = c.Validate(); e != nil {
+		return e
+	}
 	prior := map[string]alerts.Channel{}
 	for _, ch := range old.Channels {
 		prior[ch.ID] = ch
@@ -109,14 +114,16 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		p, exists := prior[ch.ID]
 		delete(prior, ch.ID)
 		secret := edit.Secrets[ch.ID]
-		if exists && (p.Kind != ch.Kind || p.Target != ch.Target || p.TopicID != ch.TopicID || p.Proxy != ch.Proxy) {
+		targetChanged := p.Kind != ch.Kind || p.Target != ch.Target || p.TopicID != ch.TopicID || p.Proxy != ch.Proxy || p.SMTPServer != ch.SMTPServer || p.SMTPFrom != ch.SMTPFrom || p.SMTPUser != ch.SMTPUser
+		// A write-only webhook URL may itself select a new recipient.
+		if exists && (targetChanged || secret != "" && ch.Target == "") {
 			if _, e = tx.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE channel_id=?", ch.ID); e != nil {
 				return e
 			}
 			if _, e = tx.ExecContext(ctx, "UPDATE alert_channels SET last_state='',last_at='',last_detail='' WHERE id=?", ch.ID); e != nil {
 				return e
 			}
-			if secret == "" && (p.Kind != ch.Kind || ch.Kind == "bark") {
+			if secret == "" && (p.Kind != ch.Kind || ch.Kind == "bark" || ch.Kind == "smtp") {
 				return auth.ErrInvalid
 			}
 		}
@@ -158,6 +165,18 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		} else {
 			c.Rules[i].Since = nowMS
 		}
+		for _, category := range r.Categories {
+			if slices.Contains(p.Categories, category) {
+				continue
+			}
+			var present bool
+			if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_categories WHERE id=?)", category).Scan(&present); e != nil {
+				return e
+			}
+			if !present {
+				return auth.ErrInvalid
+			}
+		}
 		for _, node := range r.Nodes {
 			if validatedNodes[node] || slices.Contains(p.Nodes, node) {
 				continue
@@ -184,6 +203,10 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 			return e
 		}
 	}
+	if e = saveSilences(ctx, tx, c.Silences); e != nil {
+		return e
+	}
+	c.Silences = nil
 	raw, e := json.Marshal(c)
 	if e != nil {
 		return e
@@ -229,6 +252,7 @@ func removeAlertNode(ctx context.Context, tx *sql.Tx, node string) (bool, error)
 		return false, nil
 	}
 	cfg.Revision++
+	cfg.Silences = nil
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return false, err

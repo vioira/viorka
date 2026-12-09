@@ -61,7 +61,7 @@ func (s *Store) ChangePassword(ctx context.Context, id, old, next, keep string) 
 	if e = audit(ctx, tx, id, "password.change", "user", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: id})
 }
 func (s *Store) LogoutAll(ctx context.Context, id string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -78,7 +78,7 @@ func (s *Store) LogoutAll(ctx context.Context, id string) error {
 	if e = audit(ctx, tx, id, "sessions.revoke", "user", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: id})
 }
 func (s *Store) Invite(ctx context.Context, actor string, a auth.Account, hash string, expires time.Time) error {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -193,7 +193,7 @@ func (s *Store) RemoveAccount(ctx context.Context, actor, id string) error {
 	if e = audit(ctx, tx, actor, "user.remove", "user", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }
 func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -239,5 +239,5 @@ func (s *Store) ChangeRole(ctx context.Context, actor, id, role string) error {
 	if e = audit(ctx, tx, actor, "user.role", "user", id); e != nil {
 		return e
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }

@@ -18,11 +18,12 @@ import EmptyStates from '@/components/empty-states';
 import GrantConnectionActions from '@/components/engine-connections/GrantConnectionActions';
 import { endpointText } from '@/components/proxy/relay-meta';
 import { formatBytes } from '@/utils/byte-units';
+import type { PortalFormatKey } from '@/utils/subscription-import';
 import {
   grantStatusBadge,
   unavailableReasonLabel,
 } from '@/views/subscriptions/components/service-meta';
-import { formatPortalTime, type PortalFormatKey, protocolLabel } from '../portal-utils';
+import { formatPortalTime, protocolLabel } from '../portal-utils';
 
 export interface ServiceDirectoryCardProps {
   data: MemberPortal;

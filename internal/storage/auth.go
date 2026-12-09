@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/vioira/viorka/internal/alerts"
 	auditlog "github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/realtime"
@@ -111,5 +112,27 @@ func audit(ctx context.Context, tx *sql.Tx, actor, action, kind, id string, deta
 		summary = string(raw)
 	}
 	_, err := tx.ExecContext(ctx, `INSERT INTO audit_logs(id,actor_id,action,resource_type,resource_id,source_ip,summary_json,created_at) VALUES(?,NULLIF(?,''),?,?,?,NULLIF(?,''),?,?)`, auth.Random(), actor, action, kind, id, auditlog.SourceIP(ctx), summary, now())
-	return err
+	if err != nil {
+		return err
+	}
+	var message alerts.Message
+	event := "security"
+	switch action {
+	case "user.role", "password.change", "sessions.revoke", "session.revoke", "passkey.create", "passkey.remove", "user.remove", "user.restore", "user.delete":
+		var account string
+		if err = tx.QueryRowContext(ctx, "SELECT username FROM users WHERE id=?", actor).Scan(&account); err != nil {
+			return err
+		}
+		message = alerts.Message{Title: "控制台安全事件", Body: account + " 执行了“" + auditlog.ActionLabel(action) + "”。详情见审计日志。"}
+	case "backup.manual.failed":
+		event = "backup"
+		message = alerts.Message{Title: "手动备份失败", Body: "本地快照或远端上传失败，请查看备份记录。"}
+	default:
+		return nil
+	}
+	cfg, err := readAlertConfig(ctx, tx)
+	if err != nil {
+		return err
+	}
+	return operationalNotice(ctx, tx, cfg, "", "admin", "", event, message, time.Now())
 }

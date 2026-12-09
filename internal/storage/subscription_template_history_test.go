@@ -59,6 +59,7 @@ func TestSubscriptionTemplateImpactAndRestore(t *testing.T) {
 		t.Fatal("owner lost authorization", err)
 	}
 
+	change.NodeName = "{country} {name}"
 	updated, err := s.SaveSubscriptionTemplate(ctx, "admin", "mihomo", change)
 	if err != nil {
 		t.Fatal(err)
@@ -68,11 +69,15 @@ func TestSubscriptionTemplateImpactAndRestore(t *testing.T) {
 		t.Fatal("operator restored version", err)
 	}
 	restored, err := s.RestoreSubscriptionTemplate(ctx, "admin", "mihomo", req)
-	if err != nil || restored.Version != updated.Version+1 || restored.Script != current.Script || restored.Body != current.Body {
+	if err != nil || restored.Version != updated.Version+1 || restored.Script != current.Script || restored.Body != current.Body || restored.NodeName != current.NodeName || updated.NodeName != change.NodeName {
 		t.Fatal("restore lost content or revision", err)
 	}
 	if _, err = s.RestoreSubscriptionTemplate(ctx, "admin", "mihomo", req); !errors.Is(err, subscription.ErrConflict) {
 		t.Fatal("stale restore accepted", err)
+	}
+	history, e := s.SubscriptionTemplateVersion(ctx, "admin", "mihomo", updated.Version)
+	if e != nil || history.NodeName != change.NodeName {
+		t.Fatal("missing historical node naming template", e)
 	}
 	revs, err := s.SubscriptionTemplateHistory(ctx, "admin", "mihomo")
 	if err != nil || len(revs.Items) != 2 || revs.Items[0].Version != updated.Version {

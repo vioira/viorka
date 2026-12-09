@@ -24,6 +24,7 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/users\/([^/]+)\/engine-access$/, 'listUserEngineAccess'],
   ['DELETE', /^\/users\/([^/]+)\/engine-access\/([^/]+)$/, 'removeUserEngineAccess'],
   ['POST', /^\/users\/([^/]+)\/subscription-ownership$/, 'transferSubscriptionOwnership'],
+  ['GET', /^\/search$/, 'searchEntities'],
   ['GET', /^\/proxy\/services$/, 'listProxyServices'],
   ['GET', /^\/nodes\/([^/]+)\/engine-catalog$/, 'nodeEngineCatalog'],
   ['POST', /^\/nodes\/([^/]+)\/engine-catalog\/refresh$/, 'refreshNodeEngineCatalog'],

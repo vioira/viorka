@@ -85,6 +85,11 @@ func Run(cfg config.Config) error {
 			case <-background.Done():
 				return
 			case t := <-probes.C:
+				alertCtx, stop := context.WithTimeout(background, 5*time.Second)
+				if err := store.EvaluateOperationalAlerts(alertCtx, t); err != nil && background.Err() == nil {
+					slog.Error("operational alert evaluation failed")
+				}
+				stop()
 				work, cancel := context.WithTimeout(background, 5*time.Second)
 				if err := store.ScheduleRelayProbes(work, t); err != nil && background.Err() == nil {
 					slog.Error("relay probe scheduling failed")

@@ -3,6 +3,7 @@ import type { MemberPortal, UserQuota } from '@/api/members';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { quotaStatus } from '@/components/member-quota-fields';
+import MemberQuotaMeter from '@/components/member-quota-meter';
 import { formatBytes } from '@/utils/byte-units';
 import { computeExpiryDays, computeNextReset } from '../portal-utils';
 
@@ -25,25 +26,12 @@ export default function QuotaCockpitCard({ data }: QuotaCockpitCardProps) {
   const subPct = quotaPercent(data.subscription_quota);
   const relayPct = quotaPercent(data.relay_quota);
   const pct = isRelay ? relayPct : subPct;
-  const remainingBytes = quota.limit_bytes
-    ? Math.max(0, quota.limit_bytes - quota.used_bytes)
-    : null;
-
   const resetInfo = computeNextReset(quota.reset_day, data.server_time);
   const expiryDays = computeExpiryDays(quota.expires_at, data.server_time);
 
   const badgeTone: BadgeTone =
     quota.status !== 'active' ? 'danger' : pct >= 85 ? 'warning' : 'success';
   const badgeText = quota.status === 'active' && pct >= 85 ? '余量预警' : quotaStatus[quota.status];
-
-  const barBackground =
-    quota.status !== 'active'
-      ? 'var(--danger)'
-      : pct >= 85
-        ? 'var(--warning)'
-        : 'var(--usage-fill)';
-
-  const barWidth = quota.limit_bytes ? (quota.used_bytes > 0 ? Math.max(2, pct) : 0) : 0;
 
   const topConsumers = !isRelay
     ? (data.subscription?.services ?? [])
@@ -98,36 +86,7 @@ export default function QuotaCockpitCard({ data }: QuotaCockpitCardProps) {
           </Badge>
         </div>
 
-        <div className="space-y-2.5">
-          <div className="flex items-baseline justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-(length:--text-xs) text-text-muted">
-                {remainingBytes !== null ? '本周期剩余可用' : '本周期已使用'}
-              </p>
-              <p className="mt-0.5 font-title text-(length:--text-2xl) font-medium leading-tight tabular-nums text-foreground">
-                {remainingBytes !== null
-                  ? formatBytes(remainingBytes)
-                  : formatBytes(quota.used_bytes)}
-              </p>
-            </div>
-            <span className="shrink-0 text-(length:--text-sm) font-medium tabular-nums text-text-secondary">
-              {quota.limit_bytes ? `${pct}%` : '不限量'}
-            </span>
-          </div>
-
-          <div className="h-2 w-full overflow-hidden rounded-full bg-(--usage-track)">
-            <div
-              className="h-full rounded-full motion-safe:transition-[width] motion-safe:duration-(--duration-standard)"
-              style={{ width: `${barWidth}%`, background: barBackground }}
-            />
-          </div>
-
-          <div className="flex items-center justify-between text-(length:--text-xs) tabular-nums text-text-secondary">
-            <span>已用 {formatBytes(quota.used_bytes)}</span>
-            <span>总额 {quota.limit_bytes ? formatBytes(quota.limit_bytes) : '不限量'}</span>
-          </div>
-        </div>
-
+        <MemberQuotaMeter quota={quota} label={isRelay ? '独享中转额度' : '订阅额度'} />
         <div className="grid grid-cols-2 gap-2.5">
           <div className="space-y-0.5 rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-3">
             <p className="text-(length:--text-xs) text-text-muted">下次重置</p>

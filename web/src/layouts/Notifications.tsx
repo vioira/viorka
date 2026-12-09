@@ -175,7 +175,7 @@ export default function Notifications({
         id: item.id,
         title: item.title ?? '节点离线',
         description: `${item.message}\n${new Date(item.created_at).toLocaleString('zh-CN')}`,
-        action: (
+        action: item.node_id ? (
           <Link
             className="text-sm font-medium text-accent"
             to={`/nodes/${encodeURIComponent(item.node_id)}`}
@@ -183,7 +183,7 @@ export default function Notifications({
           >
             查看节点{item.node_name ? ` ${item.node_name}` : ''}
           </Link>
-        ),
+        ) : undefined,
         time: new Date(item.created_at).toLocaleTimeString('zh-CN', {
           hour: '2-digit',
           minute: '2-digit',

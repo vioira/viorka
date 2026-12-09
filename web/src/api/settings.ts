@@ -9,6 +9,7 @@ export interface PanelSettings {
   public_origin: string;
   heartbeat_timeout_seconds: number;
   realtime_updates: boolean;
+  subscription_portal_header?: boolean;
   offline_alert_minutes: number;
   auto_backup: boolean;
 }
@@ -36,7 +37,15 @@ export interface BackupList {
 export interface Notification {
   node_name?: string;
   title?: string;
-  event_kind?: 'trigger' | 'repeat' | 'recovery';
+  event_kind?:
+    | 'trigger'
+    | 'repeat'
+    | 'recovery'
+    | 'engine'
+    | 'backup'
+    | 'quota'
+    | 'security'
+    | 'rental';
   read: boolean;
   id: string;
   node_id: string;

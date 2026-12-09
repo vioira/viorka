@@ -85,7 +85,7 @@ func (s *Store) presenceDue(ctx context.Context, current time.Time) (bool, error
 		}
 	}
 	for _, rule := range cached.Rules {
-		if !rule.Enabled || rule.Metric != "offline" {
+		if !rule.Enabled || rule.Metric != "offline" || cached.Silenced(rule.ID, current) {
 			continue
 		}
 		_, from, args := dueOfflineRule(rule, current)

@@ -72,7 +72,7 @@ func rollQuotaPeriodsTx(ctx context.Context, tx *sql.Tx, t time.Time) error {
 	}
 	for _, day := range days {
 		start := quotaPeriodStart(t, day)
-		if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET period_start=?,used_bytes=0 WHERE reset_day=? AND period_start<?`, start, day, start); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET period_start=?,used_bytes=0,upload_bytes=0 WHERE reset_day=? AND period_start<?`, start, day, start); err != nil {
 			return err
 		}
 	}
@@ -188,7 +188,7 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 			used = 0
 			period = start
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE user_quotas SET used_bytes=?,period_start=? WHERE user_id=? AND kind=?`, used+min(delta, math.MaxInt64-used), period, user, kind)
+		_, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=CASE WHEN period_start<? THEN 0 ELSE upload_bytes END,used_bytes=?,period_start=? WHERE user_id=? AND kind=?`, start, used+min(delta, math.MaxInt64-used), period, user, kind)
 		if err != nil {
 			return err
 		}
@@ -264,10 +264,13 @@ func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.Tel
 	}
 	previousUsed := used
 	if prevSample >= start {
-		used += min(deltaUp, math.MaxInt64-used)
+		deltaUp = min(deltaUp, math.MaxInt64-used)
+		used += deltaUp
 		used += min(deltaDown, math.MaxInt64-used)
+	} else {
+		deltaUp = 0
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, used, start, user); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=(CASE WHEN period_start<? THEN 0 ELSE upload_bytes END)+?,used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, start, deltaUp, used, start, user); err != nil {
 		return false, err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO shared_grant_quota_cursors(grant_id,user_id,version,generation,uplink,downlink,sampled_at)

@@ -1,4 +1,4 @@
-import { Activity, FileText, Plus, RefreshCw, Send } from 'lucide-react';
+import { Activity, BellOff, FileText, Plus, RefreshCw, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useOutletContext } from 'react-router';
 import {
@@ -6,6 +6,7 @@ import {
   type AlertConfig,
   type AlertRule,
   type AlertSettings,
+  type AlertSilence,
   type AlertTemplate,
   getAlertSettings,
   saveAlertSettings,
@@ -27,20 +28,23 @@ import NotificationOverview from './components/NotificationOverview';
 import RuleEditor, { newRule } from './components/RuleEditor';
 import RuleList from './components/RuleList';
 import RuleStatus from './components/RuleStatus';
-import { ruleCondition } from './components/rule-condition';
+import { ruleCondition, ruleScope } from './components/rule-condition';
+import SilenceEditor, { recurrenceLabels } from './components/SilenceEditor';
 import TemplateEditor from './components/TemplateEditor';
 
-type Area = 'rules' | 'channels' | 'templates';
+type Area = 'rules' | 'channels' | 'templates' | 'silences';
 type Editor =
+  | { kind: 'silences'; value: AlertSilence }
   | { kind: 'rules'; value: AlertRule }
   | { kind: 'channels'; value: AlertChannel }
   | { kind: 'templates'; value: AlertTemplate };
 const areas = {
   rules: '告警规则',
+  silences: '维护静默',
   channels: '推送渠道',
   templates: '消息模板',
 };
-const objects = { rules: '规则', channels: '渠道', templates: '模板' };
+const objects = { silences: '静默窗口', rules: '规则', channels: '渠道', templates: '模板' };
 function replace<T extends { id: string }>(items: T[], value: T) {
   return items.some((x) => x.id === value.id)
     ? items.map((x) => (x.id === value.id ? value : x))
@@ -55,7 +59,12 @@ function NotificationWorkspace({ token }: { token: string }) {
   const [zoneOpen, setZoneOpen] = useState(false);
   const [templateId, selectTemplate] = useState('default');
   const [data, setData] = useState<AlertSettings | null>(null);
-  const [area, choose] = useQueryChoice('tab', 'rules', ['rules', 'channels', 'templates']);
+  const [area, choose] = useQueryChoice('tab', 'rules', [
+    'rules',
+    'channels',
+    'templates',
+    'silences',
+  ]);
   const [edit, open] = useState<Editor | null>(null);
   const [status, inspect] = useState<AlertRule | null>(null);
   const [remove, confirm] = useState<{ area: Area; id: string; name: string } | null>(null);
@@ -171,6 +180,20 @@ function NotificationWorkspace({ token }: { token: string }) {
   function create() {
     if (!c) return;
     rememberFocus();
+    if (area === 'silences') {
+      const start = new Date();
+      start.setSeconds(0, 0);
+      open({
+        kind: 'silences',
+        value: {
+          id: crypto.randomUUID(),
+          name: '',
+          starts_at: start.toISOString(),
+          ends_at: new Date(start.getTime() + 3600000).toISOString(),
+          recurrence: 'once',
+        },
+      });
+    }
     if (area === 'rules') open({ kind: area, value: newRule() });
     if (area === 'channels')
       open({
@@ -202,14 +225,21 @@ function NotificationWorkspace({ token }: { token: string }) {
       >
         <PageTabsList aria-label="通知与告警分类">
           {(Object.keys(areas) as Area[]).map((key) => {
-            const Icon = { rules: Activity, channels: Send, templates: FileText }[key];
+            const Icon = {
+              rules: Activity,
+              channels: Send,
+              templates: FileText,
+              silences: BellOff,
+            }[key];
             return (
               <TabsTrigger key={key} value={key} disabled={pending} aria-label={areas[key]}>
                 <span className="flex items-center gap-2">
                   <Icon className="hidden sm:block" aria-hidden="true" size={16} />
                   {areas[key]}
                   {c && (
-                    <span className="tabular-nums text-(length:--text-xs)">{c[key].length}</span>
+                    <span className="tabular-nums text-(length:--text-xs)">
+                      {c[key]?.length ?? 0}
+                    </span>
                   )}
                 </span>
               </TabsTrigger>
@@ -252,6 +282,47 @@ function NotificationWorkspace({ token }: { token: string }) {
                 }}
                 onDelete={({ id, name }) => confirm({ area: 'rules', id, name })}
               />
+            </TabsContent>
+            <TabsContent value="silences">
+              {(c.silences ?? []).length === 0 && (
+                <p className="py-4 text-text-secondary">暂无维护静默窗口</p>
+              )}
+              {(c.silences ?? []).map((s) => (
+                <div
+                  key={s.id}
+                  className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle py-3"
+                >
+                  <div className="min-w-0">
+                    <p className="break-words font-medium">{s.name}</p>
+                    <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                      {recurrenceLabels[s.recurrence]}，{s.starts_at.replace('T', ' ')} 至{' '}
+                      {s.ends_at.replace('T', ' ')}，
+                      {c.rules.find((r) => r.id === s.rule_id)?.name ?? '全部告警'}
+                    </p>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={disabled}
+                      onClick={() => {
+                        rememberFocus();
+                        open({ kind: 'silences', value: s });
+                      }}
+                    >
+                      编辑窗口
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      disabled={disabled}
+                      onClick={() => confirm({ area: 'silences', id: s.id, name: s.name })}
+                    >
+                      删除窗口
+                    </Button>
+                  </div>
+                </div>
+              ))}
             </TabsContent>
             <TabsContent value="channels">
               <ChannelList
@@ -344,7 +415,12 @@ function NotificationWorkspace({ token }: { token: string }) {
         )}
       </Tabs>
       <Drawer
-        open={!!status || edit?.kind === 'rules' || edit?.kind === 'channels'}
+        open={
+          !!status ||
+          edit?.kind === 'rules' ||
+          edit?.kind === 'channels' ||
+          edit?.kind === 'silences'
+        }
         onOpenChange={(v) => {
           if (!v && !pending) {
             inspect(null);
@@ -357,15 +433,13 @@ function NotificationWorkspace({ token }: { token: string }) {
           className={status ? 'md:min-w-[44rem]' : undefined}
           titleDetail={status ? (status.enabled ? '已启用' : '已停用') : undefined}
           description={
-            status
-              ? `${ruleCondition(status, true)}，适用于${status.nodes.length ? `指定的 ${status.nodes.length} 台节点` : '全部节点'}`
-              : undefined
+            status ? `${ruleCondition(status, true)}，适用于${ruleScope(status)}` : undefined
           }
           title={
             status
               ? status.name
               : edit && c
-                ? `${c[edit.kind].some((x) => x.id === edit.value.id) ? '编辑' : '添加'}${objects[edit.kind]}`
+                ? `${c[edit.kind]?.some((x) => x.id === edit.value.id) ? '编辑' : '添加'}${objects[edit.kind]}`
                 : '规则详情'
           }
         >
@@ -378,6 +452,16 @@ function NotificationWorkspace({ token }: { token: string }) {
               pending={pending}
               cancel={() => open(null)}
               save={(r) => void save({ ...c, rules: replace(c.rules, r) })}
+            />
+          )}
+          {edit?.kind === 'silences' && c && (
+            <SilenceEditor
+              key={edit.value.id}
+              initial={edit.value}
+              rules={c.rules}
+              pending={pending}
+              cancel={() => open(null)}
+              save={(v) => void save({ ...c, silences: replace(c.silences ?? [], v) })}
             />
           )}
           {edit?.kind === 'channels' && data && c && (
@@ -463,7 +547,7 @@ function NotificationWorkspace({ token }: { token: string }) {
       >
         <DialogContent
           title={remove ? `删除${objects[remove.area]}` : '删除'}
-          description={`将删除“${remove?.name ?? ''}”。${remove?.area === 'channels' ? '该渠道尚未发出的通知也会取消。' : '此操作无法撤销。'}`}
+          description={`将删除“${remove?.name ?? ''}”。${remove?.area === 'channels' ? '该渠道尚未发出的通知也会取消。' : remove?.area === 'rules' ? '该规则的专用静默窗口将同时删除。' : '此操作无法撤销。'}`}
           footer={
             <>
               <Button variant="secondary" disabled={pending} onClick={() => confirm(null)}>
@@ -476,7 +560,10 @@ function NotificationWorkspace({ token }: { token: string }) {
                   if (c && remove)
                     void save({
                       ...c,
-                      [remove.area]: c[remove.area].filter((x) => x.id !== remove.id),
+                      ...(remove.area === 'rules'
+                        ? { silences: c.silences?.filter((s) => s.rule_id !== remove.id) }
+                        : {}),
+                      [remove.area]: c[remove.area]?.filter((x) => x.id !== remove.id),
                     });
                 }}
               >

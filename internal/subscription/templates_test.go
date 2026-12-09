@@ -113,3 +113,29 @@ func TestClientTemplatePipeline(t *testing.T) {
 		})
 	}
 }
+
+func TestTemplateNodeMetadataAndGroups(t *testing.T) {
+	nodes := previewNodes()
+	second := nodes[0]
+	second.Country = "US"
+	second.Relay = true
+	nodes = append(nodes, second)
+	template := Template{Format: SingBox, NodeName: "{country} {protocol} {route}", Body: `{"outbounds":[{{proxies}}],"selected":{{proxy_names|country=US|relay=true}},"empty":{{proxy_names|group=absent}}}`,
+		Script: `if(!context.nodes.every(n=>Object.keys(n).sort().join(",")==="country,group,name,protocol,region,relay")) throw Error();
+ if(context.nodes[0].name !== "JP vless 直连" || context.nodes[1].group!=="示例分组" || context.nodes[1].region!=="Tokyo" || !context.nodes[1].relay) throw Error();
+ const data=JSON.parse(config);if(data.selected.length!==1 || data.selected[0]!==context.nodes[1].name || data.outbounds[1].tag!==data.selected[0] || data.empty.length) throw Error(); return config;`}
+	if _, err := RenderTemplate(t.Context(), template, 7890, nodes, TemplateRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if nodes[0].Name != "示例节点" {
+		t.Fatal("renamed caller-owned node")
+	}
+	for _, expr := range []string{"proxy_names|password=x", "proxy_names|relay=1", "proxy_names|group=A|group=B"} {
+		if _, err := RenderTemplate(t.Context(), Template{Format: SingBox, Body: `{"items":{{` + expr + `}}}`}, 7890, nodes, TemplateRequest{}); !errors.Is(err, ErrInvalid) {
+			t.Fatalf("invalid filter accepted: %s", expr)
+		}
+	}
+	if err := validateNodeName("{host}"); !errors.Is(err, ErrInvalid) {
+		t.Fatal("private field accepted")
+	}
+}

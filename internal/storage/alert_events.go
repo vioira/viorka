@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/alerts"
-	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
@@ -33,7 +32,11 @@ func (s *Store) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, c v1.Te
 		return nil
 	}
 	next := w.Candidate()
-	decisions := next.Evaluate(cfg.Rules, b, c, http, floor, now)
+	categories, e := alertNodeCategories(ctx, tx, cfg.Rules, b.NodeID)
+	if e != nil {
+		return e
+	}
+	decisions := next.Evaluate(cfg.Rules, b, c, http, floor, now, categories...)
 	if len(decisions) == 0 {
 		*w = next
 		s.recordAlertReadings(b.NodeID, next.Readings(), now)
@@ -94,6 +97,9 @@ func (st *alertState) apply(ctx context.Context, tx *sql.Tx, c alerts.Config, no
 	start, sent, last, period := st.start, st.sent, st.last, st.period
 	var e error
 	ms := d.At.UnixMilli()
+	if c.Silenced(d.Rule.ID, now) && d.High {
+		return false, nil
+	}
 	if ms <= last {
 		return false, nil
 	}
@@ -127,7 +133,7 @@ func (st *alertState) apply(ctx context.Context, tx *sql.Tx, c alerts.Config, no
 		return false, e
 	}
 	*st = alertState{start, sent, ms, d.Period}
-	if state == "" {
+	if state == "" || c.Silenced(d.Rule.ID, now) {
 		return false, nil
 	}
 	started := start
@@ -148,10 +154,7 @@ func (st *alertState) apply(ctx context.Context, tx *sql.Tx, c alerts.Config, no
 			break
 		}
 	}
-	if _, e = tx.ExecContext(ctx, "INSERT INTO notifications(id,node_id,created_at,title,event_kind,message) VALUES(?,?,?,?,?,?)", auth.Random(), node, at(d.At), msg.Title, state, msg.Body); e != nil {
-		return false, e
-	}
-	if _, e = tx.ExecContext(ctx, "DELETE FROM notifications WHERE id NOT IN (SELECT id FROM notifications ORDER BY created_at DESC,id DESC LIMIT 100)"); e != nil {
+	if e = insertNotice(ctx, tx, node, "viewer", "", state, msg, d.At); e != nil {
 		return false, e
 	}
 	for _, id := range d.Rule.Channels {

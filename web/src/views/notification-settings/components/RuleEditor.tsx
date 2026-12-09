@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type AlertConfig, type AlertRule, type Metric, metricLabels } from '@/api/alerts';
 import { listAllNodes, type NodeRecord } from '@/api/nodes';
+import { type Category, readCatalog } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Input } from '@/components/arc/input/input';
@@ -56,7 +57,11 @@ export default function RuleEditor({
   cancel: () => void;
 }) {
   const [r, set] = useState(initial);
-  const [some, setSome] = useState(r.nodes.length > 0);
+  const [scope, setScope] = useState(
+    r.categories?.length ? 'category' : r.nodes.length ? 'some' : 'all',
+  );
+  const some = scope === 'some';
+  const [categories, setCategories] = useState<Category[] | null>(null);
   const [nodes, setNodes] = useState<NodeRecord[] | null>(null);
   const request = useRef<AbortController | null>(null);
   const [loadingNodes, setLoadingNodes] = useState(false);
@@ -79,18 +84,38 @@ export default function RuleEditor({
     if (some) void loadNodes();
     return () => request.current?.abort();
   }, [some, loadNodes]);
+  useEffect(() => {
+    if (scope !== 'category') return;
+    const ctl = new AbortController();
+    void readCatalog(ctl.signal)
+      .then((c) => {
+        if (!ctl.signal.aborted) setCategories(c.items);
+      })
+      .catch((e) => {
+        if (!ctl.signal.aborted) report(e.message);
+      });
+    return () => ctl.abort();
+  }, [scope, report]);
   const patch = (v: Partial<AlertRule>) => set((old) => ({ ...old, ...v }));
   const offline = r.metric === 'offline',
     monthly = r.metric === 'monthly',
     builtin = r.id === 'node-offline';
   const traffic = trafficThreshold(r);
-  const unit = traffic?.unit ?? '%';
+  const unit = traffic?.unit ?? (r.metric === 'probe_latency' ? 'ms' : '%');
   const threshold = r.threshold * (traffic?.scale ?? 1);
   const nodeOptions = (nodes ?? []).map((n) => ({ value: n.id, label: n.name }));
   const availableNodes = new Set(nodeOptions.map((n) => n.value));
   for (const id of r.nodes) {
     if (!availableNodes.has(id))
       nodeOptions.push({ value: id, label: nodes ? `已移除的服务器 ${id}` : id });
+  }
+  const categoryOptions = (categories ?? []).map((c) => ({
+    value: c.id,
+    label: (c.kind === 'group' ? '分组 / ' : '标签 / ') + c.name,
+  }));
+  for (const id of r.categories ?? []) {
+    if (!categoryOptions.some((option) => option.value === id))
+      categoryOptions.push({ value: id, label: categories ? '已移除的分组或标签' : id });
   }
   const channelOptions = [
     { value: 'in-app', label: '仅站内通知' },
@@ -103,11 +128,19 @@ export default function RuleEditor({
       label: initial.channels.map((id) => names.get(id) ?? id).join('、'),
     });
   }
+  const scopeIncomplete =
+    (some && (!nodes || !r.nodes.length)) ||
+    (scope === 'category' && (!categories || !r.categories?.length));
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save({ ...r, nodes: some ? r.nodes : [] });
+        if (scopeIncomplete) return;
+        save({
+          ...r,
+          nodes: some ? r.nodes : [],
+          categories: scope === 'category' ? r.categories : [],
+        });
       }}
     >
       <fieldset disabled={pending} className="min-w-0 space-y-5">
@@ -200,10 +233,23 @@ export default function RuleEditor({
         </div>
         <Select
           label="服务器范围"
-          value={some ? 'some' : 'all'}
-          options={choices({ all: '全部服务器（含后续新增）', some: '指定服务器' })}
-          onValueChange={(v) => setSome(v === 'some')}
+          value={scope}
+          options={choices({
+            all: '全部服务器（含后续新增）',
+            some: '指定服务器',
+            category: '按节点分组或标签',
+          })}
+          onValueChange={setScope}
         />
+        {scope === 'category' && (
+          <MultiSelect
+            label="匹配任一分组或标签"
+            value={r.categories ?? []}
+            disabled={!categories || pending}
+            options={categoryOptions}
+            onValueChange={(categories) => patch({ categories })}
+          />
+        )}
         {some && (
           <div className="space-y-2">
             <MultiSelect
@@ -269,7 +315,7 @@ export default function RuleEditor({
           onCheckedChange={(v) => patch({ recovery: v === true })}
         />
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending} disabled={some && (!nodes || !r.nodes.length)}>
+          <Button type="submit" loading={pending} disabled={scopeIncomplete}>
             保存规则
           </Button>
           <Button type="button" variant="secondary" onClick={cancel}>

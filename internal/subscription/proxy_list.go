@@ -137,3 +137,20 @@ func validProxyLine(format, line string) bool {
 		proxy.ValidHost(params["obfs-host"]) && params["reality-base64-pubkey"] != "" && params["reality-hex-shortid"] != "" &&
 		params["vless-flow"] == "xtls-rprx-vision" && params["tag"] != ""
 }
+
+// The install-config URL scheme expects a full profile. Use a group name
+// distinct from every policy in the finalized (possibly customized) list.
+func surgeInstallProfile(body []byte) []byte {
+	used := map[string]bool{}
+	for line := range strings.SplitSeq(string(body), "\n") {
+		name, _, ok := strings.Cut(line, "=")
+		if ok {
+			used[strings.ToLower(strings.TrimSpace(name))] = true
+		}
+	}
+	group := "Viorka"
+	for i := 2; used[strings.ToLower(group)]; i++ {
+		group = fmt.Sprintf("Viorka %d", i)
+	}
+	return []byte(fmt.Sprintf("[General]\n[Proxy]\n%s\n[Proxy Group]\n%s = select, include-all-proxies=true\n[Rule]\nFINAL,%s\n", body, group, group))
+}

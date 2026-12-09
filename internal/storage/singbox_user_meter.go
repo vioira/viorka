@@ -144,16 +144,17 @@ func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition,
 		return 0, err
 	}
 	start := quotaPeriodStart(clock, day)
-	var delta int64
+	var delta, up int64
 	if when >= start && p.sampledAt >= start {
-		up, down := int64(sample.Uplink)-p.up, int64(sample.Downlink)-p.down
+		up = int64(sample.Uplink) - p.up
+		down := int64(sample.Downlink) - p.down
 		delta = up + min(down, math.MaxInt64-up)
 	}
 	if period < start || delta > 0 {
 		if period < start {
 			used = 0
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, used+min(delta, math.MaxInt64-used), start, p.user); err != nil {
+		if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=(CASE WHEN period_start<? THEN 0 ELSE upload_bytes END)+?,used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, start, min(up, math.MaxInt64-used), used+min(delta, math.MaxInt64-used), start, p.user); err != nil {
 			return 0, err
 		}
 	}

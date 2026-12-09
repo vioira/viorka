@@ -31,7 +31,7 @@ func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	var v settings.Config
 	var targets, names string
 	var display sql.NullString
-	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,realtime_updates,offline_alert_minutes,auto_backup,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.RealtimeUpdates, &v.OfflineAlertMinutes, &v.AutoBackup, &targets, &names, &display)
+	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,realtime_updates,offline_alert_minutes,subscription_portal_header,auto_backup,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.RealtimeUpdates, &v.OfflineAlertMinutes, &v.SubscriptionPortalHeader, &v.AutoBackup, &targets, &names, &display)
 	if e == nil {
 		e = json.Unmarshal([]byte(targets), &v.TCPProbeTargets)
 	}
@@ -86,7 +86,7 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 		display = string(rawDisplay)
 	}
 	changes := []realtime.Change{{Kind: "settings"}}
-	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,realtime_updates=?,offline_alert_minutes=?,auto_backup=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.RealtimeUpdates, v.OfflineAlertMinutes, v.AutoBackup, string(raw), string(rawNames), display, v.Revision)
+	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,realtime_updates=?,offline_alert_minutes=?,subscription_portal_header=?,auto_backup=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.RealtimeUpdates, v.OfflineAlertMinutes, v.SubscriptionPortalHeader, v.AutoBackup, string(raw), string(rawNames), display, v.Revision)
 	if e != nil {
 		return e
 	}
@@ -150,8 +150,15 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 	}
 	return s.commitChanges(tx, changes...)
 }
+
+// Every inbox read, including a read-state mutation, resolves the current audience.
+const notificationAudience = ` FROM notifications n JOIN users recipient ON recipient.id=? AND recipient.disabled=0
+ AND recipient.role IN ('viewer','operator','admin')
+ AND (n.target_user_id IS NULL OR n.target_user_id=recipient.id)
+ AND (recipient.role='admin' OR n.min_role='viewer' OR (recipient.role='operator' AND n.min_role='operator')) `
+
 func (s *Store) Notifications(ctx context.Context, user string) ([]settings.Notification, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT n.id,n.node_id,node.name,n.created_at,n.title,n.event_kind,n.message,EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=?) FROM notifications n JOIN nodes node ON node.id=n.node_id ORDER BY n.created_at DESC,n.id DESC LIMIT 100`, user)
+	rows, e := s.db.QueryContext(ctx, `SELECT n.id,coalesce(n.node_id,''),coalesce(node.name,''),n.created_at,n.title,n.event_kind,n.message,EXISTS(SELECT 1 FROM notification_reads r WHERE r.notification_id=n.id AND r.user_id=recipient.id)`+notificationAudience+` LEFT JOIN nodes node ON node.id=n.node_id ORDER BY n.created_at DESC,n.id DESC LIMIT 100`, user)
 	if e != nil {
 		return nil, e
 	}
@@ -175,7 +182,7 @@ func (s *Store) AuditSystem(ctx context.Context, actor, action, id string) error
 	if e = audit(ctx, tx, actor, action, "backup", id); e != nil {
 		return e
 	}
-	return tx.Commit()
+	return s.commitAlertEvents(tx, action == "backup.manual.failed")
 }
 
 // A stale heartbeat is always reflected in inventory. The preference only controls notification creation.
@@ -186,7 +193,7 @@ func (s *Store) SetNotificationRead(ctx context.Context, user, id string, read b
 	}
 	defer tx.Rollback()
 	var exists int
-	if err = tx.QueryRowContext(ctx, "SELECT 1 FROM notifications WHERE id=?", id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
+	if err = tx.QueryRowContext(ctx, "SELECT 1"+notificationAudience+"WHERE n.id=?", user, id).Scan(&exists); errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrNotFound
 	} else if err != nil {
 		return err
@@ -209,9 +216,10 @@ func (s *Store) MarkNotificationsRead(ctx context.Context, user string, ids []st
 		return auth.ErrInvalid
 	}
 	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	args := make([]any, len(ids))
+	args := make([]any, len(ids)+1)
+	args[0] = user
 	for i, id := range ids {
-		args[i] = id
+		args[i+1] = id
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -219,14 +227,14 @@ func (s *Store) MarkNotificationsRead(ctx context.Context, user string, ids []st
 	}
 	defer tx.Rollback()
 	var count int
-	if err = tx.QueryRowContext(ctx, "SELECT count(*) FROM notifications WHERE id IN ("+placeholders+")", args...).Scan(&count); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT count(*)"+notificationAudience+"WHERE n.id IN ("+placeholders+")", args...).Scan(&count); err != nil {
 		return err
 	}
 	if count != len(ids) {
 		return auth.ErrNotFound
 	}
 	values := append([]any{user}, args...)
-	if _, err = tx.ExecContext(ctx, "INSERT INTO notification_reads(user_id,notification_id) SELECT ?,id FROM notifications WHERE id IN ("+placeholders+") ON CONFLICT DO NOTHING", values...); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO notification_reads(user_id,notification_id) SELECT ?,n.id"+notificationAudience+"WHERE n.id IN ("+placeholders+") ON CONFLICT DO NOTHING", values...); err != nil {
 		return err
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "notifications", UserID: user})

@@ -68,7 +68,7 @@ func (s *Store) RestoreAccount(ctx context.Context, actor, id string) error {
 	if err = audit(ctx, tx, actor, "user.restore", "user", id); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }
 
 func (s *Store) DeleteDisabledAccount(ctx context.Context, actor, id string) error {
@@ -103,7 +103,7 @@ func (s *Store) DeleteDisabledAccount(ctx context.Context, actor, id string) err
 	if err = audit(ctx, tx, actor, "user.delete", "user", id); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return s.commitAlertEvents(tx, true, realtime.Change{Kind: "access", UserID: id}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 }
 
 func (s *Store) DeleteDisabledMember(ctx context.Context, actor, id string, version int64) error {

@@ -62,6 +62,16 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		response.Content = map[string]*huma.MediaType{"application/octet-stream": {Schema: &huma.Schema{Type: "string", Format: "binary"}}}
 	}
 	if id == "downloadSubscription" {
+		response.Headers = map[string]*huma.Param{}
+		for header, description := range map[string]string{
+			"Profile-Title":           "UTF-8 subscription name with base64: prefix",
+			"Content-Disposition":     "Attachment filename for the selected format",
+			"Profile-Update-Interval": "Suggested refresh interval, in hours",
+			"Subscription-Userinfo":   "Current subscription billing period in bytes, with optional UTC expiry in Unix seconds",
+			"Profile-Web-Page-Url":    "Bearer portal URL, present only when enabled by an administrator",
+		} {
+			response.Headers[header] = &huma.Param{Description: description, Schema: &huma.Schema{Type: "string"}}
+		}
 		response.Content = map[string]*huma.MediaType{
 			"application/yaml": {Schema: &huma.Schema{Type: "string"}},
 			"application/json": {Schema: &huma.Schema{Type: "object"}},
@@ -191,6 +201,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 404)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Returns up to 50 matching nodes in ID order; pass next_cursor as after."
+	case "searchEntities":
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "q", In: "query", Required: true, Schema: &huma.Schema{Type: "string"}})
+		op.Description += "Returns up to eight visible matches per entity type. Only administrators can search subscription members."
+		errors = append(errors, 400)
 	case "saveAlertSettings":
 		errors = append(errors, 409)
 		op.Description += "Revision-checked configuration replacement. Request body limit is 512 KiB. Credentials are write-only."
@@ -207,7 +221,8 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 403, 404, 406, 409, 429, 503)
 		op.Parameters = append(op.Parameters,
 			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: formats}},
-			&huma.Param{Name: "client_version", In: "query", Description: "sing-box core version to use when the User-Agent does not include one", Schema: &huma.Schema{Type: "string"}})
+			&huma.Param{Name: "client_version", In: "query", Description: "sing-box core version to use when the User-Agent does not include one", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "viorka-profile", In: "query", Description: "Set to 1 with Surge to install a full profile instead of an external policy list", Schema: &huma.Schema{Type: "string", Enum: []any{"1"}}})
 		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent selects the format and indicates client compatibility. The path token authenticates the request. The owner and node export permissions are rechecked for each download. Browser document navigation to a link without query parameters opens the member portal. Responses are no-store."
 		op.Responses["302"] = &huma.Response{
 			Description: "Open the member portal with the bearer token in the URL fragment",
@@ -513,6 +528,7 @@ func operationSummary(id string) string {
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
 		"checkRealityTarget":              "Check a REALITY TLS handshake target",
 		"realityProbeOptions":             "List REALITY candidates and available probe nodes",
+		"searchEntities":                  "Search nodes, services, relays and members",
 		"listProxyServices":               "List proxy services and associated relay routes",
 		"getMemberGrantLink":              "Export a member's service connection link",
 		"getPortalGrantLink":              "Export a service connection link using the member's subscription token",

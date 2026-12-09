@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { clientFormatMeta } from '@/utils/subscription-import';
 import {
-  clientFormatMeta,
   computeExpiryDays,
   computeNextReset,
   maskSubscriptionUrl,
@@ -24,6 +24,28 @@ describe('member portal utils', () => {
 
     const sr = clientFormatMeta.shadowrocket.buildDeepLink?.(url, '主力订阅');
     expect(sr).toMatch(/^shadowrocket:\/\/add\/sub:\/\/[A-Za-z0-9+/=]+\?remark=/);
+  });
+
+  it('preserves the subscription URL for each selected client import', () => {
+    const url = 'https://panel.example/api/v1/subscription-links/test?format=surge&name=%E4%B8%AD';
+    const name = '工作订阅 / A';
+    for (const format of ['mihomo', 'sing-box', 'stash'] as const) {
+      const link = new URL(clientFormatMeta[format].buildDeepLink?.(url, name) ?? '');
+      expect(link.searchParams.get('url')).toBe(url);
+    }
+    const loon = new URL(clientFormatMeta.loon.buildDeepLink?.(url, name) ?? '');
+    expect(loon.searchParams.get('sub')).toBe(url);
+    const surge = new URL(clientFormatMeta.surge.buildDeepLink?.(url, name) ?? '');
+    const profile = new URL(surge.searchParams.get('url') ?? '');
+    expect(profile.searchParams.get('viorka-profile')).toBe('1');
+    profile.searchParams.delete('viorka-profile');
+    expect(profile.href).toBe(url);
+    const qx = new URL(clientFormatMeta['quantumult-x'].buildDeepLink?.(url, name) ?? '');
+    expect(JSON.parse(qx.searchParams.get('remote-resource') ?? '')).toEqual({
+      server_remote: [url],
+    });
+    expect(clientFormatMeta.auto.buildDeepLink).toBeUndefined();
+    expect(clientFormatMeta.generic.buildDeepLink).toBeUndefined();
   });
 
   it('computes next reset date across month boundaries and short months', () => {

@@ -1,4 +1,4 @@
-import { Check, Copy, ExternalLink, Eye, EyeOff, Link2, QrCode } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, Link2, QrCode } from 'lucide-react';
 import { useState } from 'react';
 import QRCode from 'react-qr-code';
 import type { MemberPortal } from '@/api/members';
@@ -10,7 +10,9 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { clientFormatMeta, maskSubscriptionUrl, type PortalFormatKey } from '../portal-utils';
+import SubscriptionImportButton from '@/components/subscription-import-button';
+import { clientFormatMeta, type PortalFormatKey } from '@/utils/subscription-import';
+import { maskSubscriptionUrl } from '../portal-utils';
 
 export interface SubscriptionImportCardProps {
   data: MemberPortal;
@@ -49,11 +51,6 @@ export default function SubscriptionImportCard({
       : (subscriptionFormats.find((f) => f.value === effectiveFormat)?.label ?? effectiveFormat);
 
   const formatMeta = clientFormatMeta[effectiveFormat];
-  const deepLinkUrl =
-    activeUrl && formatMeta.buildDeepLink
-      ? formatMeta.buildDeepLink(activeUrl, sub?.name || 'Viorka')
-      : '';
-
   const availableDirect = (sub?.services ?? []).filter((s) => s.status === 'available');
   const availableRelays = data.relay_routes.filter((r) => r.status === 'available');
   const availableEntries = [...availableDirect, ...availableRelays];
@@ -91,17 +88,6 @@ export default function SubscriptionImportCard({
       title: copied ? `已复制 ${formatLabel} 订阅链接` : '复制失败，请手动复制订阅链接',
     });
     if (!copied) setRevealUrl(true);
-  }
-
-  function handleDeepLinkImport() {
-    if (!deepLinkUrl) return;
-    toast({
-      id: 'member-sub-import',
-      type: 'info',
-      title: `正在唤起 ${formatLabel}`,
-      description: '如浏览器未自动跳转，请改用复制链接或扫码导入。',
-    });
-    window.location.assign(deepLinkUrl);
   }
 
   return (
@@ -225,34 +211,20 @@ export default function SubscriptionImportCard({
             </div>
 
             <div className="flex flex-wrap items-center gap-2.5">
-              {deepLinkUrl ? (
-                <>
-                  <Button
-                    type="button"
-                    variant="primary"
-                    className="w-full sm:w-auto"
-                    onClick={handleDeepLinkImport}
-                  >
-                    <ExternalLink size={15} strokeWidth={1.75} aria-hidden="true" />
-                    一键导入到 {formatLabel}
-                  </Button>
-                  <CopyButton value={activeUrl} label="复制链接" className="w-full sm:w-auto" />
-                </>
-              ) : (
-                <Button
-                  type="button"
-                  variant="primary"
-                  className="w-full sm:w-auto"
-                  onClick={() => void handleCopyPrimary()}
-                >
-                  {copyState === 'copied' ? (
-                    <Check size={15} strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                  {copyState === 'copied' ? '已复制链接' : '复制订阅链接'}
-                </Button>
-              )}
+              <Button
+                type="button"
+                variant="primary"
+                className="w-full sm:w-auto"
+                onClick={() => void handleCopyPrimary()}
+              >
+                {copyState === 'copied' ? (
+                  <Check size={15} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
+                )}
+                {copyState === 'copied' ? '已复制链接' : '复制订阅链接'}
+              </Button>
+              <SubscriptionImportButton format={effectiveFormat} url={activeUrl} name={sub.name} />
 
               <Button
                 type="button"

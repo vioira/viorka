@@ -2,7 +2,6 @@ package storage
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -74,12 +73,9 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id, after string) (alerts.S
 	}
 	query := `SELECT n.id,n.name,n.state,coalesce(n.outage_since,''),coalesce(s.started_ms,0) FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE n.id>?`
 	args := []any{id, after}
-	if len(rule.Nodes) > 0 {
-		query += " AND n.id IN (" + strings.TrimSuffix(strings.Repeat("?,", len(rule.Nodes)), ",") + ")"
-		for _, node := range rule.Nodes {
-			args = append(args, node)
-		}
-	}
+	scope, selected := alertNodeScope(rule)
+	query += scope
+	args = append(args, selected...)
 	rows, e := tx.QueryContext(ctx, query+" ORDER BY n.id LIMIT 51", args...)
 	if e != nil {
 		return out, e
@@ -102,6 +98,8 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id, after string) (alerts.S
 		item.Active = started > 0
 		item.State = "insufficient"
 		switch {
+		case cfg.Silenced(rule.ID, time.UnixMilli(now)):
+			item.State = "silenced"
 		case !rule.Enabled:
 			item.State = "disabled"
 		case rule.Metric == "offline":

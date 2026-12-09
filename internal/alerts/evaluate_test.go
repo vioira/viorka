@@ -155,3 +155,30 @@ func TestBinaryTrafficThresholdsAndLegacyBoundaries(t *testing.T) {
 		t.Fatalf("formatted 2000 GB as %q", got)
 	}
 }
+
+func TestProbeRulesRespectMembershipLossAndFreshness(t *testing.T) {
+	cfg := v1.DefaultTelemetrySettings()
+	cfg.HttpReportSeconds = 15
+	cfg.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"probe"}}
+	rule := Rule{ID: "loss", Enabled: true, Metric: "probe_loss", Threshold: 50, Mode: "all", WindowMinutes: 1, Categories: []string{"edge"}}
+	lat := rule
+	lat.Metric = "probe_latency"
+	lat.ID = "delay"
+	start := time.Now()
+	var w Windows
+	for i := 0; i <= 2; i++ {
+		at := start.Add(time.Duration(i) * time.Minute)
+		sample := v1.TelemetryBatch{RunID: "run", NodeID: "n", Full: []*v1.TelemetryFull{{Sequence: uint64(i + 1), SampledAt: at, TcpProbes: &v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: "probe", Loss: 100, Ping: 0}}}}}}
+		scope := "other"
+		if i > 0 {
+			scope = "edge"
+		}
+		decisions := w.Evaluate([]Rule{rule, lat}, sample, cfg, true, [3]uint64{}, at.Add(30*time.Second), scope)
+		if i < 2 && len(decisions) != 0 {
+			t.Fatal("premature alert or wrong scope")
+		}
+		if i == 2 && (len(decisions) != 1 || decisions[0].Rule.ID != "loss" || !decisions[0].High || decisions[0].Value != 100) {
+			t.Fatalf("all lost probes must not create a latency reading: %+v", decisions)
+		}
+	}
+}

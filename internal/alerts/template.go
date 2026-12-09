@@ -22,10 +22,12 @@ func (t Template) Valid() bool {
 	return true
 }
 
-var names = map[string]string{"cpu": "CPU 使用率", "memory": "内存使用率", "disk": "文件系统使用率", "upload": "上行速率", "download": "下行速率", "monthly": "月流量用量", "offline": "离线时长"}
+var names = map[string]string{"probe_latency": "TCP 探针延迟", "probe_loss": "TCP 探针丢包率", "cpu": "CPU 使用率", "memory": "内存使用率", "disk": "文件系统使用率", "upload": "上行速率", "download": "下行速率", "monthly": "月流量用量", "offline": "离线时长"}
 
 func (r Rule) unit() string {
 	switch r.Metric {
+	case "probe_latency":
+		return " ms"
 	case "offline":
 		return " 分钟"
 	}

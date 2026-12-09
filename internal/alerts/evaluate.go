@@ -7,6 +7,7 @@ import (
 	"slices"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -54,7 +55,7 @@ func (w *Windows) Candidate() Windows {
 	return next
 }
 func (w *Windows) Readings() map[string]Reading { return w.latest }
-func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySettings, http bool, floor [3]uint64, now time.Time) []Decision {
+func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySettings, http bool, floor [3]uint64, now time.Time, categories ...string) []Decision {
 	if w.Run != b.RunID || w.Values == nil {
 		w.Run = b.RunID
 		w.monthlyMS = 0
@@ -62,7 +63,7 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 	}
 	byMetric := map[string][]Rule{}
 	for _, r := range rules {
-		if r.Metric != "offline" && r.Applies(b.NodeID) {
+		if r.Metric != "offline" && r.Applies(b.NodeID, categories...) {
 			byMetric[r.Metric] = append(byMetric[r.Metric], r)
 		}
 	}
@@ -72,8 +73,15 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 		}
 	}
 	w.latest = map[string]Reading{}
+	freshness := func(metric string) time.Duration {
+		seconds := c.HttpReportSeconds
+		if metric == "probe_latency" || metric == "probe_loss" {
+			seconds = max(seconds, 60)
+		}
+		return time.Duration(seconds+5) * time.Second
+	}
 	record := func(r Rule, at time.Time, state string) {
-		w.latest[r.ID] = Reading{state, at.UnixMilli(), at.Add(time.Duration(c.HttpReportSeconds+5) * time.Second).UnixMilli(), r.Since}
+		w.latest[r.ID] = Reading{state, at.UnixMilli(), at.Add(freshness(r.Metric)).UnixMilli(), r.Since}
 	}
 	var out []Decision
 	observe := func(metric string, at time.Time, val float64, cadence uint64, source string) {
@@ -114,7 +122,7 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 		if len(s.points) > 3602 {
 			s.points = s.points[len(s.points)-3602:]
 		}
-		if at.After(now.Add(time.Second)) || now.Sub(at) > time.Duration(c.HttpReportSeconds+5)*time.Second {
+		if now.Sub(at) > freshness(metric) {
 			return
 		}
 		for _, r := range rs {
@@ -225,6 +233,30 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 			}
 		}
 		observe("disk", f.SampledAt, v, c.HttpReportSeconds, "")
+		if probes := f.TcpProbes; probes != nil && (len(byMetric["probe_latency"]) > 0 || len(byMetric["probe_loss"]) > 0) {
+			latency, loss := math.NaN(), math.NaN()
+			var targets []string
+			for _, p := range probes.Targets {
+				if p == nil {
+					continue
+				}
+				if c.TcpProbe != nil && !slices.Contains(c.TcpProbe.Targets, p.Target) {
+					continue
+				}
+				targets = append(targets, p.Target)
+				if math.IsNaN(loss) || float64(p.Loss) > loss {
+					loss = float64(p.Loss)
+				}
+				if p.Loss < 100 && (math.IsNaN(latency) || p.Ping > latency) {
+					latency = p.Ping
+				}
+			}
+			slices.Sort(targets)
+			source := strings.Join(targets, "\x00")
+			// TCP probes are sampled once per minute, independently of full reports.
+			observe("probe_latency", probes.SampledAt, latency, max(60, c.HttpReportSeconds), source)
+			observe("probe_loss", probes.SampledAt, loss, max(60, c.HttpReportSeconds), source)
+		}
 	}
 	return out
 }

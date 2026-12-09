@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import type { AlertChannel } from '@/api/alerts';
+import { type AlertChannel, channelLabels } from '@/api/alerts';
 import { Button } from '@/components/arc/button/button';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Input } from '@/components/arc/input/input';
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import { Select } from '@/components/arc/select/select';
@@ -19,18 +20,30 @@ export default function ChannelEditor({
 }) {
   const [v, set] = useState(initial);
   const [secret, setSecret] = useState('');
+  const [hookURL, setHookURL] = useState('');
+  const smtp = v.kind === 'smtp';
+  const webhook = v.kind === 'webhook';
   const tg = v.kind === 'telegram';
-  const needsSecret = !hasSecret || v.kind !== initial.kind || (!tg && v.target !== initial.target);
+  const needsSecret =
+    !hasSecret ||
+    v.kind !== initial.kind ||
+    (!tg &&
+      (v.target !== initial.target ||
+        v.smtp_server !== initial.smtp_server ||
+        v.smtp_user !== initial.smtp_user ||
+        v.smtp_from !== initial.smtp_from));
   const targetChanged =
     v.kind !== initial.kind ||
     v.target !== initial.target ||
     v.proxy !== initial.proxy ||
-    v.topic_id !== initial.topic_id;
+    v.topic_id !== initial.topic_id ||
+    (smtp && needsSecret) ||
+    (!tg && !smtp && v.kind !== 'bark' && Boolean(secret));
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save(v, secret);
+        save(v, webhook && secret ? JSON.stringify({ url: hookURL, key: secret }) : secret);
       }}
     >
       <fieldset disabled={pending} className="space-y-4">
@@ -43,30 +56,73 @@ export default function ChannelEditor({
         />
         <Select
           label="渠道类型"
-          options={[
-            { value: 'telegram', label: 'Telegram' },
-            { value: 'bark', label: 'Bark' },
-          ]}
+          options={Object.entries(channelLabels).map(([value, label]) => ({ value, label }))}
           value={v.kind}
           onValueChange={(k) => {
             set({
-              ...v,
+              id: v.id,
+              name: v.name,
+              system_events: v.system_events,
               kind: k as AlertChannel['kind'],
               proxy: undefined,
               topic_id: undefined,
               target: k === 'bark' ? 'https://api.day.app' : '',
             });
             setSecret('');
+            setHookURL('');
           }}
         />
-        <Input
-          label={tg ? 'Chat ID' : 'Bark 服务地址'}
-          type={tg ? 'text' : 'url'}
-          required
-          description={tg ? '填写会话 ID 或频道用户名。' : '填写官方或自建服务的 HTTPS 地址。'}
-          value={v.target}
-          onChange={(e) => set({ ...v, target: e.target.value })}
-        />
+        {smtp && (
+          <>
+            <Input
+              label="SMTP 服务器与端口"
+              required
+              placeholder="smtp.example.com:465"
+              value={v.smtp_server ?? ''}
+              onChange={(e) => set({ ...v, smtp_server: e.target.value })}
+              description="465 使用 TLS，其他端口要求 STARTTLS。"
+            />
+            <Input
+              label="SMTP 用户名"
+              required
+              value={v.smtp_user ?? ''}
+              onChange={(e) => set({ ...v, smtp_user: e.target.value })}
+            />
+            <Input
+              label="发件人邮箱"
+              type="email"
+              required
+              value={v.smtp_from ?? ''}
+              onChange={(e) => set({ ...v, smtp_from: e.target.value })}
+            />
+          </>
+        )}
+        {(tg || smtp || v.kind === 'bark') && (
+          <Input
+            label={tg ? 'Chat ID' : smtp ? '收件人邮箱' : 'Bark 服务地址'}
+            type={tg ? 'text' : smtp ? 'email' : 'url'}
+            required
+            description={
+              tg
+                ? '填写会话 ID 或频道用户名。'
+                : smtp
+                  ? undefined
+                  : '填写官方或自建服务的 HTTPS 地址。'
+            }
+            value={v.target}
+            onChange={(e) => set({ ...v, target: e.target.value })}
+          />
+        )}
+        {webhook && (
+          <PasswordField
+            label="HTTPS Webhook 地址"
+            required={needsSecret || !!secret}
+            value={hookURL}
+            onChange={(e) => setHookURL(e.target.value)}
+            autoComplete="new-password"
+            description="地址与签名密钥一起加密保存，修改时请同时填写。"
+          />
+        )}
         {tg && (
           <>
             <Input
@@ -92,13 +148,29 @@ export default function ChannelEditor({
           </>
         )}
         <PasswordField
-          label={tg ? 'Bot Token' : '设备 Key'}
+          label={
+            tg
+              ? 'Bot Token'
+              : smtp
+                ? 'SMTP 密码或授权码'
+                : v.kind === 'bark'
+                  ? '设备 Key'
+                  : webhook
+                    ? 'HMAC-SHA256 签名密钥'
+                    : '机器人 Webhook 地址'
+          }
           messages={{ showPassword: '显示凭证', hidePassword: '隐藏凭证' }}
           autoComplete="new-password"
-          required={needsSecret}
+          required={needsSecret || (webhook && !!hookURL)}
+          minLength={webhook ? 16 : undefined}
           description={needsSecret ? undefined : '已保存凭证，留空继续使用。'}
           value={secret}
           onChange={(e) => setSecret(e.target.value)}
+        />
+        <Checkbox
+          label="接收配额、续费、引擎及控制台安全事件"
+          checked={!!v.system_events}
+          onCheckedChange={(value) => set({ ...v, system_events: value === true })}
         />
         {hasSecret && targetChanged && (
           <p className="text-text-secondary">更改投递目标会取消该渠道排队中的通知。</p>

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"mime"
 	"net/http"
 	"net/url"
 	"path"
@@ -208,11 +209,35 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "application/yaml") || res.Header.Get("Cache-Control") != "private, no-store" || res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(read(res), "测试服务") {
 		t.Fatal("Mihomo download did not return selected service with protected headers")
 	}
+	kind, disp, err := mime.ParseMediaType(res.Header.Get("Content-Disposition"))
+	if err != nil || kind != "attachment" || disp["filename"] != "客户端.yaml" ||
+		res.Header.Get("Profile-Title") != "base64:"+base64.StdEncoding.EncodeToString([]byte("客户端")) ||
+		res.Header.Get("Subscription-Userinfo") != "upload=0; download=0; total=0" || res.Header.Get("Profile-Update-Interval") != "24" || res.Header.Get("Profile-Web-Page-Url") != "" {
+		t.Fatal("download metadata did not match subscription")
+	}
+	if err := f.store.InitSettings(ctx, f.server.URL); err != nil {
+		t.Fatal(err)
+	}
+	settings, err := f.store.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	settings.SubscriptionPortalHeader = true
+	if err = f.store.SaveSettings(ctx, "user", settings); err != nil {
+		t.Fatal(err)
+	}
 	res = get(link.Path+"?format=sing-box", "unknown")
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
 		t.Fatalf("explicit format: %d %s", res.StatusCode, read(res))
 	}
+	if res.Header.Get("Profile-Web-Page-Url") != settings.PublicOrigin+"/member#token="+path.Base(link.Path) {
+		t.Fatal("opt-in portal metadata missing")
+	}
 	res.Body.Close()
+	profile := get(link.Path+"?format=surge&viorka-profile=1", "Surge")
+	if body := read(profile); profile.StatusCode != 200 || !strings.Contains(body, "[Proxy]") || !strings.Contains(body, "FINAL,Viorka") {
+		t.Fatal("invalid Surge installable profile")
+	}
 	for _, client := range []struct{ format, ua, mime, marker string }{
 		{"loon", "Loon/3.3.1 (iOS)", "text/plain", " = VLESS,example.net,443,"},
 		{"shadowrocket", "Shadowrocket/2", "text/plain", "vless://"},

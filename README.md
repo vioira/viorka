@@ -17,9 +17,9 @@
 - **托管代理引擎与单跳中转**：在 Linux `amd64`/`arm64` 节点上按 `engine.manage.v9` 管理 sing-box、Xray 和 Realm；支持按节点架构选版安装、同大版本在线升级（每节点每引擎最多 1 个托管实例、32 个服务）；支持草稿/修订/期望状态调和、端口冲突预检、VLESS 和 Shadowsocks 协议预设、共享出口与 `sing-box` 分流（含内置 GeoIP/GeoSite 目录）、单跳 Realm 中转及双层探测、托管引擎恢复核对；拒绝接管第三方服务。
 - **普通用户与独立额度**：管理员可在「用户」创建普通账户，为专用中转隧道和关联订阅分别设置流量上限、月重置日和到期日。普通用户登录「我的服务」查看额度与链接；管理员可在节点引擎详情查看当前 TCP 连接、分配用户与最近来源 IP。
 - **客户端订阅**：面向已发布的 VLESS REALITY、Shadowsocks、SOCKS5、HTTP、Hysteria2、TUIC v5 直连服务及这些协议已验证的 Realm 中转入口，为 Mihomo、sing-box、Loon、Shadowrocket、Quantumult X、Surge、Stash 生成配置或节点列表，并提供通用 Base64 订阅；支持独立 Bearer 令牌、轮换/吊销、UA 应用规则、自定义配置模板（含条件正则与沙箱化 Goja JavaScript 处理）、版本历史、影响预览、脱敏对比与备份恢复核对。
-- **运维、告警与备份**：统一任务中心与持久任务状态机、站内通知与外部告警引擎（CPU/内存/磁盘/速率/离线/月流量规则，Telegram 与 Bark 渠道、自定义模板与持久重试队列）、AES-256-GCM 加密定时备份、可选 S3 副本与重启一致性恢复。
+- **运维、告警与备份**：统一任务中心与持久任务状态机、站内通知与外部告警引擎（资源、探针、运维与安全事件，动态分组和维护静默，九种渠道与持久重试队列）、AES-256-GCM 加密定时备份、可选 S3 副本与重启一致性恢复。
 
-> **当前限制**：入站执行链支持 SOCKS5、HTTP 明文代理、Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP/UDP 转发；中转仅支持单跳；外部告警仅支持 Telegram / Bark。
+> **当前限制**：入站执行链支持 SOCKS5、HTTP 明文代理、Hysteria2、TUIC v5、Shadowsocks TCP、VLESS + TCP + REALITY + `xtls-rprx-vision`（`fp=chrome`）及 Realm TCP/UDP 转发；中转仅支持单跳。
 
 ## 快速开始
 
@@ -65,7 +65,7 @@ viorka/
 │   ├── monitoring/      # Telemetry v3 接入、实时缓存、30s 聚合桶与历史写入
 │   ├── proxy/           # 引擎/服务模型、预设、共享出口、分流、中转与 Geo 目录
 │   ├── subscription/    # 订阅渲染、应用规则与 Goja 模板引擎
-│   ├── alerts/          # 告警规则、滚动窗口评估、模板与 Telegram/Bark 投递
+│   ├── alerts/          # 告警规则、滚动窗口评估、模板与外部渠道投递
 │   ├── agentupdate/     # Agent GitHub Release 轮询与自动更新调度
 │   ├── relayprobe/      # 中转公网 TCP/QUIC 探测
 │   ├── inventory/       # 节点模型、地区解析、计费周期与公开状态聚合
@@ -103,7 +103,7 @@ viorka/
 | [NAT 与托管中转](docs/NAT_AND_RELAY.md) | NAT 端口分配模型、Realm 单跳中转发布、双层探测与回退约束 |
 | [客户端订阅](docs/SUBSCRIPTIONS.md) | 客户端格式与导入方式、应用规则、Goja 模板引擎与恢复核对 |
 | [任务中心与 Agent 更新](docs/TASK_CENTER.md) | 任务状态机、创建入口、租约与恢复语义、Agent 自动/手动更新 |
-| [通知规则与外部告警](docs/NOTIFICATIONS.md) | 站内通知、告警规则与滚动窗口、Telegram/Bark 渠道、模板与投递队列 |
+| [通知规则与外部告警](docs/NOTIFICATIONS.md) | 站内通知、告警规则与滚动窗口、外部渠道、维护静默与投递队列 |
 | [公开节点状态页](docs/PUBLIC_STATUS.md) | `/status` 访客页、节点分类、估值汇率、公开 SSE 增量与历史接口 |
 | [开发、验证与发布](docs/DEVELOPMENT.md) | 代码组织、协议生成与同步、OpenAPI 校验、测试矩阵、CI 与发布流程 |
 

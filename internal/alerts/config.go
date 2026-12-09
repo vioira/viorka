@@ -27,7 +27,7 @@ type Rule struct {
 	Since         int64    `json:"effective_ms,omitempty"`
 	ID            string   `json:"id"`
 	Name          string   `json:"name"`
-	Metric        string   `json:"metric" enum:"cpu,memory,disk,upload,download,offline,monthly"`
+	Metric        string   `json:"metric" enum:"cpu,memory,disk,upload,download,offline,monthly,probe_latency,probe_loss"`
 	Mode          string   `json:"mode" enum:"average,all,duration,gb,percent"`
 	Threshold     float64  `json:"threshold"`
 	ThresholdBase int      `json:"threshold_base,omitempty" enum:"1024" doc:"For MB/s and GB thresholds, 1024 uses binary multiples. Omission preserves the legacy decimal threshold."`
@@ -35,17 +35,22 @@ type Rule struct {
 	RepeatMinutes int      `json:"repeat_minutes"`
 	Enabled       bool     `json:"enabled"`
 	Recovery      bool     `json:"recovery"`
+	Categories    []string `json:"categories,omitempty" maxItems:"64"`
 	Nodes         []string `json:"nodes"`
 	Channels      []string `json:"channels"`
 	Template      string   `json:"template"`
 }
 type Channel struct {
-	Proxy   string `json:"proxy,omitempty"`
-	TopicID int64  `json:"topic_id,omitempty"`
-	ID      string `json:"id"`
-	Name    string `json:"name"`
-	Kind    string `json:"kind" enum:"telegram,bark"`
-	Target  string `json:"target"`
+	SystemEvents bool   `json:"system_events,omitempty"`
+	SMTPServer   string `json:"smtp_server,omitempty"`
+	SMTPFrom     string `json:"smtp_from,omitempty"`
+	SMTPUser     string `json:"smtp_user,omitempty"`
+	Proxy        string `json:"proxy,omitempty"`
+	TopicID      int64  `json:"topic_id,omitempty"`
+	ID           string `json:"id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind" enum:"telegram,bark,webhook,smtp,feishu,dingtalk,wecom,discord,slack"`
+	Target       string `json:"target"`
 }
 type Message struct {
 	Title string `json:"title"`
@@ -60,6 +65,7 @@ type Template struct {
 }
 type Config struct {
 	Revision  int        `json:"revision"`
+	Silences  []Silence  `json:"silences,omitempty" maxItems:"64"`
 	Timezone  string     `json:"timezone"`
 	Rules     []Rule     `json:"rules"`
 	Channels  []Channel  `json:"channels"`
@@ -86,13 +92,31 @@ var botToken = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 var barkKey = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 
 func (c Channel) ValidSecret(v string) bool {
-	return len(v) <= 256 && ((c.Kind == "telegram" && botToken.MatchString(v)) || (c.Kind == "bark" && barkKey.MatchString(v)))
+	switch c.Kind {
+	case "telegram":
+		return len(v) <= 256 && botToken.MatchString(v)
+	case "bark":
+		return len(v) <= 256 && barkKey.MatchString(v)
+	case "smtp":
+		return len(v) > 0 && len(v) <= 512 && !strings.ContainsAny(v, "\x00\r\n")
+	case "webhook":
+		_, ok := parseSignedWebhook(v)
+		return ok
+	default:
+		return validBotURL(c.Kind, v)
+	}
 }
-func (r Rule) Applies(node string) bool {
-	return r.Enabled && (len(r.Nodes) == 0 || slices.Contains(r.Nodes, node))
+func (r Rule) Applies(node string, categories ...string) bool {
+	if !r.Enabled {
+		return false
+	}
+	if len(r.Categories) > 0 {
+		return slices.ContainsFunc(categories, func(id string) bool { return slices.Contains(r.Categories, id) })
+	}
+	return len(r.Nodes) == 0 || slices.Contains(r.Nodes, node)
 }
 func (r Rule) SameCondition(other Rule) bool {
-	return r.Enabled == other.Enabled && r.Metric == other.Metric && r.Mode == other.Mode && r.WindowMinutes == other.WindowMinutes && r.Threshold == other.Threshold && r.ThresholdBase == other.ThresholdBase && slices.Equal(r.Nodes, other.Nodes)
+	return r.Enabled == other.Enabled && r.Metric == other.Metric && r.Mode == other.Mode && r.WindowMinutes == other.WindowMinutes && r.Threshold == other.Threshold && r.ThresholdBase == other.ThresholdBase && slices.Equal(r.Nodes, other.Nodes) && slices.Equal(r.Categories, other.Categories)
 }
 
 func (r Rule) thresholdByteFactor() int64 {
@@ -138,6 +162,12 @@ func (c Config) Validate() error {
 		if !named(ch.ID, ch.Name) || channels[ch.ID] {
 			return auth.ErrInvalid
 		}
+		if ch.Kind != "smtp" && (ch.SMTPServer != "" || ch.SMTPFrom != "" || ch.SMTPUser != "") {
+			return auth.ErrInvalid
+		}
+		if ch.Kind != "telegram" && (ch.Proxy != "" || ch.TopicID != 0) {
+			return auth.ErrInvalid
+		}
 		channels[ch.ID] = true
 		switch ch.Kind {
 		case "telegram":
@@ -147,6 +177,14 @@ func (c Config) Validate() error {
 		case "bark":
 			u, e := url.Parse(ch.Target)
 			if ch.Proxy != "" || ch.TopicID != 0 || e != nil || len(ch.Target) > 512 || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" || u.RawPath != "" || strings.ContainsAny(u.Path, "\\?#") || u.Path != "" && path.Clean(u.Path) != strings.TrimSuffix(u.Path, "/") && u.Path != "/" {
+				return auth.ErrInvalid
+			}
+		case "smtp":
+			if !ch.validSMTP() {
+				return auth.ErrInvalid
+			}
+		case "webhook", "feishu", "dingtalk", "wecom", "discord", "slack":
+			if ch.Target != "" {
 				return auth.ErrInvalid
 			}
 		default:
@@ -160,7 +198,7 @@ func (c Config) Validate() error {
 		templates[t.ID] = true
 	}
 	for _, r := range c.Rules {
-		if r.Nodes == nil || r.Channels == nil || !named(r.ID, r.Name) || rules[r.ID] || !templates[r.Template] || len(r.Nodes) > 512 || !unique(r.Nodes, nil) || !unique(r.Channels, channels) || r.RepeatMinutes < 0 || r.RepeatMinutes > 43200 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) || r.Threshold < 0 || r.Threshold > 1e12 {
+		if r.Nodes == nil || r.Channels == nil || !named(r.ID, r.Name) || rules[r.ID] || !templates[r.Template] || len(r.Nodes) > 0 && len(r.Categories) > 0 || len(r.Categories) > 64 || !unique(r.Categories, nil) || len(r.Nodes) > 512 || !unique(r.Nodes, nil) || !unique(r.Channels, channels) || r.RepeatMinutes < 0 || r.RepeatMinutes > 43200 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) || r.Threshold < 0 || r.Threshold > 1e12 {
 			return auth.ErrInvalid
 		}
 		if r.ThresholdBase != 0 && (r.ThresholdBase != 1024 || r.thresholdByteFactor() == 0) {
@@ -176,11 +214,11 @@ func (c Config) Validate() error {
 			if (r.Mode != "gb" && r.Mode != "percent") || r.Threshold <= 0 || r.WindowMinutes != 0 {
 				return auth.ErrInvalid
 			}
-		case "cpu", "memory", "disk", "upload", "download":
+		case "cpu", "memory", "disk", "upload", "download", "probe_latency", "probe_loss":
 			if (r.Mode != "average" && r.Mode != "all") || r.WindowMinutes < 1 || r.WindowMinutes > 60 {
 				return auth.ErrInvalid
 			}
-			if (r.Metric == "cpu" || r.Metric == "disk" || r.Metric == "memory") && r.Threshold > 100 {
+			if (r.Metric == "cpu" || r.Metric == "disk" || r.Metric == "memory" || r.Metric == "probe_loss") && r.Threshold > 100 {
 				return auth.ErrInvalid
 			}
 		default:
@@ -189,6 +227,9 @@ func (c Config) Validate() error {
 		if r.ID == Builtin && (r.Metric != "offline" || !slices.Contains([]int{5, 6, 7, 8, 9, 10, 15, 20, 25, 30, 60}, r.WindowMinutes)) {
 			return auth.ErrInvalid
 		}
+	}
+	if err := validateSilences(c.Silences, rules); err != nil {
+		return err
 	}
 	if !templates[DefaultTemplate] || !rules[Builtin] {
 		return auth.ErrInvalid

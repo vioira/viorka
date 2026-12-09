@@ -94,6 +94,9 @@ func (s *Store) SaveCategories(ctx context.Context, actor string, c inventory.Ca
 	if err = audit(ctx, tx, actor, "nodes.categories.save", "settings", "categories"); err != nil {
 		return err
 	}
+	if err = pruneCategoryAlertStates(ctx, tx); err != nil {
+		return err
+	}
 	return s.commitChanges(tx, realtime.Change{Kind: "nodes"})
 }
 func placeholders(n int) string { return strings.TrimSuffix(strings.Repeat("?,", n), ",") }
@@ -158,6 +161,9 @@ func (s *Store) AssignCategories(ctx context.Context, actor string, v inventory.
 		if err = audit(ctx, tx, actor, "node.categories."+v.Action, "node", id); err != nil {
 			return err
 		}
+	}
+	if err = pruneCategoryAlertStates(ctx, tx); err != nil {
+		return err
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "nodes"})
 }

@@ -28,6 +28,10 @@ const templateVariables = [
   { token: '{{proxy_names}}', desc: '节点名称列表，不含直连' },
   { token: '{{proxy_choices}}', desc: '节点名称与直连选项' },
   { token: '{{default_proxy}}', desc: '首个可用节点名称' },
+  {
+    token: '{{proxy_names|country=JP|relay=false}}',
+    desc: '按国家代码、地区、分组、协议或中转标记筛选节点名称。多个条件均须匹配。',
+  },
   { token: '{{port}}', desc: 'Mihomo 本机端口' },
 ];
 
@@ -139,6 +143,7 @@ function TemplateWorkbenchForm({
   const [stage, setStage] = useState<PipelineStage>('config');
   const [body, setBody] = useState(source.body);
   const bodyEditor = useRef<HTMLTextAreaElement>(null);
+  const [nodeName, setNodeName] = useState(source.node_name ?? '');
   const [script, setScript] = useState(source.script);
   const [replacements, setReplacements] = useState<EditableReplacement[]>(() =>
     source.replacements.map((item, index) => ({ ...item, key: `initial-${index}` })),
@@ -163,6 +168,7 @@ function TemplateWorkbenchForm({
       format,
       body,
       script,
+      node_name: nodeName,
       replacements: replacements.map(({ key: _, ...item }) => item),
       version: existing ? source.version : 0,
       expected_references: existing ? source.references : 0,
@@ -221,7 +227,7 @@ function TemplateWorkbenchForm({
       const params = templateParams(query);
       const result = await previewSubscriptionTemplate(buildEdit(), userAgent, params, session);
       setPreview(result.body);
-      setPreviewSource(JSON.stringify([body, script, replacements, userAgent, query]));
+      setPreviewSource(JSON.stringify([body, nodeName, script, replacements, userAgent, query]));
       toast({ type: 'success', title: '配置预览已生成' });
     } catch (error) {
       toast({
@@ -256,13 +262,14 @@ function TemplateWorkbenchForm({
   const dirty =
     name !== initialName ||
     body !== source.body ||
+    nodeName !== (source.node_name ?? '') ||
     script !== source.script ||
     JSON.stringify(replacements.map(({ key: _, ...item }) => item)) !==
       JSON.stringify(source.replacements);
 
   const previewStale =
     preview !== null &&
-    previewSource !== JSON.stringify([body, script, replacements, userAgent, query]);
+    previewSource !== JSON.stringify([body, nodeName, script, replacements, userAgent, query]);
 
   return (
     <>
@@ -397,6 +404,14 @@ function TemplateWorkbenchForm({
                       ))}
                     </div>
                   </div>
+                  <Input
+                    label="节点命名模板"
+                    value={nodeName}
+                    maxLength={256}
+                    onChange={(e) => setNodeName(e.target.value)}
+                    placeholder="{country} {name} ({route})"
+                    description="可用字段为 {name}、{country}、{region}、{group}、{protocol}、{route}。留空沿用原名。"
+                  />
                   <Textarea
                     ref={bodyEditor}
                     label={`${format} 配置正文`}
@@ -596,7 +611,8 @@ function TemplateWorkbenchForm({
                     </p>
                     <p>
                       可读取 <span className="font-mono text-foreground">context.userAgent</span> 与{' '}
-                      <span className="font-mono text-foreground">context.params</span>，执行上限
+                      <span className="font-mono text-foreground">context.params</span>
+                      。context.nodes 包含导出的名称、国家代码、地区、分组、协议与中转标记。执行上限
                       100 毫秒，不提供网络、文件或系统命令接口。
                     </p>
                   </div>

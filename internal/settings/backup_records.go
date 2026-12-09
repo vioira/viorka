@@ -209,7 +209,7 @@ func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
 	if err != nil {
 		v.Status = "failed"
 		v.ErrorDetail = "本地快照创建失败"
-		return v, errors.Join(err, b.record(v))
+		return v, errors.Join(err, b.record(v), b.reportManualFailure(ctx, actor, v.ID))
 	}
 	v.Status = "succeeded"
 	if v.Remote != nil {
@@ -220,6 +220,9 @@ func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
 		if err = b.upload(ctx, v, p.S3); err != nil {
 			v.RemoteStatus = "failed"
 			v.ErrorDetail = "S3 上传未确认，请检查存储配置与网络"
+			if reportErr := b.reportManualFailure(ctx, actor, v.ID); reportErr != nil {
+				return v, errors.Join(err, b.record(v), reportErr)
+			}
 			slog.Warn("backup upload failed", "backup", v.ID, "error", err)
 		} else {
 			v.RemoteStatus = "succeeded"
@@ -232,6 +235,14 @@ func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
 		return v, err
 	}
 	return v, nil
+}
+func (b *Backups) reportManualFailure(ctx context.Context, actor, id string) error {
+	if actor == "" {
+		return nil
+	}
+	report, stop := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer stop()
+	return b.store.AuditSystem(report, actor, "backup.manual.failed", id)
 }
 func (b *Backups) Delete(ctx context.Context, actor, id string) error {
 	if !b.mu.TryLock() {

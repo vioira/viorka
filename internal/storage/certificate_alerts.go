@@ -40,9 +40,11 @@ func recordCertificateAlert(ctx context.Context, tx *sql.Tx, kind, subject, node
 	if err != nil {
 		return false, err
 	}
-	for _, ch := range cfg.Channels {
-		if err := enqueueAlert(ctx, tx, ch.ID, alerts.Message{Title: title, Body: message}, when); err != nil {
-			return false, err
+	if !cfg.Silenced("", when) {
+		for _, ch := range cfg.Channels {
+			if err := enqueueAlert(ctx, tx, ch.ID, alerts.Message{Title: title, Body: message}, when); err != nil {
+				return false, err
+			}
 		}
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM certificate_alerts WHERE state='recovery' AND id NOT IN

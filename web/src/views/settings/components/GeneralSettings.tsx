@@ -133,9 +133,9 @@ function GeneralForm({ context }: { context: PanelContext }) {
   const [panelDraft, setPanelDraft] = useState<PanelDraft | null>(null);
   const [probeDraft, setProbeDraft] = useState<ProbeDraft | null>(null);
   const [probeQuery, setProbeQuery] = useState('');
-  const [pending, setPending] = useState<'panel' | 'tcp_probe_targets' | 'realtime_updates' | null>(
-    null,
-  );
+  const [pending, setPending] = useState<
+    'panel' | 'tcp_probe_targets' | 'realtime_updates' | 'subscription_portal_header' | null
+  >(null);
   const [reloading, setReloading] = useState(false);
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   const busy = useRef(false);
@@ -233,7 +233,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
 
   async function persist(
     next: PanelSettings,
-    action: 'panel' | 'tcp_probe_targets' | 'realtime_updates',
+    action: 'panel' | 'tcp_probe_targets' | 'realtime_updates' | 'subscription_portal_header',
     successTitle: string,
     successDescription?: string,
   ) {
@@ -250,7 +250,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
         setProbeDraft((prev) => (prev ? { ...prev, revision: saved.settings.revision } : null));
       } else if (action === 'tcp_probe_targets') {
         setProbeDraft(null);
-      } else if (action === 'realtime_updates') {
+      } else {
         setProbeDraft((prev) => (prev ? { ...prev, revision: saved.settings.revision } : null));
       }
       toast({
@@ -650,6 +650,27 @@ function GeneralForm({ context }: { context: PanelContext }) {
                   />
                 </div>
 
+                <div className="flex items-center justify-between gap-4 border-t border-border-subtle px-4 py-3">
+                  <div className="space-y-1">
+                    <span className="font-medium">客户端订阅门户入口</span>
+                    <p className="text-(length:--text-xs) text-text-secondary">
+                      开启后客户端可打开成员门户，含令牌的地址可能保存在浏览器历史中。
+                    </p>
+                  </div>
+                  <Switch
+                    aria-label="客户端订阅门户入口"
+                    disabled={writeDisabled}
+                    checked={current?.subscription_portal_header ?? false}
+                    onCheckedChange={(checked) =>
+                      current &&
+                      void persist(
+                        { ...current, subscription_portal_header: checked },
+                        'subscription_portal_header',
+                        '已更新客户端门户入口',
+                      )
+                    }
+                  />
+                </div>
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 text-(length:--text-xs) text-text-secondary">
                   <span className="tabular-nums">
                     {available && current

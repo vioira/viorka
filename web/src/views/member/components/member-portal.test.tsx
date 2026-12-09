@@ -78,7 +78,7 @@ describe('member portal redesigned components', () => {
   it('hides unused relay quota switcher when no exclusive relays are assigned', () => {
     const html = renderToStaticMarkup(<QuotaCockpitCard data={makePortal()} />);
     expect(html).toContain('订阅额度');
-    expect(html).toContain('本周期剩余可用');
+    expect(html).toContain('剩余 400 GB');
     expect(html).toContain('400 GB');
     expect(html).toContain('主要消耗分布');
     expect(html).not.toContain('独享中转');

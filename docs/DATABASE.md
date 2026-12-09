@@ -64,6 +64,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0021_engine_download_proxy.up.sql` | 引擎下载代理能力与订阅围栏查询索引 | `nodes`、`engine_operations`、`relay_public_bindings`、`port_allocations` |
 | `0022_relay_landing_confirmation.up.sql` | 中转落地凭据的独立确认记录 | `relay_publications` |
 | `0023_subscription_routing_presets.up.sql` | 安装三份可选的自动测速分流模板 | `subscription_templates` |
+| `0024_subscription_alerts.up.sql` | 通知角色与定向受众、维护静默、运维事件去重、订阅下载元数据与节点命名 | `notifications`、`alert_silences`、`operational_alert_states`、`system_settings`、`user_quotas`、订阅模板与历史 |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 

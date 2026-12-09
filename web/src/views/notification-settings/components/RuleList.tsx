@@ -5,7 +5,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { Switch } from '@/components/arc/switch/switch';
 import DataTable from '@/components/data-table';
 
-import { ruleCondition } from './rule-condition';
+import { ruleCondition, ruleScope } from './rule-condition';
 
 const groups = [
   { value: 'all', label: '全部' },
@@ -106,8 +106,7 @@ export default function RuleList({
               sortable: false,
               key: 'scope',
               label: '服务器范围',
-              render: (_, { rule }) =>
-                rule.nodes.length ? `${rule.nodes.length} 台服务器` : '全部节点（含后续新增）',
+              render: (_, { rule }) => ruleScope(rule),
             },
             {
               sortable: false,

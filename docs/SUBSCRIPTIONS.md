@@ -31,6 +31,8 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 ## 令牌、权限与访问记录
 
 - **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载、门户与单链导出按来源 IP 和有效令牌哈希分别限流，有效请求共用每分钟 600 次的全局额度，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。
+- **客户端元数据**。成功下载时，`Profile-Title` 为 `base64:` 加 UTF-8 订阅名，`Content-Disposition` 提供带对应扩展名的文件名，`Profile-Update-Interval` 为 24 小时。`Subscription-Userinfo` 的 `upload`、`download`、`total` 均以字节表示，额度不限量时 `total=0`。仅有合计的历史或独享服务用量计入 `download`，两方向之和始终为本期账本用量。有到期日时，`expire` 为到期日次日 UTC 零点的 Unix 秒数。元数据与导出权限在同一最终事务读取。
+- **门户和一键导入**。管理员可在「系统设置 → 客户端订阅门户入口」开启 `Profile-Web-Page-Url`。默认关闭，开启后返回公开源下带令牌片段的门户链接。门户、签发弹窗和成员工作台都可以按选中格式打开客户端。自动识别和通用 Base64 使用复制链接。Surge 的一键安装使用 `?format=surge&viorka-profile=1` 获取完整配置，普通 Surge 链接仍可作为外部策略列表。[Surge 配置安装](https://manual.nssurge.com/tools/url-scheme.html)。
 - **凭证保管**。64 位十六进制随机 Bearer 令牌以 SHA-256 哈希和 `.engine-key` 密文保存。管理员可通过 `GET /api/v1/members/{id}/subscription/link` 再次复制链接。轮换（`rotate`）或吊销（`revoke`）立即使旧链接失效。客户端已经保存的节点凭据需单独撤销。
 - **实时权限复核**：管理员通过成员工作台管理个人订阅，成员通过自己的门户访问链接。每次拉取都会重新校验订阅所有者的账号状态、角色以及对**所有仍存在的所选节点**的 `can_export` 权限；任一权限不足或无可用服务时整份拉取失败，绝不返回伪造空配置。模板在事务外渲染，分发前复核该订阅的权限、选择、发布修订、计量和探活状态；渲染期间发生相关变更时，本次结果被丢弃。
 - **访问日志**：每份订阅最多保留最近 **20 条**记录（`GET/DELETE /api/v1/members/{id}/subscription/access`），记录时间、脱敏 User-Agent（剔除 URL、令牌、64 位十六进制串与 UUID，上限 1024 字节）、命中规则、格式与结果（`ok|forbidden|unrecognized|no_services|unavailable`），不记录访客 IP。门户复制连接链接或打开二维码时，单链请求按 `format=link` 留痕，未通过额度或服务校验的请求也会保留结果。单链访问不计入首页订阅下载次数。
@@ -82,11 +84,14 @@ Mihomo、Stash 和 sing-box 另提供「自动测速分流」预设。在应用�
 1. **单遍变量替换**（模板正文上限 128 KiB，节点名不会被二次展开）：
    - `{{proxies}}`：Mihomo 或 Stash 的节点数组、sing-box 逗号分隔的出口对象、Loon / Surge / Quantumult X 原生节点行，或 Shadowrocket / 通用的逐行分享链接
    - `{{proxy_names}}`：节点名称列表（不含直连）
+   - `{{proxy_names|country=JP|relay=false}}` 按字段精确匹配，多个条件须同时满足。可用字段为 `country`、`region`、`group`、`protocol`、`relay`。值来自实际入口节点；匹配结果为空时输出空列表，Loon 输出逗号分隔的名称。
+   - 可选的「节点命名模板」如 `{country} {name} {route}` 支持 `{name}`、`{country}`、`{region}`、`{group}`、`{protocol}`、`{route}`。线路使用入口地区和分组，`{route}` 显示直连或中转。最终名称统一去重，策略组与节点使用相同名称。
    - `{{proxy_choices}}`：节点名称 + `DIRECT` / `direct`
    - `{{default_proxy}}`：首个可用节点名
    - `{{port}}`：Mihomo 本机 mixed 端口
 2. **条件正则替换**（最多 32 条 Go RE2 规则，支持按精确查询参数触发，最多 16 个查询参数）。内置 Loon 模板默认包含 `support-x25519mlkem768=true` 时将 `chrome` 替换为 `chrome147` 的规则。
-3. **沙箱 JavaScript（Goja）**（脚本上限 16 KiB）：以严格模式函数体 `(function(config, context) { ... })` 执行，传入纯数据 `context = {userAgent, params}`（不含路由 token 与 `format`），无文件系统/网络/宿主 API，强制 **100 ms 超时**与 **128 层调用栈上限**，必须返回字符串。
+3. **沙箱 JavaScript（Goja）**（脚本上限 16 KiB）：以严格模式函数体 `(function(config, context) { ... })` 执行，传入纯数据 `context = {userAgent, params, nodes}`（不含路由 token 与 `format`），无文件系统/网络/宿主 API，强制 **100 ms 超时**与 **128 层调用栈上限**，必须返回字符串。
+   `context.nodes` 每项仅有 `name`、`country`、`region`、`group`、`protocol` 和布尔值 `relay`。缺失的地理信息或分组为空字符串。
 4. **输出语法校验**（输出上限 2 MiB）：按格式检查单文档 YAML、JSON 对象、Loon 配置区块、原生节点行或对应协议的分享链接。Shadowrocket 与通用格式在替换、脚本和校验完成后，对整份链接列表做一次 Base64 编码。
 
 管理员修改共享模板前可使用 `preview`（示例节点预览）、`impact`（受影响订阅分页）与 `compare`（脱敏真实对比，节点地址/端口/UUID/REALITY 参数在脚本执行前替换为示例值，差异单侧限 16 KiB）。

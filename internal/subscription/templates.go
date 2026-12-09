@@ -28,6 +28,7 @@ type Template struct {
 	Format       string        `json:"format" enum:"mihomo,sing-box,loon,shadowrocket,quantumult-x,surge,stash,generic"`
 	Body         string        `json:"body"`
 	Replacements []Replacement `json:"replacements"`
+	NodeName     string        `json:"node_name,omitempty" maxLength:"256"`
 	Script       string        `json:"script"`
 	Version      int64         `json:"version"`
 	References   int           `json:"references"`
@@ -38,6 +39,7 @@ type TemplateEdit struct {
 	Format             string        `json:"format" enum:"mihomo,sing-box,loon,shadowrocket,quantumult-x,surge,stash,generic"`
 	Body               string        `json:"body" maxLength:"131072"`
 	Replacements       []Replacement `json:"replacements" maxItems:"32"`
+	NodeName           string        `json:"node_name,omitempty" maxLength:"256"`
 	Script             string        `json:"script" maxLength:"16384"`
 	Version            int64         `json:"version"`
 	ExpectedReferences int           `json:"expected_references"`
@@ -84,18 +86,22 @@ func ValidateTemplate(v TemplateEdit) error {
 			return fmt.Errorf("%w: JavaScript 语法错误", ErrInvalid)
 		}
 	}
+	nodes, err := namedTemplateNodes(v.NodeName, previewNodes())
+	if err != nil {
+		return err
+	}
 	// Check structure with an explicitly synthetic node; no stored credentials are read.
-	_, _, err := renderTemplateBody(ExportClient{format: v.Format}, v.Body, 7890, previewNodes())
+	_, _, err = renderTemplateBody(ExportClient{format: v.Format}, v.Body, 7890, nodes)
 	return err
 }
 func previewNodes() []ClientNode {
-	return []ClientNode{{Protocol: "vless", ServiceRef: ServiceRef{NodeID: "preview", EngineID: "preview", ServiceID: "preview"}, Name: "示例节点", Engine: "sing-box", EngineVersion: "1.14.5", Host: "example.com", Port: 443, UUID: "00000000-0000-4000-8000-000000000000", ServerName: "example.com", PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ShortID: "0123456789abcdef"}}
+	return []ClientNode{{Protocol: "vless", ServiceRef: ServiceRef{NodeID: "preview", EngineID: "preview", ServiceID: "preview"}, Name: "示例节点", Country: "JP", Region: "Tokyo", Group: "示例分组", Engine: "sing-box", EngineVersion: "1.14.5", Host: "example.com", Port: 443, UUID: "00000000-0000-4000-8000-000000000000", ServerName: "example.com", PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ShortID: "0123456789abcdef"}}
 }
 func PreviewTemplate(ctx context.Context, edit TemplateEdit, request TemplateRequest) (Rendered, error) {
 	if err := ValidateTemplate(edit); err != nil {
 		return Rendered{}, err
 	}
-	return RenderTemplate(ctx, Template{Format: edit.Format, Body: edit.Body, Replacements: edit.Replacements, Script: edit.Script}, 7890, previewNodes(), request)
+	return RenderTemplate(ctx, Template{Format: edit.Format, NodeName: edit.NodeName, Body: edit.Body, Replacements: edit.Replacements, Script: edit.Script}, 7890, previewNodes(), request)
 }
 func renderTemplateBody(client ExportClient, body string, port int, nodes []ClientNode) ([]byte, string, error) {
 	base, contentType, err := renderConfig(client, port, nodes)
@@ -153,7 +159,19 @@ func renderTemplateBody(client ExportClient, body string, port int, nodes []Clie
 		if end < 0 {
 			return nil, "", fmt.Errorf("%w: 模板变量缺少结束符", ErrInvalid)
 		}
-		value, ok := vars[strings.TrimSpace(body[:end])]
+		key := strings.TrimSpace(body[:end])
+		value, ok := vars[key]
+		if strings.HasPrefix(key, "proxy_names|") {
+			selected, err := filterProxyNames(key, nodes, names)
+			if err != nil {
+				return nil, "", err
+			}
+			value = encode(selected)
+			if format == Loon {
+				value = strings.Join(selected, ", ")
+			}
+			ok = true
+		}
 		if !ok {
 			return nil, "", fmt.Errorf("%w: 模板包含未知变量", ErrInvalid)
 		}
@@ -207,7 +225,7 @@ func scriptSource(script string) string {
 }
 
 // No filesystem, network, process, console, or host-object bindings are exposed.
-func runTemplateScript(ctx context.Context, script, body string, request TemplateRequest) (string, error) {
+func runTemplateScript(ctx context.Context, script, body string, request TemplateRequest, nodes []templateNode) (string, error) {
 	runtime := goja.New()
 	runtime.SetMaxCallStackSize(128)
 	stop := context.AfterFunc(ctx, func() { runtime.Interrupt("cancelled") })
@@ -224,8 +242,9 @@ func runTemplateScript(ctx context.Context, script, body string, request Templat
 	if params == nil {
 		params = map[string]string{}
 	}
-	raw, _ := json.Marshal(map[string]any{"userAgent": request.UserAgent, "params": params})
-	contextValue, err := runtime.RunString("(" + string(raw) + ")")
+	raw, _ := json.Marshal(map[string]any{"userAgent": request.UserAgent, "params": params, "nodes": nodes})
+	parse, _ := goja.AssertFunction(runtime.Get("JSON").ToObject(runtime).Get("parse"))
+	contextValue, err := parse(goja.Undefined(), runtime.ToValue(string(raw)))
 	if err != nil {
 		return "", ErrInvalid
 	}
@@ -243,6 +262,10 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 		return Rendered{}, err
 	}
 	if err := ctx.Err(); err != nil {
+		return Rendered{}, err
+	}
+	nodes, err := namedTemplateNodes(v.NodeName, nodes)
+	if err != nil {
 		return Rendered{}, err
 	}
 	body, contentType, err := renderTemplateBody(NewExportClient(v.Format, request), v.Body, port, nodes)
@@ -279,7 +302,7 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 		body = replaced.Bytes()
 	}
 	if v.Script != "" {
-		result, e := runTemplateScript(ctx, v.Script, string(body), request)
+		result, e := runTemplateScript(ctx, v.Script, string(body), request, templateNodes(nodes, clientNames(nodes, v.Format)))
 		if e != nil {
 			return Rendered{}, e
 		}
@@ -288,6 +311,12 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 	body, err = finalizeConfig(v.Format, body)
 	if err != nil {
 		return Rendered{}, err
+	}
+	if v.Format == Surge && request.Params["viorka-profile"] == "1" {
+		body = surgeInstallProfile(body)
+		if len(body) > MaxConfigSize {
+			return Rendered{}, ErrInvalid
+		}
 	}
 	return Rendered{Body: body, ContentType: contentType}, nil
 }
