@@ -216,6 +216,82 @@ export async function deleteNode(id: string, session: Session): Promise<void> {
   });
 }
 
+export const MAX_BATCH_DELETE_NODES = 256;
+
+export type BatchDeleteNodeFailure = {
+  id: string;
+  code: string;
+  message: string;
+};
+
+export type BatchDeleteNodesResult = {
+  deleted_ids: string[];
+  failed: BatchDeleteNodeFailure[];
+};
+
+function parseBatchDeleteResult(value: unknown): BatchDeleteNodesResult {
+  if (!value || typeof value !== 'object') {
+    throw new ApiError('批量删除结果格式无效，请刷新节点核对状态。', 'invalid-response');
+  }
+  const v = value as Record<string, unknown>;
+  if (
+    !Array.isArray(v.deleted_ids) ||
+    !v.deleted_ids.every((id) => typeof id === 'string' && id.length > 0) ||
+    !Array.isArray(v.failed) ||
+    !v.failed.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        typeof (item as Record<string, unknown>).id === 'string' &&
+        typeof (item as Record<string, unknown>).code === 'string' &&
+        typeof (item as Record<string, unknown>).message === 'string',
+    )
+  ) {
+    throw new ApiError('批量删除结果格式无效，请刷新节点核对状态。', 'invalid-response');
+  }
+  return {
+    deleted_ids: v.deleted_ids as string[],
+    failed: v.failed as BatchDeleteNodeFailure[],
+  };
+}
+
+export async function batchDeleteNodes(
+  ids: string[],
+  session: Session,
+): Promise<BatchDeleteNodesResult> {
+  const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
+  if (!uniqueIds.length) {
+    return { deleted_ids: [], failed: [] };
+  }
+  const deleted: string[] = [];
+  const failed: BatchDeleteNodeFailure[] = [];
+  for (let offset = 0; offset < uniqueIds.length; offset += MAX_BATCH_DELETE_NODES) {
+    const chunk = uniqueIds.slice(offset, offset + MAX_BATCH_DELETE_NODES);
+    try {
+      const raw = await apiRequest<unknown>('/nodes/batch-delete', {
+        method: 'POST',
+        csrfToken: session.csrf_token,
+        json: { node_ids: chunk },
+        timeoutMs: 30000,
+      });
+      const parsed = parseBatchDeleteResult(raw);
+      deleted.push(...parsed.deleted_ids);
+      failed.push(...parsed.failed);
+    } catch (cause) {
+      if (deleted.length === 0 && failed.length === 0) {
+        throw cause;
+      }
+      const message = cause instanceof Error ? cause.message : '服务暂不可用，请刷新后重试。';
+      const code = cause instanceof ApiError && cause.code ? cause.code : 'unavailable';
+      for (const remaining of uniqueIds.slice(offset)) {
+        failed.push({ id: remaining, code, message });
+      }
+      break;
+    }
+  }
+  return { deleted_ids: deleted, failed };
+}
+
 export async function renameNode(
   id: string,
   name: string,

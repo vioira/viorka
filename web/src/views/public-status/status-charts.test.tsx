@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter } from 'react-router';
+import { MemoryRouter, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { MetricTrends } from '@/api/metric-trends';
 import { nodeTime } from '@/api/nodes';
@@ -448,7 +448,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(emptyHtml).not.toContain('aria-label="地区筛选"');
   });
 
-  it('列表页顶栏渲染 Logo 与面板标题', () => {
+  it('列表页顶栏渲染 Logo、面板标题、图标刷新按钮与控制台入口', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>
         <ToastStackProvider>
@@ -459,5 +459,25 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).toContain('src="/image/viorka.svg"');
     expect(html).toContain('>Viorka</h1>');
     expect(html).not.toContain('>节点状态</h1>');
+    expect(html).toContain('aria-label="刷新状态"');
+    expect(html).not.toContain('>刷新状态<');
+    expect(html).toContain('href="/overview"');
+    expect(html).toContain('aria-label="进入控制台"');
+  });
+
+  it('详情页顶栏同样提供图标刷新按钮与控制台入口', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/status/n-1']}>
+        <ToastStackProvider>
+          <Routes>
+            <Route path="/status/:nodeId" element={<PublicStatus />} />
+          </Routes>
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('aria-label="刷新状态"');
+    expect(html).not.toContain('>刷新状态<');
+    expect(html).toContain('href="/overview"');
+    expect(html).toContain('aria-label="进入控制台"');
   });
 });

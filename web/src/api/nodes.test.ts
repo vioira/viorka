@@ -1,11 +1,13 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Session } from './auth';
 import {
+  batchDeleteNodes,
   defaultPublicHost,
   deleteNode,
   getNode,
   listAllNodes,
   listNodes,
+  MAX_BATCH_DELETE_NODES,
   nodeRegion,
   nodeState,
   recheckSingboxMetering,
@@ -148,6 +150,57 @@ it.each([401, 403, 404, 409, 503])('preserves deletion failures (%s)', async (st
   await expect(deleteNode(node.id, { csrf_token: 'csrf' } as Session)).rejects.toMatchObject({
     status,
     message: '请先处理任务',
+  });
+});
+
+it('batch deletes deduplicated nodes with CSRF and parses partial failures', async () => {
+  let sent: Request | undefined;
+  let body: unknown;
+  vi.stubGlobal('fetch', async (request: Request) => {
+    sent = request;
+    body = await request.json();
+    return Response.json({
+      deleted_ids: ['node-1'],
+      failed: [{ id: 'node-2', code: 'node_in_use', message: '节点仍有配置依赖' }],
+    });
+  });
+  const result = await batchDeleteNodes(['node-1', 'node-2', 'node-1'], {
+    csrf_token: 'csrf',
+  } as Session);
+  expect(sent?.method).toBe('POST');
+  expect(sent && new URL(sent.url).pathname).toBe('/api/v1/nodes/batch-delete');
+  expect(sent?.headers.get('X-CSRF-Token')).toBe('csrf');
+  expect(body).toEqual({ node_ids: ['node-1', 'node-2'] });
+  expect(result).toEqual({
+    deleted_ids: ['node-1'],
+    failed: [{ id: 'node-2', code: 'node_in_use', message: '节点仍有配置依赖' }],
+  });
+});
+
+it('chunks large batch delete requests at 256 nodes and rejects malformed responses', async () => {
+  const chunks: number[] = [];
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const payload = (await request.json()) as { node_ids: string[] };
+    chunks.push(payload.node_ids.length);
+    return Response.json({ deleted_ids: payload.node_ids, failed: [] });
+  });
+  const ids = Array.from({ length: MAX_BATCH_DELETE_NODES + 2 }, (_, i) => `n-${i}`);
+  const result = await batchDeleteNodes(ids, { csrf_token: 'csrf' } as Session);
+  expect(chunks).toEqual([MAX_BATCH_DELETE_NODES, 2]);
+  expect(result.deleted_ids).toHaveLength(MAX_BATCH_DELETE_NODES + 2);
+  expect(result.failed).toEqual([]);
+
+  vi.stubGlobal('fetch', async () => Response.json({ deleted_ids: ['n-1'] }));
+  await expect(batchDeleteNodes(['n-1'], { csrf_token: 'csrf' } as Session)).rejects.toMatchObject({
+    kind: 'invalid-response',
+  });
+});
+
+it('maps batchDeleteNodes onto the browser WebSocket operation table', async () => {
+  const { browserOperation } = await import('./browser-operations');
+  expect(browserOperation('POST', '/nodes/batch-delete')).toEqual({
+    method: 'batchDeleteNodes',
+    id: undefined,
   });
 });
 

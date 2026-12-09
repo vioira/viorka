@@ -7,6 +7,16 @@ import (
 	"github.com/vioira/viorka/internal/monitoring"
 	"net/http"
 	"strconv"
+	"strings"
+)
+
+const (
+	maxBatchDeleteNodes    = 256
+	batchDeleteBodyLimit   = 64 << 10
+	nodeTasksActiveMessage = "节点有未完成任务，请等待任务结束或取消任务后再删除"
+	nodeInUseMessage       = "节点仍有第三方引擎、独立代理服务、中转规则或其他配置依赖，请先处理"
+	nodeDeleteMissingMsg   = "节点不存在或已被删除"
+	nodeDeleteUnavailMsg   = "服务暂不可用，请稍后重试"
 )
 
 func (a *api) deleteNode(w http.ResponseWriter, r *http.Request, s auth.Session) {
@@ -18,10 +28,10 @@ func (a *api) deleteNode(w http.ResponseWriter, r *http.Request, s auth.Session)
 	err := a.Nodes.DeleteNode(r.Context(), s.User.ID, id)
 	switch {
 	case errors.Is(err, inventory.ErrNodeBusy):
-		fail(w, 409, "node_tasks_active", "节点有未完成任务，请等待任务结束或取消任务后再删除")
+		fail(w, 409, "node_tasks_active", nodeTasksActiveMessage)
 		return
 	case errors.Is(err, inventory.ErrNodeReferenced):
-		fail(w, 409, "node_in_use", "节点仍有第三方引擎、独立代理服务、中转规则或其他配置依赖，请先处理")
+		fail(w, 409, "node_in_use", nodeInUseMessage)
 		return
 	case err != nil:
 		problem(w, err)
@@ -30,6 +40,57 @@ func (a *api) deleteNode(w http.ResponseWriter, r *http.Request, s auth.Session)
 	a.Gateway.Revoke(id)
 	a.Gateway.ForgetMetrics(id)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+func (a *api) batchDeleteNodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
+	var req BatchDeleteNodesRequest
+	if !decodeLimit(w, r, &req, batchDeleteBodyLimit) {
+		return
+	}
+	if len(req.NodeIDs) == 0 || len(req.NodeIDs) > maxBatchDeleteNodes {
+		problem(w, auth.ErrInvalid)
+		return
+	}
+	seen := make(map[string]struct{}, len(req.NodeIDs))
+	for _, id := range req.NodeIDs {
+		if id == "" || len(id) > 128 || strings.TrimSpace(id) != id {
+			problem(w, auth.ErrInvalid)
+			return
+		}
+		if _, dup := seen[id]; dup {
+			problem(w, auth.ErrInvalid)
+			return
+		}
+		seen[id] = struct{}{}
+	}
+	deleted := make([]string, 0, len(req.NodeIDs))
+	failed := make([]BatchDeleteNodeFailure, 0)
+	for i, id := range req.NodeIDs {
+		err := a.Nodes.DeleteNode(r.Context(), s.User.ID, id)
+		switch {
+		case err == nil:
+			a.Gateway.Revoke(id)
+			a.Gateway.ForgetMetrics(id)
+			deleted = append(deleted, id)
+		case errors.Is(err, inventory.ErrNodeBusy):
+			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: "node_tasks_active", Message: nodeTasksActiveMessage})
+		case errors.Is(err, inventory.ErrNodeReferenced):
+			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: "node_in_use", Message: nodeInUseMessage})
+		case errors.Is(err, auth.ErrNotFound):
+			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: "not_found", Message: nodeDeleteMissingMsg})
+		default:
+			if len(deleted) == 0 && len(failed) == 0 {
+				problem(w, err)
+				return
+			}
+			for _, remaining := range req.NodeIDs[i:] {
+				failed = append(failed, BatchDeleteNodeFailure{ID: remaining, Code: "unavailable", Message: nodeDeleteUnavailMsg})
+			}
+			writeJSON(w, http.StatusOK, BatchDeleteNodesResponse{DeletedIDs: deleted, Failed: failed})
+			return
+		}
+	}
+	writeJSON(w, http.StatusOK, BatchDeleteNodesResponse{DeletedIDs: deleted, Failed: failed})
 }
 
 func (a *api) node(w http.ResponseWriter, r *http.Request, s auth.Session) {

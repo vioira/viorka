@@ -325,6 +325,7 @@ describe('nodes refactored views', () => {
     expect(openHtml).toContain('全选 (3)');
     expect(openHtml).toContain('分配分组');
     expect(openHtml).toContain('管理标签');
+    expect(openHtml).toContain('删除节点');
     expect(openHtml).toContain('aria-label="退出批量选择"');
     expect(openHtml).toContain('sm:hidden!');
     expect(openHtml).toContain('max-sm:hidden!');

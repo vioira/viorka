@@ -207,6 +207,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	routes.handle("GET /api/v1/nodes/{id}", "getNode", "viewer", 200, nil, inventory.Node{}, a.user("viewer", a.node))
 	routes.handle("POST /api/v1/nodes/{id}/singbox-metering-check", "checkSingboxMetering", "admin", 200, nil, SingboxMeteringCheckResponse{}, a.user("admin", a.checkSingboxMetering))
 	routes.handle("DELETE /api/v1/nodes/{id}", "deleteNode", "admin", 204, nil, nil, a.user("admin", a.deleteNode))
+	routes.handle("POST /api/v1/nodes/batch-delete", "batchDeleteNodes", "admin", 200, BatchDeleteNodesRequest{}, BatchDeleteNodesResponse{}, a.user("admin", a.batchDeleteNodes))
 	routes.handle("GET /api/v1/nodes/{id}/tasks", "listNodeTasks", "viewer", 200, nil, NodeTasksResponse{}, a.user("viewer", a.nodeTasks))
 	a.registerTelemetrySettings(routes)
 	a.registerMetricHistory(routes)

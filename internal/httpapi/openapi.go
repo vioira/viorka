@@ -452,6 +452,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "deleteNode":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for observed engines, active relay references or non-engine revisions. Missing nodes return 404."
+	case "batchDeleteNodes":
+		errors = append(errors, 400, 413, 415)
+		op.Description += "Deletes 1 to 256 unique nodes independently using the same transaction, dependency checks, audit logging and gateway disconnection as single-node deletion. Request body limit is 64 KiB. Nodes with unfinished tasks (node_tasks_active), dependencies (node_in_use) or missing records (not_found) are reported in failed while deletable nodes succeed and are returned in deleted_ids. Does not uninstall Agent or stop proxy engines on the host."
 	case "overview":
 		errors = append(errors, 400, 503)
 		op.Description = "首页真实统计。节点及任务沿用实例级读取权限，代理服务及配置提醒按节点引擎授权过滤。成功率沿用任务中心近 24 小时口径。关注事项最多 10 条。"
@@ -562,7 +565,7 @@ func operationSummary(id string) string {
 		"renewEnrollment": "Renew pending node enrollment token",
 		"createNode":      "Create pending node and one-time enrollment token", "revokeEnrollment": "Revoke enrollment token",
 		"enrollAgent": "Enroll Agent", "agentChallenge": "Create Agent challenge", "agentSession": "Create Agent session",
-		"agentWebSocket": "Connect Agent WebSocket", "listNodes": "List nodes", "getNode": "Get node details", "deleteNode": "Delete node", "revokeNode": "Revoke node identity",
+		"agentWebSocket": "Connect Agent WebSocket", "listNodes": "List nodes", "getNode": "Get node details", "deleteNode": "Delete node", "batchDeleteNodes": "Batch delete nodes", "revokeNode": "Revoke node identity",
 		"checkSingboxMetering": "Recheck sing-box shared users capability",
 		"createTask":           "Submit node task", "getTask": "Get task", "listNodeTasks": "List tasks for a node", "events": "Subscribe to server events",
 	}[id]

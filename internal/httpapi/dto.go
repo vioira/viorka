@@ -66,3 +66,18 @@ type ErrorResponse struct {
 type NodeTasksResponse struct {
 	Items []TaskResponse `json:"items"`
 }
+
+type BatchDeleteNodesRequest struct {
+	NodeIDs []string `json:"node_ids" minItems:"1" maxItems:"256" doc:"1–256 unique node IDs to delete"`
+}
+
+type BatchDeleteNodeFailure struct {
+	ID      string `json:"id"`
+	Code    string `json:"code"`
+	Message string `json:"message"`
+}
+
+type BatchDeleteNodesResponse struct {
+	DeletedIDs []string                 `json:"deleted_ids"`
+	Failed     []BatchDeleteNodeFailure `json:"failed"`
+}

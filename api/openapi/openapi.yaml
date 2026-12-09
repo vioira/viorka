@@ -699,6 +699,54 @@ components:
         - retention_days
         - next_cursor
       type: object
+    BatchDeleteNodeFailure:
+      additionalProperties: false
+      properties:
+        code:
+          type: string
+        id:
+          type: string
+        message:
+          type: string
+      required:
+        - id
+        - code
+        - message
+      type: object
+    BatchDeleteNodesRequest:
+      additionalProperties: false
+      properties:
+        node_ids:
+          description: 1–256 unique node IDs to delete
+          items:
+            type: string
+          maxItems: 256
+          minItems: 1
+          type:
+            - array
+            - "null"
+      required:
+        - node_ids
+      type: object
+    BatchDeleteNodesResponse:
+      additionalProperties: false
+      properties:
+        deleted_ids:
+          items:
+            type: string
+          type:
+            - array
+            - "null"
+        failed:
+          items:
+            $ref: "#/components/schemas/BatchDeleteNodeFailure"
+          type:
+            - array
+            - "null"
+      required:
+        - deleted_ids
+        - failed
+      type: object
     Billing:
       additionalProperties: false
       properties:
@@ -15491,6 +15539,74 @@ paths:
       security:
         - cookieAuth: []
       summary: Create pending node and one-time enrollment token
+  /api/v1/nodes/batch-delete:
+    post:
+      description: "Minimum role: admin. Deletes 1 to 256 unique nodes independently using the same transaction, dependency checks, audit logging and gateway disconnection as single-node deletion. Request body limit is 64 KiB. Nodes with unfinished tasks (node_tasks_active), dependencies (node_in_use) or missing records (not_found) are reported in failed while deletable nodes succeed and are returned in deleted_ids. Does not uninstall Agent or stop proxy engines on the host."
+      operationId: batchDeleteNodes
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BatchDeleteNodesRequest"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/BatchDeleteNodesResponse"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unsupported Media Type
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Batch delete nodes
   /api/v1/nodes/{id}:
     delete:
       description: "Minimum role: admin. Permanently removes Panel node records, enrollment token, Agent credentials/sessions/challenges, addresses, port records, terminal tasks, notifications and metric history. Preserves audit records and records node.delete atomically. Disconnects the management session; does not uninstall Agent or modify services on the host. Returns 409 node_tasks_active for unfinished tasks, or node_in_use for observed engines, active relay references or non-engine revisions. Missing nodes return 404."

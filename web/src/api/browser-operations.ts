@@ -12,6 +12,7 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/node-registration-tokens\/([^/]+)\/nodes$/, 'listRegistrationRecords'],
   ['GET', /^\/nodes\/([^/]+)$/, 'getNode'],
   ['DELETE', /^\/nodes\/([^/]+)$/, 'deleteNode'],
+  ['POST', /^\/nodes\/batch-delete$/, 'batchDeleteNodes'],
   ['POST', /^\/nodes\/([^/]+)\/revoke$/, 'revokeNode'],
   ['POST', /^\/nodes\/([^/]+)\/reenrollment$/, 'resetEnrollment'],
   ['POST', /^\/nodes\/([^/]+)\/enrollment-token$/, 'renewEnrollment'],

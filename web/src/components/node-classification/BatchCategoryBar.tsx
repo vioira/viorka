@@ -1,13 +1,19 @@
-import { Folder, Globe, Tag, X } from 'lucide-react';
+import { Folder, Globe, Tag, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
-import type { NodeRecord } from '@/api/nodes';
+import {
+  type BatchDeleteNodeFailure,
+  batchDeleteNodes,
+  type NodeRecord,
+  nodeState,
+} from '@/api/nodes';
 import { type Catalog, readCatalog } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { motionTokens } from '@/components/arc/lib/motion-tokens';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { SearchField } from '@/components/arc/search-field/search-field';
@@ -33,6 +39,7 @@ export function BatchCategoryBar({
   onClearSelection,
   onExitBatchMode,
   onChange,
+  onDeleted,
 }: {
   open?: boolean;
   session: Session;
@@ -44,10 +51,17 @@ export function BatchCategoryBar({
   onClearSelection: () => void;
   onExitBatchMode?: () => void;
   onChange: () => void;
+  onDeleted?: (deletedIds: string[], hasFailures: boolean) => void;
 }) {
   const [groupOpen, setGroupOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteResult, setDeleteResult] = useState<{
+    deletedCount: number;
+    failed: Array<BatchDeleteNodeFailure & { name: string }>;
+  } | null>(null);
   const [busy, setBusy] = useState(false);
+  const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const reducedMotion = useReducedMotion() ?? false;
   const { toast } = useToastStack();
   const [, reportError] = useToastFeedback('error', 'batch-node-classification');
@@ -55,16 +69,22 @@ export function BatchCategoryBar({
 
   const groups = useMemo(() => (catalog?.items ?? []).filter((c) => c.kind === 'group'), [catalog]);
   const tags = useMemo(() => (catalog?.items ?? []).filter((c) => c.kind === 'tag'), [catalog]);
+  const onlineSelectedCount = useMemo(
+    () => selectedNodes.filter((n) => n.state === 'online').length,
+    [selectedNodes],
+  );
 
   useEffect(() => {
     if (!open) {
       setGroupOpen(false);
       setTagOpen(false);
+      setDeleteOpen(false);
+      setDeleteResult(null);
     }
   }, [open]);
 
   useEffect(() => {
-    if (!open || !onExitBatchMode || groupOpen || tagOpen || busy) return;
+    if (!open || !onExitBatchMode || groupOpen || tagOpen || deleteOpen || busy) return;
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return;
       const target = event.target instanceof HTMLElement ? event.target : null;
@@ -76,7 +96,7 @@ export function BatchCategoryBar({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open, onExitBatchMode, groupOpen, tagOpen, busy]);
+  }, [open, onExitBatchMode, groupOpen, tagOpen, deleteOpen, busy]);
 
   async function ensureCatalog(): Promise<Catalog> {
     if (catalog) return catalog;
@@ -128,6 +148,69 @@ export function BatchCategoryBar({
     }
   }
 
+  async function handleBatchDelete() {
+    if (busy || !selectedNodes.length) return;
+    setBusy(true);
+    const nameById = new Map(selectedNodes.map((n) => [n.id, n.name || n.id]));
+    const targetIds = selectedNodes.map((n) => n.id);
+    try {
+      const result = await batchDeleteNodes(targetIds, session);
+      if (
+        result.deleted_ids.length > 0 ||
+        result.failed.some((item) => item.code === 'not_found')
+      ) {
+        onChange();
+      }
+      if (result.failed.length === 0) {
+        setDeleteOpen(false);
+        setDeleteResult(null);
+        if (onDeleted) {
+          onDeleted(result.deleted_ids, false);
+        } else {
+          onClearSelection();
+        }
+        toast({
+          type: 'success',
+          title: `已删除 ${result.deleted_ids.length} 台节点`,
+          description: '节点资产元数据已从控制面移除。节点上的代理引擎未被强制终止。',
+        });
+        return;
+      }
+      onDeleted?.(result.deleted_ids, true);
+      setDeleteResult({
+        deletedCount: result.deleted_ids.length,
+        failed: result.failed.map((item) => ({
+          ...item,
+          name: nameById.get(item.id) ?? item.id,
+        })),
+      });
+      if (result.deleted_ids.length > 0) {
+        toast({
+          id: 'batch-delete-nodes-partial',
+          type: 'warning',
+          title: `已删除 ${result.deleted_ids.length} 台节点，${result.failed.length} 台未能删除`,
+          description: '请在弹窗中查看未删除节点及原因。',
+        });
+      } else {
+        toast({
+          id: 'batch-delete-nodes-failed',
+          type: 'error',
+          title: `未能删除所选的 ${result.failed.length} 台节点`,
+          description: '请在弹窗中查看具体原因。',
+        });
+      }
+    } catch (cause) {
+      toast({
+        id: 'batch-delete-nodes-error',
+        type: 'error',
+        title: '未能确认批量删除结果',
+        description: cause instanceof Error ? cause.message : '请刷新节点后重试。',
+      });
+    } finally {
+      setBusy(false);
+    }
+  }
+
   const noneSelected = selectedNodes.length === 0;
 
   return (
@@ -160,7 +243,7 @@ export function BatchCategoryBar({
                     ease: [...motionTokens.ease.enter],
                   }
             }
-            className="pointer-events-auto flex w-full max-w-lg flex-col gap-2.5 rounded-(--radius-panel) border-[1px] border-border-strong bg-surface-raised/95 px-3.5 py-2.5 shadow-(--shadow-floating) supports-backdrop-filter:backdrop-blur-md sm:w-auto sm:max-w-full sm:flex-row sm:items-center sm:gap-3 sm:px-4"
+            className="pointer-events-auto flex w-full max-w-lg flex-col gap-2.5 rounded-(--radius-panel) border-[1px] border-border-strong bg-surface-raised/95 px-3.5 py-2.5 shadow-(--shadow-floating) supports-backdrop-filter:backdrop-blur-md sm:w-auto sm:max-w-full sm:flex-row sm:flex-wrap sm:items-center sm:gap-3 sm:px-4"
           >
             <div className="flex min-w-0 items-center justify-between gap-2 sm:justify-start">
               <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:gap-2">
@@ -301,6 +384,144 @@ export function BatchCategoryBar({
                   )}
                 </PopoverContent>
               </Popover>
+
+              <span aria-hidden="true" className="hidden h-5 w-px shrink-0 bg-border sm:block" />
+
+              <Dialog
+                open={deleteOpen}
+                onOpenChange={(nextOpen) => {
+                  if (busy) return;
+                  setDeleteOpen(nextOpen);
+                  if (!nextOpen) {
+                    setDeleteResult(null);
+                  }
+                }}
+              >
+                <DialogTrigger asChild>
+                  <Button
+                    variant="danger"
+                    size="sm"
+                    disabled={busy || noneSelected}
+                    className="col-span-2 w-full sm:col-span-1 sm:w-auto"
+                  >
+                    <Trash2 size={15} strokeWidth={1.75} aria-hidden="true" />
+                    删除节点
+                  </Button>
+                </DialogTrigger>
+                <DialogContent
+                  title={
+                    deleteResult
+                      ? deleteResult.deletedCount > 0
+                        ? '部分节点未能移除'
+                        : '未能移除所选节点'
+                      : '批量移除节点资产'
+                  }
+                  description={
+                    deleteResult
+                      ? deleteResult.deletedCount > 0
+                        ? `已删除 ${deleteResult.deletedCount} 台节点，以下 ${deleteResult.failed.length} 台节点未删除。`
+                        : `以下 ${deleteResult.failed.length} 台节点未删除，请先处理依赖或任务后再试。`
+                      : `确认彻底从控制面删除所选的 ${selectedNodes.length} 台节点？此操作无法撤销。`
+                  }
+                  onOpenAutoFocus={(event) => {
+                    if (!deleteResult) {
+                      event.preventDefault();
+                      cancelDeleteRef.current?.focus();
+                    }
+                  }}
+                  footer={
+                    deleteResult ? (
+                      <DialogClose asChild>
+                        <Button variant="primary">知道了</Button>
+                      </DialogClose>
+                    ) : (
+                      <>
+                        <DialogClose asChild>
+                          <Button ref={cancelDeleteRef} variant="secondary" disabled={busy}>
+                            取消
+                          </Button>
+                        </DialogClose>
+                        <Button
+                          variant="danger"
+                          loading={busy}
+                          disabled={busy || noneSelected}
+                          onClick={() => void handleBatchDelete()}
+                        >
+                          <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
+                          <span className="tabular-nums">
+                            确认移除 {selectedNodes.length} 台节点
+                          </span>
+                        </Button>
+                      </>
+                    )
+                  }
+                >
+                  {deleteResult ? (
+                    <div className="pb-4">
+                      <ul className="max-h-60 divide-y-[1px] divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40">
+                        {deleteResult.failed.map((item) => (
+                          <li key={item.id} className="space-y-0.5 px-3 py-2.5">
+                            <div className="wrap-anywhere text-(length:--text-sm) font-medium text-foreground">
+                              {item.name}
+                            </div>
+                            <div className="wrap-anywhere text-(length:--text-xs) text-danger">
+                              {item.message}
+                            </div>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : (
+                    <div className="space-y-3 pb-4">
+                      <ul
+                        aria-label="待移除节点列表"
+                        className="max-h-48 divide-y-[1px] divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40"
+                      >
+                        {selectedNodes.map((node) => (
+                          <li
+                            key={node.id}
+                            className="flex items-center justify-between gap-3 px-3 py-2"
+                          >
+                            <span className="min-w-0 truncate text-(length:--text-sm) font-medium text-foreground">
+                              {node.name || node.id}
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1.5 text-(length:--text-xs) text-text-secondary">
+                              <span
+                                aria-hidden="true"
+                                className={`size-1.5 rounded-full ${
+                                  node.state === 'online'
+                                    ? 'bg-success'
+                                    : node.state === 'offline'
+                                      ? 'bg-danger'
+                                      : node.state === 'pending'
+                                        ? 'bg-warning'
+                                        : 'bg-text-muted'
+                                }`}
+                              />
+                              {nodeState(node.state)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                      {onlineSelectedCount > 0 && (
+                        <p className="rounded-(--radius-control) border-[1px] border-danger/30 bg-(--danger-muted) px-3 py-2 text-(length:--text-xs) text-foreground tabular-nums">
+                          所选节点包含 {onlineSelectedCount} 台在线节点，删除后将立即断开其 Agent
+                          管理连接。
+                        </p>
+                      )}
+                      <div className="space-y-1.5 text-(length:--text-xs) text-text-secondary">
+                        <p>
+                          面板中的节点记录、注册令牌、Agent
+                          凭证、地址与端口映射、历史任务和监控时序数据将被彻底删除，审计记录保留。
+                        </p>
+                        <p>
+                          此操作不会强行停止或删除远端节点上的代理引擎进程。存在未完成任务、第三方引擎或中转依赖的节点将被跳过。
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </DialogContent>
+              </Dialog>
 
               {onExitBatchMode && (
                 <>

@@ -19,7 +19,7 @@ var browserOperations = map[string]bool{
 	"listCertificates": true, "getCertificate": true, "getCertificateScanner": true, "updateCertificateScanner": true, "runCertificateScan": true,
 	"revokeCertificateVersion": true, "deployCertificate": true, "setCertificateGrants": true, "reconcileCertificateNode": true,
 	"saveNodeSettings": true, "saveNodeBilling": true, "renameNode": true, "createRegistrationToken": true, "listRegistrationTokens": true, "revokeRegistrationToken": true, "listRegistrationRecords": true,
-	"deleteNode": true, "revokeNode": true, "resetEnrollment": true, "renewEnrollment": true, "revokeEnrollment": true,
+	"deleteNode": true, "batchDeleteNodes": true, "revokeNode": true, "resetEnrollment": true, "renewEnrollment": true, "revokeEnrollment": true,
 	"getNode": true, "listNodeTasks": true, "getTask": true, "createTask": true,
 	"searchEntities": true, "listProxyServices": true, "nodeEngineCatalog": true, "refreshNodeEngineCatalog": true, "listEngines": true, "getEngine": true, "getEnginePresence": true,
 	"saveEngineDraft": true, "installEngine": true, "engineAction": true,
@@ -111,7 +111,7 @@ func executeBrowserCommand(parent *http.Request, csrf string, command browserCom
 		return result
 	}
 	timeout := 10 * time.Second
-	if command.path == "/api/v1/certificates/scanner/run" {
+	if command.path == "/api/v1/certificates/scanner/run" || command.path == "/api/v1/nodes/batch-delete" {
 		timeout = 30 * time.Second
 	}
 	if command.path == "/api/v1/nodes/{id}/engine-catalog/refresh" {

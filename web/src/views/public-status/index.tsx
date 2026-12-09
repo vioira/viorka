@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Clock, Copy, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Check, Clock, Copy, LayoutGrid, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
@@ -17,6 +17,8 @@ import { Button } from '@/components/arc/button/button';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { ToolbarIconButton } from '@/components/arc/toolbar-icon-button/toolbar-icon-button';
+import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
@@ -27,6 +29,34 @@ import PublicNodeSwitcher from './components/PublicNodeSwitcher';
 import StatusOverview from './components/StatusOverview';
 import { stamp, statusFastFresh, statusNodeKind, statusRegion, statusRelativeTime } from './format';
 import { observeStatusVisibility } from './status-visibility';
+
+function RefreshStatusButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
+  return (
+    <Tooltip content="刷新状态">
+      <ToolbarIconButton aria-label="刷新状态" aria-busy={loading || undefined} onClick={onClick}>
+        <RefreshCw
+          size={16}
+          strokeWidth={1.75}
+          className={loading ? 'animate-spin motion-reduce:animate-none' : undefined}
+          aria-hidden="true"
+        />
+      </ToolbarIconButton>
+    </Tooltip>
+  );
+}
+
+function PanelEntryLink() {
+  return (
+    <Link
+      to="/overview"
+      aria-label="进入控制台"
+      className="inline-flex size-(--control-height-md) shrink-0 items-center justify-center gap-2 rounded-(--radius-control) border border-border bg-(--button-secondary-background) text-(length:--text-sm) font-medium text-foreground transition-colors duration-(--duration-fast) ease-(--ease-standard) hover:border-(--border-strong) hover:bg-(--surface-muted) active:border-(--accent) active:bg-(--accent-subtle) motion-reduce:transition-none sm:w-auto sm:px-3.5"
+    >
+      <LayoutGrid size={16} strokeWidth={1.75} aria-hidden="true" />
+      <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">控制台</span>
+    </Link>
+  );
+}
 
 function CopyStatusLinkButton() {
   const { state, copy } = useCopyFeedback();
@@ -254,10 +284,8 @@ function StatusView({ nodeId }: { nodeId?: string }) {
               )}
               {selected && <CopyStatusLinkButton />}
               <AppearanceSwitch />
-              <Button variant="secondary" onClick={() => setGeneration((v) => v + 1)}>
-                <RefreshCw aria-hidden="true" size={16} className="sm:hidden" />
-                <span className="sr-only sm:not-sr-only">刷新状态</span>
-              </Button>
+              <RefreshStatusButton loading={loading} onClick={() => setGeneration((v) => v + 1)} />
+              <PanelEntryLink />
             </div>
           </div>
         )}
@@ -344,10 +372,11 @@ function StatusView({ nodeId }: { nodeId?: string }) {
             !nodeId && (
               <div className="flex flex-wrap items-center gap-2">
                 <AppearanceSwitch />
-                <Button variant="secondary" onClick={() => setGeneration((v) => v + 1)}>
-                  <RefreshCw aria-hidden="true" size={16} className="sm:hidden" />
-                  <span className="sr-only sm:not-sr-only">刷新状态</span>
-                </Button>
+                <RefreshStatusButton
+                  loading={loading}
+                  onClick={() => setGeneration((v) => v + 1)}
+                />
+                <PanelEntryLink />
               </div>
             )
           )}

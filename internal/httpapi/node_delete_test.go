@@ -1,11 +1,14 @@
 package httpapi
 
 import (
+	"bytes"
 	"context"
 	"crypto/ed25519"
 	"encoding/base64"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -124,6 +127,135 @@ func TestDeleteNodeContract(t *testing.T) {
 		t.Fatal("missing delete contract")
 	}
 	for _, code := range []string{"204", "400", "401", "403", "404", "409", "503"} {
+		if op.Responses[code] == nil {
+			t.Fatal("missing response", code)
+		}
+	}
+}
+
+func TestBatchDeleteNodesClosesSessionsAndIsolatesRemaining(t *testing.T) {
+	f := setup(t, "admin")
+	online, key := f.enroll()
+	keep, _ := f.enroll()
+	pending := decodeResponse[auth.Enrollment](t, f.request("POST", "/api/v1/nodes", EnrollmentRequest{Name: "pending", Kind: "nat"}, true), 201)
+	disabled := decodeResponse[auth.Enrollment](t, f.request("POST", "/api/v1/nodes", EnrollmentRequest{Name: "disabled", Kind: "vps"}, true), 201)
+	expectStatus(t, f.request("POST", "/api/v1/nodes/"+disabled.ID+"/revoke", nil, true), 204)
+
+	token := f.token(online, key)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(f.server.URL, "https")+"/api/v1/agents/ws", &websocket.DialOptions{HTTPClient: f.server.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+	send(tWriter{t, c}, v1.Message("system.hello", online, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, Capabilities: []string{"node.inspect"}, OS: "linux", Arch: "amd64"}))
+	receive(t, c)
+
+	res := decodeResponse[BatchDeleteNodesResponse](t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{
+		NodeIDs: []string{online, pending.ID, disabled.ID},
+	}, true), 200)
+	if !slices.Equal(res.DeletedIDs, []string{online, pending.ID, disabled.ID}) || len(res.Failed) != 0 {
+		t.Fatalf("unexpected batch delete response: %+v", res)
+	}
+	if _, _, err = c.Read(ctx); err == nil {
+		t.Fatal("deleted online node retained its connection")
+	}
+	if _, _, err = f.agents.Authenticate(ctx, token); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatal("deleted node session accepted", err)
+	}
+	nodes := decodeResponse[NodesResponse](t, f.request("GET", "/api/v1/nodes", nil, true), 200)
+	if len(nodes.Items) != 1 || nodes.Items[0].ID != keep {
+		t.Fatalf("batch delete did not isolate remaining node: %+v", nodes)
+	}
+}
+
+func TestBatchDeleteNodesPartialFailure(t *testing.T) {
+	f := setup(t, "admin")
+	deletable, _ := f.enroll()
+	busyNode, _ := f.enroll()
+	if _, err := f.store.CreateTask(context.Background(), "user", busyNode, "inspect"); err != nil {
+		t.Fatal(err)
+	}
+
+	res := decodeResponse[BatchDeleteNodesResponse](t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{
+		NodeIDs: []string{deletable, busyNode, "missing-node"},
+	}, true), 200)
+	if !slices.Equal(res.DeletedIDs, []string{deletable}) {
+		t.Fatalf("expected only deletable node removed, got %+v", res)
+	}
+	if len(res.Failed) != 2 {
+		t.Fatalf("expected 2 failures, got %+v", res.Failed)
+	}
+	if res.Failed[0].ID != busyNode || res.Failed[0].Code != "node_tasks_active" {
+		t.Fatalf("unexpected busy failure: %+v", res.Failed[0])
+	}
+	if res.Failed[1].ID != "missing-node" || res.Failed[1].Code != "not_found" {
+		t.Fatalf("unexpected missing failure: %+v", res.Failed[1])
+	}
+	expectStatus(t, f.request("GET", "/api/v1/nodes/"+deletable, nil, true), 404)
+	decodeResponse[inventory.Node](t, f.request("GET", "/api/v1/nodes/"+busyNode, nil, true), 200)
+}
+
+func TestBatchDeleteNodesAuthorizationAndValidation(t *testing.T) {
+	for _, role := range []string{"viewer", "operator"} {
+		t.Run(role, func(t *testing.T) {
+			f := setup(t, role)
+			node, _ := f.enroll()
+			expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{NodeIDs: []string{node}}, true), 403)
+			if _, err := f.store.Node(context.Background(), node); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{NodeIDs: []string{node}}, false), 401)
+	for _, header := range []http.Header{
+		{"Content-Type": {"application/json"}},
+		{"Content-Type": {"application/json"}, "Origin": {f.server.URL}, "X-Csrf-Token": {"wrong"}},
+		{"Content-Type": {"application/json"}, "Origin": {"https://other.test"}, "X-Csrf-Token": {f.session.CSRF}},
+	} {
+		r, _ := http.NewRequest("POST", f.server.URL+"/api/v1/nodes/batch-delete", bytes.NewBufferString(`{"node_ids":["`+node+`"]}`))
+		r.Header = header
+		r.AddCookie(f.cookie)
+		res, err := f.server.Client().Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		expectStatus(t, res, 403)
+	}
+
+	tooMany := make([]string, maxBatchDeleteNodes+1)
+	for i := range tooMany {
+		tooMany[i] = fmt.Sprintf("node-%d", i)
+	}
+	for name, body := range map[string]any{
+		"empty":        BatchDeleteNodesRequest{NodeIDs: []string{}},
+		"too_many":     BatchDeleteNodesRequest{NodeIDs: tooMany},
+		"duplicate":    BatchDeleteNodesRequest{NodeIDs: []string{node, node}},
+		"blank_id":     BatchDeleteNodesRequest{NodeIDs: []string{""}},
+		"padded_id":    BatchDeleteNodesRequest{NodeIDs: []string{" " + node}},
+		"overlong_id":  BatchDeleteNodesRequest{NodeIDs: []string{strings.Repeat("x", 129)}},
+		"unknown_prop": map[string]any{"node_ids": []string{node}, "extra": true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", body, true), 400)
+		})
+	}
+	if _, err := f.store.Node(context.Background(), node); err != nil {
+		t.Fatal("rejected requests changed node", err)
+	}
+	f.store.Close()
+	expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{NodeIDs: []string{node}}, true), 503)
+}
+
+func TestBatchDeleteNodesContract(t *testing.T) {
+	op := OpenAPIDocument().Paths["/api/v1/nodes/batch-delete"].Post
+	if op == nil || op.OperationID != "batchDeleteNodes" || len(op.Security) != 1 {
+		t.Fatal("missing batch delete contract")
+	}
+	for _, code := range []string{"200", "400", "401", "403", "413", "415", "503"} {
 		if op.Responses[code] == nil {
 			t.Fatal("missing response", code)
 		}

@@ -133,6 +133,12 @@ export default function NodesPage() {
     setSelectedIds([]);
   }, []);
 
+  const handleNodesDeleted = useCallback((deletedIds: string[], hasFailures: boolean) => {
+    const removed = new Set(deletedIds);
+    setSelectedIds((prev) => prev.filter((id) => !removed.has(id)));
+    setBatchMode(hasFailures);
+  }, []);
+
   const renderCategoryEditor = useMemo(() => {
     if (!admin) return undefined;
     return (node: ListedNode) => (
@@ -378,6 +384,7 @@ export default function NodesPage() {
             onClearSelection={() => setSelectedIds([])}
             onExitBatchMode={exitBatchMode}
             onChange={refreshAll}
+            onDeleted={handleNodesDeleted}
           />
           <ClassificationDrawer
             open={catalogOpen}

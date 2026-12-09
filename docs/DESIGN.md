@@ -294,10 +294,10 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 ### 5.4 表面三：公开状态页（`/` 与 `/status/:nodeId`）
 
-- **定位**：面向访客的高密度只读监控展示页，无鉴权、无登录/管理入口，通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。`/status` 重定向至 `/`。
+- **定位**：面向访客的高密度只读监控展示页，无需鉴权即可浏览，顶栏保留后台控制台入口（`/overview`，未登录自动跳转 `/login`），通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。`/status` 重定向至 `/`。
 - **双宽度画布**：
-  - 列表页 `/`：最大宽度 `max-w-[112rem]`（1792px），内边距 `px-3 py-4 sm:px-6 sm:py-6 lg:px-8`，纯 `bg-background`。顶栏左 Viorka Logo + 面板名称 `<h1>`（`--text-2xl`），右 `AppearanceSwitch` + 刷新按钮；主体为 4 列汇总卡（`grid-cols-2 lg:grid-cols-4`）→ 分组/地区筛选条（无地区数据时隐藏）→ 节点卡片网格（`md:2 lg:3 2xl:4`）。无公开节点时隐藏空汇总与筛选栏，统一以 `.v-card` + `EmptyStates` 展示。离线节点卡片使用 `bg-(--danger-muted) border-danger` 强警示。
-  - 详情页 `/status/:nodeId`：收窄至 `max-w-[88rem]`（1408px）。双行顶栏（第一行返回全部 + 公开节点切换器 + 实时徽章/复制链接/`AppearanceSwitch`/刷新；第二行国旗 + 节点 `<h1>` + 在线徽章 + 元信息 + 采样新鲜度 Popover）；主体为 4 列实时体征条 → `xl:12`（7:5）流量账期与资产运行环境 → 粘性时间窗控制栏（`md:sticky md:top-3 md:z-20`，同步 `?range=`）→ TCP 线路质量（色块/折线切换）→ 资源趋势图网格。
+  - 列表页 `/`：最大宽度 `max-w-[112rem]`（1792px），内边距 `px-3 py-4 sm:px-6 sm:py-6 lg:px-8`，纯 `bg-background`。顶栏左 Viorka Logo + 面板名称 `<h1>`（`--text-2xl`），右 `AppearanceSwitch` + 刷新状态图标钮（`ToolbarIconButton`）+ 控制台入口（`/overview`）；主体为 4 列汇总卡（`grid-cols-2 lg:grid-cols-4`）→ 分组/地区筛选条（无地区数据时隐藏）→ 节点卡片网格（`md:2 lg:3 2xl:4`）。无公开节点时隐藏空汇总与筛选栏，统一以 `.v-card` + `EmptyStates` 展示。离线节点卡片使用 `bg-(--danger-muted) border-danger` 强警示。
+  - 详情页 `/status/:nodeId`：收窄至 `max-w-[88rem]`（1408px）。双行顶栏（第一行返回全部 + 公开节点切换器 + 实时徽章/复制链接/`AppearanceSwitch`/刷新图标钮/控制台入口；第二行国旗 + 节点 `<h1>` + 在线徽章 + 元信息 + 采样新鲜度 Popover）；主体为 4 列实时体征条 → `xl:12`（7:5）流量账期与资产运行环境 → 粘性时间窗控制栏（`md:sticky md:top-3 md:z-20`，同步 `?range=`）→ TCP 线路质量（色块/折线切换）→ 资源趋势图网格。
 
 ### 5.5 表面四：认证与异常页（`/login`、`/accept-invitation`、`404`、`RouteFeedback`）
 
