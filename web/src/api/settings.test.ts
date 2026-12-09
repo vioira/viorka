@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { changePassword, restoreBackup, saveSettings } from './settings';
+import { changePassword, restoreBackup, saveSettings, saveTurnstileSettings } from './settings';
 import { acceptInvitation, inviteUser } from './users';
 
 const session = {
@@ -69,4 +69,27 @@ it('handles one-time invitations without credentials in URLs', async () => {
   expect(requests[0].headers.get('X-CSRF-Token')).toBe('test-csrf');
   expect(requests[1].url).toBe('http://localhost/api/v1/auth/accept-invitation');
   expect(await requests[1].json()).toEqual({ token: 'one-time-token', password: 'new-password' });
+});
+
+it('updates Turnstile settings with a revision and submits a secret only when supplied', async () => {
+  const settings = {
+    revision: 3,
+    enabled: true,
+    login_enabled: false,
+    site_key: 'public-key',
+    secret_configured: true,
+  };
+  const requests: Request[] = [];
+  vi.stubGlobal('fetch', async (request: Request) => {
+    requests.push(request.clone());
+    return Response.json(settings);
+  });
+  await saveTurnstileSettings(session, settings, '');
+  await saveTurnstileSettings(session, settings, 'replacement');
+  const fields = { revision: 3, enabled: true, login_enabled: false, site_key: 'public-key' };
+  expect(requests[0].url).toBe('http://localhost/api/v1/settings/turnstile');
+  expect(requests[0].method).toBe('PUT');
+  expect(requests[0].headers.get('X-CSRF-Token')).toBe('test-csrf');
+  expect(await requests[0].json()).toEqual(fields);
+  expect(await requests[1].json()).toEqual({ ...fields, secret_key: 'replacement' });
 });

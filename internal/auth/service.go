@@ -34,6 +34,7 @@ type Repository interface {
 	AccountRepository
 	HistoryRepository
 	PasskeyRepository
+	TurnstileLogin(context.Context) (string, string, error)
 	Bootstrap(context.Context, User) error
 	UserByName(context.Context, string) (User, error)
 	SaveSession(context.Context, string, Session) error
@@ -68,6 +69,12 @@ func (s *Service) Bootstrap(ctx context.Context, name, password string) error {
 	}
 	return s.repo.Bootstrap(ctx, User{ID: Random(), Username: name, Role: "admin", PasswordHash: string(h)})
 }
+
+// TurnstileLogin returns the effective login keys from a single settings revision.
+func (s *Service) TurnstileLogin(ctx context.Context) (siteKey, secretKey string, err error) {
+	return s.repo.TurnstileLogin(ctx)
+}
+
 func (s *Service) Login(ctx context.Context, name, password string) (string, Session, error) {
 	select {
 	case s.slots <- struct{}{}:

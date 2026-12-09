@@ -1675,6 +1675,9 @@ components:
       properties:
         password:
           type: string
+        turnstile_token:
+          maxLength: 2048
+          type: string
         username:
           type: string
       type: object
@@ -2961,11 +2964,22 @@ components:
         - subdivision
         - city
       type: object
+    LoginOptions:
+      additionalProperties: false
+      properties:
+        turnstile_site_key:
+          type: string
+      required:
+        - turnstile_site_key
+      type: object
     LoginRequest:
       additionalProperties: false
       properties:
         password:
           description: 1–72 bytes
+          type: string
+        turnstile_token:
+          maxLength: 2048
           type: string
         username:
           description: 1–64 bytes
@@ -9471,6 +9485,52 @@ components:
       required:
         - transferred_count
       type: object
+    TurnstileConfig:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        login_enabled:
+          type: boolean
+        revision:
+          format: int64
+          type: integer
+        secret_configured:
+          type: boolean
+        site_key:
+          type: string
+      required:
+        - revision
+        - enabled
+        - login_enabled
+        - site_key
+        - secret_configured
+      type: object
+    TurnstileEdit:
+      additionalProperties: false
+      properties:
+        enabled:
+          type: boolean
+        login_enabled:
+          type: boolean
+        revision:
+          format: int64
+          minimum: 1
+          type: integer
+        secret_key:
+          description: An omitted or empty value preserves the saved secret.
+          maxLength: 256
+          type: string
+          writeOnly: true
+        site_key:
+          maxLength: 256
+          type: string
+      required:
+        - revision
+        - enabled
+        - login_enabled
+        - site_key
+      type: object
     UpdateCertificateScannerRequest:
       additionalProperties: false
       properties:
@@ -9982,7 +10042,7 @@ paths:
       summary: Accept an invitation
   /api/v1/auth/login:
     post:
-      description: Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie.
+      description: When login verification is enabled, a single-use Turnstile token for action login is required. Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie.
       operationId: login
       parameters:
         - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
@@ -10052,6 +10112,30 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Service Unavailable
       summary: Log in
+  /api/v1/auth/login/options:
+    get:
+      description: Returns the public Turnstile site key when login verification is enabled, or an empty string otherwise.
+      operationId: loginOptions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/LoginOptions"
+          description: OK
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      summary: Get login options
   /api/v1/auth/logout:
     post:
       description: "Minimum role: viewer. "
@@ -10177,7 +10261,7 @@ paths:
         - cookieAuth: []
   /api/v1/auth/passkeys/login/begin:
     post:
-      description: WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin.
+      description: WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin. When login verification is enabled, a single-use Turnstile token for action login is required.
       operationId: beginPasskeyLogin
       parameters:
         - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
@@ -21276,6 +21360,111 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+  /api/v1/settings/turnstile:
+    get:
+      description: "Minimum role: admin. Login protection requires both switches. The secret is write-only. An omitted or empty secret preserves the saved value."
+      operationId: getTurnstileSettings
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TurnstileConfig"
+          description: OK
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Get Turnstile settings
+    put:
+      description: "Minimum role: admin. Login protection requires both switches. The secret is write-only. An omitted or empty secret preserves the saved value."
+      operationId: saveTurnstileSettings
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TurnstileEdit"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TurnstileConfig"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unsupported Media Type
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Save Turnstile settings
   /api/v1/status:
     get:
       description: Anonymous snapshot of explicitly published nodes. The overview includes the first three TCP lines or up to eight selected lines. A node snapshot includes all configured lines. Closed pages return 404. Public fields exclude raw addresses, targets and private categories.

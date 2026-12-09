@@ -62,6 +62,7 @@ type NotificationsResponse struct {
 }
 
 func (a *api) registerSettings(routes routeRegistry) {
+	a.registerTurnstileSettings(routes)
 	a.registerBackupManagement(routes)
 	a.registerAlertSettings(routes)
 	routes.handle("PUT /api/v1/notifications/read", "markNotificationsRead", "viewer", 204, NotificationsReadRequest{}, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {

@@ -64,8 +64,9 @@ type Dependencies struct {
 	Shutdown       context.Context
 }
 type api struct {
-	probeSlots chan struct{}
-	status     statusCache
+	turnstileClient *http.Client
+	probeSlots      chan struct{}
+	status          statusCache
 	Dependencies
 	originMu           sync.RWMutex
 	limitMu            sync.Mutex
@@ -95,7 +96,7 @@ func NewRouter(d Dependencies) http.Handler {
 	if d.Shutdown == nil {
 		d.Shutdown = context.Background()
 	}
-	a := &api{probeSlots: make(chan struct{}, 16), Dependencies: d, status: statusCache{
+	a := &api{turnstileClient: newTurnstileClient(), probeSlots: make(chan struct{}, 16), Dependencies: d, status: statusCache{
 		build: make(chan struct{}, 1), readers: make(chan struct{}, 32),
 		streams: make(chan struct{}, 64), historySlots: make(chan struct{}, 4),
 	}, streams: make(chan struct{}, 128)}
@@ -373,6 +374,9 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	}
 	if len(v.Username) < 1 || len(v.Username) > 64 || len(v.Password) < 1 || len(v.Password) > 72 {
 		problem(w, auth.ErrInvalid)
+		return
+	}
+	if _, ok := a.verifyLoginTurnstile(w, r, v.TurnstileToken); !ok {
 		return
 	}
 	token, s, err := a.Auth.Login(auth.WithLoginMetadata(r.Context(), a.requestMetadata(r, "password")), v.Username, v.Password)

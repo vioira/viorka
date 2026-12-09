@@ -307,6 +307,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "beginPasskeyLogin", "finishPasskeyLogin", "beginPasskeyRegistration", "finishPasskeyRegistration":
 		errors = append(errors, 401, 403, 409, 429, 503)
 		op.Description += "WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin."
+		if id == "beginPasskeyLogin" {
+			op.Description += " When login verification is enabled, a single-use Turnstile token for action login is required."
+		}
 
 	case "listCertificates":
 		for _, key := range []string{"after", "source", "status", "query", "node_id", "sni"} {
@@ -365,6 +368,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		min, max := float64(1), float64(100)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Newest first by start time and ID descending. Use next_cursor as after; empty means end. A removed or unknown cursor returns 400; refresh the first page."
+	case "getTurnstileSettings", "saveTurnstileSettings":
+		op.Description += "Login protection requires both switches. The secret is write-only. An omitted or empty secret preserves the saved value."
+		if id == "saveTurnstileSettings" {
+			errors = append(errors, 409)
+		}
 	case "saveSettings":
 		errors = append(errors, 400, 404, 409, 429)
 		op.Description += "Up to 30 global TCP probe targets. List views default to the first three targets per node. Select up to eight addresses in tcp_probe_display_targets. An empty array hides all lines in lists. Request body limit is 64 KiB."
@@ -406,11 +414,14 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "acceptInvitation":
 		errors = append(errors, 401, 403, 409, 429, 503)
 
+	case "loginOptions":
+		errors = append(errors, 429, 503)
+		op.Description += "Returns the public Turnstile site key when login verification is enabled, or an empty string otherwise."
 	case "ready":
 		errors = append(errors, 503)
 	case "login":
 		errors = append(errors, 401, 403, 429, 503)
-		op.Description += "Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie."
+		op.Description += "When login verification is enabled, a single-use Turnstile token for action login is required. Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie."
 		response.Headers = map[string]*huma.Param{"Set-Cookie": {Schema: &huma.Schema{Type: "string"}, Description: "viorka_session; HttpOnly; SameSite=Strict; Secure on HTTPS"}}
 	case "resetEnrollment":
 		errors = append(errors, 400, 404, 409)
@@ -557,10 +568,11 @@ func operationSummary(id string) string {
 		"rotateMemberGrant": "Rotate one member credential for a shared service", "revokeRecoveryOrphanUser": "Request revocation of one node-only identity", "listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",
 		"listTasks": "List instance tasks", "taskSummary": "Get task center summary",
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
+		"getTurnstileSettings": "Get Turnstile settings", "saveTurnstileSettings": "Save Turnstile settings",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
 		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMemberPortal": "Read the member portal by subscription token", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
 		"listAuditLogs": "List audit logs (admin only)", "health": "Process liveness", "ready": "SQLite readiness", "version": "Product version",
-		"login": "Log in", "session": "Get current session", "logout": "Log out",
+		"loginOptions": "Get login options", "login": "Log in", "session": "Get current session", "logout": "Log out",
 		"resetEnrollment": "Reset node identity while preserving history",
 		"renewEnrollment": "Renew pending node enrollment token",
 		"createNode":      "Create pending node and one-time enrollment token", "revokeEnrollment": "Revoke enrollment token",

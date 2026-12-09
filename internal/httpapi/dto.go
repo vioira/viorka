@@ -9,8 +9,9 @@ import (
 // These transport types are used both by handlers and the OpenAPI registry.
 // Length limits enforced by services are byte limits (not JSON Schema character counts).
 type LoginRequest struct {
-	Username string `json:"username" doc:"1–64 bytes"`
-	Password string `json:"password" doc:"1–72 bytes"`
+	TurnstileToken string `json:"turnstile_token,omitempty" maxLength:"2048"`
+	Username       string `json:"username" doc:"1–64 bytes"`
+	Password       string `json:"password" doc:"1–72 bytes"`
 }
 type EnrollmentRequest struct {
 	Name string `json:"name" doc:"1–128 bytes after trimming whitespace"`

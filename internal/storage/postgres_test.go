@@ -147,6 +147,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"task_leases", TestTaskLeaseAttemptFencingAndRecovery},
 		{"expiry", TestExpiredCredentialsAndOfflineTaskExpiry},
 		{"password_cas", TestPasswordCASInvalidatesSessionsAndRejectsStaleLogin},
+		{"turnstile_settings", TestTurnstileSettings},
+		{"turnstile_restore", TestTurnstileRestoreGuards},
 		{"last_admin", TestConcurrentLastAdminProtection},
 		{"offline_notifications", TestOfflineNotificationPreference},
 		{"offline_alert_policy", TestOfflineAlertPolicyChanges},

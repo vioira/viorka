@@ -115,6 +115,7 @@ func checkAllEncryptedTables(ctx context.Context, db *sql.DB, tableQuery string)
 		{"engine_recovery_metadata", "snapshot_encrypted!=''", "engine recovery"},
 		{"managed_engine_recoveries", "snapshot_encrypted!=''", "managed recovery"},
 		{"outbound_configs", "config_encrypted!=''", "outbound"},
+		{"turnstile_settings", "secret_encrypted!=''", "Turnstile"},
 		{"backup_policy", "secret_encrypted!=''", "backup policy"},
 		{"subscriptions", "token_encrypted!=''", "subscription"},
 		{"subscription_restore_engines", "observed_encrypted!=''", "subscription recovery"},

@@ -6,12 +6,26 @@ export interface Session {
   expires_at: string;
 }
 
-export async function login(username: string, password: string): Promise<Session> {
+export async function getLoginSiteKey(signal?: AbortSignal): Promise<string> {
+  const options = await apiRequest<{ turnstile_site_key?: unknown } | null>('/auth/login/options', {
+    signal,
+  });
+  if (typeof options?.turnstile_site_key !== 'string') {
+    throw new ApiError('登录验证配置无效，请联系管理员。', 'invalid-response');
+  }
+  return options.turnstile_site_key;
+}
+
+export async function login(
+  username: string,
+  password: string,
+  turnstileToken?: string,
+): Promise<Session> {
   try {
     return readSession(
       await apiRequest<unknown>('/auth/login', {
         method: 'POST',
-        json: { username, password },
+        json: { username, password, turnstile_token: turnstileToken },
       }),
     );
   } catch (error) {

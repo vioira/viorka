@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { getSession, login, logout } from './auth';
+import { getLoginSiteKey, getSession, login, logout } from './auth';
 
 const session = {
   user: { id: 'test-user', username: 'operator', role: 'operator' as const },
@@ -43,6 +43,20 @@ describe('auth API', () => {
     expect(request.url).toBe('http://localhost/api/v1/auth/login');
     expect(request.method).toBe('POST');
     expect(await request.json()).toEqual({ username: 'operator', password: 'test-password' });
+  });
+
+  it('fetches the public site key and rejects an unknown login policy', async () => {
+    const fetcher = respond(200, { turnstile_site_key: '' });
+    await expect(getLoginSiteKey()).resolves.toBe('');
+    expect(fetcher.requests[0].url).toBe('http://localhost/api/v1/auth/login/options');
+    respond(200, {});
+    await expect(getLoginSiteKey()).rejects.toThrow('登录验证配置无效');
+  });
+
+  it('includes the completed challenge in password login', async () => {
+    const fetcher = respond(200, session);
+    await login('operator', 'test-password', 'challenge-token');
+    expect(await fetcher.requests[0].json()).toMatchObject({ turnstile_token: 'challenge-token' });
   });
 
   it('sends CSRF with logout and preserves failures', async () => {

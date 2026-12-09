@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import { login } from '@/api/auth';
 import { loginWithPasskey, passkeyError } from '@/api/login-security';
@@ -9,6 +9,7 @@ import { PasswordField } from '@/components/arc/password-field/password-field';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 import { version } from '../../../package.json';
+import LoginChallenge from './components/LoginChallenge';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -17,19 +18,36 @@ export default function LoginPage() {
   const [pending, setPending] = useState(false);
   const [, setError] = useToastFeedback('error');
   const busy = useRef(false);
+  const [token, setToken] = useState<string | null>(null);
+  const [challengeAttempt, setChallengeAttempt] = useState(0);
 
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (busy.current) return;
+  function resetChallenge() {
+    setToken(null);
+    setChallengeAttempt((value) => value + 1);
+  }
+
+  async function submit(method: 'password' | 'passkey') {
+    if (busy.current || token === null) return;
     busy.current = true;
     setPending(true);
     setError('');
     try {
-      await login(username, password);
-      setPassword('');
+      if (method === 'password') {
+        await login(username, password, token || undefined);
+        setPassword('');
+      } else {
+        await loginWithPasskey(token || undefined);
+      }
       await navigate('/overview', { replace: true });
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '登录未完成，请稍后重试。');
+      resetChallenge();
+      setError(
+        method === 'passkey'
+          ? passkeyError(cause)
+          : cause instanceof Error
+            ? cause.message
+            : '登录未完成，请稍后重试。',
+      );
     } finally {
       busy.current = false;
       setPending(false);
@@ -76,7 +94,10 @@ export default function LoginPage() {
             </p>
             <form
               className="grid gap-6 [--control-height-md:52px]"
-              onSubmit={submit}
+              onSubmit={(event) => {
+                event.preventDefault();
+                void submit('password');
+              }}
               aria-busy={pending}
             >
               <Input
@@ -101,29 +122,22 @@ export default function LoginPage() {
                 readOnly={pending}
                 messages={{ showPassword: '显示密码', hidePassword: '隐藏密码' }}
               />
-              <Button type="submit" variant="primary" loading={pending} className="w-full">
+              <LoginChallenge key={challengeAttempt} onReady={setToken} onRetry={resetChallenge} />
+              <Button
+                type="submit"
+                variant="primary"
+                loading={pending}
+                disabled={token === null}
+                className="w-full"
+              >
                 登录控制台
               </Button>
               <Button
                 type="button"
                 variant="secondary"
-                disabled={pending}
+                disabled={pending || token === null}
                 className="w-full"
-                onClick={async () => {
-                  if (busy.current) return;
-                  busy.current = true;
-                  setPending(true);
-                  setError('');
-                  try {
-                    await loginWithPasskey();
-                    await navigate('/overview', { replace: true });
-                  } catch (error) {
-                    setError(passkeyError(error));
-                  } finally {
-                    busy.current = false;
-                    setPending(false);
-                  }
-                }}
+                onClick={() => submit('passkey')}
               >
                 使用通行密钥登录
               </Button>

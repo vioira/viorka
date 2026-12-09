@@ -14,6 +14,7 @@
 实现位于 `internal/auth/` 与 `internal/httpapi/`：
 
 - **密码策略**：bcrypt 默认代价哈希，通过 4 槽并发信号量限流，未知用户名执行恒定时间虚拟校验以缓解用户枚举；新设密码长度要求 `12–72` 字节。
+- **登录人机验证**：全局和登录两个 Turnstile 开关同时启用时，Panel 在校验密码或签发通行密钥登录挑战前，通过 Cloudflare Siteverify 校验一次性令牌。验证不通过或服务不可用时拒绝本次登录。登录页只读取站点公钥，Secret Key 仅供服务端使用。
 - **会话 Cookie**：`viorka_session` 为 64 位十六进制随机令牌，数据库仅存 SHA-256 哈希，TTL 12 小时；设置 `HttpOnly`、`SameSite=Strict`，HTTPS 公开地址启用 `Secure`。支持多端并发会话、单会话注销与全部注销，按会话和来源 IP 以 60 秒为间隔记录活动，每个会话保留最近使用的 100 个来源 IP。
 - **CSRF 与 Origin 校验**：所有非 `GET`/`HEAD` 已认证请求必须匹配精确 Origin（`active_origin` 或 `VIORKA_ALLOWED_ORIGINS`）并通过恒定时间 `X-CSRF-Token` 校验（失败返回 `403 csrf_rejected`）。
 - **通行密钥（WebAuthn / Passkey）**：要求安全上下文（`https://` 或 `http://localhost`），RP ID 为 `active_origin` 主机名（不包含 `VIORKA_ALLOWED_ORIGINS`），强制 `UserVerification=required` 与 `ResidentKey=required`，单用户上限 20 枚。注册须先验证当前密码并绑定当前会话，仪式 Cookie（`viorka_webauthn_{register,login}`）5 分钟单次有效；登录直接开始可发现凭据验证，按认证器返回的 userHandle 读取启用账号，验证凭据归属、签名和 `CloneWarning`。登录选项不包含账号专属凭据列表。用户可在安全设置中重命名自己的通行密钥。

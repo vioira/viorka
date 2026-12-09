@@ -30,6 +30,7 @@ var actionLabels = map[string]string{
 	"agent.update.policy":                 "修改 Agent 自动更新设置",
 	"traffic.calibrate":                   "提交流量校准任务",
 	"settings.update":                     "更新系统设置",
+	"settings.turnstile.update":           "更新 Turnstile 人机验证设置",
 	"password.change":                     "修改密码",
 	"sessions.revoke":                     "吊销全部会话",
 	"session.revoke":                      "吊销会话",

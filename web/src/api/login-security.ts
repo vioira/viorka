@@ -139,11 +139,11 @@ export async function registerPasskey(s: Session, password: string, name: string
     responseType: 'void',
   });
 }
-export async function loginWithPasskey() {
+export async function loginWithPasskey(turnstileToken?: string) {
   requireWebAuthn();
   const { publicKey: options } = await apiRequest<{ publicKey: Assertion }>(
     '/auth/passkeys/login/begin',
-    { method: 'POST', json: {} },
+    { method: 'POST', json: { turnstile_token: turnstileToken } },
   );
   const key = await navigator.credentials.get({
     publicKey: {

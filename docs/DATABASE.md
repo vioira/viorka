@@ -65,6 +65,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0022_relay_landing_confirmation.up.sql` | 中转落地凭据的独立确认记录 | `relay_publications` |
 | `0023_subscription_routing_presets.up.sql` | 安装三份可选的自动测速分流模板 | `subscription_templates` |
 | `0024_subscription_alerts.up.sql` | 通知角色与定向受众、维护静默、运维事件去重、订阅下载元数据与节点命名 | `notifications`、`alert_silences`、`operational_alert_states`、`system_settings`、`user_quotas`、订阅模板与历史 |
+| `0025_turnstile.up.sql` | 登录人机验证的全局开关、登录开关、站点公钥和加密的服务端密钥 | `turnstile_settings` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -89,6 +90,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 
 - 所有 SQL 均使用参数化查询，网络 I/O（WSS 派发、外部告警、S3 上传、公网探测）一律在数据库事务外执行。
 - 备份快照统一导出为 SQLite 文件：完整 SQLite 备份使用 `VACUUM INTO`，排除监控历史时逐表复制选定数据，PostgreSQL 在 `REPEATABLE READ READ ONLY` 只读事务中全表导出至带完整迁移的 SQLite 文件。
+- 恢复快照时，已配置过 Turnstile 的实例保留本机的验证策略和密钥，以免回滚管理员之后的修改。新实例使用快照中的策略与密钥。
 - 恢复前通过 `ValidateSnapshot` 检查 `PRAGMA quick_check`、`PRAGMA foreign_key_check`、`schema_migrations` 摘要及关键表结构，并经 `PrepareRestoredSnapshot` 清理会话、吊销令牌、清空告警/S3 密钥与隔离托管引擎后再接管运行。
 - 恢复旧快照会按用户 ID 保留现库的永久删除记录，清除旧密码、通行密钥、成员订阅和共享授权凭据。同名新用户保留独立身份。原控制台账号拥有的其他成员订阅保留内容和原属主，管理员可在对应成员的「订阅链接与安全」中接管该条订阅，再另行签发链接。若合并删除记录后没有可用管理员，恢复会终止。现库已丢失时，仅能依据备份自身的删除记录。
 - 恢复时，证书部署进入 `restore_pending`，清除旧的执行租约关联、握手观测和重试记录。节点重连后重新上报证书能力。

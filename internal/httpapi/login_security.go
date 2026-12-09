@@ -4,15 +4,16 @@ import (
 	"bytes"
 	"encoding/base64"
 	"encoding/json"
-	"github.com/go-webauthn/webauthn/protocol"
-	wa "github.com/go-webauthn/webauthn/webauthn"
-	"github.com/vioira/viorka/internal/auth"
-	"github.com/vioira/viorka/internal/inventory"
 	"net"
 	"net/http"
 	"net/netip"
 	"strconv"
 	"strings"
+
+	"github.com/go-webauthn/webauthn/protocol"
+	wa "github.com/go-webauthn/webauthn/webauthn"
+	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/inventory"
 )
 
 type PasskeyBeginRequest struct {
@@ -20,10 +21,11 @@ type PasskeyBeginRequest struct {
 	Password string `json:"password"`
 }
 
-// Older login clients may submit these fields; neither affects the challenge.
+// Username and password are accepted for compatibility with older clients.
 type DiscoverableLoginRequest struct {
-	Username string `json:"username,omitempty"`
-	Password string `json:"password,omitempty"`
+	TurnstileToken string `json:"turnstile_token,omitempty" maxLength:"2048"`
+	Username       string `json:"username,omitempty"`
+	Password       string `json:"password,omitempty"`
 }
 type PasskeyFinishRequest struct {
 	Name       string          `json:"name"`
@@ -85,6 +87,7 @@ func (a *api) requestMetadata(r *http.Request, method string) auth.LoginMetadata
 	return auth.LoginMetadata{IP: a.requestIP(r), UserAgent: ua, Source: source, Method: method}
 }
 func (a *api) registerLoginSecurity(routes routeRegistry) {
+	routes.handle("GET /api/v1/auth/login/options", "loginOptions", "", 200, nil, LoginOptions{}, a.loginOptions)
 	routes.handle("GET /api/v1/auth/sessions", "listSessions", "viewer", 200, nil, SessionHistoryResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		limit := 20
 		q := r.URL.Query()
@@ -277,6 +280,10 @@ func (a *api) beginPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
+	siteKey, ok := a.verifyLoginTurnstile(w, r, v.TurnstileToken)
+	if !ok {
+		return
+	}
 	web, e := auth.NewWebAuthn(a.activeOrigin())
 	if e != nil {
 		fail(w, 503, "passkey_unavailable", "通行密钥需要 HTTPS 或 localhost，请检查公开地址配置")
@@ -289,7 +296,7 @@ func (a *api) beginPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, e)
 		return
 	}
-	token, e := a.Auth.SaveCeremony(r.Context(), "", "login", "", data)
+	token, e := a.Auth.SaveCeremony(r.Context(), "", "login", siteKey, data)
 	if e != nil {
 		problem(w, e)
 		return
@@ -314,7 +321,12 @@ func (a *api) finishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, auth.ErrUnauthorized)
 		return
 	}
-	_, data, e := a.Auth.TakeCeremony(r.Context(), c.Value, "login", "")
+	// Require a ceremony started under the current login policy.
+	siteKey, _, ok := a.loginTurnstileKeys(w, r)
+	if !ok {
+		return
+	}
+	_, data, e := a.Auth.TakeCeremony(r.Context(), c.Value, "login", siteKey)
 	a.ceremonyCookie(w, "", "login")
 	if e != nil {
 		problem(w, e)

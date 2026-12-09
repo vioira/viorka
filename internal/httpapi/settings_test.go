@@ -6,14 +6,15 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
-	"github.com/vioira/viorka/internal/auth"
-	"github.com/vioira/viorka/internal/settings"
-	"github.com/vioira/viorka/internal/storage"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/settings"
+	"github.com/vioira/viorka/internal/storage"
 )
 
 func enableSettings(t *testing.T, f *fixture) {
@@ -149,10 +150,10 @@ func TestPasswordChangeAndLogoutAll(t *testing.T) {
 	expectStatus(t, f.request("POST", "/api/v1/auth/password", PasswordRequest{"test-password-123", "short"}, true), 400)
 	expectStatus(t, f.request("POST", "/api/v1/auth/password", PasswordRequest{"test-password-123", "new-password-123"}, true), 204)
 	expectStatus(t, f.request("GET", "/api/v1/auth/session", nil, true), 200)
-	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{"admin", "test-password-123"}, false), 401)
+	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{Username: "admin", Password: "test-password-123"}, false), 401)
 	expectStatus(t, f.request("POST", "/api/v1/auth/logout-all", nil, true), 204)
 	expectStatus(t, f.request("GET", "/api/v1/auth/session", nil, true), 401)
-	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{"admin", "new-password-123"}, false), 200)
+	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{Username: "admin", Password: "new-password-123"}, false), 200)
 }
 func TestInvitationAcceptanceAndAdminProtection(t *testing.T) {
 	f := setup(t, "admin")
@@ -173,9 +174,9 @@ func TestInvitationAcceptanceAndAdminProtection(t *testing.T) {
 			id = a.ID
 		}
 	}
-	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{"lin", "lin-password-123"}, false), 200)
+	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{Username: "lin", Password: "lin-password-123"}, false), 200)
 	expectStatus(t, f.request("DELETE", "/api/v1/users/"+id, nil, true), 204)
-	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{"lin", "lin-password-123"}, false), 401)
+	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{Username: "lin", Password: "lin-password-123"}, false), 401)
 	expectStatus(t, f.request("GET", "/api/v1/users?limit=101", nil, true), 400)
 }
 func TestBackupCreationAndRestorePlanning(t *testing.T) {

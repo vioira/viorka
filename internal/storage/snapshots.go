@@ -140,6 +140,12 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if err := validateSnapshotTCPProbes(ctx, db); err != nil {
 		return err
 	}
+	var validTurnstile bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM turnstile_settings WHERE id=1 AND revision>=1
+		AND enabled IN (0,1) AND login_enabled IN (0,1) AND length(site_key)<=256
+		AND (enabled=0 OR (site_key!='' AND secret_encrypted!='')))`).Scan(&validTurnstile); err != nil || !validTurnstile {
+		return errors.New("invalid Turnstile settings in snapshot")
+	}
 	var invalidUserCredentials bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE (role='member') != (password_hash IS NULL))
 		OR EXISTS(SELECT 1 FROM users u WHERE u.role='member' AND (
@@ -382,11 +388,23 @@ func PreserveRestoreRevocations(ctx context.Context, snapshot, previous string) 
 	if _, err = tx.ExecContext(ctx, `ATTACH DATABASE ? AS prior`, prior); err != nil {
 		return err
 	}
-	var hasVersions, hasRetirements bool
+	var hasVersions, hasRetirements, hasTurnstile bool
 	if err = tx.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='certificate_versions'),
-		EXISTS(SELECT 1 FROM pragma_table_info('users','prior') WHERE name='deleted_at')`).Scan(&hasVersions, &hasRetirements); err != nil {
+		EXISTS(SELECT 1 FROM pragma_table_info('users','prior') WHERE name='deleted_at'),
+		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='turnstile_settings')`).Scan(&hasVersions, &hasRetirements, &hasTurnstile); err != nil {
 		return err
+	}
+	if hasTurnstile {
+		// A restore must not undo a local login policy change or revive a rotated key.
+		// A freshly initialized destination has no administrator policy to preserve.
+		_, err = tx.ExecContext(ctx, `UPDATE main.turnstile_settings AS target SET
+			revision=max(target.revision,live.revision)+1,enabled=live.enabled,login_enabled=live.login_enabled,
+			site_key=live.site_key,secret_encrypted=live.secret_encrypted FROM prior.turnstile_settings AS live
+			WHERE target.id=live.id AND live.revision>1`)
+		if err != nil {
+			return err
+		}
 	}
 	if hasVersions {
 		_, err = tx.ExecContext(ctx, `UPDATE main.certificate_versions AS v SET revoked_at=p.revoked_at

@@ -38,13 +38,13 @@ it('converts WebAuthn base64url options and serializes the signed assertion', as
       },
     })
     .mockResolvedValueOnce({ user: { id: 'owner' } });
-  await expect(loginWithPasskey()).resolves.toEqual({ user: { id: 'owner' } });
+  await expect(loginWithPasskey('challenge-token')).resolves.toEqual({ user: { id: 'owner' } });
   const options = get.mock.calls[0][0].publicKey;
   expect([...new Uint8Array(options.challenge)]).toEqual([251, 255]);
   expect(options.allowCredentials).toBeUndefined();
   expect(apiRequest).toHaveBeenCalledWith('/auth/passkeys/login/begin', {
     method: 'POST',
-    json: {},
+    json: { turnstile_token: 'challenge-token' },
   });
   expect(options.userVerification).toBe('required');
   expect(apiRequest).toHaveBeenLastCalledWith(

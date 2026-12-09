@@ -35,6 +35,8 @@ type Notification struct {
 	Read      bool   `json:"read"`
 }
 type Repository interface {
+	Turnstile(context.Context) (TurnstileConfig, error)
+	SaveTurnstile(context.Context, string, TurnstileConfig, string) (TurnstileConfig, error)
 	RealtimeUpdates(context.Context) (bool, error)
 	InitSettings(context.Context, string) error
 	Settings(context.Context) (Config, error)

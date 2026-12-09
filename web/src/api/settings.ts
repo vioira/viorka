@@ -161,3 +161,29 @@ export async function downloadBackup(id: string, signal: AbortSignal) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+export interface TurnstileSettings {
+  revision: number;
+  enabled: boolean;
+  login_enabled: boolean;
+  site_key: string;
+  secret_configured: boolean;
+}
+export const getTurnstileSettings = (signal?: AbortSignal) =>
+  apiRequest<TurnstileSettings>('/settings/turnstile', { signal });
+export const saveTurnstileSettings = (
+  session: Session,
+  { revision, enabled, login_enabled, site_key }: TurnstileSettings,
+  secretKey: string,
+) =>
+  apiRequest<TurnstileSettings>('/settings/turnstile', {
+    method: 'PUT',
+    csrfToken: session.csrf_token,
+    json: {
+      revision,
+      enabled,
+      login_enabled,
+      site_key: site_key.trim(),
+      ...(secretKey.trim() && { secret_key: secretKey.trim() }),
+    },
+  });
