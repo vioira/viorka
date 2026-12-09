@@ -193,67 +193,115 @@ export default function PresetPicker({
             }}
           >
             <PopoverTrigger asChild>
-              <Button
+              <button
                 type="button"
-                variant="secondary"
-                className="w-full min-w-0 justify-between!"
+                className="group flex min-h-(--control-height-md) w-full min-w-0 cursor-pointer items-center justify-between gap-3 rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-3 text-left text-(length:--text-sm) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50 disabled:hover:border-border disabled:hover:bg-(--button-secondary-background) data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted"
                 disabled={!items?.length}
                 aria-label={`协议配置，${triggerLabel}`}
               >
-                <span className="min-w-0 truncate">{triggerLabel}</span>
-                <ChevronDown size={16} aria-hidden="true" className="shrink-0" />
-              </Button>
+                <span
+                  className={
+                    selected
+                      ? 'min-w-0 flex-1 truncate font-medium'
+                      : 'min-w-0 flex-1 truncate text-text-muted'
+                  }
+                >
+                  {triggerLabel}
+                </span>
+                <ChevronDown
+                  size={16}
+                  strokeWidth={1.75}
+                  aria-hidden="true"
+                  className="shrink-0 text-text-muted transition-transform duration-(--duration-fast) ease-(--ease-standard) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+                />
+              </button>
             </PopoverTrigger>
             <PopoverContent
+              align="start"
               aria-label="选择协议配置"
-              className="w-[min(24rem,calc(100vw-20px))]! space-y-2"
+              className="w-(--radix-popover-trigger-width)! min-w-[min(18rem,calc(100vw-20px))]! max-w-[calc(100vw-20px)]! overflow-hidden p-0!"
             >
-              <SearchField
-                label="搜索协议配置"
-                hideLabel
-                placeholder="搜索名称、协议或端口"
-                value={query}
-                onValueChange={setQuery}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') event.preventDefault();
-                }}
-              />
-              <div className="max-h-[min(45vh,var(--radix-popover-content-available-height))] space-y-2 overflow-y-auto overscroll-contain">
+              <div className="border-b border-border-subtle p-2.5">
+                <SearchField
+                  label="搜索协议配置"
+                  hideLabel
+                  placeholder="搜索名称、协议或端口"
+                  value={query}
+                  onValueChange={setQuery}
+                  onKeyDown={(event) => {
+                    if (event.key === 'Enter') event.preventDefault();
+                  }}
+                />
+              </div>
+              <div className="max-h-[min(20rem,var(--radix-popover-content-available-height))] space-y-2.5 overflow-y-auto overscroll-contain p-2">
                 {Array.from(groups, ([protocol, presets]) => (
-                  <fieldset key={protocol} className="min-w-0">
-                    <legend className="px-2 text-(length:--text-xs) font-medium text-text-secondary">
+                  <fieldset key={protocol} className="min-w-0 space-y-1">
+                    <legend className="px-2.5 pt-1 pb-0.5 text-(length:--text-xs) font-medium text-text-muted">
                       {protocol}
                     </legend>
                     {presets.map((preset) => {
                       const reason = issue(preset);
+                      const isSelected = value === preset.id;
+                      const meta = [
+                        transportLabel(preset.config),
+                        preset.config.method || securityLabel(preset.config.security),
+                      ]
+                        .filter(Boolean)
+                        .join(' / ');
                       return (
-                        <Button
+                        <button
                           key={preset.id}
                           type="button"
-                          variant="ghost"
-                          className="h-auto! w-full min-w-0 justify-start! text-left whitespace-normal!"
                           disabled={Boolean(reason)}
-                          aria-pressed={value === preset.id}
+                          aria-pressed={isSelected}
                           onClick={() => {
                             onSelect(preset);
                             setOpen(false);
                             setQuery('');
                           }}
+                          className={`flex w-full min-w-0 items-center justify-between gap-3 rounded-(--radius-control) border px-3 py-2 text-left transition-colors duration-(--duration-instant) ${
+                            isSelected
+                              ? 'border-(--table-row-selected-border) bg-(--table-row-selected)'
+                              : 'border-transparent bg-transparent'
+                          } ${
+                            reason
+                              ? 'cursor-not-allowed opacity-55'
+                              : isSelected
+                                ? 'cursor-pointer'
+                                : 'cursor-pointer hover:bg-(--navigation-hover)'
+                          }`}
                         >
-                          <span className="min-w-0 flex-1 wrap-anywhere">
-                            <span className="block">{preset.config.name}</span>
-                            <span className="block text-(length:--text-xs) text-text-secondary tabular-nums">
-                              {reason || `${transportLabel(preset.config)} / ${preset.config.port}`}
+                          <span className="min-w-0 flex-1 space-y-0.5">
+                            <span
+                              className="block truncate text-(length:--text-sm) font-medium text-foreground"
+                              title={preset.config.name}
+                            >
+                              {preset.config.name}
+                            </span>
+                            <span className="block wrap-anywhere text-(length:--text-xs) text-text-secondary">
+                              {reason || meta}
                             </span>
                           </span>
-                          {value === preset.id && <Check size={16} aria-hidden="true" />}
-                        </Button>
+                          <span className="flex shrink-0 items-center gap-2.5">
+                            {!reason && (
+                              <span className="font-mono text-(length:--text-xs) text-text-muted tabular-nums">
+                                :{preset.config.port}
+                              </span>
+                            )}
+                            <span className="flex size-4 shrink-0 items-center justify-center text-accent">
+                              {isSelected && <Check size={15} strokeWidth={2} aria-hidden="true" />}
+                            </span>
+                          </span>
+                        </button>
                       );
                     })}
                   </fieldset>
                 ))}
                 {groups.size === 0 && (
-                  <p role="status" className="px-2 text-(length:--text-sm) text-text-secondary">
+                  <p
+                    role="status"
+                    className="px-3 py-6 text-center text-(length:--text-sm) text-text-secondary"
+                  >
                     {loading
                       ? '正在搜索配置…'
                       : next
@@ -262,15 +310,18 @@ export default function PresetPicker({
                   </p>
                 )}
                 {next && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    loading={loading}
-                    onClick={() => load(next)}
-                  >
-                    加载更多配置
-                  </Button>
+                  <div className="border-t border-border-subtle pt-1.5">
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="w-full"
+                      loading={loading}
+                      onClick={() => load(next)}
+                    >
+                      加载更多配置
+                    </Button>
+                  </div>
                 )}
               </div>
             </PopoverContent>

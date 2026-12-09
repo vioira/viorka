@@ -1,8 +1,9 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { useId, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
+import { getNode } from '@/api/nodes';
 import { isQuicProtocol } from '@/api/protocol-presets';
 import { type RelayRoute, saveRelay } from '@/api/relays';
 import { Button } from '@/components/arc/button/button';
@@ -87,6 +88,29 @@ export default function RelayDraftDrawer({
   const effectiveName = nameTouched ? name : name || suggestedName;
   const entryAllowsUdp = !selected || Boolean(selected.udp_capable);
   const incompatibleLanding = !entryAllowsUdp && isQuicProtocol(currentLanding?.landing_protocol);
+  const portPoolNodeId = currentLanding && !incompatibleLanding ? selected?.node_id : undefined;
+  const [natNodeId, setNatNodeId] = useState<string>();
+  useEffect(() => {
+    setNatNodeId(undefined);
+    if (!portPoolNodeId) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    void getNode(portPoolNodeId, signal).then(
+      (node) => {
+        if (!signal.aborted && node.kind === 'nat') setNatNodeId(node.id);
+      },
+      (error: unknown) => {
+        if (!signal.aborted)
+          toast({
+            id: 'relay-entry-node-kind',
+            type: 'error',
+            title: '未能确认入口节点类型',
+            description: error instanceof Error ? error.message : undefined,
+          });
+      },
+    );
+    return () => controller.abort();
+  }, [portPoolNodeId, toast]);
   const disabled =
     saving ||
     loading ||
@@ -282,10 +306,10 @@ export default function RelayDraftDrawer({
                 setHost(null);
               }}
             />
-            {selected && currentLanding && !incompatibleLanding && (
+            {portPoolNodeId && portPoolNodeId === natNodeId && currentLanding && (
               <PortPicker
-                key={selected.node_id}
-                node={selected.node_id}
+                key={portPoolNodeId}
+                node={portPoolNodeId}
                 transport={isQuicProtocol(currentLanding.landing_protocol) ? 'udp' : 'tcp'}
                 onPick={(mapping) => {
                   setHost(mapping.public_host);

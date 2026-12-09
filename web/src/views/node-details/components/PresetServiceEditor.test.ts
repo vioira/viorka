@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { EngineService } from '@/api/engines';
 import type { ProtocolPreset } from '@/api/protocol-presets';
 import { presetIssue } from './PresetPicker';
-import { referenceService, sharedPresetSupported } from './PresetServiceEditor';
+import { referenceService, sharedEntryNotice, sharedPresetSupported } from './PresetServiceEditor';
 
 const preset: ProtocolPreset = {
   id: 'shared',
@@ -92,6 +92,35 @@ describe('sing-box 个人凭据', () => {
       'sing-box',
     );
     expect(selection.shared_users === true).toBe(supported);
+  });
+
+  it('未检测到共享开户能力时将禁用说明放入 Tooltip 而非行内描述', () => {
+    expect(
+      sharedEntryNotice({
+        editing: false,
+        engine: 'sing-box',
+        capabilities: { singbox_users_capable: false, singbox_metering: false },
+        mayCreateShared: false,
+        sharedUsers: false,
+      }),
+    ).toEqual({
+      disabled: true,
+      tooltip:
+        '当前节点未检测到共享开户能力。请在「更多操作」的「共享开户与按用户计量」中查看环境要求。',
+    });
+
+    expect(
+      sharedEntryNotice({
+        editing: false,
+        engine: 'sing-box',
+        capabilities: { singbox_users_capable: true, singbox_metering: true },
+        mayCreateShared: true,
+        sharedUsers: true,
+      }),
+    ).toEqual({
+      disabled: false,
+      description: '分别统计每位用户的用量。授权批次生效时会重启当前实例，并中断该实例的现有连接。',
+    });
   });
 });
 

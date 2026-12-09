@@ -30,6 +30,7 @@ export default function EngineServices({
   nodeId,
   publicHost,
   nodeName,
+  showPortPool,
   online,
   recoveryState,
   singboxUsersCapable,
@@ -39,6 +40,7 @@ export default function EngineServices({
   nodeId: string;
   publicHost: string;
   nodeName: string;
+  showPortPool: boolean;
   online: boolean;
   recoveryState: EngineRecoveryState;
   singboxUsersCapable: boolean;
@@ -352,6 +354,7 @@ export default function EngineServices({
                     catalog={catalog}
                     publicHost={publicHost}
                     nodeName={nodeName}
+                    showPortPool={showPortPool}
                     session={session}
                     online={online}
                     recoveryState={recoveryState}

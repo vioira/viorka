@@ -63,6 +63,7 @@ export default function EnginePanel({
   catalog,
   publicHost,
   nodeName,
+  showPortPool,
   active,
   session,
   online,
@@ -78,6 +79,7 @@ export default function EnginePanel({
   catalog?: NodeEngineCatalog;
   publicHost: string;
   nodeName: string;
+  showPortPool: boolean;
   active: boolean;
   session: Session;
   online: boolean;
@@ -599,6 +601,7 @@ export default function EnginePanel({
       {selected && !realm && (selected.preset_id || !editingService) ? (
         <PresetServiceEditor
           nodeId={engine.node_id}
+          showPortPool={showPortPool}
           csrfToken={session.csrf_token}
           administrator={session.user.role === 'admin'}
           capabilities={engine}
@@ -616,6 +619,7 @@ export default function EnginePanel({
         <ServiceEditor
           key={selected.id}
           nodeId={engine.node_id}
+          showPortPool={showPortPool}
           certificateCapable={Boolean(engine.certificate_capable)}
           editing={editingService}
           service={selected}

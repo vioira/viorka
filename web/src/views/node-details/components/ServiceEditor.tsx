@@ -27,6 +27,7 @@ export default function ServiceEditor({
   service,
   engine,
   nodeId,
+  showPortPool,
   certificateCapable = false,
   editing,
   returnFocus,
@@ -37,6 +38,7 @@ export default function ServiceEditor({
   service: EngineService;
   engine: string;
   nodeId: string;
+  showPortPool: boolean;
   certificateCapable?: boolean;
   editing: boolean;
   returnFocus: () => void;
@@ -164,22 +166,24 @@ export default function ServiceEditor({
           }}
         >
           <div className="grid min-w-0 gap-4 min-[480px]:grid-cols-2">
-            <div className="min-[480px]:col-span-2">
-              <PortPicker
-                node={nodeId}
-                transport={quic || value.protocol === 'udp' ? 'udp' : 'tcp'}
-                onPick={(m) => {
-                  setFollowServicePort(false);
-                  setValue({
-                    ...value,
-                    listen_host: m.private_host,
-                    listen_port: m.private_port,
-                    public_host: m.public_host,
-                    public_port: m.public_port,
-                  });
-                }}
-              />
-            </div>
+            {showPortPool && (
+              <div className="min-[480px]:col-span-2">
+                <PortPicker
+                  node={nodeId}
+                  transport={quic || value.protocol === 'udp' ? 'udp' : 'tcp'}
+                  onPick={(m) => {
+                    setFollowServicePort(false);
+                    setValue({
+                      ...value,
+                      listen_host: m.private_host,
+                      listen_port: m.private_port,
+                      public_host: m.public_host,
+                      public_port: m.public_port,
+                    });
+                  }}
+                />
+              </div>
+            )}
             {fields.map((field) => (
               <div
                 key={field.key}

@@ -1,3 +1,4 @@
+import { Info } from 'lucide-react';
 import { useId, useState } from 'react';
 import type { EngineService } from '@/api/engines';
 import {
@@ -12,6 +13,7 @@ import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 import PortPicker from './PortPicker';
@@ -32,6 +34,44 @@ export function sharedPresetSupported(engine: string, { protocol, method }: Pres
   if (engine !== 'sing-box') return false;
   if (protocol === 'shadowsocks') return sharedShadowsocksMethods.includes(method ?? '');
   return !method && (protocol === 'vless' || isPlainProxy(protocol) || isQuicProtocol(protocol));
+}
+
+export function sharedEntryNotice({
+  editing,
+  engine,
+  capabilities,
+  mayCreateShared,
+  sharedUsers,
+}: {
+  editing: boolean;
+  engine: string;
+  capabilities: InboundCapabilities;
+  mayCreateShared: boolean;
+  sharedUsers: boolean | undefined;
+}): { disabled: boolean; description?: string; tooltip?: string } {
+  const disabled = editing || (!mayCreateShared && !sharedUsers);
+  if (editing) {
+    return { disabled, tooltip: '凭据模式在创建入口时确定。' };
+  }
+  if (engine === 'xray') {
+    if (mayCreateShared) {
+      return { disabled, description: '每个订阅用户使用独立 UUID，分别统计用量。' };
+    }
+    const reason = '此 Agent 未声明 Xray 共享开户能力。';
+    return disabled ? { disabled, tooltip: reason } : { disabled, description: reason };
+  }
+  if (!capabilities.singbox_users_capable) {
+    const reason = `${singboxMeteringUnavailable}请在「更多操作」的「共享开户与按用户计量」中查看环境要求。`;
+    return disabled ? { disabled, tooltip: reason } : { disabled, description: reason };
+  }
+  if (!capabilities.singbox_metering) {
+    const reason = '请先在「更多操作」中启用「共享开户与按用户计量」。';
+    return disabled ? { disabled, tooltip: reason } : { disabled, description: reason };
+  }
+  return {
+    disabled,
+    description: '分别统计每位用户的用量。授权批次生效时会重启当前实例，并中断该实例的现有连接。',
+  };
 }
 
 export function referenceService(
@@ -67,6 +107,7 @@ export default function PresetServiceEditor({
   engine,
   capabilities,
   nodeId,
+  showPortPool,
   csrfToken,
   administrator,
   editing,
@@ -79,6 +120,7 @@ export default function PresetServiceEditor({
   service: EngineService;
   engine: string;
   nodeId: string;
+  showPortPool: boolean;
   csrfToken: string;
   administrator: boolean;
   capabilities: InboundCapabilities;
@@ -92,6 +134,7 @@ export default function PresetServiceEditor({
   const formId = useId();
   const listenPortId = useId();
   const publicPortId = useId();
+  const sharedReasonId = useId();
   const [value, setValue] = useState(service);
   const [sharedPreference, setSharedPreference] = useState(service.shared_users);
   const [followPresetName, setFollowPresetName] = useState(!editing);
@@ -142,21 +185,17 @@ export default function PresetServiceEditor({
   const sharedUsers = editing
     ? service.shared_users
     : supportsShared && (sharedPreference ?? (engine === 'sing-box' && mayCreateShared));
-  let sharedDescription = '凭据模式在创建入口时确定。';
-  if (!editing) {
-    if (engine === 'xray') {
-      sharedDescription = mayCreateShared
-        ? '每个订阅用户使用独立 UUID，分别统计用量。'
-        : '此 Agent 未声明 Xray 共享开户能力。';
-    } else if (!capabilities.singbox_users_capable) {
-      sharedDescription = `${singboxMeteringUnavailable}请在「更多操作」的「共享开户与按用户计量」中查看环境要求。`;
-    } else if (!capabilities.singbox_metering) {
-      sharedDescription = '请先在「更多操作」中启用「共享开户与按用户计量」。';
-    } else {
-      sharedDescription =
-        '分别统计每位用户的用量。授权批次生效时会重启当前实例，并中断该实例的现有连接。';
-    }
-  }
+  const {
+    disabled: sharedDisabled,
+    description: sharedDescription,
+    tooltip: sharedTooltip,
+  } = sharedEntryNotice({
+    editing,
+    engine,
+    capabilities,
+    mayCreateShared,
+    sharedUsers,
+  });
   const selectionIssue = ({ config }: ProtocolPreset) =>
     editing &&
     service.shared_users &&
@@ -300,7 +339,7 @@ export default function PresetServiceEditor({
               }}
             />
 
-            {ready && (
+            {ready && showPortPool && (
               <PortPicker
                 node={nodeId}
                 transport={quic ? 'udp' : 'tcp'}
@@ -318,15 +357,47 @@ export default function PresetServiceEditor({
                 }}
               />
             )}
-            {supportsShared && (engine === 'xray' || administrator || sharedUsers) && (
-              <Checkbox
-                label="使用个人凭据共享入口"
-                description={sharedDescription}
-                checked={sharedUsers === true}
-                disabled={editing || (!mayCreateShared && !sharedUsers)}
-                onCheckedChange={(checked) => setSharedPreference(checked === true)}
-              />
-            )}
+            {supportsShared &&
+              (engine === 'xray' || administrator || sharedUsers) &&
+              (sharedTooltip ? (
+                <div className="min-w-0">
+                  <Tooltip content={sharedTooltip} openOnClick>
+                    <span
+                      // biome-ignore lint/a11y/noNoninteractiveTabindex: Tooltip content must also be reachable by keyboard while the inner checkbox is disabled.
+                      tabIndex={0}
+                      aria-describedby={sharedReasonId}
+                      className="inline-flex max-w-full cursor-not-allowed items-center gap-1.5 rounded-(--radius-control) pr-1"
+                    >
+                      <span className="pointer-events-none">
+                        <Checkbox
+                          label="使用个人凭据共享入口"
+                          checked={sharedUsers === true}
+                          disabled={sharedDisabled}
+                          aria-describedby={sharedReasonId}
+                          onCheckedChange={(checked) => setSharedPreference(checked === true)}
+                        />
+                      </span>
+                      <Info
+                        size={14}
+                        strokeWidth={1.75}
+                        aria-hidden="true"
+                        className="shrink-0 text-text-muted"
+                      />
+                    </span>
+                  </Tooltip>
+                  <span id={sharedReasonId} className="sr-only">
+                    {sharedTooltip}
+                  </span>
+                </div>
+              ) : (
+                <Checkbox
+                  label="使用个人凭据共享入口"
+                  description={sharedDescription}
+                  checked={sharedUsers === true}
+                  disabled={sharedDisabled}
+                  onCheckedChange={(checked) => setSharedPreference(checked === true)}
+                />
+              ))}
             <Input
               label="服务名称"
               value={value.name}

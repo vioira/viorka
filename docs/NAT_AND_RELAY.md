@@ -8,8 +8,8 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 
 - `node_public_addresses` 记录 Agent 上报的公网 IPv4 和 IPv6 观测。
 - `port_allocations`：记录 `(public_host, public_port) -> (private_host, private_port)` 的 `tcp`/`udp` 映射、归属（`provider` / `node` / `manual`）与状态（`assigned` / `active` / `inactive`）。
-- 管理员在节点详情「端口池」登记服务商已配置的映射。列表与创建使用 `GET/POST /api/v1/nodes/{nodeId}/port-allocations`，更新和删除使用 `PUT/DELETE .../port-allocations/{id}`。`POST .../port-allocations/import` 接受起始公网和节点端口及 `count`（1–256），任一端口冲突时整段回滚。停用或删除映射后，订阅导出会重新核对线路当前的公网授权。
-- 具备节点管理权的操作员或管理员可通过 `GET /api/v1/nodes/{nodeId}/available-ports` 分页选择可用映射。服务编辑器填入公网端点和节点监听端点，草稿保存与发布仍会分别复核冲突。
+- 管理员在 NAT VPS 节点详情的「端口池」登记服务商已配置的映射。列表与创建使用 `GET/POST /api/v1/nodes/{nodeId}/port-allocations`，更新和删除使用 `PUT/DELETE .../port-allocations/{id}`。`POST .../port-allocations/import` 接受起始公网和节点端口及 `count`（1–256），任一端口冲突时整段回滚。停用或删除映射后，订阅导出会重新核对线路当前的公网授权。
+- 服务和中转线路编辑器在节点或入口为 NAT VPS 时显示「从端口池填入映射」。具备节点管理权的操作员或管理员可通过 `GET /api/v1/nodes/{nodeId}/available-ports` 分页选择可用映射并填入公网端点和节点监听端点，草稿保存与发布仍会分别复核冲突。
 
 ## 托管 Realm 单跳线路
 

@@ -189,7 +189,7 @@ export default function EnginePipeline({
         <Button
           variant={unpublished ? 'primary' : 'secondary'}
           className="px-3 text-(length:--text-xs)"
-          disabled={!canDeploy || (!unpublished && engine.published_draft !== null)}
+          disabled={!canDeploy || !unpublished}
           onClick={onReview}
         >
           <Send size={16} aria-hidden="true" />

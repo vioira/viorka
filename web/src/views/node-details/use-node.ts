@@ -6,13 +6,18 @@ import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useLiveMetrics } from '@/hooks/use-live-metrics';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
-export function useNode(id: string, view: string, initialNode?: NodeRecord) {
+export function useNode(
+  id: string,
+  viewForNode: (node: NodeRecord | null) => string,
+  initialNode?: NodeRecord,
+) {
   const seed = initialNode?.id === id ? initialNode : null;
   const [node, setNode] = useState<NodeRecord | null>(seed);
   const [loading, setLoading] = useState(!seed);
   const [nodeId, setNodeId] = useState(id);
   const [missing, setMissing] = useState(false);
   const [now, setNow] = useState(0);
+  const view = viewForNode(nodeId === id ? node : seed);
   const metrics = useLiveMetrics(view ? `node=${encodeURIComponent(id)}&view=${view}` : '');
   const connection = useRealtimeConnection();
   const inFlight = useRef<Promise<void> | null>(null);

@@ -192,8 +192,8 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 所有基础控件优先复用 `web/src/components/arc/` 中已安装的组件，不从零重写同类基础控件。确需新增官方组件时，在 `web/` 下执行 `pnpm exec shadcn add @uiarc/<id>`。自写业务组件仅使用 Tailwind utility classes，不新增业务 CSS Modules 或独立页面 CSS（现有第三方移植的 `GlassDock.css` 为唯一历史例外）。
 
-**已安装的 37 个标准 Arc 组件 + 1 个本地扩展组件**：
-- **操作与导航**：`button`、`toolbar-icon-button`（Viorka 本地新增）、`dropdown-menu`、`tabs`、`segmented-control`、`user-menu`
+**已安装的 38 个标准 Arc 组件 + 1 个本地扩展组件**：
+- **操作与导航**：`button`、`toolbar-icon-button`（Viorka 本地新增）、`command-palette`、`dropdown-menu`、`tabs`、`segmented-control`、`user-menu`
 - **表单与输入**：`input`、`password-field`、`textarea`、`select`、`multi-select`、`search-field`、`checkbox`、`radio-group`、`switch`、`tag-input`、`calendar`、`date-picker`
 - **浮层与反馈**：`dialog`、`drawer`、`popover`、`tooltip`、`toast-stack`、`notification-center`、`empty-state`、`skeleton`
 - **数据展示与可视化**：`sortable-data-table`、`metric-card`、`animated-counter`、`badge`、`avatar`、`usage-meter`、`line-chart`、`sparkline`、`code-block`、`copy-button`、`theme-switch`
@@ -201,7 +201,8 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 **需知晓的 Viorka 本地定制点**（升级或替换 Arc 组件时不可丢失）：
 - `toolbar-icon-button`：统一顶栏 `40×40` 图标按钮（`rounded-[12px]`，`--button-secondary-background`），供 `AppearanceSwitch`、`NotificationCenter`、`ThemeSwitch` 复用。
 - `button`：绑定 `--button-primary-*` 与 `--button-secondary-*`；含图标按钮进入 `loading` 态时直接旋转首个 SVG 图标而非叠加居中 spinner。
-- `dialog`：扩展 `footer?: ReactNode` 固定底栏槽位（自动负责右对齐、12px 间距与窄屏换行），遮罩绑定 `--dialog-overlay`。
+- `command-palette`：改造为支持受控异步搜索（`query` / `onQueryChange` / `skipFilter` / `loading` / `headerExtra` / `statusBar` / `footer` / `renderEmpty` / `onInputKeyDown` / `resetKey`）、中英文子串匹配高亮、中文输入法组合保护、分类范围 `Tab` 切换与 Viorka 四套调色板语义令牌。
+- `dialog`：扩展 `footer?: ReactNode` 固定底栏槽位（自动负责右对齐、12px 间距与窄屏换行），新增 `bare?: boolean` 无框内容模式与 `placement?: "center" | "top"` 顶部锚定布局（供搜索控制台防高度抖动），遮罩绑定 `--dialog-overlay`。
 - `drawer`：扩展 `titleDetail?: string` 副标题与 `footer`，遮罩绑定 `--dialog-overlay`。
 - `notification-center`：改造为服务端受控模式（`controlled`, `busy`, `status`, `onRefresh`, `renderEmpty`）并中文化。
 - `line-chart`：通过 `stream-window.ts` 扩展流式实时窗口、显式 `null` 断线（不补零、显示「无采样」）与刷新保持选中点。

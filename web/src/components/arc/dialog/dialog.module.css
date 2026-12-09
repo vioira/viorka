@@ -208,8 +208,25 @@
 .content[data-covered] {
   pointer-events: none;
 }
+.content[data-bare] {
+  border: 0;
+  border-radius: var(--radius-panel);
+  background: transparent;
+  box-shadow: none;
+  overflow: visible;
+}
+.content[data-placement="top"] {
+  margin: min(13vh, 6.5rem) auto auto;
+  max-height: calc(100vh - min(13vh, 6.5rem) - var(--space-6));
+  max-height: calc(100dvh - min(13vh, 6.5rem) - var(--space-6));
+}
 @media (max-width: 639px) {
   .content {
     --dialog-parent-opacity: 0;
+  }
+  .content[data-placement="top"] {
+    width: calc(100vw - var(--space-6));
+    margin: max(0.75rem, env(safe-area-inset-top, 0px)) auto auto;
+    max-height: calc(100dvh - 1.5rem - env(safe-area-inset-top, 0px));
   }
 }

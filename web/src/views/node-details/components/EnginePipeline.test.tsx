@@ -9,6 +9,7 @@ import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
 import EngineServiceTable from './EngineServiceTable';
 import { engineDraftChanges } from './engine-draft-diff';
+import { formatReviewFields } from './ReviewDiffDialog';
 import SingboxMeteringControl, { singboxMeteringBlock } from './SingboxMeteringControl';
 
 const session: Session = {
@@ -177,6 +178,81 @@ describe('EnginePipeline', () => {
     expect(html).toContain('发布配置已确认');
     expect(html).not.toContain('待应用');
     expect(html).toContain('审查并发布');
+  });
+
+  it('没有待发布草稿变更时（含首次空草稿）禁用审查并发布', () => {
+    const emptyInitial: EngineRecord = {
+      ...baseEngine,
+      status: 'installed',
+      sync_state: 'unpublished',
+      published_revision: 0,
+      published_draft: null,
+      observed_revision: 0,
+      desired_revision: 0,
+      draft: { version: 0, services: [], updated_by: '', updated_at: '' },
+    };
+    const emptyHtml = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EnginePipeline
+          engine={emptyInitial}
+          draftVersion={0}
+          session={session}
+          online
+          canEdit
+          saving={false}
+          onReview={() => {}}
+          onRefresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    const emptyButton = emptyHtml
+      .match(/<button\b[^>]*>.*?<\/button>/gs)
+      ?.find((button) => button.includes('审查并发布'));
+    expect(emptyButton).toBeDefined();
+    expect(emptyButton).toContain('disabled');
+
+    const withDraft: EngineRecord = {
+      ...emptyInitial,
+      draft: {
+        version: 1,
+        services: [
+          {
+            id: 'svc-1',
+            name: 'VLESS 8443',
+            enabled: true,
+            pending_delete: false,
+            listen_host: '::',
+            listen_port: 8443,
+            target_host: 'example.com',
+            target_port: 443,
+            server_name: 'example.com',
+            public_host: '',
+            public_port: 0,
+          },
+        ],
+        updated_by: 'admin',
+        updated_at: '2026-03-30T10:00:00Z',
+      },
+    };
+    const draftHtml = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EnginePipeline
+          engine={withDraft}
+          draftVersion={1}
+          session={session}
+          online
+          canEdit
+          saving={false}
+          onReview={() => {}}
+          onRefresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    const draftButton = draftHtml
+      .match(/<button\b[^>]*>.*?<\/button>/gs)
+      ?.find((button) => button.includes('审查并发布'));
+    expect(draftButton).toBeDefined();
+    expect(draftButton).not.toContain('disabled');
   });
 
   it('renders error notice and retry button when sync state fails', () => {
@@ -721,5 +797,35 @@ describe('发布差异', () => {
     expect(html).toContain('已保存，待发布');
     expect(html).toContain('发布配置已确认');
     expect(html).not.toMatch(/<button[^>]*disabled/);
+  });
+
+  it('审查字段合并地址端口并折叠长哈希标识', () => {
+    const presetHash = '60070f354c0d894204b280e1c5fe94627234cca8bc0ff08c4040c3b8aa124830';
+    const [added] = engineDraftChanges(
+      {
+        ...published,
+        services: [
+          {
+            ...service,
+            preset_id: presetHash,
+            listen_host: '::',
+            listen_port: 8443,
+            target_host: 'addons.mozilla.org',
+            target_port: 443,
+            public_host: '39.182.11.168',
+            public_port: 8443,
+          },
+        ],
+      },
+      null,
+    );
+    expect(formatReviewFields(added)).toEqual([
+      { label: '启用状态', value: '启用', mono: false, fullValue: undefined },
+      { label: '协议配置', value: '60070f35…124830', mono: true, fullValue: presetHash },
+      { label: '监听入口', value: '[::]:8443', mono: true },
+      { label: '目标地址', value: 'addons.mozilla.org:443', mono: true },
+      { label: '服务器名称', value: 'example.com', mono: true, fullValue: undefined },
+      { label: '公网入口', value: '39.182.11.168:8443', mono: true },
+    ]);
   });
 });

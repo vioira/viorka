@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
-import { defaultPublicHost } from '@/api/nodes';
+import { defaultPublicHost, type NodeRecord } from '@/api/nodes';
 import { telemetryStale } from '@/api/telemetry';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
 import { useCategoryCatalog } from '@/components/node-classification';
@@ -27,16 +27,15 @@ function NodePage({ id }: { id: string }) {
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab') ?? 'overview';
-  const tab = [
-    'overview',
-    'engines',
-    'metrics',
-    'tasks',
-    'settings',
-    ...(session.user.role === 'admin' ? ['ports'] : []),
-  ].includes(requested)
+  const requestedTab = ['overview', 'engines', 'metrics', 'tasks', 'settings', 'ports'].includes(
+    requested,
+  )
     ? requested
     : 'overview';
+  const admin = session.user.role === 'admin';
+  const canManagePortPool = (node: NodeRecord | null) => admin && node?.kind === 'nat';
+  const tabForNode = (node: NodeRecord | null) =>
+    requestedTab === 'ports' && !canManagePortPool(node) ? 'overview' : requestedTab;
   const [metricRange, setMetricRange] = useQueryChoice('range', 'live', [
     '1h',
     '6h',
@@ -44,22 +43,21 @@ function NodePage({ id }: { id: string }) {
     '2d',
     '7d',
   ]);
+  const { node, metrics, loading, missing, now, refresh } = useNode(
+    id,
+    (node) => {
+      const tab = tabForNode(node);
+      if (tab === 'metrics') return metricRange === 'live' ? 'live' : 'history';
+      if (tab === 'overview') return 'live';
+      return tab === 'settings' ? tab : '';
+    },
+    state?.initialNode,
+  );
+  const tab = tabForNode(node);
   const [visited, setVisited] = useState(() => new Set([tab]));
   useEffect(() => {
     setVisited((previous) => new Set([...previous, tab]));
   }, [tab]);
-  const view =
-    tab === 'metrics'
-      ? metricRange === 'live'
-        ? 'live'
-        : 'history'
-      : ['overview', 'settings'].includes(tab)
-        ? tab === 'overview'
-          ? 'live'
-          : tab
-        : '';
-  const { node, metrics, loading, missing, now, refresh } = useNode(id, view, state?.initialNode);
-  const admin = session.user.role === 'admin';
   const catalogState = useCategoryCatalog(Boolean(node && admin && visited.has('settings')));
   const content = useRef<HTMLDivElement>(null);
   const requestedSectionParam = params.get('section');
@@ -107,11 +105,7 @@ function NodePage({ id }: { id: string }) {
           <TabsTrigger value="engines" disabled={!node}>
             引擎与服务
           </TabsTrigger>
-          {admin && (
-            <TabsTrigger value="ports" disabled={!node}>
-              端口池
-            </TabsTrigger>
-          )}
+          {canManagePortPool(node) && <TabsTrigger value="ports">端口池</TabsTrigger>}
           <TabsTrigger value="metrics" disabled={!node}>
             指标
           </TabsTrigger>
@@ -147,6 +141,7 @@ function NodePage({ id }: { id: string }) {
               visible={tab === 'engines'}
               nodeId={id}
               nodeName={node.name}
+              showPortPool={node.kind === 'nat'}
               publicHost={defaultPublicHost(node)}
               online={node.state === 'online'}
               recoveryState={node.engine_recovery_state ?? 'unsupported'}
@@ -155,11 +150,9 @@ function NodePage({ id }: { id: string }) {
             />
           )}
         </TabsContent>
-        {admin && (
+        {canManagePortPool(node) && (
           <TabsContent value="ports">
-            {node && tab === 'ports' && (
-              <NodePorts key={id} node={id} csrfToken={session.csrf_token} />
-            )}
+            {tab === 'ports' && <NodePorts key={id} node={id} csrfToken={session.csrf_token} />}
           </TabsContent>
         )}
         <TabsContent value="metrics" forceMount hidden={tab !== 'metrics'}>
