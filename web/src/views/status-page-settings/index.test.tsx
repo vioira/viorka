@@ -5,6 +5,7 @@ import type { Session } from '@/api/auth';
 import type { NodeRecord } from '@/api/nodes';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import StatusNodePool from './components/StatusNodePool';
+import StatusPublicationHeader from './components/StatusPublicationHeader';
 import StatusPublishedEditor from './components/StatusPublishedEditor';
 import StatusPageSettings from './index';
 
@@ -198,5 +199,64 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('sm:flex sm:min-h-(--control-height-md) sm:items-center');
     expect(html).toContain('sm:block sm:pt-1');
     expect(html).toContain('min-h-9 items-center');
+  });
+
+  it('renders StatusPublicationHeader with unified access bar, responsive action buttons, and billing toggle', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <StatusPublicationHeader
+          enabled={true}
+          revision={6}
+          dirty={true}
+          publicUrl="https://local.vioira.com:8143/"
+          viewMode="preview"
+          showBilling={true}
+          loading={false}
+          busy={false}
+          onModeChange={vi.fn()}
+          onShowBillingChange={vi.fn()}
+          onReload={vi.fn()}
+          onRequestDisable={vi.fn()}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('对外发布状态');
+    expect(html).toContain('公开访问中');
+    expect(html).toContain('r6');
+    expect(html).toContain('未保存更改');
+    expect(html).toContain('https://local.vioira.com:8143/');
+    expect(html).toContain('复制');
+    expect(html).toContain('在新标签页打开公开状态页');
+    expect(html).toContain('重新读取');
+    expect(html).toContain('关闭公开页');
+    expect(html).toContain('公开节点价格、租期与到期日');
+    expect(html).toContain('max-lg:flex-row-reverse');
+    expect(html).toContain('max-sm:sr-only');
+  });
+
+  it('renders StatusPublicationHeader disabled state without public url bar or close action', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <StatusPublicationHeader
+          enabled={false}
+          revision={0}
+          dirty={false}
+          publicUrl="https://local.vioira.com:8143/"
+          viewMode="edit"
+          showBilling={false}
+          loading={false}
+          busy={false}
+          onModeChange={vi.fn()}
+          onShowBillingChange={vi.fn()}
+          onReload={vi.fn()}
+          onRequestDisable={vi.fn()}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('未开放');
+    expect(html).toContain('当前未对外开放');
+    expect(html).not.toContain('关闭公开页');
+    expect(html).not.toContain('在新标签页打开公开状态页');
+    expect(html).toContain('公开节点价格、租期与到期日');
   });
 });

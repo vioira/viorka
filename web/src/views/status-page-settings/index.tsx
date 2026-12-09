@@ -1,13 +1,4 @@
-import {
-  AlertCircle,
-  Check,
-  Copy,
-  ExternalLink,
-  EyeOff,
-  Globe,
-  RefreshCw,
-  Undo2,
-} from 'lucide-react';
+import { AlertCircle, RefreshCw, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { useBeforeUnload, useBlocker, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -24,9 +15,6 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
-import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
@@ -35,6 +23,7 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import StatusOverview from '@/views/public-status/components/StatusOverview';
 import { stamp } from '@/views/public-status/format';
 import StatusNodePool from './components/StatusNodePool';
+import StatusPublicationHeader, { type StatusViewMode } from './components/StatusPublicationHeader';
 import StatusPublishedEditor from './components/StatusPublishedEditor';
 import {
   countInvalidDraftNodes,
@@ -50,7 +39,7 @@ import {
   toPublicationNodes,
 } from './status-publication';
 
-type ViewMode = 'edit' | 'preview';
+type ViewMode = StatusViewMode;
 type PendingAction = 'publish' | 'save-draft' | 'disable' | null;
 
 const subscribeNoop = () => () => {};
@@ -77,12 +66,12 @@ export default function StatusPageSettings() {
   const [confirmReloadOpen, setConfirmReloadOpen] = useState(false);
   const [reloadTick, setReloadTick] = useState(0);
   const busyRef = useRef(false);
+  const previewSeqRef = useRef(0);
   const aliasInputRefs = useRef<Map<string, HTMLInputElement>>(new Map());
 
   const { toast } = useToastStack();
   const [, error] = useToastFeedback('error', 'status-publication');
   const [, success] = useToastFeedback('success');
-  const copyFeedback = useCopyFeedback();
 
   const publicUrl = useSyncExternalStore(
     subscribeNoop,
@@ -106,7 +95,9 @@ export default function StatusPageSettings() {
         setShowBilling(Boolean(publication.show_billing));
         setDraftNodes(fromPublicationNodes(publication.nodes));
         setNodes(nodeList);
+        previewSeqRef.current += 1;
         setPreviewState(null);
+        setPreviewLoading(false);
         setPreviewError('');
         setLoadError('');
         error('');
@@ -176,35 +167,37 @@ export default function StatusPageSettings() {
   }, [draftNodes]);
 
   const loadPreview = useCallback(
-    async (targetNodes: DraftNode[], signature: string) => {
+    async (targetNodes: DraftNode[], signature: string, targetShowBilling: boolean) => {
       if (!saved || targetNodes.length === 0 || countInvalidDraftNodes(targetNodes) > 0) return;
+      const seq = ++previewSeqRef.current;
       setPreviewLoading(true);
       setPreviewError('');
       try {
         const page = await previewStatus(
           {
             revision: saved.revision,
-            show_billing: showBilling,
+            show_billing: targetShowBilling,
             enabled: true,
             nodes: toPublicationNodes(targetNodes),
           },
           session.csrf_token,
         );
+        if (previewSeqRef.current !== seq) return;
         setPreviewState({ signature, page });
         error('');
       } catch (cause) {
+        if (previewSeqRef.current !== seq) return;
         const message = cause instanceof Error ? cause.message : '无法生成访客预览，请重试。';
         setPreviewError(message);
         error(message);
       } finally {
-        setPreviewLoading(false);
+        if (previewSeqRef.current === seq) setPreviewLoading(false);
       }
     },
-    [saved, session.csrf_token, error, showBilling],
+    [saved, session.csrf_token, error],
   );
 
-  async function handleModeChange(nextMode: string) {
-    if (nextMode !== 'edit' && nextMode !== 'preview') return;
+  async function handleModeChange(nextMode: ViewMode) {
     if (nextMode === 'preview' && draftNodes.length > 0 && hasErrors) {
       error('请先修正公开别名错误后再预览。');
       focusFirstInvalid();
@@ -216,7 +209,14 @@ export default function StatusPageSettings() {
       draftNodes.length > 0 &&
       (!previewState || previewState.signature !== draftSignature)
     ) {
-      await loadPreview(draftNodes, draftSignature);
+      await loadPreview(draftNodes, draftSignature, showBilling);
+    }
+  }
+
+  function handleShowBillingChange(nextShowBilling: boolean) {
+    setShowBilling(nextShowBilling);
+    if (viewMode === 'preview' && draftNodes.length > 0 && !hasErrors) {
+      void loadPreview(draftNodes, JSON.stringify([draftNodes, nextShowBilling]), nextShowBilling);
     }
   }
 
@@ -264,12 +264,6 @@ export default function StatusPageSettings() {
       busyRef.current = false;
       setPendingAction(null);
     }
-  }
-
-  async function handleCopyLink() {
-    const ok = await copyFeedback.copy(publicUrl);
-    if (ok) success('公开状态页链接已复制。');
-    else error('复制公开链接失败，请手动复制地址。');
   }
 
   function addNodesToDraft(candidates: NodeRecord[]) {
@@ -398,7 +392,9 @@ export default function StatusPageSettings() {
   }
 
   const activePreview =
-    previewState && previewState.signature === draftSignature ? previewState.page : null;
+    previewState && (previewState.signature === draftSignature || previewLoading)
+      ? previewState.page
+      : null;
   const canPublish =
     !busy &&
     draftNodes.length > 0 &&
@@ -425,110 +421,23 @@ export default function StatusPageSettings() {
     <div className="min-w-0 space-y-6">
       {headerTeleport}
 
-      <section className="v-card space-y-4" aria-labelledby="public-status-heading">
-        <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-          <div className="min-w-0 flex-1 space-y-2">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 id="public-status-heading" className="v-card-title">
-                对外发布状态
-              </h2>
-              <Badge tone={saved.enabled ? 'success' : 'neutral'} dot>
-                {saved.enabled ? '公开访问中' : '未开放'}
-              </Badge>
-              <span className="font-mono text-(length:--text-xs) text-text-muted tabular-nums">
-                r{saved.revision}
-              </span>
-              {dirty && <Badge tone="warning">未保存更改</Badge>}
-            </div>
-
-            {saved.enabled ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex h-(--control-height-sm) min-w-0 max-w-full items-center gap-2 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 font-mono text-(length:--text-xs) text-foreground">
-                  <Globe
-                    size={14}
-                    strokeWidth={1.75}
-                    className="shrink-0 text-success"
-                    aria-hidden="true"
-                  />
-                  <span className="truncate" title={publicUrl}>
-                    {publicUrl}
-                  </span>
-                </span>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  size="sm"
-                  onClick={() => void handleCopyLink()}
-                >
-                  {copyFeedback.state === 'copied' ? (
-                    <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                  ) : (
-                    <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                  )}
-                  <span>{copyFeedback.state === 'copied' ? '已复制' : '复制链接'}</span>
-                </Button>
-                <a
-                  href="/"
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex h-(--control-height-sm) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-(--button-secondary-background) px-3 text-(length:--text-sm) font-medium text-foreground transition-colors duration-150 hover:bg-(--button-secondary-hover)"
-                >
-                  <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
-                  <span>打开页面</span>
-                </a>
-              </div>
-            ) : (
-              <p className="text-(length:--text-xs) text-text-secondary">
-                状态页未开放时，访客访问 / 将返回未开放；选定至少 1 台节点并发布后立即生效。
-              </p>
-            )}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl
-              label="工作区视图"
-              value={viewMode}
-              onValueChange={(value) => void handleModeChange(value)}
-              options={[
-                { value: 'edit', label: '配置编排' },
-                { value: 'preview', label: '访客预览' },
-              ]}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              loading={loading}
-              disabled={busy}
-              onClick={() => {
-                if (dirty) setConfirmReloadOpen(true);
-                else triggerReload();
-              }}
-            >
-              <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-              <span>重新读取</span>
-            </Button>
-            {saved.enabled && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={busy}
-                onClick={() => setConfirmDisableOpen(true)}
-              >
-                <EyeOff size={16} strokeWidth={1.75} aria-hidden="true" />
-                <span>关闭公开页</span>
-              </Button>
-            )}
-          </div>
-        </div>
-        {viewMode === 'edit' && (
-          <Switch
-            label="公开节点价格、租期与到期日"
-            checked={showBilling}
-            onCheckedChange={setShowBilling}
-            disabled={busy}
-          />
-        )}
-      </section>
+      <StatusPublicationHeader
+        enabled={saved.enabled}
+        revision={saved.revision}
+        dirty={dirty}
+        publicUrl={publicUrl}
+        viewMode={viewMode}
+        showBilling={showBilling}
+        loading={loading}
+        busy={busy}
+        onModeChange={(nextMode) => void handleModeChange(nextMode)}
+        onShowBillingChange={handleShowBillingChange}
+        onReload={() => {
+          if (dirty) setConfirmReloadOpen(true);
+          else triggerReload();
+        }}
+        onRequestDisable={() => setConfirmDisableOpen(true)}
+      />
 
       {viewMode === 'edit' ? (
         <div className="grid min-w-0 items-start gap-6 lg:grid-cols-[21rem_minmax(0,1fr)] xl:grid-cols-[23.5rem_minmax(0,1fr)]">
@@ -601,7 +510,7 @@ export default function StatusPageSettings() {
                 size="sm"
                 loading={previewLoading}
                 disabled={busy || previewLoading || draftNodes.length === 0 || hasErrors}
-                onClick={() => void loadPreview(draftNodes, draftSignature)}
+                onClick={() => void loadPreview(draftNodes, draftSignature, showBilling)}
               >
                 <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
                 <span>刷新预览</span>
@@ -649,7 +558,7 @@ export default function StatusPageSettings() {
                     type="button"
                     variant="secondary"
                     disabled={hasErrors}
-                    onClick={() => void loadPreview(draftNodes, draftSignature)}
+                    onClick={() => void loadPreview(draftNodes, draftSignature, showBilling)}
                   >
                     重试预览
                   </Button>
@@ -694,9 +603,20 @@ export default function StatusPageSettings() {
               variant="ghost"
               disabled={busy}
               onClick={() => {
-                setDraftNodes(fromPublicationNodes(saved.nodes));
-                setShowBilling(Boolean(saved.show_billing));
+                const nextNodes = fromPublicationNodes(saved.nodes);
+                const nextShowBilling = Boolean(saved.show_billing);
+                previewSeqRef.current += 1;
+                setDraftNodes(nextNodes);
+                setShowBilling(nextShowBilling);
                 setPreviewState(null);
+                setPreviewLoading(false);
+                if (viewMode === 'preview' && nextNodes.length > 0) {
+                  void loadPreview(
+                    nextNodes,
+                    JSON.stringify([nextNodes, nextShowBilling]),
+                    nextShowBilling,
+                  );
+                }
               }}
             >
               放弃更改

@@ -249,6 +249,7 @@ export default function StatusOverview({
     n.fast && Date.parse(n.fast.expires_at) > now && n.fast.rx != null && n.fast.tx != null
       ? n.fast.rx + n.fast.tx
       : -1;
+  if (sort === 'default') nodes.sort((a, b) => Number(b.online) - Number(a.online));
   if (sort === 'name') nodes.sort((a, b) => a.alias.localeCompare(b.alias, 'zh-CN'));
   if (sort === 'bandwidth') nodes.sort((a, b) => bandwidth(b) - bandwidth(a));
   if (sort === 'expiry')

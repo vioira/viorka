@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { MetricTrends } from '@/api/metric-trends';
 import { nodeTime } from '@/api/nodes';
-import type { StatusNode, StatusPage } from '@/api/public-status';
+import { applyStatusDelta, type StatusNode, type StatusPage } from '@/api/public-status';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { MetricTrendView } from '@/views/nodes/components/NodeMetricHistory';
 import DetailWorkspace from './components/DetailWorkspace';
@@ -396,6 +396,34 @@ describe('公开节点状态详情与 8 图表复用', () => {
     );
     expect(unregisteredHtml).toContain('未登记周期资费与到期时间');
     expect(unregisteredHtml).toContain('未设到期');
+  });
+
+  it('默认将离线节点排在最后，状态更新后同状态节点仍按发布顺序展示', () => {
+    const page: StatusPage = {
+      at: new Date(now).toISOString(),
+      live: true,
+      rates,
+      nodes: [
+        { ...node, id: 'd', online: false },
+        { ...node, id: 'c', online: true },
+        { ...node, id: 'b', online: false },
+        { ...node, id: 'a', online: true },
+      ],
+    };
+    const cardOrder = (snapshot: StatusPage) => {
+      const html = renderToStaticMarkup(
+        <MemoryRouter>
+          <StatusOverview page={snapshot} now={now} />
+        </MemoryRouter>,
+      );
+      return Array.from(html.matchAll(/href="\/status\/([^"]+)"/g), (match) => match[1]);
+    };
+    expect(cardOrder(page)).toEqual(['c', 'a', 'd', 'b']);
+    const updated = applyStatusDelta(page, {
+      at: new Date(now + 2000).toISOString(),
+      nodes: { d: { online: true }, a: { online: false } },
+    });
+    expect(cardOrder(updated)).toEqual(['d', 'c', 'b', 'a']);
   });
 
   it('没有公开节点时渲染空状态卡片，不显示空汇总与空筛选条', () => {
