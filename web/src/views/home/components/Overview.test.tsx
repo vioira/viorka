@@ -257,6 +257,36 @@ describe('OverviewPage redesign', () => {
     expect(html).toContain('近 24 小时订阅拉取（部分）');
   });
 
+  it('links the offline count badge to /nodes?state=offline without nesting anchors', () => {
+    vi.mocked(useOverview).mockReturnValue({
+      overview: sampleOverview,
+      traffic: sampleTraffic,
+      loading: false,
+      trafficLoading: false,
+      refresh: vi.fn(),
+    });
+
+    const html = renderOverview(adminSession);
+    expect(html).toContain('href="/nodes?state=online"');
+    expect(html).toContain('aria-label="在线节点"');
+    const offlineLink = html.match(/<a\b[^>]*href="\/nodes\?state=offline"[^>]*>[\s\S]*?<\/a>/);
+    expect(offlineLink?.[0]).toContain('aria-label="查看 1 台离线节点"');
+    expect(offlineLink?.[0]).toContain('1 台离线');
+    expect(html).not.toMatch(/<a\b[^>]*>(?:(?!<\/a>)[\s\S])*<a\b/);
+
+    vi.mocked(useOverview).mockReturnValue({
+      overview: { ...sampleOverview, online: 12, offline: 0 },
+      traffic: sampleTraffic,
+      loading: false,
+      trafficLoading: false,
+      refresh: vi.fn(),
+    });
+
+    const allOnlineHtml = renderOverview(adminSession);
+    expect(allOnlineHtml).toContain('全部在线');
+    expect(allOnlineHtml).not.toContain('href="/nodes?state=offline"');
+  });
+
   it('formats protocol metadata accurately', () => {
     expect(protocolMeta('tuic').label).toBe('TUIC v5');
   });

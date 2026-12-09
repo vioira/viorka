@@ -1,11 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, type Variants } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import { AnimatedCounter } from "../animated-counter/animated-counter";
 import styles from "./metric-card.module.css";
-export interface MetricCardProps { label: string; value: number; suffix?: string; context: string; change?: string; /** Explicit status tone; omitted values retain signed-change coloring. */ changeTone?: "success" | "warning" | "danger" | "neutral"; /** Decimal precision forwarded to AnimatedCounter. */ decimals?: number }
+export interface MetricCardProps { label: string; value: number; suffix?: string; context: string; change?: string; /** Explicit status tone; omitted values retain signed-change coloring. */ changeTone?: "success" | "warning" | "danger" | "neutral"; /** Optional wrapper for the change chip (e.g., an independent link). */ renderChange?: (chip: ReactNode) => ReactNode; /** Decimal precision forwarded to AnimatedCounter. */ decimals?: number }
 
 /** Copy that holds a number enters from the side it moved toward: a larger value rises from below, a smaller one drops from above. */
 const rise: Variants = { hidden: (direction: number) => ({ opacity: 0, y: `${.3 * direction}em`, filter: `blur(${motionTokens.blur.soft}px)` }), shown: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] } }, gone: (direction: number) => ({ opacity: 0, y: `${-.3 * direction}em`, filter: `blur(${motionTokens.blur.subtle}px)`, transition: { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] } }) };
@@ -40,11 +40,18 @@ function Swap({ text, morph = false, block = false }: { text: string; morph?: bo
   </motion.span>;
 }
 
-export function MetricCard({ label, value, suffix, context, change, changeTone, decimals = 0 }: MetricCardProps) {
+export function MetricCard({ label, value, suffix, context, change, changeTone, renderChange, decimals = 0 }: MetricCardProps) {
   const reduceMotion = !!useReducedMotion();
   const tone = changeTone ?? (change?.startsWith("+") ? "success" : change && /^[-−]/.test(change) ? "danger" : "neutral");
+  const exitEase: [number, number, number, number] = [...motionTokens.ease.standard];
+  const changeMotion = {
+    initial: { opacity: 0, scale: reduceMotion ? 1 : .96 },
+    animate: { opacity: 1, scale: 1 },
+    exit: { opacity: 0, scale: reduceMotion ? 1 : .96, transition: { duration: motionTokens.duration.fast, ease: exitEase } },
+    transition: reduceMotion ? { duration: 0 } : motionTokens.spring.snappy,
+  };
   return <article className={styles.card}>
-    <div className={styles.top}><span><Swap text={label} block /></span><AnimatePresence initial={false}>{change && <motion.small key="change" data-tone={tone === "neutral" ? undefined : tone} initial={{ opacity: 0, scale: reduceMotion ? 1 : .96 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0, scale: reduceMotion ? 1 : .96, transition: { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] } }} transition={reduceMotion ? { duration: 0 } : motionTokens.spring.snappy}><Swap text={change} morph /></motion.small>}</AnimatePresence></div>
+    <div className={styles.top}><span><Swap text={label} block /></span><AnimatePresence initial={false}>{change && (renderChange ? <motion.span key="change" className={styles.changeSlot} {...changeMotion}>{renderChange(<small data-tone={tone === "neutral" ? undefined : tone}><Swap text={change} morph /></small>)}</motion.span> : <motion.small key="change" data-tone={tone === "neutral" ? undefined : tone} {...changeMotion}><Swap text={change} morph /></motion.small>)}</AnimatePresence></div>
     <AnimatedCounter value={value} suffix={suffix} decimals={decimals} animateOnView />
     <p><Swap text={context} block /></p>
   </article>;

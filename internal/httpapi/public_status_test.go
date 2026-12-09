@@ -108,6 +108,30 @@ func TestStatusPublicationVisibility(t *testing.T) {
 	expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 204)
 	checkExistingSample()
 }
+
+func TestPublicStatusTitleFollowsPanelName(t *testing.T) {
+	f := setup(t, "admin")
+	enableSettings(t, f)
+	id, _ := f.enroll()
+	p := inventory.StatusPublication{Revision: 1, Enabled: true, Nodes: []inventory.PublishedNode{{ID: id, Alias: "Edge"}}}
+	preview := decodeResponse[StatusPage](t, f.request("POST", "/api/v1/settings/status-page/preview", p, true), 200)
+	if preview.Title != "Viorka" {
+		t.Fatalf("expected default preview title Viorka, got %q", preview.Title)
+	}
+	expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 204)
+	initial := decodeResponse[StatusPage](t, f.request("GET", "/api/v1/status", nil, false), 200)
+	if initial.Title != "Viorka" {
+		t.Fatalf("expected default public title Viorka, got %q", initial.Title)
+	}
+	current := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200)
+	updated := current.Settings
+	updated.PanelName = "Acme Edge"
+	expectStatus(t, f.request("PUT", "/api/v1/settings", updated, true), 200)
+	renamed := decodeResponse[StatusPage](t, f.request("GET", "/api/v1/status", nil, false), 200)
+	if renamed.Title != "Acme Edge" {
+		t.Fatalf("expected updated panel title immediately, got %q", renamed.Title)
+	}
+}
 func TestStatusRoles(t *testing.T) {
 	for _, role := range []string{"viewer", "operator"} {
 		f := setup(t, role)

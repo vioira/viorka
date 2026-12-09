@@ -13,7 +13,7 @@ export default function NotFoundPage() {
         title="页面不存在"
         description="请检查地址，或返回总览。"
         action={
-          <Button variant="secondary" onClick={() => navigate('/', { replace: true })}>
+          <Button variant="secondary" onClick={() => navigate('/overview', { replace: true })}>
             返回总览
           </Button>
         }

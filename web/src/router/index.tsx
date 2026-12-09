@@ -73,17 +73,18 @@ export const router = createBrowserRouter([
     ErrorBoundary: RouteError,
     HydrateFallback: RoutePending,
     children: [
-      { path: '/status/:nodeId?', Component: PublicStatus },
+      { path: '/', Component: PublicStatus },
+      { path: '/status', element: <Navigate to="/" replace /> },
+      { path: '/status/:nodeId', Component: PublicStatus },
       { path: '/member', Component: MemberPage },
       { path: '/login', loader: loginLoader, Component: LoginPage },
       { path: '/accept-invitation', Component: AcceptInvitationPage },
       {
-        path: '/',
         loader: requireSession,
         shouldRevalidate: revalidateSession,
         Component: AuthenticatedLayout,
         children: [
-          { index: true, Component: HomePage },
+          { path: 'overview', Component: HomePage },
           { path: 'nodes', Component: NodesPage },
           {
             path: 'nodes/public-status',

@@ -53,7 +53,7 @@ export default function PanelLayout({
     .filter((candidate) => candidate?.headerBreadcrumb)
     .at(-1);
   const showMobileDock = !handle?.hideMobileDock;
-  const backTo = handle?.backTo ?? activeMenu?.path ?? '/';
+  const backTo = handle?.backTo ?? activeMenu?.path ?? '/overview';
   const backLabel = handle?.backLabel ?? menuTitle;
 
   useEffect(() => {
@@ -100,7 +100,13 @@ export default function PanelLayout({
         aria-label="控制台侧栏"
       >
         <div className="flex h-23.5 shrink-0 flex-col items-center justify-center gap-1">
-          <img src="/image/viorka.svg" alt={panelName} width="40" height="40" />
+          <Link
+            to="/overview"
+            aria-label={`${panelName} 总览`}
+            className="inline-flex rounded-(--radius-control)"
+          >
+            <img src="/image/viorka.svg" alt="" width="40" height="40" />
+          </Link>
           <div>
             <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
               <span className="sr-only">面板版本 </span>v{version}
@@ -179,9 +185,9 @@ export default function PanelLayout({
             ) : (
               <>
                 <Link
-                  to="/"
+                  to="/overview"
                   aria-label={`${panelName} 总览`}
-                  className="inline-flex shrink-0 items-center lg:hidden"
+                  className="inline-flex shrink-0 items-center rounded-(--radius-control) lg:hidden"
                 >
                   <img src="/image/viorka.svg" alt="" width="28" height="28" />
                 </Link>

@@ -100,6 +100,7 @@ export type StatusDirectoryNode = Pick<
   'id' | 'alias' | 'online' | 'kind' | 'group' | 'country' | 'subdivision' | 'city'
 >;
 export type StatusPage = {
+  title?: string;
   show_billing?: boolean;
   at: string;
   live: boolean;

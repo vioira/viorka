@@ -1,6 +1,6 @@
 # 公开节点状态页
 
-Viorka 内置可选的匿名访客状态页 `/status`（以及单节点观测页 `/status/:nodeId`），默认关闭。实现位于 `internal/httpapi/public_status.go`、`status_{feed,metrics,stream,trends}.go`、`internal/inventory/public_status.go` 与 `internal/platform/exchange/rates.go`。
+Viorka 内置可选的匿名访客状态页 `/`（以及单节点观测页 `/status/:nodeId`，`/status` 重定向至 `/`），默认关闭。实现位于 `internal/httpapi/public_status.go`、`status_{feed,metrics,stream,trends}.go`、`internal/inventory/public_status.go` 与 `internal/platform/exchange/rates.go`。
 
 ## 发布控制与节点分类
 
@@ -22,7 +22,7 @@ Viorka 内置可选的匿名访客状态页 `/status`（以及单节点观测页
 
 | 路径（相对于 `/api/v1`） | 鉴权 | 说明 |
 | --- | --- | --- |
-| `GET /status`（可选 `?node=<id>`） | 匿名 | 公开快照，5 秒缓存，受 32 路并发读取槽保护；未开启返回 404 |
+| `GET /status`（可选 `?node=<id>`） | 匿名 | 公开快照（含系统设置中的面板名称 `title`），5 秒缓存，受 32 路并发读取槽保护；未开启返回 404 |
 | `GET /status/nodes` | 匿名 | 公开节点轻量目录（ID、别名、在线、类型、分组与地区） |
 | `GET /status/nodes/{id}/history?range=1h\|6h\|24h\|2d\|7d` | 匿名 | 当前已公开节点的 8 组资源趋势（最多 120 桶）与 TCP 探测历史，受 4 路并发历史槽保护。相同节点、窗口、发布修订及探针配置共享最多 15 秒的缓存，每次响应前再核对发布状态 |
 | `GET /status/events`（可选 `?node=<id>` 或 `?node=<id>&view=summary`） | 匿名 | 公开 SSE 实时流，受 64 路公开连接限流与共享 `statusBroadcast` 生产者保护 |

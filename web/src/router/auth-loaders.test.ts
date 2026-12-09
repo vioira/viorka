@@ -29,10 +29,10 @@ describe('session routes', () => {
     respond(401);
     const router = createMemoryRouter(
       [
-        { path: '/', loader: requireSession },
+        { path: '/overview', loader: requireSession },
         { path: '/login', loader: loginLoader },
       ],
-      { initialEntries: ['/'] },
+      { initialEntries: ['/overview'] },
     );
     try {
       await vi.waitFor(() => expect(router.state.location.pathname).toBe('/login'));
@@ -44,7 +44,9 @@ describe('session routes', () => {
 
   it('rejects a response claiming a subscription user has a console session', async () => {
     respond(200, { ...session, user: { ...session.user, role: 'member' } });
-    const router = createMemoryRouter([{ path: '/', loader: requireSession }]);
+    const router = createMemoryRouter([{ path: '/overview', loader: requireSession }], {
+      initialEntries: ['/overview'],
+    });
     try {
       await vi.waitFor(() => expect(router.state.errors).not.toBeNull());
       expect(router.state.loaderData).toEqual({});
@@ -55,7 +57,9 @@ describe('session routes', () => {
 
   it('restores a cookie session after a direct page load', async () => {
     const fetcher = respond(200, session);
-    const router = createMemoryRouter([{ path: '/', loader: requireSession }]);
+    const router = createMemoryRouter([{ path: '/overview', loader: requireSession }], {
+      initialEntries: ['/overview'],
+    });
     try {
       await vi.waitFor(() => expect(router.state.initialized).toBe(true));
       expect(Object.values(router.state.loaderData)).toContainEqual(session);
@@ -72,13 +76,13 @@ describe('session routes', () => {
     respond(200, session);
     const router = createMemoryRouter(
       [
-        { path: '/', loader: requireSession },
+        { path: '/overview', loader: requireSession },
         { path: '/login', loader: loginLoader },
       ],
       { initialEntries: ['/login'] },
     );
     try {
-      await vi.waitFor(() => expect(router.state.location.pathname).toBe('/'));
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe('/overview'));
     } finally {
       router.dispose();
     }
@@ -86,14 +90,62 @@ describe('session routes', () => {
 
   it('keeps service failures as route errors instead of redirecting to login', async () => {
     respond(503);
-    const router = createMemoryRouter([{ path: '/', loader: requireSession }]);
+    const router = createMemoryRouter([{ path: '/overview', loader: requireSession }], {
+      initialEntries: ['/overview'],
+    });
     try {
       await vi.waitFor(() => expect(router.state.errors).not.toBeNull());
-      expect(router.state.location.pathname).toBe('/');
+      expect(router.state.location.pathname).toBe('/overview');
     } finally {
       router.dispose();
     }
   });
+
+  it('keeps public root status route unauthenticated alongside pathless protected layout', async () => {
+    const fetcher = respond(401);
+    const router = createMemoryRouter(
+      [
+        { path: '/', element: null },
+        { path: '/status/:nodeId', element: null },
+        { path: '/login', loader: loginLoader },
+        {
+          loader: requireSession,
+          children: [{ path: 'overview', element: null }],
+        },
+      ],
+      { initialEntries: ['/'] },
+    );
+    try {
+      await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+      expect(router.state.location.pathname).toBe('/');
+      expect(fetcher).not.toHaveBeenCalled();
+
+      await router.navigate('/status/node-1');
+      expect(router.state.location.pathname).toBe('/status/node-1');
+      expect(fetcher).not.toHaveBeenCalled();
+
+      await router.navigate('/overview');
+      await vi.waitFor(() => expect(router.state.location.pathname).toBe('/login'));
+      expect(fetcher).toHaveBeenCalledTimes(2);
+    } finally {
+      router.dispose();
+    }
+  });
+});
+
+it('keeps the session on overview query filter changes', async () => {
+  const fetcher = respond(200, session);
+  const router = createMemoryRouter(
+    [{ path: '/overview', loader: requireSession, shouldRevalidate: revalidateSession }],
+    { initialEntries: ['/overview'] },
+  );
+  try {
+    await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+    await router.navigate('/overview?range=month&traffic=rx&insight=health');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    router.dispose();
+  }
 });
 
 it('keeps the session on detail tab switches and revalidates other navigation', async () => {

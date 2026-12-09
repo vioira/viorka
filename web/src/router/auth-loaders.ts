@@ -9,12 +9,12 @@ export async function requireSession({ request }: LoaderFunctionArgs) {
 
 export async function loginLoader({ request }: LoaderFunctionArgs) {
   const session = await getSession(request.signal);
-  if (session) throw redirect('/');
+  if (session) throw redirect('/overview');
   return null;
 }
 
 const filterKeys: Record<string, readonly string[]> = {
-  '/': ['range', 'traffic', 'insight'],
+  '/overview': ['range', 'traffic', 'insight'],
   '/proxy/services': ['q', 'status', 'node', 'engine', 'access', 'after'],
   '/proxy/relays': ['q', 'status', 'sort', 'filterEntry', 'filterLanding'],
 };

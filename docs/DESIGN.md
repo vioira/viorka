@@ -207,6 +207,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - `line-chart`：通过 `stream-window.ts` 扩展流式实时窗口、显式 `null` 断线（不补零、显示「无采样」）与刷新保持选中点。
 - `sortable-data-table`：扩展 `emptyContent`、`busy`、`showSkeleton`、`minWidth`、`onRowClick` 与中文排序播报。
 - `usage-meter`：支持无限额度模式与中文化。
+- `metric-card`：扩展 `renderChange` 槽位，支持将状态胶囊包装为独立交互链接。
 
 ### 4.2 共享业务组件（`web/src/components/`）
 
@@ -249,7 +250,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 - **桌面端壳层（`>= 1024px / lg:`）**：
   - 外层锁定视口高度 `lg:h-svh lg:flex-row lg:overflow-hidden lg:bg-(image:--workspace-wash)`，仅 `<main id="panel-content">` 内部垂直滚动。
-  - **侧栏**：固定 `92px`（`lg:w-23`）极简图标窄栏（Icon Rail），右侧 `1px border-border`。顶部 40×40 Logo + `v{version}`；中间分「主要」（总览、节点、代理、订阅）与「管理」（运维、用户与角色、通知与告警 `adminOnly`、系统设置）两组，项为 `52×52` 圆形按钮 + 右侧 `Tooltip`，激活态由 `motion/react` 弹簧驱动 `--brand-gradient` 胶囊与反色遮罩；底部居中挂载 `UserMenu`（修改密码 + 退出登录）。
+  - **侧栏**：固定 `92px`（`lg:w-23`）极简图标窄栏（Icon Rail），右侧 `1px border-border`。顶部 40×40 Logo（点击跳转 `/overview`）+ `v{version}`；中间分「主要」（总览、节点、代理、订阅）与「管理」（运维、用户与角色、通知与告警 `adminOnly`、系统设置）两组，项为 `52×52` 圆形按钮 + 右侧 `Tooltip`，激活态由 `motion/react` 弹簧驱动 `--brand-gradient` 胶囊与反色遮罩；底部居中挂载 `UserMenu`（修改密码 + 退出登录）。
   - **顶栏**（`#panel-top-header`）：静态居顶，透明底无下边框，左侧展示当前菜单 `<h1>`（`--text-lg font-medium`），右侧固定 `AppearanceSwitch` + `Notifications` 铃铛。
 - **移动端壳层（`< 1024px`）**：
   - 文档流 `window` 滚动，纯 `bg-background` 画布（无 `--workspace-wash`）。
@@ -289,11 +290,11 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - 首屏采用 12 列 Bento 双栏（`lg:grid-cols-12`，移动端单列）：左 7 列为「订阅导入」`.v-card`（客户端格式选择、兼容节点计数、脱敏/完整地址切换、一键深链导入/复制链接与 `Dialog` 扫码弹窗）；右 5 列为「配额驾驶舱」`.v-card`（未分配独享中转时聚焦单配额与主要消耗分布，已分配中转时以 `SegmentedControl` 切换订阅/中转双配额）。
   - 下方承接「服务节点」`.v-card`（支持类型 `SegmentedControl`、异常筛选与 `SearchField`），单行呈现国旗、协议、状态、中转 `入口 → 落地` 链路与按需导出操作，点击任意行通过右侧 `Drawer` 检视公网入口与全客户端兼容清单。
 
-### 5.4 表面三：公开状态页（`/status` 与 `/status/:nodeId`）
+### 5.4 表面三：公开状态页（`/` 与 `/status/:nodeId`）
 
-- **定位**：面向访客的高密度只读监控展示页，无鉴权、无登录/管理入口，通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。
+- **定位**：面向访客的高密度只读监控展示页，无鉴权、无登录/管理入口，通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。`/status` 重定向至 `/`。
 - **双宽度画布**：
-  - 列表页 `/status`：最大宽度 `max-w-[112rem]`（1792px），内边距 `px-3 py-4 sm:px-6 sm:py-6 lg:px-8`，纯 `bg-background`。顶栏左 `<h1>`（`--text-2xl`），右 `AppearanceSwitch` + 刷新按钮；主体为 4 列汇总卡（`grid-cols-2 lg:grid-cols-4`）→ 分组/地区筛选条 → 节点卡片网格（`md:2 lg:3 2xl:4`）。离线节点卡片使用 `bg-(--danger-muted) border-danger` 强警示。
+  - 列表页 `/`：最大宽度 `max-w-[112rem]`（1792px），内边距 `px-3 py-4 sm:px-6 sm:py-6 lg:px-8`，纯 `bg-background`。顶栏左 Viorka Logo + 面板名称 `<h1>`（`--text-2xl`），右 `AppearanceSwitch` + 刷新按钮；主体为 4 列汇总卡（`grid-cols-2 lg:grid-cols-4`）→ 分组/地区筛选条（无地区数据时隐藏）→ 节点卡片网格（`md:2 lg:3 2xl:4`）。无公开节点时隐藏空汇总与筛选栏，统一以 `.v-card` + `EmptyStates` 展示。离线节点卡片使用 `bg-(--danger-muted) border-danger` 强警示。
   - 详情页 `/status/:nodeId`：收窄至 `max-w-[88rem]`（1408px）。双行顶栏（第一行返回全部 + 公开节点切换器 + 实时徽章/复制链接/`AppearanceSwitch`/刷新；第二行国旗 + 节点 `<h1>` + 在线徽章 + 元信息 + 采样新鲜度 Popover）；主体为 4 列实时体征条 → `xl:12`（7:5）流量账期与资产运行环境 → 粘性时间窗控制栏（`md:sticky md:top-3 md:z-20`，同步 `?range=`）→ TCP 线路质量（色块/折线切换）→ 资源趋势图网格。
 
 ### 5.5 表面四：认证与异常页（`/login`、`/accept-invitation`、`404`、`RouteFeedback`）
@@ -303,7 +304,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - `/login` 为双栏品牌卡片（`max-w-200`，宽屏左 `--brand-panel` 品牌区 + 右账密/Passkey 登录表单，表单控件局部加高至 `52px`；窄屏折单列）。
   - `/accept-invitation` 使用居中卡片、`--workspace-wash` 背景和 `AppearanceSwitch`。邀请 token 从 URL hash 读取后立即通过 `history.replaceState` 抹除。
 - **异常与会话加载页**：
-  - `404`（`NotFoundPage`）：通过 `web/src/layouts/StatusLayout.tsx`（`max-w-160` 居中）渲染 `EmptyStates variant="not-found"` + 返回入口。**明确约定：`StatusLayout.tsx` 仅用于系统异常页，不服务于 `/status` 公开状态页。**
+  - `404`（`NotFoundPage`）：通过 `web/src/layouts/StatusLayout.tsx`（`max-w-160` 居中）渲染 `EmptyStates variant="not-found"` + 返回入口。**明确约定：`StatusLayout.tsx` 仅用于系统异常页，不服务于公开状态页（`/` 与 `/status/:nodeId`）。**
   - `RouteFeedback`（会话恢复加载 / 路由错误边界）：居中紧凑卡片（`max-w-88`，`--radius-panel`），顶部 Logo + 分隔线 + `<h1>`（`--text-xl`）+ 状态说明与重试按钮，路由错误同步推送至全局 `ToastStack`。
 
 ### 5.6 响应式断点策略

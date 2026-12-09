@@ -1,6 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { createMemoryRouter, RouterProvider } from 'react-router';
 import { describe, expect, it } from 'vitest';
-import { isManagementPath, MobileDock, MobileNavigation } from './PanelNavigation';
+import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import PanelLayout from './PanelLayout';
+import { getActiveMenu, isManagementPath, MobileDock, MobileNavigation } from './PanelNavigation';
 
 const noop = async () => {};
 
@@ -14,7 +17,7 @@ function dockButton(markup: string, label: string) {
   return markup.match(new RegExp(`<button[^>]+aria-label="${label}"[^>]*>`))?.[0];
 }
 
-const primary = ['/', '/nodes', '/nodes/hk-1', '/proxy/services', '/subscriptions'];
+const primary = ['/overview', '/nodes', '/nodes/hk-1', '/proxy/services', '/subscriptions'];
 const management = ['/operations/tasks', '/users', '/notification-settings', '/settings'];
 
 describe('mobile navigation', () => {
@@ -60,6 +63,49 @@ describe('mobile navigation', () => {
     expect(viewer).toContain('aria-current="page"');
     for (const label of ['翠脉新生', '钴蓝智控', '鸢尾星云', '北欧岩灰']) {
       expect(viewer).toContain(label);
+    }
+  });
+
+  it('resolves overview active menu and links layout logos to /overview', () => {
+    expect(getActiveMenu('/overview')?.path).toBe('/overview');
+    expect(getActiveMenu('/')).toBeUndefined();
+
+    const adminSession = {
+      user: { id: 'u1', username: 'admin', role: 'admin' as const },
+      csrf_token: 'csrf',
+      expires_at: '2030-01-01T00:00:00Z',
+    };
+    const router = createMemoryRouter(
+      [
+        {
+          path: '/nodes',
+          element: (
+            <PanelLayout
+              session={adminSession}
+              username={adminSession.user.username}
+              role={adminSession.user.role}
+              pending={false}
+              onSignOut={noop}
+            >
+              <div>content</div>
+            </PanelLayout>
+          ),
+        },
+      ],
+      { initialEntries: ['/nodes'] },
+    );
+    try {
+      const markup = renderToStaticMarkup(
+        <ToastStackProvider>
+          <RouterProvider router={router} />
+        </ToastStackProvider>,
+      );
+      const logoLinks = (markup.match(/<a\b[^>]*>/g) ?? []).filter(
+        (tag) => tag.includes('aria-label="Viorka 总览"') && tag.includes('href="/overview"'),
+      );
+      expect(logoLinks).toHaveLength(2);
+    } finally {
+      router.dispose();
     }
   });
 });

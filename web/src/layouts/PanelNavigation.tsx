@@ -23,7 +23,7 @@ export const navigationGroups = [
   {
     label: '主要',
     items: [
-      { label: '总览', icon: LayoutGrid, path: '/' },
+      { label: '总览', icon: LayoutGrid, path: '/overview' },
       { label: '节点', icon: Server, path: '/nodes' },
       { label: '代理', icon: Waypoints, path: '/proxy' },
       { label: '订阅', icon: Rss, path: '/subscriptions' },
@@ -43,10 +43,7 @@ export const navigationGroups = [
 export function getActiveMenu(pathname: string) {
   return navigationGroups
     .flatMap((group) => group.items)
-    .find(
-      (item) =>
-        pathname === item.path || (item.path !== '/' && pathname.startsWith(`${item.path}/`)),
-    );
+    .find((item) => pathname === item.path || pathname.startsWith(`${item.path}/`));
 }
 
 interface PanelNavigationProps {

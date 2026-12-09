@@ -5,6 +5,7 @@ import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { Select } from '@/components/arc/select/select';
 import { CountryFlag } from '@/components/country-flag';
+import EmptyStates from '@/components/empty-states';
 import { GB, MB, TB } from '@/utils/byte-units';
 import { bytes, rentalValue, speed } from '../format';
 import NodeCard from './NodeCard';
@@ -256,6 +257,19 @@ export default function StatusOverview({
         (a.expires ? Date.parse(a.expires) : Infinity) -
         (b.expires ? Date.parse(b.expires) : Infinity),
     );
+  if (page.nodes.length === 0) {
+    return (
+      <section className="v-card">
+        <EmptyStates
+          variant="empty"
+          headingLevel={preview ? 3 : 2}
+          compact={preview}
+          title="暂无公开节点"
+          description="当前还没有公开展示的节点，节点发布后将在此实时显示。"
+        />
+      </section>
+    );
+  }
   return (
     <div className="space-y-2.5 sm:space-y-4">
       <Summary
@@ -302,26 +316,28 @@ export default function StatusOverview({
             />
           </div>
         </div>
-        <div
-          aria-label="地区筛选"
-          role="group"
-          className="flex overflow-x-auto items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:flex-wrap sm:gap-2 sm:px-3 sm:py-2"
-        >
-          {[...countries].map(([code, count]) => (
-            <Button
-              key={code}
-              className="shrink-0"
-              variant={country === code ? 'secondary' : 'ghost'}
-              aria-pressed={country === code}
-              onClick={() => setCountry(country === code ? null : code)}
-            >
-              <CountryFlag code={code} /> {code || '未知地区'}{' '}
-              <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs)">
-                {count}
-              </small>
-            </Button>
-          ))}
-        </div>
+        {countries.size > 0 && (
+          <div
+            aria-label="地区筛选"
+            role="group"
+            className="flex overflow-x-auto items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:flex-wrap sm:gap-2 sm:px-3 sm:py-2"
+          >
+            {[...countries].map(([code, count]) => (
+              <Button
+                key={code}
+                className="shrink-0"
+                variant={country === code ? 'secondary' : 'ghost'}
+                aria-pressed={country === code}
+                onClick={() => setCountry(country === code ? null : code)}
+              >
+                <CountryFlag code={code} /> {code || '未知地区'}{' '}
+                <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs)">
+                  {count}
+                </small>
+              </Button>
+            ))}
+          </div>
+        )}
       </div>
       {nodes.length ? (
         <div className="grid gap-2 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
@@ -337,7 +353,28 @@ export default function StatusOverview({
           ))}
         </div>
       ) : (
-        <p>当前范围内没有公开节点。</p>
+        <section className="v-card">
+          <EmptyStates
+            variant="no-results"
+            headingLevel={preview ? 3 : 2}
+            compact={preview}
+            title="当前筛选范围内没有公开节点"
+            description="切换分组或地区，或重置筛选以查看全部公开节点。"
+            action={
+              (group !== null || country !== null) && (
+                <Button
+                  variant="secondary"
+                  onClick={() => {
+                    setGroup(null);
+                    setCountry(null);
+                  }}
+                >
+                  重置筛选
+                </Button>
+              )
+            }
+          />
+        </section>
       )}
     </div>
   );

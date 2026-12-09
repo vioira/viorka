@@ -29,6 +29,7 @@ type statusRepository interface {
 	PublicHistoryProbes(context.Context, string, int64) (*v1.TelemetryTCPProbeSettings, error)
 }
 type StatusPage struct {
+	Title       string                  `json:"title,omitempty"`
 	ShowBilling bool                    `json:"show_billing"`
 	At          time.Time               `json:"at"`
 	Nodes       []StatusNode            `json:"nodes"`
@@ -102,15 +103,15 @@ func (c *publicHistoryCache) put(key historyCacheKey, now time.Time, body json.R
 }
 
 type statusCache struct {
-	history           publicHistoryCache
-	live              statusAudience
-	build             chan struct{}
-	readers           chan struct{}
-	version, category int64
-	page              *StatusPage
-	fx                exchange.Cache
-	streams           chan struct{}
-	historySlots      chan struct{}
+	history                     publicHistoryCache
+	live                        statusAudience
+	build                       chan struct{}
+	readers                     chan struct{}
+	version, category, settings int64
+	page                        *StatusPage
+	fx                          exchange.Cache
+	streams                     chan struct{}
+	historySlots                chan struct{}
 }
 
 func (a *api) registerPublicStatus(routes routeRegistry) {
@@ -252,7 +253,15 @@ func (a *api) readStatusPage(ctx context.Context, repo statusRepository) (*Statu
 	if !on {
 		return nil, auth.ErrNotFound
 	}
-	if cached := a.status.page; cached != nil && a.status.version == rev && a.status.category == cat && time.Since(cached.At) < 5*time.Second {
+	var settingsRev int64
+	if a.Settings != nil {
+		cfg, err := a.Settings.Get(ctx)
+		if err != nil {
+			return nil, err
+		}
+		settingsRev = int64(cfg.Revision)
+	}
+	if cached := a.status.page; cached != nil && a.status.version == rev && a.status.category == cat && a.status.settings == settingsRev && time.Since(cached.At) < 5*time.Second {
 		return cached, nil
 	}
 	p, err := repo.StatusPublication(ctx)
@@ -276,7 +285,7 @@ func (a *api) readStatusPage(ctx context.Context, repo statusRepository) (*Statu
 	if latest != p.Revision || classes != cat {
 		return nil, auth.ErrConflict
 	}
-	a.status.page, a.status.version, a.status.category = page, latest, classes
+	a.status.page, a.status.version, a.status.category, a.status.settings = page, latest, classes, settingsRev
 	return page, nil
 }
 

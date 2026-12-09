@@ -66,6 +66,7 @@ func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub in
 		if err != nil {
 			return nil, err
 		}
+		f.page.Title = settings.PanelName
 		f.page.Live = settings.RealtimeUpdates
 		f.displayTargets = settings.TCPProbeDisplayTargets
 	}

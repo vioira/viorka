@@ -12,6 +12,8 @@ import NodeCard from './components/NodeCard';
 import NodeStatusDetail from './components/NodeStatusDetail';
 import { PublicNodeSwitcherMenu } from './components/PublicNodeSwitcher';
 import PublicTCPProbes from './components/PublicTCPProbes';
+import StatusOverview from './components/StatusOverview';
+import PublicStatus from './index';
 import { statusMetricCharts, statusProbeHistoryBlocks } from './status-charts';
 
 const now = Date.parse('2026-11-25T12:00:00Z');
@@ -394,5 +396,40 @@ describe('公开节点状态详情与 8 图表复用', () => {
     );
     expect(unregisteredHtml).toContain('未登记周期资费与到期时间');
     expect(unregisteredHtml).toContain('未设到期');
+  });
+
+  it('没有公开节点时渲染空状态卡片，不显示空汇总与空筛选条', () => {
+    const emptyHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <StatusOverview
+          page={{
+            title: 'Acme Edge',
+            show_billing: false,
+            at: new Date(now).toISOString(),
+            live: true,
+            nodes: [],
+            rates,
+          }}
+          now={now}
+        />
+      </MemoryRouter>,
+    );
+    expect(emptyHtml).toContain('暂无公开节点');
+    expect(emptyHtml).not.toContain('在线节点');
+    expect(emptyHtml).not.toContain('aria-label="公开分组"');
+    expect(emptyHtml).not.toContain('aria-label="地区筛选"');
+  });
+
+  it('列表页顶栏渲染 Logo 与面板标题', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/']}>
+        <ToastStackProvider>
+          <PublicStatus />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('src="/image/viorka.svg"');
+    expect(html).toContain('>Viorka</h1>');
+    expect(html).not.toContain('>节点状态</h1>');
   });
 });

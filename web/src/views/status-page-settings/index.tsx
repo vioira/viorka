@@ -86,8 +86,8 @@ export default function StatusPageSettings() {
 
   const publicUrl = useSyncExternalStore(
     subscribeNoop,
-    () => new URL('/status', window.location.origin).href,
-    () => '/status',
+    () => new URL('/', window.location.origin).href,
+    () => '/',
   );
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadTick triggers a fresh load and cancels any prior request.
@@ -468,7 +468,7 @@ export default function StatusPageSettings() {
                   <span>{copyFeedback.state === 'copied' ? '已复制' : '复制链接'}</span>
                 </Button>
                 <a
-                  href="/status"
+                  href="/"
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex h-(--control-height-sm) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-(--button-secondary-background) px-3 text-(length:--text-sm) font-medium text-foreground transition-colors duration-150 hover:bg-(--button-secondary-hover)"
@@ -479,7 +479,7 @@ export default function StatusPageSettings() {
               </div>
             ) : (
               <p className="text-(length:--text-xs) text-text-secondary">
-                状态页未开放时，访客访问 /status 将返回未开放；选定至少 1 台节点并发布后立即生效。
+                状态页未开放时，访客访问 / 将返回未开放；选定至少 1 台节点并发布后立即生效。
               </p>
             )}
           </div>
@@ -785,7 +785,7 @@ export default function StatusPageSettings() {
       >
         <DialogContent
           title="关闭公开状态页？"
-          description={`关闭后，/status 与公开节点历史接口将立即停止对外访问。当前已配置的 ${saved.nodes.length} 台节点与别名会保留，后续可直接重新发布。`}
+          description={`关闭后，/ 与公开节点历史接口将立即停止对外访问。当前已配置的 ${saved.nodes.length} 台节点与别名会保留，后续可直接重新发布。`}
           footer={
             <>
               <DialogClose asChild>

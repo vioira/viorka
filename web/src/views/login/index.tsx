@@ -27,7 +27,7 @@ export default function LoginPage() {
     try {
       await login(username, password);
       setPassword('');
-      await navigate('/', { replace: true });
+      await navigate('/overview', { replace: true });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : '登录未完成，请稍后重试。');
     } finally {
@@ -116,7 +116,7 @@ export default function LoginPage() {
                   setError('');
                   try {
                     await loginWithPasskey();
-                    await navigate('/', { replace: true });
+                    await navigate('/overview', { replace: true });
                   } catch (error) {
                     setError(passkeyError(error));
                   } finally {

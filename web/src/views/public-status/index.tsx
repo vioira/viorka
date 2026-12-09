@@ -222,6 +222,11 @@ function StatusView({ nodeId }: { nodeId?: string }) {
 
   const selected = nodeId ? page?.nodes.find((n) => n.id === nodeId) : undefined;
   const uniqueTags = selected ? Array.from(new Set(selected.tags.filter(Boolean))) : [];
+  const pageTitle = page?.title?.trim() || 'Viorka';
+
+  useEffect(() => {
+    document.title = nodeId && selected ? `${selected.alias} - ${pageTitle}` : pageTitle;
+  }, [nodeId, selected, pageTitle]);
 
   return (
     <main
@@ -232,7 +237,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <Link
-                to="/status"
+                to="/"
                 className="inline-flex min-h-(--control-height-md) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-foreground"
               >
                 <ArrowLeft size={15} aria-hidden="true" />
@@ -257,12 +262,24 @@ function StatusView({ nodeId }: { nodeId?: string }) {
           </div>
         )}
 
-        <div className="flex flex-wrap items-start justify-between gap-3">
+        <div
+          className={`flex flex-wrap justify-between gap-3 ${nodeId ? 'items-start' : 'items-center'}`}
+        >
           <div className="min-w-0 space-y-2">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              {selected && <CountryFlag code={selected.country} standalone />}
-              <h1 className="wrap-anywhere text-(length:--text-2xl) font-medium tracking-tight">
-                {nodeId ? (selected?.alias ?? '节点详情') : '节点状态'}
+              {nodeId ? (
+                selected && <CountryFlag code={selected.country} standalone />
+              ) : (
+                <img
+                  src="/image/viorka.svg"
+                  alt=""
+                  width={28}
+                  height={28}
+                  className="size-7 shrink-0"
+                />
+              )}
+              <h1 className="min-w-0 wrap-anywhere font-title text-(length:--text-2xl) font-medium tracking-tight">
+                {nodeId ? (selected?.alias ?? '节点详情') : pageTitle}
               </h1>
               {selected && (
                 <Badge tone={selected.online ? 'success' : 'danger'} dot>
@@ -357,7 +374,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                 description="节点不存在或已从公开状态页撤回。"
                 action={
                   <Link
-                    to="/status"
+                    to="/"
                     className="inline-flex min-h-(--control-height-md) items-center rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-4 text-(length:--text-sm) font-medium text-foreground hover:bg-surface-muted"
                   >
                     返回节点状态

@@ -28,6 +28,8 @@ function Stat({
   context,
   change,
   changeTone,
+  changeTo,
+  changeLabel,
   decimals = 0,
   loading = false,
 }: {
@@ -38,10 +40,42 @@ function Stat({
   context: string;
   change?: string;
   changeTone?: MetricCardProps['changeTone'];
+  changeTo?: string;
+  changeLabel?: string;
   decimals?: number;
   loading?: boolean;
 }) {
   if (value != null) {
+    if (change && changeTo) {
+      return (
+        <div className="isolate relative grid min-w-0 rounded-(--radius-surface) has-[>[data-card-link]:hover]:text-accent">
+          <Link
+            to={to}
+            data-card-link=""
+            className="absolute inset-0 z-1 rounded-(--radius-surface)"
+            aria-label={label}
+          />
+          <MetricCard
+            label={label}
+            value={value}
+            suffix={suffix}
+            decimals={decimals}
+            context={context}
+            change={change}
+            changeTone={changeTone}
+            renderChange={(chip) => (
+              <Link
+                to={changeTo}
+                className="relative z-2 inline-flex rounded-(--radius-pill)"
+                aria-label={changeLabel ?? change}
+              >
+                {chip}
+              </Link>
+            )}
+          />
+        </div>
+      );
+    }
     return (
       <Link
         to={to}
@@ -190,6 +224,10 @@ export default function OverviewPage() {
           suffix={overview ? ` / ${overview.nodes}` : ' 台'}
           change={nodeChange}
           changeTone={nodeChangeTone}
+          changeTo={overview && overview.offline > 0 ? '/nodes?state=offline' : undefined}
+          changeLabel={
+            overview && overview.offline > 0 ? `查看 ${overview.offline} 台离线节点` : undefined
+          }
           loading={awaitingStats}
           context={
             overview
