@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -141,19 +140,13 @@ WHERE v.certificate_id=? AND d.state='restore_pending' AND d.active_task_id=''`,
 		t.Fatal("replacement key written", err)
 	}
 	if s.postgres {
-		var schema string
-		if err := s.db.QueryRow("SELECT current_schema()").Scan(&schema); err != nil {
+		var database, schema string
+		if err := s.db.QueryRow("SELECT current_database(), current_schema()").Scan(&database, &schema); err != nil {
 			t.Fatal(err)
 		}
-		u, err := url.Parse(os.Getenv("VIORKA_TEST_POSTGRES"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
+		fixtureURL := postgresFixtureURL(t, os.Getenv("VIORKA_TEST_POSTGRES"), database, schema)
 		path := filepath.Join(t.TempDir(), "pg")
-		if reopened, err := OpenPostgres(ctx, u.String(), path); err == nil {
+		if reopened, err := OpenPostgres(ctx, fixtureURL, path); err == nil {
 			reopened.Close()
 			t.Fatal("generated a key over PostgreSQL ciphertext")
 		} else if !strings.Contains(err.Error(), "certificate encryption key missing") {

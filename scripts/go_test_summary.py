@@ -1,38 +1,103 @@
-"""Forward Go test output to the CI log and write timing tables to stdout."""
+"""Summarize a single uncached go test -json invocation."""
 
+import argparse
 import json
+import math
 import sys
 
 
-def main():
-    groups = {"Packages": [], "Top-level tests": [], "Subtests": []}
-    for line in sys.stdin:
-        event = json.loads(line)
-        if "Output" in event:
-            sys.stderr.write(event["Output"])
-        if event["Action"] not in ("pass", "fail") or "Elapsed" not in event:
-            continue
-        package = event["Package"]
-        test = event.get("Test", "")
-        if not test:
-            group = "Packages"
-        elif "/" in test:
-            group = "Subtests"
-        else:
-            group = "Top-level tests"
-        name = f"{package}/{test}" if test else package
-        groups[group].append((event["Elapsed"], name))
+def summarize(lines, output, log, required=(), required_suites=()):
+    timings = {"Packages": [], "Top-level tests": [], "Subtests": []}
+    running = set()
+    results = {}
+    errors = []
+    invalid = 0
+    failed = set()
+    warnings = []
+    expected_counts = {}
+    coverage = []
+    for number, line in enumerate(lines, 1):
+        try:
+            event = json.loads(line)
+            action = event["Action"]
+            if action in ("build-output", "build-fail"):
+                name = event["ImportPath"]
+                if not isinstance(name, str) or not name:
+                    raise ValueError("invalid build import path")
+                if action == "build-fail":
+                    failed.add(name)
+                log.write(event.get("Output", ""))
+                continue
+            package = event["Package"]
+            test = event.get("Test", "")
+            if not isinstance(package, str) or not package or not isinstance(test, str):
+                raise ValueError("invalid package or test")
+            name = f"{package}/{test}" if test else package
+            if action == "output":
+                log.write(event["Output"])
+            elif action in ("start", "run"):
+                running.add(name)
+            elif action in ("pass", "fail", "skip"):
+                elapsed = event.get("Elapsed", 0)
+                if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
+                    raise ValueError("invalid Elapsed")
+                running.discard(name)
+                results[name] = action
+                if action == "fail":
+                    failed.add(name)
+                group = "Packages" if not test else "Subtests" if "/" in test else "Top-level tests"
+                timings[group].append((elapsed, name))
+                if elapsed >= 480:
+                    warnings.append(f"{name} ({elapsed:.3f}s)")
+            elif action == "attr" and event["Key"] == "required_contracts":
+                expected_counts[name] = int(event["Value"])
+            elif action not in ("pause", "cont", "bench", "attr", "artifacts"):
+                raise ValueError("unknown action")
+        except (ValueError, TypeError, KeyError) as exc:
+            invalid += 1
+            print(f"Invalid Go event on line {number}: {exc}", file=log)
 
-    print("## Go race test timings")
-    print("\nParent durations include their subtests. Times may overlap across packages.")
-    for group, entries in groups.items():
+    if invalid:
+        errors.append(f"{invalid} invalid JSON event(s), see the job log.")
+    if not timings["Packages"]:
+        errors.append("No completed package.")
+    for name in (*required, *required_suites):
+        if results.get(name) != "pass":
+            errors.append(f"Required test {name}: {results.get(name, 'missing')}")
+    for suite in required_suites:
+        children = [name for name in results if name.startswith(suite + "/")]
+        passed = sum(name.rpartition("/")[0] == suite and results[name] == "pass" for name in children)
+        expected = expected_counts.get(suite)
+        if not passed or passed != expected:
+            errors.append(f"{suite}: {passed} direct contracts passed, expected {expected}.")
+        else:
+            coverage.append(f"{suite}: {passed}/{expected} direct contracts passed.")
+        errors.extend(f"Required subtest {name}: {results[name]}" for name in children if results[name] != "pass")
+
+    def write(value):
+        print(value, file=output)
+
+    write("## Go race test timings\n")
+    write("Parent times include subtests. Package times can overlap.")
+    for title, items in (("Required suites", coverage), ("Failed", sorted(failed)), ("Unfinished", sorted(running)),
+                         ("Validation errors", errors), ("80% of 600s timeout budget", warnings)):
+        if items:
+            write(f"\n### {title}\n")
+            for item in items:
+                write(f"- {item}")
+    for group, entries in timings.items():
         if entries:
-            print(f"\n### {group} (slowest 10)\n")
-            print("| Seconds | Name |\n| ---: | --- |")
-            for elapsed, name in sorted(entries, reverse=True)[:10]:
-                name = name.replace("|", "\\|")
-                print(f"| {elapsed:.3f} | `{name}` |")
+            write(f"\n### {group} (slowest 20 of {len(entries)})\n")
+            write("| Seconds | Name |\n| ---: | --- |")
+            for elapsed, name in sorted(entries, reverse=True)[:20]:
+                name = name.replace("|", r"\|")
+                write(f"| {elapsed:.3f} | `{name}` |")
+    return int(bool(failed or running or errors))
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--require", action="append", default=[])
+    parser.add_argument("--require-suite", action="append", default=[])
+    args = parser.parse_args()
+    sys.exit(summarize(sys.stdin, sys.stdout, sys.stderr, args.require, args.require_suite))

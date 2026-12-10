@@ -4,7 +4,7 @@ on:
     branches: [main]
   pull_request:
 jobs:
-  go:
+  go-general:
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -30,12 +30,23 @@ jobs:
           cache: true
       - name: Check formatting
         run: test -z "$(gofmt -l $(find . -name '*.go' -type f))"
-      - name: Test
-        shell: bash
+      - name: Test scripts
         run: |
           python3 scripts/release.py --check-version
           python3 scripts/test_release.py
-          go test -race -json ./... | python3 scripts/go_test_summary.py >> "$GITHUB_STEP_SUMMARY"
+          python3 scripts/test_go_test_summary.py
+      - name: Test
+        env:
+          VIORKA_TEST_POSTGRES_TEMPLATE: "1"
+        run: scripts/run_go_tests.sh general
+      - name: Upload Go test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-general-diagnostics
+          path: artifacts/go-tests/general/
+          retention-days: 14
+          if-no-files-found: error
       - name: Vet
         run: go vet ./...
       - name: Install schema validators
@@ -48,6 +59,52 @@ jobs:
           python3 scripts/generate_protocol.py --check
       - name: Build server
         run: CGO_ENABLED=0 go build -o /tmp/viorka-server ./cmd/server
+  go-postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: viorka
+          POSTGRES_PASSWORD: viorka_test
+          POSTGRES_DB: viorka_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U viorka -d viorka_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VIORKA_TEST_POSTGRES: postgresql://viorka:viorka_test@127.0.0.1:5432/viorka_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: PostgreSQL repository contracts
+        env:
+          VIORKA_TEST_POSTGRES_TEMPLATE: "1"
+        run: scripts/run_go_tests.sh postgres
+      - name: Upload Go test diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: go-postgres-diagnostics
+          path: artifacts/go-tests/postgres/
+          retention-days: 14
+          if-no-files-found: error
+  go:
+    if: always()
+    needs: [go-general, go-postgres]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Require both Go jobs to succeed
+        env:
+          GENERAL: ${{ needs.go-general.result }}
+          POSTGRES: ${{ needs.go-postgres.result }}
+        run: test "$GENERAL" = success && test "$POSTGRES" = success
   web:
     runs-on: ubuntu-latest
     defaults:

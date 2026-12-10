@@ -4,9 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -41,62 +41,14 @@ func newPostgresTestStore(t *testing.T, path string) *Store {
 	return newPostgresTestStoreWithReplica(t, path, "")
 }
 
-func newPostgresTestStoreWithReplica(t *testing.T, path, replicaURL string) *Store {
-	t.Helper()
-	raw := os.Getenv("VIORKA_TEST_POSTGRES")
-	if raw == "" {
-		t.Skip("VIORKA_TEST_POSTGRES is not set")
-	}
-	admin, err := sql.Open("pgx", raw)
-	if err != nil {
-		t.Fatal(err)
-	}
-	schema := "viorka_test_" + auth.Random()[:24]
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	if _, err = admin.ExecContext(ctx, "CREATE SCHEMA "+quoteIdentifier(schema)); err != nil {
-		admin.Close()
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
-		defer cancel()
-		_, err := admin.ExecContext(ctx, "DROP SCHEMA "+quoteIdentifier(schema)+" CASCADE")
-		if err != nil {
-			t.Error(err)
-		}
-		admin.Close()
-	})
-	scopedURL := func(raw string) string {
-		t.Helper()
-		u, err := url.Parse(raw)
-		if err != nil {
-			t.Fatal("invalid PostgreSQL test URL")
-		}
-		q := u.Query()
-		q.Set("search_path", schema)
-		u.RawQuery = q.Encode()
-		return u.String()
-	}
-	if replicaURL != "" {
-		replicaURL = scopedURL(replicaURL)
-	}
-	s, err := OpenPostgresWithReader(ctx, scopedURL(raw), replicaURL, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { s.Close() })
-	return s
-}
-
-// Run the existing business contracts against an isolated PostgreSQL schema
-// per fixture. SQLite-only file lifecycle and trigger-injection tests retain
-// their original coverage in the normal suite.
 func TestPostgresRepositories(t *testing.T) {
 	if os.Getenv("VIORKA_TEST_POSTGRES") == "" {
 		t.Skip("VIORKA_TEST_POSTGRES is not set")
 	}
 	t.Setenv("VIORKA_STORAGE_TEST_DRIVER", "postgres")
+	if postgresTemplateEnabled(t) {
+		startPostgresFixtureTemplate(t)
+	}
 	tests := []struct {
 		name string
 		run  func(*testing.T)
@@ -256,6 +208,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"history_constraints", TestTelemetryConstraintsAndWholeNodeBudget},
 		{"history_ranges", TestTelemetryHistoryTwoPartitionsRangeAndGaps},
 	}
+	t.Attr("required_contracts", strconv.Itoa(len(tests)))
 	for _, test := range tests {
 		t.Run(test.name, test.run)
 	}

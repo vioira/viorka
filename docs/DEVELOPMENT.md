@@ -39,17 +39,38 @@ Python 脚本依赖位于 `scripts/requirements-dev.txt`（`jsonschema==4.23.0`�
 
 该脚本依次执行：版本号一致性校验（`release.py --check-version`）、`test_release.py`、`gofmt`、`go test ./...`、`go vet ./...`、`go build`、示例 JSON 语法检查、`check_schema.py`（SQLite 内存建库与禁表校验）、`check_protocol.py`（Draft 2020-12 Schema 与 34 份示例）、`test_telemetry_contract.py`、`generate_protocol.py --check`、`cmd/openapi -check` 与 `check_openapi.py`。
 
-> 注意：`scripts/validate.sh` **不包含** `-race`、PostgreSQL 集成测试与前端校验，涉及并发、存储或前端改动时须额外执行下方命令。
+该脚本默认使用本地 Go 测试环境。CI 的 race、专用 PostgreSQL 与前端验证命令见下文。
 
 ### 2. 并发与 PostgreSQL 测试
 
+在仓库根目录对专用 PostgreSQL 16+ 测试实例执行与 CI 相同的两组测试。
+
 ```bash
-go test -race ./...
-# 如需在本地跑 PostgreSQL 16+ 存储测试：
-VIORKA_TEST_POSTGRES="postgresql://user:pass@127.0.0.1:5432/viorka_test?sslmode=disable" go test -race ./internal/storage/...
+export VIORKA_TEST_POSTGRES='postgresql://user:pass@127.0.0.1:5432/viorka_test?sslmode=disable'
+VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh general
+VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh postgres
+python3 scripts/test_go_test_summary.py
 ```
 
-同时设置 `VIORKA_TEST_POSTGRES_REPLICA` 为该测试库物理流复制副本的 URL，可验证主库连接全部占用时仍能从副本读取已回放的遥测数据。
+- `general` 运行 `./...`，仅以 `-skip '^TestPostgresRepositories$'` 排除业务契约父测试。PostgreSQL 快照、从空 schema 完整迁移、连接取消、读写池和模板隔离均有独立入口。
+- `postgres` 通过 `-run '^TestPostgresRepositories$'` 运行 `./internal/storage`。父测试通过 `testing.T.Attr` 声明注册的直属契约数。汇总核对实际通过数、父测试、关键子测试，并检查所有已运行的契约子测试是否通过。设置 `VIORKA_TEST_POSTGRES_REPLICA` 为物理流复制副本的 URL 后，`general` 还会要求 `TestPostgresReplicaHistory` 通过。
+- 两组均使用 `-race -count=1 -timeout=10m -json`。超时按 Go 包计算。每组的 JSONL 事件、Go stderr 和 Markdown 汇总默认位于 `artifacts/go-tests/{general,postgres}/`，可用 `GO_TEST_ARTIFACT_DIR` 指定独立目录。每次运行覆盖该目录中的同名文件。汇总列出各类最慢 20 项、失败与未结束的项目，耗时达到 480 秒时标记预警。CI 将诊断文件保留 14 天。
+
+#### PostgreSQL fixture
+
+`VIORKA_TEST_POSTGRES_TEMPLATE=0` 或未设置时，每个业务 fixture 在专用测试库中创建随机 schema，执行完整迁移，结束时删除 schema。设置为 `1` 时，业务套件用随机库名从 `template0` 建库，经正常的 `OpenPostgres` 初始化并关闭模板连接。每个 fixture 使用 `CREATE DATABASE … TEMPLATE …` 克隆独立数据库，以自己的临时路径生成引擎密钥，并在打开时校验迁移收据。测试连接池关闭后先删除克隆，最后删除模板。该模式要求测试角色有 `CREATEDB` 权限。模板隔离测试使用独立模板，篡改一个克隆的业务记录与迁移收据，并验证另一克隆的数据与密钥隔离。
+
+其他顶层 PostgreSQL 测试继续从空 schema 执行生产迁移。fixture 的 `create`、`init` 和 `drop` 分段耗时进入 Go JSON 的 `Output` 事件。复测使用同一测试实例，交替顺序串行运行，每次保留独立产物。
+
+```bash
+for sample in 1-schema 1-template 2-template 2-schema 3-schema 3-template; do
+  case "$sample" in *-schema) mode=0 ;; *-template) mode=1 ;; esac
+  VIORKA_TEST_POSTGRES_TEMPLATE="$mode" GO_TEST_ARTIFACT_DIR="artifacts/go-tests/ab/$sample" \
+    scripts/run_go_tests.sh postgres || exit 1
+done
+```
+
+本次测量结果和覆盖对比见 [Go CI 与存储测试验证记录](CI_TEST_PERFORMANCE.md)。
 
 ### 3. 前端验证（`web/`）
 
@@ -83,9 +104,11 @@ agent_binary_dir=$(mktemp -d)
 
 ### CI（`.github/workflows/ci.yml`）
 
-每次 `push main` 与 `pull_request` 自动运行两个 Job：
+每次 `push main` 与 `pull_request` 运行以下检查。
 
-- **`go`（含 `postgres:16` 服务容器与 `VIORKA_TEST_POSTGRES`）**：`gofmt`、版本一致性、`test_release.py`、`go test -race -json ./...`（经 `go_test_summary.py` 输出耗时汇总）、`go vet ./...`、`check_protocol.py`、OpenAPI 校验、`generate_protocol.py --check`、`CGO_ENABLED=0 go build`。
+- **`go-general`** 使用独立 Runner 和 PostgreSQL 16。执行格式、版本、发布脚本和汇总脚本回归、常规 race 套件、vet、协议与 OpenAPI 校验及 `CGO_ENABLED=0` 服务端构建。
+- **`go-postgres`** 使用另一台 Runner 和独立 PostgreSQL 16，执行完整业务契约。
+- **`go`** 为分支保护保留原状态名。聚合 Job 使用 `always()` 检查两个依赖的实际结果，两者均为 `success` 才通过。
 - **`web`（Node 22 + pnpm 11.18.0）**：`pnpm install --frozen-lockfile`、`pnpm exec biome check src`、`pnpm run test`、`pnpm run typecheck`、`pnpm run build`。
 
 ### 发布（`make release` + `.github/workflows/release.yml`）
