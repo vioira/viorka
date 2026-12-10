@@ -192,13 +192,16 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 		len(portal.Subscription.Services) != 1 || portal.Subscription.Services[0].Name != "测试服务" {
 		t.Fatal("portal must display the issued member's subscription and service")
 	}
-	get := func(path, ua string) *http.Response {
+	get := func(path, ua string, validator ...string) *http.Response {
 		t.Helper()
 		r, err := http.NewRequest("GET", f.server.URL+path, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r.Header.Set("User-Agent", ua)
+		if len(validator) > 0 {
+			r.Header.Set("If-None-Match", validator[0])
+		}
 		res, err := f.server.Client().Do(r)
 		if err != nil {
 			t.Fatal(err)
@@ -208,6 +211,14 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	res = get(link.Path, "Clash-Verge/2")
 	if res.StatusCode != 200 || !strings.HasPrefix(res.Header.Get("Content-Type"), "application/yaml") || res.Header.Get("Cache-Control") != "private, no-store" || res.Header.Get("X-Content-Type-Options") != "nosniff" || !strings.Contains(read(res), "测试服务") {
 		t.Fatal("Mihomo download did not return selected service with protected headers")
+	}
+	etag := res.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("missing download validator")
+	}
+	conditional := get(link.Path, "Clash-Verge/2", `"other", W/`+etag)
+	if conditional.StatusCode != http.StatusNotModified || read(conditional) != "" || conditional.Header.Get("ETag") != etag || conditional.Header.Get("Subscription-Userinfo") == "" {
+		t.Fatal("unchanged authorized download did not return 304 and profile metadata")
 	}
 	kind, disp, err := mime.ParseMediaType(res.Header.Get("Content-Disposition"))
 	if err != nil || kind != "attachment" || disp["filename"] != "客户端.yaml" ||
@@ -274,7 +285,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	expectStatus(t, get(link.Path+"?format=mihomo&format=sing-box", "unknown"), 400)
 	expectStatus(t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version + 1}, true), 409)
 	rotated := decodeResponse[subscription.MemberOnboardResponse](t, f.request("POST", manage+"/rotate", SubscriptionVersionRequest{Version: issued.Member.Subscription.Version}, true), 200)
-	expectStatus(t, get(link.Path, "Clash-Verge/2"), 404)
+	expectStatus(t, get(link.Path, "Clash-Verge/2", etag), 404)
 	expectStatus(t, get(link.Path+grantSuffix, "browser"), 404)
 	readLink(rotated)
 	newLink, err := url.Parse(rotated.URL)
@@ -283,7 +294,7 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	}
 	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 200)
 	expectStatus(t, f.request("POST", manage+"/revoke", SubscriptionVersionRequest{Version: rotated.Member.Subscription.Version}, true), 200)
-	expectStatus(t, get(newLink.Path, "Clash-Verge/2"), 404)
+	expectStatus(t, get(newLink.Path, "Clash-Verge/2", "*"), 404)
 	expectStatus(t, f.request("GET", newLink.Path+grantSuffix, nil, false), 404)
 	expectStatus(t, f.request("POST", adminGrantPath, nil, true), 404)
 	expectStatus(t, f.request("GET", newLink.Path+"/portal", nil, false), 404)

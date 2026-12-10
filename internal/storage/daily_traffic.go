@@ -113,7 +113,7 @@ func (s *Store) CurrentDailyTraffic(ctx context.Context, nodes []string, at time
 		args = append(args, node)
 	}
 	args = append(args, at.UnixMilli(), at.UnixMilli())
-	rows, err := s.db.QueryContext(ctx, "SELECT d.node_id,"+dailyTrafficFields+" FROM node_daily_traffic d WHERE d.node_id IN ("+placeholders(len(nodes))+") AND d.day_start<=? AND d.day_end>? AND "+latestDailyTraffic+" ORDER BY d.node_id,d.day_start", args...)
+	rows, err := s.reader().QueryContext(ctx, "SELECT d.node_id,"+dailyTrafficFields+" FROM node_daily_traffic d WHERE d.node_id IN ("+placeholders(len(nodes))+") AND d.day_start<=? AND d.day_end>? AND "+latestDailyTraffic+" ORDER BY d.node_id,d.day_start", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -131,7 +131,7 @@ func (s *Store) CurrentDailyTraffic(ctx context.Context, nodes []string, at time
 
 // DailyTraffic returns intervals intersecting [start,end), ordered chronologically.
 func (s *Store) DailyTraffic(ctx context.Context, node string, start, end time.Time) ([]*v1.TelemetryDailyTraffic, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT `+dailyTrafficFields+` FROM node_daily_traffic d WHERE d.node_id=? AND d.day_start<? AND d.day_end>? AND `+latestDailyTraffic+` ORDER BY d.day_start LIMIT 367`, node, end.UnixMilli(), start.UnixMilli())
+	rows, err := s.reader().QueryContext(ctx, `SELECT `+dailyTrafficFields+` FROM node_daily_traffic d WHERE d.node_id=? AND d.day_start<? AND d.day_end>? AND `+latestDailyTraffic+` ORDER BY d.day_start LIMIT 367`, node, end.UnixMilli(), start.UnixMilli())
 	if err != nil {
 		return nil, err
 	}

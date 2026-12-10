@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"maps"
 	"net/http"
@@ -15,6 +16,35 @@ import (
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
 )
+
+type metricSnapshotKey struct {
+	node   string
+	cursor monitoring.Cursor
+}
+
+func (a *api) sharedMetricSummaries(ctx context.Context, ids []string) (map[string]monitoring.MetricSummary, error) {
+	slices.Sort(ids)
+	// JSON preserves ID boundaries even for arbitrary client-provided IDs.
+	key, err := json.Marshal(ids)
+	if err != nil {
+		return nil, err
+	}
+	return a.metricSummaries.read(ctx, string(key), a.Events.MetricsVersion(ids...), time.Now(), func() (map[string]monitoring.MetricSummary, time.Time, error) {
+		selected, err := a.listProbeSelection(ctx)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		values, err := a.Gateway.ReadMetricSummaries(ctx, ids)
+		if err != nil {
+			return nil, time.Time{}, err
+		}
+		items := make(map[string]monitoring.MetricSummary, len(values))
+		for id, value := range values {
+			items[id] = listMetricSummary(value.Snapshot, selected)
+		}
+		return items, time.Time{}, nil
+	})
+}
 
 type browserMetrics struct {
 	// Publish immutable scopes to the Hub before reading each baseline.
@@ -162,16 +192,10 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 		}
 		items := make(map[string]monitoring.MetricSummary, len(ids))
 		if len(ids) > 0 {
-			selected, err := m.a.listProbeSelection(ctx)
+			var err error
+			items, err = m.a.sharedMetricSummaries(ctx, ids)
 			if err != nil {
 				return false
-			}
-			values, err := m.a.Gateway.ReadMetricSummaries(ctx, ids)
-			if err != nil {
-				return false
-			}
-			for id, value := range values {
-				items[id] = listMetricSummary(value.Snapshot, selected)
 			}
 		}
 		data = MetricSummaryFrame{Reset: m.reset, Items: items, RemovedIDs: removed}
@@ -181,7 +205,10 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 		if m.reset {
 			after = monitoring.Cursor{}
 		}
-		value, err := m.a.Gateway.ReadMetrics(id, after, false)
+		value, err := m.a.metricDetails.read(ctx, metricSnapshotKey{id, after}, m.a.Events.MetricsVersion(id), time.Now(), func() (monitoring.LiveSnapshot, time.Time, error) {
+			value, err := m.a.Gateway.ReadMetrics(id, after, false)
+			return value, time.Time{}, err
+		})
 		if err != nil {
 			return false
 		}

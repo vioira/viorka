@@ -64,6 +64,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	if id == "downloadSubscription" {
 		response.Headers = map[string]*huma.Param{}
 		for header, description := range map[string]string{
+			"ETag":                    "Strong validator for the authorized configuration body",
 			"Profile-Title":           "UTF-8 subscription name with base64: prefix",
 			"Content-Disposition":     "Attachment filename for the selected format",
 			"Profile-Update-Interval": "Suggested refresh interval, in hours",
@@ -220,10 +221,12 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 		errors = append(errors, 400, 403, 404, 406, 409, 429, 503)
 		op.Parameters = append(op.Parameters,
+			&huma.Param{Name: "If-None-Match", In: "header", Description: "Return 304 if the current authorized configuration matches", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "format", In: "query", Description: "Optional explicit format allowed by an enabled selected rule", Schema: &huma.Schema{Type: "string", Enum: formats}},
 			&huma.Param{Name: "client_version", In: "query", Description: "sing-box core version to use when the User-Agent does not include one", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "viorka-profile", In: "query", Description: "Set to 1 with Surge to install a full profile instead of an external policy list", Schema: &huma.Schema{Type: "string", Enum: []any{"1"}}})
 		op.Description += "Returns a client configuration or proxy list in the selected format. User-Agent selects the format and indicates client compatibility. The path token authenticates the request. The owner and node export permissions are rechecked for each download. Browser document navigation to a link without query parameters opens the member portal. Responses are no-store."
+		op.Responses["304"] = &huma.Response{Description: "Authorized configuration unchanged", Headers: response.Headers}
 		op.Responses["302"] = &huma.Response{
 			Description: "Open the member portal with the bearer token in the URL fragment",
 			Headers:     map[string]*huma.Param{"Location": {Schema: &huma.Schema{Type: "string"}}},

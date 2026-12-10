@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/vioira/viorka/internal/alerts"
@@ -19,55 +21,62 @@ func (s *Store) EvaluateAlerts(ctx context.Context, b v1.TelemetryBatch, c v1.Te
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
-	tx, e := s.db.BeginTx(ctx, nil)
-	if e != nil {
-		return e
+	cfg, node, err := s.metricAlertInputs(ctx, b.NodeID)
+	if err != nil || node == nil {
+		return err
+	}
+	evaluate := func() (alerts.Windows, []alerts.Decision) {
+		next := w.Candidate()
+		decisions := next.Evaluate(cfg.Rules, b, c, http, floor, now, node.categories...)
+		return next, decisions
+	}
+	next, decisions := evaluate()
+	publish := func() {
+		*w = next
+		s.recordAlertReadings(b.NodeID, next.Readings(), now)
+	}
+	if !slices.ContainsFunc(decisions, func(d alerts.Decision) bool {
+		_, _, update := node.states[d.Rule.ID].transition(cfg.Config, d, now)
+		return update
+	}) {
+		publish()
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
 	}
 	defer tx.Rollback()
-	cfg, e := s.cachedAlertConfig(ctx, tx)
-	if e != nil {
-		return e
+	previous := node
+	// Configuration, membership or a persisted incident may have changed as
+	// this frame was being evaluated. Re-evaluate against the writer's snapshot.
+	cfg, node, err = s.loadMetricAlertNode(ctx, tx, b.NodeID)
+	if err != nil || node == nil {
+		return err
 	}
-	if !cfg.metricRules {
-		return nil
-	}
-	next := w.Candidate()
-	categories, e := alertNodeCategories(ctx, tx, cfg.Rules, b.NodeID)
-	if e != nil {
-		return e
-	}
-	decisions := next.Evaluate(cfg.Rules, b, c, http, floor, now, categories...)
-	if len(decisions) == 0 {
-		*w = next
-		s.recordAlertReadings(b.NodeID, next.Readings(), now)
-		return nil
+	if previous != node {
+		next, decisions = evaluate()
 	}
 	var name string
-	if e = tx.QueryRowContext(ctx, "SELECT name FROM nodes WHERE id=?", b.NodeID).Scan(&name); e != nil {
-		return e
+	if err = tx.QueryRowContext(ctx, "SELECT name FROM nodes WHERE id=?", b.NodeID).Scan(&name); err != nil {
+		return err
 	}
 	changed := false
-	states := map[string]*alertState{}
+	states := maps.Clone(node.states)
 	for _, d := range decisions {
-		st, ok := states[d.Rule.ID]
-		if !ok {
-			st, e = readAlertState(ctx, tx, d.Rule.ID, b.NodeID)
-			if e != nil {
-				return e
-			}
-			states[d.Rule.ID] = st
+		state := states[d.Rule.ID]
+		sent, err := state.apply(ctx, tx, cfg.Config, b.NodeID, name, d, now)
+		if err != nil {
+			return err
 		}
-		sent, e := st.apply(ctx, tx, cfg.Config, b.NodeID, name, d, now)
-		if e != nil {
-			return e
-		}
+		states[d.Rule.ID] = state
 		changed = changed || sent
 	}
-	if e = s.commitAlertEvents(tx, changed); e == nil {
-		*w = next
-		s.recordAlertReadings(b.NodeID, next.Readings(), now)
+	cfg.forgetMetricNode(b.NodeID)
+	if err = s.commitAlertEvents(tx, changed); err == nil {
+		publish()
 	}
-	return e
+	return err
 }
 func (s *Store) commitAlertEvents(tx *sql.Tx, changed bool, changes ...realtime.Change) error {
 	if changed {
@@ -93,15 +102,14 @@ func readAlertState(ctx context.Context, tx *sql.Tx, id, node string) (*alertSta
 	}
 	return &st, e
 }
-func (st *alertState) apply(ctx context.Context, tx *sql.Tx, c alerts.Config, node, name string, d alerts.Decision, now time.Time) (bool, error) {
+func (st alertState) transition(c alerts.Config, d alerts.Decision, now time.Time) (alertState, string, bool) {
 	start, sent, last, period := st.start, st.sent, st.last, st.period
-	var e error
 	ms := d.At.UnixMilli()
 	if c.Silenced(d.Rule.ID, now) && d.High {
-		return false, nil
+		return st, "", false
 	}
 	if ms <= last {
-		return false, nil
+		return st, "", false
 	}
 	oldStart := start
 	newPeriod := period != 0 && d.Period != period
@@ -124,24 +132,33 @@ func (st *alertState) apply(ctx context.Context, tx *sql.Tx, c alerts.Config, no
 			state = "recovery"
 		}
 	default:
-		return false, nil
+		return st, "", false
 	}
 	if state != "" {
 		sent = now.UnixMilli()
 	}
-	if _, e = tx.ExecContext(ctx, `INSERT INTO alert_states(rule_id,node_id,started_ms,last_sent_ms,evaluated_ms,period_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(rule_id,node_id) DO UPDATE SET started_ms=excluded.started_ms,last_sent_ms=excluded.last_sent_ms,evaluated_ms=excluded.evaluated_ms,period_ms=excluded.period_ms`, d.Rule.ID, node, start, sent, ms, d.Period); e != nil {
+	return alertState{start, sent, ms, d.Period}, state, true
+}
+
+func (st *alertState) apply(ctx context.Context, tx *sql.Tx, c alerts.Config, node, name string, d alerts.Decision, now time.Time) (bool, error) {
+	next, state, update := st.transition(c, d, now)
+	if !update {
+		return false, nil
+	}
+	oldStart := st.start
+	if _, e := tx.ExecContext(ctx, `INSERT INTO alert_states(rule_id,node_id,started_ms,last_sent_ms,evaluated_ms,period_ms) VALUES(?,?,?,?,?,?) ON CONFLICT(rule_id,node_id) DO UPDATE SET started_ms=excluded.started_ms,last_sent_ms=excluded.last_sent_ms,evaluated_ms=excluded.evaluated_ms,period_ms=excluded.period_ms`, d.Rule.ID, node, next.start, next.sent, next.last, next.period); e != nil {
 		return false, e
 	}
-	*st = alertState{start, sent, ms, d.Period}
+	*st = next
 	if state == "" || c.Silenced(d.Rule.ID, now) {
 		return false, nil
 	}
-	started := start
+	started := next.start
 	if state == "recovery" {
 		started = oldStart
 	}
 	if d.Rule.Metric == "offline" && state != "recovery" {
-		started = ms - int64(d.Value*60000)
+		started = next.last - int64(d.Value*60000)
 	}
 	zone, e := time.LoadLocation(c.Timezone)
 	if e != nil {

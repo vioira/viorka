@@ -26,10 +26,16 @@ func TestRelayPublicProbeSubscriptionGate(t *testing.T) {
 		}
 		return j
 	}
+	if due, err := s.nextPublicProbe(ctx); err != nil || !due.IsZero() {
+		t.Fatal("ineligible publication scheduled", due, err)
+	}
 	if j := claim(); j != nil {
 		t.Fatal("work claimed before running apply")
 	}
 	replyRelay(t, s, task.ID, 1, "running")
+	if due, err := s.nextPublicProbe(ctx); err != nil || due.IsZero() || due.After(time.Now()) {
+		t.Fatal("running publication was not scheduled", due, err)
+	}
 	get := func() proxy.RelayRoute {
 		t.Helper()
 		r, err := s.RelayRoute(ctx, "admin", r.ID)

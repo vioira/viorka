@@ -97,7 +97,7 @@ func (s *Store) TCPProbeHistories(ctx context.Context, targets map[string][]stri
 		args = append(args, ids...)
 		args = append(args, start.Unix()/60*60, end.Unix()/60*60, start.UnixMilli(), end.UnixMilli())
 	}
-	rows, err := s.db.QueryContext(ctx, query, args...)
+	rows, err := s.historyReader().QueryContext(ctx, query, args...)
 	if err != nil {
 		return out, err
 	}

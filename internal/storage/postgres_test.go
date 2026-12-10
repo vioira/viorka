@@ -13,6 +13,7 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/settings"
 	"github.com/vioira/viorka/internal/testutil/sqlitefixture"
 )
@@ -36,6 +37,11 @@ func openRepositoryTestStore(t *testing.T, path string) (*Store, error) {
 }
 
 func newPostgresTestStore(t *testing.T, path string) *Store {
+	t.Helper()
+	return newPostgresTestStoreWithReplica(t, path, "")
+}
+
+func newPostgresTestStoreWithReplica(t *testing.T, path, replicaURL string) *Store {
 	t.Helper()
 	raw := os.Getenv("VIORKA_TEST_POSTGRES")
 	if raw == "" {
@@ -61,14 +67,21 @@ func newPostgresTestStore(t *testing.T, path string) *Store {
 		}
 		admin.Close()
 	})
-	u, err := url.Parse(raw)
-	if err != nil {
-		t.Fatal(err)
+	scopedURL := func(raw string) string {
+		t.Helper()
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal("invalid PostgreSQL test URL")
+		}
+		q := u.Query()
+		q.Set("search_path", schema)
+		u.RawQuery = q.Encode()
+		return u.String()
 	}
-	q := u.Query()
-	q.Set("search_path", schema)
-	u.RawQuery = q.Encode()
-	s, err := OpenPostgres(ctx, u.String(), path)
+	if replicaURL != "" {
+		replicaURL = scopedURL(replicaURL)
+	}
+	s, err := OpenPostgresWithReader(ctx, scopedURL(raw), replicaURL, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,6 +131,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"shared_subscription", TestPersonalSharedServiceDistribution},
 		{"singbox_stopped_shared_subscription", TestStoppedSingboxSharedServiceAcceptsMultipleMembers},
 		{"proxy_services", TestProxyServices},
+		{"proxy_service_counts", TestProxyServiceCountsAcrossPages},
 		{"engine_presence", TestEnginePresenceScopesPeersAndAssignment},
 		{"engine_musl_release", TestEngineInstallPinsMuslAsset},
 		{"engine_download_proxy", TestEngineDownloadProxyRequiresNegotiationAndPinsPrefix},
@@ -169,6 +183,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"overview_lifecycle", TestOverviewLifecycleSchedulesThresholds},
 		{"overview_agent_releases", TestOverviewAgentReleaseFreshness},
 		{"overview_subscription_fetch_counts", TestOverviewSubscriptionFetchCounts},
+		{"subscription_access_batch_retry", TestSubscriptionAccessBatchRetry},
 		{"overview_subscription_fetch_window", TestOverviewSubscriptionFetchWindow},
 		{"overview_subscription_fetch_migration_and_snapshot", TestOverviewSubscriptionFetchMigrationAndSnapshot},
 		{"overview_traffic_top_nodes", TestOverviewTrafficTopNodes},
@@ -423,5 +438,97 @@ func TestPostgresConnectionCancellation(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "private-password") {
 		t.Fatal("connection error leaked password")
+	}
+}
+
+func TestPostgresReadPoolDuringWrite(t *testing.T) {
+	s := newPostgresTestStore(t, filepath.Join(t.TempDir(), "panel"))
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	writer, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer writer.Rollback()
+	if s.db.Stats().MaxOpenConnections != 1 || s.reader().Stats().MaxOpenConnections != 4 || s.historyReader() != s.reader() {
+		t.Fatal("unexpected primary connection pools")
+	}
+	if _, err = writer.ExecContext(ctx, "INSERT INTO users(id,username,role,created_at) VALUES('uncommitted','uncommitted','member','now')"); err != nil {
+		t.Fatal(err)
+	}
+	reader, err := s.reader().Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	var found bool
+	if err = reader.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM users WHERE id=?)", "uncommitted").Scan(&found); err != nil || found {
+		t.Fatalf("read during write: found=%v err=%v", found, err)
+	}
+	if _, err = reader.ExecContext(ctx, "UPDATE users SET username=username WHERE id='uncommitted'"); err == nil {
+		t.Fatal("reader accepted a write")
+	}
+	if err = reader.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM pg_prepared_statements WHERE statement LIKE 'SELECT EXISTS(SELECT 1 FROM users WHERE id=%')").Scan(&found); err != nil || !found {
+		t.Fatalf("prepared read: found=%v err=%v", found, err)
+	}
+}
+
+func TestPostgresReplicaHistory(t *testing.T) {
+	replicaURL := os.Getenv("VIORKA_TEST_POSTGRES_REPLICA")
+	if replicaURL == "" {
+		t.Skip("VIORKA_TEST_POSTGRES_REPLICA is not set")
+	}
+	s := newPostgresTestStoreWithReplica(t, filepath.Join(t.TempDir(), "panel"), replicaURL)
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	var standby bool
+	if err := s.historyReader().QueryRowContext(ctx, "SELECT pg_is_in_recovery()").Scan(&standby); err != nil || !standby {
+		t.Fatalf("history database must be a PostgreSQL standby: in_recovery=%t err=%v", standby, err)
+	}
+
+	metricNode(t, s, "replica-node")
+	sampled := time.Now().UTC().Truncate(time.Minute)
+	point := tcpPoint(sampled, 37)
+	if err := s.SaveTelemetryHistory(ctx, []monitoring.NodeHistory{{Node: "replica-node", TCPProbes: []monitoring.TCPHistoryPoint{point}}}, sampled); err != nil {
+		t.Fatal(err)
+	}
+	var lsn string
+	if err := s.db.QueryRowContext(ctx, "SELECT pg_current_wal_insert_lsn()::text").Scan(&lsn); err != nil {
+		t.Fatal(err)
+	}
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		var caughtUp bool
+		if err := s.historyReader().QueryRowContext(ctx, "SELECT coalesce(pg_last_wal_replay_lsn() >= ?::text::pg_lsn, false)", lsn).Scan(&caughtUp); err != nil {
+			t.Fatal(err)
+		}
+		if caughtUp {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatalf("standby did not replay test row at %s: %v", lsn, ctx.Err())
+		case <-ticker.C:
+		}
+	}
+
+	// With every primary slot leased, only the replica can serve the public storage method.
+	for _, db := range []*sql.DB{s.db, s.reader()} {
+		for range db.Stats().MaxOpenConnections {
+			conn, err := db.Conn(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer conn.Close()
+		}
+	}
+	read, stop := context.WithTimeout(ctx, 3*time.Second)
+	defer stop()
+	end := sampled.Add(time.Minute)
+	history, err := s.TCPProbeHistory(read, "replica-node", []string{point.Targets[0].Target}, sampled, end, end, 60)
+	if err != nil || len(history.Points) != 1 || !history.Points[0].SampledAt.Equal(sampled) ||
+		len(history.Points[0].Targets) != 1 || *history.Points[0].Targets[0] != *point.Targets[0] {
+		t.Fatalf("replicated history with primary pools occupied: %+v, %v", history.Points, err)
 	}
 }

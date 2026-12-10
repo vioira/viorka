@@ -124,6 +124,15 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 			return fmt.Errorf("snapshot migration checksum mismatch: %s", file.Name())
 		}
 	}
+	var indexes int
+	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='index' AND
+		((tbl_name='tasks' AND name IN ('tasks_created_id','tasks_state_created_id')) OR
+		 (tbl_name='nodes' AND name='nodes_online_seen') OR (tbl_name='audit_logs' AND name='audit_logs_created_id'))`).Scan(&indexes); e != nil {
+		return fmt.Errorf("validate scheduler indexes: %w", e)
+	}
+	if indexes != 4 {
+		return errors.New("missing scheduler index in snapshot")
+	}
 	var publication, category int64
 	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1 AND show_billing IN (0,1)`).Scan(&publication, &category); e != nil {
 		return fmt.Errorf("invalid status publication: %w", e)

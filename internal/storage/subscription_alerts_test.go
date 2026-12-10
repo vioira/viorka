@@ -205,6 +205,11 @@ func TestCategoryAlertsAndSilences(t *testing.T) {
 		t.Fatalf("expected one in-scope incident after maintenance: %+v %v", list, err)
 	}
 	assign("remove")
+	sample(start.Add(time.Hour+2*time.Minute), 5)
+	sample(start.Add(time.Hour+3*time.Minute), 6)
+	if list, err := s.Notifications(ctx, "admin"); err != nil || len(list) != 1 {
+		t.Fatalf("removed category produced an incident: %+v %v", list, err)
+	}
 	var count int
 	if err = s.db.QueryRow("SELECT count(*) FROM alert_states WHERE rule_id='probe'").Scan(&count); err != nil || count != 0 {
 		t.Fatal("stale incident after membership removal", err)

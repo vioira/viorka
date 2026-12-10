@@ -57,7 +57,7 @@ type telemetryLiveEntry struct {
 // preparation with activation, forgetting and admission.
 // Entries are immutable after commit, so expensive encoding can run unlocked.
 type telemetryLiveCache struct {
-	mu         sync.Mutex
+	mu         sync.RWMutex
 	entries    map[string]telemetryLiveEntry
 	bytes      int
 	generation uint64
@@ -68,9 +68,9 @@ func newTelemetryLiveCache() *telemetryLiveCache {
 	return &telemetryLiveCache{entries: map[string]telemetryLiveEntry{}}
 }
 func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, settings v1.TelemetrySettings, floor [3]uint64, persistedHostAt int64) (telemetryLiveEntry, error) {
-	c.mu.Lock()
+	c.mu.RLock()
 	old := c.entries[batch.NodeID]
-	c.mu.Unlock()
+	c.mu.RUnlock()
 	next := old
 	var snapshot TelemetrySnapshot
 	if old.run != batch.RunID {

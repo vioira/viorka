@@ -2,7 +2,9 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"strings"
 
@@ -79,25 +81,78 @@ func serviceRelayIndex(ctx context.Context, tx *sql.Tx, actor string, nodes map[
 	return byLanding, managed, rows.Err()
 }
 
-func servicePresets(ctx context.Context, tx *sql.Tx, actor string) (map[string]proxy.Preset, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id,config_json,created_at FROM protocol_presets WHERE id IN (
+// Only the fields used by service rows enter this projection. A re-enrollment
+// check hides unverified observations just as it does in scanEngine.
+const serviceEngineFrom = ` FROM engines e JOIN engine_drafts d ON d.engine_id=e.id
+ JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0
+ LEFT JOIN engine_targets et ON et.engine_id=e.id
+ LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id AND r.reason!='restore' AND r.state!='matched'
+ LEFT JOIN tasks k ON k.id=r.task_id
+ WHERE e.ownership='managed' AND (u.role='admin' OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=n.id AND g.user_id=u.id))`
+
+const serviceEngineState = `CASE WHEN r.engine_id IS NOT NULL AND r.state!='mismatch' THEN 'unknown' ELSE e.status END AS status,
+ CASE WHEN r.engine_id IS NOT NULL AND r.state!='mismatch' THEN 0 ELSE e.observed_revision END AS observed_revision,
+ CASE WHEN r.engine_id IS NOT NULL THEN coalesce(json_extract(k.result_json,'$.error_code'), k.last_error,'') ELSE ` + latestEngineError + ` END AS last_error,
+ CASE WHEN r.engine_id IS NULL AND et.sync_error!='' THEN 'failed'
+  WHEN EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) THEN 'syncing'
+  WHEN r.engine_id IS NOT NULL THEN 'unverified' WHEN et.revision>e.observed_revision THEN 'pending'
+  WHEN et.engine_id IS NOT NULL THEN 'synced' ELSE 'unpublished' END AS sync_state`
+
+func servicePresets(ctx context.Context, tx *sql.Tx, actor string) (map[string]proxy.Preset, []byte, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT id,config_json FROM protocol_presets WHERE id IN (
 		SELECT json_extract(svc.value,'$.preset_id') FROM engine_drafts d JOIN engines e ON e.id=d.engine_id
 		JOIN users u ON u.id=? AND u.disabled=0 CROSS JOIN json_each(d.services_json) svc
 		WHERE e.ownership='managed' AND (u.role='admin' OR EXISTS (
-		SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=u.id)))`, actor)
+		SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=u.id))) ORDER BY id`, actor)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	presets := map[string]proxy.Preset{}
+	hash := sha256.New()
 	for rows.Next() {
-		p, err := scanPreset(rows)
-		if err != nil {
-			return nil, err
+		var p proxy.Preset
+		var raw []byte
+		if err := rows.Scan(&p.ID, &raw); err != nil {
+			return nil, nil, err
 		}
+		if err := json.Unmarshal(raw, &p.Config); err != nil {
+			return nil, nil, err
+		}
+		p.Referenceable = proxy.PresetReferenceable(p.Config)
 		presets[p.ID] = p
+		hash.Write([]byte(p.ID))
+		hash.Write([]byte{0})
+		hash.Write(raw)
+		hash.Write([]byte{0})
 	}
-	return presets, rows.Err()
+	return presets, hash.Sum(nil), rows.Err()
+}
+
+const servicePageColumns = `e.id,e.name,e.node_id,e.run_intent,e.desired_revision, d.version,
+ CASE WHEN r.engine_id IS NOT NULL AND r.state!='mismatch' THEN '' ELSE coalesce(e.version,'') END,
+ n.singbox_users_capable,e.singbox_metering,coalesce(et.revision,0),
+ CASE WHEN r.engine_id IS NULL THEN coalesce(et.sync_error,'') ELSE '' END,
+ CASE WHEN r.engine_id IS NULL AND et.sync_error!='' THEN ` + engineSyncDiagnostic + ` ELSE '' END,
+ d.services_json, coalesce(json_extract(et.public_snapshot,'$.services'),'[]'),` + serviceEngineState
+
+func scanServiceEngine(rows *sql.Rows) (proxy.Engine, error) {
+	var engine proxy.Engine
+	var draft, applied string
+	err := rows.Scan(&engine.ID, &engine.Name, &engine.NodeID, &engine.RunIntent, &engine.DesiredRevision, &engine.Draft.Version,
+		&engine.Version, &engine.SingboxUsersCapable, &engine.SingboxMetering, &engine.PublishedRevision,
+		&engine.SyncError, &engine.SyncErrorMessage, &draft, &applied, &engine.Status, &engine.ObservedRevision, &engine.LastError, &engine.SyncState)
+	if err != nil {
+		return engine, err
+	}
+	if err = json.Unmarshal([]byte(draft), &engine.Draft.Services); err != nil {
+		return engine, err
+	}
+	if engine.PublishedRevision > 0 {
+		engine.PublishedDraft = &proxy.Draft{}
+		err = json.Unmarshal([]byte(applied), &engine.PublishedDraft.Services)
+	}
+	return engine, err
 }
 
 func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.ServiceListQuery) (proxy.ServiceList, error) {
@@ -105,7 +160,7 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 	if q.Limit < 1 || q.Limit > 50 || !validSubscriptionSearch(q.Search) {
 		return out, proxy.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
 	}
@@ -121,113 +176,126 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 	if err != nil {
 		return out, err
 	}
-	presets, err := servicePresets(ctx, tx, actor)
+	presets, presetHash, err := servicePresets(ctx, tx, actor)
 	if err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT `+engineColumns+` FROM engines e JOIN engine_drafts d ON d.engine_id=e.id
-		JOIN users u ON u.id=? AND u.disabled=0 WHERE e.ownership='managed' AND
-		(u.role='admin' OR EXISTS (SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=u.id)) ORDER BY e.id`, actor)
-	if err != nil {
+	if err := s.serviceListCounts(ctx, tx, actor, managed, presets, presetHash, &out); err != nil {
 		return out, err
 	}
-	defer rows.Close()
 	keyword := strings.ToLower(strings.TrimSpace(q.Search))
 	afterEngine, afterService, _ := strings.Cut(q.After, "/")
-	for rows.Next() {
-		e, err := scanEngine(rows)
-		if err != nil {
-			return out, err
-		}
-		node := nodes[e.NodeID]
-		published := map[string]*proxy.Service{}
-		if e.PublishedDraft != nil {
-			for i := range e.PublishedDraft.Services {
-				v := &e.PublishedDraft.Services[i]
-				published[v.ID] = v
-			}
-		}
-		slices.SortFunc(e.Draft.Services, func(a, b proxy.Service) int { return strings.Compare(a.ID, b.ID) })
-		for _, svc := range e.Draft.Services {
-			key := e.ID + "/" + svc.ID
-			if visible, ok := managed[key]; e.Name == "realm" && ok {
-				if visible {
-					out.ManagedRelayCount++
-				}
-				continue
-			}
-			protocol, presetName := "VLESS / TCP / REALITY", ""
-			if e.Name == "realm" {
-				protocol = "TCP 转发"
-			}
-			if svc.PresetID != "" {
-				p, ok := presets[svc.PresetID]
-				if !ok {
-					return out, proxy.ErrUnavailable
-				}
-				presetName = p.Config.Name
-				protocol = strings.ToUpper(p.Config.Protocol + " / " + p.Config.Transport + " / " + p.Config.Security)
-				if p.Referenceable {
-					svc = proxy.ResolvePreset(svc, p.Config)
-				}
-			}
-			switch svc.Protocol {
-			case "udp":
-				protocol = "UDP 转发"
-			case "socks5":
-				protocol = "SOCKS5 / TCP"
-			case "http":
-				protocol = "HTTP / TCP"
-			case "hysteria2":
-				protocol = "Hysteria2 / QUIC / TLS"
-			case "tuic":
-				protocol = "TUIC v5 / QUIC / TLS"
-			case "shadowsocks":
-				protocol = "Shadowsocks / TCP / " + svc.Method
-			}
-			item := proxy.DescribeService(node.ServiceNode, e, svc, published[svc.ID], presetName, protocol)
-			item.RelayEligible = item.RelayEligible && node.export
-			item.SharedUsersCapable, item.SharedUsersUnsupportedReason = describeSharedCapability(node.sharedCapable, e, svc)
-			pending := slices.Contains([]string{"draft", "pending", "unpublished", "pending_delete"}, item.Configuration)
-			running := item.Runtime == "running"
-			attention := item.Runtime == "degraded" || e.SyncState == "failed" || node.State != "online" || e.LastError == "engine_external"
-			out.Counts.All++
-			if running {
-				out.Counts.Running++
-			}
-			if pending {
-				out.Counts.Pending++
-			}
-			if attention {
-				out.Counts.Attention++
-			}
-			if key == q.Selected {
-				out.Selected = &item
-			}
-			if e.ID < afterEngine || e.ID == afterEngine && svc.ID <= afterService || q.Node != "" && q.Node != node.ID || q.Engine != "" && q.Engine != e.Name {
-				continue
-			}
-			if q.Status == "running" && !running || q.Status == "pending" && !pending || q.Status == "attention" && !attention {
-				continue
-			}
-			refs := relays[key]
-			if q.Access == "relayed" && len(refs) == 0 || q.Access == "direct" && (len(refs) > 0 || e.Name == "realm") {
-				continue
-			}
-			if !item.MatchesSearch(keyword) && !slices.ContainsFunc(refs, func(ref serviceRelayRef) bool { return strings.Contains(ref.search, keyword) }) {
-				continue
-			}
-			if len(out.Items) == q.Limit {
-				out.NextCursor = out.Items[q.Limit-1].ID
-				continue
-			}
-			out.Items = append(out.Items, item)
-		}
+	pageQuery := ""
+	args := []any{actor}
+	if afterEngine != "" {
+		pageQuery += " AND e.id>=?"
+		args = append(args, afterEngine)
 	}
-	if err = rows.Err(); err != nil {
+	if q.Node != "" {
+		pageQuery += " AND e.node_id=?"
+		args = append(args, q.Node)
+	}
+	if q.Engine != "" {
+		pageQuery += " AND e.name=?"
+		args = append(args, q.Engine)
+	}
+	readPage := func(where string, args []any, selectedOnly bool) error {
+		rows, err := tx.QueryContext(ctx, "SELECT "+servicePageColumns+serviceEngineFrom+where+" ORDER BY e.id", args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			e, err := scanServiceEngine(rows)
+			if err != nil {
+				return err
+			}
+			node := nodes[e.NodeID]
+			published := map[string]*proxy.Service{}
+			if e.PublishedDraft != nil {
+				for i := range e.PublishedDraft.Services {
+					v := &e.PublishedDraft.Services[i]
+					published[v.ID] = v
+				}
+			}
+			slices.SortFunc(e.Draft.Services, func(a, b proxy.Service) int { return strings.Compare(a.ID, b.ID) })
+			for _, svc := range e.Draft.Services {
+				key := e.ID + "/" + svc.ID
+				if _, ok := managed[key]; e.Name == "realm" && ok {
+					continue
+				}
+				if selectedOnly && key != q.Selected {
+					continue
+				}
+				if !selectedOnly && e.ID == afterEngine && svc.ID <= afterService {
+					continue
+				}
+				protocol, presetName := "VLESS / TCP / REALITY", ""
+				if e.Name == "realm" {
+					protocol = "TCP 转发"
+				}
+				if svc.PresetID != "" {
+					p, ok := presets[svc.PresetID]
+					if !ok {
+						return proxy.ErrUnavailable
+					}
+					presetName = p.Config.Name
+					protocol = strings.ToUpper(p.Config.Protocol + " / " + p.Config.Transport + " / " + p.Config.Security)
+					if p.Referenceable {
+						svc = proxy.ResolvePreset(svc, p.Config)
+					}
+				}
+				switch svc.Protocol {
+				case "udp":
+					protocol = "UDP 转发"
+				case "socks5":
+					protocol = "SOCKS5 / TCP"
+				case "http":
+					protocol = "HTTP / TCP"
+				case "hysteria2":
+					protocol = "Hysteria2 / QUIC / TLS"
+				case "tuic":
+					protocol = "TUIC v5 / QUIC / TLS"
+				case "shadowsocks":
+					protocol = "Shadowsocks / TCP / " + svc.Method
+				}
+				item := proxy.DescribeService(node.ServiceNode, e, svc, published[svc.ID], presetName, protocol)
+				item.RelayEligible = item.RelayEligible && node.export
+				item.SharedUsersCapable, item.SharedUsersUnsupportedReason = describeSharedCapability(node.sharedCapable, e, svc)
+				pending := slices.Contains([]string{"draft", "pending", "unpublished", "pending_delete"}, item.Configuration)
+				running := item.Runtime == "running"
+				attention := item.Runtime == "degraded" || e.SyncState == "failed" || node.State != "online" || e.LastError == "engine_external"
+				if selectedOnly {
+					out.Selected = &item
+					return nil
+				}
+				if q.Status == "running" && !running || q.Status == "pending" && !pending || q.Status == "attention" && !attention {
+					continue
+				}
+				refs := relays[key]
+				if q.Access == "relayed" && len(refs) == 0 || q.Access == "direct" && (len(refs) > 0 || e.Name == "realm") {
+					continue
+				}
+				if !item.MatchesSearch(keyword) && !slices.ContainsFunc(refs, func(ref serviceRelayRef) bool { return strings.Contains(ref.search, keyword) }) {
+					continue
+				}
+				if len(out.Items) == q.Limit {
+					out.NextCursor = out.Items[q.Limit-1].ID
+					return nil
+				}
+				out.Items = append(out.Items, item)
+			}
+		}
+		return rows.Err()
+	}
+	if err = readPage(pageQuery, args, false); err != nil {
 		return out, err
 	}
-	rows.Close()
+	if engine, _, ok := strings.Cut(q.Selected, "/"); ok && !slices.ContainsFunc(out.Items, func(i proxy.ServiceListItem) bool { return i.ID == q.Selected }) {
+		if err = readPage(" AND e.id=?", []any{actor, engine}, true); err != nil {
+			return out, err
+		}
+	}
 	// Only hydrate diagnostics for the returned page and a deep-linked service.
 	hydrate := func(item *proxy.ServiceListItem) error {
 		for _, ref := range relays[item.ID] {
@@ -239,34 +307,23 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 				item.Relays = append(item.Relays, route)
 			}
 		}
-		var total, confirmed, pending int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*),
-			coalesce(sum(CASE WHEN g.id IS NOT NULL AND g.desired_present=1 AND g.observed_present=1 AND g.version=g.observed_version AND g.restore_pending=0 AND g.last_error='' THEN 1 ELSE 0 END),0),
-			coalesce(sum(CASE WHEN g.id IS NOT NULL AND g.desired_present=1 AND (g.observed_present=0 OR g.version!=g.observed_version OR g.restore_pending=1 OR g.last_error='grant_pending') THEN 1 ELSE 0 END),0)
-			FROM subscription_service_links l
-			JOIN subscriptions s ON s.id=l.subscription_id
-			JOIN users u ON u.id=s.user_id AND u.role='member' AND u.disabled=0
-			LEFT JOIN shared_user_grants g ON g.user_id=s.user_id AND g.engine_id=l.engine_id AND g.service_id=l.service_id AND g.linked=1
-			WHERE l.engine_id=? AND l.service_id=? AND l.invalidated=0`, item.Engine.ID, item.Service.ID).Scan(&total, &confirmed, &pending); err != nil {
-			return err
-		}
-		item.AuthorizedUserCount = total
-		item.ConfirmedUserCount = confirmed
-		item.PendingUserCount = pending
 		return nil
 	}
+	items := make(map[string]*proxy.ServiceListItem, len(out.Items)+1)
 	for i := range out.Items {
+		items[out.Items[i].ID] = &out.Items[i]
 		if err = hydrate(&out.Items[i]); err != nil {
 			return out, err
 		}
-		if out.Items[i].ID == q.Selected {
-			out.Selected = nil
-		}
 	}
 	if out.Selected != nil {
+		items[out.Selected.ID] = out.Selected
 		if err = hydrate(out.Selected); err != nil {
 			return out, err
 		}
+	}
+	if err = serviceMemberCounts(ctx, tx, items); err != nil {
+		return out, err
 	}
 	return out, tx.Commit()
 }

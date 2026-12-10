@@ -84,3 +84,92 @@ func TestProxyServices(t *testing.T) {
 		}
 	}
 }
+
+func TestProxyServiceCountsAcrossPages(t *testing.T) {
+	ctx := t.Context()
+	s, edit := publishedSubscriptionFixture(t)
+	if _, _, err := createTestSub(ctx, s, "admin", edit); err != nil {
+		t.Fatal(err)
+	}
+	edit.Services[0].ServiceID = "two"
+	if _, _, err := createTestSub(ctx, s, "admin", edit); err != nil {
+		t.Fatal(err)
+	}
+	list := func(want proxy.ServiceCounts) {
+		t.Helper()
+		page, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Limit: 1, After: "sing/one", Selected: "sing/one"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Counts != want || len(page.Items) != 1 || page.Items[0].ID != "sing/two" || page.Selected == nil ||
+			page.Items[0].AuthorizedUserCount != 1 || page.Selected.AuthorizedUserCount != 1 {
+			t.Fatalf("counts or membership diverged: %+v", page)
+		}
+		for state, expected := range map[string]int{"running": want.Running, "pending": want.Pending, "attention": want.Attention} {
+			filtered, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Limit: 50, Status: state})
+			if err != nil || len(filtered.Items) != expected || filtered.Counts != want {
+				t.Fatalf("%s: %+v, %v", state, filtered, err)
+			}
+		}
+	}
+	list(proxy.ServiceCounts{All: 2, Running: 2})
+	// A legacy JSON representation can differ while describing the same
+	// service. An actual draft edit on its sibling must still count.
+	var raw string
+	if err := s.db.QueryRow("SELECT services_json FROM engine_drafts WHERE engine_id='sing'").Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	var draft []map[string]any
+	if err := json.Unmarshal([]byte(raw), &draft); err != nil {
+		t.Fatal(err)
+	}
+	draft[0]["shared_users"] = false
+	draft[1]["name"] = "改名"
+	updated, err := json.Marshal(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.Exec("UPDATE engine_drafts SET services_json=? WHERE engine_id='sing'", string(updated)); err != nil {
+		t.Fatal(err)
+	}
+	list(proxy.ServiceCounts{All: 2, Running: 2, Pending: 1})
+	if _, err = s.db.Exec("UPDATE engine_targets SET sync_error='engine_invalid_config' WHERE engine_id='sing'"); err != nil {
+		t.Fatal(err)
+	}
+	list(proxy.ServiceCounts{All: 2, Running: 2, Pending: 1, Attention: 2})
+	if _, err = s.db.Exec("UPDATE nodes SET state='offline' WHERE id='node'"); err != nil {
+		t.Fatal(err)
+	}
+	list(proxy.ServiceCounts{All: 2, Pending: 1, Attention: 2})
+}
+
+func TestProxyServiceCountsFollowPresetContent(t *testing.T) {
+	ctx := t.Context()
+	s := engineFixture(t)
+	preset, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Name: "list preset", Protocol: "vless", Port: 7443, Transport: "tcp", Security: "reality", Site: "external", Target: "example.com:443", ServerName: "example.com", Fingerprint: "chrome"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := sampleService("one", 7443)
+	svc.PresetID = preset.ID
+	draft := saveEngine(t, s, "xray", proxy.Draft{Services: []proxy.Service{svc}})
+	task := actionEngine(t, s, "xray", "list-preset-test", "engine.apply", draft.Version)
+	replyEngine(t, s, task, "running")
+	readPending := func(expected int) {
+		t.Helper()
+		page, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Limit: 10, Status: "pending"})
+		if err != nil || page.Counts.Pending != expected || len(page.Items) != expected {
+			t.Fatalf("counts %v, rows %d, want %d: %v", page.Counts, len(page.Items), expected, err)
+		}
+	}
+	readPending(0)
+	preset.Config.Port = 8443
+	raw, err := json.Marshal(preset.Config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, "UPDATE protocol_presets SET config_json=? WHERE id=?", string(raw), preset.ID); err != nil {
+		t.Fatal(err)
+	}
+	readPending(1)
+}

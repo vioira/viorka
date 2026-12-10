@@ -39,14 +39,12 @@ type telemetryBinding struct {
 	requests, bytes          float64
 }
 
-// TelemetryIngress is shared by HTTP and WSS. Each transport must authenticate
-// the bearer against the credential repository on every admission; a cached
-// negotiation never grants identity authorization. Session keys are token hashes,
-// never raw tokens. Negotiations survive management disconnect until expiry.
 type AlertEvaluator interface {
 	EvaluateAlerts(context.Context, v1.TelemetryBatch, v1.TelemetrySettings, bool, [3]uint64, time.Time, *alerts.Windows) error
 }
 
+// Transports authenticate the bearer separately. Cached negotiation only
+// establishes capabilities and limits for an authenticated session.
 type TelemetryIngress struct {
 	nodeLocks      telemetryNodeLocks
 	serviceUsage   ServiceUsageRepository
@@ -189,11 +187,11 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	s.live.mu.Unlock()
 	select {
 	case s.parsing <- struct{}{}:
-		defer func() { <-s.parsing }()
 	default:
 		return empty, ErrTelemetryOverloaded
 	}
 	batch, err := v1.DecodeTelemetryBatch(raw, node, now, settings.HttpReportSeconds, false, slowUptime)
+	<-s.parsing
 	if err != nil {
 		reason = "decode"
 		var validation *v1.TelemetryValidationError
@@ -204,8 +202,7 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	}
 	reply := v1.TelemetryReceipt{BatchID: batch.BatchID, State: "rejected", ErrorCode: "stale_session"}
 	var notify func(string)
-	// A second upload for a slow node may retry; waiting here would consume
-	// parser slots needed to admit unrelated nodes.
+	// A second upload for a busy node retries without queuing another batch.
 	unlock := s.nodeLocks.acquire(node, false)
 	if unlock == nil {
 		reply.ErrorCode = "overloaded"
@@ -219,9 +216,9 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	}()
 	// Decode happens outside the lock. A superseding session/settings exchange
 	// must not let this already-in-flight request mutate history afterward.
-	s.live.mu.Lock()
+	s.live.mu.RLock()
 	current := s.bindings[node]
-	s.live.mu.Unlock()
+	s.live.mu.RUnlock()
 	if current != b || b.session != session || b.generation != gen || b.slowUptime != slowUptime || !reflect.DeepEqual(b.settings, settings) || !b.expires.After(now) {
 		return reply, ErrTelemetrySession
 	}
@@ -278,9 +275,9 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 			return reply, err
 		}
 		if received.AcceptedCount > 0 {
-			s.live.mu.Lock()
+			s.live.mu.RLock()
 			notify = s.notify
-			s.live.mu.Unlock()
+			s.live.mu.RUnlock()
 		}
 		return received, nil
 	}
@@ -380,7 +377,7 @@ func (s *TelemetryIngress) LiveStatusWithDaily(node string, now time.Time, realt
 }
 
 func (s *TelemetryIngress) liveWithDaily(node string, now time.Time, cursor Cursor, realtime, summary, speedsOnly bool, daily *v1.TelemetryDailyTraffic) (TelemetryLiveSnapshot, error) {
-	s.live.mu.Lock()
+	s.live.mu.RLock()
 	entry := s.live.entries[node]
 	var applied *v1.TelemetrySettings
 	tcpProbe := true
@@ -388,7 +385,7 @@ func (s *TelemetryIngress) liveWithDaily(node string, now time.Time, cursor Curs
 		settings := binding.settings
 		applied, tcpProbe = &settings, binding.tcpProbe
 	}
-	s.live.mu.Unlock()
+	s.live.mu.RUnlock()
 	// Committed entries are immutable. Snapshot decoding and copying point
 	// values do not need to serialize against uploads or other readers.
 	out, err := entry.project(now, cursor, realtime, summary, speedsOnly)

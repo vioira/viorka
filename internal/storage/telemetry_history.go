@@ -115,7 +115,7 @@ func (s *Store) SaveTelemetryHistory(ctx context.Context, nodes []monitoring.Nod
 	if len(nodes) > monitoring.MaxNodes {
 		return errors.New("history node limit exceeded")
 	}
-	count, encoded := 0, 0
+	count, size := 0, 0
 	seen := map[string]bool{}
 	for _, node := range nodes {
 		if node.Node == "" || len(node.Node) > 128 || seen[node.Node] || len(node.Checkpoints) > 16 || len(node.Addresses) > 2 {
@@ -136,12 +136,9 @@ func (s *Store) SaveTelemetryHistory(ctx context.Context, nodes []monitoring.Nod
 		}
 		seen[node.Node] = true
 		count += len(node.Buckets) + len(node.TCPProbes)
-		data, err := json.Marshal(node)
-		if err != nil {
-			return err
-		}
-		encoded += len(data)
-		if len(data) > 4<<20 || encoded > historyTransactionBytes || count > 512 {
+		nodeBytes := node.EstimatedBytes()
+		size += nodeBytes
+		if nodeBytes > 4<<20 || size > historyTransactionBytes || count > 512 {
 			return errors.New("history transaction budget exceeded")
 		}
 		starts := map[int64]bool{}
@@ -347,7 +344,7 @@ func (s *Store) TelemetryHistory(ctx context.Context, node string, start, end, n
 	query := "SELECT " + historyColumns + ",'' AS replay FROM metrics_history_old" + where +
 		" UNION ALL SELECT " + historyColumns + ",'' FROM metrics_history" + where +
 		" UNION ALL SELECT " + replayColumns + ",payload FROM metrics_history_replay WHERE node_id=? AND chart_start>=? AND chart_start<? ORDER BY bucket_start,replay"
-	rows, err := s.db.QueryContext(ctx, query, node, from, until, node, from, until, node, from, until)
+	rows, err := s.historyReader().QueryContext(ctx, query, node, from, until, node, from, until, node, from, until)
 	if err != nil {
 		return nil, err
 	}
@@ -471,11 +468,7 @@ func (s *Store) RestoreTelemetryHistory(ctx context.Context, now time.Time) ([]m
 	out := make([]monitoring.NodeHistory, 0, len(nodes))
 	size := 0
 	for _, n := range nodes {
-		b, e := json.Marshal(n)
-		if e != nil {
-			return nil, e
-		}
-		size += len(b)
+		size += n.EstimatedBytes()
 		if size > 64<<20 {
 			return nil, errors.New("history restore memory budget exceeded")
 		}

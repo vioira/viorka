@@ -190,9 +190,12 @@ func maskPublishedCommand(ctx context.Context, tx *sql.Tx, target *engineTarget)
 	return storeQuotaMasks(ctx, tx, target.ID, target.Revision, saved, blocked)
 }
 
-// Run on the authenticated gateway claim, before the existing desired-state
-// reconciler dispatches. Reconnection automatically catches up after downtime.
-func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string, clock time.Time) error {
+type quotaMaskEngine struct {
+	id       string
+	revision int64
+}
+
+func quotaMaskEngines(ctx context.Context, tx *sql.Tx, node string) ([]quotaMaskEngine, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.desired_revision FROM engines e JOIN engine_targets t ON t.engine_id=e.id
 	WHERE e.node_id=? AND e.ownership='managed' AND e.status IN ('installed','running','stopped')
 	AND (e.name!='realm' OR (t.revision=e.observed_revision AND e.desired_revision=e.observed_revision AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=e.node_id AND n.relay_admission_capable=1)))
@@ -200,32 +203,43 @@ func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string
 	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
 	AND NOT EXISTS(SELECT 1 FROM engine_operations o JOIN tasks k ON k.id=o.task_id WHERE o.engine_id=e.id AND (o.active=1 OR k.state='queued'))`, node)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	type engine struct {
-		id       string
-		revision int64
-	}
-	var engines []engine
+	var engines []quotaMaskEngine
 	for rows.Next() {
-		var e engine
+		var e quotaMaskEngine
 		if err = rows.Scan(&e.id, &e.revision); err != nil {
 			rows.Close()
-			return err
+			return nil, err
 		}
 		engines = append(engines, e)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
+		return nil, err
+	}
+	return engines, nil
+}
+
+func quotaMasksForEngine(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (saved, blocked map[string]bool, err error) {
+	blocked, err = blockedQuotaServices(ctx, tx, engine, clock)
+	if err != nil {
+		return nil, nil, err
+	}
+	saved, err = savedQuotaMasks(ctx, tx, engine)
+	return saved, blocked, err
+}
+
+// Run on the authenticated gateway claim, before the existing desired-state
+// reconciler dispatches. Reconnection automatically catches up after downtime.
+func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string, clock time.Time) error {
+	engines, err := quotaMaskEngines(ctx, tx, node)
+	if err != nil {
 		return err
 	}
 	for _, e := range engines {
-		blocked, err := blockedQuotaServices(ctx, tx, e.id, clock)
-		if err != nil {
-			return err
-		}
-		saved, err := savedQuotaMasks(ctx, tx, e.id)
+		saved, blocked, err := quotaMasksForEngine(ctx, tx, e.id, clock)
 		if err != nil {
 			return err
 		}

@@ -60,10 +60,11 @@ func (s *Store) presenceDue(ctx context.Context, current time.Time) (bool, error
 	var oldest sql.NullString
 	var seconds int
 	var offline bool
-	if err := s.db.QueryRowContext(ctx, `SELECT
+	if err := s.reader().QueryRowContext(ctx, `SELECT
 		(SELECT coalesce(last_seen_at,'') FROM nodes WHERE state='online' ORDER BY last_seen_at NULLS FIRST LIMIT 1),
 		coalesce((SELECT heartbeat_timeout_seconds FROM system_settings WHERE id=1),60),
-		EXISTS(SELECT 1 FROM nodes WHERE state='offline' AND (outage_since IS NOT NULL OR offline_alert_since IS NOT NULL))`).Scan(&oldest, &seconds, &offline); err != nil {
+		(EXISTS(SELECT 1 FROM nodes WHERE state='offline' AND outage_since IS NOT NULL) OR
+		 EXISTS(SELECT 1 FROM nodes WHERE state='offline' AND offline_alert_since IS NOT NULL))`).Scan(&oldest, &seconds, &offline); err != nil {
 		return false, err
 	}
 	if oldest.Valid && oldest.String < at(current.Add(-time.Duration(seconds)*time.Second)) {
@@ -90,7 +91,7 @@ func (s *Store) presenceDue(ctx context.Context, current time.Time) (bool, error
 		}
 		_, from, args := dueOfflineRule(rule, current)
 		var due bool
-		if err := s.db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1"+from+")", args...).Scan(&due); err != nil {
+		if err := s.reader().QueryRowContext(ctx, "SELECT EXISTS(SELECT 1"+from+")", args...).Scan(&due); err != nil {
 			return false, err
 		}
 		if due {

@@ -64,7 +64,7 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 
 ### 2. Panel 侧公网探测（`internal/relayprobe`）
 
-- 后台 `RunRelayPublicProbes` 每秒扫描 `relay_public_probes`（30 秒持久租约，进程中断后自动重新领取），仅在对应 Realm 成功应用并运行时执行；也可通过 `POST /api/v1/relays/{id}/public-probe` 手动重测。
+- 后台 `RunRelayPublicProbes` 在引擎、任务、权限或恢复状态提交后重算可执行探测的最早到期时间。对应 Realm 成功应用并运行后，调度器按到期时间领取工作，使用 30 秒持久租约处理中断恢复。管理员也可通过 `POST /api/v1/relays/{id}/public-probe` 手动重测。
 - 运行中的线路每 24 小时自动复测一次。周期复测期间保留前次通过结果；网络或探测点异常时隔 15 分钟重试，连续 3 次失败后暂停订阅分发。授权撤销或映射变化立即阻断分发。暂停后仍按日复测。
 - **目标防 SSRF 授权**：公网端点须存在 `relay_public_bindings` 记录，且满足：
   - `port_allocations` 存在与线路传输协议匹配的公私端口映射；或

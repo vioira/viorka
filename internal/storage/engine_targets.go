@@ -25,6 +25,12 @@ type engineTarget struct {
 }
 
 func (s *Store) readTarget(ctx context.Context, q engineQuery, id string) (engineTarget, error) {
+	cache := cachedExportReads(ctx, q)
+	if cache != nil {
+		if t, ok := cache.targets[id]; ok {
+			return t, nil
+		}
+	}
 	t := engineTarget{ID: id}
 	var command, snapshot, credentials string
 	err := q.QueryRowContext(ctx, `SELECT e.node_id,t.revision,t.command_encrypted,t.public_snapshot,t.credential_encrypted,t.updated_by,t.sync_error FROM engine_targets t JOIN engines e ON e.id=t.engine_id WHERE t.engine_id=?`, id).Scan(&t.Node, &t.Revision, &command, &snapshot, &credentials, &t.Actor, &t.Error)
@@ -46,6 +52,9 @@ func (s *Store) readTarget(ctx context.Context, q engineQuery, id string) (engin
 		return t, err
 	}
 	err = json.Unmarshal([]byte(snapshot), &t.Draft)
+	if cache != nil && err == nil {
+		cache.targets[id] = t
+	}
 	return t, err
 }
 

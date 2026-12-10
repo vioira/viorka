@@ -64,14 +64,14 @@ func makeOverviewFastSample(sample *v1.TelemetryFast, settings v1.TelemetrySetti
 }
 
 func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime bool) OverviewMetric {
-	s.live.mu.Lock()
+	s.live.mu.RLock()
 	entry, cached := s.live.entries[node]
 	settings := entry.settings
 	binding := s.bindings[node]
 	if binding != nil {
 		settings = binding.settings
 	}
-	s.live.mu.Unlock()
+	s.live.mu.RUnlock()
 	var out OverviewMetric
 	if !cached && binding == nil {
 		return out

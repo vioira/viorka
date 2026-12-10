@@ -177,6 +177,9 @@ func (s *Store) DeleteSubscription(ctx context.Context, actor, id string, versio
 }
 
 func (s *Store) SubscriptionAccess(ctx context.Context, actor, id string) ([]subscription.Access, error) {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -190,6 +193,9 @@ func (s *Store) SubscriptionAccess(ctx context.Context, actor, id string) ([]sub
 }
 
 func (s *Store) ClearSubscriptionAccess(ctx context.Context, actor, id string) error {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err

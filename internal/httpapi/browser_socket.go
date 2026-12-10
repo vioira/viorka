@@ -41,6 +41,15 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
 	r = r.Clone(ctx)
+	actor := session.User.ID
+	var authEvent atomic.Uint64
+	type accessVersion struct{ store, event uint64 }
+	accessRevision := func() (accessVersion, bool) {
+		gen, ok := a.Auth.WebSessionGeneration(actor)
+		return accessVersion{gen, authEvent.Load()}, ok
+	}
+	var checkedRevision accessVersion
+	var validUntil time.Time
 	send := func(frame browserFrame) bool {
 		b, err := json.Marshal(frame)
 		if err != nil {
@@ -48,6 +57,9 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		}
 		writeCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
+		if rev, _ := accessRevision(); rev != checkedRevision || !time.Now().Before(session.ExpiresAt) {
+			return false
+		}
 		return conn.Write(writeCtx, websocket.MessageText, b) == nil
 	}
 	read := func(ctx context.Context) (browserMessage, error) {
@@ -79,6 +91,11 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	conn.SetReadLimit(engineDraftBodyLimit + (64 << 10))
 	cookie, _ := r.Cookie("viorka_session")
 	access := func() bool {
+		rev, cacheable := accessRevision()
+		now := time.Now()
+		if cacheable && rev == checkedRevision && now.Before(validUntil) && now.Before(session.ExpiresAt) {
+			return true
+		}
 		checkCtx, stop := context.WithTimeout(ctx, 5*time.Second)
 		defer stop()
 		current, err := a.Auth.Session(checkCtx, cookie.Value)
@@ -86,6 +103,10 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			conn.Close(websocket.StatusPolicyViolation, "会话已失效")
 			return false
 		}
+		if latest, _ := accessRevision(); rev != latest {
+			return false
+		}
+		checkedRevision, validUntil = rev, now.Add(3*time.Second)
 		session = current
 		return true
 	}
@@ -99,7 +120,6 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 		enabled, err := a.Settings.RealtimeUpdates(checkCtx)
 		return err == nil && enabled
 	}
-	actor := session.User.ID
 	admin := session.User.Role == "admin"
 	metrics := browserMetrics{a: a}
 	var overviewSignals browserOverviewSignals
@@ -125,6 +145,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			return interest != nil && interest.includes(c)
 		}
 		if c.Kind == "access" && (c.UserID == "" || c.UserID == actor) {
+			authEvent.Add(1)
 			overviewSignals.access.Store(true)
 		}
 		if c.Kind == "tcp_history" {
@@ -155,8 +176,9 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	sendOverview := func(initialOnly bool) bool {
 		// Invalidate as soon as a matching access change is published, even
 		// when the refresh tick wins the race with draining that event.
-		if overviewSignals.access.Swap(false) || overviewRole != session.User.Role {
+		if overviewSignals.access.Swap(false) || overviewRole != session.User.Role || overview.accessVersion != checkedRevision.store {
 			overview.reset()
+			overview.accessVersion = checkedRevision.store
 			overviewRole = session.User.Role
 		}
 		now := time.Now()
@@ -240,7 +262,11 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	// One bounded command worker leaves the stream reader and event writer free
 	// while a database request is in progress. Mutations are never replayed.
 	jobs := make(chan browserMessage, 16)
-	results := make(chan browserFrame, 16)
+	type commandResult struct {
+		frame  browserFrame
+		access accessVersion
+	}
+	results := make(chan commandResult, 16)
 	workerDone := make(chan struct{})
 	go func() {
 		defer close(workerDone)
@@ -249,9 +275,10 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			case <-ctx.Done():
 				return
 			case m := <-jobs:
+				rev, _ := accessRevision()
 				result := executeBrowserCommand(r, hello.CSRF, commands[m.Method], m)
 				select {
-				case results <- result:
+				case results <- commandResult{result, rev}:
 				case <-ctx.Done():
 					return
 				}
@@ -294,7 +321,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 				return
 			}
 		case result := <-results:
-			if !access() || !send(result) {
+			if !access() || (result.frame.Data != nil && result.access != checkedRevision) || !send(result.frame) {
 				return
 			}
 		case m := <-incoming:

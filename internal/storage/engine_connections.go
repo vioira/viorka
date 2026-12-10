@@ -57,6 +57,12 @@ func (s *Store) EngineConnections(ctx context.Context, actor, id string) ([]Engi
 // consistent and avoids opening a nested transaction on the single SQLite
 // connection. Its return value contains client credentials and is never a DTO.
 func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id string, requirePublishedEndpoint bool) ([]EngineConnection, error) {
+	cache := cachedExportReads(ctx, tx)
+	if cache != nil && actor == cache.owner && requirePublishedEndpoint {
+		if connections, ok := cache.connections[id]; ok {
+			return connections, nil
+		}
+	}
 	e, err := scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, id))
 	if err != nil {
 		return nil, err
@@ -202,6 +208,9 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 			return nil, err
 		}
 		connections = append(connections, EngineConnection{Listen: proxy.Endpoint{Host: service.ListenHost, Port: service.ListenPort}, ServiceID: service.ID, Name: service.Name, URL: u.String(), Revision: revision, RuntimeStatus: e.Status, ExternalConnectivity: "unverified"})
+	}
+	if cache != nil && actor == cache.owner && requirePublishedEndpoint {
+		cache.connections[id] = connections
 	}
 	return connections, nil
 }

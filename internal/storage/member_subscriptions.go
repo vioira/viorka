@@ -155,6 +155,9 @@ func (s *Store) DeleteMemberSubscription(ctx context.Context, actor, memberID st
 }
 
 func (s *Store) MemberSubscriptionAccess(ctx context.Context, actor, memberID string) ([]subscription.Access, error) {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -172,6 +175,9 @@ func (s *Store) MemberSubscriptionAccess(ctx context.Context, actor, memberID st
 }
 
 func (s *Store) ClearMemberSubscriptionAccess(ctx context.Context, actor, memberID string) error {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -256,10 +262,11 @@ func (s *Store) PortalGrantLink(ctx context.Context, token, engineID, serviceID,
 	case exportErr != nil:
 		result = "unavailable"
 	}
-	if err := recordSubscriptionAccessTx(ctx, tx, id, tokenHash, safeSubscriptionUserAgent(userAgent, token), "", linkAccessFormat, result); err != nil {
+	access := subscriptionAccessRecord{id, safeSubscriptionUserAgent(userAgent, token), "", linkAccessFormat, result, time.Now()}
+	if err := tx.Commit(); err != nil {
 		return "", err
 	}
-	if err := tx.Commit(); err != nil {
+	if err := s.enqueueSubscriptionAccess(ctx, access); err != nil {
 		return "", err
 	}
 	return link, exportErr

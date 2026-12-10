@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -20,29 +21,16 @@ import (
 // OpenPostgres uses path only for private local keys and recovery artifacts.
 // The connection URL is never used as a filename or included in errors.
 func OpenPostgres(ctx context.Context, connectionURL, path string) (*Store, error) {
-	u, err := url.Parse(connectionURL)
-	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
-		return nil, fmt.Errorf("invalid PostgreSQL connection configuration")
-	}
-	query := u.Query()
-	if query.Get("sslmode") == "" {
-		query.Set("sslmode", "verify-full")
-		u.RawQuery = query.Encode()
-	}
-	cfg, err := pgx.ParseConfig(u.String())
+	return OpenPostgresWithReader(ctx, connectionURL, "", path)
+}
+
+// A dedicated pool on the primary handles current, permission-sensitive reads.
+// Only historical monitoring queries may use a lagging replica.
+func OpenPostgresWithReader(ctx context.Context, connectionURL, replicaURL, path string) (*Store, error) {
+	db, err := postgresPool(connectionURL, false)
 	if err != nil {
-		return nil, fmt.Errorf("invalid PostgreSQL connection configuration")
+		return nil, err
 	}
-	cfg.ConnectTimeout = 5 * time.Second
-	cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
-	cfg.RuntimeParams["timezone"] = "UTC"
-	cfg.RuntimeParams["statement_timeout"] = "30000"
-	cfg.RuntimeParams["lock_timeout"] = "5000"
-	cfg.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
-	db := sql.OpenDB(postgresConnector{stdlib.GetConnector(*cfg)})
-	// Preserve the current single-Panel serialized transaction model.
-	db.SetMaxOpenConns(1)
-	db.SetMaxIdleConns(1)
 	success := false
 	defer func() {
 		if !success {
@@ -83,8 +71,83 @@ func OpenPostgres(ctx context.Context, connectionURL, path string) (*Store, erro
 	if err = s.backfillExportMetadata(ctx); err != nil {
 		return nil, fmt.Errorf("initialize export metadata: %w", err)
 	}
+	s.readPool, err = postgresPool(connectionURL, true)
+	if err != nil {
+		return nil, err
+	}
+	if replicaURL != "" {
+		s.historyPool, err = postgresPool(replicaURL, true)
+		if err == nil {
+			err = s.historyPool.PingContext(ctx)
+		}
+		if err != nil {
+			s.closeDatabases()
+			return nil, fmt.Errorf("connect PostgreSQL history reader: %w", err)
+		}
+	}
 	success = true
 	return s, nil
+}
+
+func postgresPool(connectionURL string, readOnly bool) (*sql.DB, error) {
+	u, err := url.Parse(connectionURL)
+	if err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
+		return nil, fmt.Errorf("invalid PostgreSQL connection configuration")
+	}
+	query := u.Query()
+	if query.Get("sslmode") == "" {
+		query.Set("sslmode", "verify-full")
+		u.RawQuery = query.Encode()
+	}
+	cfg, err := pgx.ParseConfig(u.String())
+	if err != nil {
+		return nil, fmt.Errorf("invalid PostgreSQL connection configuration")
+	}
+	cfg.ConnectTimeout = 5 * time.Second
+	// The writer runs multi-statement migrations and queries with untyped parameters.
+	cfg.DefaultQueryExecMode = pgx.QueryExecModeSimpleProtocol
+	if readOnly {
+		cfg.DefaultQueryExecMode = pgx.QueryExecModeCacheStatement
+		cfg.StatementCacheCapacity = 128
+		cfg.RuntimeParams["default_transaction_read_only"] = "on"
+	}
+	cfg.RuntimeParams["timezone"] = "UTC"
+	cfg.RuntimeParams["statement_timeout"] = "30000"
+	cfg.RuntimeParams["lock_timeout"] = "5000"
+	cfg.RuntimeParams["idle_in_transaction_session_timeout"] = "30000"
+	db := sql.OpenDB(postgresConnector{stdlib.GetConnector(*cfg)})
+	connections := 1
+	if readOnly {
+		connections = 4
+	}
+	db.SetMaxOpenConns(connections)
+	db.SetMaxIdleConns(connections)
+	return db, nil
+}
+
+func (s *Store) reader() *sql.DB {
+	if s.readPool != nil {
+		return s.readPool
+	}
+	return s.db
+}
+
+func (s *Store) historyReader() *sql.DB {
+	if s.historyPool != nil {
+		return s.historyPool
+	}
+	return s.reader()
+}
+
+func (s *Store) closeDatabases() error {
+	var err error
+	if s.historyPool != nil {
+		err = s.historyPool.Close()
+	}
+	if s.readPool != nil {
+		err = errors.Join(err, s.readPool.Close())
+	}
+	return errors.Join(err, s.db.Close())
 }
 
 func (s *Store) migratePostgres(ctx context.Context) error {

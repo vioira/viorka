@@ -11,17 +11,6 @@ import (
 
 const subscriptionFetchWindow = 24 * time.Hour
 
-func recordSubscriptionFetchTx(ctx context.Context, tx *sql.Tx, format string, accessed time.Time) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO subscription_fetch_counts(accessed_at,format,successes) VALUES(?,?,1)
-		ON CONFLICT(accessed_at,format) DO UPDATE SET successes=subscription_fetch_counts.successes+1`, accessed.Unix(), format); err != nil {
-		return err
-	}
-	// A UTC second and format identify a bucket. Prune through the same second
-	// excluded by the read window, keeping a bounded number of aggregate rows.
-	_, err := tx.ExecContext(ctx, `DELETE FROM subscription_fetch_counts WHERE accessed_at<=?`, accessed.Add(-subscriptionFetchWindow).Unix())
-	return err
-}
-
 func (s *Store) overviewSubscriptionFetches(ctx context.Context, now time.Time, out *inventory.Overview, summary *inventory.OverviewMemberSummary) error {
 	since := now.Add(-subscriptionFetchWindow).Unix()
 	rows, err := s.db.QueryContext(ctx, `SELECT w.complete_since,c.format,coalesce(c.fetches,0),coalesce(c.first_at,0)

@@ -357,7 +357,7 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 	}))
 	routes.handle("GET /api/v1/subscription-links/{token}", "downloadSubscription", "", 200, nil, nil, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")
-		w.Header().Add("Vary", "Accept, Sec-Fetch-Mode, Sec-Fetch-Dest")
+		w.Header().Add("Vary", "Accept, Sec-Fetch-Mode, Sec-Fetch-Dest, User-Agent")
 		repo, ok := repository(w)
 		if !ok || !a.allowSubscription(w, r, repo) {
 			return
@@ -397,6 +397,11 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		setProfileHeaders(w.Header(), result.Profile, token)
 		w.Header().Set("Content-Type", result.ContentType)
 		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("ETag", result.ETag)
+		if subscriptionNotModified(r.Header.Values("If-None-Match"), result.ETag) {
+			w.WriteHeader(http.StatusNotModified)
+			return
+		}
 		w.WriteHeader(200)
 		_, _ = w.Write(result.Body)
 	})
@@ -442,6 +447,40 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		}
 		writeJSON(w, 200, portal)
 	})
+}
+
+// Download validators are quoted hex digests. Compare complete entity tags,
+// allowing weak validators and commas inside opaque tags.
+func subscriptionNotModified(values []string, current string) bool {
+	for _, line := range values {
+		for {
+			line = strings.TrimSpace(line)
+			if line == "*" {
+				return true
+			}
+			line = strings.TrimPrefix(line, "W/")
+			if !strings.HasPrefix(line, `"`) {
+				break
+			}
+			end := strings.IndexByte(line[1:], '"')
+			if end < 0 {
+				break
+			}
+			tag := line[:end+2]
+			line = strings.TrimSpace(line[end+2:])
+			if line != "" && line[0] != ',' {
+				break
+			}
+			if tag == current {
+				return true
+			}
+			if line == "" {
+				break
+			}
+			line = line[1:]
+		}
+	}
+	return false
 }
 
 func setProfileHeaders(h http.Header, p subscription.Profile, token string) {

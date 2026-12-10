@@ -61,6 +61,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/version
 | `VIORKA_DATABASE_DRIVER` | `sqlite` | 数据库驱动：`sqlite` 或 `postgres` |
 | `VIORKA_DATABASE` | `data/viorka.db` | SQLite 路径；PostgreSQL 模式下作为 `.engine-key`、`.backups/` 等本地文件前缀 |
 | `VIORKA_DATABASE_URL` | 空 | PostgreSQL 16+ 连接 URL（仅 `postgres` 驱动允许） |
+| `VIORKA_DATABASE_READ_URL` | 空 | 可选 PostgreSQL 历史遥测只读副本 URL，与主库使用同一数据库和 schema |
 | `VIORKA_WEB_DIR` | `web/dist` | Go 托管的静态 Web 目录 |
 | `VIORKA_ADMIN_USERNAME` | `admin` | 初始管理员用户名（最长 64 字节） |
 | `VIORKA_ADMIN_PASSWORD_FILE` | 空 | 可选初始管理员密码文件路径 |
@@ -95,7 +96,7 @@ VIORKA_DATABASE=data/viorka.db
 ```
 
 - 服务端要求 PostgreSQL 版本 `>= 16`，未指定 `sslmode` 时默认使用 `verify-full`。
-- 仍为**单 Panel 进程**模型，连接池固定为单连接（`MaxOpenConns=1`）。
+- 仍为**单 Panel 进程**模型，写池为 1 个连接，独立的主库只读池最多 4 个连接。配置历史遥测副本时另建最多 4 个连接的只读池。
 - `VIORKA_DATABASE` 在 PostgreSQL 模式下仍用于定位本地私有文件：`<prefix>.engine-key`、`<prefix>.backups/`、`<prefix>.initial-password-*` 与恢复前副本，部署时须持久化对应目录。
 
 ## 批量自动注册与节点改名

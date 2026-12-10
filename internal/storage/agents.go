@@ -7,7 +7,9 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
+	"hash/maphash"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
@@ -175,7 +177,18 @@ func (s *Store) RotateAgentSession(ctx context.Context, node, previous, next str
 	if n != 1 {
 		return auth.ErrUnauthorized
 	}
-	return tx.Commit()
+	return s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: node, AgentSessionChanged: true})
+}
+
+var agentSessionSeed = maphash.MakeSeed()
+
+// Shards bound memory without retaining node IDs or credentials. A collision
+// only causes another connection to recheck its own bearer on the primary.
+func (s *Store) agentSessionGeneration(node string) *atomic.Uint64 {
+	return &s.agentSessionGenerations[maphash.String(agentSessionSeed, node)%uint64(len(s.agentSessionGenerations))]
+}
+func (s *Store) AgentSessionGeneration(node string) uint64 {
+	return s.agentSessionGeneration(node).Load()
 }
 
 func (s *Store) AgentSession(ctx context.Context, hash string) (string, time.Time, error) {

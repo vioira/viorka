@@ -22,7 +22,7 @@
 
 ## 1. 当前实现与边界
 
-- **后端**：Go `1.26` 模块化单体（见 `go.mod`），标准库 HTTP、`coder/websocket`、Huma v2（仅作 OpenAPI 3.1 元数据生成，不替代运行时校验）、`modernc.org/sqlite` 与 `pgx/v5`（PostgreSQL 16+）。两种数据库均按**单 Panel 进程**、单连接（`MaxOpenConns=1`）运行。
+- **后端**：Go `1.26` 模块化单体（见 `go.mod`），标准库 HTTP、`coder/websocket`、Huma v2（仅作 OpenAPI 3.1 元数据生成，不替代运行时校验）、`modernc.org/sqlite` 与 `pgx/v5`（PostgreSQL 16+）。两种数据库均按**单 Panel 进程**、单写连接运行。PostgreSQL 另设最多 4 个连接的主库只读池，可选历史遥测只读副本。
 - **前端**：React 19 + TypeScript strict + Vite 8 + React Router 8 + Tailwind CSS 4 + Arc UI（`@uiarc`）+ Ky + Vitest + Biome（pnpm 11）。Go 从 `VIORKA_WEB_DIR`（默认 `web/dist`）直接托管静态构建产物，不嵌入二进制。
 - **核心模块**：`cmd/{server,openapi}`、`internal/{app,httpapi,auth,inventory,gateway,monitoring,proxy,subscription,alerts,agentupdate,relayprobe,scheduler,settings,audit,realtime,storage}`、`internal/platform/{config,geoip,exchange}`、`protocol/v1`、`migrations/`。
 - **当前能力基线**（以 `protocol/v1` 为准）：Envelope `1.0`、引擎 `engine.manage.v9`（sing-box 1.x 自 1.14.5、Xray 26.x 自 26.10.31、Realm 2.x 自 2.9.6）+ `engine.recovery.v1` / `engine.endpoints.v1` / `engine.outbound.shadowsocks.v1` / `engine.inbound.shadowsocks.v1` / `engine.inbound.socks5.v1` / `engine.inbound.http.v1` / `engine.inbound.hysteria2.v1` / `engine.inbound.tuic.v1` / `engine.relay.probe.v1` / `engine.relay.udp.v1` / `engine.relay.admission.v1` / `engine.user.xray.v1`、监控 `node.telemetry.v3` + `node.tcp_probe.v2` + `node.traffic.daily.v1` + `node.uptime.slow.v1` + `node.resources.v1`、自更新 `agent.update.v1`、地址迁移 `panel.origin.v1`、浏览器 WS `viorka.browser.v1`。

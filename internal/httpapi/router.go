@@ -64,10 +64,16 @@ type Dependencies struct {
 	Shutdown       context.Context
 }
 type api struct {
-	turnstileClient *http.Client
-	probeSlots      chan struct{}
-	status          statusCache
-	overviewCache   overviewLiveCache
+	turnstileClient      *http.Client
+	probeSlots           chan struct{}
+	status               statusCache
+	overviewCache        overviewLiveCache
+	browserStats         browserSnapshots[overviewActor, inventory.Overview]
+	browserTraffic       browserSnapshots[string, inventory.OverviewTraffic]
+	browserTrafficQuotas browserSnapshots[string, inventory.OverviewTraffic]
+	taskSummaries        browserSnapshots[struct{}, scheduler.Summary]
+	metricSummaries      browserSnapshots[string, map[string]monitoring.MetricSummary]
+	metricDetails        browserSnapshots[metricSnapshotKey, monitoring.LiveSnapshot]
 	Dependencies
 	originMu           sync.RWMutex
 	limitMu            sync.Mutex

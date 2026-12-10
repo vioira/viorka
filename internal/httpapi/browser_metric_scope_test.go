@@ -82,3 +82,26 @@ func TestVisibleMetricScopeValidation(t *testing.T) {
 		t.Fatal(q, err)
 	}
 }
+
+func TestSharedMetricSummariesReuseSameNodeSet(t *testing.T) {
+	f := setup(t, "admin")
+	first, _ := f.enroll()
+	second, _ := f.enroll()
+	daily := &countedDailyReads{DailyTrafficRepository: f.store}
+	ingress := monitoring.NewTelemetryIngress(nil)
+	ingress.ConfigureDailyTraffic(daily)
+	f.gate.ConfigureTelemetry(ingress)
+	a := &api{Dependencies: Dependencies{Nodes: f.store, Gateway: f.gate, Events: f.store.Events()}}
+	for _, ids := range [][]string{{first, second}, {second, first}} {
+		if _, err := a.sharedMetricSummaries(t.Context(), ids); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(daily.reads) != 1 {
+		t.Fatalf("read same scope %d times", len(daily.reads))
+	}
+	a.Events.Publish(realtime.Change{Kind: "metrics", NodeID: first})
+	if _, err := a.sharedMetricSummaries(t.Context(), []string{first, second}); err != nil || len(daily.reads) != 2 {
+		t.Fatal("stale scope", err)
+	}
+}

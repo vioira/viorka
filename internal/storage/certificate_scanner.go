@@ -84,7 +84,7 @@ func (s *Store) scannerSettings(ctx context.Context, q engineQuery) (proxy.Certi
 	return out, last, err
 }
 func (s *Store) CertificateScanner(ctx context.Context, actor string) (proxy.CertificateScannerStatus, error) {
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return proxy.CertificateScannerStatus{}, err
 	}
@@ -115,23 +115,29 @@ func (s *Store) CertificateScanner(ctx context.Context, actor string) (proxy.Cer
 	if err != nil {
 		return out, err
 	}
-	for i := range out.RecentRuns {
-		r := &out.RecentRuns[i]
-		rows, err = tx.QueryContext(ctx, `SELECT source_dir_key,coalesce(certificate_id,''),outcome,version,leaf_sha256,error_code,error_message FROM certificate_scan_items WHERE run_id=? ORDER BY source_dir_key`, r.ID)
+	if len(out.RecentRuns) > 0 {
+		runs := make(map[string]*proxy.CertificateScanRun, len(out.RecentRuns))
+		ids := make([]any, 0, len(out.RecentRuns))
+		for i := range out.RecentRuns {
+			run := &out.RecentRuns[i]
+			runs[run.ID] = run
+			ids = append(ids, run.ID)
+		}
+		rows, err = tx.QueryContext(ctx, `SELECT run_id,source_dir_key,coalesce(certificate_id,''),outcome,version,leaf_sha256,error_code,error_message
+			FROM certificate_scan_items WHERE run_id IN (`+placeholders(len(ids))+`) ORDER BY run_id,source_dir_key`, ids...)
 		if err != nil {
 			return out, err
 		}
+		defer rows.Close()
 		for rows.Next() {
+			var id string
 			var item proxy.CertificateScanItem
-			if err = rows.Scan(&item.SourceDirKey, &item.CertificateID, &item.Outcome, &item.Version, &item.LeafSHA256, &item.ErrorCode, &item.ErrorMessage); err != nil {
-				rows.Close()
+			if err = rows.Scan(&id, &item.SourceDirKey, &item.CertificateID, &item.Outcome, &item.Version, &item.LeafSHA256, &item.ErrorCode, &item.ErrorMessage); err != nil {
 				return out, err
 			}
-			r.Items = append(r.Items, item)
+			runs[id].Items = append(runs[id].Items, item)
 		}
-		err = rows.Err()
-		rows.Close()
-		if err != nil {
+		if err = rows.Err(); err != nil {
 			return out, err
 		}
 	}

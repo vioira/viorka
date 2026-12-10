@@ -105,6 +105,16 @@ func (a *Agents) Session(ctx context.Context, id, signature string) (AgentSessio
 	}, Hash(v.Token), v.ExpiresAt)
 	return v, err
 }
+
+// SessionGeneration is available when all session mutations invalidate active
+// connections synchronously. Other repositories require a fresh credential read.
+func (a *Agents) SessionGeneration(node string) (uint64, bool) {
+	source, ok := a.repo.(interface{ AgentSessionGeneration(string) uint64 })
+	if !ok {
+		return 0, false
+	}
+	return source.AgentSessionGeneration(node), true
+}
 func (a *Agents) Authenticate(ctx context.Context, token string) (string, time.Time, error) {
 	if len(token) != 64 {
 		return "", time.Time{}, ErrUnauthorized

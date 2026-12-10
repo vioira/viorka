@@ -9,6 +9,8 @@ import (
 	auditlog "github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/realtime"
+	"hash/maphash"
+	"sync/atomic"
 	"time"
 )
 
@@ -67,6 +69,16 @@ func (s *Store) SaveSession(ctx context.Context, hash string, v auth.Session) er
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "access", UserID: v.User.ID})
 }
+func (s *Store) webSessionGeneration(actor string) *atomic.Uint64 {
+	return &s.webSessionGenerations[maphash.String(webSessionSeed, actor)%uint64(len(s.webSessionGenerations))]
+}
+
+var webSessionSeed = maphash.MakeSeed()
+
+func (s *Store) WebSessionGeneration(actor string) uint64 {
+	return s.webSessionGeneration(actor).Load()
+}
+
 func (s *Store) Session(ctx context.Context, hash string) (auth.Session, error) {
 	var v auth.Session
 	var expiry string

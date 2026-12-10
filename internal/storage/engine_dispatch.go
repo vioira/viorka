@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"maps"
 	"slices"
 	"time"
 
@@ -55,7 +56,56 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 	})
 }
 
+// Claims can create work from desired state even when the task queue is empty.
+// Match queued or due work conservatively, then repeat the authoritative checks
+// under the existing write lock. Quota expiry also advances without an event.
+func (s *Store) engineWorkPending(ctx context.Context, node string, caps engineSessionCapabilities) (bool, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	clock := time.Now()
+	stamp := at(clock)
+	var pending bool
+	err = tx.QueryRowContext(ctx, `WITH local_engines AS (SELECT id,observed_revision,name,singbox_metering FROM engines WHERE node_id=?)
+	SELECT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND task_type LIKE 'engine.%' AND state IN ('queued','dispatched','accepted') AND (lease_until IS NULL OR lease_until<=?))
+	OR EXISTS(SELECT 1 FROM local_engines e JOIN engine_targets t ON t.engine_id=e.id WHERE t.revision>e.observed_revision AND t.sync_error='')
+	OR EXISTS(SELECT 1 FROM local_engines e JOIN subscription_restore_engines r ON r.engine_id=e.id WHERE r.reason!='restore' AND r.state='pending' AND r.task_id='')
+	OR EXISTS(SELECT 1 FROM local_engines e JOIN shared_user_grants g ON g.engine_id=e.id WHERE g.restore_pending=0 AND (
+	 (e.name='xray' AND ?=1 AND g.next_check<=? AND (g.linked=1 OR g.observed_present=1 OR g.observed_version!=g.version))
+	 OR (e.name='sing-box' AND ?=1 AND e.singbox_metering=1 AND
+	    (g.version!=g.observed_version OR g.desired_present!=g.observed_present OR
+	     ((g.linked=1 OR g.observed_present=1 OR g.desired_present=1) AND (g.next_check<=? OR g.observed_revision!=e.observed_revision))))))
+	OR (?=1 AND EXISTS(SELECT 1 FROM local_engines e JOIN shared_recovery_scans z ON z.engine_id=e.id WHERE z.next_check<=?
+	     AND (z.state='scanning' OR z.base_revision!=e.observed_revision OR EXISTS(SELECT 1 FROM shared_recovery_orphans o WHERE o.engine_id=e.id AND o.revoking=1))))
+	OR (?=1 AND (EXISTS(SELECT 1 FROM local_engines e JOIN singbox_user_jobs j ON j.engine_id=e.id WHERE j.action='sync' AND j.reconciled=0 AND j.next_check<=?)
+	     OR EXISTS(SELECT 1 FROM local_engines e JOIN singbox_grant_meters m ON m.engine_id=e.id WHERE ((m.retired=1 AND m.final=0) OR (m.final=1 AND m.settled=0))
+	       AND NOT EXISTS(SELECT 1 FROM singbox_meter_collection c WHERE c.engine_id=e.id AND c.next_check>?))))`,
+		node, node, stamp, caps.sharedUsers, stamp, caps.singboxUsers, stamp, caps.sharedUsers, stamp, caps.singboxUsers, stamp, stamp).Scan(&pending)
+	if err != nil || pending {
+		return pending, err
+	}
+	engines, err := quotaMaskEngines(ctx, tx, node)
+	if err != nil {
+		return false, err
+	}
+	for _, e := range engines {
+		saved, blocked, err := quotaMasksForEngine(ctx, tx, e.id, clock)
+		if err != nil {
+			return false, err
+		}
+		if !maps.Equal(saved, blocked) {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 func (s *Store) claimEngine(ctx context.Context, node string, caps engineSessionCapabilities) (*v1.TaskDispatch, error) {
+	if pending, err := s.engineWorkPending(ctx, node, caps); err != nil || !pending {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err

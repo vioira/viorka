@@ -61,10 +61,13 @@ func TestOverviewSubscriptionFetchCounts(t *testing.T) {
 		if _, err = s.FetchSubscription(ctx, token, "test", format); err != nil {
 			t.Fatal(err)
 		}
-		changes, reset := updates.Drain()
-		if reset || len(changes) != 1 || changes[0] != (realtime.Change{Kind: "subscription.access"}) {
-			t.Fatalf("download %d did not publish an anonymous invalidation: %+v", i, changes)
-		}
+	}
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		t.Fatal(err)
+	}
+	changes, reset := updates.Drain()
+	if reset || len(changes) != 1 || changes[0] != (realtime.Change{Kind: "subscription.access"}) {
+		t.Fatal("missing batched download invalidation", changes)
 	}
 	for range 20 {
 		if _, err = s.FetchSubscription(ctx, token, "unrecognized", ""); !errors.Is(err, subscription.ErrUnsupported) {
@@ -183,6 +186,8 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		ALTER TABLE engine_operations DROP COLUMN requires_engine_musl;
 		ALTER TABLE relay_public_probes DROP COLUMN refresh_failures;
 		DROP INDEX tasks_active_deadline; DROP INDEX tasks_terminal_pruning;
+		DROP INDEX tasks_created_id; DROP INDEX tasks_state_created_id; DROP INDEX nodes_online_seen; DROP INDEX audit_logs_created_id;
+		CREATE INDEX idx_audit_logs_created ON audit_logs(created_at);
 		DELETE FROM schema_migrations WHERE version>='0014_subscription_fetch_counts.up.sql';
 		INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','fixture'),('member','member',NULL,'member','fixture');
 		INSERT INTO nodes(id,name,kind,state,created_at) VALUES('old-node','旧节点','vps','offline','fixture');

@@ -49,6 +49,9 @@ func (s *Store) MemberPortal(ctx context.Context, token string) (auth.MemberPort
 	if !subscription.ValidToken(token) {
 		return out, subscription.ErrNotFound
 	}
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return auth.MemberPortal{}, err
+	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err

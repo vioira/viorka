@@ -4,7 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"log/slog"
+
 	"net/netip"
 	"strings"
 	"time"
@@ -138,6 +138,22 @@ func publicProbeTarget(ctx context.Context, tx *sql.Tx, route, node string, revi
 	return target, rows.Err()
 }
 
+const eligiblePublicProbe = ` FROM relay_public_probes q JOIN relay_routes r ON r.id=q.route_id AND r.target_revision=q.revision AND r.verify_after=q.epoch
+ JOIN engines e ON e.id=r.engine_id JOIN relay_publications p ON p.route_id=r.id AND p.revision=q.revision JOIN tasks t ON t.id=p.task_id
+ WHERE r.deleted=0 AND r.stopped_at='' AND p.operation='publish'
+ AND e.ownership='managed' AND e.name='realm' AND t.state='succeeded' AND (json_extract(t.result_json,'$.engine.status')='running' OR r.quota_apply_revision>q.revision)
+ AND r.quota_apply_revision<=e.observed_revision AND NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id)
+ AND e.observed_revision>=q.revision AND e.last_absent_revision<q.revision AND e.status='running'`
+
+func (s *Store) nextPublicProbe(ctx context.Context) (time.Time, error) {
+	var due sql.NullString
+	err := s.reader().QueryRowContext(ctx, `SELECT min(q.due_at)`+eligiblePublicProbe).Scan(&due)
+	if err != nil || !due.Valid {
+		return time.Time{}, err
+	}
+	return time.Parse(time.RFC3339Nano, due.String)
+}
+
 func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -146,12 +162,7 @@ func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
 	defer tx.Rollback()
 	j := publicProbeJob{lease: auth.Random()}
 	err = tx.QueryRowContext(ctx, `SELECT q.route_id,q.revision,q.epoch,q.check_id,q.requested_by,e.node_id,e.id,q.state,q.refresh_failures
- FROM relay_public_probes q JOIN relay_routes r ON r.id=q.route_id AND r.target_revision=q.revision AND r.verify_after=q.epoch
- JOIN engines e ON e.id=r.engine_id JOIN relay_publications p ON p.route_id=r.id AND p.revision=q.revision JOIN tasks t ON t.id=p.task_id
- WHERE q.due_at<=? AND r.deleted=0 AND r.stopped_at='' AND p.operation='publish'
- AND e.ownership='managed' AND e.name='realm' AND t.state='succeeded' AND (json_extract(t.result_json,'$.engine.status')='running' OR r.quota_apply_revision>q.revision)
- AND r.quota_apply_revision<=e.observed_revision AND NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id)
- AND e.observed_revision>=q.revision AND e.last_absent_revision<q.revision AND e.status='running'
+`+eligiblePublicProbe+` AND q.due_at<=?
  ORDER BY q.due_at,q.route_id LIMIT 1`, now()).Scan(&j.route, &j.revision, &j.epoch, &j.checkID, &j.actor, &j.node, &j.engine, &j.previousState, &j.failures)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -267,28 +278,22 @@ func (s *Store) storePublicResult(ctx context.Context, tx *sql.Tx, j publicProbe
 func (s *Store) RunRelayPublicProbes(ctx context.Context, checker *relayprobe.Checker) {
 	// A single worker bounds outbound concurrency and holds no SQL connection
 	// across DNS or TCP. The durable lease makes interruption recoverable.
-	tick := time.NewTicker(time.Second)
-	defer tick.Stop()
-	for ctx.Err() == nil {
+	relevant := func(c realtime.Change) bool {
+		return c.Kind == "engines" || c.Kind == "tasks" || c.Kind == "access" || c.Kind == "recovery"
+	}
+	s.runDueJobs(ctx, "relay public probes", relevant, s.nextPublicProbe, func(ctx context.Context) error {
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		j, err := s.claimPublicProbe(work)
 		cancel()
-		if err == nil && j != nil {
-			result := checker.Check(ctx, j.target)
-			if ctx.Err() != nil {
-				return
-			}
-			work, cancel = context.WithTimeout(ctx, 5*time.Second)
-			err = s.finishPublicProbe(work, *j, result)
-			cancel()
+		if err != nil || j == nil {
+			return err
 		}
-		if err != nil && ctx.Err() == nil {
-			slog.Error("relay public probe storage failed", "error", err)
+		result := checker.Check(ctx, j.target)
+		if err := ctx.Err(); err != nil {
+			return err
 		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-tick.C:
-		}
-	}
+		work, cancel = context.WithTimeout(ctx, 5*time.Second)
+		defer cancel()
+		return s.finishPublicProbe(work, *j, result)
+	})
 }

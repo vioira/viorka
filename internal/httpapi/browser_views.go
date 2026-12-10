@@ -134,7 +134,7 @@ func (views browserViews) send(a *api, r *http.Request, csrf string, commands ma
 			method = "listTasks"
 			params.Query = map[string]string{"state": v.State, "after": v.After, "limit": "50"}
 		case "task_summary":
-			if !v.sendSummary(r.Context(), a.Tasks, send, now) {
+			if !v.sendSummary(r.Context(), a, send, now) {
 				return false
 			}
 			continue
@@ -233,16 +233,19 @@ func hasTrendSamples(h MetricTrendHistory) bool {
 	return false
 }
 
-func (v *activeBrowserView) sendSummary(ctx context.Context, tasks *scheduler.Service, send func(browserFrame) bool, now time.Time) bool {
+func (v *activeBrowserView) sendSummary(ctx context.Context, a *api, send func(browserFrame) bool, now time.Time) bool {
 	v.next = now.Add(5 * time.Second)
 	frame := browserFrame{Type: "event", Event: "task_summary_error", Generation: v.Generation, Status: 503, Data: ErrorResponse{Code: "summary_unavailable", Message: "任务统计读取失败，请刷新重试"}}
-	if tasks == nil {
+	if a.Tasks == nil {
 		v.summary = nil
 		return send(frame)
 	}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	value, err := tasks.Summary(ctx)
+	value, err := a.taskSummaries.read(ctx, struct{}{}, a.Events.TaskVersion(), now, func() (scheduler.Summary, time.Time, error) {
+		summary, err := a.Tasks.Summary(ctx)
+		return summary, summary.NextChange, err
+	})
 	if err != nil {
 		v.summary = nil
 		return send(frame)

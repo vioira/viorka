@@ -72,7 +72,7 @@ func NewTelemetryRecorder(ctx context.Context, repo TelemetryRepository, now tim
 		if _, ok := r.nodes[n.Node]; ok || len(r.nodes) >= MaxNodes {
 			return nil, ErrTelemetryOverloaded
 		}
-		size := historyMemory(n)
+		size := n.EstimatedBytes()
 		r.bytes += size
 		if r.bytes > telemetryPendingBudget {
 			return nil, ErrTelemetryOverloaded
@@ -87,21 +87,35 @@ func NewTelemetryRecorder(ctx context.Context, repo TelemetryRepository, now tim
 	}
 	return r, nil
 }
-func historyMemory(n NodeHistory) int {
+
+// EstimatedBytes accounts for a complete history snapshot, including pointer
+// targets and variable-sized strings. Recorder and storage share this budget.
+func (n NodeHistory) EstimatedBytes() int {
 	// Conservative allocation accounting, including pointer targets, slice spare
 	// capacity and strings. Pending copies are separately capped by flush budgets.
-	size := 1024 + 2*len(n.Node) + len(n.Checkpoints)*512
+	size := 1024 + 2*len(n.Node)
+	for _, checkpoint := range n.Checkpoints {
+		size += 128 + 2*(len(checkpoint.RunID)+len(checkpoint.Group))
+	}
 	for _, b := range n.Buckets {
-		size += 2048 + 2*(len(b.Node)+len(b.FilterRevision)+len(b.TrafficFilterRevision))
+		size += 2048 + len(b.Recovered)*2048 + 2*(len(b.Node)+len(b.Semantics)+len(b.FilterRevision)+len(b.TrafficFilterRevision))
 	}
 	if n.System != nil {
 		size += 1024 + 2*(len(n.System.OSID)+len(n.System.OSName)+len(n.System.OSVersion))
 	}
-	size += len(n.Addresses) * 256
+	for _, address := range n.Addresses {
+		size += 256 + 2*len(address.Address)
+	}
 	for _, p := range n.TCPProbes {
 		size += 512
 		for _, target := range p.Targets {
-			size += 128 + 2*len(target.Target)
+			size += 128
+			if target != nil {
+				size += 2 * len(target.Target)
+			}
+		}
+		for target := range p.Extrema {
+			size += 128 + 2*len(target)
 		}
 	}
 	return size
@@ -130,7 +144,7 @@ func (r *TelemetryRecorder) BindRun(node, run string, now time.Time) error {
 			return ErrTelemetryOverloaded
 		}
 		n = &telemetryNode{data: NodeHistory{Node: node}}
-		n.bytes = historyMemory(n.data)
+		n.bytes = n.data.EstimatedBytes()
 		r.bytes += n.bytes
 		r.nodes[node] = n
 	}
@@ -276,7 +290,7 @@ func (r *TelemetryRecorder) accept(batch v1.TelemetryBatch, now time.Time, repor
 			}
 		}
 	}
-	size := historyMemory(next)
+	size := next.EstimatedBytes()
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.bytes-n.bytes+size > telemetryPendingBudget || size > 4<<20 || len(next.TCPProbes) > 256 {
@@ -330,7 +344,7 @@ func (r *TelemetryRecorder) discardCommittedTCP(n *telemetryNode) {
 	kept := slices.DeleteFunc(points, func(p TCPHistoryPoint) bool { return p.recorderVersion <= n.persistedVersion })
 	if len(kept) != len(points) {
 		n.data.TCPProbes = append([]TCPHistoryPoint(nil), kept...)
-		size := historyMemory(n.data)
+		size := n.data.EstimatedBytes()
 		r.bytes += size - n.bytes
 		n.bytes = size
 	}
@@ -394,7 +408,7 @@ func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool
 				kept = append(kept, b)
 			}
 			n.data.Buckets = kept
-			updated := historyMemory(n.data)
+			updated := n.data.EstimatedBytes()
 			r.bytes += updated - n.bytes
 			n.bytes = updated
 			if !n.dirty {
@@ -409,7 +423,7 @@ func (r *TelemetryRecorder) Flush(ctx context.Context, now time.Time, force bool
 				}
 			}
 			cost := len(snapshot.Buckets) + len(snapshot.TCPProbes)
-			bytes := historyMemory(snapshot)
+			bytes := snapshot.EstimatedBytes()
 			if count+cost > 512 || size+bytes > 8<<20 {
 				more = true
 				continue

@@ -49,6 +49,8 @@ go test -race ./...
 VIORKA_TEST_POSTGRES="postgresql://user:pass@127.0.0.1:5432/viorka_test?sslmode=disable" go test -race ./internal/storage/...
 ```
 
+同时设置 `VIORKA_TEST_POSTGRES_REPLICA` 为该测试库物理流复制副本的 URL，可验证主库连接全部占用时仍能从副本读取已回放的遥测数据。
+
 ### 3. 前端验证（`web/`）
 
 ```bash

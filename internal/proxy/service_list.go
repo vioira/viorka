@@ -95,6 +95,10 @@ type ServiceList struct {
 	ManagedRelayCount int               `json:"managed_relay_count"`
 }
 
+func ServiceDraftChanged(svc Service, published *Service) bool {
+	return published == nil || !reflect.DeepEqual(svc, *published)
+}
+
 func DescribeService(node ServiceNode, e Engine, svc Service, published *Service, presetName, protocol string) ServiceListItem {
 	r := ServiceListItem{
 		ID: e.ID + "/" + svc.ID, Node: node, Service: svc, PresetName: presetName, Protocol: protocol,
@@ -120,7 +124,7 @@ func DescribeService(node ServiceNode, e Engine, svc Service, published *Service
 			r.Runtime = e.Status
 		}
 	}
-	r.DraftChanged = published == nil || !reflect.DeepEqual(svc, *published)
+	r.DraftChanged = ServiceDraftChanged(svc, published)
 	switch {
 	case svc.PendingDelete:
 		r.Configuration = "pending_delete"

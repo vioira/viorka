@@ -86,6 +86,39 @@ func TestOverviewTrafficRankingRefreshesOnRelevantTelemetryAndExpiry(t *testing.
 	}
 }
 
+func TestOverviewTrafficQuotaSharedAcrossSubscribers(t *testing.T) {
+	now := time.Now()
+	repo := &countingOverview{top: []inventory.OverviewTrafficNode{{NodeID: "ranked", RX: "20"}}}
+	a := &api{Dependencies: Dependencies{Nodes: repo, Events: realtime.New()}}
+	subscribers := make([]browserOverview, 12)
+	for i := range subscribers {
+		o := &subscribers[i]
+		r := "week"
+		if i%2 == 1 {
+			r = "month"
+		}
+		if !o.set(&browserOverviewSubscription{Generation: 1, TrafficGeneration: 1, Range: r, Timezone: "UTC"}) {
+			t.Fatal("subscribe failed")
+		}
+		data, err := o.readTraffic(t.Context(), a, now, true)
+		if err != nil || len(data.Points) != overviewDays[r] || data.TopNodes[0].RX != "20" {
+			t.Fatalf("ranking changed: %+v, %v", data, err)
+		}
+	}
+	if repo.traffic != 2 || repo.quotaSettings != 1 {
+		t.Fatalf("ledger reads %d, quota reads %d", repo.traffic, repo.quotaSettings)
+	}
+	a.Events.Publish(realtime.Change{Kind: "metrics", NodeID: "ranked"})
+	for i := range subscribers {
+		if _, err := subscribers[i].readTraffic(t.Context(), a, now.Add(time.Millisecond), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if repo.traffic != 2 || repo.quotaSettings != 2 {
+		t.Fatalf("after metric update, ledger reads %d, quota reads %d", repo.traffic, repo.quotaSettings)
+	}
+}
+
 func TestOverviewThrottlesQueriesAndDeliversTrailingChanges(t *testing.T) {
 	var o browserOverview
 	repo := &countingOverview{}
@@ -153,7 +186,7 @@ func TestOverviewLiveProjectionSharedAcrossThirtySubscribers(t *testing.T) {
 		}
 	}
 	// Six paginated reads per window for five full pages and the empty tail.
-	if repo.stats != 30 || repo.traffic != 30 || repo.liveQueries.Load() != 12*6 {
+	if repo.stats != 1 || repo.traffic != 1 || repo.liveQueries.Load() != 12*6 {
 		t.Fatalf("stats=%d traffic=%d live=%d", repo.stats, repo.traffic, repo.liveQueries.Load())
 	}
 }
@@ -242,4 +275,26 @@ func TestBrowserOverviewSnapshotsWithUpdatesDisabled(t *testing.T) {
 	if frame.Generation != 2 || len(frame.Data.(map[string]any)["points"].([]any)) != 30 {
 		t.Fatal(frame)
 	}
+}
+
+func TestOverviewSnapshotsRespectActorAndAccessGeneration(t *testing.T) {
+	repo := &countingOverview{}
+	a := &api{Dependencies: Dependencies{Nodes: repo, Events: realtime.New()}}
+	start := time.Now()
+	read := func(actor string, generation uint64, want int) {
+		t.Helper()
+		var o browserOverview
+		o.set(&browserOverviewSubscription{Generation: 1, TrafficGeneration: 1, Range: "day", Timezone: "UTC"})
+		o.accessVersion = generation
+		if !o.send(t.Context(), a, actor, func(browserFrame) bool { return true }, start, false) || repo.stats != want {
+			t.Fatalf("%s generation %d: %d reads, want %d", actor, generation, repo.stats, want)
+		}
+	}
+	read("viewer", 1, 1)
+	read("viewer", 1, 1)
+	read("operator", 1, 2)
+	// Revocation already fenced by the store, before notification delivery.
+	read("viewer", 2, 3)
+	a.Events.Publish(realtime.Change{Kind: "engines"})
+	read("viewer", 2, 4)
 }

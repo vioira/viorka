@@ -21651,6 +21651,11 @@ paths:
           schema:
             pattern: ^[0-9a-f]{64}$
             type: string
+        - description: Return 304 if the current authorized configuration matches
+          in: header
+          name: If-None-Match
+          schema:
+            type: string
         - description: Optional explicit format allowed by an enabled selected rule
           in: query
           name: format
@@ -21695,6 +21700,10 @@ paths:
               description: Attachment filename for the selected format
               schema:
                 type: string
+            ETag:
+              description: Strong validator for the authorized configuration body
+              schema:
+                type: string
             Profile-Title:
               description: "UTF-8 subscription name with base64: prefix"
               schema:
@@ -21715,6 +21724,33 @@ paths:
           description: Open the member portal with the bearer token in the URL fragment
           headers:
             Location:
+              schema:
+                type: string
+        "304":
+          description: Authorized configuration unchanged
+          headers:
+            Content-Disposition:
+              description: Attachment filename for the selected format
+              schema:
+                type: string
+            ETag:
+              description: Strong validator for the authorized configuration body
+              schema:
+                type: string
+            Profile-Title:
+              description: "UTF-8 subscription name with base64: prefix"
+              schema:
+                type: string
+            Profile-Update-Interval:
+              description: Suggested refresh interval, in hours
+              schema:
+                type: string
+            Profile-Web-Page-Url:
+              description: Bearer portal URL, present only when enabled by an administrator
+              schema:
+                type: string
+            Subscription-Userinfo:
+              description: Current subscription billing period in bytes, with optional UTC expiry in Unix seconds
               schema:
                 type: string
         "400":

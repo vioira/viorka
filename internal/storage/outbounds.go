@@ -24,7 +24,11 @@ func (s *Store) readOutbound(ctx context.Context, q engineQuery, id string) (pro
 	if err != nil {
 		return o, err
 	}
-	b, err := s.openEngine("outbound:"+id, encrypted)
+	return s.decryptOutbound(o, encrypted)
+}
+
+func (s *Store) decryptOutbound(o proxy.Outbound, encrypted string) (proxy.Outbound, error) {
+	b, err := s.openEngine("outbound:"+o.ID, encrypted)
 	if err != nil {
 		return o, err
 	}
@@ -39,44 +43,46 @@ func redactOutbound(o proxy.Outbound) proxy.Outbound {
 	return o
 }
 func (s *Store) Outbounds(ctx context.Context, actor, after string, limit int) ([]proxy.Outbound, error) {
-	if err := presetAccess(ctx, s.db, actor, false); err != nil {
-		return nil, err
-	}
 	if limit < 1 || limit > 100 || len(after) > 128 {
 		return nil, proxy.ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id FROM outbound_configs WHERE id>? ORDER BY id LIMIT ?`, after, limit)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, err
 	}
-	ids := []string{}
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			break
-		}
-		ids = append(ids, id)
+	defer tx.Rollback()
+	if err = presetAccess(ctx, tx, actor, false); err != nil {
+		return nil, err
 	}
-	if err == nil {
-		err = rows.Err()
-	}
-	rows.Close()
+	rows, err := tx.QueryContext(ctx, `WITH page AS (
+		SELECT id,version,config_encrypted FROM outbound_configs WHERE id>? ORDER BY id LIMIT ?
+	), refs AS (
+		SELECT d.engine_id,r.value AS id FROM engine_drafts d CROSS JOIN json_each(d.routing_json,'$.outbound_ids') r JOIN page p ON p.id=r.value
+		UNION
+		SELECT t.engine_id,r.value AS id FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.routing.outbound_ids') r JOIN page p ON p.id=r.value
+	), counts AS (SELECT id,count(*) AS n FROM refs GROUP BY id)
+	SELECT p.id,p.version,p.config_encrypted,coalesce(c.n,0) FROM page p LEFT JOIN counts c ON c.id=p.id ORDER BY p.id`, after, limit)
 	if err != nil {
 		return nil, err
 	}
+	defer rows.Close()
 	result := []proxy.Outbound{}
-	for _, id := range ids {
-		o, e := s.readOutbound(ctx, s.db, id)
-		if e != nil {
-			return nil, e
+	for rows.Next() {
+		var o proxy.Outbound
+		var encrypted string
+		if err = rows.Scan(&o.ID, &o.Version, &encrypted, &o.References); err != nil {
+			return nil, err
 		}
-		e = s.db.QueryRowContext(ctx, `SELECT count(*) FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN engine_targets t ON t.engine_id=e.id WHERE EXISTS(SELECT 1 FROM json_each(d.routing_json,'$.outbound_ids') WHERE value=?) OR EXISTS(SELECT 1 FROM json_each(t.public_snapshot,'$.routing.outbound_ids') WHERE value=?)`, id, id).Scan(&o.References)
-		if e != nil {
-			return nil, e
+		o, err = s.decryptOutbound(o, encrypted)
+		if err != nil {
+			return nil, err
 		}
 		result = append(result, redactOutbound(o))
 	}
-	return result, nil
+	if err = rows.Err(); err != nil {
+		return nil, err
+	}
+	return result, tx.Commit()
 }
 
 type outboundQuery interface {

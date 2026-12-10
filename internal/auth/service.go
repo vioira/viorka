@@ -103,6 +103,17 @@ func (s *Service) CreateSession(ctx context.Context, u User) (string, Session, e
 	}
 	return token, sess, nil
 }
+
+// WebSessionGeneration changes before a session or grant mutation commits.
+// Repositories without an invalidation fence must recheck each request.
+func (s *Service) WebSessionGeneration(actor string) (uint64, bool) {
+	repo, ok := s.repo.(interface{ WebSessionGeneration(string) uint64 })
+	if !ok {
+		return 0, false
+	}
+	return repo.WebSessionGeneration(actor), true
+}
+
 func (s *Service) Session(ctx context.Context, token string) (Session, error) {
 	if len(token) != 64 {
 		return Session{}, ErrUnauthorized

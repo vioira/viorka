@@ -17,6 +17,9 @@ import (
 // repeatable-read transaction supplies one consistent view across all tables;
 // SQLite constraints and schema checks remain part of every backup and restore.
 func (s *Store) BackupWithoutHistory(ctx context.Context, path string) error {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return err
+	}
 	return s.backupLogical(ctx, path, true)
 }
 
@@ -233,6 +236,12 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	}
 	if _, err = dest.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('subscription_accesses','id'),coalesce((SELECT max(id) FROM subscription_accesses),0)+1,false)`); err != nil {
 		return err
+	}
+	for i := range s.webSessionGenerations {
+		s.webSessionGenerations[i].Add(1)
+	}
+	for i := range s.agentSessionGenerations {
+		s.agentSessionGenerations[i].Add(1)
 	}
 	s.monitoringCache.alerts.Store(nil)
 	s.monitoringCache.publication.Store(nil)

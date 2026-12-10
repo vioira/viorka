@@ -1,8 +1,11 @@
 package storage
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math"
@@ -14,6 +17,7 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/proxy"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -27,13 +31,13 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 		RecentTasks: []inventory.OverviewTaskItem{},
 	}
 	var actorRole string
-	err := s.db.QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND disabled=0`, actor).Scan(&actorRole)
+	err := s.reader().QueryRowContext(ctx, `SELECT role FROM users WHERE id=? AND disabled=0`, actor).Scan(&actorRole)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return out, err
 	}
 	isAdmin := actorRole == "admin"
 
-	err = s.db.QueryRowContext(ctx, `SELECT count(*),
+	err = s.reader().QueryRowContext(ctx, `SELECT count(*),
  count(*) FILTER (WHERE state='online'),
  count(*) FILTER (WHERE state='offline'),
  count(*) FILTER (WHERE state='pending'),
@@ -47,7 +51,7 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 	}
 
 	// Offline nodes attention
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,coalesce(last_seen_at,'') FROM nodes WHERE state='offline' ORDER BY id LIMIT 5`)
+	rows, err := s.reader().QueryContext(ctx, `SELECT id,name,coalesce(last_seen_at,'') FROM nodes WHERE state='offline' ORDER BY id LIMIT 5`)
 	if err != nil {
 		return out, err
 	}
@@ -75,61 +79,61 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 
 	// Authorized engines, protocol breakdown, and sync status
 	protocolCounts := map[string]int{}
-	rows, err = s.db.QueryContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE EXISTS(SELECT 1 FROM users u WHERE u.id=? AND u.disabled=0 AND (u.role='admin' OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=e.node_id))) ORDER BY e.node_id,e.id`, actor)
+	rows, err = s.reader().QueryContext(ctx, `SELECT e.node_id,e.name,d.services_json,d.routing_json,coalesce(t.public_snapshot,''),
+	 CASE WHEN r.engine_id IS NULL AND t.sync_error!='' THEN 'failed'
+	 WHEN EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) THEN 'syncing'
+	 WHEN r.engine_id IS NOT NULL OR t.engine_id IS NULL OR t.revision>e.observed_revision THEN 'pending'
+	 ELSE 'synced' END
+	 FROM engines e JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN engine_targets t ON t.engine_id=e.id
+	 LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id AND r.reason!='restore' AND r.state!='matched'
+	 JOIN users u ON u.id=? AND u.disabled=0 WHERE u.role='admin'
+	 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=e.node_id)
+	 ORDER BY e.node_id,e.id`, actor)
 	if err != nil {
 		return out, err
 	}
+	defer rows.Close()
 	for rows.Next() {
-		e, err := scanEngine(rows)
-		if err != nil {
-			rows.Close()
+		var node, name, state string
+		var services, routing, snapshot sql.RawBytes
+		if err = rows.Scan(&node, &name, &services, &routing, &snapshot, &state); err != nil {
 			return out, err
 		}
-		count := 0
-		for _, service := range e.Draft.Services {
-			if service.PendingDelete {
-				continue
-			}
-			count++
-			if e.Name == "realm" {
-				protocolCounts["realm"]++
-				continue
-			}
-			proto := normalizeOverviewProtocol(service.Protocol)
-			protocolCounts[proto]++
+		stats, err := s.overviewDraft(services, routing, snapshot)
+		if err != nil {
+			return out, err
 		}
-		out.Services += count
-		synced := e.SyncState == "synced" && e.PublishedDraft != nil && reflect.DeepEqual(e.Draft.Services, e.PublishedDraft.Services) && reflect.DeepEqual(e.Draft.Routing, e.PublishedDraft.Routing)
-		if synced {
-			out.Synced += count
-		} else if e.SyncState == "failed" {
-			out.FailedServices += count
+		if stats.count == 0 {
+			continue
+		}
+		if name == "realm" {
+			protocolCounts["realm"] += stats.count
 		} else {
-			out.PendingServices += count
-		}
-		if !synced && count > 0 {
-			title, detail, tone := "配置待同步", "当前草稿尚未全部应用到节点", "warning"
-			if e.SyncState == "failed" {
-				title, detail, tone = "配置同步失败", "请进入节点查看同步状态并重试", "danger"
+			for protocol, n := range stats.protocols {
+				protocolCounts[protocol] += n
 			}
-			if e.SyncState == "syncing" {
+		}
+		out.Services += stats.count
+		if state == "synced" && stats.equal {
+			out.Synced += stats.count
+			continue
+		}
+		title, detail, tone := "配置待同步", "当前草稿尚未全部应用到节点", "warning"
+		if state == "failed" {
+			out.FailedServices += stats.count
+			title, detail, tone = "配置同步失败", "请进入节点查看同步状态并重试", "danger"
+		} else {
+			out.PendingServices += stats.count
+			if state == "syncing" {
 				title, detail = "配置同步中", "等待 Agent 执行结果"
 			}
-			out.AddAttention(inventory.OverviewAttention{
-				NodeID:   e.NodeID,
-				Title:    e.Name + " " + title,
-				Detail:   detail,
-				Tone:     tone,
-				Category: "service",
-				Route:    "/nodes/" + e.NodeID + "?tab=engines",
-			})
 		}
+		out.AddAttention(inventory.OverviewAttention{NodeID: node, Title: name + " " + title, Detail: detail, Tone: tone, Category: "service", Route: "/nodes/" + node + "?tab=engines"})
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
+	if err = rows.Err(); err != nil {
 		return out, err
 	}
+	rows.Close()
 	for proto, count := range protocolCounts {
 		if count > 0 {
 			out.Protocols = append(out.Protocols, inventory.OverviewProtocolCount{Protocol: proto, Count: count})
@@ -175,6 +179,65 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 	return out, nil
 }
 
+type overviewDraftStats struct {
+	count     int
+	protocols map[string]int
+	equal     bool
+}
+
+// Authorization and runtime state are read on every query. Only the summary
+// of these exact public configuration bytes can be reused across actors.
+func (s *Store) overviewDraft(services, routing, snapshot []byte) (overviewDraftStats, error) {
+	h := sha256.New()
+	h.Write(services)
+	h.Write([]byte{0})
+	h.Write(routing)
+	h.Write([]byte{0})
+	h.Write(snapshot)
+	var key [32]byte
+	h.Sum(key[:0])
+	if stats, ok := s.overviewDrafts.get(key); ok {
+		return stats, nil
+	}
+
+	var draft proxy.Draft
+	var stats overviewDraftStats
+	if err := json.Unmarshal(services, &draft.Services); err != nil {
+		return stats, err
+	}
+	stats.protocols = make(map[string]int)
+	for _, svc := range draft.Services {
+		if !svc.PendingDelete {
+			stats.count++
+			stats.protocols[normalizeOverviewProtocol(svc.Protocol)]++
+		}
+	}
+	if len(snapshot) > 0 && stats.count > 0 {
+		var pub struct{ Services, Routing json.RawMessage }
+		if err := json.Unmarshal(snapshot, &pub); err != nil {
+			return stats, err
+		}
+		if len(pub.Routing) == 0 {
+			pub.Routing = json.RawMessage("null")
+		}
+		stats.equal = bytes.Equal(pub.Services, services) && bytes.Equal(pub.Routing, routing)
+		if !stats.equal {
+			// Compare legacy representations semantically, including omitted
+			// optional fields and differences in JSON field order.
+			var published proxy.Draft
+			if err := json.Unmarshal(snapshot, &published); err != nil {
+				return stats, err
+			}
+			if err := json.Unmarshal(routing, &draft.Routing); err != nil {
+				return stats, err
+			}
+			stats.equal = reflect.DeepEqual(draft.Services, published.Services) && reflect.DeepEqual(draft.Routing, published.Routing)
+		}
+	}
+	s.overviewDrafts.put(key, stats)
+	return stats, nil
+}
+
 func normalizeOverviewProtocol(p string) string {
 	switch strings.ToLower(strings.TrimSpace(p)) {
 	case "", "vless":
@@ -197,7 +260,7 @@ func normalizeOverviewProtocol(p string) string {
 }
 
 func (s *Store) overviewRelays(ctx context.Context, actor string, out *inventory.Overview) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id,e.node_id,coalesce(json_extract(r.draft_json,'$.name'),''),
+	rows, err := s.reader().QueryContext(ctx, `SELECT r.id,e.node_id,coalesce(json_extract(r.draft_json,'$.name'),''),
  r.target_revision,r.confirmed_revision,r.stopped_at,coalesce(q.state,''),coalesce(q.checked_at,''),`+relayReadLanding+relayReadFrom+`
  LEFT JOIN relay_public_probes q ON q.route_id=r.id AND q.revision=r.target_revision AND q.epoch=r.verify_after
  WHERE r.deleted=0 AND `+relayReadAccess+` ORDER BY r.id`, actor)
@@ -250,7 +313,7 @@ func (s *Store) overviewRelays(ctx context.Context, actor string, out *inventory
 }
 
 func (s *Store) overviewCertificates(ctx context.Context, actor string, isAdmin bool, nowTime time.Time, out *inventory.Overview) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT c.id, c.name, v.not_after, coalesce(c.last_scan_error,''), coalesce(c.last_scanned_at,'')
+	rows, err := s.reader().QueryContext(ctx, `SELECT c.id, c.name, v.not_after, coalesce(c.last_scan_error,''), coalesce(c.last_scanned_at,'')
  FROM certificates c JOIN certificate_versions v ON v.certificate_id=c.id AND v.version=c.latest_version
  WHERE v.revoked_at='' AND (?=1 OR EXISTS(SELECT 1 FROM certificate_node_grants g JOIN engine_node_grants a ON a.node_id=g.node_id WHERE g.certificate_id=c.id AND a.user_id=?))
  ORDER BY v.not_after ASC, c.id ASC`, isAdmin, actor)
@@ -327,7 +390,7 @@ func (s *Store) overviewCertificates(ctx context.Context, actor string, isAdmin 
 }
 
 func (s *Store) overviewAgentsAndBilling(ctx context.Context, nowTime time.Time, out *inventory.Overview) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT n.id, n.name, n.state, coalesce(n.agent_version,''), coalesce(n.rental_expires_at,''),
+	rows, err := s.reader().QueryContext(ctx, `SELECT n.id, n.name, n.state, coalesce(n.agent_version,''), coalesce(n.rental_expires_at,''),
  coalesce(a.version,''), coalesce(a.sha256,''), coalesce(a.checked_at,'')
  FROM nodes n LEFT JOIN agent_release_assets a ON a.arch=n.arch
  WHERE n.state!='disabled' ORDER BY n.id`)
@@ -396,7 +459,7 @@ func (s *Store) overviewAgentsAndBilling(ctx context.Context, nowTime time.Time,
 }
 
 func (s *Store) overviewRecentTasks(ctx context.Context, out *inventory.Overview) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT t.id, t.node_id, n.name, t.task_type, t.state, t.updated_at
+	rows, err := s.reader().QueryContext(ctx, `SELECT t.id, t.node_id, n.name, t.task_type, t.state, t.updated_at
  FROM tasks t JOIN nodes n ON n.id=t.node_id
  ORDER BY t.updated_at DESC, t.id DESC LIMIT 5`)
 	if err != nil {
@@ -414,7 +477,7 @@ func (s *Store) overviewRecentTasks(ctx context.Context, out *inventory.Overview
 }
 
 func (s *Store) overviewRecentAudit(ctx context.Context, out *inventory.Overview) error {
-	rows, err := s.db.QueryContext(ctx, `SELECT a.id, COALESCE(u.username,a.actor_id,'系统'), a.action, a.resource_type, COALESCE(a.resource_id,''), a.created_at
+	rows, err := s.reader().QueryContext(ctx, `SELECT a.id, COALESCE(u.username,a.actor_id,'系统'), a.action, a.resource_type, COALESCE(a.resource_id,''), a.created_at
  FROM audit_logs a LEFT JOIN users u ON u.id=a.actor_id
  ORDER BY a.created_at DESC, a.id DESC LIMIT 5`)
 	if err != nil {
@@ -441,7 +504,7 @@ func (s *Store) overviewMembers(ctx context.Context, nowTime time.Time, out *inv
 		Clients:    []inventory.OverviewClientFormatCount{},
 		TopMembers: []inventory.OverviewMemberQuotaItem{},
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT u.id, u.username, u.disabled,
+	rows, err := s.reader().QueryContext(ctx, `SELECT u.id, u.username, u.disabled,
  coalesce(s.id,''), coalesce(s.token_hash,''),
  coalesce(sq.limit_bytes,0), coalesce(sq.used_bytes,0), coalesce(sq.reset_day,1), coalesce(sq.expires_at,''), coalesce(sq.period_start,''),
  coalesce(rq.limit_bytes,0), coalesce(rq.used_bytes,0), coalesce(rq.reset_day,1), coalesce(rq.expires_at,''), coalesce(rq.period_start,''),
@@ -633,7 +696,7 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		Points:     make([]inventory.OverviewTrafficPoint, days),
 		TopNodes:   []inventory.OverviewTrafficNode{},
 	}
-	snapshot, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	snapshot, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
 	}
@@ -764,7 +827,7 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 
 // OverviewLiveNodes reads just the identity and presence used by the live KPI projection.
 func (s *Store) OverviewLiveNodes(ctx context.Context, limit int, after string) ([]inventory.OverviewLiveNode, error) {
-	rows, err := s.db.QueryContext(ctx, "SELECT id,name,state FROM nodes WHERE id>? ORDER BY id LIMIT ?", after, limit)
+	rows, err := s.reader().QueryContext(ctx, "SELECT id,name,state FROM nodes WHERE id>? ORDER BY id LIMIT ?", after, limit)
 	if err != nil {
 		return nil, err
 	}

@@ -326,13 +326,18 @@ func (s Mean) Average() *float64 {
 // to the compact persisted values. Sample counts never enter the database.
 func (b Bucket) ValidateStatistics() error {
 	for _, m := range []Mean{b.CPU, b.RAMUsed, b.SwapUsed} {
-		if (m.Sum == nil) != (m.Count == 0) {
+		if (m.Sum == nil) != (m.Count == 0) || m.Sum != nil && !finite(*m.Sum) {
 			return errors.New("invalid mean accumulator")
 		}
 	}
-	for _, p := range []Peak{b.NetInSpeed, b.NetOutSpeed, b.TCPCount, b.UDPCount, b.ProcessCount, b.DiskIO.ReadSpeed, b.DiskIO.WriteSpeed, b.DiskIO.ReadIOPS, b.DiskIO.WriteIOPS, b.DiskIO.Await, b.DiskIO.Util} {
-		if (p.Max == nil) != (p.Count == 0) {
+	for _, p := range []Peak{b.NetInSpeed, b.NetOutSpeed, b.TCPCount, b.UDPCount, b.ProcessCount, b.DiskIO.ReadSpeed, b.DiskIO.WriteSpeed, b.DiskIO.ReadIOPS, b.DiskIO.WriteIOPS, b.DiskIO.ReadAwait, b.DiskIO.WriteAwait, b.DiskIO.Await, b.DiskIO.Util} {
+		if (p.Max == nil) != (p.Count == 0) || p.Max != nil && !finite(*p.Max) {
 			return errors.New("invalid peak accumulator")
+		}
+	}
+	for _, value := range []*float64{b.Load1, b.Load5, b.Load15, b.Uptime} {
+		if value != nil && !finite(*value) {
+			return errors.New("invalid history observation")
 		}
 	}
 	if !b.Sealed {

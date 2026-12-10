@@ -18,7 +18,7 @@ type Config struct {
 	RelayProbeSource, RelayProbeAuthFile                                                string
 	ProxyTerminatesTLS                                                                  bool
 	WebDir                                                                              string
-	DatabaseDriver, DatabaseURL                                                         string
+	DatabaseDriver, DatabaseURL, DatabaseReadURL                                        string
 	IPInfoFallback                                                                      bool
 	IPInfoToken                                                                         string
 	GeoIPDatabase                                                                       string
@@ -61,18 +61,24 @@ func FromEnv() (Config, error) {
 	}
 	c.DatabaseDriver = get("VIORKA_DATABASE_DRIVER")
 	c.DatabaseURL = get("VIORKA_DATABASE_URL")
+	c.DatabaseReadURL = get("VIORKA_DATABASE_READ_URL")
 	if c.DatabaseDriver == "" {
 		c.DatabaseDriver = "sqlite"
 	}
 	switch c.DatabaseDriver {
 	case "sqlite":
-		if c.DatabaseURL != "" {
-			return c, fmt.Errorf("VIORKA_DATABASE_URL requires VIORKA_DATABASE_DRIVER=postgres")
+		if c.DatabaseURL != "" || c.DatabaseReadURL != "" {
+			return c, fmt.Errorf("PostgreSQL connection URLs require VIORKA_DATABASE_DRIVER=postgres")
 		}
 	case "postgres":
-		u, e := url.Parse(c.DatabaseURL)
-		if e != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" || u.Path == "" || u.Path == "/" || u.Fragment != "" {
-			return c, fmt.Errorf("VIORKA_DATABASE_URL must be a PostgreSQL URL with a host and database name")
+		for key, raw := range map[string]string{"VIORKA_DATABASE_URL": c.DatabaseURL, "VIORKA_DATABASE_READ_URL": c.DatabaseReadURL} {
+			if key == "VIORKA_DATABASE_READ_URL" && raw == "" {
+				continue
+			}
+			u, e := url.Parse(raw)
+			if e != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") || u.Hostname() == "" || u.Path == "" || u.Path == "/" || u.Fragment != "" {
+				return c, fmt.Errorf("%s must be a PostgreSQL URL with a host and database name", key)
+			}
 		}
 	default:
 		return c, fmt.Errorf("VIORKA_DATABASE_DRIVER must be sqlite or postgres")

@@ -49,9 +49,13 @@ func TestAgentSessionRenewalRotatesBoundCredential(t *testing.T) {
 		t.Fatalf("proof for a different origin was not rejected: %v", err)
 	}
 	proof := v1.SessionRenewalProof{Signature: sign(challenge.Message(node, origin, previous.Token))}
+	generation := s.AgentSessionGeneration(node)
 	next, err := a.RenewSession(ctx, node, previous.Token, challenge, proof)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if s.AgentSessionGeneration(node) == generation {
+		t.Fatal("rotated bearer still cached")
 	}
 	if next.Token == previous.Token {
 		t.Fatal("previous bearer was reused")
@@ -64,5 +68,12 @@ func TestAgentSessionRenewalRotatesBoundCredential(t *testing.T) {
 	}
 	if _, err := a.RenewSession(ctx, node, previous.Token, challenge, proof); !errors.Is(err, auth.ErrUnauthorized) {
 		t.Fatalf("proof replay was not rejected: %v", err)
+	}
+	generation = s.AgentSessionGeneration(node)
+	if err := a.Revoke(ctx, "admin", node); err != nil {
+		t.Fatal(err)
+	}
+	if s.AgentSessionGeneration(node) == generation {
+		t.Fatal("revoked bearer still cached")
 	}
 }

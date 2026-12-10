@@ -245,7 +245,7 @@ func openStorage(ctx context.Context, cfg config.Config) (*storage.Store, *setti
 	if cfg.DatabaseDriver == "postgres" {
 		restore := func(ctx context.Context, snapshot string) error {
 			// Open only after the prepared archive passed its key check.
-			store, err = storage.OpenPostgres(ctx, cfg.DatabaseURL, cfg.DatabasePath)
+			store, err = storage.OpenPostgresWithReader(ctx, cfg.DatabaseURL, cfg.DatabaseReadURL, cfg.DatabasePath)
 			if err != nil {
 				return err
 			}
@@ -253,7 +253,7 @@ func openStorage(ctx context.Context, cfg config.Config) (*storage.Store, *setti
 		}
 		err = pending.ApplyPendingDatabase(ctx, cfg.DatabasePath, prepare, restore)
 		if err == nil && store == nil {
-			store, err = storage.OpenPostgres(ctx, cfg.DatabaseURL, cfg.DatabasePath)
+			store, err = storage.OpenPostgresWithReader(ctx, cfg.DatabaseURL, cfg.DatabaseReadURL, cfg.DatabasePath)
 		}
 	} else {
 		err = pending.ApplyPending(ctx, cfg.DatabasePath, prepare, storage.CheckpointBeforeRestore)

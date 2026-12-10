@@ -15,34 +15,34 @@ import (
 
 // Do not redeliver a mutation after its lease expires. Inspect the node before
 // authorizing another write. This also handles general task expiry and cancellation.
-func expireCertificateClaims(ctx context.Context, tx *sql.Tx, node string) error {
+func expireCertificateClaims(ctx context.Context, tx *sql.Tx, node string) (bool, error) {
 	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='cert_result_unknown',updated_at=? WHERE node_id=? AND task_type IN ('certificate.inspect','certificate.sync') AND state IN ('dispatched','accepted') AND (lease_until<=? OR deadline_at<=?)`, now(), node, now(), now()); err != nil {
-		return err
+		return false, err
 	}
 	rows, err := tx.QueryContext(ctx, `UPDATE certificate_deployments SET state=CASE WHEN state='restore_pending' THEN state WHEN attempts>=10 THEN 'failed' ELSE 'unknown' END,active_task_id='',staged_version=0,last_error_code='cert_result_unknown',next_retry_at=?,updated_at=? WHERE node_id=? AND active_task_id IN (SELECT id FROM tasks WHERE node_id=? AND state IN ('failed','cancelled')) RETURNING certificate_id`, at(time.Now().Add(time.Second)), now(), node, node)
 	if err != nil {
-		return err
+		return false, err
 	}
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err = rows.Scan(&id); err != nil {
 			rows.Close()
-			return err
+			return false, err
 		}
 		ids = append(ids, id)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return err
+		return false, err
 	}
 	for _, id := range ids {
 		if err = recordCertificateDeploymentAlert(ctx, tx, id, node); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return nil
+	return len(ids) > 0, nil
 }
 
 // Process offline nodes as well, so a lost result cannot remain "syncing"
@@ -71,7 +71,7 @@ func expireCertificateTasks(ctx context.Context, tx *sql.Tx) (bool, error) {
 		return false, nil
 	}
 	for _, node := range nodes {
-		if err = expireCertificateClaims(ctx, tx, node); err != nil {
+		if _, err = expireCertificateClaims(ctx, tx, node); err != nil {
 			return false, err
 		}
 	}
@@ -79,20 +79,37 @@ func expireCertificateTasks(ctx context.Context, tx *sql.Tx) (bool, error) {
 }
 
 func (s *Store) ClaimCertificate(ctx context.Context, node string) (*v1.TaskDispatch, error) {
+	var pending bool
+	clock := now()
+	err := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM certificate_deployments d
+		LEFT JOIN tasks t ON t.id=d.active_task_id WHERE d.node_id=? AND (
+		  d.queued_version>0 OR t.state IN ('queued','failed','cancelled') OR
+		  (t.state IN ('accepted','dispatched') AND (t.lease_until<=? OR t.deadline_at<=?)) OR
+		  (d.state='failed' AND d.last_error_code=?) OR
+		  (d.active_task_id='' AND d.attempts<10 AND d.next_retry_at<=? AND
+		   (d.state IN ('pending','unknown') OR (d.state='failed' AND d.next_retry_at!='')
+		     OR (d.state='restore_pending' AND d.last_error_code!='cert_node_ahead')))))
+		OR (EXISTS(SELECT 1 FROM certificate_deployments WHERE node_id=?) AND
+		    EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND task_type IN ('certificate.inspect','certificate.sync')
+		      AND state IN ('accepted','dispatched') AND (lease_until<=? OR deadline_at<=?)))`,
+		node, clock, clock, string(proxy.CertUnsupported), clock, node, node, clock, clock).Scan(&pending)
+	if err != nil || !pending {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
-	var deployments bool
-	if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM certificate_deployments WHERE node_id=?)", node).Scan(&deployments); err != nil {
+	expired, err := expireCertificateClaims(ctx, tx, node)
+	if err != nil {
 		return nil, err
 	}
-	if !deployments {
-		return nil, tx.Commit()
-	}
-	if err = expireCertificateClaims(ctx, tx, node); err != nil {
-		return nil, err
+	commit := func() error {
+		if expired {
+			return s.commitChanges(tx, certChanged(""), realtime.Change{Kind: "tasks", NodeID: node})
+		}
+		return tx.Commit()
 	}
 	var ready bool
 	err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=? AND state='online' AND certificate_capable=1 AND engine_capable=1 AND os='linux') AND NOT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND state IN ('accepted','dispatched','running') AND (lease_until>? OR task_type='agent.update'))`, node, node, now()).Scan(&ready)
@@ -100,7 +117,7 @@ func (s *Store) ClaimCertificate(ctx context.Context, node string) (*v1.TaskDisp
 		return nil, err
 	}
 	if !ready {
-		return nil, tx.Commit()
+		return nil, commit()
 	}
 	// Preserve the initial pinned engine.apply until it has finished. Once it has,
 	// promote the newest requested version and inspect an uncertain node first.
@@ -120,7 +137,7 @@ func (s *Store) ClaimCertificate(ctx context.Context, node string) (*v1.TaskDisp
  AND EXISTS(SELECT 1 FROM engine_targets t JOIN engines e ON e.id=t.engine_id CROSS JOIN json_each(t.public_snapshot,'$.services') j WHERE e.node_id=d.node_id AND json_extract(j.value,'$.certificate_source')='panel' AND json_extract(j.value,'$.certificate_id')=d.certificate_id)
  ORDER BY CASE WHEN k.state='queued' THEN 0 ELSE 1 END,d.updated_at,d.certificate_id LIMIT 1`, node, now()).Scan(&id, &version, &state, &task)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, tx.Commit()
+		return nil, commit()
 	}
 	if err != nil {
 		return nil, err
@@ -217,7 +234,7 @@ func (s *Store) ClaimCertificate(ctx context.Context, node string) (*v1.TaskDisp
 	var attempt uint64
 	err = tx.QueryRowContext(ctx, `UPDATE tasks SET state='dispatched',attempt=attempt+1,payload_json=?,lease_until=?,updated_at=? WHERE id=? AND node_id=? AND state='queued' AND deadline_at>? RETURNING deadline_at,attempt`, string(encoded), at(time.Now().Add(2*time.Minute)), now(), task, node, now()).Scan(&deadline, &attempt)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, tx.Commit()
+		return nil, commit()
 	}
 	if err != nil {
 		return nil, err

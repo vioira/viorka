@@ -28,6 +28,9 @@ func (g *Gateway) ConfigureTelemetry(ingress *monitoring.TelemetryIngress) {
 }
 
 type telemetrySession struct {
+	authorizedHash                   string
+	authorizedUntil                  time.Time
+	authorizedGeneration             uint64
 	activationAck                    bool
 	icmpProbes                       bool
 	expandedTCPProbes                bool
@@ -136,20 +139,46 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 	t.applied = true
 	return nil
 }
-func (t *telemetrySession) receive(ctx context.Context, a *auth.Agents, e v1.Envelope, send func(v1.Envelope) error) error {
-	if !t.applied || e.Revision != nil || e.CorrelationID != "" {
-		return v1.ErrTelemetryPayload
+
+// A cache entry belongs only to this connection and exact bearer. Store
+// invalidation precedes commit and cold reads use the single writer connection.
+func (t *telemetrySession) authenticate(ctx context.Context, a *auth.Agents, hash string, now time.Time) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
-	node, _, err := a.Authenticate(ctx, t.token)
+	generation, cacheable := a.SessionGeneration(t.node)
+	if cacheable && hash == t.authorizedHash && t.authorizedGeneration == generation && now.Before(t.authorizedUntil) {
+		return nil
+	}
+	t.authorizedHash = ""
+	node, expiry, err := a.Authenticate(ctx, t.token)
 	if err != nil {
 		return err
 	}
 	if node != t.node {
 		return auth.ErrUnauthorized
 	}
+	if cacheable {
+		t.authorizedHash, t.authorizedGeneration = hash, generation
+		t.authorizedUntil = now.Add(time.Minute)
+		if expiry.Before(t.authorizedUntil) {
+			t.authorizedUntil = expiry
+		}
+	}
+	return nil
+}
+
+func (t *telemetrySession) receive(ctx context.Context, a *auth.Agents, e v1.Envelope, send func(v1.Envelope) error) error {
+	if !t.applied || e.Revision != nil || e.CorrelationID != "" {
+		return v1.ErrTelemetryPayload
+	}
+	hash := auth.Hash(t.token)
 	now := time.Now()
+	if err := t.authenticate(ctx, a, hash, now); err != nil {
+		return err
+	}
 	realtime := t.demand.mode == "realtime" && t.demandError(now) == ""
-	receipt, err := t.ingress.ReceiveWebSocket(ctx, t.node, auth.Hash(t.token), t.generation, e.Payload, realtime, now)
+	receipt, err := t.ingress.ReceiveWebSocket(ctx, t.node, hash, t.generation, e.Payload, realtime, now)
 	if err != nil {
 		if receipt.BatchID == "" {
 			return err

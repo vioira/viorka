@@ -2,10 +2,11 @@ package storage
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"errors"
+	"fmt"
 	"regexp"
-
 	"strings"
 	"time"
 	"unicode"
@@ -13,7 +14,6 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
-	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
@@ -44,27 +44,13 @@ func safeSubscriptionUserAgent(userAgent, token string) string {
 	return userAgent
 }
 
-func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, userAgent, rule, format, result string) error {
-	// Rendering runs outside the transaction. A rotation, revocation, or
-	// deletion that committed in the meantime invalidates this download.
-	accessed := time.Now()
-	inserted, err := tx.ExecContext(ctx, `INSERT INTO subscription_accesses(subscription_id,at,user_agent,rule_id,format,result)
-		SELECT s.id,?,?,?,?,? FROM subscriptions s WHERE s.id=? AND s.token_hash=?`, at(accessed), userAgent, rule, format, result, id, tokenHash)
-	if err != nil {
+func checkSubscriptionDownloadToken(ctx context.Context, tx *sql.Tx, id, tokenHash string) error {
+	var current bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE id=? AND token_hash=?)`, id, tokenHash).Scan(&current); err != nil {
 		return err
 	}
-	count, err := inserted.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if count == 0 {
+	if !current {
 		return subscription.ErrNotFound
-	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM subscription_accesses WHERE subscription_id=? AND id NOT IN (SELECT id FROM subscription_accesses WHERE subscription_id=? ORDER BY id DESC LIMIT 20)`, id, id); err != nil {
-		return err
-	}
-	if result == "ok" && format != linkAccessFormat {
-		return recordSubscriptionFetchTx(ctx, tx, format, accessed)
 	}
 	return nil
 }
@@ -73,7 +59,7 @@ func recordSubscriptionAccessTx(ctx context.Context, tx *sql.Tx, id, tokenHash, 
 // endpoint still revalidates ownership and revocation in its own transaction.
 func (s *Store) SubscriptionTokenExists(ctx context.Context, hash string) (bool, error) {
 	var exists bool
-	err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE token_hash=?)`, hash).Scan(&exists)
+	err := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions WHERE token_hash=?)`, hash).Scan(&exists)
 	return exists, err
 }
 
@@ -86,7 +72,8 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 		return out, subscription.ErrNotFound
 	}
 	start := time.Now()
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	opts := &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead}
+	tx, err := s.reader().BeginTx(ctx, opts)
 	if err != nil {
 		return out, err
 	}
@@ -103,23 +90,33 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	}
 	safeUA := safeSubscriptionUserAgent(userAgent, token)
 	format, ruleID := "", ""
-	finish := func(result string, cause error) (subscription.Rendered, error) {
-		if err := recordSubscriptionAccessTx(ctx, tx, id, tokenHash, safeUA, ruleID, format, result); err != nil {
-			return subscription.Rendered{}, err
+	finish := func(tx *sql.Tx, result string, cause error) (subscription.Rendered, error) {
+		if result == "ok" {
+			out.Profile, err = subscriptionProfileTx(ctx, tx, id, format, time.Now().UTC())
+			if err != nil {
+				return subscription.Rendered{}, err
+			}
 		}
+		access := subscriptionAccessRecord{id, safeUA, ruleID, format, result, time.Now()}
 		if err := tx.Commit(); err != nil {
 			return subscription.Rendered{}, err
 		}
-		return out, cause
+		if err := s.enqueueSubscriptionAccess(ctx, access); err != nil {
+			return subscription.Rendered{}, err
+		}
+		if cause != nil {
+			return subscription.Rendered{}, cause
+		}
+		return out, nil
 	}
 	if err = checkMemberDownload(ctx, tx, id); err != nil {
 		if errors.Is(err, subscription.ErrForbidden) {
-			return finish("forbidden", err)
+			return finish(tx, "forbidden", err)
 		}
 		return out, err
 	}
 	if _, err = subscriptionActor(ctx, tx, owner, false); errors.Is(err, subscription.ErrForbidden) {
-		return finish("forbidden", subscription.ErrForbidden)
+		return finish(tx, "forbidden", subscription.ErrForbidden)
 	} else if err != nil {
 		return out, err
 	}
@@ -129,7 +126,7 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	}
 	format, ruleID, err = subscription.SelectFormat(rules, userAgent, override)
 	if errors.Is(err, subscription.ErrUnsupported) {
-		return finish("unrecognized", subscription.ErrUnsupported)
+		return finish(tx, "unrecognized", subscription.ErrUnsupported)
 	}
 	if err != nil {
 		return out, err
@@ -146,16 +143,16 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	client := subscription.NewExportClient(format, request)
 	nodes, err := s.subscriptionExportNodesTx(ctx, tx, id, owner, client)
 	if errors.Is(err, subscription.ErrForbidden) {
-		return finish("forbidden", subscription.ErrForbidden)
+		return finish(tx, "forbidden", subscription.ErrForbidden)
 	}
 	if errors.Is(err, subscription.ErrSingBoxVersion) {
-		return finish("no_services", err)
+		return finish(tx, "no_services", err)
 	}
 	if err != nil {
 		return out, err
 	}
 	if len(nodes) == 0 {
-		return finish("no_services", subscription.ErrNoServices)
+		return finish(tx, "no_services", subscription.ErrNoServices)
 	}
 	var templateID string
 	for _, rule := range rules {
@@ -168,6 +165,20 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if err != nil {
 		return out, err
 	}
+	// A script may read Date or Math.random(), so only its compiled program
+	// is reusable. Every request, including a cache hit, resolves current grants.
+	var key [32]byte
+	cacheable := template.Script == ""
+	if cacheable {
+		key, err = subscriptionRenderKey(tokenHash, template, port, nodes, request)
+		if err != nil {
+			return out, err
+		}
+		if cached, ok := s.subscriptionRenders.get(key); ok {
+			out = cached
+			return finish(tx, "ok", nil)
+		}
+	}
 	before, err := s.subscriptionFingerprint(ctx, tx, id, start)
 	if err != nil {
 		return out, err
@@ -176,12 +187,13 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 	if err = tx.Commit(); err != nil {
 		return out, err
 	}
-	out, renderErr := subscription.RenderTemplate(ctx, template, port, nodes, request)
+	var renderErr error
+	out, renderErr = subscription.RenderTemplate(ctx, template, port, nodes, request)
 	result := "ok"
 	if renderErr != nil {
 		result = "unavailable"
 	}
-	logTx, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead})
+	logTx, err := s.reader().BeginTx(ctx, opts)
 	if err != nil {
 		return subscription.Rendered{}, err
 	}
@@ -217,29 +229,23 @@ func (s *Store) FetchSubscription(ctx context.Context, token, userAgent, overrid
 		renderErr = err
 		result = "forbidden"
 	}
-	if err = recordSubscriptionAccessTx(ctx, logTx, id, tokenHash, safeUA, ruleID, format, result); err != nil {
-		return subscription.Rendered{}, err
-	}
-	if result == "ok" {
-		out.Profile, err = subscriptionProfileTx(ctx, logTx, id, format, time.Now().UTC())
-		if err != nil {
-			return subscription.Rendered{}, err
-		}
-	}
-	var changes []realtime.Change
-	if result == "ok" {
-		changes = append(changes, realtime.Change{Kind: "subscription.access"})
-	}
-	if err = s.commitChanges(logTx, changes...); err != nil {
+	// Rendering released the first transaction. Token rotation or deletion
+	// takes precedence over a stale render and must leave no access record.
+	if err = checkSubscriptionDownloadToken(ctx, logTx, id, tokenHash); err != nil {
 		return subscription.Rendered{}, err
 	}
 	if renderErr != nil {
-		if errors.Is(renderErr, subscription.ErrForbidden) || errors.Is(renderErr, subscription.ErrNoServices) {
-			return subscription.Rendered{}, renderErr
+		if !errors.Is(renderErr, subscription.ErrForbidden) && !errors.Is(renderErr, subscription.ErrNoServices) {
+			renderErr = errors.Join(subscription.ErrTemplate, renderErr)
 		}
-		return subscription.Rendered{}, errors.Join(subscription.ErrTemplate, renderErr)
+		return finish(logTx, result, renderErr)
 	}
-	return out, nil
+	out.ETag = fmt.Sprintf(`"%x"`, sha256.Sum256(out.Body))
+	response, err := finish(logTx, "ok", nil)
+	if err == nil && cacheable {
+		s.subscriptionRenders.put(key, out)
+	}
+	return response, err
 }
 
 func subscriptionProfileTx(ctx context.Context, tx *sql.Tx, id, format string, clock time.Time) (subscription.Profile, error) {
@@ -272,6 +278,7 @@ func subscriptionProfileTx(ctx context.Context, tx *sql.Tx, id, format string, c
 // under the same node permissions and client compatibility rules. Callers first
 // verify that the subscription owner can still manage subscriptions.
 func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, owner string, client subscription.ExportClient) ([]subscription.ClientNode, error) {
+	ctx = context.WithValue(ctx, exportReadCacheKey{}, &exportReadCache{tx: tx, owner: owner, targets: make(map[string]engineTarget), connections: make(map[string][]EngineConnection)})
 	refs, err := authorizedSubscriptionRefsTx(ctx, tx, id, owner)
 	if err != nil {
 		return nil, err

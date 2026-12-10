@@ -109,11 +109,11 @@ type ServiceActivitySnapshot struct {
 }
 
 func (s *TelemetryIngress) ServiceActivity(node string, now time.Time) (ServiceActivitySnapshot, error) {
-	s.live.mu.Lock()
-	defer s.live.mu.Unlock()
+	s.live.mu.RLock()
 	entry := s.live.entries[node]
 	binding := s.bindings[node]
 	if len(entry.activity) == 0 {
+		s.live.mu.RUnlock()
 		return ServiceActivitySnapshot{}, nil
 	}
 	out := ServiceActivitySnapshot{ObservedAt: entry.activityAt, ExpiresAt: entry.activityAt.Add(fullTTL(entry.settings))}
@@ -124,6 +124,7 @@ func (s *TelemetryIngress) ServiceActivity(node string, now time.Time) (ServiceA
 	} else if binding.expires.Before(out.ExpiresAt) {
 		out.ExpiresAt = binding.expires
 	}
+	s.live.mu.RUnlock()
 	if err := json.Unmarshal(entry.activity, &out.Services); err != nil {
 		return ServiceActivitySnapshot{}, err
 	}

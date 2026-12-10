@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
 	"reflect"
 	"slices"
 	"sync/atomic"
@@ -29,7 +30,13 @@ func (f overviewFeed) due(now time.Time) bool {
 	return !now.Before(f.next) && (f.dirty || (!f.expires.IsZero() && !now.Before(f.expires)))
 }
 
+type overviewActor struct {
+	id            string
+	accessVersion uint64
+}
+
 type browserOverview struct {
+	accessVersion         uint64
 	sub                   browserOverviewSubscription
 	loc                   *time.Location
 	stats, live           overviewFeed
@@ -122,7 +129,22 @@ func (s *browserOverviewSignals) markMetrics(node string) {
 	}
 }
 
-func (f *overviewFeed) publish(send func(browserFrame) bool, event string, generation uint64, data, comparable any, err error) bool {
+// A live refresh reuses the same immutable business snapshot. Only its live
+// fields can change, even when the overview contains member and audit data.
+func (f *overviewFeed) unchanged(current any, liveOnly bool) bool {
+	if liveOnly {
+		switch prev := f.previous.(type) {
+		case inventory.Overview:
+			next := current.(inventory.Overview)
+			return reflect.DeepEqual(prev.Throughput, next.Throughput) && slices.Equal(prev.Attention, next.Attention)
+		case inventory.OverviewTraffic:
+			return reflect.DeepEqual(prev.TopNodes, current.(inventory.OverviewTraffic).TopNodes)
+		}
+	}
+	return reflect.DeepEqual(f.previous, current)
+}
+
+func (f *overviewFeed) publish(send func(browserFrame) bool, event string, generation uint64, data, comparable any, liveOnly bool, err error) bool {
 	frame := browserFrame{Type: "event", Event: event, Generation: generation, Data: data}
 	if err != nil {
 		frame.Event += "_error"
@@ -130,7 +152,7 @@ func (f *overviewFeed) publish(send func(browserFrame) bool, event string, gener
 		frame.Data = ErrorResponse{Code: "overview_unavailable", Message: "总览数据读取失败，请刷新重试"}
 		f.previous = nil
 	} else {
-		if reflect.DeepEqual(f.previous, comparable) {
+		if f.unchanged(comparable, liveOnly) {
 			return true
 		}
 		f.previous = comparable
@@ -151,7 +173,7 @@ func (o *browserOverview) send(ctx context.Context, a *api, actor string, send f
 		value := data
 		value.NextChange = time.Time{}
 		value.Tasks.Since, value.Tasks.Until = "", ""
-		if !o.stats.publish(send, "overview", o.sub.Generation, data, value, err) {
+		if !o.stats.publish(send, "overview", o.sub.Generation, data, value, !readStats, err) {
 			return false
 		}
 	}
@@ -163,14 +185,17 @@ func (o *browserOverview) send(ctx context.Context, a *api, actor string, send f
 		cancel()
 		value := data
 		value.NextChange, value.End = time.Time{}, ""
-		return o.traffic.publish(send, "overview_traffic", o.sub.TrafficGeneration, data, value, err)
+		return o.traffic.publish(send, "overview_traffic", o.sub.TrafficGeneration, data, value, !readTrafficStats, err)
 	}
 	return true
 }
 
 func (o *browserOverview) readStats(ctx context.Context, a *api, actor string, now time.Time, reload bool) (inventory.Overview, error) {
 	if reload {
-		data, err := a.readOverviewStats(ctx, actor)
+		data, err := a.browserStats.read(ctx, overviewActor{actor, o.accessVersion}, a.Events.OverviewVersion(), now, func() (inventory.Overview, time.Time, error) {
+			value, err := a.readOverviewStats(ctx, actor)
+			return value, value.NextChange, err
+		})
 		o.stats.dirty, o.stats.next, o.stats.expires = false, now.Add(overviewLiveInterval), now.Add(time.Minute)
 		// Some audit-only writes do not emit overview invalidations.
 		if next := data.NextChange; !next.IsZero() && next.Before(o.stats.expires) {
@@ -209,7 +234,10 @@ func (o *browserOverview) readStats(ctx context.Context, a *api, actor string, n
 
 func (o *browserOverview) readTraffic(ctx context.Context, a *api, now time.Time, reload bool) (inventory.OverviewTraffic, error) {
 	if reload {
-		data, err := a.readOverviewTrafficStats(ctx, overviewDays[o.sub.Range], o.loc, now)
+		data, err := a.browserTraffic.read(ctx, o.sub.Range+"/"+o.sub.Timezone, a.Events.TrafficVersion(), now, func() (inventory.OverviewTraffic, time.Time, error) {
+			value, err := a.readOverviewTrafficStats(ctx, overviewDays[o.sub.Range], o.loc, now)
+			return value, value.NextChange, err
+		})
 		o.trafficStats.dirty, o.trafficStats.next, o.trafficStats.expires = false, now.Add(time.Minute), data.NextChange
 		if err != nil {
 			o.trafficBase = nil
@@ -219,11 +247,39 @@ func (o *browserOverview) readTraffic(ctx context.Context, a *api, now time.Time
 		o.trafficBase = &data
 	}
 	data := *o.trafficBase
-	data.TopNodes = slices.Clone(data.TopNodes)
-	err := a.enrichOverviewTraffic(ctx, &data, now)
+	// Separate quota observations from ranking totals. Subscribers can hold
+	// different ledger snapshots (or timezones) with the same ranked node IDs.
+	ids := make([]string, len(data.TopNodes))
+	for i, node := range data.TopNodes {
+		ids[i] = node.NodeID
+	}
 	o.traffic.dirty, o.traffic.next, o.traffic.expires = false, now.Add(time.Minute), data.NextChange
+	if len(ids) == 0 {
+		return data, nil
+	}
+	key, err := json.Marshal(ids)
+	if err != nil {
+		return data, err
+	}
+	quotas, err := a.browserTrafficQuotas.read(ctx, string(key), a.Events.MetricsVersion(ids...), now, func() (inventory.OverviewTraffic, time.Time, error) {
+		result := inventory.OverviewTraffic{TopNodes: make([]inventory.OverviewTrafficNode, len(ids))}
+		for i, id := range ids {
+			result.TopNodes[i].NodeID = id
+		}
+		err := a.enrichOverviewTraffic(ctx, &result, now)
+		return result, result.NextChange, err
+	})
 	if err != nil {
 		o.traffic.expires = o.traffic.next
+		return data, err
 	}
-	return data, err
+	data.TopNodes = slices.Clone(data.TopNodes)
+	for i, quota := range quotas.TopNodes {
+		data.TopNodes[i].QuotaUsedBytes = quota.QuotaUsedBytes
+		data.TopNodes[i].QuotaLimitBytes = quota.QuotaLimitBytes
+		data.TopNodes[i].QuotaEstimated = quota.QuotaEstimated
+	}
+	data.ScheduleChange(now, quotas.NextChange)
+	o.traffic.expires = data.NextChange
+	return data, nil
 }

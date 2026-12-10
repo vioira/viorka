@@ -57,7 +57,7 @@ func (s *Store) CancelTask(ctx context.Context, actor, id string, force bool) er
 			return err
 		}
 		if op == "certificate.sync" || op == "certificate.inspect" {
-			if err = expireCertificateClaims(ctx, tx, node); err != nil {
+			if _, err = expireCertificateClaims(ctx, tx, node); err != nil {
 				return err
 			}
 		}

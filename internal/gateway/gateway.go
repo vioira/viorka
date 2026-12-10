@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"hash/maphash"
 	"log/slog"
 	"net/http"
 	"slices"
@@ -47,6 +48,7 @@ type Gateway struct {
 	repo                  Repository
 	auth                  *auth.Agents
 	mu                    sync.Mutex
+	identityGates         [256]sync.Mutex
 	connections           map[string]context.CancelFunc
 	settingsWake          map[string]chan struct{}
 	singboxMeteringChecks map[string]*singboxMeteringCheck
@@ -78,11 +80,23 @@ func (g *Gateway) NotifySettings(id string) {
 	}
 }
 
+var identitySeed = maphash.MakeSeed()
+
+// These bounded gates serialize a node's credential checks, negotiation and
+// cleanup. The connection registry is never held across persistence or ingress.
+func (g *Gateway) identityGate(node string) *sync.Mutex {
+	return &g.identityGates[maphash.String(identitySeed, node)%uint64(len(g.identityGates))]
+}
+
 // WithDisconnectedNode excludes connecting sessions while replacing credentials.
 func (g *Gateway) WithDisconnectedNode(node string, reset func() error) error {
+	gate := g.identityGate(node)
+	gate.Lock()
+	defer gate.Unlock()
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.connections[node] != nil {
+	connected := g.connections[node] != nil
+	g.mu.Unlock()
+	if connected {
 		return auth.ErrConflict
 	}
 	err := reset()
@@ -92,15 +106,18 @@ func (g *Gateway) WithDisconnectedNode(node string, reset func() error) error {
 	return err
 }
 func (g *Gateway) Revoke(id string) {
+	gate := g.identityGate(id)
+	gate.Lock()
+	defer gate.Unlock()
 	g.mu.Lock()
-	defer g.mu.Unlock()
-	if g.telemetry != nil {
-		g.telemetry.Forget(id)
-	}
 	if cancel := g.connections[id]; cancel != nil {
 		cancel()
 	}
 	g.finishSingboxMeteringCheckLocked(id, ErrSingboxCheckOffline)
+	g.mu.Unlock()
+	if g.telemetry != nil {
+		g.telemetry.Forget(id)
+	}
 }
 func (g *Gateway) Close() {
 	g.mu.Lock()
@@ -133,17 +150,13 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		defer changes.Close()
 		changed = changes.Wake
 	}
+	gate := g.identityGate(node)
+	gate.Lock()
 	g.mu.Lock()
 	if g.closed || len(g.connections) >= 1024 || g.connections[node] != nil {
 		g.mu.Unlock()
+		gate.Unlock()
 		http.Error(w, "connection unavailable", http.StatusConflict)
-		return
-	}
-	// Recheck after acquiring the connection lock: credentials may have been reset
-	// since HTTP authentication, before this connection was registered.
-	if _, _, err := g.auth.Authenticate(ctx, token); err != nil {
-		g.mu.Unlock()
-		http.Error(w, "identity unavailable", http.StatusUnauthorized)
 		return
 	}
 	g.connections[node] = cancel
@@ -153,7 +166,9 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	g.demandWake[node] = demandWake
 	g.wg.Add(1)
 	g.mu.Unlock()
+	gate.Unlock()
 	defer func() {
+		gate.Lock()
 		g.mu.Lock()
 		delete(g.probes, node)
 		delete(g.connections, node)
@@ -161,16 +176,24 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		delete(g.demandWake, node)
 		delete(g.telemetryNodes, node)
 		delete(g.telemetryStatus, node)
-		if g.forgetOnDisconnect[node] {
-			g.forgetMetricsLocked(node)
-			delete(g.forgetOnDisconnect, node)
-		}
+		forget := g.forgetOnDisconnect[node]
+		delete(g.forgetOnDisconnect, node)
 		g.mu.Unlock()
+		if forget && g.recorder != nil {
+			g.recorder.Forget(node)
+		}
+		gate.Unlock()
 		if g.events != nil {
 			g.events.Publish(realtime.Change{Kind: "metrics", NodeID: node})
 		}
 		g.wg.Done()
 	}()
+	// The reserved slot excludes a concurrent identity reset. Revocation can
+	// cancel this context even while the credential read is waiting for storage.
+	if current, _, err := g.auth.Authenticate(ctx, token); err != nil || current != node || ctx.Err() != nil {
+		http.Error(w, "identity unavailable", http.StatusUnauthorized)
+		return
+	}
 	conn, err := websocket.Accept(w, r, nil)
 	if err != nil {
 		return
@@ -463,12 +486,12 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				wasApplied := telemetry.applied
 				// Serialize activation with revoke/reset/delete cleanup so a late
 				// settings receipt cannot recreate a forgotten negotiation.
-				g.mu.Lock()
+				gate.Lock()
 				_, _, err = g.auth.Authenticate(ctx, token)
 				if err == nil {
 					err = telemetry.result(ctx, e)
 				}
-				g.mu.Unlock()
+				gate.Unlock()
 				if err != nil {
 					return
 				}
@@ -669,19 +692,19 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 // ForgetMetrics defers cache removal until the active ingestion loop has
 // stopped, preventing an in-flight message from recreating it.
 func (g *Gateway) ForgetMetrics(node string) {
-	g.mu.Lock()
-	defer g.mu.Unlock()
+	gate := g.identityGate(node)
+	gate.Lock()
+	defer gate.Unlock()
 	if g.telemetry != nil {
 		g.telemetry.Forget(node)
 	}
-	if g.connections[node] != nil {
+	g.mu.Lock()
+	connected := g.connections[node] != nil
+	if connected {
 		g.forgetOnDisconnect[node] = true
-		return
 	}
-	g.forgetMetricsLocked(node)
-}
-func (g *Gateway) forgetMetricsLocked(node string) {
-	if g.recorder != nil {
+	g.mu.Unlock()
+	if !connected && g.recorder != nil {
 		g.recorder.Forget(node)
 	}
 }

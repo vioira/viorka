@@ -91,8 +91,11 @@ func ValidateTemplate(v TemplateEdit) error {
 		return err
 	}
 	// Check structure with an explicitly synthetic node; no stored credentials are read.
-	_, _, err = renderTemplateBody(ExportClient{format: v.Format}, v.Body, 7890, nodes)
-	return err
+	body, _, err := renderTemplateBody(ExportClient{format: v.Format}, v.Body, 7890, nodes)
+	if err != nil {
+		return err
+	}
+	return validateConfig(v.Format, body)
 }
 func previewNodes() []ClientNode {
 	return []ClientNode{{Protocol: "vless", ServiceRef: ServiceRef{NodeID: "preview", EngineID: "preview", ServiceID: "preview"}, Name: "示例节点", Country: "JP", Region: "Tokyo", Group: "示例分组", Engine: "sing-box", EngineVersion: "1.14.5", Host: "example.com", Port: 443, UUID: "00000000-0000-4000-8000-000000000000", ServerName: "example.com", PublicKey: "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ShortID: "0123456789abcdef"}}
@@ -104,10 +107,10 @@ func PreviewTemplate(ctx context.Context, edit TemplateEdit, request TemplateReq
 	return RenderTemplate(ctx, Template{Format: edit.Format, NodeName: edit.NodeName, Body: edit.Body, Replacements: edit.Replacements, Script: edit.Script}, 7890, previewNodes(), request)
 }
 func renderTemplateBody(client ExportClient, body string, port int, nodes []ClientNode) ([]byte, string, error) {
-	base, contentType, err := renderConfig(client, port, nodes)
-	if err != nil {
+	if err := validateRenderNodes(client, port, nodes); err != nil {
 		return nil, "", err
 	}
+	contentType := "text/plain; charset=utf-8"
 	format := client.format
 	names := clientNames(nodes, format)
 	encode := func(v any) string { b, _ := json.Marshal(v); return string(b) }
@@ -119,26 +122,25 @@ func renderTemplateBody(client ExportClient, body string, port int, nodes []Clie
 	vars := map[string]string{"port": strconv.Itoa(port), "proxy_names": encode(names), "proxy_choices": encode(choices), "default_proxy": encode(names[0])}
 	switch format {
 	case Mihomo, Stash:
-		var config map[string]any
-		if err = yaml.Unmarshal(base, &config); err != nil {
-			return nil, "", err
-		}
-		vars["proxies"] = encode(config["proxies"])
+		contentType = "application/yaml; charset=utf-8"
+		vars["proxies"] = encode(clashProxies(format, nodes, names))
 	case SingBox:
-		var config struct {
-			Outbounds []json.RawMessage `json:"outbounds"`
-		}
-		if err = json.Unmarshal(base, &config); err != nil {
-			return nil, "", err
-		}
-		entries := []string{}
-		for _, entry := range config.Outbounds[2:] {
+		contentType = "application/json; charset=utf-8"
+		entries := make([]string, 0, len(nodes))
+		for _, p := range singBoxProxies(nodes, names) {
+			entry, err := json.MarshalIndent(p, "    ", "  ")
+			if err != nil {
+				return nil, "", err
+			}
 			entries = append(entries, string(entry))
 		}
 		vars["proxies"] = strings.Join(entries, ",\n")
-	case Shadowrocket, Generic, QuantumultX, Surge:
-		vars["proxies"] = strings.TrimSuffix(string(base), "\n")
+	case Shadowrocket, Generic:
+		vars["proxies"] = strings.TrimSuffix(string(renderShareLinks(nodes, names)), "\n")
+	case QuantumultX, Surge:
+		vars["proxies"] = strings.TrimSuffix(string(renderProxyList(format, nodes, names)), "\n")
 	case Loon:
+		base := renderLoon(nodes, names)
 		parts := strings.SplitN(string(base), "[Proxy]\n", 2)
 		vars["proxies"] = strings.SplitN(parts[1], "\n[Proxy Group]", 2)[0]
 		vars["proxy_names"] = strings.Join(names, ", ")
@@ -182,8 +184,8 @@ func renderTemplateBody(client ExportClient, body string, port int, nodes []Clie
 		body = body[end+2:]
 	}
 	result := []byte(out.String())
-	if err = validateConfig(format, result); err != nil {
-		return nil, "", err
+	if len(result) == 0 || len(result) > MaxConfigSize {
+		return nil, "", ErrInvalid
 	}
 	return result, contentType, nil
 }
@@ -225,14 +227,14 @@ func scriptSource(script string) string {
 }
 
 // No filesystem, network, process, console, or host-object bindings are exposed.
-func runTemplateScript(ctx context.Context, script, body string, request TemplateRequest, nodes []templateNode) (string, error) {
+func runTemplateScript(ctx context.Context, program *goja.Program, body string, request TemplateRequest, nodes []templateNode) (string, error) {
 	runtime := goja.New()
 	runtime.SetMaxCallStackSize(128)
 	stop := context.AfterFunc(ctx, func() { runtime.Interrupt("cancelled") })
 	defer stop()
 	timer := time.AfterFunc(100*time.Millisecond, func() { runtime.Interrupt("timeout") })
 	defer timer.Stop()
-	value, err := runtime.RunString(scriptSource(script))
+	value, err := runtime.RunProgram(program)
 	if err != nil {
 		return "", fmt.Errorf("%w: JavaScript 执行失败或超时", ErrInvalid)
 	}
@@ -272,17 +274,18 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 	if err != nil {
 		return Rendered{}, err
 	}
-	for _, r := range v.Replacements {
+	compiled, err := compileTemplateTransforms(v)
+	if err != nil {
+		return Rendered{}, err
+	}
+	for i, r := range v.Replacements {
 		if r.Parameter != "" {
 			value, ok := request.Params[r.Parameter]
 			if !ok || value != r.Value {
 				continue
 			}
 		}
-		rx, err := regexp.Compile(r.Pattern)
-		if err != nil {
-			return Rendered{}, ErrInvalid
-		}
+		rx := compiled.patterns[i]
 		// Bound expansion before allocating the full result.
 		var replaced bytes.Buffer
 		last := 0
@@ -302,7 +305,7 @@ func RenderTemplate(ctx context.Context, v Template, port int, nodes []ClientNod
 		body = replaced.Bytes()
 	}
 	if v.Script != "" {
-		result, e := runTemplateScript(ctx, v.Script, string(body), request, templateNodes(nodes, clientNames(nodes, v.Format)))
+		result, e := runTemplateScript(ctx, compiled.program, string(body), request, templateNodes(nodes, clientNames(nodes, v.Format)))
 		if e != nil {
 			return Rendered{}, e
 		}

@@ -93,6 +93,48 @@ func TestAlertIncidentAndOutbox(t *testing.T) {
 	count(4)
 }
 
+// A mature, healthy window can yield a normal reading on every frame. Once
+// warmed, evaluation must proceed even when the only writer is occupied.
+func TestHealthyMetricAlertDoesNotAcquireConnection(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	metricNode(t, s, "n")
+	v, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Config.Rules = append(v.Config.Rules, alerts.Rule{ID: "cpu", Name: "CPU", Metric: "cpu", Mode: "average", Threshold: 85, WindowMinutes: 1, Enabled: true, Template: "default", Nodes: []string{"n"}, Channels: []string{}})
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: v.Config}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(time.Second)
+	var w alerts.Windows
+	sample := func(ctx context.Context, seconds int) error {
+		at := start.Add(time.Duration(seconds) * time.Second)
+		cpu := 12.0
+		batch := v1.TelemetryBatch{NodeID: "n", RunID: "r", Fast: []*v1.TelemetryFast{{SampledAt: at, Sequence: uint64(seconds + 1), CPUPercent: &cpu}}}
+		return s.EvaluateAlerts(ctx, batch, v1.DefaultTelemetrySettings(), true, [3]uint64{}, at, &w)
+	}
+	for _, sec := range []int{0, 30, 60} {
+		if err := sample(ctx, sec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	bounded, cancel := context.WithTimeout(ctx, 200*time.Millisecond)
+	defer cancel()
+	if err := sample(bounded, 90); err != nil {
+		t.Fatal(err)
+	}
+	if v := w.Readings()["cpu"]; v.State != "normal" || v.SampleMS != start.Add(90*time.Second).UnixMilli() {
+		t.Fatal(v)
+	}
+}
+
 func TestWindowAdmissionIsAtomicOnRetry(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)

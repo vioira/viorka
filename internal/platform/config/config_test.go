@@ -139,6 +139,7 @@ func TestDatabaseConfiguration(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("VIORKA_ENV_FILE", "")
 	t.Setenv("VIORKA_DATABASE_URL", "")
+	t.Setenv("VIORKA_DATABASE_READ_URL", "")
 	t.Setenv("VIORKA_DATABASE_DRIVER", "")
 	cfg, err := FromEnv()
 	if err != nil || cfg.DatabaseDriver != "sqlite" {
@@ -163,6 +164,17 @@ func TestDatabaseConfiguration(t *testing.T) {
 			t.Fatal("connection secret leaked")
 		}
 	}
+	t.Setenv("VIORKA_DATABASE_DRIVER", "postgres")
+	t.Setenv("VIORKA_DATABASE_URL", "postgres://primary/db")
+	t.Setenv("VIORKA_DATABASE_READ_URL", "postgres://reader/db")
+	if c, err := FromEnv(); err != nil || c.DatabaseReadURL != "postgres://reader/db" {
+		t.Fatal("replica configuration", err)
+	}
+	t.Setenv("VIORKA_DATABASE_READ_URL", "http://reader:secret@invalid/db")
+	if _, err := FromEnv(); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatal("invalid replica accepted or secret leaked")
+	}
+
 }
 
 func TestProxyTerminatesTLS(t *testing.T) {

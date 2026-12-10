@@ -187,6 +187,7 @@ type Profile struct {
 
 // Rendered is internal response data, never an ordinary JSON API DTO.
 type Rendered struct {
+	ETag        string
 	Profile     Profile
 	Body        []byte
 	ContentType string

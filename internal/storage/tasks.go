@@ -86,7 +86,7 @@ func (s *Store) Task(ctx context.Context, id string) (scheduler.Task, error) {
 func (s *Store) NextAgentTaskDeadline(ctx context.Context, node string, after time.Time) (time.Time, error) {
 	var due sql.NullString
 	cutoff := at(after)
-	err := s.db.QueryRowContext(ctx, `SELECT min(due) FROM (
+	err := s.reader().QueryRowContext(ctx, `SELECT min(due) FROM (
  SELECT min(lease_until) AS due FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?
  UNION ALL SELECT min(deadline_at) FROM tasks WHERE node_id=? AND state IN ('queued','dispatched','accepted','running') AND deadline_at>?
  UNION ALL SELECT min(next_retry_at) FROM certificate_deployments WHERE node_id=? AND active_task_id='' AND attempts<10 AND next_retry_at>?
@@ -114,7 +114,20 @@ func (s *Store) Claim(ctx context.Context, node string) (*v1.TaskDispatch, error
 func (s *Store) ClaimSupported(ctx context.Context, node string, traffic bool) (*v1.TaskDispatch, error) {
 	return s.ClaimNodeOperations(ctx, node, true, traffic, false, false)
 }
+
+const exhaustedNodeTask = `node_id=? AND state IN ('queued','dispatched','accepted','running') AND ` + deferredRelayRemoval + ` AND task_type!='agent.update' AND (deadline_at<=? OR (attempt>=max_attempts AND lease_until<=?))`
+
+const claimableNodeTask = `SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id)`
+
 func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, traffic, updates, delivery bool) (*v1.TaskDispatch, error) {
+	clock := now()
+	var pending bool
+	// Expiry also settles engine operations which this session cannot dispatch.
+	if err := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE `+exhaustedNodeTask+`)
+		OR (NOT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?)
+		AND EXISTS(`+claimableNodeTask+`))`, node, clock, clock, node, clock, node, inspect, updates, delivery, traffic, clock, clock).Scan(&pending); err != nil || !pending {
+		return nil, err
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -123,7 +136,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=?`, node); err != nil {
 		return nil, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='deadline_or_attempts_exhausted',updated_at=? WHERE node_id=? AND state IN ('queued','dispatched','accepted','running') AND `+deferredRelayRemoval+` AND task_type!='agent.update' AND (deadline_at<=? OR (attempt>=max_attempts AND lease_until<=?))`, now(), node, now(), now())
+	result, err := tx.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='deadline_or_attempts_exhausted',updated_at=? WHERE `+exhaustedNodeTask, now(), node, now(), now())
 	if err != nil {
 		return nil, err
 	}
@@ -162,7 +175,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	var deadline, payload string
 	err = tx.QueryRowContext(ctx, `UPDATE tasks SET
  state=CASE WHEN task_type='agent.update' AND state='accepted' THEN state ELSE 'dispatched' END,
- attempt=CASE WHEN task_type='agent.update' AND attempt>0 THEN attempt ELSE attempt+1 END,lease_until=?,updated_at=? WHERE id=(SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id) ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at,coalesce(payload_json,'null')`, at(time.Now().Add(30*time.Second)), now(), node, inspect, updates, delivery, traffic, now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &payload)
+ attempt=CASE WHEN task_type='agent.update' AND attempt>0 THEN attempt ELSE attempt+1 END,lease_until=?,updated_at=? WHERE id=(`+claimableNodeTask+` ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at,coalesce(payload_json,'null')`, at(time.Now().Add(30*time.Second)), now(), node, inspect, updates, delivery, traffic, now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, commit()
 	}
@@ -312,7 +325,7 @@ const deferredRelayRemoval = `NOT EXISTS(SELECT 1 FROM relay_publications p JOIN
 func (s *Store) Tasks(ctx context.Context, node string, limit int, after string) ([]scheduler.Task, error) {
 	var created string
 	if after != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT created_at FROM tasks WHERE id=? AND node_id=?`, after, node).Scan(&created)
+		err := s.reader().QueryRowContext(ctx, `SELECT created_at FROM tasks WHERE id=? AND node_id=?`, after, node).Scan(&created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, auth.ErrInvalid
 		}
@@ -320,7 +333,13 @@ func (s *Store) Tasks(ctx context.Context, node string, limit int, after string)
 			return nil, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND (?='' OR t.created_at<? OR (t.created_at=? AND t.id<?)) ORDER BY t.created_at DESC,t.id DESC LIMIT ?`, node, after, created, created, after, limit)
+	query := `SELECT ` + taskColumns + ` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=?`
+	args := []any{node}
+	if after != "" {
+		query += " AND (t.created_at,t.id)<(?,?)"
+		args = append(args, created, after)
+	}
+	rows, err := s.reader().QueryContext(ctx, query+" ORDER BY t.created_at DESC,t.id DESC LIMIT ?", append(args, limit)...)
 	if err != nil {
 		return nil, err
 	}
@@ -383,7 +402,7 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 func (s *Store) TaskPage(ctx context.Context, limit int, after, state string) (scheduler.Page, error) {
 	var created string
 	if after != "" {
-		err := s.db.QueryRowContext(ctx, `SELECT created_at FROM tasks WHERE id=?`, after).Scan(&created)
+		err := s.reader().QueryRowContext(ctx, `SELECT created_at FROM tasks WHERE id=?`, after).Scan(&created)
 		if errors.Is(err, sql.ErrNoRows) {
 			return scheduler.Page{}, auth.ErrInvalid
 		}
@@ -391,7 +410,17 @@ func (s *Store) TaskPage(ctx context.Context, limit int, after, state string) (s
 			return scheduler.Page{}, err
 		}
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+taskColumns+` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE (?='all' OR t.state=?) AND (?='' OR (t.created_at,t.id)<(?,?)) ORDER BY t.created_at DESC,t.id DESC LIMIT ?`, state, state, after, created, after, limit+1)
+	query := `SELECT ` + taskColumns + ` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE 1=1`
+	var args []any
+	if state != "all" {
+		query += " AND t.state=?"
+		args = append(args, state)
+	}
+	if after != "" {
+		query += " AND (t.created_at,t.id)<(?,?)"
+		args = append(args, created, after)
+	}
+	rows, err := s.reader().QueryContext(ctx, query+" ORDER BY t.created_at DESC,t.id DESC LIMIT ?", append(args, limit+1)...)
 	if err != nil {
 		return scheduler.Page{}, err
 	}
@@ -423,7 +452,7 @@ func (s *Store) taskSummaryWindow(ctx context.Context) (scheduler.Summary, time.
 	var first string
 	until := time.Now().UTC()
 	result := scheduler.Summary{Since: at(until.Add(-24 * time.Hour)), Until: at(until)}
-	err := s.db.QueryRowContext(ctx, `SELECT coalesce(min(created_at),''),count(*),
+	err := s.reader().QueryRowContext(ctx, `SELECT coalesce(min(created_at),''),count(*),
  count(*) FILTER (WHERE state='succeeded'),
  count(*) FILTER (WHERE state='failed'),(SELECT count(*) FROM tasks WHERE state IN ('queued','dispatched','accepted','running')) FROM tasks WHERE created_at>=? AND created_at<=?`, result.Since, result.Until).Scan(&first, &result.Total, &result.Succeeded, &result.Failed, &result.Active)
 	if err != nil {

@@ -283,7 +283,7 @@ func (s *Store) DeleteNode(ctx context.Context, actor, id string) error {
 	if err = audit(ctx, tx, actor, "node.delete", "node", id); err != nil {
 		return err
 	}
-	changes := []realtime.Change{{Kind: "nodes", NodeID: id}, {Kind: "notifications"}, {Kind: "tasks"}}
+	changes := []realtime.Change{{Kind: "nodes", NodeID: id, AgentSessionChanged: true}, {Kind: "notifications"}, {Kind: "tasks"}}
 	if alertChanged {
 		changes = append(changes, realtime.Change{Kind: "settings"}, realtime.Change{Kind: "alert.delivery"})
 	}

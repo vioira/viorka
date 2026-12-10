@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -19,6 +20,12 @@ import (
 )
 
 type Store struct {
+	overviewDrafts           draftProjectionCache[overviewDraftStats]
+	serviceCounts            serviceCountsCache
+	subscriptionRenders      subscriptionRenderCache
+	subscriptionLogs         subscriptionAccessBuffer
+	webSessionGenerations    [256]atomic.Uint64
+	agentSessionGenerations  [256]atomic.Uint64
 	sessionTouches           sessionTouchCache
 	monitoringCache          monitoringCache
 	engineReleaseResolver    atomic.Pointer[engineReleaseResolver]
@@ -29,11 +36,12 @@ type Store struct {
 	alertConfigMu            sync.Mutex
 	alertReadings            alertReadingCache
 
-	db        *sql.DB
-	events    *realtime.Hub
-	engineKey []byte
-	postgres  bool
-	localPath string
+	readPool, historyPool *sql.DB
+	db                    *sql.DB
+	events                *realtime.Hub
+	engineKey             []byte
+	postgres              bool
+	localPath             string
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -59,6 +67,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "journal_mode(WAL)")
+	q.Add("_pragma", "synchronous(NORMAL)")
+	q.Add("_pragma", "temp_store(MEMORY)")
+	q.Add("_pragma", "cache_size(-16384)") // 16 MiB per connection
 	u.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -87,7 +98,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	return s, nil
 }
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error { return errors.Join(s.closeSubscriptionAccess(), s.closeDatabases()) }
 func (s *Store) DriverName() string {
 	if s.postgres {
 		return "postgres"
@@ -187,6 +198,9 @@ func (s *Store) migrate(ctx context.Context, path string, backupBeforeMigration 
 
 // Backup uses SQLite's consistent online snapshot; the target must not already exist.
 func (s *Store) Backup(ctx context.Context, path string) error {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return err
+	}
 	if s.postgres {
 		return s.backupLogical(ctx, path, false)
 	}

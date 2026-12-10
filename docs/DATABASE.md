@@ -8,15 +8,18 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 
 - 驱动：`modernc.org/sqlite`（纯 Go，无需 CGO）。
 - 文件权限要求：数据目录 `0700`，数据库文件须为 `0600` 普通文件。
-- 连接参数：`foreign_keys(1)`、`busy_timeout(5000)`、`journal_mode(WAL)`，`SetMaxOpenConns(1)`。
+- 连接参数：`foreign_keys(1)`、`busy_timeout(5000)`、`journal_mode(WAL)`、`synchronous(NORMAL)`、`temp_store(MEMORY)`、`cache_size(-16384)`（16 MiB 页缓存），`SetMaxOpenConns(1)`。
+- WAL 使用 `NORMAL` 时主要在检查点同步磁盘。主机断电可能丢失最近已提交但尚未同步的事务，数据库仍保持一致。
 - 不得将运行中的 SQLite 文件放在 NFS/SMB 或多实例之间共享。
 - 启动发现新迁移时，自动通过 `VACUUM INTO` 在同目录生成 `<path>.before-<timestamp>.bak` 后再执行迁移。
 
 ### PostgreSQL 16+
 
 - 驱动：`github.com/jackc/pgx/v5/stdlib`，要求 `server_version_num >= 160000`，默认 `sslmode=verify-full`。
-- 会话超时：`ConnectTimeout=5s`、`timezone=UTC`、`statement_timeout=30000`、`lock_timeout=5000`、`idle_in_transaction_session_timeout=30000`，使用 `QueryExecModeSimpleProtocol`。
-- 连接池固定为 `SetMaxOpenConns(1)` / `SetMaxIdleConns(1)`，沿用单写者事务模型；迁移通过 `pg_advisory_xact_lock(763491120)` 串行化。
+- 会话超时：`ConnectTimeout=5s`、`timezone=UTC`、`statement_timeout=30000`、`lock_timeout=5000`、`idle_in_transaction_session_timeout=30000`。
+- 写池固定为 1 个连接，兼容多语句迁移并沿用简单查询协议。迁移通过 `pg_advisory_xact_lock(763491120)` 串行化。
+- 主库另设最多 4 个连接的只读池，支持任务分页、订阅下载、服务列表与总览等查询。只读连接默认事务只读，每连接最多缓存 128 条预处理语句。
+- 可选 `VIORKA_DATABASE_READ_URL` 接入同一数据库和 schema 的只读副本，额外使用最多 4 个连接。仅历史遥测桶及 TCP 探测历史使用此池，展示延迟取决于复制进度。授权判断、当前业务状态和恢复操作始终使用主库。
 - `postgresConnector` 自动将 SQLite 风格 `?` 占位符改写为 `$1..$N` 并适配布尔与动态分区表 DDL；`migrations/postgres/0000_functions.up.sql` 补齐 `json_*` 等 SQLite 兼容函数。
 
 ## 嵌入式迁移
@@ -66,6 +69,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0023_subscription_routing_presets.up.sql` | 安装三份可选的自动测速分流模板 | `subscription_templates` |
 | `0024_subscription_alerts.up.sql` | 通知角色与定向受众、维护静默、运维事件去重、订阅下载元数据与节点命名 | `notifications`、`alert_silences`、`operational_alert_states`、`system_settings`、`user_quotas`、订阅模板与历史 |
 | `0025_turnstile.up.sql` | 登录人机验证的全局开关、登录开关、站点公钥和加密的服务端密钥 | `turnstile_settings` |
+| `0026_scheduler_indexes.up.sql` | 任务分页与 24 小时汇总、在线节点过期预检、审计分页索引 | `tasks`、`nodes`、`audit_logs` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 

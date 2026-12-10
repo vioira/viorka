@@ -34,10 +34,10 @@ func TestSQLiteMigrationBackupRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, pragma := range []string{"foreign_keys", "busy_timeout"} {
+	for pragma, want := range map[string]int{"foreign_keys": 1, "busy_timeout": 5000, "synchronous": 1, "temp_store": 2, "cache_size": -16384} {
 		var n int
-		if err = s.db.QueryRow("PRAGMA " + pragma).Scan(&n); err != nil || n == 0 {
-			t.Fatalf("%s: %d %v", pragma, n, err)
+		if err = s.db.QueryRow("PRAGMA " + pragma).Scan(&n); err != nil || n != want {
+			t.Fatalf("%s: got %d, want %d: %v", pragma, n, want, err)
 		}
 	}
 	if err = s.Bootstrap(ctx, auth.User{ID: "u", Username: "saved", PasswordHash: "hash", Role: "admin"}); err != nil {

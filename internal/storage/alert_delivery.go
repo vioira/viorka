@@ -68,6 +68,17 @@ type alertJob struct {
 	attempt int
 }
 
+const alertChannelHead = `NOT EXISTS(SELECT 1 FROM alert_deliveries prior WHERE prior.channel_id=d.channel_id AND prior.position<d.position)`
+
+func (s *Store) nextAlertJob(ctx context.Context) (time.Time, error) {
+	var due sql.NullInt64
+	err := s.reader().QueryRowContext(ctx, `SELECT min(d.due_ms) FROM alert_deliveries d WHERE `+alertChannelHead).Scan(&due)
+	if err != nil || !due.Valid {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(due.Int64), nil
+}
+
 func (s *Store) claimAlertJob(ctx context.Context) (alertJob, error) {
 	var j alertJob
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -76,7 +87,7 @@ func (s *Store) claimAlertJob(ctx context.Context) (alertJob, error) {
 	}
 	defer tx.Rollback()
 	var enc string
-	e = tx.QueryRowContext(ctx, `SELECT d.id,d.channel_id,d.title,d.body,d.attempts,c.secret_encrypted FROM alert_deliveries d JOIN alert_channels c ON c.id=d.channel_id WHERE d.due_ms<=? AND NOT EXISTS(SELECT 1 FROM alert_deliveries prior WHERE prior.channel_id=d.channel_id AND prior.position<d.position) ORDER BY d.due_ms,d.created_ms,d.id LIMIT 1`, time.Now().UnixMilli()).Scan(&j.id, &j.ch.ID, &j.msg.Title, &j.msg.Body, &j.attempt, &enc)
+	e = tx.QueryRowContext(ctx, `SELECT d.id,d.channel_id,d.title,d.body,d.attempts,c.secret_encrypted FROM alert_deliveries d JOIN alert_channels c ON c.id=d.channel_id WHERE d.due_ms<=? AND `+alertChannelHead+` ORDER BY d.due_ms,d.created_ms,d.id LIMIT 1`, time.Now().UnixMilli()).Scan(&j.id, &j.ch.ID, &j.msg.Title, &j.msg.Body, &j.attempt, &enc)
 	if e != nil {
 		return j, e
 	}
@@ -138,38 +149,35 @@ func (s *Store) runAlertDelivery(ctx context.Context, client *http.Client) {
 	var workers sync.WaitGroup
 	defer workers.Wait()
 	slots := make(chan struct{}, 4)
-	timer := time.NewTimer(0)
-	defer timer.Stop()
-	for {
-		select {
-		case <-ctx.Done():
-			return
-		case <-timer.C:
+	relevant := func(c realtime.Change) bool {
+		switch c.Kind {
+		case "alert.delivery", "settings", "certificate.updated", "certificate.alerts.updated", "certificate.scan.completed":
+			return true
 		}
+		return false
+	}
+	s.runDueJobs(ctx, "alert delivery", relevant, s.nextAlertJob, func(ctx context.Context) error {
 		select {
 		case <-ctx.Done():
-			return
+			return ctx.Err()
 		case slots <- struct{}{}:
 		}
 		work, stop := context.WithTimeout(ctx, 3*time.Second)
 		j, err := s.claimAlertJob(work)
 		stop()
-		if err == nil {
-			workers.Go(func() {
-				defer func() { <-slots }()
-				s.sendAlertJob(ctx, client, j)
-			})
-			timer.Reset(0)
-			continue
+		if err != nil {
+			<-slots
+			if errors.Is(err, sql.ErrNoRows) {
+				return nil
+			}
+			return err
 		}
-		<-slots
-		wait := time.Second
-		if !errors.Is(err, sql.ErrNoRows) && ctx.Err() == nil {
-			slog.Error("notification delivery storage unavailable")
-			wait = 5 * time.Second
-		}
-		timer.Reset(wait)
-	}
+		workers.Go(func() {
+			defer func() { <-slots }()
+			s.sendAlertJob(ctx, client, j)
+		})
+		return nil
+	})
 }
 
 func (s *Store) sendAlertJob(ctx context.Context, client *http.Client, j alertJob) {

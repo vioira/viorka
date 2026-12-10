@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"gopkg.in/yaml.v3"
 )
 
 const selectorName = "节点选择"
@@ -40,23 +42,32 @@ func finalizeConfig(format string, body []byte) ([]byte, error) {
 	return body, nil
 }
 
-func renderConfig(client ExportClient, port int, nodes []ClientNode) ([]byte, string, error) {
+func validateRenderNodes(client ExportClient, port int, nodes []ClientNode) error {
 	format := client.format
 	if !ValidFormat(format) || port < 1 || port > 65535 {
-		return nil, "", ErrInvalid
+		return ErrInvalid
 	}
 	if len(nodes) == 0 || len(nodes) > MaxServices {
-		return nil, "", ErrNoServices
+		return ErrNoServices
 	}
 	for _, n := range nodes {
 		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || !n.validConnection() || !client.Compatible(n) {
-			return nil, "", ErrInvalid
+			return ErrInvalid
 		}
 	}
+	return nil
+}
+
+func renderConfig(client ExportClient, port int, nodes []ClientNode) ([]byte, string, error) {
+	if err := validateRenderNodes(client, port, nodes); err != nil {
+		return nil, "", err
+	}
+	format := client.format
 	names := clientNames(nodes, format)
 	switch format {
 	case Mihomo, Stash:
-		return renderClashYAML(format, port, nodes, names), "application/yaml; charset=utf-8", nil
+		b, err := renderClashYAML(format, port, nodes, names)
+		return b, "application/yaml; charset=utf-8", err
 	case SingBox:
 		b, err := renderSingBox(nodes, names)
 		return b, "application/json; charset=utf-8", err
@@ -123,46 +134,59 @@ func yamlString(v string) string {
 	return string(b)
 }
 
-func renderClashYAML(format string, port int, nodes []ClientNode, names []string) []byte {
+func clashProxies(format string, nodes []ClientNode, names []string) []map[string]any {
+	proxies := make([]map[string]any, 0, len(nodes))
+	for i, n := range nodes {
+		name := names[i]
+		if n.Protocol == "vless" {
+			sni := "servername"
+			if format == Stash {
+				sni = "sni"
+			}
+			opts := map[string]any{"public-key": n.PublicKey, "short-id": n.ShortID}
+			if requiresHybridKeyShare(n) {
+				opts["support-x25519mlkem768"] = true
+			}
+			proxies = append(proxies, map[string]any{"name": name, "type": "vless", "server": n.Host, "port": n.Port, "uuid": n.UUID,
+				"network": "tcp", "udp": false, "tls": true, sni: n.ServerName, "client-fingerprint": "chrome", "flow": "xtls-rprx-vision", "reality-opts": opts})
+			continue
+		}
+		p := map[string]any{"name": name, "type": n.Protocol, "server": n.Host, "port": n.Port, "password": n.Password}
+		switch n.Protocol {
+		case "shadowsocks":
+			p["type"], p["cipher"], p["udp"] = "ss", n.Method, false
+		case "http", "socks5":
+			p["username"] = n.Username
+		case "hysteria2":
+			p["sni"] = n.ServerName
+			if format == Stash {
+				p["auth"] = n.Password
+				delete(p, "password")
+			}
+		case "tuic":
+			p["sni"], p["uuid"], p["alpn"] = n.ServerName, n.UUID, []string{"h3"}
+			if format == Stash {
+				p["version"] = 5
+			}
+		}
+		proxies = append(proxies, p)
+	}
+	return proxies
+}
+
+func renderClashYAML(format string, port int, nodes []ClientNode, names []string) ([]byte, error) {
 	var b strings.Builder
-	sniKey := "servername"
 	if format == Stash {
-		sniKey = "sni"
 		b.WriteString("mode: rule\n")
 	} else {
 		fmt.Fprintf(&b, "mixed-port: %d\nallow-lan: false\nbind-address: %s\nmode: rule\nipv6: true\ndns:\n  enable: false\n", port, yamlString("127.0.0.1"))
 	}
 	b.WriteString("proxies:\n")
-	for i, n := range nodes {
-		if n.Protocol != "vless" {
-			p := map[string]any{"name": names[i], "type": n.Protocol, "server": n.Host, "port": n.Port, "password": n.Password}
-			switch n.Protocol {
-			case "shadowsocks":
-				p["type"], p["cipher"], p["udp"] = "ss", n.Method, false
-			case "http", "socks5":
-				p["username"] = n.Username
-			case "hysteria2":
-				p["sni"] = n.ServerName
-				if format == Stash {
-					p["auth"] = n.Password
-					delete(p, "password")
-				}
-			case "tuic":
-				p["sni"], p["uuid"], p["alpn"] = n.ServerName, n.UUID, []string{"h3"}
-				if format == Stash {
-					p["version"] = 5
-				}
-			}
-			// JSON objects are YAML flow mappings, including for quoted credentials.
-			entry, _ := json.Marshal(p)
-			fmt.Fprintf(&b, "  - %s\n", entry)
-			continue
-		}
-		fmt.Fprintf(&b, "  - name: %s\n    type: vless\n    server: %s\n    port: %d\n    uuid: %s\n    network: tcp\n    udp: false\n    tls: true\n    %s: %s\n    client-fingerprint: chrome\n    flow: xtls-rprx-vision\n    reality-opts:\n      public-key: %s\n      short-id: %s\n", yamlString(names[i]), yamlString(n.Host), n.Port, yamlString(n.UUID), sniKey, yamlString(n.ServerName), yamlString(n.PublicKey), yamlString(n.ShortID))
-		if requiresHybridKeyShare(n) {
-			b.WriteString("      support-x25519mlkem768: true\n")
-		}
+	prx, err := yaml.Marshal(clashProxies(format, nodes, names))
+	if err != nil {
+		return nil, err
 	}
+	b.Write(prx)
 	fmt.Fprintf(&b, "proxy-groups:\n  - name: %s\n    type: select\n    proxies:\n", yamlString(selectorName))
 	for _, name := range names {
 		fmt.Fprintf(&b, "      - %s\n", yamlString(name))
@@ -176,12 +200,11 @@ func renderClashYAML(format string, port int, nodes []ClientNode, names []string
 		fmt.Fprintf(&b, "  - %s\n", yamlString(kind+","+network+",DIRECT,no-resolve"))
 	}
 	fmt.Fprintf(&b, "  - %s\n", yamlString("MATCH,"+selectorName))
-	return []byte(b.String())
+	return []byte(b.String()), nil
 }
 
-func renderSingBox(nodes []ClientNode, names []string) ([]byte, error) {
-	members := append(append([]string{}, names...), "direct")
-	outbounds := []any{map[string]any{"type": "selector", "tag": selectorName, "outbounds": members, "default": names[0]}, map[string]any{"type": "direct", "tag": "direct"}}
+func singBoxProxies(nodes []ClientNode, names []string) []map[string]any {
+	entries := make([]map[string]any, 0, len(nodes))
 	for i, n := range nodes {
 		p := map[string]any{"type": n.Protocol, "tag": names[i], "server": n.Host, "server_port": n.Port}
 		switch n.Protocol {
@@ -204,7 +227,16 @@ func renderSingBox(nodes []ClientNode, names []string) ([]byte, error) {
 				p["uuid"] = n.UUID
 			}
 		}
-		outbounds = append(outbounds, p)
+		entries = append(entries, p)
+	}
+	return entries
+}
+
+func renderSingBox(nodes []ClientNode, names []string) ([]byte, error) {
+	members := append(append([]string{}, names...), "direct")
+	outbounds := []any{map[string]any{"type": "selector", "tag": selectorName, "outbounds": members, "default": names[0]}, map[string]any{"type": "direct", "tag": "direct"}}
+	for _, entry := range singBoxProxies(nodes, names) {
+		outbounds = append(outbounds, entry)
 	}
 	config := map[string]any{
 		"log":       map[string]any{"level": "warn"},

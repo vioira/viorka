@@ -264,6 +264,8 @@ func TestSlowTelemetryNodeDoesNotBlockPeers(t *testing.T) {
 		t.Fatal(err)
 	}
 	s := NewTelemetryIngress(r)
+	// Saturate the parser if a slow persistence callback retains its slot.
+	s.parsing = make(chan struct{}, 1)
 	session := strings.Repeat("a", 64)
 	for _, id := range []string{b.NodeID, "another-node"} {
 		if err := s.Activate(id, session, "generation", at.Add(time.Hour), v1.DefaultTelemetrySettings(), at); err != nil {

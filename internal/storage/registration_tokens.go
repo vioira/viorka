@@ -85,5 +85,5 @@ func (s *Store) ResetEnrollment(ctx context.Context, actor, hash string, v auth.
 	if err = audit(ctx, tx, actor, "node.enrollment.reset", "node", v.ID); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: v.ID}, realtime.Change{Kind: "engines", NodeID: v.ID})
+	return s.commitChanges(tx, realtime.Change{Kind: "node", NodeID: v.ID, AgentSessionChanged: true}, realtime.Change{Kind: "engines", NodeID: v.ID})
 }
