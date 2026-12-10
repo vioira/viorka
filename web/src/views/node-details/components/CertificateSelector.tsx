@@ -1,5 +1,5 @@
 import { ExternalLink, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
   type CertificateSummary,
@@ -110,6 +110,7 @@ export default function CertificateSelector({
   source,
   certificateId,
   disabled = false,
+  error,
   onChange,
 }: {
   candidates: ReturnType<typeof useCertificateCandidates>;
@@ -118,15 +119,21 @@ export default function CertificateSelector({
   source: 'local' | 'panel';
   certificateId: string;
   disabled?: boolean;
+  error?: string;
   onChange: (next: { certificate_source: 'local' | 'panel'; certificate_id: string }) => void;
 }) {
+  const fieldId = useId();
+  const hintId = `${fieldId}-description`;
+  const errorId = `${fieldId}-error`;
   const { items, loading, verified, loadCandidates } = candidates;
   const trimmedSni = serverName.trim();
   const effectiveSource = certificateCapable ? source : 'local';
   if (!certificateCapable) {
     return (
       <Input
+        name="certificate_id"
         label="节点证书标识"
+        error={error}
         description="当前节点 Agent 尚未支持面板证书，继续填写节点本地证书目录名（例如 edge），升级后可切换为面板证书。"
         className="font-mono"
         value={source === 'panel' ? '' : certificateId}
@@ -190,7 +197,9 @@ export default function CertificateSelector({
 
       {effectiveSource === 'local' ? (
         <Input
+          name="certificate_id"
           label="节点证书标识"
+          error={error}
           description="填写节点本地证书目录名（例如 edge）。"
           className="font-mono"
           value={certificateId}
@@ -205,7 +214,11 @@ export default function CertificateSelector({
           <div className="flex items-end gap-2">
             <div className="min-w-0 flex-1">
               <Select
+                name="certificate_id"
                 label="选择面板证书"
+                id={fieldId}
+                aria-invalid={error ? true : undefined}
+                aria-describedby={error ? `${hintId} ${errorId}` : hintId}
                 placeholder={
                   !trimmedSni
                     ? '请先确定服务 SNI'
@@ -236,7 +249,17 @@ export default function CertificateSelector({
               刷新
             </Button>
           </div>
-          <p className="text-(length:--text-xs) text-text-secondary">
+          {error && (
+            <p
+              id={errorId}
+              role="alert"
+              tabIndex={-1}
+              className="text-(length:--text-xs) text-danger"
+            >
+              {error}
+            </p>
+          )}
+          <p id={hintId} className="text-(length:--text-xs) text-text-secondary">
             {!trimmedSni
               ? '填写或选择含 SNI 的协议配置后，将仅列出覆盖该 SNI 且授权到此节点的证书。'
               : items !== null && options.length === 0

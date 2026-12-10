@@ -5,6 +5,7 @@
 @media (hover: hover) and (pointer: fine) { .trigger:hover:not([data-disabled]) { border-color: var(--border-strong); background: var(--surface-muted); } }
 .trigger:active:not([data-disabled]), .trigger[data-state="open"] { border-color: var(--border-strong); background: var(--surface-muted); }
 .trigger:focus-visible { border-color: var(--border-strong); }
+.trigger[aria-invalid="true"] { border-color: var(--input-invalid-border, var(--danger)); }
 .trigger[data-disabled] { opacity: .5; cursor: not-allowed; }
 .valueText { display: grid; flex: 1; min-width: 0; grid-template-columns: minmax(0, 1fr); }
 .valueText > span { grid-area: 1 / 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

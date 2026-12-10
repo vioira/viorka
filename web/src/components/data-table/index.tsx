@@ -1,5 +1,18 @@
-import { useEffect, useEffectEvent, useId } from 'react';
+import { SlidersHorizontal } from 'lucide-react';
 import {
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useState,
+} from 'react';
+import { Button } from '@/components/arc/button/button';
+import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
+import {
+  type DataColumn,
   SortableDataTable,
   type SortableDataTableProps,
 } from '@/components/arc/sortable-data-table/sortable-data-table';
@@ -12,6 +25,13 @@ export type {
   DataTableMobileMode,
 } from '@/components/arc/sortable-data-table/sortable-data-table';
 
+export interface DataTableColumnControls {
+  storageKey?: string;
+  defaultHidden?: string[];
+  alwaysVisible?: string[];
+  label?: string;
+}
+
 export type DataTableProps<T extends Record<string, unknown>> = Omit<
   SortableDataTableProps<T>,
   'busy' | 'emptyContent' | 'showSkeleton'
@@ -22,6 +42,8 @@ export type DataTableProps<T extends Record<string, unknown>> = Omit<
   unknownMessage?: string;
   error?: string;
   onRetry?: () => void;
+  columnControls?: DataTableColumnControls;
+  toolbarStart?: ReactNode;
 };
 
 /** Shared table boundary: Arc owns sorting, keyboard access and responsive rows. */
@@ -34,6 +56,9 @@ export default function DataTable<T extends Record<string, unknown>>({
   onRetry,
   caption = '数据列表',
   emptyMessage = '暂无数据',
+  columns,
+  columnControls,
+  toolbarStart,
   ...props
 }: DataTableProps<T>) {
   const hasResult = loaded ?? (!loading && !error);
@@ -53,13 +78,145 @@ export default function DataTable<T extends Record<string, unknown>>({
       });
     else dismiss(id);
   }, [id, error, caption, canRetry, toast, dismiss]);
+
+  const hasColumnControls = Boolean(columnControls);
+  const storageKey = columnControls?.storageKey;
+  const defaultHiddenKey = columnControls?.defaultHidden?.join('\u0000') ?? '';
+  const alwaysVisibleSet = useMemo(
+    () => new Set(columnControls?.alwaysVisible ?? []),
+    [columnControls?.alwaysVisible],
+  );
+  const [hiddenKeys, setHiddenKeys] = useState<string[]>(() => columnControls?.defaultHidden ?? []);
+
+  useEffect(() => {
+    if (!hasColumnControls) return;
+    const defaults = defaultHiddenKey ? defaultHiddenKey.split('\u0000') : [];
+    if (!storageKey) {
+      setHiddenKeys(defaults);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(storageKey);
+      if (raw !== null) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          setHiddenKeys(parsed.filter((item): item is string => typeof item === 'string'));
+          return;
+        }
+      }
+    } catch {
+      // 忽略损坏的列偏好配置并回退默认值。
+    }
+    setHiddenKeys(defaults);
+  }, [hasColumnControls, storageKey, defaultHiddenKey]);
+
+  const updateHiddenKeys = useCallback(
+    (next: string[]) => {
+      const sanitized = next.filter((key) => !alwaysVisibleSet.has(key));
+      setHiddenKeys(sanitized);
+      if (storageKey) {
+        try {
+          localStorage.setItem(storageKey, JSON.stringify(sanitized));
+        } catch {
+          // 忽略本地存储写入失败，当前会话仍保留列显示状态。
+        }
+      }
+    },
+    [alwaysVisibleSet, storageKey],
+  );
+
+  const hiddenSet = useMemo(
+    () => new Set(hiddenKeys.filter((key) => !alwaysVisibleSet.has(key))),
+    [hiddenKeys, alwaysVisibleSet],
+  );
+
+  const visibleColumns: DataColumn<T>[] = useMemo(() => {
+    if (!columnControls) return columns;
+    const filtered = columns.filter((col) => !hiddenSet.has(col.key));
+    return filtered.length > 0 ? filtered : columns.slice(0, 1);
+  }, [columnControls, columns, hiddenSet]);
+
+  const defaultHiddenSet = useMemo(
+    () => new Set(columnControls?.defaultHidden ?? []),
+    [columnControls?.defaultHidden],
+  );
+  const isCustomized =
+    hiddenSet.size !== defaultHiddenSet.size ||
+    [...hiddenSet].some((key) => !defaultHiddenSet.has(key));
+
   return (
-    <div className="min-w-0">
+    <div className={columnControls || toolbarStart ? 'min-w-0 space-y-2.5' : 'min-w-0'}>
+      {(columnControls || toolbarStart) && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0 flex-1">{toolbarStart}</div>
+          {columnControls && (
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button type="button" size="sm" variant="secondary">
+                  <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+                  <span>{columnControls.label ?? '列显示'}</span>
+                  {visibleColumns.length < columns.length && (
+                    <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                      ({visibleColumns.length}/{columns.length})
+                    </span>
+                  )}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-56 p-3">
+                <div className="mb-2 flex items-center justify-between gap-2 border-b-[1px] border-border-subtle pb-2">
+                  <span className="text-(length:--text-xs) font-medium text-foreground">
+                    显示列 ({visibleColumns.length}/{columns.length})
+                  </span>
+                  {isCustomized && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="h-auto px-1.5 py-0.5 text-(length:--text-xs)"
+                      onClick={() => updateHiddenKeys(columnControls.defaultHidden ?? [])}
+                    >
+                      恢复默认
+                    </Button>
+                  )}
+                </div>
+                <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                  {columns.map((column) => {
+                    const locked = alwaysVisibleSet.has(column.key);
+                    const checked = !hiddenSet.has(column.key);
+                    const onlyRemaining = checked && visibleColumns.length <= 1;
+                    return (
+                      <div key={column.key} className="py-0.5">
+                        <Checkbox
+                          label={column.label}
+                          checked={checked}
+                          disabled={locked || onlyRemaining}
+                          onCheckedChange={(state) => {
+                            const shouldShow = state === true;
+                            if (shouldShow) {
+                              updateHiddenKeys(hiddenKeys.filter((k) => k !== column.key));
+                            } else if (!onlyRemaining && !locked) {
+                              updateHiddenKeys([
+                                ...hiddenKeys.filter((k) => k !== column.key),
+                                column.key,
+                              ]);
+                            }
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </PopoverContent>
+            </Popover>
+          )}
+        </div>
+      )}
       <span className="sr-only" role="status">
         {loading ? `正在${showSkeleton ? '加载' : '刷新'}${caption}` : ''}
       </span>
       <SortableDataTable
         {...props}
+        columns={visibleColumns}
         caption={caption}
         showSkeleton={showSkeleton}
         busy={loading}

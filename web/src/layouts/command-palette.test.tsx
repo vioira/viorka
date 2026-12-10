@@ -25,14 +25,27 @@ describe('console command palette', () => {
     expect(adminLabels).toContain('审计日志');
     expect(adminLabels).toContain('通知与告警');
     expect(adminLabels).toContain('新建配置模板');
+    expect(adminLabels).toContain('添加节点');
+    expect(adminLabels).toContain('公开状态页编排');
+    expect(adminLabels).toContain('上传集中证书');
+    expect(adminLabels).toContain('切换浅色 / 深色模式');
+    expect(adminLabels).toContain('切换主题调色板');
+    expect(adminLabels).toContain('修改当前账号密码');
 
     expect(operatorLabels).not.toContain('审计日志');
     expect(operatorLabels).not.toContain('通知与告警');
+    expect(operatorLabels).not.toContain('添加节点');
+    expect(operatorLabels).not.toContain('上传集中证书');
     expect(operatorLabels).toContain('创建中转线路');
+    expect(operatorLabels).toContain('新建协议配置');
+    expect(operatorLabels).toContain('新建出口配置');
     expect(operatorLabels).toContain('恢复核对');
 
     expect(viewerLabels).not.toContain('创建中转线路');
+    expect(viewerLabels).not.toContain('新建协议配置');
     expect(viewerLabels).not.toContain('恢复核对');
+    expect(viewerLabels).toContain('打开公开状态页');
+    expect(viewerLabels).toContain('修改当前账号密码');
     expect(viewerLabels).toContain('管理通行密钥');
   });
 
@@ -143,7 +156,7 @@ describe('console command palette', () => {
   it('renders accessible header trigger button for console search', () => {
     const adminRole = 'admin' as const;
     const router = createMemoryRouter(
-      [{ path: '/', element: <CommandPalette role={adminRole} /> }],
+      [{ path: '/', element: <CommandPalette owner="test" role={adminRole} /> }],
       {
         initialEntries: ['/'],
       },

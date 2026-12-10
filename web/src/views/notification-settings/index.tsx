@@ -17,6 +17,8 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
+import EmptyStates from '@/components/empty-states';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { PageTabsList } from '@/components/page-tabs';
 import { useServerEvent } from '@/hooks/realtime';
 import { useQueryChoice } from '@/hooks/use-query-choice';
@@ -246,15 +248,15 @@ function NotificationWorkspace({ token }: { token: string }) {
             );
           })}
         </PageTabsList>
-        <div className="flex flex-wrap justify-end gap-2 border-b border-border py-2">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-b border-border py-2">
           <Button
-            variant="ghost"
+            variant="secondary"
+            loading={loading && !!data}
             disabled={pending || loading}
             onClick={() => void refresh()}
-            aria-label="刷新通知设置"
-            title="刷新通知设置"
           >
-            <RefreshCw aria-hidden="true" size={16} />
+            <RefreshCw aria-hidden="true" size={16} strokeWidth={1.75} />
+            刷新设置
           </Button>
           <Button disabled={disabled} onClick={create}>
             <Plus size={16} aria-hidden="true" />
@@ -262,9 +264,26 @@ function NotificationWorkspace({ token }: { token: string }) {
           </Button>
         </div>
         {!data || !c ? (
-          <p className="py-4 text-text-secondary" role="status">
-            {loading ? '正在读取通知设置…' : '通知设置尚未读取'}
-          </p>
+          loading ? (
+            <div className="v-card">
+              <InitialSkeleton label="正在读取通知设置" lines={4} />
+            </div>
+          ) : (
+            <div className="v-card">
+              <EmptyStates
+                headingLevel={2}
+                compact
+                variant="unknown"
+                title="通知设置尚未读取"
+                description="请检查连接后重新加载通知规则、渠道与维护静默配置。"
+                action={
+                  <Button variant="secondary" disabled={loading} onClick={() => void refresh()}>
+                    重新加载
+                  </Button>
+                }
+              />
+            </div>
+          )
         ) : (
           <>
             <TabsContent value="rules">
@@ -284,45 +303,56 @@ function NotificationWorkspace({ token }: { token: string }) {
               />
             </TabsContent>
             <TabsContent value="silences">
-              {(c.silences ?? []).length === 0 && (
-                <p className="py-4 text-text-secondary">暂无维护静默窗口</p>
-              )}
-              {(c.silences ?? []).map((s) => (
-                <div
-                  key={s.id}
-                  className="flex flex-wrap items-center justify-between gap-3 border-b border-border-subtle py-3"
-                >
-                  <div className="min-w-0">
-                    <p className="break-words font-medium">{s.name}</p>
-                    <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
-                      {recurrenceLabels[s.recurrence]}，{s.starts_at.replace('T', ' ')} 至{' '}
-                      {s.ends_at.replace('T', ' ')}，
-                      {c.rules.find((r) => r.id === s.rule_id)?.name ?? '全部告警'}
-                    </p>
-                  </div>
-                  <div className="flex gap-2">
-                    <Button
-                      variant="secondary"
-                      size="sm"
-                      disabled={disabled}
-                      onClick={() => {
-                        rememberFocus();
-                        open({ kind: 'silences', value: s });
-                      }}
-                    >
-                      编辑窗口
-                    </Button>
-                    <Button
-                      variant="ghost"
-                      size="sm"
-                      disabled={disabled}
-                      onClick={() => confirm({ area: 'silences', id: s.id, name: s.name })}
-                    >
-                      删除窗口
-                    </Button>
-                  </div>
+              {(c.silences ?? []).length === 0 ? (
+                <div className="v-card">
+                  <EmptyStates
+                    headingLevel={3}
+                    compact
+                    variant="empty"
+                    title="暂无维护静默窗口"
+                    description="维护期间可临时抑制告警发送，避免计划停机产生噪音。"
+                  />
                 </div>
-              ))}
+              ) : (
+                <div className="v-card divide-y divide-border-subtle py-1">
+                  {(c.silences ?? []).map((s) => (
+                    <div
+                      key={s.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="break-words font-medium text-foreground">{s.name}</p>
+                        <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                          {recurrenceLabels[s.recurrence]}，{s.starts_at.replace('T', ' ')} 至{' '}
+                          {s.ends_at.replace('T', ' ')}，
+                          {c.rules.find((r) => r.id === s.rule_id)?.name ?? '全部告警'}
+                        </p>
+                      </div>
+                      <div className="flex gap-2">
+                        <Button
+                          variant="secondary"
+                          size="sm"
+                          disabled={disabled}
+                          onClick={() => {
+                            rememberFocus();
+                            open({ kind: 'silences', value: s });
+                          }}
+                        >
+                          编辑窗口
+                        </Button>
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          disabled={disabled}
+                          onClick={() => confirm({ area: 'silences', id: s.id, name: s.name })}
+                        >
+                          删除窗口
+                        </Button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </TabsContent>
             <TabsContent value="channels">
               <ChannelList

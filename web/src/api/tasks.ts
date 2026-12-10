@@ -6,6 +6,21 @@ import {
   updateDiagnosticFromResult,
 } from './task-diagnostics';
 
+export const taskOperations = [
+  { value: 'engine.apply', label: '应用引擎配置' },
+  { value: 'engine.install', label: '安装引擎' },
+  { value: 'engine.upgrade', label: '升级引擎' },
+  { value: 'engine.start', label: '启动引擎' },
+  { value: 'engine.stop', label: '停止引擎' },
+  { value: 'engine.uninstall', label: '卸载引擎' },
+  { value: 'engine.inspect', label: '检查引擎' },
+  { value: 'engine.recover', label: '核对恢复引擎' },
+  { value: 'engine.singbox.users', label: '同步共享授权' },
+  { value: 'node.inspect', label: '检查节点' },
+  { value: 'agent.update', label: '更新 Agent' },
+  { value: 'traffic.calibrate', label: '校准节点流量' },
+] as const;
+
 export const taskFilters = [
   { value: 'all', label: '全部' },
   { value: 'queued', label: '排队中' },
@@ -87,13 +102,31 @@ export function parseTask(value: unknown): TaskRecord {
     diagnostic: parseEngineDiagnostic(task.result),
   };
 }
+export type TaskQueryFilters = {
+  node_id?: string;
+  operation?: string;
+  q?: string;
+  since?: string;
+  until?: string;
+};
+
 export async function listTasks(
   state = 'all',
   after = '',
   signal?: AbortSignal,
+  filters: TaskQueryFilters = {},
 ): Promise<TaskPage> {
   const result = await apiRequest<TaskPage>('/tasks', {
-    query: { state, after, limit: 50 },
+    query: {
+      state,
+      after,
+      limit: 50,
+      ...(filters.node_id ? { node_id: filters.node_id } : {}),
+      ...(filters.operation ? { operation: filters.operation } : {}),
+      ...(filters.q ? { q: filters.q } : {}),
+      ...(filters.since ? { since: filters.since } : {}),
+      ...(filters.until ? { until: filters.until } : {}),
+    },
     signal,
   });
   return parseTaskPage(result);

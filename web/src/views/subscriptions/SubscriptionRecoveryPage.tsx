@@ -32,6 +32,7 @@ import { type LensItem, LensStrip } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useServerEvent } from '@/hooks/realtime';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import RecoveryChanges from './components/RecoveryChanges';
 import RecoveryEndpoints from './components/RecoveryEndpoints';
 import RecoveryEngineList from './components/RecoveryEngineList';
@@ -62,8 +63,13 @@ export default function SubscriptionRecoveryPage() {
   const [cursor, setCursor] = useState('');
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
-  const [lens, setLens] = useState<RecoveryLens>('all');
-  const [query, setQuery] = useState('');
+  const [lens, setLens] = useQueryChoice<RecoveryLens>('lens', 'all', [
+    'all',
+    'needs_check',
+    'needs_confirm',
+    'completed',
+  ]);
+  const [query, setQuery] = useDebouncedSearchParam('q', 200);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [adopting, setAdopting] = useState(false);
   const [busyAction, setBusyAction] = useState<'check' | 'adopt' | null>(null);
@@ -331,8 +337,16 @@ export default function SubscriptionRecoveryPage() {
   }
 
   function clearFilters() {
-    setLens('all');
     setQuery('');
+    setSearchParams(
+      (prev) => {
+        const next = new URLSearchParams(prev);
+        next.delete('lens');
+        next.delete('q');
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
   }
 
   const loaded = items !== null;

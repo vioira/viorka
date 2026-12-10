@@ -1,6 +1,6 @@
 import { Eye } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import type { AuditRecord } from '@/api/audit';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
@@ -37,13 +37,14 @@ export default function AuditTable({
   emptyMessage: string;
   onRetry: () => void;
 }) {
+  const location = useLocation();
   const [params, setParams] = useSearchParams();
   const selected = records.find((row) => row.id === params.get('record'));
   function select(id?: string) {
     const updated = new URLSearchParams(params);
     if (id) updated.set('record', id);
     else updated.delete('record');
-    void setParams(updated, { replace: true, preventScrollReset: true });
+    void setParams(updated, { replace: true, preventScrollReset: true, state: location.state });
   }
   const trigger = useRef<HTMLButtonElement | null>(null);
   const columns: DataColumn<AuditRecord>[] = [

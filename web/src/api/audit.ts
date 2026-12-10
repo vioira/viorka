@@ -21,9 +21,34 @@ type AuditDTO = {
   source_ip: string;
   created_at: string;
 };
-export async function listAuditLogs(kind: string, after = '', signal?: AbortSignal, limit = 50) {
+export type AuditQueryFilters = {
+  actor?: string;
+  action?: string;
+  resource_type?: string;
+  q?: string;
+  since?: string;
+  until?: string;
+};
+
+export async function listAuditLogs(
+  kind: string,
+  after = '',
+  signal?: AbortSignal,
+  limit = 50,
+  filters: AuditQueryFilters = {},
+) {
   const result = await apiRequest<{ items: AuditDTO[]; next_cursor: string }>('/audit-logs', {
-    query: { kind, after, limit },
+    query: {
+      kind,
+      after,
+      limit,
+      ...(filters.actor ? { actor: filters.actor } : {}),
+      ...(filters.action ? { action: filters.action } : {}),
+      ...(filters.resource_type ? { resource_type: filters.resource_type } : {}),
+      ...(filters.q ? { q: filters.q } : {}),
+      ...(filters.since ? { since: filters.since } : {}),
+      ...(filters.until ? { until: filters.until } : {}),
+    },
     signal,
   });
   if (

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router';
+import { useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
 import { getMember, type MemberDetail } from '@/api/members';
 import { Button } from '@/components/arc/button/button';
@@ -10,6 +10,8 @@ import InitialSkeleton from '@/components/initial-skeleton';
 import { PageTabsList } from '@/components/page-tabs';
 import { Teleport } from '@/components/teleport';
 import { type ServerEvent, useServerEvent } from '@/hooks/realtime';
+import { useDocumentTitle } from '@/hooks/use-document-title';
+import { useReturnToList } from '@/hooks/use-list-return';
 import { useMemberTags } from '@/hooks/use-member-tags';
 import MemberSwitcher from './components/MemberSwitcher';
 import MemberWorkspace, { type MemberWorkspaceTab } from './components/MemberWorkspace';
@@ -86,7 +88,7 @@ export default function MemberDetailPage() {
 
 function MemberPage({ memberId }: { memberId: string }) {
   const { state } = useLocation();
-  const navigate = useNavigate();
+  const returnToList = useReturnToList('/subscriptions');
   const [searchParams, setSearchParams] = useSearchParams();
   const { session, isAdmin, rules } = useSubscriptionsContext();
   const { toast } = useToastStack();
@@ -108,6 +110,8 @@ function MemberPage({ memberId }: { memberId: string }) {
   const tab: MemberWorkspaceTab =
     requestedTab && VALID_TABS.includes(requestedTab) ? requestedTab : 'grants';
 
+  useDocumentTitle(member ? [member.username, '订阅用户'] : ['订阅用户']);
+
   const selectedTabRef = useRef(tab);
   useEffect(() => {
     selectedTabRef.current = tab;
@@ -119,7 +123,7 @@ function MemberPage({ memberId }: { memberId: string }) {
     selectedTabRef.current = next as MemberWorkspaceTab;
     const params = new URLSearchParams(searchParams);
     params.set('tab', next);
-    void setSearchParams(params, { replace: true, preventScrollReset: true });
+    void setSearchParams(params, { replace: true, preventScrollReset: true, state });
   }
 
   useServerEvent(
@@ -198,7 +202,7 @@ function MemberPage({ memberId }: { memberId: string }) {
             title="未找到该订阅用户"
             description="该用户可能不存在或已被移除。"
             action={
-              <Button variant="secondary" onClick={() => void navigate('/subscriptions')}>
+              <Button variant="secondary" onClick={() => void returnToList()}>
                 返回订阅用户列表
               </Button>
             }
@@ -252,7 +256,7 @@ function MemberPage({ memberId }: { memberId: string }) {
                     reads.current?.appliedLocally();
                     setMember(next);
                   }}
-                  onDeleted={() => void navigate('/subscriptions', { replace: true })}
+                  onDeleted={() => void returnToList(true)}
                   onReloadList={() => {
                     void reads.current?.refresh();
                     void tagCatalog.refresh();

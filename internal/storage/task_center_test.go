@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/scheduler"
 )
 
 func TestTaskCenterPaginationMetadataAndSummary(t *testing.T) {
@@ -101,5 +102,67 @@ func TestTaskCenterPaginationMetadataAndSummary(t *testing.T) {
 	}
 	if _, err = s.TaskPage(ctx, 1, "", "all"); err == nil {
 		t.Fatal("list masked unavailable storage")
+	}
+}
+
+func TestTaskPageFiltered(t *testing.T) {
+	ctx := t.Context()
+	s, err := openRepositoryTestStore(t, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if _, err = s.db.Exec(`INSERT INTO nodes(id,name,kind,state,created_at) VALUES('n1','Tokyo-Edge','vps','online',?),('n2','Berlin-NAT','nat','online',?)`, now(), now()); err != nil {
+		t.Fatal(err)
+	}
+	recent := at(time.Now().Add(-30 * time.Minute))
+	older := at(time.Now().Add(-48 * time.Hour))
+	rows := []struct{ id, node, op, state, created, lastErr string }{
+		{"t1", "n1", "engine.apply", "succeeded", recent, ""},
+		{"t2", "n1", "node.inspect", "failed", recent, "private_db_error_token"},
+		{"t3", "n2", "engine.apply", "queued", older, ""},
+	}
+	for _, r := range rows {
+		if _, err = s.db.Exec(`INSERT INTO tasks(id,node_id,task_type,idempotency_key,state,last_error,payload_json,created_at,updated_at,deadline_at) VALUES(?,?,?,?,?,?,'{"secret":"never_searchable"}',?,?,?)`, r.id, r.node, r.op, r.id+"-k", r.state, r.lastErr, r.created, r.created, at(time.Now().Add(time.Minute))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	byNode, err := s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{NodeID: "n1"})
+	if err != nil || len(byNode.Items) != 2 || byNode.Items[0].ID != "t2" || byNode.Items[1].ID != "t1" {
+		t.Fatalf("node filter unexpected: %+v %v", byNode, err)
+	}
+
+	byOp, err := s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{Operation: "engine.apply"})
+	if err != nil || len(byOp.Items) != 2 || byOp.Items[0].ID != "t1" || byOp.Items[1].ID != "t3" {
+		t.Fatalf("operation filter unexpected: %+v %v", byOp, err)
+	}
+
+	byQuery, err := s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{Query: "tokyo"})
+	if err != nil || len(byQuery.Items) != 2 {
+		t.Fatalf("query filter unexpected: %+v %v", byQuery, err)
+	}
+
+	// Private last_error / payload_json strings must never be searchable via Query.
+	noSecret, err := s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{Query: "private_db_error_token"})
+	if err != nil || len(noSecret.Items) != 0 {
+		t.Fatalf("last_error leaked in query filter: %+v %v", noSecret, err)
+	}
+	noPayload, err := s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{Query: "never_searchable"})
+	if err != nil || len(noPayload.Items) != 0 {
+		t.Fatalf("payload_json leaked in query filter: %+v %v", noPayload, err)
+	}
+
+	since := at(time.Now().Add(-2 * time.Hour))
+	byWindow, err := s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{Since: since})
+	if err != nil || len(byWindow.Items) != 2 || byWindow.Items[0].ID != "t2" {
+		t.Fatalf("since filter unexpected: %+v %v", byWindow, err)
+	}
+
+	if _, err = s.TaskPageFiltered(ctx, 10, "", "all", scheduler.TaskFilter{
+		Since: at(time.Now()),
+		Until: at(time.Now().Add(-time.Hour)),
+	}); !errors.Is(err, auth.ErrInvalid) {
+		t.Fatalf("expected ErrInvalid for reversed time window, got %v", err)
 	}
 }

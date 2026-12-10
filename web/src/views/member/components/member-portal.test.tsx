@@ -167,5 +167,29 @@ describe('member portal redesigned components', () => {
     expect(html).toContain('独享中转');
     expect(html).toContain('广州入口');
     expect(html).toContain('gz.example:24443');
+    expect(html).toContain('按地区筛选节点');
+    expect(html).toContain('全部地区');
+  });
+
+  it('places UA-recommended client format first with badge', () => {
+    const portal = makePortal();
+    if (!portal.subscription) throw new Error('fixture needs subscription');
+    portal.subscription.format_urls = {
+      mihomo: `${portal.subscription.url}?format=mihomo`,
+      shadowrocket: `${portal.subscription.url}?format=shadowrocket`,
+    };
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <SubscriptionImportCard
+          data={portal}
+          selectedFormat="shadowrocket"
+          recommendedFormat="shadowrocket"
+          onSelectFormat={() => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('Shadowrocket');
+    expect(html).toContain('一键导入到 Shadowrocket');
+    expect(html.indexOf('Shadowrocket')).toBeLessThan(html.indexOf('Mihomo'));
   });
 });

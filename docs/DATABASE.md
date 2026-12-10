@@ -70,6 +70,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0024_subscription_alerts.up.sql` | 通知角色与定向受众、维护静默、运维事件去重、订阅下载元数据与节点命名 | `notifications`、`alert_silences`、`operational_alert_states`、`system_settings`、`user_quotas`、订阅模板与历史 |
 | `0025_turnstile.up.sql` | 登录人机验证的全局开关、登录开关、站点公钥和加密的服务端密钥 | `turnstile_settings` |
 | `0026_scheduler_indexes.up.sql` | 任务分页与 24 小时汇总、在线节点过期预检、审计分页索引 | `tasks`、`nodes`、`audit_logs` |
+| `0027_subscription_rule_order.up.sql` | 相同优先级的应用规则支持相邻换位 | `subscription_rules` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 

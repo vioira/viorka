@@ -1,9 +1,14 @@
-import { ArrowLeft, KeyRound } from 'lucide-react';
-import { type ReactNode, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, KeyRound, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useMatches, useNavigate } from 'react-router';
 import AppearanceSwitch from '@/components/AppearanceSwitch';
+import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
+import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { UserMenu } from '@/components/arc/user-menu/user-menu';
+import { DocumentTitleContext } from '@/hooks/use-document-title';
+import { listReturnTarget } from '@/hooks/use-list-return';
+import { useSidebarExpanded } from '@/hooks/use-sidebar';
 import type { PanelRouteHandle } from '@/router';
 import { version } from '../../package.json';
 import ChangePasswordDialog from './ChangePasswordDialog';
@@ -15,6 +20,7 @@ import PanelNavigation, {
   MobileDock,
   MobileNavigation,
 } from './PanelNavigation';
+import { recentVisitOwner, recordRecentVisit } from './recent-visits';
 
 interface PanelLayoutProps {
   session: import('@/api/auth').Session;
@@ -41,6 +47,7 @@ export default function PanelLayout({
   const [passwordFromMobile, setPasswordFromMobile] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [headerScrolled, setHeaderScrolled] = useState(false);
+  const { expanded: sidebarExpanded, toggle: toggleSidebar } = useSidebarExpanded();
   const avatarRef = useRef<HTMLButtonElement>(null);
   const moreButtonRef = useRef<HTMLButtonElement>(null);
   const passwordAfterMenu = useRef(false);
@@ -55,11 +62,63 @@ export default function PanelLayout({
     .at(-1);
   const showMobileDock = !handle?.hideMobileDock;
   const backTo = handle?.backTo ?? activeMenu?.path ?? '/overview';
+  const backTarget = listReturnTarget(location.state?.listReturn, backTo);
+  const menuTarget = listReturnTarget(location.state?.listReturn, activeMenu?.path ?? backTo);
   const backLabel = handle?.backLabel ?? menuTitle;
 
+  const [titleOverride, setTitleOverride] = useState<{ key: string; parts: string[] } | null>(null);
+  const setOverride = useCallback((key: string, parts: string[] | null) => {
+    setTitleOverride((current) => {
+      if (parts === null) {
+        return current?.key === key ? null : current;
+      }
+      if (current?.key === key && current.parts.join('\u0000') === parts.join('\u0000')) {
+        return current;
+      }
+      return { key, parts };
+    });
+  }, []);
+  const titleContextValue = useMemo(() => ({ setOverride }), [setOverride]);
+
+  const owner = recentVisitOwner(session);
+  const routeDefaultParts = useMemo(() => {
+    const path = location.pathname;
+    if (path === '/nodes/public-status') return ['公开状态页', '节点'];
+    if (path === '/proxy/protocol-presets') return ['协议配置', '代理'];
+    if (path === '/proxy/outbounds') return ['出口配置', '代理'];
+    if (path === '/proxy/certificates') return ['集中证书', '代理'];
+    if (path === '/subscriptions') return ['订阅用户', '订阅'];
+    if (path === '/subscriptions/rules') return ['分发规则', '订阅'];
+    if (path === '/subscriptions/templates') return ['配置模板', '订阅'];
+    if (path === '/subscriptions/recovery') return ['恢复核对', '订阅'];
+    if (path === '/operations/tasks') return ['任务中心', '运维'];
+    if (path === '/operations/audit-logs') return ['审计日志', '运维'];
+    return [menuTitle];
+  }, [location.pathname, menuTitle]);
+
   useEffect(() => {
-    document.title = `${panelName} 控制台`;
-  }, [panelName]);
+    const parts =
+      titleOverride && titleOverride.key === location.pathname
+        ? titleOverride.parts
+        : routeDefaultParts;
+    document.title = [...parts, panelName].filter(Boolean).join(' - ');
+    if (location.pathname !== '/' && !location.pathname.startsWith('/login')) {
+      recordRecentVisit(owner, role, {
+        path: `${location.pathname}${location.search}`,
+        label: parts[0] || menuTitle,
+        description: parts.length > 1 ? parts.slice(1).join(' / ') : undefined,
+      });
+    }
+  }, [
+    location.pathname,
+    location.search,
+    menuTitle,
+    owner,
+    role,
+    panelName,
+    routeDefaultParts,
+    titleOverride,
+  ]);
 
   useEffect(() => {
     const desktop = window.matchMedia('(min-width: 1024px)');
@@ -97,55 +156,105 @@ export default function PanelLayout({
   return (
     <div className="relative flex min-h-svh flex-col bg-background font-ui text-(length:--text-sm) text-foreground lg:h-svh lg:flex-row lg:overflow-hidden lg:bg-(image:--workspace-wash)">
       <aside
-        className="hidden shrink-0 flex-col border-r-[1px] border-border bg-transparent lg:flex lg:w-23"
+        className={`hidden shrink-0 flex-col border-r-[1px] border-border bg-transparent transition-[width] duration-(--duration-standard) ease-(--ease-standard) motion-reduce:transition-none lg:flex ${
+          sidebarExpanded ? 'lg:w-48' : 'lg:w-23'
+        }`}
         aria-label="控制台侧栏"
       >
-        <div className="flex h-23.5 shrink-0 flex-col items-center justify-center gap-1">
+        <div
+          className={`flex h-23.5 shrink-0 items-center ${
+            sidebarExpanded ? 'justify-start gap-3 px-4' : 'flex-col justify-center gap-1'
+          }`}
+        >
           <Link
             to="/overview"
             aria-label={`${panelName} 总览`}
-            className="inline-flex rounded-(--radius-control)"
+            className="inline-flex shrink-0 rounded-(--radius-control)"
           >
             <img src="/image/viorka.svg" alt="" width="40" height="40" />
           </Link>
-          <div>
-            <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
-              <span className="sr-only">面板版本 </span>v{version}
-            </p>
-          </div>
+          {sidebarExpanded ? (
+            <div className="min-w-0">
+              <p className="truncate font-medium text-foreground">{panelName}</p>
+              <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                <span className="sr-only">面板版本 </span>v{version}
+              </p>
+            </div>
+          ) : (
+            <div>
+              <p className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                <span className="sr-only">面板版本 </span>v{version}
+              </p>
+            </div>
+          )}
         </div>
         <div className="flex min-h-0 flex-1 flex-col">
           <PanelNavigation
             admin={role === 'admin'}
             pathname={location.pathname}
+            expanded={sidebarExpanded}
             onNavigate={async (path) => {
               await navigate(path);
               setMenuOpen(false);
               document.getElementById('panel-content')?.focus({ preventScroll: true });
             }}
           />
-          <div className="mt-auto flex shrink-0 justify-center px-4 pb-5 pt-3" aria-busy={pending}>
-            <UserMenu
-              ref={avatarRef}
-              items={[
-                {
-                  label: '修改密码',
-                  icon: <KeyRound size={16} aria-hidden="true" />,
-                  onSelect: () => {
-                    setPasswordFromMobile(false);
-                    setPasswordOpen(true);
+          <div
+            className={`mt-auto flex shrink-0 flex-col gap-2 px-3 pb-5 pt-3 ${
+              sidebarExpanded ? 'items-stretch' : 'items-center'
+            }`}
+            aria-busy={pending}
+          >
+            {sidebarExpanded ? (
+              <Button
+                variant="ghost"
+                size="sm"
+                className="w-full justify-start gap-2.5 rounded-full! px-3.5! text-text-secondary hover:text-foreground"
+                aria-expanded={true}
+                onClick={toggleSidebar}
+              >
+                <PanelLeftClose size={17} strokeWidth={1.75} aria-hidden="true" />
+                <span>收起侧栏</span>
+              </Button>
+            ) : (
+              <Tooltip content="展开侧栏" side="right">
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="size-9 rounded-full! p-0! text-text-secondary hover:text-foreground"
+                  aria-label="展开侧栏"
+                  aria-expanded={false}
+                  onClick={toggleSidebar}
+                >
+                  <PanelLeftOpen size={17} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            )}
+            <div className={`min-w-0 ${sidebarExpanded ? 'px-1' : 'flex justify-center'}`}>
+              <UserMenu
+                ref={avatarRef}
+                showName={sidebarExpanded}
+                className={sidebarExpanded ? 'w-full justify-between!' : undefined}
+                items={[
+                  {
+                    label: '修改密码',
+                    icon: <KeyRound size={16} aria-hidden="true" />,
+                    onSelect: () => {
+                      setPasswordFromMobile(false);
+                      setPasswordOpen(true);
+                    },
                   },
-                },
-              ]}
-              user={{
-                name: username,
-                email: '',
-                plan: { admin: '管理员', operator: '操作员', viewer: '只读用户' }[role],
-              }}
-              align="start"
-              showTheme={false}
-              onSignOut={onSignOut}
-            />
+                ]}
+                user={{
+                  name: username,
+                  email: '',
+                  plan: { admin: '管理员', operator: '操作员', viewer: '只读用户' }[role],
+                }}
+                align="start"
+                showTheme={false}
+                onSignOut={onSignOut}
+              />
+            </div>
           </div>
         </div>
       </aside>
@@ -164,7 +273,8 @@ export default function PanelLayout({
             {handle?.headerBreadcrumb ? (
               <>
                 <Link
-                  to={backTo}
+                  to={backTarget.to}
+                  state={backTarget.state}
                   aria-label={`返回${backLabel}`}
                   className="inline-grid size-(--control-height-md) shrink-0 place-items-center rounded-(--radius-control) border border-border bg-(--button-secondary-background) text-foreground hover:bg-surface-muted lg:hidden"
                 >
@@ -173,7 +283,8 @@ export default function PanelLayout({
                 <h1 className="sr-only shrink-0 text-(length:--text-lg) font-medium lg:not-sr-only">
                   <span className="lg:hidden">{menuTitle}</span>
                   <Link
-                    to={activeMenu?.path ?? backTo}
+                    to={menuTarget.to}
+                    state={menuTarget.state}
                     className="hidden items-center text-text-secondary hover:text-foreground lg:inline-flex"
                   >
                     {menuTitle}
@@ -203,7 +314,15 @@ export default function PanelLayout({
             />
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <CommandPalette key={session.user.id + role} role={role} />
+            <CommandPalette
+              key={owner}
+              owner={owner}
+              role={role}
+              onChangePassword={() => {
+                setPasswordFromMobile(false);
+                setPasswordOpen(true);
+              }}
+            />
             <AppearanceSwitch hidePaletteOnMobile />
             <Notifications key={session.user.id} session={session} realtime={realtime} />
           </div>
@@ -213,9 +332,11 @@ export default function PanelLayout({
           tabIndex={-1}
           className="relative min-h-0 min-w-0 flex-1 lg:overflow-y-auto"
         >
-          <div className="space-y-6 p-4 max-lg:pb-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+1.5rem)] sm:p-6 lg:px-6 lg:pt-2 lg:pb-8">
-            {children}
-          </div>
+          <DocumentTitleContext.Provider value={titleContextValue}>
+            <div className="space-y-6 px-4 pt-4 pb-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+1.5rem)] sm:px-6 sm:pt-6 lg:pt-2 lg:pb-8">
+              {children}
+            </div>
+          </DocumentTitleContext.Provider>
         </main>
       </div>
       {showMobileDock && (

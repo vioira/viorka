@@ -2,7 +2,7 @@ import { nodeKind, nodeRegion } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
 import type { ListedNode } from '@/hooks/use-nodes';
 
-export type NodeViewMode = 'cards' | 'grouped';
+export type NodeViewMode = 'cards' | 'grouped' | 'table';
 export type NodeSortKey =
   | 'default'
   | 'attention'
@@ -104,7 +104,9 @@ export function parseNodeFilters(params: URLSearchParams): NodeFilterState {
   const sharedOnly = params.get('shared') === '1';
   const rawSort = (params.get('sort') ?? 'default') as NodeSortKey;
   const sort: NodeSortKey = VALID_SORTS.has(rawSort) ? rawSort : 'default';
-  const view: NodeViewMode = params.get('view') === 'grouped' ? 'grouped' : 'cards';
+  const rawView = params.get('view');
+  const view: NodeViewMode =
+    rawView === 'grouped' ? 'grouped' : rawView === 'table' ? 'table' : 'cards';
   return {
     query,
     states,

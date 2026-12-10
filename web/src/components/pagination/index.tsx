@@ -8,6 +8,7 @@ type PaginationProps = {
   label: string;
   page: number;
   onPageChange: (page: number) => void;
+  onFirstPage?: () => void;
   busy?: boolean;
   pageSize?: { value: number; options: readonly number[]; onChange: (size: number) => void };
 } & ({ pageCount: number; hasNext?: never } | { pageCount?: never; hasNext: boolean });
@@ -21,6 +22,7 @@ export default function Pagination({
   pageCount,
   hasNext,
   onPageChange,
+  onFirstPage,
   busy = false,
   pageSize,
 }: PaginationProps) {
@@ -70,7 +72,11 @@ export default function Pagination({
       className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-2"
     >
       <span role="status" className="sr-only">
-        {pageCount === undefined ? `第 ${current} 页` : `第 ${current} 页，共 ${last} 页`}
+        {onFirstPage
+          ? '按游标浏览'
+          : pageCount === undefined
+            ? `第 ${current} 页`
+            : `第 ${current} 页，共 ${last} 页`}
       </span>
       <div className="flex min-w-0 flex-wrap items-center justify-end gap-2" aria-busy={busy}>
         <Button
@@ -84,52 +90,58 @@ export default function Pagination({
         >
           <ChevronLeft size={16} aria-hidden="true" />
         </Button>
-        {items.map((item) => {
-          if (typeof item === 'number') {
-            const active = item === current;
-            const hideOnNarrowScreen = items.length > 5 && item !== 1 && item !== last && !active;
+        {onFirstPage ? (
+          <Button variant="ghost" disabled={busy} onClick={onFirstPage}>
+            首页
+          </Button>
+        ) : (
+          items.map((item) => {
+            if (typeof item === 'number') {
+              const active = item === current;
+              const hideOnNarrowScreen = items.length > 5 && item !== 1 && item !== last && !active;
+              return (
+                <Button
+                  key={item}
+                  type="button"
+                  variant={active ? 'secondary' : 'ghost'}
+                  className={`${pageButton} aria-[current=page]:border-accent!${hideOnNarrowScreen ? ' max-sm:hidden!' : ''}`}
+                  aria-current={active ? 'page' : undefined}
+                  aria-label={`第 ${item} 页`}
+                  aria-disabled={busy || undefined}
+                  onClick={(event) => go(event, item)}
+                >
+                  {item}
+                </Button>
+              );
+            }
+            const target = jumpPage(current, last, item);
+            const Arrow = item === 'back' ? ChevronsLeft : ChevronsRight;
+            const jumpLabel = `向${item === 'back' ? '前' : '后'}跳到第 ${target} 页`;
             return (
               <Button
                 key={item}
                 type="button"
-                variant={active ? 'secondary' : 'ghost'}
-                className={`${pageButton} aria-[current=page]:border-accent!${hideOnNarrowScreen ? ' max-sm:hidden!' : ''}`}
-                aria-current={active ? 'page' : undefined}
-                aria-label={`第 ${item} 页`}
+                variant="ghost"
+                className={`${pageButton} group`}
+                aria-label={jumpLabel}
+                title={jumpLabel}
                 aria-disabled={busy || undefined}
-                onClick={(event) => go(event, item)}
+                onClick={(event) => go(event, target)}
               >
-                {item}
+                <Ellipsis
+                  size={16}
+                  aria-hidden="true"
+                  className="group-hover:hidden group-focus-visible:hidden"
+                />
+                <Arrow
+                  size={16}
+                  aria-hidden="true"
+                  className="hidden group-hover:block group-focus-visible:block"
+                />
               </Button>
             );
-          }
-          const target = jumpPage(current, last, item);
-          const Arrow = item === 'back' ? ChevronsLeft : ChevronsRight;
-          const jumpLabel = `向${item === 'back' ? '前' : '后'}跳到第 ${target} 页`;
-          return (
-            <Button
-              key={item}
-              type="button"
-              variant="ghost"
-              className={`${pageButton} group`}
-              aria-label={jumpLabel}
-              title={jumpLabel}
-              aria-disabled={busy || undefined}
-              onClick={(event) => go(event, target)}
-            >
-              <Ellipsis
-                size={16}
-                aria-hidden="true"
-                className="group-hover:hidden group-focus-visible:hidden"
-              />
-              <Arrow
-                size={16}
-                aria-hidden="true"
-                className="hidden group-hover:block group-focus-visible:block"
-              />
-            </Button>
-          );
-        })}
+          })
+        )}
         <Button
           type="button"
           variant="ghost"

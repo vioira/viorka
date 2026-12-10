@@ -51,19 +51,8 @@ func (h *browserTCPHistory) set(s *browserTCPHistorySubscription) bool {
 	if !browserID.MatchString(s.Node) || s.Generation == 0 {
 		return false
 	}
-	duration, period := time.Hour, 60
-	switch s.Range {
-	case "1h":
-	case "6h":
-		duration = 6 * time.Hour
-		period = 300
-	case "24h":
-		duration = 24 * time.Hour
-		period = 900
-	case "7d":
-		duration = 168 * time.Hour
-		period = 3600
-	default:
+	duration, period, ok := tcpHistoryWindow(s.Range)
+	if !ok {
 		return false
 	}
 	if *s == h.subscription {

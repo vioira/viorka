@@ -35,9 +35,10 @@ const BILLING_LABELS: Record<Exclude<BillingFilter, 'all'>, string> = {
   migration: '地址迁移待确认',
 };
 
-const VIEW_OPTIONS = [
+const VIEW_OPTIONS: { value: NodeViewMode; label: string }[] = [
   { value: 'cards', label: '平铺' },
   { value: 'grouped', label: '按分组' },
+  { value: 'table', label: '表格' },
 ];
 
 const SORT_OPTIONS: { value: NodeSortKey; label: string; shortLabel: string }[] = [

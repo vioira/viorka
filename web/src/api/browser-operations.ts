@@ -66,6 +66,7 @@ const operations: [string, RegExp, string][] = [
   ['GET', /^\/protocol-presets\/([^/]+)$/, 'getProtocolPreset'],
   ['GET', /^\/outbounds$/, 'listOutbounds'],
   ['GET', /^\/engines\/([^/]+)\/configuration\/([^/]+)$/, 'getEngineConfiguration'],
+  ['POST', /^\/subscription-rules\/swap$/, 'swapSubscriptionRules'],
   ['GET', /^\/subscription-recovery$/, 'listSubscriptionRecoveries'],
   ['GET', /^\/subscription-recovery\/([^/]+)$/, 'getSubscriptionRecovery'],
 ];

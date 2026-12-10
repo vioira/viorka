@@ -109,6 +109,12 @@ describe('node filters', () => {
     expect(hasActiveNodeFilters(cleared)).toBe(false);
     expect(cleared.view).toBe('grouped');
     expect(cleared.sort).toBe('default');
+
+    const tableState = { ...defaultNodeFilters, view: 'table' as const };
+    const tableParams = serializeNodeFilters(tableState);
+    expect(tableParams.get('view')).toBe('table');
+    expect(parseNodeFilters(tableParams).view).toBe('table');
+    expect(clearNodeFilters(tableState).view).toBe('table');
   });
 
   it('sorts nodes by attention priority, expiry, and name', () => {

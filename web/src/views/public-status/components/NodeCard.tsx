@@ -32,6 +32,7 @@ import {
   speed,
   stamp,
   statusFastFresh,
+  statusFullFresh,
 } from '../format';
 import { statusProbePeriod, statusProbeSlots } from '../probe-slots';
 
@@ -178,27 +179,26 @@ function Quality({ line, now }: { line: ProbeLine; now: number }) {
     />
   );
 }
-function samePublicNodeCard(
-  prev: {
-    node: StatusNode;
-    now: number;
-    snapshotAt: string;
-    link?: boolean;
-    showBilling?: boolean;
-  },
-  next: {
-    node: StatusNode;
-    now: number;
-    snapshotAt: string;
-    link?: boolean;
-    showBilling?: boolean;
-  },
-): boolean {
+type PublicNodeCardProps = {
+  node: StatusNode;
+  now: number;
+  snapshotAt: string;
+  link?: boolean;
+  backSearch?: string;
+  showBilling?: boolean;
+};
+
+function samePublicNodeCard(prev: PublicNodeCardProps, next: PublicNodeCardProps): boolean {
+  if (prev.backSearch !== next.backSearch) return false;
   if (prev.node !== next.node) return false;
   if (prev.showBilling !== next.showBilling || prev.link !== next.link) return false;
   const prevStale = Boolean(prev.node.fast && Date.parse(prev.node.fast.expires_at) <= prev.now);
   const nextStale = Boolean(next.node.fast && Date.parse(next.node.fast.expires_at) <= next.now);
-  if (prevStale !== nextStale) return false;
+  if (
+    prevStale !== nextStale ||
+    statusFullFresh(prev.node, prev.now) !== statusFullFresh(next.node, next.now)
+  )
+    return false;
   if (periodUsage(prev.node.fast, prev.now) !== periodUsage(next.node.fast, next.now)) return false;
   if (renew(prev.node.expires, prev.now) !== renew(next.node.expires, next.now)) return false;
   if (next.node.lines.length > 0 && prev.snapshotAt !== next.snapshotAt) {
@@ -218,13 +218,8 @@ const NodeCard = memo(function NodeCard({
   now,
   snapshotAt,
   link = true,
-}: {
-  node: StatusNode;
-  now: number;
-  snapshotAt: string;
-  link?: boolean;
-  showBilling?: boolean;
-}) {
+  backSearch,
+}: PublicNodeCardProps) {
   const f = n.fast,
     d = n.full;
   const ram =
@@ -261,6 +256,7 @@ const NodeCard = memo(function NodeCard({
               <Link
                 className="min-w-0 wrap-anywhere hover:text-accent"
                 to={`/status/${encodeURIComponent(n.id)}`}
+                state={{ backSearch }}
               >
                 {n.alias}
               </Link>
@@ -355,11 +351,17 @@ const NodeCard = memo(function NodeCard({
           ratio={n.cpu_cores && d?.load1 != null ? (100 * d.load1) / n.cpu_cores : null}
         />
       </div>
-      {/* {(!f || stale || (d && !statusFullFresh(n, now))) && (
+      {f && (stale || !n.online) && (
         <p className="text-(length:--text-xs) text-text-secondary">
-          {!f ? '等待资源采样' : stale ? '资源采样已过期' : '磁盘与负载采样已过期'}
+          {stale ? 'CPU 与内存采样已过期' : '离线前的 CPU 与内存采样'}（{stamp(f.sampled_at)}）
         </p>
-      )} */}
+      )}
+      {d && (!statusFullFresh(n, now) || !n.online) && (
+        <p className="text-(length:--text-xs) text-text-secondary">
+          {!statusFullFresh(n, now) ? '磁盘与负载采样已过期' : '离线前的磁盘与负载采样'}（
+          {stamp(d.sampled_at)}）
+        </p>
+      )}
       <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-2 border-t border-border pt-3 text-(length:--text-xs)">
         <Traffic node={n} direction="tx" now={now} />
         <Traffic node={n} direction="rx" now={now} />

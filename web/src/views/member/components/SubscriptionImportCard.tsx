@@ -17,12 +17,14 @@ import { maskSubscriptionUrl } from '../portal-utils';
 export interface SubscriptionImportCardProps {
   data: MemberPortal;
   selectedFormat: PortalFormatKey;
+  recommendedFormat?: SubscriptionFormat | null;
   onSelectFormat: (format: PortalFormatKey) => void;
 }
 
 export default function SubscriptionImportCard({
   data,
   selectedFormat,
+  recommendedFormat,
   onSelectFormat,
 }: SubscriptionImportCardProps) {
   const [revealUrl, setRevealUrl] = useState(false);
@@ -35,6 +37,12 @@ export default function SubscriptionImportCard({
   const enabledFormats = subscriptionFormats.filter((fmt) =>
     Boolean(sub?.format_urls?.[fmt.value]),
   );
+  const recommendedItem = recommendedFormat
+    ? enabledFormats.find((fmt) => fmt.value === recommendedFormat)
+    : undefined;
+  const orderedFormats = recommendedItem
+    ? [recommendedItem, ...enabledFormats.filter((fmt) => fmt.value !== recommendedItem.value)]
+    : enabledFormats;
 
   const effectiveFormat: PortalFormatKey =
     selectedFormat === 'auto' || sub?.format_urls?.[selectedFormat] ? selectedFormat : 'auto';
@@ -124,7 +132,7 @@ export default function SubscriptionImportCard({
           </p>
         ) : (
           <div className="space-y-3.5">
-            {enabledFormats.length > 0 && (
+            {orderedFormats.length > 0 && (
               <div className="flex flex-wrap gap-1.5" role="group" aria-label="选择客户端格式">
                 <button
                   type="button"
@@ -137,25 +145,33 @@ export default function SubscriptionImportCard({
                   }`}
                 >
                   <span>自动识别</span>
-                  <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
-                    推荐
-                  </span>
+                  {!recommendedItem && (
+                    <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
+                      推荐
+                    </span>
+                  )}
                 </button>
-                {enabledFormats.map((fmt) => {
+                {orderedFormats.map((fmt) => {
                   const active = effectiveFormat === fmt.value;
+                  const isRecommended = recommendedItem?.value === fmt.value;
                   return (
                     <button
                       key={fmt.value}
                       type="button"
                       aria-pressed={active}
                       onClick={() => onSelectFormat(fmt.value as SubscriptionFormat)}
-                      className={`rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
+                      className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
                         active
                           ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
                           : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
                       }`}
                     >
-                      {fmt.label}
+                      <span>{fmt.label}</span>
+                      {isRecommended && (
+                        <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
+                          推荐
+                        </span>
+                      )}
                     </button>
                   );
                 })}

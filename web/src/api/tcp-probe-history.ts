@@ -5,6 +5,7 @@ export const tcpRanges = {
   '1h': { label: '1 小时', seconds: 3600, period: 60 },
   '6h': { label: '6 小时', seconds: 21600, period: 300 },
   '24h': { label: '24 小时', seconds: 86400, period: 900 },
+  '2d': { label: '2 天', seconds: 172800, period: 900 },
   '7d': { label: '7 天', seconds: 604800, period: 3600 },
 } as const;
 export type TCPRange = keyof typeof tcpRanges;

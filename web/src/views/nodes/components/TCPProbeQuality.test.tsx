@@ -34,7 +34,7 @@ vi.mock('./use-tcp-probe-history', () => ({
   }),
 }));
 
-function render(config: TelemetrySettings['tcp_probe'], compact = true) {
+function render(config: TelemetrySettings['tcp_probe'], compact = true, controlledRange?: '2d') {
   vi.mocked(useTCPProbeSettings).mockReturnValue({
     settings: {
       revision: 2,
@@ -47,7 +47,9 @@ function render(config: TelemetrySettings['tcp_probe'], compact = true) {
     error: '',
     reload: vi.fn(),
   });
-  return renderToStaticMarkup(<TCPProbeQuality id="n" active now={0} compact={compact} />);
+  return renderToStaticMarkup(
+    <TCPProbeQuality id="n" active now={0} compact={compact} controlledRange={controlledRange} />,
+  );
 }
 
 it.each([true, false])('概览与指标按当前目标匹配历史和实时采样 (compact=%s)', (compact) => {
@@ -72,4 +74,10 @@ it('清空全局或节点目标后隐藏已有探测数据', () => {
     expect(html).not.toContain('example.com:443');
     expect(html).not.toContain('<li ');
   }
+});
+
+it('切换到两天时立即显示所选窗口，不复用上一小时的历史读数', () => {
+  const html = render({ use_global: false, targets: ['keep.example:80'] }, false, '2d');
+  expect(html).toContain('最近 2 天');
+  expect(html).not.toContain('>31.0<');
 });

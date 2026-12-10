@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useNavigate, useOutletContext, useParams } from 'react-router';
+import { useOutletContext, useParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   createProtocolPreset,
@@ -15,6 +15,8 @@ import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
+import { useDocumentTitle } from '@/hooks/use-document-title';
+import { useReturnToList } from '@/hooks/use-list-return';
 import PresetFields from './components/PresetFields';
 import PresetImpactDialog from './components/PresetImpactDialog';
 import PresetPreview from './components/PresetPreview';
@@ -56,7 +58,7 @@ export default function NewProtocolPresetPage() {
   const { presetId } = useParams();
   const formId = useId();
   const session = useOutletContext<Session>();
-  const navigate = useNavigate();
+  const returnToList = useReturnToList('/proxy/protocol-presets');
   const { toast } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
@@ -186,7 +188,7 @@ export default function NewProtocolPresetPage() {
           : undefined,
       });
       setImpact(null);
-      await navigate('/proxy/protocol-presets');
+      await returnToList();
     } catch (error) {
       toast({
         id: 'preset-save',
@@ -205,13 +207,11 @@ export default function NewProtocolPresetPage() {
     if (issue) {
       setAttempted(true);
       const field = form.elements.namedItem(issue.field);
-      if (field instanceof HTMLElement) field.focus();
-      toast({
-        id: 'preset-validation',
-        type: 'error',
-        title: '请检查协议参数',
-        description: issue.message,
-      });
+      if (field instanceof HTMLElement) {
+        field.focus();
+      } else {
+        form.querySelector<HTMLElement>(`[name="${CSS.escape(issue.field)}"]`)?.focus();
+      }
       return;
     }
 
@@ -238,7 +238,7 @@ export default function NewProtocolPresetPage() {
         title: '协议配置已创建',
         description: '已保存预设，尚未部署到节点。',
       });
-      await navigate('/proxy/protocol-presets');
+      await returnToList();
     } catch (error) {
       toast({
         id: 'preset-save',
@@ -253,6 +253,11 @@ export default function NewProtocolPresetPage() {
   }
 
   const formDisabled = saving || loading || Boolean(presetId && !digest) || !canManage;
+
+  useDocumentTitle([
+    presetId ? (value.name ? `编辑 ${value.name}` : '编辑协议配置') : '新建协议配置',
+    '协议配置',
+  ]);
 
   return (
     <ProxyWorkbench
@@ -281,7 +286,7 @@ export default function NewProtocolPresetPage() {
       disabled={formDisabled}
       dirty={dirty && !saving}
       backLabel="返回协议配置"
-      onClose={() => void navigate('/proxy/protocol-presets')}
+      onClose={() => void returnToList()}
       actions={
         presetId ? (
           <Button
@@ -359,6 +364,7 @@ export default function NewProtocolPresetPage() {
                 editing={Boolean(presetId)}
                 value={formValue}
                 invalidField={attempted ? issue?.field : undefined}
+                invalidMessage={attempted ? issue?.message : undefined}
                 setValue={setValue}
                 shortIDs={shortIDs}
                 setShortIDs={setShortIDs}

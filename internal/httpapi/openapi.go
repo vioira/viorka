@@ -260,7 +260,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		if id == "compareSubscriptionTemplate" {
 			op.Description += "Compares the current and proposed output using redacted node inputs. Request body limit is 1 MiB."
 		}
-	case "listSubscriptionRules", "testSubscriptionRules", "createSubscriptionRule", "updateSubscriptionRule", "deleteSubscriptionRule":
+	case "listSubscriptionRules", "testSubscriptionRules", "createSubscriptionRule", "updateSubscriptionRule", "swapSubscriptionRules", "deleteSubscriptionRule":
 		errors = append(errors, 400, 404, 409)
 		op.Description += "User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
 	case "getMemberSubscriptionLink", "rotateMemberSubscription", "revokeMemberSubscription":
@@ -358,7 +358,12 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Parameters = append(op.Parameters,
 			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}},
 			&huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
-			&huma.Param{Name: "state", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "queued", "dispatched", "accepted", "running", "succeeded", "failed", "cancelled", "rolled_back"}}})
+			&huma.Param{Name: "state", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "queued", "dispatched", "accepted", "running", "succeeded", "failed", "cancelled", "rolled_back"}}},
+			&huma.Param{Name: "node_id", In: "query", Description: "Filter tasks by node ID", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
+			&huma.Param{Name: "operation", In: "query", Description: "Filter tasks by exact operation key", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive search across task ID, node ID, node name and operation", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
+			&huma.Param{Name: "since", In: "query", Description: "Inclusive RFC3339 lower bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
+			&huma.Param{Name: "until", In: "query", Description: "Inclusive RFC3339 upper bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
 		op.Description += "Instance-wide tasks, newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. Unknown cursors, unknown/repeated query parameters and invalid filters return 400."
 	case "taskSummary":
 		errors = append(errors, 400)
@@ -483,12 +488,12 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "nodeTCPProbeHistory":
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters,
-			&huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"1h", "6h", "24h", "7d"}, Default: "1h"}},
+			&huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"1h", "6h", "24h", "2d", "7d"}, Default: "1h"}},
 			&huma.Param{Name: "start", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "end", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "target", In: "query", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "period_seconds", In: "query", Schema: &huma.Schema{Type: "integer", Enum: []any{60, 300, 900, 3600}}})
-		op.Description = "Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/7d are 60/300/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Per-target extrema give the minimum and maximum observed latency and maximum window loss. Latency extrema are omitted when no window returned a latency. Empty buckets are omitted. bucket_start is UTC Unix seconds."
+		op.Description = "Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/2d/7d are 60/300/900/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Per-target extrema give the minimum and maximum observed latency and maximum window loss. Latency extrema are omitted when no window returned a latency. Empty buckets are omitted. bucket_start is UTC Unix seconds."
 	case "nodeMetricHistory":
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}, Default: "1h"}})
@@ -503,7 +508,13 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Parameters = append(op.Parameters,
 			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}},
 			&huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
-			&huma.Param{Name: "kind", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "user", "system"}}})
+			&huma.Param{Name: "kind", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "user", "system"}}},
+			&huma.Param{Name: "actor", In: "query", Description: "Case-insensitive actor username or ID filter", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
+			&huma.Param{Name: "action", In: "query", Description: "Exact action key or trailing-dot category prefix (e.g. engine.)", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
+			&huma.Param{Name: "resource_type", In: "query", Description: "Exact resource_type filter", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive search across ID, actor, action, resource and source IP", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
+			&huma.Param{Name: "since", In: "query", Description: "Inclusive RFC3339 lower bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
+			&huma.Param{Name: "until", In: "query", Description: "Inclusive RFC3339 upper bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
 		op.Description += "Newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. System records have no actor_id. Unknown cursors return 400. Does not expose summary_json."
 	case "listNodes", "listUsers", "listNodeTasks":
 		if id == "listNodes" {
@@ -545,7 +556,7 @@ func operationSummary(id string) string {
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
 		"checkRealityTarget":              "Check a REALITY TLS handshake target",
 		"realityProbeOptions":             "List REALITY candidates and available probe nodes",
-		"searchEntities":                  "Search nodes, services, relays and members",
+		"searchEntities":                  "Search nodes, services, relays, presets, outbounds, certificates, templates, rules and members",
 		"listProxyServices":               "List proxy services and associated relay routes",
 		"getMemberGrantLink":              "Export a member's service connection link",
 		"getPortalGrantLink":              "Export a service connection link using the member's subscription token",
@@ -565,7 +576,7 @@ func operationSummary(id string) string {
 		"lockdownMemberSubscription":      "Atomically rotate subscription link and all shared service credentials",
 		"addMemberGrant":                  "Link a service to an ordinary user's personal subscription",
 		"removeMemberGrant":               "Unlink a service from an ordinary user's personal subscription",
-		"listSubscriptionRules":           "List client application rules", "testSubscriptionRules": "Test client application rules", "createSubscriptionRule": "Create client application rule", "updateSubscriptionRule": "Update client application rule", "deleteSubscriptionRule": "Delete client application rule",
+		"listSubscriptionRules":           "List client application rules", "testSubscriptionRules": "Test client application rules", "createSubscriptionRule": "Create client application rule", "updateSubscriptionRule": "Update client application rule", "swapSubscriptionRules": "Atomically swap adjacent client application rules in their current order", "deleteSubscriptionRule": "Delete client application rule",
 		"listTemplateAffectedSubscriptions": "List subscriptions affected by a template", "compareSubscriptionTemplate": "Compare redacted template output", "listSubscriptionTemplateHistory": "List previous template versions", "getSubscriptionTemplateVersion": "Read a previous template version", "restoreSubscriptionTemplateVersion": "Restore a previous template version",
 		"listMemberServiceCandidates": "List selectable published services and shared-service drafts", "getMemberSubscriptionLink": "Read the active subscription link", "updateMemberSubscription": "Update personal subscription", "rotateMemberSubscription": "Rotate subscription link", "revokeMemberSubscription": "Revoke subscription link", "deleteMemberSubscription": "Delete personal subscription", "listMemberSubscriptionAccess": "List recent subscription accesses", "clearMemberSubscriptionAccess": "Clear recent subscription accesses", "downloadSubscription": "Download client configuration",
 		"rotateMemberGrant": "Rotate one member credential for a shared service", "revokeRecoveryOrphanUser": "Request revocation of one node-only identity", "listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",

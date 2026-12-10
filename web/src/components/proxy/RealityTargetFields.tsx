@@ -84,6 +84,8 @@ interface Props {
   nodeId?: string;
   nodeName?: string;
   overridden?: boolean;
+  targetError?: string;
+  serverNameError?: string;
   onReset?: () => void;
   onChange: (target: string, serverName: string) => void;
 }
@@ -95,6 +97,8 @@ export default function RealityTargetFields({
   nodeId,
   nodeName,
   overridden = false,
+  targetError,
+  serverNameError,
   onReset,
   onChange,
 }: Props) {
@@ -413,6 +417,7 @@ export default function RealityTargetFields({
                 hideLabel
                 name="target"
                 value={target}
+                error={targetError}
                 placeholder="例如 www.python.org:443 或 [2001:db8::1]:443"
                 maxLength={260}
                 className="font-mono"
@@ -473,7 +478,11 @@ export default function RealityTargetFields({
               <span>正在向目标发起 TLS 1.3 握手并读取证书域名…</span>
             </div>
           ) : !serverName ? (
-            <div className="flex min-h-(--control-height-md) flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-dashed border-border bg-background px-3 py-2 text-(length:--text-xs)">
+            <div
+              className={`flex min-h-(--control-height-md) flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border bg-background px-3 py-2 text-(length:--text-xs) ${
+                serverNameError ? 'border-danger' : 'border-dashed border-border'
+              }`}
+            >
               <span className="text-text-secondary">等待检测握手目标后自动提取有效 SNI</span>
               <span className="shrink-0 font-medium text-(--status-warning-text)">待检测</span>
             </div>
@@ -512,6 +521,11 @@ export default function RealityTargetFields({
             </div>
           )}
 
+          {serverNameError && (
+            <p role="alert" className="mt-1.5 text-(length:--text-xs) text-danger">
+              {serverNameError}
+            </p>
+          )}
           {(optionsFailed || (nodeId && options && !available)) && (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-border bg-background px-3 py-2 text-(length:--text-xs)">
               <span className="text-(--status-warning-text)">

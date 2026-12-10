@@ -1,15 +1,29 @@
-import { Info } from 'lucide-react';
-import { type ReactNode, useMemo, useState } from 'react';
+import { AlertTriangle, Info } from 'lucide-react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useSearchParams } from 'react-router';
 import type { StatusNode, StatusPage } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
+import { SearchField } from '@/components/arc/search-field/search-field';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import { GB, MB, TB } from '@/utils/byte-units';
-import { bytes, rentalValue, speed } from '../format';
+import { bytes, rentalValue, speed, statusFullFresh } from '../format';
 import NodeCard from './NodeCard';
+import PublicStatusTable from './PublicStatusTable';
 import RenewalReminder from './RenewalReminder';
+
+const PUBLIC_STATUS_SEARCH_KEY = 'viorka.public-status.search';
+const VALID_SORTS = new Set(['default', 'name', 'bandwidth', 'expiry']);
+
+function isAbnormalStatusNode(n: StatusNode, now: number): boolean {
+  if (!n.online) return true;
+  return Boolean(
+    (n.fast && Date.parse(n.fast.expires_at) <= now) || (n.full && !statusFullFresh(n, now)),
+  );
+}
 
 function total<T>(items: T[], read: (v: T) => number | null) {
   let value = 0,
@@ -238,14 +252,140 @@ export default function StatusOverview({
   now: number;
   preview?: boolean;
 }) {
-  const [group, setGroup] = useState<string | null>(null),
-    [country, setCountry] = useState<string | null>(null),
-    [sort, setSort] = useState('default');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [localState, setLocalState] = useState<{
+    group: string | null;
+    country: string | null;
+    sort: string;
+    query: string;
+    abnormal: boolean;
+    view: 'cards' | 'table';
+  }>({
+    group: null,
+    country: null,
+    sort: 'default',
+    query: '',
+    abnormal: false,
+    view: 'cards',
+  });
+
+  const group = preview ? localState.group : searchParams.get('group') || null;
+  const country = preview ? localState.country : searchParams.get('country');
+  const rawSort = preview ? localState.sort : (searchParams.get('sort') ?? 'default');
+  const sort = VALID_SORTS.has(rawSort) ? rawSort : 'default';
+  const urlQuery = preview ? localState.query : (searchParams.get('q') ?? '');
+  const abnormalOnly = preview ? localState.abnormal : searchParams.get('abnormal') === '1';
+  const view: 'cards' | 'table' = preview
+    ? localState.view
+    : searchParams.get('view') === 'table'
+      ? 'table'
+      : 'cards';
+
+  const [queryInput, setQueryInput] = useState(urlQuery);
+  useEffect(() => {
+    setQueryInput(urlQuery);
+  }, [urlQuery]);
+
+  const updateUrlParams = useCallback(
+    (
+      patch: Partial<{
+        group: string | null;
+        country: string | null;
+        sort: string;
+        query: string;
+        abnormal: boolean;
+        view: 'cards' | 'table';
+      }>,
+    ) => {
+      if (preview) {
+        setLocalState((prev) => ({
+          ...prev,
+          ...(patch.group !== undefined ? { group: patch.group } : {}),
+          ...(patch.country !== undefined ? { country: patch.country } : {}),
+          ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
+          ...(patch.query !== undefined ? { query: patch.query } : {}),
+          ...(patch.abnormal !== undefined ? { abnormal: patch.abnormal } : {}),
+          ...(patch.view !== undefined ? { view: patch.view } : {}),
+        }));
+        return;
+      }
+      setSearchParams(
+        (current) => {
+          const next = new URLSearchParams(current);
+          if (patch.group !== undefined) {
+            if (patch.group) next.set('group', patch.group);
+            else next.delete('group');
+          }
+          if (patch.country !== undefined) {
+            if (patch.country !== null) next.set('country', patch.country);
+            else next.delete('country');
+          }
+          if (patch.sort !== undefined) {
+            if (patch.sort && patch.sort !== 'default') next.set('sort', patch.sort);
+            else next.delete('sort');
+          }
+          if (patch.query !== undefined) {
+            const trimmed = patch.query.trim();
+            if (trimmed) next.set('q', patch.query);
+            else next.delete('q');
+          }
+          if (patch.abnormal !== undefined) {
+            if (patch.abnormal) next.set('abnormal', '1');
+            else next.delete('abnormal');
+          }
+          if (patch.view !== undefined) {
+            if (patch.view === 'table') next.set('view', 'table');
+            else next.delete('view');
+          }
+          return next;
+        },
+        { replace: true },
+      );
+    },
+    [preview, setSearchParams],
+  );
+
+  useEffect(() => {
+    if (preview) return;
+    if (queryInput === urlQuery) return;
+    const timer = window.setTimeout(() => {
+      updateUrlParams({ query: queryInput });
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [preview, queryInput, urlQuery, updateUrlParams]);
+
+  const currentSearch = preview ? '' : searchParams.toString();
+  useEffect(() => {
+    if (preview) return;
+    try {
+      if (currentSearch) sessionStorage.setItem(PUBLIC_STATUS_SEARCH_KEY, currentSearch);
+      else sessionStorage.removeItem(PUBLIC_STATUS_SEARCH_KEY);
+    } catch {
+      // 忽略私有浏览禁用 sessionStorage 异常。
+    }
+  }, [preview, currentSearch]);
+
+  const abnormalCount = useMemo(
+    () => page.nodes.filter((n) => isAbnormalStatusNode(n, now)).length,
+    [page.nodes, now],
+  );
+
+  const effectiveQuery = preview ? queryInput.trim().toLowerCase() : urlQuery.trim().toLowerCase();
+
   const { countries, nodes } = useMemo(() => {
     const grouped = page.nodes.filter((n) => group === null || n.group === group);
     const nextCountries = new Map<string, number>();
     for (const n of grouped) nextCountries.set(n.country, (nextCountries.get(n.country) ?? 0) + 1);
-    const nextNodes = grouped.filter((n) => country === null || n.country === country);
+    const nextNodes = grouped.filter((n) => {
+      if (country !== null && n.country !== country) return false;
+      if (abnormalOnly && !isAbnormalStatusNode(n, now)) return false;
+      if (effectiveQuery) {
+        const hay =
+          `${n.alias} ${n.group} ${n.country} ${n.subdivision ?? ''} ${n.city ?? ''}`.toLowerCase();
+        if (!hay.includes(effectiveQuery)) return false;
+      }
+      return true;
+    });
     const bandwidth = (n: StatusNode) =>
       n.fast && Date.parse(n.fast.expires_at) > now && n.fast.rx != null && n.fast.tx != null
         ? n.fast.rx + n.fast.tx
@@ -260,7 +400,12 @@ export default function StatusOverview({
           (b.expires ? Date.parse(b.expires) : Infinity),
       );
     return { countries: nextCountries, nodes: nextNodes };
-  }, [page.nodes, group, country, sort, now]);
+  }, [page.nodes, group, country, abnormalOnly, effectiveQuery, sort, now]);
+
+  const hasFilters = Boolean(
+    group !== null || country !== null || abnormalOnly || queryInput.trim(),
+  );
+
   if (page.nodes.length === 0) {
     return (
       <section className="v-card">
@@ -282,8 +427,8 @@ export default function StatusOverview({
         now={now}
         rates={page.rates}
       />
-      <div className="space-y-2.5 sm:space-y-4">
-        <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:flex-wrap sm:justify-between sm:gap-3">
+      <div className="space-y-2.5 sm:space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
           <div
             aria-label="公开分组"
             role="group"
@@ -296,26 +441,63 @@ export default function StatusOverview({
                 className="shrink-0 sm:min-w-20"
                 title={g ?? '全部'}
                 variant={g === group ? 'secondary' : 'ghost'}
-                onClick={() => {
-                  setGroup(g);
-                  setCountry(null);
-                }}
+                onClick={() => updateUrlParams({ group: g, country: null })}
               >
                 <span className="block max-w-36 truncate">{g ?? '全部'}</span>
               </Button>
             ))}
           </div>
-          <div className="w-40">
-            <Select
-              label="排序"
-              hideLabel
-              value={sort}
-              onValueChange={setSort}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="w-48 sm:w-56">
+              <SearchField
+                label="搜索公开节点"
+                hideLabel
+                placeholder="搜索节点别名或地区"
+                value={queryInput}
+                onValueChange={(val) => {
+                  setQueryInput(val);
+                  if (preview || val === '') updateUrlParams({ query: val });
+                }}
+              />
+            </div>
+            <Button
+              type="button"
+              size="sm"
+              variant={abnormalOnly ? 'secondary' : 'ghost'}
+              aria-pressed={abnormalOnly}
+              onClick={() => updateUrlParams({ abnormal: !abnormalOnly })}
+            >
+              <AlertTriangle
+                size={14}
+                strokeWidth={1.75}
+                className={abnormalCount > 0 ? 'text-warning' : undefined}
+                aria-hidden="true"
+              />
+              <span>仅看离线/异常{abnormalCount > 0 ? ` (${abnormalCount})` : ''}</span>
+            </Button>
+            <div className="w-36 sm:w-40">
+              <Select
+                label="排序"
+                hideLabel
+                value={sort}
+                onValueChange={(next) => updateUrlParams({ sort: next })}
+                options={[
+                  { value: 'default', label: '默认顺序' },
+                  { value: 'name', label: '按名称' },
+                  { value: 'bandwidth', label: '带宽从高到低' },
+                  { value: 'expiry', label: '到期从近到远' },
+                ]}
+              />
+            </div>
+            <SegmentedControl
+              label="公开状态视图"
+              value={view}
+              onValueChange={(next) =>
+                updateUrlParams({ view: next === 'table' ? 'table' : 'cards' })
+              }
               options={[
-                { value: 'default', label: '默认顺序' },
-                { value: 'name', label: '按名称' },
-                { value: 'bandwidth', label: '带宽从高到低' },
-                { value: 'expiry', label: '到期从近到远' },
+                { value: 'cards', label: '卡片' },
+                { value: 'table', label: '紧凑表格' },
               ]}
             />
           </div>
@@ -332,7 +514,7 @@ export default function StatusOverview({
                 className="shrink-0"
                 variant={country === code ? 'secondary' : 'ghost'}
                 aria-pressed={country === code}
-                onClick={() => setCountry(country === code ? null : code)}
+                onClick={() => updateUrlParams({ country: country === code ? null : code })}
               >
                 <CountryFlag code={code} /> {code || '未知地区'}{' '}
                 <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs)">
@@ -344,18 +526,29 @@ export default function StatusOverview({
         )}
       </div>
       {nodes.length ? (
-        <div className="grid gap-2 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
-          {nodes.map((n) => (
-            <NodeCard
-              showBilling={page.show_billing !== false}
-              key={n.id}
-              node={n}
-              now={now}
-              snapshotAt={page.at}
-              link={!preview}
-            />
-          ))}
-        </div>
+        view === 'table' ? (
+          <PublicStatusTable
+            nodes={nodes}
+            showBilling={page.show_billing !== false}
+            now={now}
+            link={!preview}
+            backSearch={currentSearch}
+          />
+        ) : (
+          <div className="grid gap-2 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+            {nodes.map((n) => (
+              <NodeCard
+                showBilling={page.show_billing !== false}
+                key={n.id}
+                node={n}
+                now={now}
+                snapshotAt={page.at}
+                link={!preview}
+                backSearch={currentSearch}
+              />
+            ))}
+          </div>
+        )
       ) : (
         <section className="v-card">
           <EmptyStates
@@ -365,12 +558,12 @@ export default function StatusOverview({
             title="当前筛选范围内没有公开节点"
             description="切换分组或地区，或重置筛选以查看全部公开节点。"
             action={
-              (group !== null || country !== null) && (
+              hasFilters && (
                 <Button
                   variant="secondary"
                   onClick={() => {
-                    setGroup(null);
-                    setCountry(null);
+                    setQueryInput('');
+                    updateUrlParams({ group: null, country: null, query: '', abnormal: false });
                   }}
                 >
                   重置筛选

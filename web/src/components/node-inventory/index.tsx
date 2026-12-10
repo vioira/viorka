@@ -6,7 +6,7 @@ import { filesystemUsagePercent } from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import type { EmptyStatesProps } from '@/components/empty-states';
-import NodeSummaryTable from '@/components/node-summary-table';
+import NodeSummaryTable, { type SummaryNode } from '@/components/node-summary-table';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import { NodeCardObserver } from '@/hooks/node-card-observer';
 import { useSharedClock } from '@/hooks/use-clock';
@@ -36,66 +36,11 @@ function nodeExpiryTone(
   return 'normal';
 }
 
-export default function NodeInventory({
-  nodes,
-  observe,
-  loaded,
-  loading,
-  emptyMessage,
-  emptyState,
-  framed = false,
-  plain = false,
-  showAll = true,
-  selectable = false,
-  batchMode = false,
-  selectedKeys,
-  onSelectionChange,
-  onRowClick,
-  onFilterByGroup,
-  onFilterByTag,
-  renderCategoryEditor,
-  headerAction,
-}: {
-  nodes: ListedNode[];
-  observe?: RefCallback<HTMLElement>;
-  loaded: boolean;
-  loading: boolean;
-  emptyMessage?: string;
-  emptyState?: Omit<EmptyStatesProps, 'title'>;
-  framed?: boolean;
-  plain?: boolean;
-  showAll?: boolean;
-  selectable?: boolean;
-  batchMode?: boolean;
-  selectedKeys?: string[];
-  onSelectionChange?: (keys: string[]) => void;
-  onRowClick?: (node: ListedNode) => void;
-  onFilterByGroup?: (groupId: string) => void;
-  onFilterByTag?: (tagId: string) => void;
-  renderCategoryEditor?: (node: ListedNode) => ReactNode;
-  headerAction?: ReactNode;
-}) {
+export function useSummaryNodes(nodes: ListedNode[]): SummaryNode[] {
   const panel = useOutletContext<PanelContext | null>();
   const showTCPProbes = panel?.panelSettings?.settings.tcp_probe_display_targets?.length !== 0;
   const now = useSharedClock(10_000);
-  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
-  const handleRowClick = useCallback(
-    (summaryNode: { id: string }) => {
-      if (!onRowClick) return;
-      const raw = byId.get(summaryNode.id);
-      if (raw) onRowClick(raw);
-    },
-    [byId, onRowClick],
-  );
-  const handleRenderCategoryEditor = useCallback(
-    (summaryNode: { id: string }) => {
-      if (!renderCategoryEditor) return null;
-      const raw = byId.get(summaryNode.id);
-      return raw ? renderCategoryEditor(raw) : null;
-    },
-    [byId, renderCategoryEditor],
-  );
-  const summaryNodes = useMemo(
+  return useMemo(
     () =>
       nodes.map((node) => {
         const uptime = nodeUptimeParts(node, now);
@@ -187,6 +132,65 @@ export default function NodeInventory({
       }),
     [nodes, now, showTCPProbes],
   );
+}
+
+export default function NodeInventory({
+  nodes,
+  observe,
+  loaded,
+  loading,
+  emptyMessage,
+  emptyState,
+  framed = false,
+  plain = false,
+  showAll = true,
+  selectable = false,
+  batchMode = false,
+  selectedKeys,
+  onSelectionChange,
+  onRowClick,
+  onFilterByGroup,
+  onFilterByTag,
+  renderCategoryEditor,
+  headerAction,
+}: {
+  nodes: ListedNode[];
+  observe?: RefCallback<HTMLElement>;
+  loaded: boolean;
+  loading: boolean;
+  emptyMessage?: string;
+  emptyState?: Omit<EmptyStatesProps, 'title'>;
+  framed?: boolean;
+  plain?: boolean;
+  showAll?: boolean;
+  selectable?: boolean;
+  batchMode?: boolean;
+  selectedKeys?: string[];
+  onSelectionChange?: (keys: string[]) => void;
+  onRowClick?: (node: ListedNode) => void;
+  onFilterByGroup?: (groupId: string) => void;
+  onFilterByTag?: (tagId: string) => void;
+  renderCategoryEditor?: (node: ListedNode) => ReactNode;
+  headerAction?: ReactNode;
+}) {
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const handleRowClick = useCallback(
+    (summaryNode: { id: string }) => {
+      if (!onRowClick) return;
+      const raw = byId.get(summaryNode.id);
+      if (raw) onRowClick(raw);
+    },
+    [byId, onRowClick],
+  );
+  const handleRenderCategoryEditor = useCallback(
+    (summaryNode: { id: string }) => {
+      if (!renderCategoryEditor) return null;
+      const raw = byId.get(summaryNode.id);
+      return raw ? renderCategoryEditor(raw) : null;
+    },
+    [byId, renderCategoryEditor],
+  );
+  const summaryNodes = useSummaryNodes(nodes);
   const table = (
     <NodeSummaryTable
       framed={framed}

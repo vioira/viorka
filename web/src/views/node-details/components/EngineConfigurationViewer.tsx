@@ -1,4 +1,4 @@
-import { RefreshCw } from 'lucide-react';
+import { Download, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
@@ -42,6 +42,7 @@ export default function EngineConfigurationViewer({
   const activeFile = files.some((file) => file.name === selectedFile)
     ? selectedFile
     : (files[0]?.name ?? '');
+  const currentFile = files.find((file) => file.name === activeFile) ?? null;
   const task = useRef('');
   const visible = useRef(false);
   const sequence = useRef(0);
@@ -198,6 +199,38 @@ export default function EngineConfigurationViewer({
       setSubmitting(false);
     }
   }
+  function downloadCurrentFile() {
+    if (!currentFile) return;
+    let url: string | undefined;
+    try {
+      const mimeType = currentFile.name.endsWith('.toml')
+        ? 'application/toml;charset=utf-8'
+        : currentFile.name.endsWith('.json')
+          ? 'application/json;charset=utf-8'
+          : 'text/plain;charset=utf-8';
+      url = URL.createObjectURL(new Blob([currentFile.content], { type: mimeType }));
+      const link = document.createElement('a');
+      link.href = url;
+      const base = currentFile.name.split(/[\\/]/).pop() || `${engine.name}.conf`;
+      link.download = `${engine.name}-${base}`;
+      link.click();
+      toast({
+        type: 'success',
+        title: `已下载配置文件 ${link.download}`,
+      });
+    } catch {
+      toast({
+        type: 'error',
+        title: '无法导出配置文件',
+        description: '请检查浏览器的下载权限后重试。',
+      });
+    } finally {
+      if (url) {
+        const revokeTarget = url;
+        window.setTimeout(() => URL.revokeObjectURL(revokeTarget), 1000);
+      }
+    }
+  }
   return (
     <>
       {renderTrigger(() => void read(), !canRead || submitting)}
@@ -219,6 +252,10 @@ export default function EngineConfigurationViewer({
           }}
           footer={
             <>
+              <Button variant="secondary" disabled={!currentFile} onClick={downloadCurrentFile}>
+                <Download size={16} aria-hidden="true" />
+                下载当前配置
+              </Button>
               <Button
                 variant="secondary"
                 loading={refreshing}

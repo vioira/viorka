@@ -7,6 +7,7 @@ import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
 import { useCategoryCatalog } from '@/components/node-classification';
 import { PageTabsList } from '@/components/page-tabs';
 import { Teleport } from '@/components/teleport';
+import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useQueryChoice } from '@/hooks/use-query-choice';
 import NodeMonitoring from '@/views/nodes/components/NodeMonitoring';
 import EngineServices from './components/EngineServices';
@@ -54,6 +55,7 @@ function NodePage({ id }: { id: string }) {
     state?.initialNode,
   );
   const tab = tabForNode(node);
+  useDocumentTitle(node ? [node.name, '节点'] : ['节点']);
   const [visited, setVisited] = useState(() => new Set([tab]));
   useEffect(() => {
     setVisited((previous) => new Set([...previous, tab]));
@@ -193,6 +195,9 @@ function NodePage({ id }: { id: string }) {
               negotiated={!!node.monitoring?.telemetry}
               catalogState={catalogState}
               initialSection={requestedSection}
+              onSectionChange={(next) =>
+                select('settings', { section: next === 'general' ? null : next })
+              }
               onChanged={() => refresh(true)}
             />
           )}

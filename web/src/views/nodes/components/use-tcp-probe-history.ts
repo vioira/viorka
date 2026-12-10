@@ -4,8 +4,15 @@ import type { TCPProbeBatch } from '@/api/telemetry';
 import { useBrowserSocket } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
-export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbeBatch | undefined) {
+export function useTCPProbeHistory(
+  id: string,
+  active: boolean,
+  probes: TCPProbeBatch | undefined,
+  controlledRange?: TCPRange,
+  refreshSignal = 0,
+) {
   const [range, setRange] = useState<TCPRange>('1h');
+  const activeRange = controlledRange ?? range;
   const [result, setResult] = useState<{ range: TCPRange; data: TCPHistory }>();
   const [version, setVersion] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -14,6 +21,7 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
   const [, report] = useToastFeedback('error');
   useEffect(() => {
     void version;
+    void refreshSignal;
     if (!active) return;
     let generation = 0;
     let current: TCPHistory | undefined;
@@ -43,8 +51,8 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
         clearTimeout(timeout);
         setLoading(false);
         try {
-          current = mergeTCPHistory(current, frame.data, id, range);
-          setResult({ range, data: current });
+          current = mergeTCPHistory(current, frame.data, id, activeRange);
+          setResult({ range: activeRange, data: current });
           report('');
         } catch (error) {
           current = undefined;
@@ -53,13 +61,13 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
       }
     });
     waiting();
-    generation = socket.setTCPHistory(id, range);
+    generation = socket.setTCPHistory(id, activeRange);
     return () => {
       clearTimeout(timeout);
       unsubscribe();
       socket.clearTCPHistory(generation);
     };
-  }, [id, active, range, version, socket, report]);
+  }, [id, active, activeRange, version, refreshSignal, socket, report]);
   useEffect(() => {
     if (!probes) return;
     setLive((old) => {
@@ -78,5 +86,12 @@ export function useTCPProbeHistory(id: string, active: boolean, probes: TCPProbe
         .slice(-256);
     });
   }, [probes]);
-  return { range, setRange, result, live, loading, refresh: () => setVersion((v) => v + 1) };
+  return {
+    range: activeRange,
+    setRange,
+    result,
+    live,
+    loading,
+    refresh: () => setVersion((v) => v + 1),
+  };
 }

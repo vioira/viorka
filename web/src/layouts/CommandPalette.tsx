@@ -1,12 +1,17 @@
 import {
   ArrowRightLeft,
   BellRing,
+  ExternalLink,
   FileCode2,
   GitBranch,
+  Globe,
+  History,
   KeyRound,
   LayoutGrid,
   ListTodo,
+  LockKeyhole,
   Network,
+  Palette,
   Plus,
   RotateCcw,
   Rss,
@@ -17,6 +22,8 @@ import {
   Settings,
   ShieldCheck,
   SlidersHorizontal,
+  SunMoon,
+  Upload,
   User,
   Users,
   Waypoints,
@@ -30,7 +37,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import type { Session } from '@/api/auth';
 import { type SearchItem, searchEntities } from '@/api/entity-search';
 import { Button } from '@/components/arc/button/button';
@@ -40,16 +47,31 @@ import {
   matchesCommandQuery,
 } from '@/components/arc/command-palette/command-palette';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
+import { PALETTES, usePalette } from '@/hooks/use-palette';
+import { useTheme } from '@/hooks/use-theme';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { getRecentVisits, type RecentVisit } from './recent-visits';
 
 export type ConsoleRole = Session['user']['role'];
-export type SearchScope = 'all' | 'page' | 'node' | 'service' | 'relay' | 'member';
+export type SearchScope =
+  | 'all'
+  | 'page'
+  | 'node'
+  | 'service'
+  | 'relay'
+  | 'preset'
+  | 'outbound'
+  | 'certificate'
+  | 'template'
+  | 'rule'
+  | 'member';
 
 export interface ConsoleCommand extends CommandItem {
   path: string;
   scope: Exclude<SearchScope, 'all'>;
   adminOnly?: boolean;
   manageOnly?: boolean;
+  actionKind?: 'toggle-theme' | 'cycle-palette' | 'change-password';
 }
 
 interface ScopeOption {
@@ -64,6 +86,11 @@ const SCOPE_OPTIONS: ScopeOption[] = [
   { id: 'node', label: '节点' },
   { id: 'service', label: '服务' },
   { id: 'relay', label: '中转' },
+  { id: 'preset', label: '协议' },
+  { id: 'outbound', label: '出口' },
+  { id: 'certificate', label: '证书' },
+  { id: 'template', label: '模板' },
+  { id: 'rule', label: '规则' },
   { id: 'member', label: '成员', adminOnly: true },
 ];
 
@@ -71,6 +98,17 @@ const iconProps = { size: 16, strokeWidth: 1.75, 'aria-hidden': true as const };
 
 const STATIC_COMMANDS: ConsoleCommand[] = [
   // Quick Actions
+  {
+    id: 'action-add-node',
+    label: '添加节点',
+    description: '生成节点安装令牌',
+    group: '快捷操作',
+    scope: 'page',
+    path: '/nodes?create=1',
+    icon: <Plus {...iconProps} />,
+    keywords: ['node', 'add', 'create', 'enroll', 'token', '节点', '添加', '新建'],
+    adminOnly: true,
+  },
   {
     id: 'action-create-relay',
     label: '创建中转线路',
@@ -83,6 +121,39 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     manageOnly: true,
   },
   {
+    id: 'action-create-preset',
+    label: '新建协议配置',
+    description: '实例共享入站预设',
+    group: '快捷操作',
+    scope: 'page',
+    path: '/proxy/protocol-presets/new',
+    icon: <Plus {...iconProps} />,
+    keywords: ['preset', 'protocol', 'vless', 'hysteria2', 'tuic', 'shadowsocks', '协议', '新建'],
+    manageOnly: true,
+  },
+  {
+    id: 'action-create-outbound',
+    label: '新建出口配置',
+    description: 'sing-box 分流出口',
+    group: '快捷操作',
+    scope: 'page',
+    path: '/proxy/outbounds/new',
+    icon: <Plus {...iconProps} />,
+    keywords: ['outbound', 'socks5', 'http', 'vless', 'shadowsocks', '出口', '新建'],
+    manageOnly: true,
+  },
+  {
+    id: 'action-upload-certificate',
+    label: '上传集中证书',
+    description: '代理 / 证书管理',
+    group: '快捷操作',
+    scope: 'page',
+    path: '/proxy/certificates?upload=1',
+    icon: <Upload {...iconProps} />,
+    keywords: ['certificate', 'cert', 'upload', 'tls', 'ssl', '证书', '上传'],
+    adminOnly: true,
+  },
+  {
     id: 'action-create-template',
     label: '新建配置模板',
     description: '订阅客户端模板',
@@ -92,6 +163,73 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     icon: <Plus {...iconProps} />,
     keywords: ['template', 'mihomo', 'sing-box', 'clash', 'surge', 'new', '模板'],
     adminOnly: true,
+  },
+  {
+    id: 'action-public-status-settings',
+    label: '公开状态页编排',
+    description: '发布节点、分组与别名顺序',
+    group: '快捷操作',
+    scope: 'page',
+    path: '/nodes/public-status',
+    icon: <Globe {...iconProps} />,
+    keywords: ['public', 'status', 'publish', 'arrange', '公开', '状态页', '编排'],
+    adminOnly: true,
+  },
+  {
+    id: 'action-open-public-status',
+    label: '打开公开状态页',
+    description: '前往对外节点状态页',
+    group: '快捷操作',
+    scope: 'page',
+    path: '/',
+    icon: <ExternalLink {...iconProps} />,
+    keywords: ['public', 'status', 'open', '查看', '公开状态页'],
+  },
+  {
+    id: 'action-toggle-theme',
+    label: '切换浅色 / 深色模式',
+    description: '调整当前界面明暗外观',
+    group: '快捷操作',
+    scope: 'page',
+    path: '#action:toggle-theme',
+    actionKind: 'toggle-theme',
+    icon: <SunMoon {...iconProps} />,
+    keywords: ['theme', 'dark', 'light', 'appearance', '深色', '浅色', '暗黑', '主题'],
+  },
+  {
+    id: 'action-cycle-palette',
+    label: '切换主题调色板',
+    description: '在四套语义调色板间切换',
+    group: '快捷操作',
+    scope: 'page',
+    path: '#action:cycle-palette',
+    actionKind: 'cycle-palette',
+    icon: <Palette {...iconProps} />,
+    keywords: [
+      'palette',
+      'color',
+      'emerald',
+      'cobalt',
+      'iris',
+      'nordic',
+      '翠脉新生',
+      '钴蓝智控',
+      '鸢尾星云',
+      '北欧岩灰',
+      '调色板',
+      '配色',
+    ],
+  },
+  {
+    id: 'action-change-password',
+    label: '修改当前账号密码',
+    description: '账户安全',
+    group: '快捷操作',
+    scope: 'page',
+    path: '#action:change-password',
+    actionKind: 'change-password',
+    icon: <LockKeyhole {...iconProps} />,
+    keywords: ['password', 'account', 'security', '修改密码', '密码', '账号'],
   },
   {
     id: 'action-passkeys',
@@ -302,8 +440,9 @@ export function getLocalCommands(role: ConsoleRole): ConsoleCommand[] {
   );
 }
 
-export function entityToCommand(item: SearchItem): ConsoleCommand {
+export function entityToCommand(item: SearchItem, role: ConsoleRole = 'viewer'): ConsoleCommand {
   const id = encodeURIComponent(item.id);
+  const nameQuery = encodeURIComponent(item.name);
   const meta: Record<
     SearchItem['kind'],
     { group: string; path: string; icon: ReactNode; fallbackDetail?: string }
@@ -318,6 +457,39 @@ export function entityToCommand(item: SearchItem): ConsoleCommand {
       group: '中转线路',
       path: `/proxy/relays?route=${id}`,
       icon: <ArrowRightLeft {...iconProps} />,
+    },
+    preset: {
+      group: '协议配置',
+      path: `/proxy/protocol-presets/${id}/edit`,
+      icon: <SlidersHorizontal {...iconProps} />,
+      fallbackDetail: '协议预设',
+    },
+    outbound: {
+      group: '出口配置',
+      path: `/proxy/outbounds/${id}/edit`,
+      icon: <Network {...iconProps} />,
+      fallbackDetail: '出口配置',
+    },
+    certificate: {
+      group: '集中证书',
+      path: `/proxy/certificates?cert=${id}`,
+      icon: <ShieldCheck {...iconProps} />,
+      fallbackDetail: '集中证书',
+    },
+    template: {
+      group: '配置模板',
+      path:
+        role === 'admin'
+          ? `/subscriptions/templates/${id}/edit`
+          : `/subscriptions/templates?q=${nameQuery}`,
+      icon: <FileCode2 {...iconProps} />,
+      fallbackDetail: '订阅模板',
+    },
+    rule: {
+      group: '分发规则',
+      path: `/subscriptions/rules?q=${nameQuery}`,
+      icon: <GitBranch {...iconProps} />,
+      fallbackDetail: '分发规则',
     },
     member: {
       group: '订阅成员',
@@ -339,16 +511,33 @@ export function entityToCommand(item: SearchItem): ConsoleCommand {
   };
 }
 
+const NODE_SUBTAB_TARGETS = [
+  { tab: 'overview', label: '概览', keywords: ['overview', '概览'] },
+  { tab: 'engines', label: '引擎与服务', keywords: ['engines', 'services', '引擎', '服务'] },
+  { tab: 'metrics', label: '指标监控', keywords: ['metrics', 'monitoring', '指标', '监控'] },
+  { tab: 'tasks', label: '任务记录', keywords: ['tasks', '任务'] },
+  { tab: 'settings', label: '节点设置', keywords: ['settings', '设置'] },
+] as const;
+
 const kbdBaseClass =
   'h-5.5 min-w-5.5 items-center justify-center rounded-[calc(var(--radius-control)-7px)] border border-border bg-surface-muted px-1.5 font-mono text-(length:--text-xs) leading-none font-normal text-text-secondary tabular-nums';
 const kbdClass = `inline-flex ${kbdBaseClass}`;
 
-export default function CommandPalette({ role }: { role: ConsoleRole }) {
+export default function CommandPalette({
+  role,
+  owner,
+  onChangePassword,
+}: {
+  role: ConsoleRole;
+  owner: string;
+  onChangePassword?: () => void;
+}) {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [scope, setScope] = useState<SearchScope>('all');
   const [retryNonce, setRetryNonce] = useState(0);
   const [shortcutHint, setShortcutHint] = useState('Ctrl K');
+  const [recentVisits, setRecentVisits] = useState<RecentVisit[]>([]);
   const [remote, setRemote] = useState<{
     term: string;
     items: ConsoleCommand[];
@@ -358,7 +547,11 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
   const opener = useRef<HTMLButtonElement>(null);
   const field = useRef<HTMLInputElement>(null);
   const destination = useRef<string | null>(null);
+  const pendingAction = useRef<(() => void) | null>(null);
   const navigate = useNavigate();
+  const location = useLocation();
+  const { dark, toggleTheme } = useTheme();
+  const { palette, selectPalette } = usePalette();
 
   const term = query.trim();
 
@@ -371,14 +564,16 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
   const changeOpen = useCallback(
     (value: boolean) => {
       setOpen(value);
-      if (!value) {
+      if (value) {
+        setRecentVisits(getRecentVisits(owner, role));
+      } else {
         setQuery('');
         setScope('all');
         setRemote(null);
         report('');
       }
     },
-    [report],
+    [owner, report, role],
   );
 
   useEffect(() => {
@@ -409,7 +604,29 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
         .then((r) => {
           if (!controller.signal.aborted) {
             report('');
-            setRemote({ term, items: r.items.map(entityToCommand) });
+            const baseItems = r.items.map((item) => entityToCommand(item, role));
+            const matchedNodes = r.items.filter((item) => item.kind === 'node');
+            const nodeSubtabs: ConsoleCommand[] =
+              matchedNodes.length > 0 && matchedNodes.length <= 2
+                ? matchedNodes.flatMap((nodeItem) =>
+                    NODE_SUBTAB_TARGETS.filter(
+                      (target) =>
+                        target.tab === 'engines' ||
+                        target.tab === 'metrics' ||
+                        target.tab === 'settings',
+                    ).map((meta) => ({
+                      id: `entity:node-sub:${nodeItem.id}:${meta.tab}`,
+                      label: `${nodeItem.name} / ${meta.label}`,
+                      description: '节点子页直达',
+                      group: '节点子页直达',
+                      scope: 'node' as const,
+                      path: `/nodes/${encodeURIComponent(nodeItem.id)}?tab=${meta.tab}`,
+                      icon: <Server {...iconProps} />,
+                      skipFilter: true,
+                    })),
+                  )
+                : [];
+            setRemote({ term, items: [...baseItems, ...nodeSubtabs] });
           }
         })
         .catch(() => {
@@ -423,12 +640,64 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
       controller.abort();
       clearTimeout(timer);
     };
-  }, [open, term, retryNonce, report]);
+  }, [open, term, retryNonce, report, role]);
 
   const scopes = useMemo(() => getVisibleScopes(role), [role]);
   const activeScope: SearchScope = scopes.some((s) => s.id === scope) ? scope : 'all';
 
-  const localCommands = useMemo(() => getLocalCommands(role), [role]);
+  const currentNodeId = useMemo(() => {
+    const match = /^\/nodes\/([^/]+)$/.exec(location.pathname);
+    if (!match || match[1] === 'public-status') return '';
+    return decodeURIComponent(match[1]);
+  }, [location.pathname]);
+
+  const recentCommands = useMemo<ConsoleCommand[]>(
+    () =>
+      recentVisits.map((visit) => ({
+        id: `recent:${visit.path}`,
+        label: visit.label,
+        description: visit.description ?? visit.path,
+        group: '最近访问',
+        scope: 'page',
+        path: visit.path,
+        icon: <History {...iconProps} />,
+      })),
+    [recentVisits],
+  );
+
+  const localCommands = useMemo(() => {
+    const nextPaletteIndex =
+      (PALETTES.findIndex((p) => p.value === palette.value) + 1) % PALETTES.length;
+    const nextPalette = PALETTES[nextPaletteIndex] ?? PALETTES[0];
+    const base = getLocalCommands(role).map((item) => {
+      if (item.actionKind === 'toggle-theme') {
+        return {
+          ...item,
+          description: dark ? '当前：深色，切换为浅色' : '当前：浅色，切换为深色',
+        };
+      }
+      if (item.actionKind === 'cycle-palette') {
+        return {
+          ...item,
+          description: `当前：${palette.label}，切换为 ${nextPalette.label}`,
+        };
+      }
+      return item;
+    });
+    if (!currentNodeId) return base;
+    const nodeTabCommands: ConsoleCommand[] = NODE_SUBTAB_TARGETS.map((target) => ({
+      id: `node-current-${target.tab}`,
+      label: `当前节点 / ${target.label}`,
+      description: `切换至「${target.label}」子页`,
+      group: '当前节点子页',
+      scope: 'page',
+      path: `/nodes/${encodeURIComponent(currentNodeId)}?tab=${target.tab}`,
+      icon: <Server {...iconProps} />,
+      keywords: ['node', 'tab', ...target.keywords],
+    }));
+    return [...nodeTabCommands, ...base];
+  }, [role, dark, palette.value, palette.label, currentNodeId]);
+
   const matchedLocal = useMemo(
     () => localCommands.filter((item) => matchesCommandQuery(item, term)),
     [localCommands, term],
@@ -440,22 +709,27 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
   const remotePending = Boolean(open && term && remote?.term !== term);
   const remoteFailed = Boolean(term && remote?.term === term && remote.failed);
 
-  // When searching, surface matched remote entities first; when idle, show curated quick actions and pages.
+  // When searching, surface matched remote entities first; when idle, show recent visits + curated quick actions/pages.
   const allMatched = useMemo(
-    () => (term ? [...remoteItems, ...matchedLocal] : localCommands),
-    [term, remoteItems, matchedLocal, localCommands],
+    () => (term ? [...remoteItems, ...matchedLocal] : [...recentCommands, ...localCommands]),
+    [term, remoteItems, matchedLocal, recentCommands, localCommands],
   );
 
   const scopeCounts = useMemo<Record<SearchScope, number>>(
     () => ({
       all: allMatched.length,
-      page: matchedLocal.length,
+      page: (term ? matchedLocal : [...recentCommands, ...localCommands]).length,
       node: remoteItems.filter((item) => item.scope === 'node').length,
       service: remoteItems.filter((item) => item.scope === 'service').length,
       relay: remoteItems.filter((item) => item.scope === 'relay').length,
+      preset: remoteItems.filter((item) => item.scope === 'preset').length,
+      outbound: remoteItems.filter((item) => item.scope === 'outbound').length,
+      certificate: remoteItems.filter((item) => item.scope === 'certificate').length,
+      template: remoteItems.filter((item) => item.scope === 'template').length,
+      rule: remoteItems.filter((item) => item.scope === 'rule').length,
       member: remoteItems.filter((item) => item.scope === 'member').length,
     }),
-    [allMatched.length, matchedLocal.length, remoteItems],
+    [allMatched.length, term, matchedLocal, recentCommands, localCommands, remoteItems],
   );
 
   const visibleItems = useMemo(
@@ -471,17 +745,44 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
 
   const prompt =
     role === 'admin'
-      ? '搜索页面、操作、节点、服务、中转或成员'
-      : '搜索页面、操作、节点、服务或中转';
+      ? '搜索页面、操作、节点、服务、中转、预设、出口、证书、模板或成员'
+      : '搜索页面、操作、节点、服务、中转、预设、出口、证书或模板';
 
   const handleSelect = useCallback(
     (item: CommandItem) => {
       const target = commandById.get(item.id);
       if (!target) return;
-      destination.current = target.path;
+      if (target.actionKind === 'toggle-theme') {
+        pendingAction.current = () => {
+          const trigger = opener.current ?? document.body;
+          toggleTheme(dark ? 'light' : 'dark', 'reveal', trigger);
+        };
+      } else if (target.actionKind === 'cycle-palette') {
+        pendingAction.current = () => {
+          const idx = PALETTES.findIndex((p) => p.value === palette.value);
+          const next = PALETTES[(idx + 1) % PALETTES.length];
+          if (next) selectPalette(next.value);
+        };
+      } else if (target.actionKind === 'change-password') {
+        pendingAction.current = () => {
+          if (onChangePassword) onChangePassword();
+          else void navigate('/settings?tab=security');
+        };
+      } else {
+        destination.current = target.path;
+      }
       changeOpen(false);
     },
-    [commandById, changeOpen],
+    [
+      commandById,
+      changeOpen,
+      toggleTheme,
+      dark,
+      palette.value,
+      selectPalette,
+      onChangePassword,
+      navigate,
+    ],
   );
 
   const handleInputKeyDown = useCallback(
@@ -561,6 +862,12 @@ export default function CommandPalette({ role }: { role: ConsoleRole }) {
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
+          const action = pendingAction.current;
+          pendingAction.current = null;
+          if (action) {
+            action();
+            return;
+          }
           const path = destination.current;
           destination.current = null;
           if (path) {

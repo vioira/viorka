@@ -64,7 +64,7 @@ func subscriptionRefsTx(ctx context.Context, tx *sql.Tx, id string) ([]storedSer
 }
 
 func subscriptionRulesTx(ctx context.Context, tx *sql.Tx, id string) ([]subscription.Rule, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT `+subscriptionRuleColumns+` FROM subscription_rules r JOIN subscription_rule_links l ON l.rule_id=r.id WHERE l.subscription_id=? ORDER BY r.position,r.id`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT `+subscriptionRuleColumns+` FROM subscription_rules r JOIN subscription_rule_links l ON l.rule_id=r.id WHERE l.subscription_id=? ORDER BY `+subscriptionRuleOrder, id)
 	if err != nil {
 		return nil, err
 	}

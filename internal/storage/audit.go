@@ -4,12 +4,22 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
+
 	auditlog "github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
 )
 
 func (s *Store) AuditLogs(ctx context.Context, limit int, after, kind string) ([]auditlog.Record, error) {
+	return s.AuditLogsFiltered(ctx, limit, after, kind, auditlog.Filter{})
+}
+
+func (s *Store) AuditLogsFiltered(ctx context.Context, limit int, after, kind string, f auditlog.Filter) ([]auditlog.Record, error) {
 	if limit < 1 || limit > 101 || (kind != "all" && kind != "user" && kind != "system") {
+		return nil, auth.ErrInvalid
+	}
+	clean, err := auditlog.ValidateFilter(f)
+	if err != nil {
 		return nil, auth.ErrInvalid
 	}
 	var timestamp string
@@ -31,6 +41,37 @@ func (s *Store) AuditLogs(ctx context.Context, limit int, after, kind string) ([
 		query += " AND a.actor_id IS NOT NULL"
 	}
 	var args []any
+	if clean.Actor != "" {
+		query += " AND (lower(u.username) LIKE ? ESCAPE '!' OR lower(a.actor_id) LIKE ? ESCAPE '!')"
+		pattern := escapeLikeTerm(clean.Actor)
+		args = append(args, pattern, pattern)
+	}
+	if clean.Action != "" {
+		if strings.HasSuffix(clean.Action, ".") {
+			escaped := strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(clean.Action)) + "%"
+			query += " AND lower(a.action) LIKE ? ESCAPE '!'"
+			args = append(args, escaped)
+		} else {
+			query += " AND a.action=?"
+			args = append(args, clean.Action)
+		}
+	}
+	if clean.ResourceType != "" {
+		query += " AND a.resource_type=?"
+		args = append(args, clean.ResourceType)
+	}
+	if clean.Query != "" {
+		query += " AND lower(a.id||' '||COALESCE(u.username,'')||' '||COALESCE(a.actor_id,'')||' '||a.action||' '||a.resource_type||' '||COALESCE(a.resource_id,'')||' '||COALESCE(a.source_ip,'')) LIKE ? ESCAPE '!'"
+		args = append(args, escapeLikeTerm(clean.Query))
+	}
+	if clean.Since != "" {
+		query += " AND a.created_at>=?"
+		args = append(args, clean.Since)
+	}
+	if clean.Until != "" {
+		query += " AND a.created_at<=?"
+		args = append(args, clean.Until)
+	}
 	if after != "" {
 		query += " AND (a.created_at,a.id)<(?,?)"
 		args = append(args, timestamp, after)

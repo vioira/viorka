@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -32,6 +33,19 @@ func TestBrowserTaskPageAndScopedChanges(t *testing.T) {
 	page = browserReceive(t, c, "task_page", "")
 	if page.Generation != 2 || len(page.Data.(map[string]any)["items"].([]any)) != 0 {
 		t.Fatal(page)
+	}
+	for i, invalid := range []browserView{
+		{State: "all", Query: strings.Repeat("节", 43)},
+		{State: "all", After: "bad cursor"},
+		{State: "all", Node: "bad node"},
+	} {
+		invalid.Generation = uint64(i + 3)
+		views["task_page"] = invalid
+		browserSend(t, c, browserMessage{Type: "subscribe", Views: views})
+		failed := browserReceive(t, c, "task_page_error", "")
+		if failed.Generation != invalid.Generation || failed.Status != 400 {
+			t.Fatal(failed)
+		}
 	}
 	views = map[string]browserView{"task_summary": {Generation: 3}}
 	browserSend(t, c, browserMessage{Type: "subscribe", Views: views})

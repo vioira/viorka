@@ -165,6 +165,14 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if invalidUserCredentials {
 		return errors.New("invalid user credentials in snapshot")
 	}
+	var duplicateRuleOrder bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_rules
+  GROUP BY COALESCE(order_key,id) HAVING count(*)>1)`).Scan(&duplicateRuleOrder); e != nil {
+		return fmt.Errorf("validate subscription rule order: %w", e)
+	}
+	if duplicateRuleOrder {
+		return errors.New("duplicate subscription rule ordering key in snapshot")
+	}
 	var invalidLink bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscriptions
 		WHERE (token_hash IS NULL AND token_encrypted!='') OR

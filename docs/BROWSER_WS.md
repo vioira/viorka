@@ -64,7 +64,7 @@
 
 | 视图键 | 参数 | 更新节奏与语义 |
 | --- | --- | --- |
-| `task_page` | `state`（`all`、`queued`、`succeeded`、`failed`）、`after`（每页 50 条） | 按任务变更与节点改名合并，最多每秒查询一次 |
+| `task_page` | `state`（`all` 或任务状态）、`after`（每页 50 条），可选 `node`、`operation`、`query`、`since`、`until` | 按任务变更与节点改名合并，最多每秒查询一次。筛选条件无效时向当前代次发送 `task_page_error`，同一连接的其他视图可继续使用 |
 | `task_summary` | 无 | 最多每 5 秒计算一次（含 24 小时滚动窗口） |
 | `metric_trends` | `node`、`range`（`1h`/`6h`/`24h`/`2d`/`7d`） | 历史桶提交后最多每 30 秒刷新一次 |
 | `minute_history` | `node`、`range: "10m"` | 最多每 60 秒更新；首帧 `reset: true`，后续增量推送 `points` 与移出的 `removed` |

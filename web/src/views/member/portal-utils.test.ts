@@ -3,8 +3,12 @@ import { clientFormatMeta } from '@/utils/subscription-import';
 import {
   computeExpiryDays,
   computeNextReset,
+  detectPreferredClientFormat,
+  MEMBER_FORMAT_STORAGE_KEY,
   maskSubscriptionUrl,
   protocolLabel,
+  readStoredMemberFormat,
+  writeStoredMemberFormat,
 } from './portal-utils';
 
 describe('member portal utils', () => {
@@ -69,5 +73,37 @@ describe('member portal utils', () => {
     expect(protocolLabel('hysteria2')).toBe('Hysteria2');
     expect(protocolLabel('tuic')).toBe('TUIC v5');
     expect(protocolLabel('shadowsocks')).toBe('Shadowsocks');
+  });
+
+  it('detects best client format from user-agent across OS platforms', () => {
+    const enabled = ['mihomo', 'sing-box', 'shadowrocket', 'surge', 'loon', 'generic'] as const;
+    expect(
+      detectPreferredClientFormat(
+        'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15',
+        enabled,
+      ),
+    ).toBe('shadowrocket');
+    expect(
+      detectPreferredClientFormat(
+        'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15',
+        enabled,
+      ),
+    ).toBe('mihomo');
+    expect(
+      detectPreferredClientFormat('Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36', [
+        'sing-box',
+        'shadowrocket',
+      ]),
+    ).toBe('sing-box');
+    expect(detectPreferredClientFormat('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', enabled)).toBe(
+      'mihomo',
+    );
+    expect(detectPreferredClientFormat('', enabled)).toBeNull();
+  });
+
+  it('persists and reads member format safely', () => {
+    expect(MEMBER_FORMAT_STORAGE_KEY).toBe('viorka.member.format');
+    expect(() => writeStoredMemberFormat('mihomo')).not.toThrow();
+    expect(readStoredMemberFormat()).toBeNull();
   });
 });

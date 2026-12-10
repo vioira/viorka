@@ -1,4 +1,4 @@
-import { AlertCircle, ChevronRight } from 'lucide-react';
+import { AlertCircle, ArrowRight } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
 import type { OverviewAttention } from '@/api/overview';
@@ -35,6 +35,7 @@ type AttentionPanelProps = {
 export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: AttentionPanelProps) {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<FilterKey>('all');
+  const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<OverviewAttention | null>(null);
   const drawerItem = useDrawerItem(selected);
 
@@ -43,6 +44,8 @@ export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: Attent
   const visibleTabs = isAdmin ? filterTabs : filterTabs.filter((tab) => tab.key !== 'member');
   const filtered =
     filter === 'all' ? list : list.filter((item) => (item.category ?? 'node') === filter);
+  const visibleItems = expanded ? filtered : filtered.slice(0, 6);
+  const remainingCount = Math.max(0, filtered.length - 6);
 
   return (
     <section aria-labelledby="attention-heading" className="v-card flex min-w-0 flex-col p-5">
@@ -121,48 +124,72 @@ export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: Attent
           }
         />
       ) : (
-        <ul className="space-y-2.5">
-          {filtered.slice(0, 6).map((item) => {
-            const stamp = formatCompactTime(item.occurred_at);
-            return (
-              <li key={`${item.category ?? 'item'}-${item.node_id}-${item.title}`}>
-                <button
-                  type="button"
-                  onClick={() => setSelected(item)}
-                  className="flex w-full cursor-pointer items-start gap-2.5 rounded-(--radius-control) border border-border-subtle bg-surface-muted p-3 text-left transition-colors hover:border-accent"
+        <>
+          <ul className="space-y-2.5">
+            {visibleItems.map((item) => {
+              const stamp = formatCompactTime(item.occurred_at);
+              const target = resolveRoute(item);
+              return (
+                <li
+                  key={`${item.category ?? 'item'}-${item.node_id}-${item.title}`}
+                  className="flex min-w-0 items-stretch gap-1 rounded-(--radius-control) border border-border-subtle bg-surface-muted transition-colors hover:border-border-strong"
                 >
-                  <AlertCircle
-                    size={16}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className={`mt-0.5 shrink-0 ${item.tone === 'danger' ? 'text-danger' : 'text-warning'}`}
-                  />
-                  <div className="min-w-0 flex-1 wrap-anywhere">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="truncate text-(length:--text-sm) font-medium">
-                        {item.title}
-                      </span>
-                      {stamp ? (
-                        <span className="shrink-0 text-(length:--text-xs) text-text-muted tabular-nums">
-                          {stamp}
+                  <button
+                    type="button"
+                    onClick={() => setSelected(item)}
+                    className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-l-(--radius-control) p-3 text-left transition-colors hover:bg-surface-raised/60"
+                  >
+                    <AlertCircle
+                      size={16}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                      className={`mt-0.5 shrink-0 ${item.tone === 'danger' ? 'text-danger' : 'text-warning'}`}
+                    />
+                    <div className="min-w-0 flex-1 wrap-anywhere">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="truncate text-(length:--text-sm) font-medium">
+                          {item.title}
                         </span>
-                      ) : null}
+                        {stamp ? (
+                          <span className="shrink-0 text-(length:--text-xs) text-text-muted tabular-nums">
+                            {stamp}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-1 text-(length:--text-xs) leading-relaxed text-text-secondary">
+                        {item.detail}
+                      </p>
                     </div>
-                    <p className="mt-1 text-(length:--text-xs) leading-relaxed text-text-secondary">
-                      {item.detail}
-                    </p>
-                  </div>
-                  <ChevronRight
-                    size={14}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                    className="mt-1 shrink-0 text-text-muted"
-                  />
-                </button>
-              </li>
-            );
-          })}
-        </ul>
+                  </button>
+                  <Link
+                    to={target}
+                    aria-label={`前往处理 ${item.title}`}
+                    className="inline-flex shrink-0 items-center gap-1 rounded-r-(--radius-control) border-l border-border-subtle px-2.5 text-(length:--text-xs) font-medium text-accent transition-colors hover:bg-surface-raised"
+                  >
+                    <span>前往</span>
+                    <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                  </Link>
+                </li>
+              );
+            })}
+          </ul>
+          {remainingCount > 0 && (
+            <div className="mt-3 flex items-center justify-between gap-2 border-t border-border-subtle pt-2.5">
+              <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
+                {expanded ? `已展示全部 ${filtered.length} 项` : `还有 ${remainingCount} 项待处理`}
+              </span>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((prev) => !prev)}
+              >
+                {expanded ? '收起多余项' : `查看全部 (${filtered.length})`}
+              </Button>
+            </div>
+          )}
+        </>
       )}
 
       <Drawer open={selected !== null} onOpenChange={(open) => !open && setSelected(null)}>

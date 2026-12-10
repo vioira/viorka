@@ -1,13 +1,72 @@
 import { useId, useLayoutEffect, useState } from 'react';
+import { flushSync } from 'react-dom';
 import type { EngineService } from '@/api/engines';
 import { isPlainProxy, isQuicProtocol } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 import PortPicker from './PortPicker';
+
+type ServiceValidationErrors = Partial<Record<keyof EngineService, string>>;
+
+function validateServiceFields(
+  value: EngineService,
+  opts: {
+    realm: boolean;
+    quic: boolean;
+    needsTarget: boolean;
+    needsServerName: boolean;
+    certSource: 'local' | 'panel';
+    certificateReady: boolean;
+  },
+): ServiceValidationErrors {
+  const errors: ServiceValidationErrors = {};
+
+  if (!value.name.trim()) {
+    errors.name = opts.realm ? '请填写转发规则名称。' : '请填写代理服务名称。';
+  }
+  if (!value.listen_host.trim()) {
+    errors.listen_host = '请填写监听 IP。';
+  }
+  if (!Number.isInteger(value.listen_port) || value.listen_port < 1 || value.listen_port > 65535) {
+    errors.listen_port = '监听端口须为 1 至 65535 的整数。';
+  }
+  if (opts.needsTarget) {
+    if (!value.target_host.trim()) {
+      errors.target_host = opts.realm ? '请填写转发目标 IP 或域名。' : '请填写 REALITY 握手目标。';
+    }
+    if (
+      !Number.isInteger(value.target_port) ||
+      value.target_port < 1 ||
+      value.target_port > 65535
+    ) {
+      errors.target_port = '目标端口须为 1 至 65535 的整数。';
+    }
+  }
+  if (opts.needsServerName && !value.server_name.trim()) {
+    errors.server_name = '请填写服务器名称（SNI）。';
+  }
+  const hasPublicHost = Boolean(value.public_host.trim());
+  if (!hasPublicHost && value.public_port > 0) {
+    errors.public_host = '填写公网端口时须同时填写公网 IP 或域名。';
+  }
+  if ((hasPublicHost && value.public_port <= 0) || value.public_port > 65535) {
+    errors.public_port = '公网端口须为 1 至 65535 的整数（与公网地址成对填写）。';
+  }
+  if (opts.quic) {
+    if (opts.certSource === 'panel' && !opts.certificateReady) {
+      errors.certificate_id = '请选择覆盖当前 SNI 且授权到此节点的面板证书。';
+    } else if (
+      opts.certSource === 'local' &&
+      !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')
+    ) {
+      errors.certificate_id = '节点本地证书标识须为 1 至 64 位字母、数字、下划线或连字符。';
+    }
+  }
+  return errors;
+}
 
 export function useServiceEditorChanges(
   initial: EngineService,
@@ -48,11 +107,11 @@ export default function ServiceEditor({
 }) {
   const formId = useId();
   const [value, setValue] = useState(service);
+  const [fieldErrors, setFieldErrors] = useState<ServiceValidationErrors>({});
   useServiceEditorChanges(service, value, onDirtyChange);
   const [followServicePort, setFollowServicePort] = useState(
     !editing && Boolean(service.public_host),
   );
-  const { toast } = useToastStack();
   const realm = engine === 'realm';
   const quic = isQuicProtocol(service.protocol);
   const simpleTCP = service.protocol === 'shadowsocks' || isPlainProxy(service.protocol);
@@ -94,6 +153,19 @@ export default function ServiceEditor({
       numeric: true,
     },
   ];
+  const clearFieldError = (keys: (keyof EngineService)[]) => {
+    setFieldErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      for (const k of keys) {
+        if (next[k]) {
+          delete next[k];
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  };
   return (
     <Drawer
       open
@@ -113,7 +185,7 @@ export default function ServiceEditor({
             <Button type="button" variant="ghost" onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" variant="secondary" form={formId} disabled={!certificateReady}>
+            <Button type="submit" variant="secondary" form={formId}>
               {editing ? '更新草稿' : '加入草稿'}
             </Button>
           </>
@@ -125,33 +197,21 @@ export default function ServiceEditor({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
-            if (
-              !value.name.trim() ||
-              !value.listen_host ||
-              (quic &&
-                (certSource === 'panel'
-                  ? !certificateReady
-                  : !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? ''))) ||
-              (needsTarget &&
-                (!value.target_host || value.target_port < 1 || value.target_port > 65535)) ||
-              value.listen_port < 1 ||
-              value.listen_port > 65535 ||
-              Boolean(value.public_host.trim()) !== value.public_port > 0 ||
-              value.public_port > 65535 ||
-              (needsServerName && !value.server_name)
-            ) {
-              toast({
-                id: 'engine-service-validation',
-                type: 'error',
-                title: '请补全服务配置',
-                description: quic
-                  ? certSource === 'panel'
-                    ? '请选择覆盖 SNI 的面板证书，并检查监听地址及端口。'
-                    : '请检查证书标识、SNI、监听地址及端口。'
-                  : !needsTarget
-                    ? '请填写名称、监听地址和有效端口，公网地址与端口须同时填写。'
-                    : '名称、监听地址、目标和端口必填；REALITY 需要服务器名称。公网地址和 1–65535 端口须同时填写。',
-              });
+            const errors = validateServiceFields(value, {
+              realm,
+              quic,
+              needsTarget,
+              needsServerName,
+              certSource,
+              certificateReady: Boolean(certificateReady),
+            });
+            if (Object.keys(errors).length > 0) {
+              flushSync(() => setFieldErrors(errors));
+              // A disabled certificate selector exposes a focusable error with recovery guidance.
+              const first = event.currentTarget.querySelector<HTMLElement>(
+                '[aria-invalid="true"]:not(:disabled), [role="alert"][tabindex="-1"]',
+              );
+              first?.focus();
               return;
             }
             onSave({
@@ -173,6 +233,7 @@ export default function ServiceEditor({
                   transport={quic || value.protocol === 'udp' ? 'udp' : 'tcp'}
                   onPick={(m) => {
                     setFollowServicePort(false);
+                    clearFieldError(['listen_host', 'listen_port', 'public_host', 'public_port']);
                     setValue({
                       ...value,
                       listen_host: m.private_host,
@@ -190,7 +251,9 @@ export default function ServiceEditor({
                 className={field.wide ? 'min-w-0 min-[480px]:col-span-2' : 'min-w-0'}
               >
                 <Input
+                  name={field.key}
                   label={field.label}
+                  error={fieldErrors[field.key]}
                   value={
                     field.numeric
                       ? value[field.key] === 0
@@ -204,6 +267,11 @@ export default function ServiceEditor({
                     const next = event.target.value;
                     if (field.numeric && !/^\d*$/.test(next)) return;
                     if (field.key === 'public_port') setFollowServicePort(false);
+                    clearFieldError(
+                      field.key === 'public_host' || field.key === 'public_port'
+                        ? ['public_host', 'public_port']
+                        : [field.key],
+                    );
                     setValue({
                       ...value,
                       ...(field.key === 'listen_port' && followServicePort
@@ -224,9 +292,11 @@ export default function ServiceEditor({
                 certificateCapable={certificateCapable}
                 source={certSource}
                 certificateId={value.certificate_id ?? ''}
-                onChange={({ certificate_source, certificate_id }) =>
-                  setValue((old) => ({ ...old, certificate_source, certificate_id }))
-                }
+                error={fieldErrors.certificate_id}
+                onChange={({ certificate_source, certificate_id }) => {
+                  clearFieldError(['certificate_id']);
+                  setValue((old) => ({ ...old, certificate_source, certificate_id }));
+                }}
               />
             </div>
           )}

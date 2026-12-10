@@ -23,6 +23,7 @@ import (
 type subscriptionRepository interface {
 	SubscriptionRules(context.Context, string) ([]subscription.Rule, error)
 	SaveSubscriptionRule(context.Context, string, string, subscription.RuleEdit) (subscription.Rule, error)
+	SwapSubscriptionRules(context.Context, string, subscription.RuleSwap) error
 	DeleteSubscriptionRule(context.Context, string, string, int64) error
 	SubscriptionTokenExists(context.Context, string) (bool, error)
 	FetchSubscription(context.Context, string, string, string, ...map[string]string) (subscription.Rendered, error)
@@ -250,6 +251,21 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 			writeJSON(w, route.status, item)
 		}))
 	}
+	routes.handle("POST /api/v1/subscription-rules/swap", "swapSubscriptionRules", "admin", 204, subscription.RuleSwap{}, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
+		var input subscription.RuleSwap
+		if !decode(w, r, &input) {
+			return
+		}
+		repo, ok := repository(w)
+		if !ok {
+			return
+		}
+		if err := repo.SwapSubscriptionRules(r.Context(), sess.User.ID, input); err != nil {
+			subscriptionProblem(w, err)
+			return
+		}
+		w.WriteHeader(204)
+	}))
 	routes.handle("DELETE /api/v1/subscription-rules/{id}", "deleteSubscriptionRule", "admin", 204, SubscriptionVersionRequest{}, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 		var input SubscriptionVersionRequest
 		if !decode(w, r, &input) {

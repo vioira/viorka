@@ -1,6 +1,6 @@
 import { ArrowLeft, Check, Clock, Copy, LayoutGrid, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
 import { isMetricTrends } from '@/api/metric-trends';
 import {
@@ -126,6 +126,27 @@ export default function PublicStatus() {
 
 function StatusView({ nodeId }: { nodeId?: string }) {
   const [params] = useSearchParams();
+  const location = useLocation();
+  const stateBackSearch = (location.state as { backSearch?: string } | null)?.backSearch;
+  const [storedBackSearch, setStoredBackSearch] = useState('');
+  useEffect(() => {
+    if (!nodeId) return;
+    if (stateBackSearch) {
+      setStoredBackSearch(stateBackSearch);
+      return;
+    }
+    try {
+      setStoredBackSearch(sessionStorage.getItem('viorka.public-status.search') ?? '');
+    } catch {
+      setStoredBackSearch('');
+    }
+  }, [stateBackSearch, nodeId]);
+  const sanitizedBackSearch = (() => {
+    const raw = (stateBackSearch ?? storedBackSearch).replace(/^\?/, '').trim();
+    if (!raw) return '';
+    return new URLSearchParams(raw).toString();
+  })();
+  const backTo = sanitizedBackSearch ? `/?${sanitizedBackSearch}` : '/';
   const summary = Boolean(nodeId && statusObservationRange(params.get('range')) !== 'live');
   const [page, setPage] = useState<StatusPage | null>(null);
   const [absent, setAbsent] = useState(false);
@@ -267,7 +288,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex min-w-0 flex-wrap items-center gap-2.5">
               <Link
-                to="/"
+                to={backTo}
                 className="inline-flex min-h-(--control-height-md) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-foreground"
               >
                 <ArrowLeft size={15} aria-hidden="true" />
@@ -371,6 +392,15 @@ function StatusView({ nodeId }: { nodeId?: string }) {
           ) : (
             !nodeId && (
               <div className="flex flex-wrap items-center gap-2">
+                {page && (
+                  <Badge tone={page.live && streamConnected ? 'success' : 'neutral'} dot>
+                    {page.live
+                      ? streamConnected
+                        ? '实时推送已连接'
+                        : '实时推送未连接'
+                      : '静态快照'}
+                  </Badge>
+                )}
                 <AppearanceSwitch />
                 <RefreshStatusButton
                   loading={loading}
@@ -403,7 +433,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                 description="节点不存在或已从公开状态页撤回。"
                 action={
                   <Link
-                    to="/"
+                    to={backTo}
                     className="inline-flex min-h-(--control-height-md) items-center rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-4 text-(length:--text-sm) font-medium text-foreground hover:bg-surface-muted"
                   >
                     返回节点状态

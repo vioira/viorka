@@ -45,6 +45,10 @@ func TestTCPHistoryAPI(t *testing.T) {
 	if h.PeriodSeconds != 60 || len(h.Points) != 1 || h.Points[0].Targets[0].Ping != 42 {
 		t.Fatal(h)
 	}
+	twoDays := decodeResponse[monitoring.TCPHistory](t, f.request("GET", path+"?range=2d", nil, true), 200)
+	if twoDays.End.Sub(twoDays.Start) != 48*time.Hour || twoDays.PeriodSeconds != 900 || len(twoDays.Points) != 1 {
+		t.Fatalf("unexpected two-day history: %+v", twoDays)
+	}
 	// A port change takes effect even if every stored sample predates the edit.
 	setTCPHistoryTargets(t, f, node, "example.com:8443")
 	for _, query := range []string{"", "?target=example.com:443", "?target=example.com:8443"} {
@@ -257,9 +261,9 @@ func TestBrowserTCPHistorySocket(t *testing.T) {
 			t.Fatal("unexpected targets after port change", frame)
 		}
 	}
-	browserSend(t, c, browserMessage{Type: "subscribe", Enabled: false, TCPHistory: &browserTCPHistorySubscription{Node: node, Range: "6h", Generation: 8}})
+	browserSend(t, c, browserMessage{Type: "subscribe", Enabled: false, TCPHistory: &browserTCPHistorySubscription{Node: node, Range: "2d", Generation: 8}})
 	manual := browserReceive(t, c, "tcp_history", "")
-	if data := decode(manual); manual.Generation != 8 || !data.Reset || data.PeriodSeconds != 300 {
+	if data := decode(manual); manual.Generation != 8 || !data.Reset || data.Range != "2d" || data.PeriodSeconds != 900 || data.End.Sub(data.Start) != 48*time.Hour {
 		t.Fatal(manual)
 	}
 }

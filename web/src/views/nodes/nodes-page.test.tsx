@@ -9,6 +9,7 @@ import NodeSummaryTable from '@/components/node-summary-table';
 import type { ListedNode } from '@/hooks/use-nodes';
 import NodeFilterBar from './components/NodeFilterBar';
 import NodeGroupedList from './components/NodeGroupedList';
+import NodeInventoryTable from './components/NodeInventoryTable';
 import { countNodeFacets, defaultNodeFilters } from './node-filters';
 
 const adminSession: Session = {
@@ -238,6 +239,36 @@ describe('nodes refactored views', () => {
     expect(html).toContain('标签（全部匹配）：CN2、BGP');
     expect(html).toContain('显示 2 / 10 台节点');
     expect(html).toContain('清除全部');
+  });
+
+  it('renders inventory rows in page order with a single Agent version prefix', () => {
+    const base: ListedNode = {
+      id: 'z',
+      name: 'Zeta',
+      kind: 'vps',
+      state: 'online',
+      last_seen_at: '',
+      os: 'debian',
+      arch: 'amd64',
+      agent_version: 'v0.4.2',
+    };
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <MemoryRouter>
+          <NodeInventoryTable
+            loaded
+            loading={false}
+            nodes={[base, { ...base, id: 'a', name: 'Alpha' }]}
+          />
+        </MemoryRouter>
+      </ToastStackProvider>,
+    );
+    expect(Array.from(html.matchAll(/href="\/nodes\/([^"]+)"/g), (match) => match[1])).toEqual([
+      'z',
+      'a',
+    ]);
+    expect(html).toContain('>v0.4.2<');
+    expect(html).not.toContain('data-has-sortable=');
   });
 
   it('renders collapsible group sections in NodeGroupedList', () => {

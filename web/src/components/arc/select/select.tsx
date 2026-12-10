@@ -14,6 +14,8 @@ export interface SelectProps extends Omit<ComponentPropsWithoutRef<typeof Select
   /** Keep an accessible label when a settings row supplies the visible heading. */
   hideLabel?: boolean;
   description?: string;
+  "aria-invalid"?: ComponentPropsWithoutRef<typeof SelectPrimitive.Trigger>["aria-invalid"];
+  "aria-describedby"?: string;
   placeholder?: string;
   id?: string;
   className?: string;
@@ -30,7 +32,7 @@ const valueRoll: Variants = {
 const valueFade: Variants = { enter: { opacity: 0 }, center: { opacity: 1, y: 0, filter: "blur(0px)", transition: { duration: motionTokens.duration.instant } }, exit: { opacity: 0, transition: { duration: motionTokens.duration.instant } } };
 
 export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select(
-  { label, hideLabel = false, description, placeholder = "Select an option", options, id, className, disabled, onValueChange, ...rootProps },
+  { label, hideLabel = false, description, placeholder = "Select an option", options, id, className, disabled, onValueChange, "aria-invalid": invalid, "aria-describedby": describedBy, ...rootProps },
   ref,
 ) {
   const generatedId = useId();
@@ -52,7 +54,8 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
         <SelectPrimitive.Trigger
           ref={ref}
           id={controlId}
-          aria-describedby={hintId}
+          aria-invalid={invalid}
+          aria-describedby={[hintId, describedBy].filter(Boolean).join(" ") || undefined}
           className={[styles.trigger, className].filter(Boolean).join(" ")}
         >
           {/* Radix keeps the real value for assistive tech; the visible copy below animates between values. */}

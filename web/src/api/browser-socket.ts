@@ -10,7 +10,16 @@ export type ChangeSubscription = {
 };
 
 export type BrowserViewName = 'task_page' | 'task_summary' | 'minute_history' | 'metric_trends';
-export type BrowserViewParams = { node?: string; range?: string; state?: string; after?: string };
+export type BrowserViewParams = {
+  node?: string;
+  range?: string;
+  state?: string;
+  after?: string;
+  operation?: string;
+  query?: string;
+  since?: string;
+  until?: string;
+};
 
 export type SocketEvent = { event: string; data?: unknown; generation?: number };
 type Pending = {

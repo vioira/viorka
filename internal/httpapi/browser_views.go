@@ -19,11 +19,16 @@ type browserView struct {
 	Range      string `json:"range,omitempty"`
 	State      string `json:"state,omitempty"`
 	After      string `json:"after,omitempty"`
+	Operation  string `json:"operation,omitempty"`
+	Query      string `json:"query,omitempty"`
+	Since      string `json:"since,omitempty"`
+	Until      string `json:"until,omitempty"`
 }
 
 type activeBrowserView struct {
 	browserView
 	dirty         bool
+	invalid       bool
 	next, expires time.Time
 	previous      []byte
 	summary       *scheduler.Summary
@@ -42,20 +47,13 @@ func (views browserViews) set(next map[string]browserView) bool {
 		}
 		switch key {
 		case "task_page":
-			if v.Node != "" || v.Range != "" || (v.After != "" && !browserID.MatchString(v.After)) {
-				return false
-			}
-			switch v.State {
-			case "all", "queued", "succeeded", "failed":
-			default:
-				return false
-			}
+			// Filter errors belong to this view's generation on the shared socket.
 		case "task_summary":
-			if v.Node != "" || v.Range != "" || v.State != "" || v.After != "" {
+			if v.Node != "" || v.Range != "" || v.State != "" || v.After != "" || v.Operation != "" || v.Query != "" || v.Since != "" || v.Until != "" {
 				return false
 			}
 		case "minute_history", "metric_trends":
-			if !browserID.MatchString(v.Node) || v.State != "" || v.After != "" {
+			if !browserID.MatchString(v.Node) || v.State != "" || v.After != "" || v.Operation != "" || v.Query != "" || v.Since != "" || v.Until != "" {
 				return false
 			}
 			if key == "minute_history" {
@@ -93,7 +91,7 @@ func (views browserViews) change(c realtime.Change) {
 	for k, v := range views {
 		switch k {
 		case "task_page":
-			if c.Kind == "tasks" || c.NodeRenamed {
+			if !v.invalid && (c.Kind == "tasks" || c.NodeRenamed) {
 				v.dirty = true
 			}
 		case "task_summary":
@@ -131,8 +129,30 @@ func (views browserViews) send(a *api, r *http.Request, csrf string, commands ma
 		params := browserParams{ID: v.Node}
 		switch k {
 		case "task_page":
+			if (v.Node != "" && !browserID.MatchString(v.Node)) || v.Range != "" || (v.After != "" && !browserID.MatchString(v.After)) {
+				v.invalid = true
+				if !send(browserFrame{Type: "event", Event: "task_page_error", Generation: v.Generation, Status: http.StatusBadRequest, Data: ErrorResponse{Code: "invalid_request", Message: "任务筛选条件无效，请清除筛选后重试。"}}) {
+					return false
+				}
+				continue
+			}
 			method = "listTasks"
 			params.Query = map[string]string{"state": v.State, "after": v.After, "limit": "50"}
+			if v.Node != "" {
+				params.Query["node_id"] = v.Node
+			}
+			if v.Operation != "" {
+				params.Query["operation"] = v.Operation
+			}
+			if v.Query != "" {
+				params.Query["q"] = v.Query
+			}
+			if v.Since != "" {
+				params.Query["since"] = v.Since
+			}
+			if v.Until != "" {
+				params.Query["until"] = v.Until
+			}
 		case "task_summary":
 			if !v.sendSummary(r.Context(), a, send, now) {
 				return false
@@ -151,6 +171,7 @@ func (views browserViews) send(a *api, r *http.Request, csrf string, commands ma
 		v.next = now.Add(interval)
 		frame := browserFrame{Type: "event", Event: k, Generation: v.Generation, Status: result.Status, Data: result.Data}
 		if result.Status != 200 {
+			v.invalid = k == "task_page" && result.Status == http.StatusBadRequest
 			frame.Event += "_error"
 			v.minutes = nil
 			v.previous = nil

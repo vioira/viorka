@@ -1,6 +1,17 @@
-import { ArrowDown, ArrowUp, Eye, History, Info, Plus, RefreshCw, X } from 'lucide-react';
-import { useId, useRef, useState } from 'react';
-import { Navigate, useNavigate, useParams, useSearchParams } from 'react-router';
+import { diffLines } from 'diff';
+import {
+  ArrowDown,
+  ArrowUp,
+  Eye,
+  GitCompareArrows,
+  History,
+  Info,
+  Plus,
+  RefreshCw,
+  X,
+} from 'lucide-react';
+import { useId, useMemo, useRef, useState } from 'react';
+import { Navigate, useParams, useSearchParams } from 'react-router';
 import {
   previewSubscriptionTemplate,
   type SubscriptionReplacement,
@@ -11,11 +22,15 @@ import {
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
+import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { Textarea } from '@/components/arc/textarea/textarea';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
+import { useDocumentTitle } from '@/hooks/use-document-title';
+import { useReturnToList } from '@/hooks/use-list-return';
+import { CodeEditorField } from './components/CodeEditorField';
 import TemplateHistoryDrawer from './components/TemplateHistoryDrawer';
 import TemplateReviewDialog, { templateParams } from './components/TemplateReviewDialog';
 import { useSubscriptionsContext } from './context';
@@ -38,7 +53,7 @@ const templateVariables = [
 export default function TemplateWorkbenchPage() {
   const { templateId } = useParams();
   const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
+  const returnToList = useReturnToList('/subscriptions/templates');
   const { session, isAdmin, templates, templatesLoading, reloadTemplates, reloadRules } =
     useSubscriptionsContext();
 
@@ -58,11 +73,7 @@ export default function TemplateWorkbenchPage() {
     return (
       <section className="min-w-0 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => void navigate('/subscriptions/templates')}
-          >
+          <Button variant="secondary" size="sm" onClick={() => void returnToList()}>
             返回配置模板
           </Button>
           {!templatesLoading && (
@@ -86,11 +97,7 @@ export default function TemplateWorkbenchPage() {
   if (!source) {
     return (
       <section className="min-w-0 space-y-5">
-        <Button
-          variant="secondary"
-          size="sm"
-          onClick={() => void navigate('/subscriptions/templates')}
-        >
+        <Button variant="secondary" size="sm" onClick={() => void returnToList()}>
           返回配置模板
         </Button>
         <div className="rounded-(--radius-panel) border-[1px] border-border bg-surface p-8 text-center text-(length:--text-sm) text-text-secondary">
@@ -106,11 +113,11 @@ export default function TemplateWorkbenchPage() {
       source={source}
       existing={existing}
       session={session}
-      onClose={() => void navigate('/subscriptions/templates')}
+      onClose={() => void returnToList()}
       onSaved={() => {
         void reloadTemplates();
         void reloadRules();
-        void navigate('/subscriptions/templates');
+        void returnToList();
       }}
       onRestored={() => {
         void reloadTemplates();
@@ -138,6 +145,8 @@ function TemplateWorkbenchForm({
   const form = useId();
   const { toast } = useToastStack();
 
+  useDocumentTitle([existing ? `编辑 ${source.name}` : '新建配置模板', '配置模板']);
+
   const initialName = existing ? source.name : `${source.name} 副本`;
   const [name, setName] = useState(initialName);
   const [stage, setStage] = useState<PipelineStage>('config');
@@ -157,6 +166,9 @@ function TemplateWorkbenchForm({
   const [busy, setBusy] = useState(false);
   const [confirming, setConfirming] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [diffOpen, setDiffOpen] = useState(false);
+  const [nameAttempted, setNameAttempted] = useState(false);
+  const nameInputRef = useRef<HTMLInputElement>(null);
 
   const format = source.format;
   const shareLinks = format === 'shadowrocket' || format === 'generic';
@@ -191,11 +203,8 @@ function TemplateWorkbenchForm({
   async function save(confirm = false) {
     if (busy) return;
     if (!name.trim()) {
-      toast({
-        id: 'subscription-template-validation',
-        type: 'error',
-        title: '请填写模板名称',
-      });
+      setNameAttempted(true);
+      nameInputRef.current?.focus();
       return;
     }
     if (existing && source.references > 0 && !confirm) {
@@ -271,6 +280,32 @@ function TemplateWorkbenchForm({
     preview !== null &&
     previewSource !== JSON.stringify([body, nodeName, script, replacements, userAgent, query]);
 
+  const sourceDiffs = useMemo(() => {
+    if (!diffOpen) return [];
+    const sections: { key: string; title: string; before: string; after: string }[] = [
+      { key: 'name', title: '模板名称', before: initialName, after: name },
+      { key: 'node_name', title: '节点命名模板', before: source.node_name ?? '', after: nodeName },
+      { key: 'body', title: '配置正文', before: source.body, after: body },
+      {
+        key: 'replacements',
+        title: '正则替换规则',
+        before: JSON.stringify(source.replacements, null, 2),
+        after: JSON.stringify(
+          replacements.map(({ key: _, ...item }) => item),
+          null,
+          2,
+        ),
+      },
+      { key: 'script', title: 'JavaScript 脚本', before: source.script, after: script },
+    ];
+    return sections
+      .filter((section) => section.before !== section.after)
+      .map((section) => ({
+        ...section,
+        changes: diffLines(section.before, section.after, { maxEditLength: 512 }),
+      }));
+  }, [diffOpen, initialName, name, source, nodeName, body, replacements, script]);
+
   return (
     <>
       <ProxyWorkbench
@@ -294,25 +329,31 @@ function TemplateWorkbenchForm({
                 v{source.version}
               </Badge>
             )}
-            {dirty && (
-              <Badge tone="warning" size="sm">
-                未保存更改
-              </Badge>
-            )}
           </>
         }
         actions={
-          existing ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {existing && (
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={busy}
+                onClick={() => setHistoryOpen(true)}
+              >
+                <History size={15} strokeWidth={1.75} aria-hidden="true" />
+                版本历史
+              </Button>
+            )}
             <Button
               type="button"
               variant="secondary"
-              disabled={busy}
-              onClick={() => setHistoryOpen(true)}
+              disabled={!dirty || busy}
+              onClick={() => setDiffOpen(true)}
             >
-              <History size={15} strokeWidth={1.75} aria-hidden="true" />
-              版本历史
+              <GitCompareArrows size={15} strokeWidth={1.75} aria-hidden="true" />
+              源码差异
             </Button>
-          ) : undefined
+          </div>
         }
         form={form}
         saveLabel="保存模板"
@@ -332,11 +373,16 @@ function TemplateWorkbenchForm({
           >
             <fieldset disabled={busy} className="min-w-0 space-y-5">
               <Input
+                ref={nameInputRef}
                 label="模板名称"
                 value={name}
                 required
+                error={nameAttempted && !name.trim() ? '请填写模板名称。' : undefined}
                 maxLength={128}
-                onChange={(event) => setName(event.target.value)}
+                onChange={(event) => {
+                  setName(event.target.value);
+                  if (event.target.value.trim()) setNameAttempted(false);
+                }}
               />
 
               {/* Visual 3-Stage Pipeline Switcher */}
@@ -412,16 +458,15 @@ function TemplateWorkbenchForm({
                     placeholder="{country} {name} ({route})"
                     description="可用字段为 {name}、{country}、{region}、{group}、{protocol}、{route}。留空沿用原名。"
                   />
-                  <Textarea
+                  <CodeEditorField
                     ref={bodyEditor}
                     label={`${format} 配置正文`}
                     rows={22}
                     value={body}
                     maxLength={131072}
-                    spellCheck={false}
-                    className="font-mono text-(length:--text-sm)"
-                    aria-describedby={`${form}-body-hint`}
-                    onChange={(event) => setBody(event.target.value)}
+                    describedBy={`${form}-body-hint`}
+                    disabled={busy}
+                    onValueChange={setBody}
                   />
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <p
@@ -588,15 +633,14 @@ function TemplateWorkbenchForm({
 
               {stage === 'script' && (
                 <div className="space-y-3">
-                  <Textarea
+                  <CodeEditorField
                     label="配置处理脚本"
                     rows={22}
                     maxLength={16384}
                     value={script}
-                    spellCheck={false}
-                    className="font-mono text-(length:--text-sm)"
-                    aria-describedby={`${form}-script-hint`}
-                    onChange={(event) => setScript(event.target.value)}
+                    describedBy={`${form}-script-hint`}
+                    disabled={busy}
+                    onValueChange={setScript}
                     placeholder={
                       'if (context.params["support-x25519mlkem768"] === "true") {\n  config = config.replace(/(fp=|tls-profile=)chrome(?=,|$)/gm, "$1chrome147");\n}\nreturn config;'
                     }
@@ -713,6 +757,75 @@ function TemplateWorkbenchForm({
           }}
         />
       )}
+
+      <Dialog open={diffOpen} onOpenChange={setDiffOpen}>
+        <DialogContent
+          title={existing ? `草稿与线上版本 (v${source.version}) 源码差异` : '草稿与原始模板差异'}
+          description="实时对比当前未保存草稿与基线源码行级变更（− 基线移除，+ 草稿新增）。"
+          className="[--dialog-width:min(56rem,94vw)]"
+          footer={
+            <Button variant="secondary" onClick={() => setDiffOpen(false)}>
+              关闭
+            </Button>
+          }
+        >
+          {sourceDiffs.length === 0 ? (
+            <p className="text-(length:--text-sm) text-text-secondary">
+              当前草稿与线上基线源码完全一致，暂无改动。
+            </p>
+          ) : (
+            <div className="max-h-[62vh] space-y-4 overflow-y-auto pr-1">
+              {sourceDiffs.map((section) => (
+                <section key={section.key} className="space-y-2">
+                  <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
+                    {section.title}
+                  </h3>
+                  {section.changes ? (
+                    <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-control) border border-border-subtle bg-background font-mono text-(length:--text-xs)">
+                      {section.changes.map((change, index) => {
+                        const prefix = change.added ? '+' : change.removed ? '−' : ' ';
+                        const lines = change.value.replace(/\n$/, '').split('\n');
+                        return (
+                          <span
+                            // biome-ignore lint/suspicious/noArrayIndexKey: Read-only snapshot chunk.
+                            key={index}
+                            className={`block px-3 py-0.5 ${
+                              change.added
+                                ? 'bg-(--success-muted) text-foreground'
+                                : change.removed
+                                  ? 'bg-(--danger-muted) text-foreground'
+                                  : 'text-text-secondary'
+                            }`}
+                          >
+                            {lines.map((line) => `${prefix} ${line}`).join('\n')}
+                          </span>
+                        );
+                      })}
+                    </pre>
+                  ) : (
+                    <div className="grid min-w-0 gap-3 md:grid-cols-2">
+                      <p className="text-(length:--text-xs) text-text-secondary md:col-span-2">
+                        变更行较多，以下显示两个版本的完整源码。
+                      </p>
+                      {[
+                        { name: '线上版本', text: section.before },
+                        { name: '当前草稿', text: section.after },
+                      ].map((side) => (
+                        <div key={side.name} className="min-w-0 space-y-2">
+                          <h4 className="text-sm font-medium">{side.name}</h4>
+                          <pre className="max-h-72 overflow-auto rounded-(--radius-control) border border-border-subtle p-3 text-xs">
+                            {side.text || '无内容'}
+                          </pre>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </section>
+              ))}
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
     </>
   );
 }

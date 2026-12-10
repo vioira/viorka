@@ -7,6 +7,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { RealtimeProvider, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import PanelLayout from '@/layouts/PanelLayout';
+import { clearRecentVisits, recentVisitOwner } from '@/layouts/recent-visits';
 import type { requireSession } from '@/router/auth-loaders';
 import { taskNote } from '@/views/tasks/task-display';
 
@@ -90,9 +91,11 @@ export default function AuthenticatedLayout() {
     setError('');
     try {
       await logout(session);
+      clearRecentVisits();
       await navigate('/login', { replace: true });
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) {
+        clearRecentVisits();
         await navigate('/login', { replace: true });
       } else {
         setError(cause instanceof Error ? cause.message : '退出未完成，请稍后重试。');
@@ -115,6 +118,7 @@ export default function AuthenticatedLayout() {
     >
       <AgentUpdateNotifications />
       <PanelLayout
+        key={recentVisitOwner(session)}
         session={session}
         panelName={panelSettings?.settings.panel_name}
         realtime={panelSettings?.settings.realtime_updates ?? false}

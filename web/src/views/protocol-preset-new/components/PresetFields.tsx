@@ -20,6 +20,7 @@ export default function PresetFields({
   value,
   editing = false,
   invalidField,
+  invalidMessage,
   csrfToken,
   setValue,
   shortIDs,
@@ -28,6 +29,7 @@ export default function PresetFields({
   value: PresetDraft;
   csrfToken: string;
   invalidField?: string;
+  invalidMessage?: string;
   editing?: boolean;
   setValue: (value: PresetDraft) => void;
   shortIDs: ShortIDField[];
@@ -38,6 +40,7 @@ export default function PresetFields({
 
   const fieldProps = (name: string) => ({
     name,
+    error: invalidField === name ? invalidMessage : undefined,
     'aria-invalid': invalidField === name || undefined,
   });
   const transportOptions =
@@ -261,6 +264,8 @@ export default function PresetFields({
                   <RealityTargetFields
                     target={value.target}
                     serverName={value.server_name}
+                    targetError={invalidField === 'target' ? invalidMessage : undefined}
+                    serverNameError={invalidField === 'server_name' ? invalidMessage : undefined}
                     csrfToken={csrfToken}
                     onChange={(target, server_name) => patch({ target, server_name })}
                   />

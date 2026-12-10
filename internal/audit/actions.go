@@ -77,6 +77,7 @@ var actionLabels = map[string]string{
 	"subscription.template.save":          "保存订阅配置模板",
 	"subscription.template.delete":        "删除订阅配置模板",
 	"subscription.rule.save":              "保存订阅应用规则",
+	"subscription.rule.swap":              "调整订阅应用规则顺序",
 	"subscription.rule.delete":            "删除订阅应用规则",
 	"subscription.create":                 "创建订阅",
 	"subscription.update":                 "更新订阅",

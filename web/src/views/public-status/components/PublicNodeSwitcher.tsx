@@ -311,7 +311,7 @@ export function PublicNodeSwitcherMenu({
   const userNavigatedRef = useRef(false);
 
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { search, state } = useLocation();
   const region = statusRegion(current);
 
   const nodes = useMemo(
@@ -351,6 +351,7 @@ export function PublicNodeSwitcherMenu({
     if (id !== current.id) {
       void navigate(`/status/${encodeURIComponent(id)}${search}`, {
         preventScrollReset: true,
+        state,
       });
     }
   }

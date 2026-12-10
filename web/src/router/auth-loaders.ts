@@ -14,6 +14,29 @@ export async function loginLoader({ request }: LoaderFunctionArgs) {
 }
 
 const filterKeys: Record<string, readonly string[]> = {
+  '/nodes': [
+    'q',
+    'state',
+    'group',
+    'tag',
+    'tag_mode',
+    'kind',
+    'country',
+    'engine',
+    'billing',
+    'shared',
+    'sort',
+  ],
+  '/proxy/protocol-presets': ['q', 'compat', 'after', 'size'],
+  '/proxy/outbounds': ['q', 'protocol', 'after', 'size'],
+  '/proxy/certificates': ['q', 'source', 'status', 'after', 'size'],
+  '/subscriptions': ['q', 'status', 'tags', 'tag_mode', 'untagged', 'after', 'size'],
+  '/subscriptions/rules': ['q'],
+  '/subscriptions/templates': ['q', 'format', 'sort'],
+  '/subscriptions/recovery': ['q', 'lens'],
+  '/operations/tasks': ['q', 'state', 'node', 'op', 'window', 'after', 'size'],
+  '/operations/audit-logs': ['q', 'actor', 'kind', 'action', 'resource', 'window', 'after', 'size'],
+  '/users': ['q', 'lens', 'after', 'size'],
   '/overview': ['range', 'traffic', 'insight'],
   '/proxy/services': ['q', 'status', 'node', 'engine', 'access', 'after'],
   '/proxy/relays': ['q', 'status', 'sort', 'filterEntry', 'filterLanding'],
@@ -35,7 +58,8 @@ export const revalidateSession: ShouldRevalidateFunction = ({
     const before = new URLSearchParams(currentUrl.search);
     const after = new URLSearchParams(nextUrl.search);
     const path = currentUrl.pathname.replace(/\/$/, '') || '/';
-    const localKeys = filterKeys[path] ?? (/^\/nodes\/[^/]+$/.test(path) ? ['range'] : []);
+    const localKeys =
+      filterKeys[path] ?? (/^\/nodes\/[^/]+$/.test(path) ? ['range', 'section'] : []);
     for (const key of ['tab', 'view', ...localKeys]) {
       before.delete(key);
       after.delete(key);

@@ -1,6 +1,5 @@
 import { Code2, Copy, History, ListFilter, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { useNavigate } from 'react-router';
 import {
   deleteSubscriptionTemplate,
   type SubscriptionTemplate,
@@ -15,6 +14,8 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import { useOpenListItem } from '@/hooks/use-list-return';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import TemplateHistoryDrawer from './components/TemplateHistoryDrawer';
 import { useDialogFocus } from './components/useDialogFocus';
 import { useSubscriptionsContext } from './context';
@@ -24,13 +25,16 @@ type TemplateSort = 'builtin' | 'version';
 export default function SubscriptionTemplatesPage() {
   const { session, isAdmin, rules, templates, templatesLoading, reloadTemplates, reloadRules } =
     useSubscriptionsContext();
-  const navigate = useNavigate();
+  const openItem = useOpenListItem();
   const { toast } = useToastStack();
   const focus = useDialogFocus();
 
-  const [formatFilter, setFormatFilter] = useState('all');
-  const [query, setQuery] = useState('');
-  const [sort, setSort] = useState<TemplateSort>('builtin');
+  const [formatFilter, setFormatFilter] = useQueryChoice('format', 'all', [
+    'all',
+    ...subscriptionFormats.map((item) => item.value),
+  ]);
+  const [query, setQuery] = useDebouncedSearchParam('q', 200);
+  const [sort, setSort] = useQueryChoice<TemplateSort>('sort', 'builtin', ['builtin', 'version']);
   const [historyTemplate, setHistoryTemplate] = useState<SubscriptionTemplate | null>(null);
   const [deleting, setDeleting] = useState<SubscriptionTemplate | null>(null);
   const [busy, setBusy] = useState(false);
@@ -133,7 +137,7 @@ export default function SubscriptionTemplatesPage() {
                   .map((item) => ({
                     label: `基于 ${item.name}`,
                     onSelect: () =>
-                      void navigate(
+                      void openItem(
                         `/subscriptions/templates/new?from=${encodeURIComponent(item.id)}`,
                       ),
                   }))}
@@ -187,7 +191,7 @@ export default function SubscriptionTemplatesPage() {
                   data-card="template"
                   onClick={(event) => {
                     if (isAdmin && shouldHandleCardClick(event)) {
-                      void navigate(`/subscriptions/templates/${item.id}/edit`);
+                      void openItem(`/subscriptions/templates/${item.id}/edit`);
                     }
                   }}
                   className={`flex min-w-0 flex-col justify-between space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 transition-colors hover:border-border-strong hover:bg-surface-muted/30 ${
@@ -202,7 +206,7 @@ export default function SubscriptionTemplatesPage() {
                             type="button"
                             data-card-interactive="1"
                             onClick={() =>
-                              void navigate(`/subscriptions/templates/${item.id}/edit`)
+                              void openItem(`/subscriptions/templates/${item.id}/edit`)
                             }
                             className="text-left text-(length:--text-sm) font-medium text-foreground hover:text-accent hover:underline wrap-anywhere"
                           >
@@ -267,7 +271,7 @@ export default function SubscriptionTemplatesPage() {
                           size="sm"
                           variant="secondary"
                           data-card-interactive="1"
-                          onClick={() => void navigate(`/subscriptions/templates/${item.id}/edit`)}
+                          onClick={() => void openItem(`/subscriptions/templates/${item.id}/edit`)}
                         >
                           <Code2 size={14} strokeWidth={1.75} aria-hidden="true" />
                           打开工作台
@@ -288,7 +292,7 @@ export default function SubscriptionTemplatesPage() {
                                 label: '复制为新模板',
                                 icon: <Copy size={16} strokeWidth={1.75} aria-hidden="true" />,
                                 onSelect: () =>
-                                  void navigate(
+                                  void openItem(
                                     `/subscriptions/templates/new?from=${encodeURIComponent(item.id)}`,
                                   ),
                               },

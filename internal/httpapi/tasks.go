@@ -35,7 +35,13 @@ func (a *api) registerTaskCenter(routes routeRegistry) {
 	routes.handle("GET /api/v1/tasks", "listTasks", "viewer", 200, nil, TaskPageResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		q := r.URL.Query()
 		for key, values := range q {
-			if (key != "limit" && key != "after" && key != "state") || len(values) != 1 {
+			switch key {
+			case "limit", "after", "state", "node_id", "operation", "q", "since", "until":
+				if len(values) != 1 {
+					problem(w, auth.ErrInvalid)
+					return
+				}
+			default:
 				problem(w, auth.ErrInvalid)
 				return
 			}
@@ -53,7 +59,14 @@ func (a *api) registerTaskCenter(routes routeRegistry) {
 		if state == "" {
 			state = "all"
 		}
-		result, err := a.Tasks.Page(r.Context(), limit, q.Get("after"), state)
+		filter := scheduler.TaskFilter{
+			NodeID:    q.Get("node_id"),
+			Operation: q.Get("operation"),
+			Query:     q.Get("q"),
+			Since:     q.Get("since"),
+			Until:     q.Get("until"),
+		}
+		result, err := a.Tasks.PageFiltered(r.Context(), limit, q.Get("after"), state, filter)
 		if err != nil {
 			problem(w, err)
 			return

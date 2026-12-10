@@ -15,7 +15,7 @@
 | `engine.recover`（只读） | `POST /api/v1/nodes/{id}/engine-recovery` | `admin` | 5 分钟 / 3 次 |
 | `agent.update` | `POST /api/v1/nodes/{id}/agent-update` 或后台自动更新调度 | `admin` | 10 分钟 / 1 次 |
 
-查询接口（`viewer+`）：`GET /api/v1/tasks`（游标分页 + 状态筛选）、`GET /api/v1/tasks/summary`、`GET /api/v1/tasks/{id}`、`GET /api/v1/nodes/{id}/tasks`。前端通过 `/api/v1/ws` 订阅 `task_page`（每秒最多合并一次）与 `task_summary`（每 5 秒最多计算一次）。
+查询接口（`viewer+`）：`GET /api/v1/tasks`（游标分页，可按状态、节点 ID、操作及创建时间筛选，`q` 可检索任务 ID、节点 ID、节点名称和操作）、`GET /api/v1/tasks/summary`、`GET /api/v1/tasks/{id}`、`GET /api/v1/nodes/{id}/tasks`。前端通过 `/api/v1/ws` 订阅 `task_page`（每秒最多合并一次）与 `task_summary`（每 5 秒最多计算一次）。
 
 网关在节点上线、任务或引擎变更提交后检查可派发工作。空闲节点每分钟通过只读预检对账，有待处理的任务、目标、额度或证书状态时才进入写事务复核。活动租约、任务截止和证书重试可以提前唤醒检查。证书、引擎和节点任务继续按此顺序领取。会话替换和身份吊销会唤醒或关闭旧连接。
 

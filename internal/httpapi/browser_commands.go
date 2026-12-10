@@ -29,7 +29,7 @@ var browserOperations = map[string]bool{
 	"calibrateTraffic": true, "nodeMetricHistory": true, "nodeMetricTrends": true, "nodeTCPProbeHistory": true,
 	"listPortAllocations": true, "listAvailablePorts": true, "createPortAllocation": true, "updatePortAllocation": true, "importPortAllocations": true, "deletePortAllocation": true,
 	"deleteProtocolPreset": true, "copyProtocolPreset": true, "listProtocolPresets": true, "getProtocolPreset": true,
-	"listOutbounds": true, "listTasks": true, "getEngineConfiguration": true, "listSubscriptionRecoveries": true, "getSubscriptionRecovery": true,
+	"listOutbounds": true, "listTasks": true, "getEngineConfiguration": true, "swapSubscriptionRules": true, "listSubscriptionRecoveries": true, "getSubscriptionRecovery": true,
 }
 
 type browserCommand struct {

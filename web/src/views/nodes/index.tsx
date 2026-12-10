@@ -19,6 +19,7 @@ import { useSharedClock } from '@/hooks/use-clock';
 import { type ListedNode, useNodes } from '@/hooks/use-nodes';
 import NodeFilterBar from './components/NodeFilterBar';
 import NodeGroupedList from './components/NodeGroupedList';
+import NodeInventoryTable from './components/NodeInventoryTable';
 import RegistrationTokens from './components/RegistrationTokens';
 import {
   clearNodeFilters,
@@ -51,6 +52,18 @@ export default function NodesPage() {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
   const now = useSharedClock(60_000);
+  const createRequested = admin && searchParams.get('create') === '1';
+  const handleCreateHandled = useCallback(() => {
+    setSearchParams(
+      (current) => {
+        if (!current.has('create')) return current;
+        const next = new URLSearchParams(current);
+        next.delete('create');
+        return next;
+      },
+      { replace: true, preventScrollReset: true },
+    );
+  }, [setSearchParams]);
 
   const filters = useMemo(() => parseNodeFilters(searchParams), [searchParams]);
   const deferredQuery = useDeferredValue(filters.query);
@@ -271,6 +284,8 @@ export default function NodesPage() {
               session={session}
               disabled={!admin}
               triggerLabel="添加节点"
+              openRequest={createRequested}
+              onOpenRequestHandled={handleCreateHandled}
               onCreated={data.created}
               onViewNodes={() => updateFilters(clearNodeFilters(filters))}
             />
@@ -333,6 +348,37 @@ export default function NodesPage() {
               }
             />
           </section>
+        ) : filters.view === 'table' ? (
+          <NodeInventoryTable
+            observe={data.observe}
+            nodes={filteredNodes}
+            loaded={data.loaded}
+            loading={data.loading}
+            selectable={admin}
+            selectedKeys={visibleSelectedIds}
+            onSelectionChange={setSelectedIds}
+            onRowClick={openNodeDetails}
+            onFilterByGroup={toggleGroupFilter}
+            renderCategoryEditor={renderCategoryEditor}
+            emptyMessage={active ? '没有匹配的节点' : '暂无节点'}
+            emptyState={{
+              variant: active ? 'no-results' : 'empty',
+              description: active
+                ? undefined
+                : admin
+                  ? '添加节点后可查看资源与运行状态。'
+                  : '请联系管理员添加节点。',
+              action: active ? (
+                <Button
+                  variant="secondary"
+                  onClick={() => updateFilters(clearNodeFilters(filters))}
+                >
+                  <ListFilter size={16} aria-hidden="true" />
+                  清除筛选
+                </Button>
+              ) : undefined,
+            }}
+          />
         ) : (
           <NodeInventory
             observe={data.observe}

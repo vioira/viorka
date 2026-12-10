@@ -1,6 +1,15 @@
 import { apiRequest } from './client';
 export type SearchItem = {
-  kind: 'node' | 'service' | 'relay' | 'member';
+  kind:
+    | 'node'
+    | 'service'
+    | 'relay'
+    | 'member'
+    | 'preset'
+    | 'outbound'
+    | 'certificate'
+    | 'template'
+    | 'rule';
   id: string;
   name: string;
   detail: string;

@@ -1,5 +1,6 @@
 import { expect, it } from 'vitest';
-import { cursorForPage, firstCursor, pageWithLookahead } from './cursor-page';
+import { cursorForPage, firstCursor, hasUnknownPage, pageWithLookahead } from './cursor-page';
+import { restoreCursor } from './use-url-cursor';
 
 it('uses returned cursors to go forward one page and jump back to a known page', () => {
   const second = cursorForPage(firstCursor, 2, 'c10');
@@ -16,4 +17,22 @@ it('disables forward navigation on an exactly full last page and reuses the look
   expect(pageWithLookahead(items, 3)).toEqual({ items, nextCursor: '' });
   expect(pageWithLookahead(items, 2)).toEqual({ items: items.slice(0, 2), nextCursor: 'b' });
   expect(pageWithLookahead([], 2)).toEqual({ items: [], nextCursor: '' });
+});
+
+it('restores visited cursors only when the URL cursor and page size match', () => {
+  const saved = { after: 'c20', pageSize: 10, history: ['', 'c10'] };
+  const restored = restoreCursor('c20', 10, saved);
+  expect(hasUnknownPage(restored)).toBe(false);
+  expect(cursorForPage(restored, 2, '')).toEqual({ after: 'c10', history: [''] });
+  for (const cursor of [
+    restoreCursor('c20', 20, saved),
+    restoreCursor('else', 10, saved),
+    restoreCursor('c20', 10),
+  ]) {
+    expect(hasUnknownPage(cursor)).toBe(true);
+    const next = cursorForPage(cursor, 2, 'c30');
+    expect(hasUnknownPage(next)).toBe(true);
+    expect(cursorForPage(next, 1, '')).toEqual(cursor);
+  }
+  expect(restoreCursor('', 10, saved)).toBe(firstCursor);
 });

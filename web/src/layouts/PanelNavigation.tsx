@@ -49,14 +49,21 @@ export function getActiveMenu(pathname: string) {
 interface PanelNavigationProps {
   admin: boolean;
   pathname: string;
+  expanded?: boolean;
   onNavigate: (path: string) => Promise<void>;
 }
 
-export default function PanelNavigation({ admin, pathname, onNavigate }: PanelNavigationProps) {
+export default function PanelNavigation({
+  admin,
+  pathname,
+  expanded = false,
+  onNavigate,
+}: PanelNavigationProps) {
   const activePath = getActiveMenu(pathname)?.path ?? pathname;
   const container = useRef<HTMLDivElement>(null);
   const buttons = useRef(new Map<string, HTMLButtonElement>());
   const initialized = useRef(false);
+  const previousPath = useRef(activePath);
   const reduced = useReducedMotion();
   const y = useSpring(0, motionTokens.spring.responsive);
   const [box, setBox] = useState({
@@ -89,8 +96,10 @@ export default function PanelNavigation({ admin, pathname, onNavigate }: PanelNa
       else y.set(nextY);
       initialized.current = true;
     };
-    measure(true);
-    // Keep the mask and background aligned when the mobile menu opens or the viewport changes.
+    const pathChanged = previousPath.current !== activePath;
+    previousPath.current = activePath;
+    measure(pathChanged);
+    // Keep the mask and background aligned when the mobile menu opens, sidebar toggles, or viewport changes.
     let firstResize = true;
     const observer = new ResizeObserver(() => {
       if (firstResize) {
@@ -105,42 +114,74 @@ export default function PanelNavigation({ admin, pathname, onNavigate }: PanelNa
   }, [activePath, reduced, y]);
 
   const renderGroups = (overlay: boolean) =>
-    navigationGroups.map((group) => (
+    navigationGroups.map((group, groupIndex) => (
       <div key={group.label}>
-        <p className="lg:sr-only px-3 pb-2 text-(length:--text-xs) text-text-secondary">
+        {groupIndex > 0 && (
+          <div
+            aria-hidden="true"
+            className={`hidden border-t-[1px] border-border-subtle lg:block ${
+              expanded ? 'mx-3 my-2.5' : 'mx-auto my-2.5 w-8'
+            }`}
+          />
+        )}
+        <p className="px-3 pb-2 text-(length:--text-xs) text-text-secondary lg:sr-only">
           {group.label}
         </p>
-        <ul className="space-y-1 lg:flex lg:flex-col lg:items-center">
+        <ul
+          className={`space-y-1 ${
+            expanded
+              ? 'lg:flex lg:flex-col lg:items-stretch'
+              : 'lg:flex lg:flex-col lg:items-center'
+          }`}
+        >
           {group.items
             .filter((item) => !item.adminOnly || admin)
             .map((item) => {
               const content = (
-                <span className="flex w-44 items-center gap-3 text-left lg:w-auto">
-                  <item.icon size={21} strokeWidth={1.8} aria-hidden="true" />
-                  <span className="lg:sr-only">{item.label}</span>
+                <span
+                  className={`flex items-center gap-3 text-left ${
+                    expanded ? 'w-full' : 'w-44 lg:w-auto'
+                  }`}
+                >
+                  <item.icon size={21} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
+                  <span className={expanded ? 'truncate' : 'lg:sr-only'}>{item.label}</span>
                 </span>
               );
+              const navButton = (
+                <Button
+                  ref={(node) => {
+                    if (node) buttons.current.set(item.path, node);
+                    else buttons.current.delete(item.path);
+                  }}
+                  variant="ghost"
+                  className={`h-13 w-full border-0! rounded-full! text-(--navigation-foreground)! hover:bg-(--navigation-hover)! active:bg-(--navigation-hover)! aria-[current=page]:bg-transparent! ${
+                    expanded ? 'lg:justify-start! lg:px-4!' : 'lg:size-13 lg:p-0!'
+                  }`}
+                  aria-label={item.label}
+                  aria-current={activePath === item.path ? 'page' : undefined}
+                  onClick={() => onNavigate(item.path)}
+                >
+                  {content}
+                </Button>
+              );
               return (
-                <li key={item.path} className="flex lg:justify-center">
+                <li
+                  key={item.path}
+                  className={`flex ${expanded ? 'lg:justify-stretch' : 'lg:justify-center'}`}
+                >
                   {overlay ? (
-                    <div className="flex h-13 w-full items-center justify-center px-4 font-medium text-(--brand-ink) lg:size-13 lg:p-0">
+                    <div
+                      className={`flex h-13 w-full items-center px-4 font-medium text-(--brand-ink) ${
+                        expanded ? 'justify-start' : 'justify-center lg:size-13 lg:p-0'
+                      }`}
+                    >
                       {content}
                     </div>
+                  ) : expanded ? (
+                    navButton
                   ) : (
                     <Tooltip content={item.label} side="right">
-                      <Button
-                        ref={(node) => {
-                          if (node) buttons.current.set(item.path, node);
-                          else buttons.current.delete(item.path);
-                        }}
-                        variant="ghost"
-                        className="h-13 w-full border-0! rounded-full! text-(--navigation-foreground)! hover:bg-(--navigation-hover)! active:bg-(--navigation-hover)! aria-[current=page]:bg-transparent! lg:size-13 lg:p-0!"
-                        aria-label={item.label}
-                        aria-current={activePath === item.path ? 'page' : undefined}
-                        onClick={() => onNavigate(item.path)}
-                      >
-                        {content}
-                      </Button>
+                      {navButton}
                     </Tooltip>
                   )}
                 </li>

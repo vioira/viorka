@@ -3,6 +3,7 @@ package storage
 import (
 	"errors"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,4 +215,62 @@ func TestCategoryAlertsAndSilences(t *testing.T) {
 	if err = s.db.QueryRow("SELECT count(*) FROM alert_states WHERE rule_id='probe'").Scan(&count); err != nil || count != 0 {
 		t.Fatal("stale incident after membership removal", err)
 	}
+}
+
+func TestSearchEntitiesExtendedKinds(t *testing.T) {
+	ctx := t.Context()
+	s, _, _ := relayFixture(t)
+	if _, err := s.db.Exec(`INSERT INTO protocol_presets(id,name,protocol,config_json,created_at) VALUES('p-edge','Edge Reality Preset','vless','{}',?)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO outbound_configs(id,name,version,config_encrypted,created_at) VALUES('ob-jp','Tokyo Egress',1,'enc',?)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	leaf := strings.Repeat("a", 64)
+	content := strings.Repeat("b", 64)
+	for _, c := range []struct {
+		id, name, cn, san string
+	}{
+		{"c-granted", "Granted Edge Cert", "edge.allowed.test", `["*.allowed.test","alt-allowed.test"]`},
+		{"c-hidden", "Private Root Cert", "hidden.secret.test", `["secret-san.test"]`},
+	} {
+		if _, err := s.db.Exec(`INSERT INTO certificates(id,name,source,latest_version,target_version,created_by,created_at,updated_at) VALUES(?,?,'manual',1,1,'admin',?,?)`, c.id, c.name, now(), now()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.db.Exec(`INSERT INTO certificate_versions(certificate_id,version,leaf_sha256,content_sha256,subject_cn,san_json,not_before,not_after,fullchain_pem,privkey_encrypted,created_by,created_at) VALUES(?,1,?,?,?,?,?,?,'pem','enc','admin',?)`, c.id, leaf, content, c.cn, c.san, now(), now(), now()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := s.db.Exec(`INSERT INTO engine_node_grants(user_id,node_id) VALUES('viewer','node')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO certificate_node_grants(certificate_id,node_id,granted_by,granted_at) VALUES('c-granted','node','admin',?)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO subscription_templates(id,name,format,body,replacements_json,script,version,builtin) VALUES('tpl-edge','Custom Edge Mihomo','mihomo','mixed-port: 7890','[]','',1,0)`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`INSERT INTO subscription_rules(id,name,template_id,conditions_json,position,version,enabled) VALUES('rule-edge','Custom Edge UA','tpl-edge','[{"kind":"contains","pattern":"EdgeClient"}]',50,1,1)`); err != nil {
+		t.Fatal(err)
+	}
+
+	assertFound := func(user, query, kind string, want bool) {
+		t.Helper()
+		res, err := s.SearchEntities(ctx, user, query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := slices.ContainsFunc(res.Items, func(item inventory.SearchItem) bool { return item.Kind == kind })
+		if got != want {
+			t.Fatalf("search %q kind=%s user=%s got=%v want=%v (items=%+v)", query, kind, user, got, want, res.Items)
+		}
+	}
+
+	assertFound("admin", "Edge Reality", "preset", true)
+	assertFound("admin", "Tokyo Egress", "outbound", true)
+	assertFound("admin", "alt-allowed.test", "certificate", true)
+	assertFound("viewer", "alt-allowed.test", "certificate", true)
+	assertFound("viewer", "secret-san.test", "certificate", false)
+	assertFound("admin", "Custom Edge Mihomo", "template", true)
+	assertFound("admin", "EdgeClient", "rule", true)
 }

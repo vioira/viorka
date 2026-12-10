@@ -105,6 +105,7 @@ describe('CertificateSelector', () => {
             certificateCapable
             source="panel"
             certificateId=""
+            error="请选择有效的面板证书。"
             onChange={() => {}}
           />
         </ToastStackProvider>
@@ -114,5 +115,13 @@ describe('CertificateSelector', () => {
     expect(html).toContain('节点本地证书');
     expect(html).toContain('选择面板证书');
     expect(html).toContain('管理证书');
+    const trigger = html.match(/<button[^>]*role="combobox"[^>]*>/)?.[0];
+    expect(trigger).toContain('aria-invalid="true"');
+    const description = trigger?.match(/aria-describedby="([^"]+)"/)?.[1];
+    const [hint, error] = description?.split(' ') ?? [];
+    expect(html).toContain(`id="${hint}"`);
+    const message = html.match(/<p[^>]*role="alert"[^>]*>请选择有效的面板证书。<\/p>/)?.[0];
+    expect(message).toContain(`id="${error}"`);
+    expect(message).toContain('tabindex="-1"');
   });
 });

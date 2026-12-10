@@ -1,6 +1,6 @@
 import { Pause, Play, RefreshCw } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { useSearchParams } from 'react-router';
+import { useLocation, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
 import type { MetricTrends } from '@/api/metric-trends';
 import { nodeTime } from '@/api/nodes';
@@ -49,6 +49,7 @@ export default function NodeStatusDetail({
   streamState: 'connected' | 'disconnected' | 'disabled';
   now: number;
 }) {
+  const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const range = statusObservationRange(params.get('range'));
 
@@ -121,7 +122,7 @@ export default function NodeStatusDetail({
   const handleRangeChange = (nextRange: string) => {
     const next = new URLSearchParams(params);
     next.set('range', nextRange);
-    void setParams(next, { replace: true, preventScrollReset: true });
+    void setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
   const historyWindowText = activeHistory

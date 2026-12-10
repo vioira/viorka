@@ -1,6 +1,6 @@
 import { Eye, FolderSync, ListFilter, RefreshCw, Settings2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router';
+import { useLocation, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   type CertificateDetail,
@@ -25,8 +25,11 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import Pagination from '@/components/pagination';
+import { firstCursor } from '@/hooks/cursor-page';
 import { useServerEvent } from '@/hooks/realtime';
 import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useUrlCursor } from '@/hooks/use-url-cursor';
 import CertificateDetailDrawer from './components/CertificateDetailDrawer';
 import CertificateUploadDialog from './components/CertificateUploadDialog';
 import ScannerSettingsDialog from './components/ScannerSettingsDialog';
@@ -48,6 +51,8 @@ type CertificateRow = {
 
 export default function CertificatesPage() {
   const session = useOutletContext<Session>();
+  const { state } = useLocation();
+  const [searchParams, setSearchParams] = useSearchParams();
   const { toast, dismiss } = useToastStack();
   const isAdmin = session.user.role === 'admin';
 
@@ -55,15 +60,21 @@ export default function CertificatesPage() {
   const [scanning, setScanning] = useState(false);
   const [nodes, setNodes] = useState<NodeListItem[] | null>(null);
 
-  const [query, setQuery] = useState('');
-  const [sourceFilter, setSourceFilter] = useState<SourceFilter>('all');
-  const [statusFilter, setStatusFilter] = useState<StatusFilter>('all');
-
-  const [search, setSearch] = useState('');
-  useEffect(() => {
-    const timer = setTimeout(() => setSearch(query.trim()), 250);
-    return () => clearTimeout(timer);
-  }, [query]);
+  const [query, setQuery, urlQuery] = useDebouncedSearchParam('q', 200, ['after']);
+  const [sourceFilter, setSourceFilter] = useQueryChoice<SourceFilter>(
+    'source',
+    'all',
+    ['all', 'manual', 'directory'],
+    ['after'],
+  );
+  const [statusFilter, setStatusFilter] = useQueryChoice<StatusFilter>(
+    'status',
+    'all',
+    ['all', 'issue', 'expiring'],
+    ['after'],
+  );
+  const search = urlQuery.trim();
+  const urlPage = useUrlCursor(50, cursorListPageSizes);
 
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [savedDetail, setSavedDetail] = useState<CertificateDetail | null>(null);
@@ -73,6 +84,28 @@ export default function CertificatesPage() {
     target: CertificateSummary | null;
   }>({ open: false, mode: 'create', target: null });
   const [scannerOpen, setScannerOpen] = useState(false);
+
+  const requestedUpload = isAdmin && searchParams.get('upload') === '1';
+  const requestedCertId = searchParams.get('cert') ?? '';
+  useEffect(() => {
+    if (!requestedUpload && !requestedCertId) return;
+    if (requestedUpload) {
+      setUploadState({ open: true, mode: 'create', target: null });
+    }
+    if (requestedCertId) {
+      setInspectId(requestedCertId);
+    }
+    setSearchParams(
+      (current) => {
+        if (!current.has('upload') && !current.has('cert')) return current;
+        const next = new URLSearchParams(current);
+        next.delete('upload');
+        next.delete('cert');
+        return next;
+      },
+      { replace: true, preventScrollReset: true, state },
+    );
+  }, [requestedUpload, requestedCertId, setSearchParams, state]);
 
   const scannerAbortRef = useRef<AbortController | null>(null);
   const nodesAbortRef = useRef<AbortController | null>(null);
@@ -109,6 +142,7 @@ export default function CertificatesPage() {
     fetchPage,
     defaultPageSize: 50,
     errorMessage: '请刷新证书列表重试。',
+    urlPage,
   });
   const { refresh: loadCertificates, error: loadError, loading } = list;
   const items = list.loaded ? list.items : null;
@@ -598,8 +632,12 @@ export default function CertificatesPage() {
           loaded={items !== null}
           error={items === null ? loadError : ''}
           onRetry={list.retry}
+          columnControls={{
+            storageKey: 'viorka.columns.certificates',
+            alwaysVisible: ['name', 'id'],
+          }}
           unknownMessage="证书列表尚未读取"
-          emptyMessage={hasFilter || list.page > 1 ? '本页没有匹配的证书' : '尚未导入或上传证书'}
+          emptyMessage={hasFilter || list.hasPrevious ? '本页没有匹配的证书' : '尚未导入或上传证书'}
           emptyState={{
             variant: hasFilter ? 'no-results' : 'empty',
             action: hasFilter ? (
@@ -608,8 +646,11 @@ export default function CertificatesPage() {
                 variant="secondary"
                 onClick={() => {
                   setQuery('');
-                  setSourceFilter('all');
-                  setStatusFilter('all');
+                  urlPage.write(firstCursor, urlPage.pageSize, {
+                    q: null,
+                    source: null,
+                    status: null,
+                  });
                 }}
               >
                 <ListFilter size={15} strokeWidth={1.75} aria-hidden="true" />
@@ -619,10 +660,11 @@ export default function CertificatesPage() {
           }}
         />
 
-        {(list.page > 1 || list.hasNext) && (
+        {(list.hasPrevious || list.hasNext) && (
           <Pagination
             label="证书分页"
             page={list.page}
+            onFirstPage={list.onFirstPage}
             hasNext={list.hasNext}
             onPageChange={list.goToPage}
             busy={list.loading}

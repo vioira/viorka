@@ -123,8 +123,13 @@ it('replaces whole target groups and never assigns a new target old history', ()
 it('keeps interval summaries stable across refreshes and all ranges', () => {
   for (const range of Object.keys(tcpRanges) as (keyof typeof tcpRanges)[]) {
     const { period, seconds } = tcpRanges[range];
-    const failure = { ...probe(period * 4 + 10, 80), bucket_start: start / 1000 + period * 4 };
-    const healthy = { ...probe(period * 5 + 10, 20), bucket_start: start / 1000 + period * 5 };
+    // Keep both samples away from the partial UTC blocks at the window boundaries.
+    const middle = Math.floor(seconds / (2 * period)) * period;
+    const failure = { ...probe(middle + 10, 80), bucket_start: start / 1000 + middle };
+    const healthy = {
+      ...probe(middle + period + 10, 20),
+      bucket_start: start / 1000 + middle + period,
+    };
     healthy.targets[0].loss = 0;
     const history = {
       start: new Date(start).toISOString(),

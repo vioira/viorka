@@ -31,7 +31,13 @@ func (a *api) registerAudit(routes routeRegistry) {
 		limit := 50
 		var err error
 		for key, values := range q {
-			if (key != "limit" && key != "after" && key != "kind") || len(values) != 1 {
+			switch key {
+			case "limit", "after", "kind", "actor", "action", "resource_type", "q", "since", "until":
+				if len(values) != 1 {
+					problem(w, auth.ErrInvalid)
+					return
+				}
+			default:
 				problem(w, auth.ErrInvalid)
 				return
 			}
@@ -52,7 +58,20 @@ func (a *api) registerAudit(routes routeRegistry) {
 			fail(w, 503, "audit_unavailable", "审计存储不可用，请稍后重试")
 			return
 		}
-		items, err := a.Audit.AuditLogs(r.Context(), limit+1, after, kind)
+		filter := audit.Filter{
+			Actor:        q.Get("actor"),
+			Action:       q.Get("action"),
+			ResourceType: q.Get("resource_type"),
+			Query:        q.Get("q"),
+			Since:        q.Get("since"),
+			Until:        q.Get("until"),
+		}
+		var items []audit.Record
+		if filteredRepo, ok := a.Audit.(audit.FilterRepository); ok {
+			items, err = filteredRepo.AuditLogsFiltered(r.Context(), limit+1, after, kind, filter)
+		} else {
+			items, err = a.Audit.AuditLogs(r.Context(), limit+1, after, kind)
+		}
 		if err != nil {
 			problem(w, err)
 			return

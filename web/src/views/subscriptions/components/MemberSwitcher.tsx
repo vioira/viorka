@@ -318,7 +318,7 @@ export default function MemberSwitcher({
 
   const { toast } = useToastStack();
   const navigate = useNavigate();
-  const { search } = useLocation();
+  const { search, state } = useLocation();
 
   useEffect(() => () => switchingRef.current?.abort(), []);
 
@@ -434,7 +434,7 @@ export default function MemberSwitcher({
       const nextMember = await getMember(id, controller.signal);
       if (controller.signal.aborted) return;
       await navigate(`/subscriptions/members/${encodeURIComponent(id)}${search}`, {
-        state: { initialMember: nextMember },
+        state: { initialMember: nextMember, listReturn: state?.listReturn },
         preventScrollReset: true,
       });
       setOpen(false);

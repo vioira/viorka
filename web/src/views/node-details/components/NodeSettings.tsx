@@ -104,6 +104,7 @@ export default function NodeSettings({
   negotiated,
   catalogState,
   onChanged,
+  onSectionChange,
   initialSection = 'general',
 }: {
   id: string;
@@ -115,6 +116,7 @@ export default function NodeSettings({
   negotiated: boolean;
   catalogState: ReturnType<typeof useCategoryCatalog>;
   onChanged: () => Promise<void>;
+  onSectionChange?: (section: SettingsSectionId) => void;
   initialSection?: SettingsSectionId;
 }) {
   const { initialized, enabled, generation: connectionGeneration } = useRealtimeConnection();
@@ -127,6 +129,11 @@ export default function NodeSettings({
   useEffect(() => {
     setSection(initialSection === 'security' && !admin ? 'general' : initialSection);
   }, [initialSection, admin]);
+  function selectSection(next: SettingsSectionId) {
+    const resolved = next === 'security' && !admin ? 'general' : next;
+    setSection(resolved);
+    onSectionChange?.(resolved);
+  }
   useEffect(() => {
     if (!admin && section === 'security') setSection('general');
   }, [admin, section]);
@@ -327,7 +334,7 @@ export default function NodeSettings({
     try {
       probeConfig = tcpProbeConfig(values.tcp_global ? [] : values.tcp_targets);
     } catch (error) {
-      setSection('monitoring');
+      selectSection('monitoring');
       toast({ type: 'error', title: (error as Error).message });
       return;
     }
@@ -352,7 +359,7 @@ export default function NodeSettings({
           next[f.key] > f.max,
       )
     ) {
-      setSection('monitoring');
+      selectSection('monitoring');
       toast({
         type: 'error',
         title: '请检查监控间隔',
@@ -363,7 +370,7 @@ export default function NodeSettings({
     try {
       next.traffic = trafficSettings(flow, currentDesired.traffic);
     } catch (error) {
-      setSection('traffic');
+      selectSection('traffic');
       toast({
         id: `traffic-validation-${id}`,
         type: 'error',
@@ -578,7 +585,7 @@ export default function NodeSettings({
                 key={item.id}
                 type="button"
                 aria-current={selected ? 'page' : undefined}
-                onClick={() => setSection(item.id)}
+                onClick={() => selectSection(item.id)}
                 className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) font-medium transition-colors ${
                   selected
                     ? 'border-accent bg-(--nav-selected) text-foreground'
@@ -608,7 +615,7 @@ export default function NodeSettings({
                 key={item.id}
                 type="button"
                 aria-current={selected ? 'page' : undefined}
-                onClick={() => setSection(item.id)}
+                onClick={() => selectSection(item.id)}
                 className={`flex w-full items-center justify-between gap-2 rounded-(--radius-control) px-3 py-2 text-(length:--text-sm) transition-colors ${
                   selected
                     ? 'bg-(--nav-selected) font-medium text-foreground'
@@ -639,7 +646,7 @@ export default function NodeSettings({
               <button
                 type="button"
                 aria-current={section === 'security' ? 'page' : undefined}
-                onClick={() => setSection('security')}
+                onClick={() => selectSection('security')}
                 className={`flex w-full items-center gap-2.5 rounded-(--radius-control) px-3 py-2 text-(length:--text-sm) transition-colors ${
                   section === 'security'
                     ? 'bg-(--nav-selected) font-medium text-foreground'

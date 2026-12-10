@@ -1,6 +1,6 @@
-import { Eye, ListFilter, Pencil, Plus, RefreshCw } from 'lucide-react';
+import { Copy, Eye, ListFilter, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useNavigate, useOutletContext } from 'react-router';
+import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   copyProtocolPreset,
@@ -14,6 +14,7 @@ import {
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
+import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { Input } from '@/components/arc/input/input';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -22,6 +23,9 @@ import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
 import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { useOpenListItem } from '@/hooks/use-list-return';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useUrlCursor } from '@/hooks/use-url-cursor';
 
 import PresetInspectorDrawer from './components/PresetInspectorDrawer';
 
@@ -42,12 +46,16 @@ type PresetRow = {
 
 export default function ProtocolPresetsPage() {
   const session = useOutletContext<Session>();
-  const navigate = useNavigate();
+  const openItem = useOpenListItem();
   const { toast, dismiss } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [query, setQuery] = useState('');
-  const [compat, setCompat] = useState<CompatibilityFilter>('all');
+  const [query, setQuery] = useDebouncedSearchParam('q', 200);
+  const [compat, setCompat] = useQueryChoice<CompatibilityFilter>('compat', 'all', [
+    'all',
+    'referenceable',
+    'archived',
+  ]);
   const [inspecting, setInspecting] = useState<ProtocolPreset | null>(null);
 
   const [action, setAction] = useState<{ kind: 'copy' | 'delete'; preset: ProtocolPreset } | null>(
@@ -56,6 +64,7 @@ export default function ProtocolPresetsPage() {
   const [copyName, setCopyName] = useState('');
   const [saving, setSaving] = useState(false);
   const focusRef = useRef<HTMLElement | null>(null);
+  const urlPage = useUrlCursor(50, cursorListPageSizes);
 
   const fetchItems = useCallback(
     async (after: string, signal: AbortSignal, limit: number) =>
@@ -67,6 +76,7 @@ export default function ProtocolPresetsPage() {
     defaultPageSize: 50,
     fetchItems,
     errorMessage: '请刷新列表重试。',
+    urlPage,
   });
   const { loading, refresh: load } = list;
   const items = list.loaded ? list.items : null;
@@ -211,7 +221,7 @@ export default function ProtocolPresetsPage() {
             <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
             刷新列表
           </Button>
-          <Button disabled={!canManage} onClick={() => navigate('/proxy/protocol-presets/new')}>
+          <Button disabled={!canManage} onClick={() => openItem('/proxy/protocol-presets/new')}>
             <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
             新建协议配置
           </Button>
@@ -231,7 +241,9 @@ export default function ProtocolPresetsPage() {
               headingLevel={3}
               compact
               variant={hasFilter ? 'no-results' : 'empty'}
-              title={items.length || list.page > 1 ? '本页没有匹配的协议配置' : '尚未添加协议配置'}
+              title={
+                items.length || list.hasPrevious ? '本页没有匹配的协议配置' : '尚未添加协议配置'
+              }
               action={
                 hasFilter ? (
                   <Button
@@ -320,57 +332,58 @@ export default function ProtocolPresetsPage() {
                     data-card-interactive="1"
                     disabled={!canManage}
                     onClick={() =>
-                      navigate(`/proxy/protocol-presets/${encodeURIComponent(row.id)}/edit`)
+                      openItem(`/proxy/protocol-presets/${encodeURIComponent(row.id)}/edit`)
                     }
                   >
                     <Pencil size={14} strokeWidth={1.75} aria-hidden="true" />
                     编辑
                   </Button>
-                  {canManage && (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        data-card-interactive="1"
-                        onClick={() => {
-                          setCopyName(`${row.name} 副本`);
-                          setAction({ kind: 'copy', preset: row.preset });
-                        }}
-                      >
-                        复制
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        data-card-interactive="1"
-                        onClick={() => setAction({ kind: 'delete', preset: row.preset })}
-                      >
-                        删除
-                      </Button>
-                    </>
-                  )}
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    data-card-interactive="1"
-                    onClick={(event) => {
-                      focusRef.current = event.currentTarget;
-                      setInspecting(row.preset);
-                    }}
-                  >
-                    <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
-                    详情
-                  </Button>
+                  <div className="flex items-center gap-1" data-card-interactive="1">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      onClick={(event) => {
+                        focusRef.current = event.currentTarget;
+                        setInspecting(row.preset);
+                      }}
+                    >
+                      <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
+                      详情
+                    </Button>
+                    <DropdownMenu
+                      label="更多操作"
+                      items={[
+                        {
+                          label: '复制配置',
+                          icon: <Copy size={16} strokeWidth={1.75} aria-hidden="true" />,
+                          disabled: !canManage,
+                          onSelect: () => {
+                            setCopyName(`${row.name.slice(0, 110)} 副本`);
+                            setAction({ kind: 'copy', preset: row.preset });
+                          },
+                        },
+                        {
+                          label: '删除配置',
+                          icon: <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />,
+                          destructive: true,
+                          separatorBefore: true,
+                          disabled: !canManage,
+                          onSelect: () => setAction({ kind: 'delete', preset: row.preset }),
+                        },
+                      ]}
+                    />
+                  </div>
                 </div>
               </article>
             ))}
           </div>
         )}
 
-        {(list.hasNext || list.page > 1) && (
+        {(list.hasNext || list.hasPrevious) && (
           <Pagination
             label="协议配置分页"
             page={list.page}
+            onFirstPage={list.onFirstPage}
             hasNext={list.hasNext}
             onPageChange={list.goToPage}
             busy={list.loading}
@@ -428,7 +441,7 @@ export default function ProtocolPresetsPage() {
         onClose={() => setInspecting(null)}
         onEdit={(preset) => {
           setInspecting(null);
-          void navigate(`/proxy/protocol-presets/${encodeURIComponent(preset.id)}/edit`);
+          void openItem(`/proxy/protocol-presets/${encodeURIComponent(preset.id)}/edit`);
         }}
         returnFocus={() => focusRef.current?.focus()}
       />

@@ -502,7 +502,7 @@ func (s *Store) SetMemberDisabled(ctx context.Context, actor, id string, version
 }
 
 func defaultEnabledRulesTx(ctx context.Context, tx *sql.Tx) ([]string, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT id FROM subscription_rules WHERE enabled=1 ORDER BY position,id`)
+	rows, err := tx.QueryContext(ctx, `SELECT r.id FROM subscription_rules r WHERE r.enabled=1 ORDER BY `+subscriptionRuleOrder)
 	if err != nil {
 		return nil, err
 	}

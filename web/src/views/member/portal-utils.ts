@@ -1,3 +1,12 @@
+import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
+import type { PortalFormatKey } from '@/utils/subscription-import';
+
+export const MEMBER_FORMAT_STORAGE_KEY = 'viorka.member.format';
+const VALID_PORTAL_FORMATS = new Set<PortalFormatKey>([
+  'auto',
+  ...subscriptionFormats.map((item) => item.value),
+]);
+
 const protocolDisplayNames: Record<string, string> = {
   vless: 'VLESS REALITY',
   shadowsocks: 'Shadowsocks',
@@ -80,4 +89,61 @@ export function formatAccessFormatLabel(format: string, formatLabels: Map<string
   if (!format) return '';
   if (format === 'link') return '单节点导出';
   return formatLabels.get(format) ?? format;
+}
+
+export function readStoredMemberFormat(): PortalFormatKey | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.localStorage.getItem(MEMBER_FORMAT_STORAGE_KEY);
+    if (!raw || !VALID_PORTAL_FORMATS.has(raw as PortalFormatKey)) return null;
+    return raw as PortalFormatKey;
+  } catch {
+    return null;
+  }
+}
+
+export function writeStoredMemberFormat(format: PortalFormatKey): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(MEMBER_FORMAT_STORAGE_KEY, format);
+  } catch {
+    // Ignore storage quota or private-mode restrictions.
+  }
+}
+
+const uaClientPriorities: Record<
+  'ios' | 'macos' | 'android' | 'windows' | 'linux',
+  SubscriptionFormat[]
+> = {
+  ios: ['shadowrocket', 'loon', 'stash', 'surge', 'quantumult-x', 'sing-box', 'mihomo'],
+  macos: ['mihomo', 'surge', 'stash', 'sing-box', 'loon'],
+  android: ['mihomo', 'sing-box', 'generic'],
+  windows: ['mihomo', 'sing-box', 'generic'],
+  linux: ['mihomo', 'sing-box', 'generic'],
+};
+
+/** Recommends the best-fit subscription format based on device User-Agent and enabled formats. */
+export function detectPreferredClientFormat(
+  userAgent: string,
+  availableFormats?: readonly SubscriptionFormat[],
+): SubscriptionFormat | null {
+  const ua = userAgent.trim().toLowerCase();
+  if (!ua) return null;
+  let platform: keyof typeof uaClientPriorities | null = null;
+  if (/(iphone|ipad|ipod|cpu iphone os|cpu os)/.test(ua)) {
+    platform = 'ios';
+  } else if (/android/.test(ua)) {
+    platform = 'android';
+  } else if (/(macintosh|mac os x)/.test(ua)) {
+    platform = 'macos';
+  } else if (/(windows nt|win64|win32)/.test(ua)) {
+    platform = 'windows';
+  } else if (/linux/.test(ua)) {
+    platform = 'linux';
+  }
+  if (!platform) return null;
+  const candidates = uaClientPriorities[platform];
+  if (!availableFormats) return candidates[0] ?? null;
+  const available = new Set(availableFormats);
+  return candidates.find((fmt) => available.has(fmt)) ?? null;
 }

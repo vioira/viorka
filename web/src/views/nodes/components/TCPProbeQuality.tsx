@@ -32,6 +32,9 @@ export default function TCPProbeQuality({
   telemetry,
   now,
   compact = false,
+  controlledRange,
+  hideRangeControl = false,
+  refreshSignal,
   onDetails,
   onConfigure,
 }: {
@@ -40,18 +43,26 @@ export default function TCPProbeQuality({
   telemetry?: TelemetrySnapshot;
   now: number;
   compact?: boolean;
+  controlledRange?: TCPRange;
+  hideRangeControl?: boolean;
+  refreshSignal?: number;
   onDetails?: () => void;
   onConfigure?: () => void;
 }) {
   const Heading = compact ? 'h2' : 'h3';
   const [view, setView] = useState<'blocks' | 'line'>('blocks');
   const probes = telemetry?.full?.tcp_probes;
-  const { range, setRange, result, live, loading, refresh } = useTCPProbeHistory(
-    id,
-    active,
-    probes,
-  );
-  const displayedRange = compact ? '1h' : (result?.range ?? range);
+  const {
+    range: hookRange,
+    setRange,
+    result: historyResult,
+    live,
+    loading,
+    refresh,
+  } = useTCPProbeHistory(id, active, probes, controlledRange, refreshSignal);
+  const range = controlledRange ?? hookRange;
+  const displayedRange = compact ? '1h' : range;
+  const result = historyResult?.range === displayedRange ? historyResult : undefined;
   const period = tcpRanges[displayedRange].period;
   const end = now || (result ? Date.parse(result.data.end) : 0);
   const start = end - tcpRanges[displayedRange].seconds * 1000;
@@ -89,16 +100,22 @@ export default function TCPProbeQuality({
       </div>
       {!compact && (
         <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-          <SegmentedControl
-            label="探测历史时间范围"
-            className="max-w-full"
-            value={range}
-            onValueChange={(value) => setRange(value as TCPRange)}
-            options={Object.entries(tcpRanges).map(([value, item]) => ({
-              value,
-              label: item.label,
-            }))}
-          />
+          {!hideRangeControl ? (
+            <SegmentedControl
+              label="探测历史时间范围"
+              className="max-w-full"
+              value={range}
+              onValueChange={(value) => setRange(value as TCPRange)}
+              options={Object.entries(tcpRanges).map(([value, item]) => ({
+                value,
+                label: item.label,
+              }))}
+            />
+          ) : (
+            <span className="text-(length:--text-xs) text-text-secondary">
+              当前跟随观测时间窗（最近 {tcpRanges[displayedRange].label}）
+            </span>
+          )}
           <div className="flex min-w-0 flex-wrap items-center gap-3">
             <SegmentedControl
               label="线路质量显示方式"

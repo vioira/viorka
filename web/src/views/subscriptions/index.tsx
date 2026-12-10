@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Outlet, useLocation, useNavigate, useOutletContext } from 'react-router';
+import { Navigate, Outlet, useLocation, useNavigate, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import type { MemberSubscriptionLink } from '@/api/members';
 import {
@@ -19,7 +19,7 @@ import IssuedDialog from './components/IssuedDialog';
 import { isRecoveryPending, type SubscriptionsContextValue } from './context';
 
 const primaryTabs = [
-  { path: '/subscriptions', label: '订阅用户' },
+  { path: '/subscriptions', label: '订阅用户', adminOnly: true },
   { path: '/subscriptions/rules', label: '分发规则' },
   { path: '/subscriptions/templates', label: '配置模板' },
   { path: '/subscriptions/recovery', label: '恢复核对', manageOnly: true },
@@ -196,9 +196,17 @@ export default function SubscriptionsLayout() {
     ],
   );
 
-  const visibleTabs = primaryTabs.filter((tab) => !('manageOnly' in tab) || canManage);
+  const visibleTabs = primaryTabs.filter(
+    (tab) => (!('adminOnly' in tab) || isAdmin) && (!('manageOnly' in tab) || canManage),
+  );
   const normalizedPath =
     pathname.endsWith('/') && pathname.length > 1 ? pathname.slice(0, -1) : pathname;
+  if (
+    !isAdmin &&
+    (normalizedPath === '/subscriptions' || normalizedPath.startsWith('/subscriptions/members/'))
+  ) {
+    return <Navigate to="/subscriptions/rules" replace />;
+  }
   const activeTab = visibleTabs.find((tab) => tab.path === normalizedPath)?.path ?? null;
 
   return (

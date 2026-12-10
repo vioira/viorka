@@ -16,6 +16,7 @@ export const defaultPasswordFieldMessages: PasswordFieldMessages = {
 export interface PasswordFieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'type'> {
   label: string;
   description?: string;
+  error?: string;
   /** Translated or reworded toggle names. */
   messages?: Partial<PasswordFieldMessages>;
 }
@@ -201,7 +202,7 @@ function MessageRow({
 
 export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
   function PasswordField(
-    { label, description, messages: messagesProp, id, className, ...props },
+    { label, description, error, messages: messagesProp, id, className, ...props },
     ref,
   ) {
     const messages = { ...defaultPasswordFieldMessages, ...messagesProp };
@@ -210,6 +211,7 @@ export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
     const [visible, setVisible] = useState(false);
     const [toggled, setToggled] = useState(false);
     const hintId = description ? `${controlId}-description` : undefined;
+    const errorId = error ? `${controlId}-error` : undefined;
     // data-reveal only appears after the first toggle, so the value resolves on each change but never on mount.
     return (
       <div className={styles.field}>
@@ -221,8 +223,9 @@ export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
             id={controlId}
             type={visible ? 'text' : 'password'}
             data-reveal={toggled ? (visible ? 'shown' : 'hidden') : undefined}
+            aria-invalid={error ? true : props['aria-invalid']}
             aria-describedby={
-              [props['aria-describedby'], hintId].filter(Boolean).join(' ') || undefined
+              [props['aria-describedby'], hintId, errorId].filter(Boolean).join(' ') || undefined
             }
             className={[styles.input, className].filter(Boolean).join(' ')}
           />
@@ -240,6 +243,7 @@ export const PasswordField = forwardRef<HTMLInputElement, PasswordFieldProps>(
           </button>
         </div>
         <FieldMessage id={hintId} text={description} className={styles.hint} />
+        <FieldMessage id={errorId} text={error} className={styles.error} alert />
       </div>
     );
   },

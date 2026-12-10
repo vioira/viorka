@@ -1,6 +1,6 @@
 import { Link2, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { useLocation, useNavigate, useOutletContext, useParams } from 'react-router';
+import { useLocation, useOutletContext, useParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   allOutbounds,
@@ -24,6 +24,8 @@ import { ClientFingerprintSelect } from '@/components/ClientFingerprintSelect';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
+import { useDocumentTitle } from '@/hooks/use-document-title';
+import { useReturnToList } from '@/hooks/use-list-return';
 import OutboundImpactDialog from './components/OutboundImpactDialog';
 import { type OutboundDraft, validateOutboundDraft } from './outbound-validation';
 
@@ -48,7 +50,7 @@ function normalizeConfig(config: OutboundConfig): OutboundDraft {
 export default function OutboundEditPage() {
   const { outboundId } = useParams();
   const location = useLocation();
-  const navigate = useNavigate();
+  const returnToList = useReturnToList('/proxy/outbounds');
   const formId = useId();
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
@@ -69,7 +71,10 @@ export default function OutboundEditPage() {
   const [baseline, setBaseline] = useState(() =>
     JSON.stringify(normalizeConfig(matchedInitial?.config ?? newOutbound())),
   );
-  const [invalidField, setInvalidField] = useState<keyof OutboundDraft | null>(null);
+  const [validationIssue, setValidationIssue] = useState<{
+    field: keyof OutboundDraft;
+    message: string;
+  } | null>(null);
   const [link, setLink] = useState('');
   const [busy, setBusy] = useState(false);
   const [preview, setPreview] = useState<OutboundPreview | null>(null);
@@ -97,7 +102,7 @@ export default function OutboundEditPage() {
       const normalized = normalizeConfig(found.config);
       setOutbound(found);
       setConfig(normalized);
-      setInvalidField(null);
+      setValidationIssue(null);
       setBaseline(JSON.stringify(normalized));
       setPreview(null);
     } catch (error) {
@@ -120,7 +125,9 @@ export default function OutboundEditPage() {
   }, [outboundId, matchedInitial, loadOutbound]);
 
   function patch(changes: Partial<OutboundDraft>) {
-    if (invalidField && (invalidField in changes || 'tls' in changes)) setInvalidField(null);
+    if (validationIssue && (validationIssue.field in changes || 'tls' in changes)) {
+      setValidationIssue(null);
+    }
     setConfig((previous) => ({ ...previous, ...changes }));
     setPreview(null);
   }
@@ -148,7 +155,12 @@ export default function OutboundEditPage() {
   const payload: OutboundConfig = { ...config, server_port: Number(config.server_port) };
 
   function fieldProps(name: keyof OutboundDraft) {
-    return { name, 'aria-invalid': invalidField === name || undefined };
+    const matched = validationIssue?.field === name;
+    return {
+      name,
+      error: matched ? validationIssue.message : undefined,
+      'aria-invalid': matched || undefined,
+    };
   }
 
   async function commitSave(confirmation = '') {
@@ -160,7 +172,7 @@ export default function OutboundEditPage() {
       title: '出口配置已保存',
       description: outbound ? '已发布的引用节点将同步最新配置。' : '可在节点的出口标签中添加引用。',
     });
-    await navigate('/proxy/outbounds');
+    await returnToList();
   }
 
   async function handleParseLink() {
@@ -168,7 +180,7 @@ export default function OutboundEditPage() {
     await runAction(async () => {
       const parsed = normalizeConfig(await parseOutbound(link, session));
       setConfig(parsed);
-      setInvalidField(null);
+      setValidationIssue(null);
       setLink('');
       setPreview(null);
       toast({
@@ -182,6 +194,11 @@ export default function OutboundEditPage() {
   const dirty = JSON.stringify(config) !== baseline;
   const formDisabled =
     busy || loading || notFound || (Boolean(outboundId) && !outbound) || !canManage;
+
+  useDocumentTitle([
+    outboundId ? (config.name ? `编辑 ${config.name}` : '编辑出口配置') : '新建出口配置',
+    '出口配置',
+  ]);
 
   return (
     <ProxyWorkbench
@@ -206,7 +223,7 @@ export default function OutboundEditPage() {
       disabled={formDisabled}
       dirty={dirty && !busy}
       backLabel="返回出口配置"
-      onClose={() => void navigate('/proxy/outbounds')}
+      onClose={() => void returnToList()}
       actions={
         outboundId ? (
           <Button
@@ -229,7 +246,7 @@ export default function OutboundEditPage() {
             title="未找到该出口配置"
             description="该出口可能已被删除，或你无权访问。"
             action={
-              <Button variant="secondary" onClick={() => navigate('/proxy/outbounds')}>
+              <Button variant="secondary" onClick={() => returnToList()}>
                 返回出口配置
               </Button>
             }
@@ -293,15 +310,15 @@ export default function OutboundEditPage() {
                     if (formDisabled) return;
                     const issue = validateOutboundDraft(config, outbound);
                     if (issue) {
-                      setInvalidField(issue.field);
+                      setValidationIssue(issue);
                       const field = event.currentTarget.elements.namedItem(issue.field);
-                      if (field instanceof HTMLElement) field.focus();
-                      toast({
-                        id: 'outbound-validation',
-                        type: 'error',
-                        title: '请检查出口配置',
-                        description: issue.message,
-                      });
+                      if (field instanceof HTMLElement) {
+                        field.focus();
+                      } else {
+                        event.currentTarget
+                          .querySelector<HTMLElement>(`[name="${CSS.escape(issue.field)}"]`)
+                          ?.focus();
+                      }
                       return;
                     }
                     void runAction(async () => {
@@ -352,7 +369,7 @@ export default function OutboundEditPage() {
                             ]}
                             onValueChange={(value) => {
                               setPreview(null);
-                              setInvalidField(null);
+                              setValidationIssue(null);
                               setConfig(
                                 value === 'vless'
                                   ? normalizeConfig({ ...newOutbound(), name: config.name })
@@ -598,7 +615,7 @@ export default function OutboundEditPage() {
           </div>
 
           <aside
-            className="min-w-0 space-y-4 self-start xl:sticky xl:top-4"
+            className="min-w-0 space-y-4 self-start xl:sticky xl:top-24"
             aria-label="出口能力约束与安全策略"
           >
             <section className="overflow-hidden rounded-(--radius-surface) border-[1px] border-border bg-surface">

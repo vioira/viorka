@@ -1,9 +1,21 @@
-import { ExternalLink, FlaskConical, Pencil, Plus, RefreshCw, Trash2, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  ExternalLink,
+  FlaskConical,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Trash2,
+  X,
+} from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { useNavigate } from 'react-router';
 import {
   deleteSubscriptionRule,
   type SubscriptionRule,
+  saveSubscriptionRule,
+  swapSubscriptionRules,
   testSubscriptionRules,
 } from '@/api/subscriptions';
 import { Badge } from '@/components/arc/badge/badge';
@@ -11,9 +23,11 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { SearchField } from '@/components/arc/search-field/search-field';
+import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { useDebouncedSearchParam } from '@/hooks/use-query-choice';
 import RuleEditorDrawer from './components/RuleEditorDrawer';
 import { useDialogFocus } from './components/useDialogFocus';
 import { useSubscriptionsContext } from './context';
@@ -35,7 +49,7 @@ export default function SubscriptionRulesPage() {
   const { toast } = useToastStack();
   const confirmationFocus = useDialogFocus();
 
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useDebouncedSearchParam('q', 200);
   const [userAgent, setUserAgent] = useState('');
   const [testing, setTesting] = useState(false);
   const [matchedRuleId, setMatchedRuleId] = useState<string | null>(null);
@@ -45,6 +59,12 @@ export default function SubscriptionRulesPage() {
   const [editingRule, setEditingRule] = useState<SubscriptionRule | null>(null);
   const [deleting, setDeleting] = useState<SubscriptionRule | null>(null);
   const [busyDelete, setBusyDelete] = useState(false);
+  const [busyRuleAction, setBusyRuleAction] = useState(false);
+  const [pendingConfirm, setPendingConfirm] = useState<
+    | { kind: 'toggle'; rule: SubscriptionRule; nextEnabled: boolean }
+    | { kind: 'swap'; first: SubscriptionRule; second: SubscriptionRule }
+    | null
+  >(null);
 
   const sortedRules = useMemo(
     () => [...(rules ?? [])].sort((a, b) => a.position - b.position),
@@ -119,6 +139,81 @@ export default function SubscriptionRulesPage() {
     } finally {
       setBusyDelete(false);
     }
+  }
+
+  async function applyRuleMutation(
+    op:
+      | { kind: 'toggle'; rule: SubscriptionRule; nextEnabled: boolean }
+      | { kind: 'swap'; first: SubscriptionRule; second: SubscriptionRule },
+    confirm: boolean,
+  ) {
+    if (busyRuleAction) return;
+    setBusyRuleAction(true);
+    try {
+      if (op.kind === 'toggle') {
+        await saveSubscriptionRule(
+          op.rule,
+          {
+            name: op.rule.name,
+            template_id: op.rule.template_id,
+            position: op.rule.position,
+            enabled: op.nextEnabled,
+            conditions: op.rule.conditions,
+            version: op.rule.version,
+            expected_references: op.rule.references,
+            confirm,
+          },
+          session,
+        );
+        toast({
+          type: 'success',
+          title: op.nextEnabled ? `已启用规则「${op.rule.name}」` : `已停用规则「${op.rule.name}」`,
+        });
+      } else {
+        const { first, second } = op;
+        await swapSubscriptionRules(first, second, confirm, session);
+        toast({
+          type: 'success',
+          title: '已调整规则顺序',
+        });
+      }
+      setPendingConfirm(null);
+      await reloadRules();
+    } catch (error) {
+      toast({
+        id: 'subscription-rule-inline-mutate',
+        type: 'error',
+        title: op.kind === 'toggle' ? '未能切换规则状态' : '未能调整规则顺序',
+        description: error instanceof Error ? error.message : '请刷新规则列表后重试。',
+      });
+    } finally {
+      setBusyRuleAction(false);
+    }
+  }
+
+  function triggerToggle(rule: SubscriptionRule, nextEnabled: boolean) {
+    const op = { kind: 'toggle' as const, rule, nextEnabled };
+    if (rule.references > 1) {
+      setPendingConfirm(op);
+      return;
+    }
+    void applyRuleMutation(op, false);
+  }
+
+  function triggerMove(index: number, direction: -1 | 1) {
+    if (query.trim()) return;
+    const targetIndex = index + direction;
+    if (targetIndex < 0 || targetIndex >= sortedRules.length) return;
+    const op = {
+      kind: 'swap' as const,
+      first: sortedRules[Math.min(index, targetIndex)],
+      second: sortedRules[Math.max(index, targetIndex)],
+    };
+    if (op.first.references > 1 || op.second.references > 1) {
+      setPendingConfirm(op);
+      return;
+    }
+    void applyRuleMutation(op, false);
   }
 
   return (
@@ -254,9 +349,10 @@ export default function SubscriptionRulesPage() {
           aria-label="有序分发规则链"
           className="divide-y-[1px] divide-border-subtle overflow-hidden rounded-(--radius-surface) border-[1px] border-border bg-surface"
         >
-          {visible.map((rule) => {
+          {visible.map((rule, index) => {
             const matched = hasTested && matchedRuleId === rule.id;
             const template = templates?.find((item) => item.id === rule.template_id);
+            const reorderDisabled = Boolean(query.trim()) || busyRuleAction || rulesLoading;
             return (
               <div
                 key={rule.id}
@@ -329,13 +425,51 @@ export default function SubscriptionRulesPage() {
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-2 sm:ml-auto">
+                <div className="flex shrink-0 flex-wrap items-center gap-2 sm:ml-auto">
                   {isAdmin ? (
                     <>
+                      <Switch
+                        aria-label={`启用或停用规则 ${rule.name}`}
+                        checked={rule.enabled}
+                        disabled={busyRuleAction || rulesLoading}
+                        onCheckedChange={(next) => triggerToggle(rule, next)}
+                      />
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={reorderDisabled || index === 0}
+                        aria-label={`上移规则 ${rule.name}`}
+                        title={
+                          query.trim()
+                            ? '清空搜索词后可调整优先级顺序'
+                            : index === 0
+                              ? '已在首位'
+                              : '上移优先级'
+                        }
+                        onClick={() => triggerMove(index, -1)}
+                      >
+                        <ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={reorderDisabled || index === visible.length - 1}
+                        aria-label={`下移规则 ${rule.name}`}
+                        title={
+                          query.trim()
+                            ? '清空搜索词后可调整优先级顺序'
+                            : index === visible.length - 1
+                              ? '已在末位'
+                              : '下移优先级'
+                        }
+                        onClick={() => triggerMove(index, 1)}
+                      >
+                        <ArrowDown size={14} strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
                       <Button
                         size="sm"
                         variant="secondary"
-                        disabled={!templates}
+                        disabled={!templates || busyRuleAction}
                         onClick={() => {
                           setEditingRule(rule);
                           setDrawerOpen(true);
@@ -403,6 +537,49 @@ export default function SubscriptionRulesPage() {
               <Button variant="danger" loading={busyDelete} onClick={() => void removeRule()}>
                 <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
                 删除规则
+              </Button>
+            </>
+          }
+        />
+      </Dialog>
+
+      <Dialog
+        open={pendingConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open && !busyRuleAction) setPendingConfirm(null);
+        }}
+      >
+        <DialogContent
+          data-subscription-management
+          title={
+            pendingConfirm?.kind === 'toggle'
+              ? '确认更改引用中的规则状态？'
+              : '确认调整规则优先级？'
+          }
+          description={
+            pendingConfirm?.kind === 'toggle'
+              ? `规则“${pendingConfirm.rule.name}”当前被 ${pendingConfirm.rule.references} 个订阅引用，${pendingConfirm.nextEnabled ? '启用' : '停用'}将影响后续拉取。`
+              : pendingConfirm?.kind === 'swap'
+                ? `将在排序链中交换“${pendingConfirm.first.name}”与“${pendingConfirm.second.name}”的优先级（影响多订阅匹配顺序）。`
+                : undefined
+          }
+          footer={
+            <>
+              <Button
+                variant="secondary"
+                disabled={busyRuleAction}
+                onClick={() => setPendingConfirm(null)}
+              >
+                取消
+              </Button>
+              <Button
+                variant="primary"
+                loading={busyRuleAction}
+                onClick={() => {
+                  if (pendingConfirm) void applyRuleMutation(pendingConfirm, true);
+                }}
+              >
+                确认变更
               </Button>
             </>
           }

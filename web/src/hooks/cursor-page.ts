@@ -2,6 +2,10 @@ export type Cursor = { after: string; history: string[] };
 
 export const firstCursor: Cursor = { after: '', history: [] };
 
+export function hasUnknownPage(cursor: Cursor) {
+  return Boolean(cursor.after && cursor.history[0] !== '');
+}
+
 export function cursorForPage(cursor: Cursor, page: number, next: string): Cursor {
   const current = cursor.history.length + 1;
   if (page >= 1 && page < current) {

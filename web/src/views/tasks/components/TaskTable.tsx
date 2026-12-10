@@ -12,6 +12,7 @@ export default function TaskTable({
   loading,
   loaded,
   state,
+  hasFilter,
   onOpen,
   onClearFilter,
 }: {
@@ -19,9 +20,11 @@ export default function TaskTable({
   loading: boolean;
   loaded: boolean;
   state: string;
+  hasFilter?: boolean;
   onClearFilter: () => void;
   onOpen: (id: string, trigger: HTMLElement | null) => void;
 }) {
+  const filtered = hasFilter ?? state !== 'all';
   const columns: DataColumn<TaskRecord>[] = [
     {
       key: 'id',
@@ -138,14 +141,13 @@ export default function TaskTable({
         loaded={loaded}
         loading={loading}
         emptyState={{
-          variant: state === 'all' ? 'empty' : 'no-results',
-          action:
-            state !== 'all' ? (
-              <Button variant="secondary" disabled={loading} onClick={onClearFilter}>
-                <Eye size={16} aria-hidden="true" />
-                查看全部任务
-              </Button>
-            ) : undefined,
+          variant: filtered ? 'no-results' : 'empty',
+          action: filtered ? (
+            <Button variant="secondary" disabled={loading} onClick={onClearFilter}>
+              <Eye size={16} aria-hidden="true" />
+              查看全部任务
+            </Button>
+          ) : undefined,
         }}
         rows={items}
         columns={columns}
@@ -158,7 +160,7 @@ export default function TaskTable({
             document.activeElement instanceof HTMLElement ? document.activeElement : null,
           );
         }}
-        emptyMessage={state === 'all' ? '暂无任务' : '没有匹配的任务'}
+        emptyMessage={filtered ? '没有匹配的任务' : '暂无任务'}
         unknownMessage="任务尚未读取"
       />
     </section>

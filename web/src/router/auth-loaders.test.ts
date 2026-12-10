@@ -182,3 +182,21 @@ it('keeps the session while typing proxy filters and refreshes it on a resource 
     router.dispose();
   }
 });
+
+it('keeps the session while filtering and paging tasks or audits', async () => {
+  const fetcher = respond(200, session);
+  const router = createMemoryRouter(
+    [{ path: '/operations/:page', loader: requireSession, shouldRevalidate: revalidateSession }],
+    { initialEntries: ['/operations/tasks'] },
+  );
+  try {
+    await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+    await router.navigate('/operations/tasks?state=failed&after=cursor&q=ab');
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await router.navigate('/operations/audit-logs');
+    await router.navigate('/operations/audit-logs?kind=user&actor=u1&size=20&after=id');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  } finally {
+    router.dispose();
+  }
+});

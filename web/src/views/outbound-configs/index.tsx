@@ -1,6 +1,6 @@
 import { Copy, Eye, ListFilter, Pencil, Plus, RefreshCw, Save, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { useNavigate, useOutletContext } from 'react-router';
+import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { copyOutbound, deleteOutbound, listOutbounds, type Outbound } from '@/api/outbounds';
 import { Badge } from '@/components/arc/badge/badge';
@@ -15,6 +15,9 @@ import { CardGridSkeleton, EndpointCopyButton, shouldHandleCardClick } from '@/c
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
 import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { useOpenListItem } from '@/hooks/use-list-return';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useUrlCursor } from '@/hooks/use-url-cursor';
 
 import OutboundInspectorDrawer, {
   outboundCredentialStatus,
@@ -36,13 +39,19 @@ type OutboundRow = {
 
 export default function OutboundConfigsPage() {
   const dialogFormId = useId();
-  const navigate = useNavigate();
+  const openItem = useOpenListItem();
   const session = useOutletContext<Session>();
   const { toast, dismiss } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [query, setQuery] = useState('');
-  const [protocolFilter, setProtocolFilter] = useState<ProtocolFilter>('all');
+  const [query, setQuery] = useDebouncedSearchParam('q', 200);
+  const [protocolFilter, setProtocolFilter] = useQueryChoice<ProtocolFilter>('protocol', 'all', [
+    'all',
+    'vless',
+    'socks',
+    'http',
+    'shadowsocks',
+  ]);
 
   const [inspecting, setInspecting] = useState<Outbound | null>(null);
   const [deleting, setDeleting] = useState<Outbound | null>(null);
@@ -51,6 +60,7 @@ export default function OutboundConfigsPage() {
   const [busy, setBusy] = useState(false);
 
   const focus = useRef<HTMLElement | null>(null);
+  const urlPage = useUrlCursor(50, cursorListPageSizes);
 
   const fetchItems = useCallback(
     async (after: string, signal: AbortSignal, limit: number) =>
@@ -62,6 +72,7 @@ export default function OutboundConfigsPage() {
     defaultPageSize: 50,
     fetchItems,
     errorMessage: '请刷新列表重试。',
+    urlPage,
   });
   const { loading, refresh: load } = list;
   const items = list.loaded ? list.items : null;
@@ -98,7 +109,7 @@ export default function OutboundConfigsPage() {
   }
 
   function openEdit(item: Outbound) {
-    void navigate(`/proxy/outbounds/${encodeURIComponent(item.id)}/edit`, {
+    void openItem(`/proxy/outbounds/${encodeURIComponent(item.id)}/edit`, {
       state: { initialOutbound: item },
     });
   }
@@ -180,7 +191,7 @@ export default function OutboundConfigsPage() {
             <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
             刷新列表
           </Button>
-          <Button disabled={!canManage} onClick={() => navigate('/proxy/outbounds/new')}>
+          <Button disabled={!canManage} onClick={() => openItem('/proxy/outbounds/new')}>
             <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
             新建出口配置
           </Button>
@@ -200,7 +211,9 @@ export default function OutboundConfigsPage() {
               headingLevel={3}
               compact
               variant={hasFilter ? 'no-results' : 'empty'}
-              title={items.length || list.page > 1 ? '本页没有匹配的出口配置' : '尚未添加出口配置'}
+              title={
+                items.length || list.hasPrevious ? '本页没有匹配的出口配置' : '尚未添加出口配置'
+              }
               description={hasFilter ? undefined : '可手动填写出口配置，或导入代理链接。'}
               action={
                 hasFilter ? (
@@ -330,10 +343,11 @@ export default function OutboundConfigsPage() {
           </div>
         )}
 
-        {(list.hasNext || list.page > 1) && (
+        {(list.hasNext || list.hasPrevious) && (
           <Pagination
             label="出口配置分页"
             page={list.page}
+            onFirstPage={list.onFirstPage}
             hasNext={list.hasNext}
             onPageChange={list.goToPage}
             busy={list.loading}

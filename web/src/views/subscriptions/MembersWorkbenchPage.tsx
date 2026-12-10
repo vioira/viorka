@@ -34,8 +34,11 @@ import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
 import { useServerEvent } from '@/hooks/realtime';
 import { cursorListPageSizes } from '@/hooks/use-cursor-list';
+import { useOpenListItem } from '@/hooks/use-list-return';
 import { useMemberList } from '@/hooks/use-member-list';
 import { useMemberTags } from '@/hooks/use-member-tags';
+import { useDebouncedSearchParam } from '@/hooks/use-query-choice';
+import { useUrlCursor } from '@/hooks/use-url-cursor';
 import { formatBytes } from '@/utils/byte-units';
 import BatchMemberTagBar from './components/BatchMemberTagBar';
 import MemberOnboardDrawer from './components/MemberOnboardDrawer';
@@ -93,6 +96,7 @@ export default function MembersWorkbenchPage() {
     reloadRecoverySummary,
     openIssued,
   } = useSubscriptionsContext();
+  const openItem = useOpenListItem();
   const navigate = useNavigate();
   const [searchParams, setSearchParams] = useSearchParams();
   const { toast } = useToastStack();
@@ -132,8 +136,9 @@ export default function MembersWorkbenchPage() {
     [selectedTagIds, tagMode, untagged],
   );
 
-  const [query, setQuery] = useState('');
-  const list = useMemberList(isAdmin, query, lens, tagFilter);
+  const [query, setQuery, committedQuery] = useDebouncedSearchParam('q', 200, ['after']);
+  const urlPage = useUrlCursor(20, cursorListPageSizes);
+  const list = useMemberList(isAdmin, committedQuery, lens, tagFilter, urlPage);
   const tagCatalog = useMemberTags(isAdmin);
   const allTags = tagCatalog.tags ?? [];
 
@@ -192,6 +197,7 @@ export default function MembersWorkbenchPage() {
         const params = new URLSearchParams(prev);
         if (next === 'all') params.delete('status');
         else params.set('status', next);
+        params.delete('after');
         return params;
       },
       { replace: true },
@@ -217,6 +223,7 @@ export default function MembersWorkbenchPage() {
             params.delete('tag_mode');
           }
         }
+        params.delete('after');
         return params;
       },
       { replace: true },
@@ -239,6 +246,8 @@ export default function MembersWorkbenchPage() {
         params.delete('tags');
         params.delete('tag_mode');
         params.delete('untagged');
+        params.delete('q');
+        params.delete('after');
         return params;
       },
       { replace: true },
@@ -246,7 +255,7 @@ export default function MembersWorkbenchPage() {
   }
 
   function openMemberDetail(item: MemberSummary) {
-    void navigate(`/subscriptions/members/${encodeURIComponent(item.id)}`);
+    void openItem(`/subscriptions/members/${encodeURIComponent(item.id)}`);
   }
 
   async function quickCopyLink(item: MemberSummary) {
@@ -553,7 +562,7 @@ export default function MembersWorkbenchPage() {
         <div className="v-card">
           <EmptyStates headingLevel={3} compact variant="unknown" title="订阅用户尚未读取" />
         </div>
-      ) : rows.length === 0 && list.page === 1 && !list.hasNext ? (
+      ) : rows.length === 0 && !list.hasPrevious && !list.hasNext ? (
         <div className="v-card">
           <EmptyStates
             headingLevel={3}
@@ -795,11 +804,12 @@ export default function MembersWorkbenchPage() {
             })}
           </div>
 
-          {(list.hasNext || list.page > 1) && (
+          {(list.hasNext || list.hasPrevious) && (
             <div className="pt-1">
               <Pagination
                 label="订阅用户分页"
                 page={list.page}
+                onFirstPage={list.onFirstPage}
                 hasNext={list.hasNext}
                 busy={list.loading}
                 onPageChange={list.goToPage}

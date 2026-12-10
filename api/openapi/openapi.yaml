@@ -6886,6 +6886,40 @@ components:
         - enabled
         - confirm
       type: object
+    RuleOrderEntry:
+      additionalProperties: false
+      properties:
+        expected_references:
+          format: int64
+          minimum: 0
+          type: integer
+        id:
+          maxLength: 128
+          minLength: 1
+          type: string
+        version:
+          format: int64
+          minimum: 1
+          type: integer
+      required:
+        - id
+        - version
+        - expected_references
+      type: object
+    RuleSwap:
+      additionalProperties: false
+      properties:
+        confirm:
+          type: boolean
+        earlier:
+          $ref: "#/components/schemas/RuleOrderEntry"
+        later:
+          $ref: "#/components/schemas/RuleOrderEntry"
+      required:
+        - earlier
+        - later
+        - confirm
+      type: object
     S3Config:
       additionalProperties: false
       properties:
@@ -6930,6 +6964,11 @@ components:
             - service
             - relay
             - member
+            - preset
+            - outbound
+            - certificate
+            - template
+            - rule
           type: string
         name:
           type: string
@@ -9937,6 +9976,41 @@ paths:
               - all
               - user
               - system
+            type: string
+        - description: Case-insensitive actor username or ID filter
+          in: query
+          name: actor
+          schema:
+            maxLength: 128
+            type: string
+        - description: Exact action key or trailing-dot category prefix (e.g. engine.)
+          in: query
+          name: action
+          schema:
+            maxLength: 128
+            type: string
+        - description: Exact resource_type filter
+          in: query
+          name: resource_type
+          schema:
+            type: string
+        - description: Case-insensitive search across ID, actor, action, resource and source IP
+          in: query
+          name: q
+          schema:
+            maxLength: 128
+            type: string
+        - description: Inclusive RFC3339 lower bound on created_at
+          in: query
+          name: since
+          schema:
+            format: date-time
+            type: string
+        - description: Inclusive RFC3339 upper bound on created_at
+          in: query
+          name: until
+          schema:
+            format: date-time
             type: string
       responses:
         "200":
@@ -17561,7 +17635,7 @@ paths:
       summary: Submit node task
   /api/v1/nodes/{id}/tcp-probes/history:
     get:
-      description: Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/7d are 60/300/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Per-target extrema give the minimum and maximum observed latency and maximum window loss. Latency extrema are omitted when no window returned a latency. Empty buckets are omitted. bucket_start is UTC Unix seconds.
+      description: Returns TCP probe snapshots for the node's currently configured host:port targets, including inherited global targets. A valid target outside this set returns 200 with empty points. Query the last 168 hours with range or explicit start/end. Range defaults to 1h. The default resolutions for 1h/6h/24h/2d/7d are 60/300/900/900/3600 seconds. period_seconds overrides the resolution. Each of up to 240 UTC display buckets contains the latest stored snapshot matching the requested targets, with only matching probes and the original sampled_at. Per-target extrema give the minimum and maximum observed latency and maximum window loss. Latency extrema are omitted when no window returned a latency. Empty buckets are omitted. bucket_start is UTC Unix seconds.
       operationId: nodeTCPProbeHistory
       parameters:
         - in: path
@@ -17577,6 +17651,7 @@ paths:
               - 1h
               - 6h
               - 24h
+              - 2d
               - 7d
             type: string
         - in: query
@@ -20779,7 +20854,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
-      summary: Search nodes, services, relays and members
+      summary: Search nodes, services, relays, presets, outbounds, certificates, templates, rules and members
   /api/v1/settings:
     get:
       description: "Minimum role: viewer. "
@@ -22481,6 +22556,82 @@ paths:
       security:
         - cookieAuth: []
       summary: Create client application rule
+  /api/v1/subscription-rules/swap:
+    post:
+      description: "Minimum role: admin. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
+      operationId: swapSubscriptionRules
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/RuleSwap"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Conflict
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unsupported Media Type
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Atomically swap adjacent client application rules in their current order
   /api/v1/subscription-rules/test:
     post:
       description: "Minimum role: viewer. User-Agent conditions choose a client format, not an identity. Changes are administrator-only, version-checked, and require confirmation when multiple subscriptions reference the rule."
@@ -23403,6 +23554,35 @@ paths:
               - failed
               - cancelled
               - rolled_back
+            type: string
+        - description: Filter tasks by node ID
+          in: query
+          name: node_id
+          schema:
+            maxLength: 128
+            type: string
+        - description: Filter tasks by exact operation key
+          in: query
+          name: operation
+          schema:
+            type: string
+        - description: Case-insensitive search across task ID, node ID, node name and operation
+          in: query
+          name: q
+          schema:
+            maxLength: 128
+            type: string
+        - description: Inclusive RFC3339 lower bound on created_at
+          in: query
+          name: since
+          schema:
+            format: date-time
+            type: string
+        - description: Inclusive RFC3339 upper bound on created_at
+          in: query
+          name: until
+          schema:
+            format: date-time
             type: string
       responses:
         "200":

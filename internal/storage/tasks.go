@@ -399,7 +399,19 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 	return task, nil
 }
 
+func escapeLikeTerm(raw string) string {
+	return "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(raw)) + "%"
+}
+
 func (s *Store) TaskPage(ctx context.Context, limit int, after, state string) (scheduler.Page, error) {
+	return s.TaskPageFiltered(ctx, limit, after, state, scheduler.TaskFilter{})
+}
+
+func (s *Store) TaskPageFiltered(ctx context.Context, limit int, after, state string, f scheduler.TaskFilter) (scheduler.Page, error) {
+	clean, err := scheduler.ValidateTaskFilter(f)
+	if err != nil {
+		return scheduler.Page{}, err
+	}
 	var created string
 	if after != "" {
 		err := s.reader().QueryRowContext(ctx, `SELECT created_at FROM tasks WHERE id=?`, after).Scan(&created)
@@ -415,6 +427,26 @@ func (s *Store) TaskPage(ctx context.Context, limit int, after, state string) (s
 	if state != "all" {
 		query += " AND t.state=?"
 		args = append(args, state)
+	}
+	if clean.NodeID != "" {
+		query += " AND t.node_id=?"
+		args = append(args, clean.NodeID)
+	}
+	if clean.Operation != "" {
+		query += " AND t.task_type=?"
+		args = append(args, clean.Operation)
+	}
+	if clean.Query != "" {
+		query += " AND lower(t.id||' '||t.node_id||' '||n.name||' '||t.task_type) LIKE ? ESCAPE '!'"
+		args = append(args, escapeLikeTerm(clean.Query))
+	}
+	if clean.Since != "" {
+		query += " AND t.created_at>=?"
+		args = append(args, clean.Since)
+	}
+	if clean.Until != "" {
+		query += " AND t.created_at<=?"
+		args = append(args, clean.Until)
 	}
 	if after != "" {
 		query += " AND (t.created_at,t.id)<(?,?)"

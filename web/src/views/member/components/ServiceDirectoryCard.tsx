@@ -1,5 +1,5 @@
 import { ArrowRight, ChevronRight, Globe } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { type Ref, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import {
   getPortalGrantLink,
   type MemberPortal,
@@ -18,6 +18,7 @@ import EmptyStates from '@/components/empty-states';
 import GrantConnectionActions from '@/components/engine-connections/GrantConnectionActions';
 import { endpointText } from '@/components/proxy/relay-meta';
 import { formatBytes } from '@/utils/byte-units';
+import { formatIPRegion } from '@/utils/ip-region';
 import type { PortalFormatKey } from '@/utils/subscription-import';
 import {
   grantStatusBadge,
@@ -25,10 +26,15 @@ import {
 } from '@/views/subscriptions/components/service-meta';
 import { formatPortalTime, protocolLabel } from '../portal-utils';
 
+export interface ServiceDirectoryHandle {
+  showAttentionServices: () => void;
+}
+
 export interface ServiceDirectoryCardProps {
   data: MemberPortal;
   token?: string;
   selectedFormat: PortalFormatKey;
+  ref?: Ref<ServiceDirectoryHandle>;
 }
 
 type DirectoryEntry =
@@ -85,11 +91,33 @@ export default function ServiceDirectoryCard({
   data,
   token,
   selectedFormat,
+  ref,
 }: ServiceDirectoryCardProps) {
   const [typeTab, setTypeTab] = useState<'all' | 'direct' | 'relay'>('all');
   const [onlyAttention, setOnlyAttention] = useState(false);
+  const [countryFilter, setCountryFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [inspectedKey, setInspectedKey] = useState<string | null>(null);
+
+  const heading = useRef<HTMLHeadingElement>(null);
+  useImperativeHandle(
+    ref,
+    () => ({
+      showAttentionServices() {
+        setQuery('');
+        setCountryFilter('all');
+        setTypeTab('all');
+        setOnlyAttention(true);
+        heading.current?.focus({ preventScroll: true });
+        const reduceMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        heading.current?.scrollIntoView({
+          behavior: reduceMotion ? 'auto' : 'smooth',
+          block: 'start',
+        });
+      },
+    }),
+    [],
+  );
 
   const directServices = data.subscription?.services ?? [];
   const relayRoutes = data.relay_routes;
@@ -116,6 +144,30 @@ export default function ServiceDirectoryCard({
   const attentionCount = allEntries.length - availableCount;
   const showSearch = allEntries.length >= 3 || query.length > 0;
 
+  const countryChips = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const entry of allEntries) {
+      if (activeTypeTab !== 'all' && entry.kind !== activeTypeTab) continue;
+      const rawCode =
+        entry.kind === 'relay' ? entry.relay.node_country_code : entry.service.node_country_code;
+      const code = rawCode?.trim().toUpperCase() ?? '';
+      if (!/^[A-Z]{2}$/.test(code)) continue;
+      counts.set(code, (counts.get(code) ?? 0) + 1);
+    }
+    return [...counts.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([code, count]) => ({
+        code,
+        count,
+        label: formatIPRegion(code),
+      }));
+  }, [activeTypeTab, allEntries]);
+
+  const activeCountry =
+    countryFilter !== 'all' && countryChips.some((chip) => chip.code === countryFilter)
+      ? countryFilter
+      : 'all';
+
   const selectedFormatLabel =
     selectedFormat === 'auto'
       ? '自动识别'
@@ -127,6 +179,13 @@ export default function ServiceDirectoryCard({
       if (activeTypeTab !== 'all' && entry.kind !== activeTypeTab) return false;
       const status = entryStatusMeta(entry);
       if (onlyAttention && status.available) return false;
+      if (activeCountry !== 'all') {
+        const entryCountry =
+          (entry.kind === 'relay' ? entry.relay.node_country_code : entry.service.node_country_code)
+            ?.trim()
+            .toUpperCase() ?? '';
+        if (entryCountry !== activeCountry) return false;
+      }
       if (!q) return true;
       const haystack =
         entry.kind === 'direct'
@@ -150,7 +209,7 @@ export default function ServiceDirectoryCard({
             ];
       return haystack.filter(Boolean).join(' ').toLowerCase().includes(q);
     });
-  }, [activeTypeTab, allEntries, onlyAttention, query]);
+  }, [activeCountry, activeTypeTab, allEntries, onlyAttention, query]);
 
   const currentInspected = useMemo(
     () => allEntries.find((entry) => entry.key === inspectedKey) ?? null,
@@ -197,7 +256,12 @@ export default function ServiceDirectoryCard({
     <section className="v-card space-y-4" aria-labelledby="member-services-title">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
-          <h2 id="member-services-title" className="v-card-title">
+          <h2
+            id="member-services-title"
+            ref={heading}
+            tabIndex={-1}
+            className="v-card-title scroll-mt-4"
+          >
             服务节点
           </h2>
           {hasRelays ? (
@@ -263,6 +327,43 @@ export default function ServiceDirectoryCard({
         </div>
       </div>
 
+      {countryChips.length > 1 && (
+        <div className="flex flex-wrap gap-1.5" role="group" aria-label="按地区筛选节点">
+          <button
+            type="button"
+            aria-pressed={activeCountry === 'all'}
+            onClick={() => setCountryFilter('all')}
+            className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1 text-(length:--text-xs) transition-colors ${
+              activeCountry === 'all'
+                ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
+                : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
+            }`}
+          >
+            全部地区
+          </button>
+          {countryChips.map((chip) => {
+            const active = activeCountry === chip.code;
+            return (
+              <button
+                key={chip.code}
+                type="button"
+                aria-pressed={active}
+                onClick={() => setCountryFilter(active ? 'all' : chip.code)}
+                className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1 text-(length:--text-xs) tabular-nums transition-colors ${
+                  active
+                    ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
+                    : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
+                }`}
+              >
+                <CountryFlag code={chip.code} />
+                <span>{chip.label}</span>
+                <span className="text-text-muted">{chip.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
       {allEntries.length === 0 ? (
         <EmptyStates
           compact
@@ -286,6 +387,7 @@ export default function ServiceDirectoryCard({
               onClick={() => {
                 setQuery('');
                 setOnlyAttention(false);
+                setCountryFilter('all');
                 setTypeTab('all');
               }}
             >

@@ -109,6 +109,23 @@ func currentTCPProbes(batch *v1.TelemetryTCPProbeBatch, targets []string) *v1.Te
 	return filtered
 }
 
+func tcpHistoryWindow(window string) (time.Duration, int, bool) {
+	switch window {
+	case "1h":
+		return time.Hour, 60, true
+	case "6h":
+		return 6 * time.Hour, 300, true
+	case "24h":
+		return 24 * time.Hour, 900, true
+	case "2d":
+		return 48 * time.Hour, 900, true
+	case "7d":
+		return 168 * time.Hour, 3600, true
+	default:
+		return 0, 0, false
+	}
+}
+
 func (a *api) registerTCPProbeHistory(routes routeRegistry) {
 	routes.handle("GET /api/v1/nodes/{id}/tcp-probes/history", "nodeTCPProbeHistory", "viewer", 200, nil, monitoring.TCPHistory{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
@@ -138,19 +155,12 @@ func (a *api) registerTCPProbeHistory(routes routeRegistry) {
 				return
 			}
 		}
-		duration, period := time.Hour, 60
-		switch q.Get("range") {
-		case "", "1h":
-		case "6h":
-			duration = 6 * time.Hour
-			period = 300
-		case "24h":
-			duration = 24 * time.Hour
-			period = 900
-		case "7d":
-			duration = 168 * time.Hour
-			period = 3600
-		default:
+		window := q.Get("range")
+		if window == "" {
+			window = "1h"
+		}
+		duration, period, ok := tcpHistoryWindow(window)
+		if !ok {
 			invalid()
 			return
 		}

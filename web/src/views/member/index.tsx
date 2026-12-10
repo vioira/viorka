@@ -1,5 +1,5 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
 import type { MemberPortal } from '@/api/members';
 import { subscriptionFormats } from '@/api/subscriptions';
@@ -10,13 +10,18 @@ import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import type { PortalFormatKey } from '@/utils/subscription-import';
 import QuotaCockpitCard from './components/QuotaCockpitCard';
-import ServiceDirectoryCard from './components/ServiceDirectoryCard';
+import ServiceDirectoryCard, {
+  type ServiceDirectoryHandle,
+} from './components/ServiceDirectoryCard';
 import SubscriptionImportCard from './components/SubscriptionImportCard';
 import {
   computeExpiryDays,
   computeNextReset,
+  detectPreferredClientFormat,
   formatAccessFormatLabel,
   formatPortalTime,
+  readStoredMemberFormat,
+  writeStoredMemberFormat,
 } from './portal-utils';
 import { useMemberPortal } from './use-member-portal';
 
@@ -107,7 +112,32 @@ export default function MemberPage() {
 
 function MemberPortalView({ token }: { token?: string }) {
   const { data, invalidLink, failed, loading, refresh } = useMemberPortal(token);
-  const [selectedFormat, setSelectedFormat] = useState<PortalFormatKey>('auto');
+  const [storedFormat, setStoredFormat] = useState<PortalFormatKey | null>(() =>
+    readStoredMemberFormat(),
+  );
+  const directory = useRef<ServiceDirectoryHandle>(null);
+
+  const recommendedFormat = useMemo(() => {
+    const formatUrls = data?.subscription?.format_urls;
+    if (!formatUrls) return null;
+    const enabled = subscriptionFormats
+      .filter((fmt) => Boolean(formatUrls[fmt.value]))
+      .map((fmt) => fmt.value);
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent : '';
+    return detectPreferredClientFormat(ua, enabled);
+  }, [data]);
+
+  const selectedFormat: PortalFormatKey =
+    storedFormat !== null
+      ? storedFormat === 'auto' || data?.subscription?.format_urls?.[storedFormat]
+        ? storedFormat
+        : (recommendedFormat ?? 'auto')
+      : (recommendedFormat ?? 'auto');
+
+  function handleSelectFormat(next: PortalFormatKey) {
+    setStoredFormat(next);
+    writeStoredMemberFormat(next);
+  }
 
   const statusSummary = useMemo(() => (data ? buildPortalStatus(data) : null), [data]);
   const lastAccess = data?.subscription?.last_access;
@@ -218,25 +248,39 @@ function MemberPortalView({ token }: { token?: string }) {
           {statusSummary.alerts.length > 0 && (
             <div
               role="status"
-              className={`flex items-start gap-3 rounded-(--radius-control) border-[1px] px-4 py-3 text-(length:--text-xs) ${
+              className={`flex flex-wrap items-start justify-between gap-3 rounded-(--radius-control) border-[1px] px-4 py-3 text-(length:--text-xs) ${
                 statusSummary.healthBadge.tone === 'danger'
                   ? 'border-danger bg-(--danger-muted) text-(--status-negative-text)'
                   : 'border-warning bg-(--warning-muted) text-(--status-warning-text)'
               }`}
             >
-              <AlertTriangle
-                size={15}
-                strokeWidth={1.75}
-                className="mt-0.5 shrink-0"
-                aria-hidden="true"
-              />
-              <div className="space-y-0.5 leading-relaxed">
-                {statusSummary.alerts.map((message) => (
-                  <p key={message} className="font-medium">
-                    {message}
-                  </p>
-                ))}
+              <div className="flex min-w-0 flex-1 items-start gap-3">
+                <AlertTriangle
+                  size={15}
+                  strokeWidth={1.75}
+                  className="mt-0.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <div className="space-y-0.5 leading-relaxed">
+                  {statusSummary.alerts.map((message) => (
+                    <p key={message} className="font-medium">
+                      {message}
+                    </p>
+                  ))}
+                </div>
               </div>
+              {statusSummary.totalCount > 0 &&
+                statusSummary.availableCount < statusSummary.totalCount && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="secondary"
+                    className="shrink-0"
+                    onClick={() => directory.current?.showAttentionServices()}
+                  >
+                    查看异常节点 ({statusSummary.totalCount - statusSummary.availableCount})
+                  </Button>
+                )}
             </div>
           )}
 
@@ -244,12 +288,18 @@ function MemberPortalView({ token }: { token?: string }) {
             <SubscriptionImportCard
               data={data}
               selectedFormat={selectedFormat}
-              onSelectFormat={setSelectedFormat}
+              recommendedFormat={recommendedFormat}
+              onSelectFormat={handleSelectFormat}
             />
             <QuotaCockpitCard data={data} />
           </div>
 
-          <ServiceDirectoryCard data={data} token={token} selectedFormat={selectedFormat} />
+          <ServiceDirectoryCard
+            data={data}
+            token={token}
+            selectedFormat={selectedFormat}
+            ref={directory}
+          />
         </>
       )}
     </main>

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -173,6 +174,107 @@ func TestSubscriptionSharedRuleRequiresCurrentImpactConfirmation(t *testing.T) {
 		if _, err = s.FetchSubscription(ctx, token, "FlClash/1", ""); err != nil {
 			t.Fatalf("updated application rule not applied: %v", err)
 		}
+	}
+}
+
+func TestSubscriptionRuleSwap(t *testing.T) {
+	ctx := t.Context()
+	s, edit := publishedSubscriptionFixture(t)
+	// All existing rules have equal priority and use ID order before their first move.
+	if _, err := s.db.Exec(`UPDATE subscription_rules SET position=10000`); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []subscription.Rule {
+		t.Helper()
+		got, err := s.SubscriptionRules(ctx, "admin")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	rules := read()
+	earlier, later := rules[2], rules[3]
+	edit.RuleIDs = []string{earlier.ID, later.ID}
+	sub, _, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.Name = "平板"
+	edit.Services = []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: "two"}}
+	if _, _, err := createTestSub(ctx, s, "admin", edit); err != nil {
+		t.Fatal(err)
+	}
+	rules = read()
+	entry := func(rule subscription.Rule) subscription.RuleOrderEntry {
+		return subscription.RuleOrderEntry{ID: rule.ID, Version: rule.Version, ExpectedReferences: rule.References}
+	}
+	swap := subscription.RuleSwap{Earlier: entry(rules[2]), Later: entry(rules[3]), Confirm: true}
+	if swap.Earlier.ExpectedReferences != 2 || swap.Later.ExpectedReferences != 2 {
+		t.Fatal("expected two referencing subscriptions")
+	}
+	for _, tc := range []struct {
+		name, actor string
+		alter       func(*subscription.RuleSwap)
+		want        error
+	}{
+		{"not admin", "operator", func(v *subscription.RuleSwap) {}, subscription.ErrForbidden},
+		{"confirmation required", "admin", func(v *subscription.RuleSwap) { v.Confirm = false }, subscription.ErrConflict},
+		{"stale second version", "admin", func(v *subscription.RuleSwap) { v.Later.Version++ }, subscription.ErrConflict},
+		{"stale impact", "admin", func(v *subscription.RuleSwap) { v.Later.ExpectedReferences-- }, subscription.ErrConflict},
+		{"nonadjacent", "admin", func(v *subscription.RuleSwap) { v.Later = entry(rules[4]) }, subscription.ErrConflict},
+		{"wrong direction", "admin", func(v *subscription.RuleSwap) { v.Earlier, v.Later = v.Later, v.Earlier }, subscription.ErrConflict},
+		{"same rule", "admin", func(v *subscription.RuleSwap) { v.Later = v.Earlier }, subscription.ErrInvalid},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			change := swap
+			tc.alter(&change)
+			if err := s.SwapSubscriptionRules(ctx, tc.actor, change); !errors.Is(err, tc.want) {
+				t.Fatalf("got %v, want %v", err, tc.want)
+			}
+			if !reflect.DeepEqual(read(), rules) {
+				t.Fatal("rejected swap changed rules")
+			}
+		})
+	}
+	// Two admins can submit the same confirmation. Only one move may commit.
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { results <- s.SwapSubscriptionRules(ctx, "admin", swap) }()
+	}
+	first, second := <-results, <-results
+	if !((first == nil && errors.Is(second, subscription.ErrConflict)) || (second == nil && errors.Is(first, subscription.ErrConflict))) {
+		t.Fatalf("concurrent swap: %v, %v", first, second)
+	}
+	rules[2], rules[3] = rules[3], rules[2]
+	rules[2].Version++
+	rules[3].Version++
+	if got := read(); !reflect.DeepEqual(got, rules) {
+		t.Fatalf("expected only adjacent rules and their versions to swap: %+v", got)
+	}
+	detail, err := s.Subscription(ctx, "admin", sub.ID)
+	if err != nil || !reflect.DeepEqual(detail.RuleIDs, []string{later.ID, earlier.ID}) {
+		t.Fatalf("subscriber match order: %v, %v", detail.RuleIDs, err)
+	}
+	var audits int
+	if err = s.db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action='subscription.rule.swap' AND resource_id IN (?,?)`, earlier.ID, later.ID).Scan(&audits); err != nil || audits != 2 {
+		t.Fatalf("audit rows: %d, %v", audits, err)
+	}
+
+	path := filepath.Join(t.TempDir(), "rule-order.db")
+	if err = s.BackupWithoutHistory(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateSnapshot(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := snapshotDB(path, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer snapshot.Close()
+	var id string
+	if err = snapshot.QueryRow(`SELECT r.id FROM subscription_rules r ORDER BY ` + subscriptionRuleOrder + ` LIMIT 1 OFFSET 2`).Scan(&id); err != nil || id != later.ID {
+		t.Fatalf("snapshot order: %q %v", id, err)
 	}
 }
 

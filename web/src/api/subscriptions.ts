@@ -124,6 +124,24 @@ export const saveSubscriptionRule = (
     csrfToken: session.csrf_token,
     json: edit,
   });
+export const swapSubscriptionRules = (
+  earlier: SubscriptionRule,
+  later: SubscriptionRule,
+  confirm: boolean,
+  session: Session,
+) => {
+  const entry = (rule: SubscriptionRule) => ({
+    id: rule.id,
+    version: rule.version,
+    expected_references: rule.references,
+  });
+  return apiRequest('/subscription-rules/swap', {
+    method: 'POST',
+    csrfToken: session.csrf_token,
+    json: { earlier: entry(earlier), later: entry(later), confirm },
+    responseType: 'void',
+  });
+};
 export const deleteSubscriptionRule = (rule: SubscriptionRule, session: Session) =>
   apiRequest(`/subscription-rules/${rule.id}`, {
     method: 'DELETE',

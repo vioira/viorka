@@ -56,6 +56,18 @@ type Rule struct {
 	Enabled    bool        `json:"enabled"`
 }
 
+type RuleOrderEntry struct {
+	ID                 string `json:"id" minLength:"1" maxLength:"128"`
+	Version            int64  `json:"version" minimum:"1"`
+	ExpectedReferences int    `json:"expected_references" minimum:"0"`
+}
+
+type RuleSwap struct {
+	Earlier RuleOrderEntry `json:"earlier"`
+	Later   RuleOrderEntry `json:"later"`
+	Confirm bool           `json:"confirm"`
+}
+
 type RuleEdit struct {
 	Name               string      `json:"name" maxLength:"128"`
 	TemplateID         string      `json:"template_id" maxLength:"128"`

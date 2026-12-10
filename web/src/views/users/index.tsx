@@ -13,6 +13,8 @@ import DataTable, { type DataColumn } from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
 import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useUrlCursor } from '@/hooks/use-url-cursor';
 import InviteUser from './components/InviteUser';
 import LocalTimestamp from './components/LocalTimestamp';
 import MemberDetailDrawer from './components/MemberDetailDrawer';
@@ -23,6 +25,7 @@ export default function UsersPage() {
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
   const isAdmin = session.user.role === 'admin';
+  const urlPage = useUrlCursor(50, cursorListPageSizes);
 
   const fetchItems = useCallback(
     async (after: string, signal: AbortSignal, limit: number) =>
@@ -35,10 +38,17 @@ export default function UsersPage() {
     fetchItems,
     defaultPageSize: 50,
     errorMessage: '无法读取团队成员列表，请稍后重试。',
+    urlPage,
   });
 
-  const [lens, setLens] = useState<UserLens>('all');
-  const [query, setQuery] = useState('');
+  const [lens, setLens] = useQueryChoice<UserLens>('lens', 'all', [
+    'all',
+    'admin',
+    'operator',
+    'viewer',
+    'invited',
+  ]);
+  const [query, setQuery] = useDebouncedSearchParam('q', 200);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [selectedAccount, setSelectedAccount] = useState<Account | null>(null);
   const lastTriggerRef = useRef<HTMLElement | null>(null);
@@ -49,7 +59,7 @@ export default function UsersPage() {
     [accounts.items, lens, query],
   );
   const hasFilter = lens !== 'all' || query.trim() !== '';
-  const isMultiPage = accounts.page > 1 || accounts.hasNext;
+  const isMultiPage = accounts.hasPrevious || accounts.hasNext;
 
   const activeAccount = useMemo(() => {
     if (!selectedAccount) return null;
@@ -81,9 +91,9 @@ export default function UsersPage() {
   }, []);
 
   const clearFilters = useCallback(() => {
-    setLens('all');
     setQuery('');
-  }, []);
+    urlPage.write(urlPage.cursor, urlPage.pageSize, { lens: null, q: null });
+  }, [setQuery, urlPage]);
 
   const handleManualRefresh = useCallback(async () => {
     if (await accounts.refresh()) {
@@ -249,7 +259,8 @@ export default function UsersPage() {
       >
         {accounts.loaded && isMultiPage && (
           <p className="mb-3 text-(length:--text-xs) text-text-secondary tabular-nums">
-            当前展示第 {accounts.page} 页记录，顶部计数与搜索筛选仅作用于当前页。
+            {accounts.onFirstPage ? '正在浏览游标所在页' : `当前展示第 ${accounts.page} 页记录`}
+            ，顶部计数与搜索筛选仅作用于当前页。
           </p>
         )}
         <DataTable
@@ -274,11 +285,12 @@ export default function UsersPage() {
             ) : undefined,
           }}
         />
-        {accounts.loaded && (accounts.items.length > 0 || accounts.page > 1) && (
+        {accounts.loaded && (accounts.items.length > 0 || accounts.hasPrevious) && (
           <div className="mt-4">
             <Pagination
               label="用户分页"
               page={accounts.page}
+              onFirstPage={accounts.onFirstPage}
               hasNext={accounts.hasNext}
               busy={accounts.loading}
               onPageChange={accounts.goToPage}

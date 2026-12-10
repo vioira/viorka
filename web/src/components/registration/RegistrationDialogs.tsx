@@ -70,12 +70,16 @@ export function GenerateEnrollment({
   onCreated,
   triggerLabel = '添加节点',
   onViewNodes,
+  openRequest = false,
+  onOpenRequestHandled,
 }: {
   session: Session;
   disabled: boolean;
   onCreated?: () => Promise<void>;
   triggerLabel?: string;
   onViewNodes?: () => void;
+  openRequest?: boolean;
+  onOpenRequestHandled?: () => void;
 }) {
   const dialogFormId = useId();
   const navigate = useNavigate();
@@ -91,6 +95,12 @@ export function GenerateEnrollment({
   const busy = useRef(false);
   const [, setError] = useToastFeedback('error');
   const [, setNotice] = useToastFeedback('success');
+
+  useEffect(() => {
+    if (!openRequest || disabled) return;
+    setOpen(true);
+    onOpenRequestHandled?.();
+  }, [openRequest, disabled, onOpenRequestHandled]);
 
   const close = useCallback(() => {
     setOpen(false);

@@ -71,13 +71,15 @@ func scanSubscriptionRule(row subscriptionRow) (subscription.Rule, error) {
 
 const subscriptionRuleColumns = `r.id,r.name,(SELECT format FROM subscription_templates WHERE id=r.template_id),r.template_id,r.conditions_json,r.position,r.version,r.enabled,(SELECT count(*) FROM subscription_rule_links l WHERE l.rule_id=r.id)`
 
+const subscriptionRuleOrder = `r.position,COALESCE(r.order_key,r.id),r.id`
+
 func (s *Store) SubscriptionRules(ctx context.Context, actor string) ([]subscription.Rule, error) {
 	if _, err := subscriptionViewer(ctx, s.db, actor); err != nil {
 		return nil, err
 	}
 	// A database upgraded at the 100-item limit can also contain the five new
 	// defaults. Include its entire catalog while retaining the create limit.
-	rows, err := s.db.QueryContext(ctx, `SELECT `+subscriptionRuleColumns+` FROM subscription_rules r ORDER BY r.position,r.id LIMIT 105`)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+subscriptionRuleColumns+` FROM subscription_rules r ORDER BY `+subscriptionRuleOrder+` LIMIT 105`)
 	if err != nil {
 		return nil, err
 	}
@@ -184,6 +186,70 @@ func (s *Store) SaveSubscriptionRule(ctx context.Context, actor, id string, edit
 		return out, err
 	}
 	return out, tx.Commit()
+}
+
+// Swap the complete ordering keys so that even an equal-position move changes
+// only the two neighbors. Ordinary rule edits retain the tie-breaker.
+func (s *Store) SwapSubscriptionRules(ctx context.Context, actor string, edit subscription.RuleSwap) error {
+	entries := [2]subscription.RuleOrderEntry{edit.Earlier, edit.Later}
+	for _, entry := range entries {
+		if entry.ID == "" || len(entry.ID) > 128 || entry.Version < 1 || entry.ExpectedReferences < 0 {
+			return subscription.ErrInvalid
+		}
+	}
+	if edit.Earlier.ID == edit.Later.ID {
+		return subscription.ErrInvalid
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
+		return err
+	}
+	var slots [2]struct {
+		ordinal, position int
+		key               string
+	}
+	for i, entry := range entries {
+		var version int64
+		var references int
+		slot := &slots[i]
+		err = tx.QueryRowContext(ctx, `SELECT ordinal,position,sort_key,version,
+    (SELECT count(*) FROM subscription_rule_links l WHERE l.rule_id=ordered.id)
+   FROM (SELECT r.id,r.position,COALESCE(r.order_key,r.id) AS sort_key,r.version,
+     row_number() OVER (ORDER BY `+subscriptionRuleOrder+`) AS ordinal
+    FROM subscription_rules r) ordered WHERE id=?`, entry.ID).Scan(&slot.ordinal, &slot.position, &slot.key, &version, &references)
+		if errors.Is(err, sql.ErrNoRows) {
+			return subscription.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if version != entry.Version || references != entry.ExpectedReferences || (references > 1 && !edit.Confirm) {
+			return subscription.ErrConflict
+		}
+	}
+	if slots[1].ordinal != slots[0].ordinal+1 {
+		return subscription.ErrConflict
+	}
+	for i, entry := range entries {
+		target := slots[1-i]
+		result, err := tx.ExecContext(ctx, `UPDATE subscription_rules SET position=?,order_key=?,version=version+1 WHERE id=? AND version=?`, target.position, target.key, entry.ID, entry.Version)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return subscription.ErrConflict
+		}
+		if err = audit(ctx, tx, actor, "subscription.rule.swap", "subscription_rule", entry.ID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 func (s *Store) DeleteSubscriptionRule(ctx context.Context, actor, id string, version int64) error {

@@ -426,6 +426,55 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(cardOrder(updated)).toEqual(['d', 'c', 'b', 'a']);
   });
 
+  it('紧凑表格按 URL 筛选未知地区并保留页面排序', () => {
+    const page: StatusPage = {
+      at: new Date(now).toISOString(),
+      live: true,
+      rates,
+      nodes: [
+        { ...node, id: 'z', alias: 'Zurich', country: '' },
+        node,
+        { ...node, id: 'a', alias: 'Alpine', country: '' },
+      ],
+    };
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/?view=table&country=&sort=name']}>
+        <ToastStackProvider>
+          <StatusOverview page={page} now={now} />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(Array.from(html.matchAll(/href="\/status\/([^"]+)"/g), (match) => match[1])).toEqual([
+      'a',
+      'z',
+    ]);
+    expect(html).not.toContain('data-has-sortable=');
+  });
+
+  it('慢采样过期或主动标记失效时，表格保留上次采样时间并标记磁盘与负载', () => {
+    for (const overrides of [{ stale: true }, { expires_at: new Date(now - 1).toISOString() }]) {
+      const html = renderToStaticMarkup(
+        <MemoryRouter initialEntries={['/?view=table&abnormal=1']}>
+          <ToastStackProvider>
+            <StatusOverview
+              page={{
+                at: new Date(now).toISOString(),
+                live: true,
+                rates,
+                nodes: [{ ...node, full: node.full && { ...node.full, ...overrides } }],
+              }}
+              now={now}
+            />
+          </ToastStackProvider>
+        </MemoryRouter>,
+      );
+      expect(html).toContain('磁盘采样已过期');
+      expect(html).toContain('负载采样已过期，上次 0.42');
+      expect(html).toContain('24.5%');
+      expect(html).not.toContain('负载 0.42 / 4 核');
+    }
+  });
+
   it('没有公开节点时渲染空状态卡片，不显示空汇总与空筛选条', () => {
     const emptyHtml = renderToStaticMarkup(
       <MemoryRouter>
