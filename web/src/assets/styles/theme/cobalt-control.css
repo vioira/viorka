@@ -75,13 +75,6 @@
   --syntax-number: #b45309;
   --syntax-keyword: #7c3aed;
   --syntax-property: #1d4ed8;
-  --probe-inactive-opacity: 0.85;
-  --probe-excellent: #067552;
-  --probe-good: #08746e;
-  --probe-moderate: #776409;
-  --probe-elevated: #945509;
-  --probe-critical: #b4232d;
-  --probe-unknown: var(--text-muted);
 }
 
 /* Selected Palette: Cobalt Control (钴蓝智控) — Dark */
@@ -160,11 +153,4 @@
   --syntax-number: #fbbf24;
   --syntax-keyword: #c084fc;
   --syntax-property: #7dd3fc;
-  --probe-inactive-opacity: 0.85;
-  --probe-excellent: #10b981;
-  --probe-good: #2dd4bf;
-  --probe-moderate: #eab308;
-  --probe-elevated: #f59e0b;
-  --probe-critical: #f87171;
-  --probe-unknown: var(--text-muted);
 }

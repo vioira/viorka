@@ -307,7 +307,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - `/accept-invitation` 使用居中卡片、`--workspace-wash` 背景和 `AppearanceSwitch`。邀请 token 从 URL hash 读取后立即通过 `history.replaceState` 抹除。
 - **异常与会话加载页**：
   - `404`（`NotFoundPage`）：通过 `web/src/layouts/StatusLayout.tsx`（`max-w-160` 居中）渲染 `EmptyStates variant="not-found"` + 返回入口。**明确约定：`StatusLayout.tsx` 仅用于系统异常页，不服务于公开状态页（`/` 与 `/status/:nodeId`）。**
-  - `RouteFeedback`（会话恢复加载 / 路由错误边界）：居中紧凑卡片（`max-w-88`，`--radius-panel`），顶部 Logo + 分隔线 + `<h1>`（`--text-xl`）+ 状态说明与重试按钮，路由错误同步推送至全局 `ToastStack`。
+  - `RouteFeedback`（会话恢复加载 / 路由错误边界）：`--workspace-wash` 搭配语义坐标网格画布与居中浮层卡片（`max-w-96`，`--radius-panel`，`--shadow-floating`）；顶部舞台呈现内联 Viorka 标识、轨道遥测环与 Arc `Badge` 状态胶囊，衔接 `--usage-fill` 进度光轨、`<h1>`（`--text-xl`）与状态说明；错误态提供主重试按钮并同步推送至全局 `ToastStack`。
 
 ### 5.6 响应式断点策略
 

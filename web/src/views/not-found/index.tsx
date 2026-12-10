@@ -11,10 +11,10 @@ export default function NotFoundPage() {
       <EmptyStates
         variant="not-found"
         title="页面不存在"
-        description="请检查地址，或返回总览。"
+        description="请检查地址，或返回首页。"
         action={
-          <Button variant="secondary" onClick={() => navigate('/overview', { replace: true })}>
-            返回总览
+          <Button variant="secondary" onClick={() => navigate('/', { replace: true })}>
+            返回首页
           </Button>
         }
       />

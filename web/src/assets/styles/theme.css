@@ -79,6 +79,14 @@
   --metric-tx: var(--metric-cpu);
   --metric-load_five: var(--metric-swap);
   --metric-load_fifteen: var(--metric-cpu);
+
+  --probe-inactive-opacity: 0.85;
+  --probe-excellent: #2fc66e;
+  --probe-good: #9fe339;
+  --probe-moderate: #cbd83a;
+  --probe-elevated: #e2a928;
+  --probe-critical: #f47067;
+  --probe-unknown: var(--text-muted);
 }
 
 /* Selected Palette: Emerald Pulse (翠脉新生) — Light */
@@ -155,13 +163,6 @@
   --syntax-number: #9a4a06;
   --syntax-keyword: #7c3aed;
   --syntax-property: #0369a1;
-  --probe-inactive-opacity: 0.85;
-  --probe-excellent: #167141;
-  --probe-good: #56730b;
-  --probe-moderate: #786400;
-  --probe-elevated: #8c5107;
-  --probe-critical: #b62027;
-  --probe-unknown: var(--text-muted);
 }
 
 /* Selected Palette: Emerald Pulse (翠脉新生) — Dark */
@@ -237,13 +238,6 @@
   --syntax-number: #fbbf24;
   --syntax-keyword: #c084fc;
   --syntax-property: #7dd3fc;
-  --probe-inactive-opacity: 0.85;
-  --probe-excellent: #2fc66e;
-  --probe-good: #9fe339;
-  --probe-moderate: #cbd83a;
-  --probe-elevated: #e2a928;
-  --probe-critical: #f47067;
-  --probe-unknown: var(--text-muted);
 }
 
 /* Mobile navigation inherits unified theme neutrals & brand selection tokens. */

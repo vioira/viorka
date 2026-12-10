@@ -248,7 +248,7 @@ function MemberPortalView({ token }: { token?: string }) {
           {statusSummary.alerts.length > 0 && (
             <div
               role="status"
-              className={`flex flex-wrap items-start justify-between gap-3 rounded-(--radius-control) border-[1px] px-4 py-3 text-(length:--text-xs) ${
+              className={`flex flex-wrap items-center justify-between gap-3 rounded-(--radius-control) border-[1px] px-4 py-3 text-(length:--text-xs) tabular-nums ${
                 statusSummary.healthBadge.tone === 'danger'
                   ? 'border-danger bg-(--danger-muted) text-(--status-negative-text)'
                   : 'border-warning bg-(--warning-muted) text-(--status-warning-text)'
