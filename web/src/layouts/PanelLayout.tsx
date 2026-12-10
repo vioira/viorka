@@ -205,32 +205,26 @@ export default function PanelLayout({
             }`}
             aria-busy={pending}
           >
-            {sidebarExpanded ? (
+            <Tooltip content={sidebarExpanded ? '收起侧栏' : '展开侧栏'} side="right">
               <Button
                 variant="ghost"
                 size="sm"
-                className="w-full justify-start gap-2.5 rounded-full! px-3.5! text-text-secondary hover:text-foreground"
-                aria-expanded={true}
+                className={`overflow-hidden rounded-full! ${sidebarExpanded ? 'w-full justify-start! px-4!' : 'size-9 p-0!'}`}
+                aria-label={sidebarExpanded ? '收起侧栏' : '展开侧栏'}
+                aria-expanded={sidebarExpanded}
                 onClick={toggleSidebar}
               >
-                <PanelLeftClose size={17} strokeWidth={1.75} aria-hidden="true" />
-                <span>收起侧栏</span>
-              </Button>
-            ) : (
-              <Tooltip content="展开侧栏" side="right">
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="size-9 rounded-full! p-0! text-text-secondary hover:text-foreground"
-                  aria-label="展开侧栏"
-                  aria-expanded={false}
-                  onClick={toggleSidebar}
-                >
+                {sidebarExpanded ? (
+                  <PanelLeftClose size={17} strokeWidth={1.75} aria-hidden="true" />
+                ) : (
                   <PanelLeftOpen size={17} strokeWidth={1.75} aria-hidden="true" />
-                </Button>
-              </Tooltip>
-            )}
-            <div className={`min-w-0 ${sidebarExpanded ? 'px-1' : 'flex justify-center'}`}>
+                )}
+                {sidebarExpanded && <span>收起侧栏</span>}
+              </Button>
+            </Tooltip>
+            <div
+              className={`min-w-0 ${sidebarExpanded ? 'grid grid-cols-1 px-1' : 'flex justify-center'}`}
+            >
               <UserMenu
                 ref={avatarRef}
                 showName={sidebarExpanded}

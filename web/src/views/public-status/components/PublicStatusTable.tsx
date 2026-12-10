@@ -254,16 +254,17 @@ export default function PublicStatusTable({
       label: '实时带宽',
       sortable: false,
       numeric: true,
+      width: '8rem',
       render: (_, row) =>
         row.rate == null ? (
           <span className="text-text-muted tabular-nums">—</span>
         ) : (
-          <div className="min-w-24 space-y-0.5 text-(length:--text-xs) tabular-nums">
-            <div className="flex items-center gap-1.5 text-foreground">
+          <div className="space-y-0.5 whitespace-nowrap text-(length:--text-xs) tabular-nums">
+            <div className="flex items-center justify-end gap-1.5 text-foreground">
               <ArrowUp size={11} aria-hidden="true" />
               <span>{speed(row.txRate)}</span>
             </div>
-            <div className="flex items-center gap-1.5 text-text-secondary">
+            <div className="flex items-center justify-end gap-1.5 text-text-secondary">
               <ArrowDown size={11} aria-hidden="true" />
               <span>{speed(row.rxRate)}</span>
             </div>

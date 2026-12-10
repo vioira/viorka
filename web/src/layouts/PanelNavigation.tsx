@@ -10,7 +10,7 @@ import {
   Users,
   Waypoints,
 } from 'lucide-react';
-import { motion, useMotionTemplate, useReducedMotion, useSpring, useTransform } from 'motion/react';
+import { motion, useMotionTemplate, useReducedMotion, useSpring } from 'motion/react';
 import { type Ref, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Avatar } from '@/components/arc/avatar/avatar';
 import { Button } from '@/components/arc/button/button';
@@ -59,42 +59,30 @@ export default function PanelNavigation({
   expanded = false,
   onNavigate,
 }: PanelNavigationProps) {
-  const activePath = getActiveMenu(pathname)?.path ?? pathname;
+  const activeMenu = getActiveMenu(pathname);
+  const activePath = activeMenu?.adminOnly && !admin ? undefined : activeMenu?.path;
   const container = useRef<HTMLDivElement>(null);
-  const buttons = useRef(new Map<string, HTMLButtonElement>());
-  const initialized = useRef(false);
+  const activeRow = useRef<HTMLLIElement>(null);
   const previousPath = useRef(activePath);
   const reduced = useReducedMotion();
   const y = useSpring(0, motionTokens.spring.responsive);
-  const [box, setBox] = useState({
-    x: 0,
-    width: 0,
-    height: 0,
-    containerWidth: 0,
-    containerHeight: 0,
-  });
-  const bottom = useTransform(() => box.containerHeight - y.get() - box.height);
-  const clipPath = useMotionTemplate`inset(${y}px ${box.containerWidth - box.x - box.width}px ${bottom}px ${box.x}px round 999px)`;
+  const [height, setHeight] = useState(0);
+  const clipPath = useMotionTemplate`inset(${y}px 0 calc(100% - ${y}px - ${height}px) 0 round var(--radius-pill))`;
 
   useLayoutEffect(() => {
     const root = container.current;
-    const button = buttons.current.get(activePath);
-    if (!root || !button) return;
+    const row = activeRow.current;
+    if (!root || !row) {
+      setHeight(0);
+      return;
+    }
     const measure = (animate: boolean) => {
-      const bounds = root.getBoundingClientRect();
-      const target = button.getBoundingClientRect();
-      if (!bounds.width || !target.height) return;
-      const nextY = target.top - bounds.top;
-      setBox({
-        x: target.left - bounds.left,
-        width: target.width,
-        height: target.height,
-        containerWidth: bounds.width,
-        containerHeight: bounds.height,
-      });
-      if (!initialized.current || reduced || !animate) y.jump(nextY);
+      const target = row.getBoundingClientRect();
+      if (!target.height) return;
+      const nextY = target.top - root.getBoundingClientRect().top;
+      setHeight(target.height);
+      if (reduced || !animate) y.jump(nextY);
       else y.set(nextY);
-      initialized.current = true;
     };
     const pathChanged = previousPath.current !== activePath;
     previousPath.current = activePath;
@@ -109,54 +97,28 @@ export default function PanelNavigation({
       measure(false);
     });
     observer.observe(root);
-    observer.observe(button);
+    observer.observe(row);
     return () => observer.disconnect();
   }, [activePath, reduced, y]);
 
   const renderGroups = (overlay: boolean) =>
-    navigationGroups.map((group, groupIndex) => (
+    navigationGroups.map((group) => (
       <div key={group.label}>
-        {groupIndex > 0 && (
-          <div
-            aria-hidden="true"
-            className={`hidden border-t-[1px] border-border-subtle lg:block ${
-              expanded ? 'mx-3 my-2.5' : 'mx-auto my-2.5 w-8'
-            }`}
-          />
-        )}
-        <p className="px-3 pb-2 text-(length:--text-xs) text-text-secondary lg:sr-only">
-          {group.label}
-        </p>
-        <ul
-          className={`space-y-1 ${
-            expanded
-              ? 'lg:flex lg:flex-col lg:items-stretch'
-              : 'lg:flex lg:flex-col lg:items-center'
-          }`}
-        >
+        <p className="sr-only">{group.label}</p>
+        <ul className="space-y-1">
           {group.items
             .filter((item) => !item.adminOnly || admin)
             .map((item) => {
               const content = (
-                <span
-                  className={`flex items-center gap-3 text-left ${
-                    expanded ? 'w-full' : 'w-44 lg:w-auto'
-                  }`}
-                >
+                <span className="flex min-w-0 items-center gap-3 text-left">
                   <item.icon size={21} strokeWidth={1.8} className="shrink-0" aria-hidden="true" />
-                  <span className={expanded ? 'truncate' : 'lg:sr-only'}>{item.label}</span>
+                  <span className={expanded ? 'truncate' : 'sr-only'}>{item.label}</span>
                 </span>
               );
               const navButton = (
                 <Button
-                  ref={(node) => {
-                    if (node) buttons.current.set(item.path, node);
-                    else buttons.current.delete(item.path);
-                  }}
                   variant="ghost"
-                  className={`h-13 w-full border-0! rounded-full! text-(--navigation-foreground)! hover:bg-(--navigation-hover)! active:bg-(--navigation-hover)! aria-[current=page]:bg-transparent! ${
-                    expanded ? 'lg:justify-start! lg:px-4!' : 'lg:size-13 lg:p-0!'
-                  }`}
+                  className={`h-13 w-full overflow-hidden rounded-full! border-0! text-(--navigation-foreground)! hover:bg-(--navigation-hover)! active:bg-(--navigation-hover)! aria-[current=page]:bg-transparent! ${expanded ? 'justify-start! px-4!' : 'p-0!'}`}
                   aria-label={item.label}
                   aria-current={activePath === item.path ? 'page' : undefined}
                   onClick={() => onNavigate(item.path)}
@@ -167,12 +129,13 @@ export default function PanelNavigation({
               return (
                 <li
                   key={item.path}
-                  className={`flex ${expanded ? 'lg:justify-stretch' : 'lg:justify-center'}`}
+                  ref={!overlay && activePath === item.path ? activeRow : undefined}
+                  className="flex"
                 >
                   {overlay ? (
                     <div
-                      className={`flex h-13 w-full items-center px-4 font-medium text-(--brand-ink) ${
-                        expanded ? 'justify-start' : 'justify-center lg:size-13 lg:p-0'
+                      className={`flex h-13 w-full items-center overflow-hidden font-medium text-(--brand-ink) ${
+                        expanded ? 'justify-start px-4' : 'justify-center'
                       }`}
                     >
                       {content}
@@ -193,19 +156,19 @@ export default function PanelNavigation({
 
   return (
     <nav aria-label="主导航" className="flex-1 overflow-y-auto px-3 pb-6 lg:-mt-4 lg:pt-4">
-      <div ref={container} className="relative isolate">
+      <div ref={container} className={`relative isolate mx-auto ${expanded ? '' : 'max-w-13'}`}>
         <motion.div
           aria-hidden="true"
-          className="pointer-events-none absolute top-0 rounded-full bg-(image:--brand-gradient) shadow-(--navigation-active-shadow)"
-          style={{ x: box.x, y, width: box.width, height: box.height }}
+          className="pointer-events-none absolute inset-x-0 top-0 rounded-full bg-(image:--brand-gradient) shadow-(--navigation-active-shadow)"
+          style={{ y, height }}
         />
-        <div className="relative space-y-4 lg:space-y-1">{renderGroups(false)}</div>
+        <div className="relative space-y-1">{renderGroups(false)}</div>
         {/* The dark copy is clipped by the very same position as the moving background.
             No route-driven color switch or animation-completion timer is involved. */}
         <motion.div
           aria-hidden="true"
-          className="pointer-events-none absolute inset-0 space-y-4 lg:space-y-1"
-          style={{ clipPath, visibility: box.width ? 'visible' : 'hidden' }}
+          className="pointer-events-none absolute inset-0 space-y-1"
+          style={{ clipPath, visibility: height ? 'visible' : 'hidden' }}
         >
           {renderGroups(true)}
         </motion.div>

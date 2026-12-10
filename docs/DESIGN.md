@@ -252,7 +252,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **桌面端壳层（`>= 1024px / lg:`）**：
   - 外层锁定视口高度 `lg:h-svh lg:flex-row lg:overflow-hidden lg:bg-(image:--workspace-wash)`，仅 `<main id="panel-content">` 内部垂直滚动。
   - **全局搜索**。顶栏搜索按钮或 `Cmd/Ctrl + K` 打开命令面板。可查页面、快捷操作、节点、已授权服务和中转，管理员还可查订阅成员。方向键选择，Enter 导航，Esc 关闭。
-  - **侧栏**：固定 `92px`（`lg:w-23`）极简图标窄栏（Icon Rail），右侧 `1px border-border`。顶部 40×40 Logo（点击跳转 `/overview`）+ `v{version}`；中间分「主要」（总览、节点、代理、订阅）与「管理」（运维、用户与角色、通知与告警 `adminOnly`、系统设置）两组，项为 `52×52` 圆形按钮 + 右侧 `Tooltip`，激活态由 `motion/react` 弹簧驱动 `--brand-gradient` 胶囊与反色遮罩；底部居中挂载 `UserMenu`（修改密码 + 退出登录）。
+  - **侧栏**：默认 `92px` 图标窄栏，可展开为 `192px` 文字侧栏，右侧 `1px border-border`。顶部 40×40 Logo（点击跳转 `/overview`）+ `v{version}`；中间分「主要」（总览、节点、代理、订阅）与「管理」（运维、用户与角色、通知与告警 `adminOnly`、系统设置）两组，组间延续行距。收起时使用 `52×52` 圆形按钮与右侧 `Tooltip`，展开时图标与名称左对齐，选中背景覆盖整行。激活态由 `motion/react` 弹簧驱动 `--brand-gradient` 胶囊与反色遮罩；底部放置展开/收起按钮与 `UserMenu`（修改密码 + 退出登录）。
   - **顶栏**（`#panel-top-header`）：静态居顶，透明底无下边框，左侧展示当前菜单 `<h1>`（`--text-lg font-medium`），右侧固定 `AppearanceSwitch` + `Notifications` 铃铛。
 - **移动端壳层（`< 1024px`）**：
   - 文档流 `window` 滚动，纯 `bg-background` 画布（无 `--workspace-wash`）。
