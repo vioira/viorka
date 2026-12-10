@@ -1,6 +1,5 @@
 import { Copy } from 'lucide-react';
 import { useState } from 'react';
-import QRCode from 'react-qr-code';
 import type { MemberSubscriptionLink } from '@/api/members';
 import { subscriptionFormats } from '@/api/subscriptions';
 import { Button } from '@/components/arc/button/button';
@@ -9,6 +8,7 @@ import { Input } from '@/components/arc/input/input';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import QRCode from '@/components/lazy-qr-code';
 import SubscriptionImportButton from '@/components/subscription-import-button';
 import { clientFormatMeta } from '@/utils/subscription-import';
 import { useDialogFocus } from './useDialogFocus';

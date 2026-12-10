@@ -41,6 +41,12 @@ vi.mock('react', () => ({
     if (!old || deps.some((d, j) => d !== old.deps?.[j])) h.slots[i] = { fn, deps };
     return h.slots[i].fn;
   },
+  useMemo(fn: () => unknown, deps: unknown[]) {
+    const i = h.cursor++;
+    const old = h.slots[i];
+    if (!old || deps.some((d, j) => d !== old.deps?.[j])) h.slots[i] = { value: fn(), deps };
+    return h.slots[i].value;
+  },
   useEffect(fn: () => (() => void) | undefined, deps: unknown[]) {
     const i = h.cursor++;
     const old = h.slots[i];

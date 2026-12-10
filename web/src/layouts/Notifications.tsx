@@ -16,6 +16,20 @@ import InitialSkeleton from '@/components/initial-skeleton';
 import { useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
+const notificationDateTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+const notificationTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 export default function Notifications({
   realtime,
   session,
@@ -44,7 +58,7 @@ export default function Notifications({
     setLoading(true);
     try {
       const response = await listNotifications(controller.signal);
-      const value = parseNotificationEvent(JSON.stringify(response), true);
+      const value = parseNotificationEvent(response, true);
       if (version === updateVersion.current) {
         setItems(value.items);
         setLoaded(true);
@@ -79,7 +93,7 @@ export default function Notifications({
       return;
     }
     if (!realtime || (event.type !== 'snapshot' && event.type !== 'notifications')) return;
-    const receive = (data: string, snapshot: boolean) => {
+    const receive = (data: unknown, snapshot: boolean) => {
       try {
         const value = parseNotificationEvent(data, snapshot);
         if (snapshot) {
@@ -174,7 +188,7 @@ export default function Notifications({
       notifications={items.map((item) => ({
         id: item.id,
         title: item.title ?? '节点离线',
-        description: `${item.message}\n${new Date(item.created_at).toLocaleString('zh-CN')}`,
+        description: `${item.message}\n${notificationDateTimeFormat.format(new Date(item.created_at))}`,
         action: item.node_id ? (
           <Link
             className="text-sm font-medium text-accent"
@@ -184,10 +198,7 @@ export default function Notifications({
             查看节点{item.node_name ? ` ${item.node_name}` : ''}
           </Link>
         ) : undefined,
-        time: new Date(item.created_at).toLocaleTimeString('zh-CN', {
-          hour: '2-digit',
-          minute: '2-digit',
-        }),
+        time: notificationTimeFormat.format(new Date(item.created_at)),
         read: item.read,
         tone: item.event_kind === 'recovery' ? 'success' : 'warning',
       }))}

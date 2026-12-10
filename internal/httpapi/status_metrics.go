@@ -182,118 +182,109 @@ func newStatusNodeSource(entry inventory.PublishedNode, data inventory.StatusNod
 	return statusNodeSource{base: out, probes: data.Probes, history: history, displayTargets: displayTargets}
 }
 
-func (a *api) projectStatusNode(source statusNodeSource) (StatusNode, error) {
+func projectStatusNode(source statusNodeSource, snapshot monitoring.LiveSnapshot) StatusNode {
 	out := source.base
 	var batch *v1.TelemetryTCPProbeBatch
-	if a.Gateway != nil {
-		snapshot, err := a.Gateway.ReadMetrics(out.ID, monitoring.Cursor{}, false)
-		if err != nil {
-			return out, err
+	if t := snapshot.Telemetry; t != nil {
+		if d := t.DailyTraffic; d != nil {
+			out.Daily = &StatusDailyTraffic{
+				DayStart: d.DayStart, DayEnd: d.DayEnd,
+				RXBytes: d.RXBytes, TXBytes: d.TXBytes,
+				SampledAt: d.SampledAt, Quality: d.Quality,
+			}
 		}
-		if t := snapshot.Telemetry; t != nil {
-			if d := t.DailyTraffic; d != nil {
-				out.Daily = &StatusDailyTraffic{
-					DayStart: d.DayStart, DayEnd: d.DayEnd,
-					RXBytes: d.RXBytes, TXBytes: d.TXBytes,
-					SampledAt: d.SampledAt, Quality: d.Quality,
+		if ip := t.PublicIP; ip != nil && (out.IPAt == nil || !ip.SampledAt.Before(*out.IPAt)) {
+			out.IPv4, out.IPv6, out.IPAt = ip.Ipv4 != "", ip.Ipv6 != "", &ip.SampledAt
+		}
+		if f := t.Fast; f != nil {
+			summary := monitoring.Summarize(snapshot.Snapshot)
+			fast := &StatusFast{SampledAt: f.SampledAt, ExpiresAt: summary.ExpiresAt, CPU: summary.CPU}
+			if summary.Memory != nil {
+				fast.RAMUsed, fast.RAMTotal = f.RamUsed, f.RamTotal
+			}
+			if !slices.Contains(f.Errors, "memory_unavailable") {
+				fast.SwapUsed, fast.SwapTotal = f.SwapUsed, f.SwapTotal
+			}
+			if !slices.Contains(f.Errors, "sockets_unavailable") {
+				fast.TCPInuse, fast.UDPInuse = f.TcpInuse, f.UdpInuse
+			}
+			if len(f.Interfaces) > 0 {
+				fast.RX, fast.TX = new(float64), new(float64)
+				for _, nic := range f.Interfaces {
+					if nic == nil {
+						fast.RX, fast.TX = nil, nil
+						break
+					}
+					if nic.RXBytesPerSecond == nil {
+						fast.RX = nil
+					} else if fast.RX != nil {
+						*fast.RX += *nic.RXBytesPerSecond
+					}
+					if nic.TXBytesPerSecond == nil {
+						fast.TX = nil
+					} else if fast.TX != nil {
+						*fast.TX += *nic.TXBytesPerSecond
+					}
 				}
 			}
-			if ip := t.PublicIP; ip != nil && (out.IPAt == nil || !ip.SampledAt.Before(*out.IPAt)) {
-				out.IPv4, out.IPv6, out.IPAt = ip.Ipv4 != "", ip.Ipv6 != "", &ip.SampledAt
-			}
-			if f := t.Fast; f != nil {
-				summary := monitoring.Summarize(snapshot.Snapshot)
-				fast := &StatusFast{SampledAt: f.SampledAt, ExpiresAt: summary.ExpiresAt, CPU: summary.CPU}
-				if summary.Memory != nil {
-					fast.RAMUsed, fast.RAMTotal = f.RamUsed, f.RamTotal
-				}
-				if !slices.Contains(f.Errors, "memory_unavailable") {
-					fast.SwapUsed, fast.SwapTotal = f.SwapUsed, f.SwapTotal
-				}
-				if !slices.Contains(f.Errors, "sockets_unavailable") {
-					fast.TCPInuse, fast.UDPInuse = f.TcpInuse, f.UdpInuse
-				}
-				if len(f.Interfaces) > 0 {
-					fast.RX, fast.TX = new(float64), new(float64)
-					for _, nic := range f.Interfaces {
-						if nic == nil {
-							fast.RX, fast.TX = nil, nil
-							break
-						}
-						if nic.RXBytesPerSecond == nil {
-							fast.RX = nil
-						} else if fast.RX != nil {
-							*fast.RX += *nic.RXBytesPerSecond
-						}
-						if nic.TXBytesPerSecond == nil {
-							fast.TX = nil
-						} else if fast.TX != nil {
-							*fast.TX += *nic.TXBytesPerSecond
-						}
-					}
-				}
-				if t.Settings != nil {
-					fast.BillingMode = "both"
-					quota := "0"
-					fast.Quota = &quota
-					if tr := t.Settings.Traffic; tr != nil {
-						fast.BillingMode, fast.Quota = tr.BillingMode, &tr.QuotaBytes
-					}
-				}
-				if tr := f.Traffic; tr != nil && !slices.Contains(f.Errors, "traffic_unavailable") {
-					fast.PeriodStart = &tr.MonthStart
-					fast.PeriodEnd = &tr.PeriodEnd
-					fast.TrafficQuality = slices.Clone(tr.Quality)
-					if len(tr.Quality) == 0 {
-						fast.PeriodRX, fast.PeriodTX = tr.RXBytes, tr.TXBytes
-					}
-				}
-				out.Fast = fast
-			}
-			if f := t.Full; f != nil {
-				full := &StatusFull{
-					SampledAt: f.SampledAt, ExpiresAt: t.FullExpiresAt, Stale: t.FullStale,
-					Load1: f.Load1, Load5: f.Load5, Load15: f.Load15,
-					DiskUsed: f.DiskUsed, DiskAvailable: f.DiskAvailable, DiskTotal: f.DiskTotal,
-				}
-				if !slices.Contains(f.Errors, "processes_unavailable") {
-					full.Processes = f.Processes
-				}
-				if f.DiskIo != nil && !slices.Contains(f.Errors, "disk_io_unavailable") {
-					quality := slices.Clone(f.DiskIo.Quality)
-					if quality == nil {
-						quality = []string{}
-					}
-					full.DiskIO = &StatusDiskIO{
-						ReadBytesPerSecond:  f.DiskIo.ReadBytesPerSecond,
-						WriteBytesPerSecond: f.DiskIo.WriteBytesPerSecond,
-						ReadIops:            f.DiskIo.ReadIops,
-						WriteIops:           f.DiskIo.WriteIops,
-						AwaitMs:             f.DiskIo.AwaitMs,
-						UtilPercent:         f.DiskIo.UtilPercent,
-						Quality:             quality,
-					}
-				}
-				out.Full = full
-				batch = f.TcpProbes
-				if f.OSName != "" {
-					out.OS = f.OSName
+			if t.Settings != nil {
+				fast.BillingMode = "both"
+				quota := "0"
+				fast.Quota = &quota
+				if tr := t.Settings.Traffic; tr != nil {
+					fast.BillingMode, fast.Quota = tr.BillingMode, &tr.QuotaBytes
 				}
 			}
-			for _, p := range t.Points {
-				if p.Group == "fast" {
-					speed := StatusSpeed{At: p.At}
-					if v, ok := p.Values["rx_bytes_per_second"]; ok {
-						speed.RX = &v
-					}
-					if v, ok := p.Values["tx_bytes_per_second"]; ok {
-						speed.TX = &v
-					}
-					out.Speeds = append(out.Speeds, speed)
+			if tr := f.Traffic; tr != nil && !slices.Contains(f.Errors, "traffic_unavailable") {
+				fast.PeriodStart = &tr.MonthStart
+				fast.PeriodEnd = &tr.PeriodEnd
+				fast.TrafficQuality = slices.Clone(tr.Quality)
+				if len(tr.Quality) == 0 {
+					fast.PeriodRX, fast.PeriodTX = tr.RXBytes, tr.TXBytes
 				}
 			}
-			if len(out.Speeds) > 20 {
-				out.Speeds = out.Speeds[len(out.Speeds)-20:]
+			out.Fast = fast
+		}
+		if f := t.Full; f != nil {
+			full := &StatusFull{
+				SampledAt: f.SampledAt, ExpiresAt: t.FullExpiresAt, Stale: t.FullStale,
+				Load1: f.Load1, Load5: f.Load5, Load15: f.Load15,
+				DiskUsed: f.DiskUsed, DiskAvailable: f.DiskAvailable, DiskTotal: f.DiskTotal,
+			}
+			if !slices.Contains(f.Errors, "processes_unavailable") {
+				full.Processes = f.Processes
+			}
+			if f.DiskIo != nil && !slices.Contains(f.Errors, "disk_io_unavailable") {
+				quality := slices.Clone(f.DiskIo.Quality)
+				if quality == nil {
+					quality = []string{}
+				}
+				full.DiskIO = &StatusDiskIO{
+					ReadBytesPerSecond:  f.DiskIo.ReadBytesPerSecond,
+					WriteBytesPerSecond: f.DiskIo.WriteBytesPerSecond,
+					ReadIops:            f.DiskIo.ReadIops,
+					WriteIops:           f.DiskIo.WriteIops,
+					AwaitMs:             f.DiskIo.AwaitMs,
+					UtilPercent:         f.DiskIo.UtilPercent,
+					Quality:             quality,
+				}
+			}
+			out.Full = full
+			batch = f.TcpProbes
+			if f.OSName != "" {
+				out.OS = f.OSName
+			}
+		}
+		for _, p := range t.Points {
+			if p.Group == "fast" {
+				speed := StatusSpeed{At: p.At}
+				if v, ok := p.Values["rx_bytes_per_second"]; ok {
+					speed.RX = &v
+				}
+				if v, ok := p.Values["tx_bytes_per_second"]; ok {
+					speed.TX = &v
+				}
+				out.Speeds = append(out.Speeds, speed)
 			}
 		}
 	}
@@ -307,5 +298,5 @@ func (a *api) projectStatusNode(source statusNodeSource) (StatusNode, error) {
 		}
 	}
 
-	return out, nil
+	return out
 }

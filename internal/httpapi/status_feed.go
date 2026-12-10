@@ -74,11 +74,16 @@ func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub in
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]string, len(sources))
 	for i, source := range sources {
-		node, err := a.projectStatusNode(source)
-		if err != nil {
-			return nil, err
-		}
+		ids[i] = source.base.ID
+	}
+	metrics, err := a.statusMetrics(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, source := range sources {
+		node := projectStatusNode(source, metrics[source.base.ID])
 		f.nodes[node.ID] = &statusStreamNode{source: source, index: i}
 		f.page.Nodes = append(f.page.Nodes, node)
 	}
@@ -86,6 +91,13 @@ func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub in
 		return nil, err
 	}
 	return f, nil
+}
+
+func (a *api) statusMetrics(ctx context.Context, ids []string) (map[string]monitoring.LiveSnapshot, error) {
+	if a.Gateway == nil {
+		return nil, nil
+	}
+	return a.Gateway.ReadStatusMetrics(ctx, ids)
 }
 
 func (a *api) statusSources(ctx context.Context, repo statusRepository, entries []inventory.PublishedNode, now time.Time, displayTargets []string, showBilling bool) ([]statusNodeSource, error) {

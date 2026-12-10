@@ -21,7 +21,7 @@ func (s *statusTrendStream) attach(ctx context.Context, a *api, node string, fra
 	if a.Gateway == nil {
 		return nil
 	}
-	value, err := a.Gateway.ReadMetrics(node, s.cursor, false)
+	value, err := a.Gateway.ReadTrendSamples(node, s.cursor)
 	if err != nil {
 		return err
 	}

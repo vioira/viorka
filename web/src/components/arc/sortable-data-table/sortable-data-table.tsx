@@ -194,11 +194,14 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
   const hasSubtitle = mobileRoles.includes("subtitle");
   const hasStatus = mobileRoles.includes("status");
   const hasBodyFields = mobileRoles.some(role => role === "meta" || role === "wide");
-  const getRowKey = (row: T) => String(typeof rowKey === "function" ? rowKey(row) : row[rowKey]);
-  const keys = sortedRows.map(getRowKey);
-  const order = keys.join("\u0000");
-  const selectedCount = keys.filter(key => selection.has(key)).length;
+  const keys = useMemo(
+    () => sortedRows.map(row => String(typeof rowKey === "function" ? rowKey(row) : row[rowKey])),
+    [sortedRows, rowKey],
+  );
+  const order = useMemo(() => keys.join("\u0000"), [keys]);
+  const selectedCount = useMemo(() => keys.filter(key => selection.has(key)).length, [keys, selection]);
   const allSelected = keys.length > 0 && selectedCount === keys.length;
+  const animateRows = !reduced && sortedRows.length <= 40;
   const hasRows = rows.length > 0;
   const empty = !hasRows && !showSkeleton;
 
@@ -360,7 +363,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
         <tbody role="rowgroup" aria-busy={busy}>{hasRows ? sortedRows.map((row, index) => {
           const key = keys[index]!;
           const selected = selectable && selection.has(key);
-          return <motion.tr key={key} role="row" layout={reduced ? false : "position"} layoutDependency={order} transition={motionTokens.spring.smooth} data-selected={selected || undefined} onClick={event => handleRowClick(event, row, key)} onMouseDown={event => { if (selectable && event.shiftKey && (!onRowClickProp || (event.target as HTMLElement).closest("[data-select-cell]"))) event.preventDefault(); }}>
+          return <motion.tr key={key} role="row" layout={animateRows ? "position" : false} layoutDependency={animateRows ? order : undefined} transition={motionTokens.spring.smooth} data-selected={selected || undefined} onClick={event => handleRowClick(event, row, key)} onMouseDown={event => { if (selectable && event.shiftKey && (!onRowClickProp || (event.target as HTMLElement).closest("[data-select-cell]"))) event.preventDefault(); }}>
             {selectable ? <td role="cell" data-select-cell="" className={styles.selectCell}><SelectBox checked={selected} label={`Select ${String(row[columns[0]?.key as string] ?? key)}`} nav="row" reduced={reduced} onToggle={extend => toggleRow(key, extend)} /></td> : null}
             {columns.map((column, columnIndex) => <td key={column.key} role="cell" data-label={column.label} data-primary={columnIndex === 0 || undefined} data-mobile-role={mobileRoles[columnIndex]} data-sorted={sort?.key === column.key || undefined} data-numeric={numeric.has(column.key) || undefined}>{column.render ? column.render(row[column.key], row) : String(row[column.key] ?? "–")}</td>)}
           </motion.tr>;

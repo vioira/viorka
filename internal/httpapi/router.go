@@ -67,6 +67,7 @@ type api struct {
 	turnstileClient *http.Client
 	probeSlots      chan struct{}
 	status          statusCache
+	overviewCache   overviewLiveCache
 	Dependencies
 	originMu           sync.RWMutex
 	limitMu            sync.Mutex

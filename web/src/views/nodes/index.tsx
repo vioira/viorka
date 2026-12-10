@@ -1,5 +1,5 @@
 import { CheckSquare, Ellipsis, Globe, ListFilter, RefreshCw, Server, Tag } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { Button } from '@/components/arc/button/button';
@@ -15,6 +15,7 @@ import {
 } from '@/components/node-classification';
 import NodeInventory from '@/components/node-inventory';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
+import { useSharedClock } from '@/hooks/use-clock';
 import { type ListedNode, useNodes } from '@/hooks/use-nodes';
 import NodeFilterBar from './components/NodeFilterBar';
 import NodeGroupedList from './components/NodeGroupedList';
@@ -49,15 +50,14 @@ export default function NodesPage() {
   const [batchMode, setBatchMode] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
-  const [now, setNow] = useState(0);
-
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 60000);
-    return () => window.clearInterval(timer);
-  }, []);
+  const now = useSharedClock(60_000);
 
   const filters = useMemo(() => parseNodeFilters(searchParams), [searchParams]);
+  const deferredQuery = useDeferredValue(filters.query);
+  const deferredFilters = useMemo(
+    () => (deferredQuery === filters.query ? filters : { ...filters, query: deferredQuery }),
+    [filters, deferredQuery],
+  );
 
   const updateFilters = useCallback(
     (next: NodeFilterState) => {
@@ -79,11 +79,11 @@ export default function NodesPage() {
   const filteredNodes = useMemo(
     () =>
       sortNodes(
-        data.nodes.filter((node) => matchesNodeFilters(node, filters, now)),
-        filters.sort,
+        data.nodes.filter((node) => matchesNodeFilters(node, deferredFilters, now)),
+        deferredFilters.sort,
         now,
       ),
-    [data.nodes, filters, now],
+    [data.nodes, deferredFilters, now],
   );
 
   const active = hasActiveNodeFilters(filters);

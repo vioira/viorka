@@ -73,6 +73,26 @@ export default function NodeFilterBar({
   const [tagSearch, setTagSearch] = useState('');
   const [mobileOpen, setMobileOpen] = useState(false);
 
+  const [localQuery, setLocalQuery] = useState(filters.query);
+  const latestFiltersRef = useRef(filters);
+  const latestOnChangeRef = useRef(onChange);
+  latestFiltersRef.current = filters;
+  latestOnChangeRef.current = onChange;
+
+  useEffect(() => {
+    setLocalQuery(filters.query);
+  }, [filters.query]);
+
+  useEffect(() => {
+    if (localQuery === latestFiltersRef.current.query) return;
+    const timer = window.setTimeout(() => {
+      if (localQuery !== latestFiltersRef.current.query) {
+        latestOnChangeRef.current({ ...latestFiltersRef.current, query: localQuery });
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [localQuery]);
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== '/' || disabled) return;
@@ -232,8 +252,8 @@ export default function NodeFilterBar({
             disabled={disabled}
             label="搜索节点"
             placeholder="节点名称、ID、IP、地区或分组标签（按 / 聚焦）"
-            value={filters.query}
-            onValueChange={(query) => onChange({ ...filters, query })}
+            value={localQuery}
+            onValueChange={setLocalQuery}
           />
         </div>
 

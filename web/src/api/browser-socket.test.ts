@@ -104,10 +104,13 @@ it('shares change subscriptions, restores them on reconnect and removes the last
   expect(first.sent.at(-1)?.changes).toEqual([]);
   const changes = [{ kind: 'history', node_id: 'n' }];
   const removeA = client.subscribeChanges(changes);
+  await Promise.resolve();
   const count = first.sent.length;
   const removeB = client.subscribeChanges(changes);
+  await Promise.resolve();
   expect(first.sent).toHaveLength(count);
   removeA();
+  await Promise.resolve();
   expect(first.sent).toHaveLength(count);
   first.close(1006);
   await vi.advanceTimersByTimeAsync(2000);
@@ -115,6 +118,7 @@ it('shares change subscriptions, restores them on reconnect and removes the last
   second.ready();
   expect(second.sent.at(-1)?.changes).toEqual(changes);
   removeB();
+  await Promise.resolve();
   expect(second.sent.at(-1)?.changes).toEqual([]);
 });
 
@@ -126,6 +130,7 @@ it('restores TCP history subscriptions and rejects obsolete generations', async 
   const old = client.setTCPHistory('n', '1h');
   const current = client.setTCPHistory('n', '6h');
   client.clearTCPHistory(old);
+  await Promise.resolve();
   expect(first.sent.at(-1)?.tcp_history).toEqual({ node: 'n', range: '6h', generation: current });
   first.frame({ type: 'event', event: 'tcp_history', generation: old, data: {} });
   first.frame({ type: 'event', event: 'tcp_history', generation: current, data: {} });
@@ -139,6 +144,7 @@ it('restores TCP history subscriptions and rejects obsolete generations', async 
     generation: current,
   });
   client.clearTCPHistory(current);
+  await Promise.resolve();
   expect(Socket.all[1].sent.at(-1)?.tcp_history).toBeUndefined();
 });
 
@@ -150,6 +156,7 @@ it('keeps overview stats across range changes and restores only the latest subsc
   first.ready();
   const old = first.sent.at(-1)?.overview as { generation: number; traffic_generation: number };
   client.setOverview('month', 'UTC');
+  await Promise.resolve();
   const current = first.sent.at(-1)?.overview as typeof old;
   expect(current.generation).toBe(old.generation);
   expect(current.traffic_generation).not.toBe(old.traffic_generation);
@@ -168,13 +175,14 @@ it('keeps overview stats across range changes and restores only the latest subsc
   second.ready();
   expect(second.sent.at(-1)?.overview).toEqual(current);
   client.clearOverview();
+  await Promise.resolve();
   expect(second.sent.at(-1)?.overview).toBeUndefined();
   receive.mockClear();
   second.frame({ type: 'event', event: 'overview', generation: old.generation });
   expect(receive).not.toHaveBeenCalled();
 });
 
-it('switches task pages without resubscribing the summary and ignores late frames', () => {
+it('switches task pages without resubscribing the summary and ignores late frames', async () => {
   const socket = Socket.all[0];
   socket.ready();
   const summary = vi.fn(),
@@ -182,9 +190,11 @@ it('switches task pages without resubscribing the summary and ignores late frame
     next = vi.fn();
   client.subscribeView('task_summary', {}, summary);
   const remove = client.subscribeView('task_page', { state: 'all', after: '' }, old);
+  await Promise.resolve();
   const views = socket.sent.at(-1)?.views as Record<string, { generation: number }>;
   remove();
   client.subscribeView('task_page', { state: 'queued', after: 'a' }, next);
+  await Promise.resolve();
   const current = socket.sent.at(-1)?.views as typeof views;
   expect(current.task_summary).toEqual(views.task_summary);
   socket.frame({
@@ -203,4 +213,24 @@ it('switches task pages without resubscribing the summary and ignores late frame
   expect(next.mock.calls[0][0].data.items).toEqual(['current']);
   expect(old).not.toHaveBeenCalled();
   expect(summary).not.toHaveBeenCalled();
+});
+
+it('coalesces multiple subscription updates in the same microtask into one subscribe frame', async () => {
+  const socket = Socket.all[0];
+  socket.ready();
+  const before = socket.sent.length;
+  client.setContext('n1', true);
+  client.setEngine('e1');
+  client.setMetrics('node=n1&view=live');
+  client.subscribeChanges([{ kind: 'nodes', all: true }]);
+  expect(socket.sent).toHaveLength(before);
+  await Promise.resolve();
+  expect(socket.sent).toHaveLength(before + 1);
+  expect(socket.sent.at(-1)).toMatchObject({
+    type: 'subscribe',
+    node: 'n1',
+    engine: 'e1',
+    scope: 'node=n1&view=live',
+    changes: [{ kind: 'nodes', all: true }],
+  });
 });

@@ -58,3 +58,25 @@ func TestConcurrentPublishAndCleanup(t *testing.T) {
 		t.Fatal("subscriptions leaked")
 	}
 }
+
+func TestNodeVersionAdvancesBeforePublishingNodeChange(t *testing.T) {
+	h := New()
+	var observed uint64
+	s := h.Subscribe(func(Change) bool {
+		observed = h.NodeVersion()
+		return true
+	})
+	defer s.Close()
+	h.Publish(Change{Kind: "metrics", NodeID: "node"})
+	if observed != 0 {
+		t.Fatalf("metrics revision = %d, want 0", observed)
+	}
+	h.Publish(Change{Kind: "node", NodeID: "node"})
+	if observed != 1 {
+		t.Fatalf("node revision = %d, want 1", observed)
+	}
+	h.Publish(Change{Kind: "nodes", NodeID: "node"})
+	if observed != 2 {
+		t.Fatalf("node list revision = %d, want 2", observed)
+	}
+}

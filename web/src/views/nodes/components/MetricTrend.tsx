@@ -63,6 +63,46 @@ function MetricTrend({
 
 export default memo(MetricTrend);
 
+const sampleTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+});
+const sampleDateFormat = new Intl.DateTimeFormat('zh-CN', {
+  month: '2-digit',
+  day: '2-digit',
+});
+const sampleDateWithYearFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+});
+const historyAxisTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
+
+function sameSeries(left: MetricChart['series'], right: MetricChart['series']): boolean {
+  if (left === right) return true;
+  if (left.length !== right.length) return false;
+  for (let i = 0; i < left.length; i += 1) {
+    const a = left[i];
+    const b = right[i];
+    if (
+      !a ||
+      !b ||
+      a.key !== b.key ||
+      a.label !== b.label ||
+      a.color !== b.color ||
+      a.dash !== b.dash
+    )
+      return false;
+  }
+  return true;
+}
+
 export const MetricPlot = memo(
   function MetricPlot({
     chart,
@@ -94,20 +134,13 @@ export const MetricPlot = memo(
     const historyLabel = { mean: '采样平均值', peak: '采样峰值', latest: '最新值' }[
       data?.statistic ?? 'mean'
     ];
-    const sampleTime = new Intl.DateTimeFormat('zh-CN', {
-      hour: '2-digit',
-      minute: '2-digit',
-      second: '2-digit',
-      hourCycle: 'h23',
-    });
     const firstDate = new Date(points[0]?.at ?? 0);
     const lastDate = new Date(points.at(-1)?.at ?? 0);
     const spansDays = firstDate.toDateString() !== lastDate.toDateString();
-    const sampleDate = new Intl.DateTimeFormat('zh-CN', {
-      ...(firstDate.getFullYear() !== lastDate.getFullYear() ? { year: 'numeric' as const } : {}),
-      month: '2-digit',
-      day: '2-digit',
-    });
+    const sampleDate =
+      firstDate.getFullYear() !== lastDate.getFullYear()
+        ? sampleDateWithYearFormat
+        : sampleDateFormat;
     const shortHistoryLabel = {
       采样平均值: '均值',
       采样峰值: '峰值',
@@ -119,18 +152,12 @@ export const MetricPlot = memo(
       const end = new Date(start.getTime() + (data?.period_seconds ?? 30) * 1000);
       const showDate = spansDays || (!raw && start.toDateString() !== end.toDateString());
       const formatTime = (date: Date) =>
-        `${showDate ? `${sampleDate.format(date)} ` : ''}${sampleTime.format(date)}`;
+        `${showDate ? `${sampleDate.format(date)} ` : ''}${sampleTimeFormat.format(date)}`;
       return raw
         ? `${formatTime(start)}（实时）`
         : `${formatTime(start)}–${formatTime(end)}（${shortHistoryLabel}）`;
     };
-    const axisTime = realtime
-      ? sampleTime
-      : new Intl.DateTimeFormat('zh-CN', {
-          hour: '2-digit',
-          minute: '2-digit',
-          hourCycle: 'h23',
-        });
+    const axisTime = realtime ? sampleTimeFormat : historyAxisTimeFormat;
     if (loading && !data)
       return <InitialSkeleton label={`正在读取${chart.label}`} className="mt-4 min-h-[180px]" />;
     if (!points.length) {
@@ -184,5 +211,5 @@ export const MetricPlot = memo(
     previous.chart.key === next.chart.key &&
     previous.chart.label === next.chart.label &&
     previous.chart.unit === next.chart.unit &&
-    JSON.stringify(previous.chart.series) === JSON.stringify(next.chart.series),
+    sameSeries(previous.chart.series, next.chart.series),
 );

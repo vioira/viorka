@@ -1,4 +1,4 @@
-import { memo, useState } from 'react';
+import { memo, useMemo, useRef, useState } from 'react';
 import { nodeTime } from '@/api/nodes';
 import type { ProbeExtrema } from '@/api/tcp-probe-history';
 import type { TCPProbe } from '@/api/telemetry';
@@ -57,7 +57,7 @@ type ProbeSlot = {
   point?: Pick<TCPProbe, Metric>;
   extrema?: ProbeExtrema;
 };
-export function TCPProbeRow({
+export const TCPProbeRow = memo(function TCPProbeRow({
   name,
   ping,
   loss,
@@ -113,7 +113,7 @@ export function TCPProbeRow({
       })}
     </li>
   );
-}
+});
 // One interactive trigger per timeline; the individual samples are lightweight chart marks.
 const TimelineMarks = memo(function TimelineMarks({
   colors,
@@ -163,8 +163,14 @@ function Timeline({
   const [width, setWidth] = useState(0);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
+  const rectRef = useRef<{ left: number; width: number } | null>(null);
   const active = hovered || focused;
   const displayed = slots;
+  const colors = useMemo(
+    () =>
+      displayed.map(({ start, point }) => `${start}:${tone(point?.[metric], metric)}`).join(','),
+    [displayed, metric],
+  );
   const selectedIndex = displayed.findIndex((slot) => slot.start === selected);
   const index = selectedIndex < 0 ? displayed.length - 1 : selectedIndex;
   const slot = displayed[index];
@@ -174,11 +180,17 @@ function Timeline({
   const bucketLabel = `${nodeTime(new Date(bucket * 1000).toISOString())} 至 ${nodeTime(new Date(slot.end * 1000).toISOString())}`;
   const format = period >= 3600 ? dateTimeFormat : timeFormat;
   const timeLabel = `${format.format(bucket * 1000)} - ${format.format(slot.end * 1000)}`;
-  const selectAt = (event: React.PointerEvent<HTMLButtonElement>) => {
-    const rect = event.currentTarget.getBoundingClientRect();
-    setWidth(rect.width);
+  const selectAt = (event: React.PointerEvent<HTMLButtonElement>, refreshRect: boolean) => {
+    let rect = rectRef.current;
+    if (refreshRect || !rect?.width) {
+      const box = event.currentTarget.getBoundingClientRect();
+      rect = { left: box.left, width: box.width };
+      rectRef.current = rect;
+    }
+    if (!rect.width) return;
+    setWidth((prev) => (prev === rect.width ? prev : rect.width));
     setHovered(true);
-    setSelected(
+    const nextStart =
       displayed[
         Math.max(
           0,
@@ -187,8 +199,8 @@ function Timeline({
             Math.floor(((event.clientX - rect.left) / rect.width) * displayed.length),
           ),
         )
-      ].start,
-    );
+      ].start;
+    setSelected((prev) => (prev === nextStart ? prev : nextStart));
   };
   return (
     <div
@@ -221,10 +233,10 @@ function Timeline({
             setFocused(event.currentTarget.matches(':focus-visible'));
           }}
           onBlur={() => setFocused(false)}
-          onPointerEnter={selectAt}
+          onPointerEnter={(event) => selectAt(event, true)}
           onPointerLeave={() => setHovered(false)}
-          onPointerMove={selectAt}
-          onPointerDown={selectAt}
+          onPointerMove={(event) => selectAt(event, false)}
+          onPointerDown={(event) => selectAt(event, true)}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
               setHovered(false);
@@ -252,12 +264,7 @@ function Timeline({
           aria-label={`${name}，${bucketLabel}，${label} ${point ? valueText(point, metric) : '无数据'}${point && point[metric] >= 0 ? unit : ''}${range ? `，${range}` : ''}，左右方向键查看时间格`}
         />
       </Tooltip>
-      <TimelineMarks
-        selected={active ? index : undefined}
-        colors={displayed
-          .map(({ start, point }) => `${start}:${tone(point?.[metric], metric)}`)
-          .join(',')}
-      />
+      <TimelineMarks selected={active ? index : undefined} colors={colors} />
     </div>
   );
 }

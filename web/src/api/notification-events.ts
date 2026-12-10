@@ -5,8 +5,8 @@ export interface NotificationDelta {
   removed_ids: string[];
 }
 
-export function parseNotificationEvent(data: string, snapshot: boolean): NotificationDelta {
-  const value = JSON.parse(data);
+export function parseNotificationEvent(data: unknown, snapshot: boolean): NotificationDelta {
+  const value = typeof data === 'string' ? JSON.parse(data) : data;
   if (
     !value ||
     !Array.isArray(value.items) ||

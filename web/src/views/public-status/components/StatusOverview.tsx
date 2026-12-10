@@ -1,5 +1,5 @@
 import { Info } from 'lucide-react';
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useMemo, useState } from 'react';
 import type { StatusNode, StatusPage } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
@@ -241,23 +241,26 @@ export default function StatusOverview({
   const [group, setGroup] = useState<string | null>(null),
     [country, setCountry] = useState<string | null>(null),
     [sort, setSort] = useState('default');
-  const grouped = page.nodes.filter((n) => group === null || n.group === group),
-    countries = new Map<string, number>();
-  for (const n of grouped) countries.set(n.country, (countries.get(n.country) ?? 0) + 1);
-  const nodes = grouped.filter((n) => country === null || n.country === country);
-  const bandwidth = (n: StatusNode) =>
-    n.fast && Date.parse(n.fast.expires_at) > now && n.fast.rx != null && n.fast.tx != null
-      ? n.fast.rx + n.fast.tx
-      : -1;
-  if (sort === 'default') nodes.sort((a, b) => Number(b.online) - Number(a.online));
-  if (sort === 'name') nodes.sort((a, b) => a.alias.localeCompare(b.alias, 'zh-CN'));
-  if (sort === 'bandwidth') nodes.sort((a, b) => bandwidth(b) - bandwidth(a));
-  if (sort === 'expiry')
-    nodes.sort(
-      (a, b) =>
-        (a.expires ? Date.parse(a.expires) : Infinity) -
-        (b.expires ? Date.parse(b.expires) : Infinity),
-    );
+  const { countries, nodes } = useMemo(() => {
+    const grouped = page.nodes.filter((n) => group === null || n.group === group);
+    const nextCountries = new Map<string, number>();
+    for (const n of grouped) nextCountries.set(n.country, (nextCountries.get(n.country) ?? 0) + 1);
+    const nextNodes = grouped.filter((n) => country === null || n.country === country);
+    const bandwidth = (n: StatusNode) =>
+      n.fast && Date.parse(n.fast.expires_at) > now && n.fast.rx != null && n.fast.tx != null
+        ? n.fast.rx + n.fast.tx
+        : -1;
+    if (sort === 'default') nextNodes.sort((a, b) => Number(b.online) - Number(a.online));
+    if (sort === 'name') nextNodes.sort((a, b) => a.alias.localeCompare(b.alias, 'zh-CN'));
+    if (sort === 'bandwidth') nextNodes.sort((a, b) => bandwidth(b) - bandwidth(a));
+    if (sort === 'expiry')
+      nextNodes.sort(
+        (a, b) =>
+          (a.expires ? Date.parse(a.expires) : Infinity) -
+          (b.expires ? Date.parse(b.expires) : Infinity),
+      );
+    return { countries: nextCountries, nodes: nextNodes };
+  }, [page.nodes, group, country, sort, now]);
   if (page.nodes.length === 0) {
     return (
       <section className="v-card">

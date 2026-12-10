@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Outlet, useLoaderData, useLocation, useNavigate } from 'react-router';
 import { logout } from '@/api/auth';
 import { ApiError } from '@/api/client';
@@ -102,6 +102,11 @@ export default function AuthenticatedLayout() {
     }
   }
 
+  const outletContext = useMemo(
+    () => ({ ...session, panelSettings, settingsError, reloadSettings, updateSettings }),
+    [session, panelSettings, settingsError, reloadSettings],
+  );
+
   return (
     <RealtimeProvider
       csrf={session.csrf_token}
@@ -118,9 +123,7 @@ export default function AuthenticatedLayout() {
         pending={pending}
         onSignOut={signOut}
       >
-        <Outlet
-          context={{ ...session, panelSettings, settingsError, reloadSettings, updateSettings }}
-        />
+        <Outlet context={outletContext} />
       </PanelLayout>
     </RealtimeProvider>
   );

@@ -1,6 +1,5 @@
 import { Check, Copy, Eye, EyeOff, Link2, QrCode } from 'lucide-react';
 import { useState } from 'react';
-import QRCode from 'react-qr-code';
 import type { MemberPortal } from '@/api/members';
 import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
@@ -10,6 +9,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import QRCode from '@/components/lazy-qr-code';
 import SubscriptionImportButton from '@/components/subscription-import-button';
 import { clientFormatMeta, type PortalFormatKey } from '@/utils/subscription-import';
 import { maskSubscriptionUrl } from '../portal-utils';

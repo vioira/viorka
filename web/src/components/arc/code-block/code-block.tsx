@@ -1,6 +1,6 @@
 "use client";
 
-import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { ChevronDown, FileCode2 } from "lucide-react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
@@ -25,32 +25,45 @@ const literalPattern = /^(?:true|false|null|undefined|NaN|Infinity)$/;
 const typePattern = /^(?:Array|Boolean|Date|Error|Map|Number|Promise|Record|Set|String|ReactNode|HTMLElement|HTMLButtonElement|Event|unknown|never|void|any|boolean|number|string|object)$/;
 const tokenPattern = /\/\*[\s\S]*?\*\/|\/\/[^\n]*|<!--[\s\S]*?-->|`(?:\\.|[^`\\])*`|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\b\d+(?:\.\d+)?\b|\b[A-Za-z_$][\w$-]*\b|[{}[\]();,.<>:=+*/!?|&-]/g;
 
+const tomlTokenPattern = new RegExp(`#[^\\n]*|${tokenPattern.source}`, "g");
+
 function normaliseLanguage(language: string) {
   return language.toLowerCase().replace(/^\./, "");
 }
 
+function nextNonSpaceChar(source: string, start: number): string {
+  for (let i = start; i < source.length; i += 1) {
+    const code = source.charCodeAt(i);
+    if (code !== 32 && code !== 9 && code !== 10 && code !== 13) return source[i]!;
+  }
+  return "";
+}
+
 function tokenKind(value: string, source: string, index: number, language: string): TokenKind | undefined {
+  const end = index + value.length;
   if (language === "toml") {
     if (value.startsWith("#")) return "comment";
-    const before = source.slice(0, index).split("\n").at(-1) ?? "";
-    const after = source.slice(index + value.length);
-    if (/^\s*=/.test(after)) return "property";
-    if (/^\s*\[\[?[^\]]*$/.test(before) && !/^[\[\]]$/.test(value)) return "type";
+    if (nextNonSpaceChar(source, end) === "=") return "property";
+    const lineStart = source.lastIndexOf("\n", index - 1) + 1;
+    const beforeLine = source.slice(lineStart, index);
+    if (/^\s*\[\[?[^\]]*$/.test(beforeLine) && !/^[\[\]]$/.test(value)) return "type";
   }
   if (value.startsWith("//") || value.startsWith("/*") || value.startsWith("<!--")) return "comment";
   if (value.startsWith("\"") || value.startsWith("'") || value.startsWith("`")) {
-    return language === "json" && /^\s*:/.test(source.slice(index + value.length)) ? "property" : "string";
+    return language === "json" && nextNonSpaceChar(source, end) === ":" ? "property" : "string";
   }
   if (/^\d/.test(value)) return "number";
   if (keywordPattern.test(value) || literalPattern.test(value)) return "keyword";
   if (typePattern.test(value)) return "type";
   if (/^[{}[\]();,.<>:=+*/!?|&-]$/.test(value)) return "punctuation";
 
-  const before = source.slice(0, index);
-  const after = source.slice(index + value.length);
-  if ((language === "tsx" || language === "jsx" || language === "html" || language === "vue") && /<\/?$/.test(before)) return "tag";
-  if (/^\s*\(/.test(after) && language !== "json") return "function";
-  if ((language === "css" || language === "tsx" || language === "jsx") && /^\s*[:=]/.test(after)) return "property";
+  const isTagPrefix =
+    index > 0 &&
+    (source[index - 1] === "<" || (source[index - 1] === "/" && index > 1 && source[index - 2] === "<"));
+  if ((language === "tsx" || language === "jsx" || language === "html" || language === "vue") && isTagPrefix) return "tag";
+  const next = nextNonSpaceChar(source, end);
+  if (next === "(" && language !== "json") return "function";
+  if ((language === "css" || language === "tsx" || language === "jsx") && (next === ":" || next === "=")) return "property";
   return undefined;
 }
 
@@ -58,7 +71,7 @@ function highlight(code: string, language: string): ReactNode[] {
   const parts: ReactNode[] = [];
   let cursor = 0;
 
-  for (const match of code.matchAll(language === "toml" ? new RegExp("#[^\\n]*|" + tokenPattern.source, "g") : tokenPattern)) {
+  for (const match of code.matchAll(language === "toml" ? tomlTokenPattern : tokenPattern)) {
     const value = match[0];
     const index = match.index ?? 0;
     if (cursor < index) parts.push(code.slice(cursor, index));
@@ -149,6 +162,7 @@ export function CodeBlock({ code, filename, language = "tsx", maxLines }: CodeBl
     return () => observer.disconnect();
   }, [height, maxLines]);
   useLayoutEffect(() => { target.current = { open, reduced }; settleRef.current(false); }, [open, reduced]);
+  const highlighted = useMemo(() => highlight(code, displayLanguage), [code, displayLanguage]);
   const expandLabels = [`展开全部 ${lineCount} 行`, "收起配置"] as const;
 
   return (
@@ -164,7 +178,7 @@ export function CodeBlock({ code, filename, language = "tsx", maxLines }: CodeBl
       <motion.div className={styles.viewport} style={{ height }}>
         <pre ref={preRef} id={preId} className={styles.pre} tabIndex={0} aria-label="配置内容，可选择复制">
           <AnimatePresence initial={false} mode="popLayout">
-            <motion.code key={code} className={styles.code} initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, transition: textExit }} transition={reduced ? { duration: 0 } : textEnter}>{highlight(code, displayLanguage)}</motion.code>
+            <motion.code key={code} className={styles.code} initial={reduced ? false : { opacity: 0, y: 4 }} animate={{ opacity: 1, y: 0 }} exit={reduced ? { opacity: 0, transition: { duration: 0 } } : { opacity: 0, transition: textExit }} transition={reduced ? { duration: 0 } : textEnter}>{highlighted}</motion.code>
           </AnimatePresence>
         </pre>
       </motion.div>

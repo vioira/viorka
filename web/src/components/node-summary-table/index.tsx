@@ -1,5 +1,5 @@
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Folder, Globe } from 'lucide-react';
-import { type ReactNode, useContext, useId, useState } from 'react';
+import { memo, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import { nodeTime } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
@@ -252,7 +252,7 @@ function CategoryPill({
   );
 }
 
-function NodeCard({
+const NodeCard = memo(function NodeCard({
   node,
   probeRows,
   selectable,
@@ -806,7 +806,7 @@ function NodeCard({
       </div>
     </article>
   );
-}
+});
 
 export default function NodeSummaryTable({
   nodes,
@@ -856,14 +856,16 @@ export default function NodeSummaryTable({
   );
   const selectedSet = new Set(selectedKeys ?? []);
   const batchActive = batchMode || selectedSet.size > 0;
+  const selectionRef = useRef({ selectedKeys, onSelectionChange });
+  selectionRef.current = { selectedKeys, onSelectionChange };
 
-  function toggleSelect(nodeId: string) {
-    if (!onSelectionChange) return;
-    const next = selectedSet.has(nodeId)
-      ? (selectedKeys ?? []).filter((key) => key !== nodeId)
-      : [...(selectedKeys ?? []), nodeId];
-    onSelectionChange(next);
-  }
+  const toggleSelect = useCallback((nodeId: string) => {
+    const { selectedKeys: currentKeys, onSelectionChange: commit } = selectionRef.current;
+    if (!commit) return;
+    const list = currentKeys ?? [];
+    const next = list.includes(nodeId) ? list.filter((key) => key !== nodeId) : [...list, nodeId];
+    commit(next);
+  }, []);
 
   let content: ReactNode;
   if (!loaded && loading) {

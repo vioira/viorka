@@ -3,7 +3,9 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strconv"
+	"sync"
 	"time"
 
 	"github.com/vioira/viorka/internal/audit"
@@ -70,6 +72,14 @@ func (a *api) registerOverview(routes routeRegistry) {
 var overviewDays = map[string]int{"day": 1, "week": 7, "month": 30}
 
 func (a *api) readOverview(ctx context.Context, actor string) (inventory.Overview, error) {
+	result, err := a.readOverviewStats(ctx, actor)
+	if err == nil && a.Gateway != nil {
+		err = a.overviewLive(ctx, &result, time.Now())
+	}
+	return result, err
+}
+
+func (a *api) readOverviewStats(ctx context.Context, actor string) (inventory.Overview, error) {
 	repo, ok := a.Nodes.(overviewRepository)
 	if !ok {
 		return inventory.Overview{}, proxy.ErrUnavailable
@@ -84,41 +94,48 @@ func (a *api) readOverview(ctx context.Context, actor string) (inventory.Overvie
 	for i := range result.RecentAudit {
 		result.RecentAudit[i].ActionLabel = audit.ActionLabel(result.RecentAudit[i].Action)
 	}
-	if a.Gateway != nil {
-		if err = a.overviewLive(ctx, &result, time.Now()); err != nil {
-			return result, err
-		}
-	}
 	return result, nil
 }
 
 func (a *api) readOverviewTraffic(ctx context.Context, days int, loc *time.Location, now time.Time) (inventory.OverviewTraffic, error) {
+	result, err := a.readOverviewTrafficStats(ctx, days, loc, now)
+	if err == nil {
+		err = a.enrichOverviewTraffic(ctx, &result, now)
+	}
+	return result, err
+}
+
+func (a *api) readOverviewTrafficStats(ctx context.Context, days int, loc *time.Location, now time.Time) (inventory.OverviewTraffic, error) {
 	repo, ok := a.Nodes.(overviewRepository)
 	if !ok {
 		return inventory.OverviewTraffic{}, proxy.ErrUnavailable
 	}
-	result, err := repo.OverviewTraffic(ctx, days, loc, now)
-	if err != nil || len(result.TopNodes) == 0 {
-		return result, err
+	return repo.OverviewTraffic(ctx, days, loc, now)
+}
+
+func (a *api) enrichOverviewTraffic(ctx context.Context, result *inventory.OverviewTraffic, now time.Time) error {
+	if len(result.TopNodes) == 0 {
+		return nil
 	}
 	ids := make([]string, len(result.TopNodes))
 	for i, node := range result.TopNodes {
 		ids[i] = node.NodeID
 	}
 	var configured map[string]v1.TelemetryTrafficSettings
+	var err error
 	if settingsRepo, ok := a.Nodes.(interface {
 		TrafficSettingsForNodes(context.Context, []string) (map[string]v1.TelemetryTrafficSettings, error)
 	}); ok {
 		configured, err = settingsRepo.TrafficSettingsForNodes(ctx, ids)
 		if err != nil {
-			return result, err
+			return err
 		}
 	}
 	var values map[string]monitoring.OverviewMetric
 	if a.Gateway != nil {
 		values, err = a.Gateway.ReadOverviewMetrics(ctx, ids, now)
 		if err != nil {
-			return result, err
+			return err
 		}
 	}
 	for i := range result.TopNodes {
@@ -143,18 +160,98 @@ func (a *api) readOverviewTraffic(ctx context.Context, days int, loc *time.Locat
 			result.ScheduleChange(now, metric.PeriodEnd)
 		}
 	}
-	return result, nil
+	return nil
+}
+
+const overviewLiveInterval = 5 * time.Second
+
+// Only instance-wide telemetry and node quota warnings are shared. Actor-scoped
+// engine, certificate, and member data always come from the authorized stats read.
+type overviewLiveCache struct {
+	mu        sync.Mutex
+	building  chan struct{}
+	data      inventory.Overview
+	at, until time.Time
+	version   uint64
+}
+
+func (a *api) cachedOverviewLive(ctx context.Context, now, after time.Time) (inventory.Overview, time.Time, time.Time, error) {
+	c := &a.overviewCache
+	for {
+		c.mu.Lock()
+		version := a.Events.NodeVersion()
+		if c.version == version && now.Before(c.until) && c.at.After(after) {
+			data, at, until := c.data, c.at, c.until
+			c.mu.Unlock()
+			return data, at, until, nil
+		}
+		if ready := c.building; ready != nil {
+			c.mu.Unlock()
+			select {
+			case <-ready:
+				continue
+			case <-ctx.Done():
+				return inventory.Overview{}, time.Time{}, time.Time{}, ctx.Err()
+			}
+		}
+		c.building = make(chan struct{})
+		c.mu.Unlock()
+		data, err := a.readOverviewLive(ctx, now)
+		until := now.Add(overviewLiveInterval)
+		if expiry := data.NextChange; !expiry.IsZero() && expiry.Before(until) {
+			until = expiry
+		}
+		c.mu.Lock()
+		changed := version != a.Events.NodeVersion()
+		if err == nil && !changed {
+			c.data, c.at, c.until, c.version = data, now, until, version
+		}
+		close(c.building)
+		c.building = nil
+		c.mu.Unlock()
+		if err == nil && changed {
+			if err = ctx.Err(); err == nil {
+				continue
+			}
+		}
+		return data, now, until, err
+	}
+}
+
+func combineOverviewLive(out *inventory.Overview, live inventory.Overview, now time.Time) {
+	if out.Online > 0 || live.Throughput.ReportingNodes > 0 {
+		throughput := *live.Throughput
+		throughput.OnlineNodes = out.Online
+		out.Throughput = &throughput
+	}
+	out.ScheduleChange(now, live.NextChange)
+	if len(live.Attention) != 0 {
+		out.Attention = slices.Clone(out.Attention)
+		for _, item := range live.Attention {
+			out.AddAttention(item)
+		}
+	}
 }
 
 func (a *api) overviewLive(ctx context.Context, out *inventory.Overview, now time.Time) error {
-	throughput := inventory.OverviewThroughput{OnlineNodes: out.Online}
+	data, err := a.readOverviewLive(ctx, now)
+	if err == nil {
+		combineOverviewLive(out, data, now)
+	}
+	return err
+}
+
+func (a *api) readOverviewLive(ctx context.Context, now time.Time) (inventory.Overview, error) {
+	var out inventory.Overview
+	var throughput inventory.OverviewThroughput
+	out.Throughput = &throughput
 	var totalRX, totalTX float64
 	hasRX, hasTX := false, false
 	after := ""
 	for {
 		nodes, err := a.Nodes.OverviewLiveNodes(ctx, 100, after)
 		if err != nil {
-			return err
+			return out, err
 		}
 		if len(nodes) == 0 {
 			break
@@ -165,7 +262,7 @@ func (a *api) overviewLive(ctx context.Context, out *inventory.Overview, now tim
 		}
 		values, err := a.Gateway.ReadOverviewMetrics(ctx, ids, now)
 		if err != nil {
-			return err
+			return out, err
 		}
 		for _, n := range nodes {
 			metric := values[n.ID]
@@ -214,8 +311,5 @@ func (a *api) overviewLive(ctx context.Context, out *inventory.Overview, now tim
 	if hasTX {
 		throughput.TXBytesPerSecond = &totalTX
 	}
-	if throughput.OnlineNodes > 0 || throughput.ReportingNodes > 0 {
-		out.Throughput = &throughput
-	}
-	return nil
+	return out, nil
 }

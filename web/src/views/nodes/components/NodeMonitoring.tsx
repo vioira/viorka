@@ -1,7 +1,8 @@
 import { RefreshCw } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import type { MonitoringSnapshot } from '@/api/monitoring';
 import { Button } from '@/components/arc/button/button';
+import { useSharedClock } from '@/hooks/use-clock';
 import { metricCharts } from './metric-chart';
 import NodeMetricHistory, { type MetricRange } from './NodeMetricHistory';
 import TCPProbeQuality from './TCPProbeQuality';
@@ -24,13 +25,7 @@ export default function NodeMonitoring({
   snapshot?: MonitoringSnapshot;
   onRefresh: () => void;
 }) {
-  const [now, setNow] = useState(0);
-  useEffect(() => {
-    if (!active) return;
-    setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(clock);
-  }, [active]);
+  const now = useSharedClock(5000, active);
   const telemetry = snapshot?.telemetry;
   const control = snapshot?.telemetry_control;
   const charts = useMemo(

@@ -6,15 +6,23 @@ import type { ResourceChange } from '@/api/realtime';
 export type ServerEvent =
   | { type: 'ready' | 'disconnected' }
   | { type: 'change'; change: ResourceChange }
-  | { type: 'snapshot' | 'notifications'; data: string };
+  | { type: 'snapshot' | 'notifications'; data: unknown };
 export const SocketContext = createContext<BrowserSocket | null>(null);
 export type Listener = (event: ServerEvent) => void;
+export type SubscribeFn = (
+  listener: Listener,
+  changes: readonly ChangeSubscription[],
+) => () => void;
+
+const noopSubscribe: SubscribeFn = () => () => {};
+
+/** Stable subscription registrar that does not re-render consumers when connection status changes. */
+export const RealtimeSubscribeContext = createContext<SubscribeFn>(noopSubscribe);
+
 export const RealtimeContext = createContext({
   enabled: false,
   initialized: false,
   generation: 0,
   connected: false,
-  subscribe:
-    (_listener: Listener, _changes: readonly ChangeSubscription[]): (() => void) =>
-    () => {},
+  subscribe: noopSubscribe,
 });

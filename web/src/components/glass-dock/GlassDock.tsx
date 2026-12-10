@@ -6,6 +6,7 @@ import {
   type PointerEvent,
   type Ref,
   type RefObject,
+  useCallback,
   useLayoutEffect,
   useRef,
   useState,
@@ -52,24 +53,51 @@ export function GlassDock({
   const down = useRef<number | null>(null);
   const startY = useRef(0);
   const chose = useRef(false);
+  const centersRef = useRef<number[]>([]);
 
-  function at(clientX: number) {
+  const measureCenters = useCallback(() => {
+    const next: number[] = [];
+    bar.current?.querySelectorAll('.gdock-item').forEach((item) => {
+      const { left, width } = item.getBoundingClientRect();
+      next.push(left + width / 2);
+    });
+    centersRef.current = next;
+    return next;
+  }, []);
+
+  useLayoutEffect(() => {
+    void items.length;
+    const nav = bar.current;
+    if (!nav) return;
+    measureCenters();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(() => {
+      measureCenters();
+    });
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [items.length, measureCenters]);
+
+  function at(clientX: number, refresh = false) {
+    const centers =
+      refresh || centersRef.current.length !== items.length ? measureCenters() : centersRef.current;
     let best: number | null = null;
     let gap = Infinity;
-    bar.current?.querySelectorAll('.gdock-item').forEach((item, i) => {
-      const { left, width } = item.getBoundingClientRect();
-      const distance = Math.abs(clientX - (left + width / 2));
+    for (let i = 0; i < centers.length; i += 1) {
+      const center = centers[i];
+      if (center === undefined) continue;
+      const distance = Math.abs(clientX - center);
       if (distance < gap) {
         best = i;
         gap = distance;
       }
-    });
+    }
     return best;
   }
 
-  function track(event: PointerEvent<HTMLElement>) {
+  function track(event: PointerEvent<HTMLElement>, refresh = false) {
     if (event.pointerType !== 'mouse' && down.current !== event.pointerId) return;
-    setHover(at(event.clientX));
+    setHover(at(event.clientX, refresh));
   }
 
   return (
@@ -77,14 +105,17 @@ export function GlassDock({
       className={className ? `gdock ${className}` : 'gdock'}
       aria-label={ariaLabel}
       ref={bar}
+      onPointerEnter={() => {
+        measureCenters();
+      }}
       onPointerDownCapture={(event) => {
         if (!event.isPrimary || event.button !== 0) return;
         down.current = event.pointerId;
         startY.current = event.clientY;
         chose.current = false;
-        track(event);
+        track(event, true);
       }}
-      onPointerMoveCapture={track}
+      onPointerMoveCapture={(event) => track(event)}
       onPointerUpCapture={(event) => {
         if (down.current !== event.pointerId) return;
         down.current = null;

@@ -178,7 +178,41 @@ function Quality({ line, now }: { line: ProbeLine; now: number }) {
     />
   );
 }
-export default function NodeCard({
+function samePublicNodeCard(
+  prev: {
+    node: StatusNode;
+    now: number;
+    snapshotAt: string;
+    link?: boolean;
+    showBilling?: boolean;
+  },
+  next: {
+    node: StatusNode;
+    now: number;
+    snapshotAt: string;
+    link?: boolean;
+    showBilling?: boolean;
+  },
+): boolean {
+  if (prev.node !== next.node) return false;
+  if (prev.showBilling !== next.showBilling || prev.link !== next.link) return false;
+  const prevStale = Boolean(prev.node.fast && Date.parse(prev.node.fast.expires_at) <= prev.now);
+  const nextStale = Boolean(next.node.fast && Date.parse(next.node.fast.expires_at) <= next.now);
+  if (prevStale !== nextStale) return false;
+  if (periodUsage(prev.node.fast, prev.now) !== periodUsage(next.node.fast, next.now)) return false;
+  if (renew(prev.node.expires, prev.now) !== renew(next.node.expires, next.now)) return false;
+  if (next.node.lines.length > 0 && prev.snapshotAt !== next.snapshotAt) {
+    const periodMs = statusProbePeriod * 1000;
+    if (
+      Math.floor(Date.parse(prev.snapshotAt) / periodMs) !==
+      Math.floor(Date.parse(next.snapshotAt) / periodMs)
+    )
+      return false;
+  }
+  return true;
+}
+
+const NodeCard = memo(function NodeCard({
   node: n,
   showBilling = true,
   now,
@@ -423,4 +457,6 @@ export default function NodeCard({
       </footer>
     </article>
   );
-}
+}, samePublicNodeCard);
+
+export default NodeCard;

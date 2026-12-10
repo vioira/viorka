@@ -64,25 +64,45 @@ export default function NodeStatusDetail({
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [focus, setFocus] = useState<'all' | 'network' | 'system'>('all');
-  const [result, setResult] = useState<{ range: StatusHistoryRange; data: StatusHistory } | null>(
-    null,
-  );
+  const [historyCache, setHistoryCache] = useState<{
+    nodeId: string;
+    byRange: Partial<Record<StatusHistoryRange, StatusHistory>>;
+  }>(() => ({ nodeId: node.id, byRange: {} }));
   const [, error] = useToastFeedback('error', 'status-history');
+
+  const cachedHistory =
+    historyCache.nodeId === node.id && range !== 'live'
+      ? (historyCache.byRange[range] ?? null)
+      : null;
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry triggers an explicit re-fetch and cancels its predecessor.
   useEffect(() => {
     if (range === 'live') return;
+    if (retry === 0 && cachedHistory) {
+      setLoading(false);
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     readHistory(node.id, range, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
-        setResult({ range, data });
+        setHistoryCache((prev) => ({
+          nodeId: node.id,
+          byRange: prev.nodeId === node.id ? { ...prev.byRange, [range]: data } : { [range]: data },
+        }));
         error('');
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
-        if (cause instanceof ApiError && cause.status === 404) setResult(null);
+        if (cause instanceof ApiError && cause.status === 404) {
+          setHistoryCache((prev) => {
+            if (prev.nodeId !== node.id) return { nodeId: node.id, byRange: {} };
+            const next = { ...prev.byRange };
+            delete next[range];
+            return { nodeId: node.id, byRange: next };
+          });
+        }
         error(cause instanceof Error ? cause.message : '历史指标读取失败，请重试。');
       })
       .finally(() => {
@@ -91,7 +111,7 @@ export default function NodeStatusDetail({
     return () => controller.abort();
   }, [node.id, range, retry, error]);
 
-  const activeHistory = result?.range === range ? result.data : null;
+  const activeHistory = cachedHistory;
   const paused = live ? frozen : null;
   const trends = live ? (paused?.trends ?? node.metric_trends) : activeHistory?.charts;
   const currentCharts = useMemo(() => statusMetricCharts(node, now), [node, now]);

@@ -3,7 +3,8 @@ package monitoring
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -22,10 +23,10 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cache.commit(batch.NodeID, next)
+		cache.commit(batch.NodeID, next, batch.Fast[0].SampledAt)
 	}
 	now := start.Add(604 * time.Second)
-	live, err := cache.get(batch.NodeID, now, Cursor{}, false, false)
+	live, err := cache.entries[batch.NodeID].project(now, Cursor{}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,7 +34,7 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 		t.Fatalf("live bounds seq=%d points=%d", live.Sequence, len(live.Points))
 	}
 	generation := live.Generation
-	summary, err := cache.get(batch.NodeID, now, Cursor{}, false, true)
+	summary, err := cache.entries[batch.NodeID].project(now, Cursor{}, false, true, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -45,14 +46,14 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	}
 	live.Points[0].Values["cpu_percent"] = 99
 	live.Fast.Interfaces[0].Name = "mutated"
-	again, err := cache.get(batch.NodeID, now, Cursor{Generation: generation, Sequence: 605}, false, false)
+	again, err := cache.entries[batch.NodeID].project(now, Cursor{Generation: generation, Sequence: 605}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if again.Reset || len(again.Points) != 1 || again.Points[0].Sequence != 606 || again.Fast.Interfaces[0].Name == "mutated" {
 		t.Fatal("delta cursor or snapshot alias")
 	}
-	replay, err := cache.get(batch.NodeID, now, Cursor{Generation: generation, Sequence: 1}, false, false)
+	replay, err := cache.entries[batch.NodeID].project(now, Cursor{Generation: generation, Sequence: 1}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +66,8 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache.commit(batch.NodeID, next)
-	duplicate, err := cache.get(batch.NodeID, now.Add(time.Second), Cursor{Generation: generation, Sequence: 606}, false, false)
+	cache.commit(batch.NodeID, next, now.Add(time.Second))
+	duplicate, err := cache.entries[batch.NodeID].project(now.Add(time.Second), Cursor{Generation: generation, Sequence: 606}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,8 +81,8 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	cache.commit(batch.NodeID, next)
-	replaced, err := cache.get(batch.NodeID, now.Add(2*time.Second), Cursor{Generation: generation, Sequence: 606}, false, false)
+	cache.commit(batch.NodeID, next, now.Add(2*time.Second))
+	replaced, err := cache.entries[batch.NodeID].project(now.Add(2*time.Second), Cursor{Generation: generation, Sequence: 606}, false, false, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,6 +92,140 @@ func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	cache.forget(batch.NodeID)
 	if cache.bytes != 0 || len(cache.entries) != 0 {
 		t.Fatal("cache budget leaked on delete")
+	}
+}
+
+func TestTelemetryLiveBudgetAcrossFullWindowsAndDisconnectedNodes(t *testing.T) {
+	batch, start := ingressFixture(t)
+	batch.Full = nil
+	settings := v1.DefaultTelemetrySettings()
+	cache := newTelemetryLiveCache()
+	const nodeCount = 64
+	nodes := make([]string, nodeCount)
+	for i := range nodes {
+		nodes[i] = fmt.Sprintf("node-%d", i)
+	}
+	accept := func(node string, at time.Time, sequence uint64) {
+		t.Helper()
+		batch.NodeID = node
+		batch.Fast[0].Sequence, batch.Fast[0].SampledAt = sequence, at
+		next, err := cache.prepare(batch, at, settings, [3]uint64{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		cache.commit(node, next, at)
+		if cache.bytes > telemetryLiveBudget {
+			t.Fatalf("live cache exceeded budget: %d", cache.bytes)
+		}
+	}
+	// Drive a complete ten-minute window with one-second cadence, exceeding
+	// the number of simultaneous full windows that fit in the live cache.
+	steps := int(LiveWindow/time.Second) + 1
+	for i := range steps {
+		at := start.Add(time.Duration(i) * time.Second)
+		for _, node := range nodes {
+			accept(node, at, uint64(i+1))
+		}
+	}
+	end := start.Add(LiveWindow)
+	discarded := 0
+	for _, node := range nodes {
+		entry := cache.entries[node]
+		if entry.discardedThrough != 0 {
+			discarded++
+		}
+		live, err := cache.entries[node].project(end, Cursor{Generation: entry.generation, Sequence: 1}, true, false, false)
+		if err != nil || (entry.discardedThrough > 1 && !live.Reset) || live.Fast == nil || live.Fast.Sequence != fmt.Sprint(steps) || len(live.Points) < statusSpeedPoints {
+			t.Fatalf("%s lost latest snapshot or invalidated its cursor incorrectly: points=%d err=%v", node, len(live.Points), err)
+		}
+	}
+	if discarded == 0 {
+		t.Fatal("test did not put the cache under pressure")
+	}
+	// A later cohort need not wait for disconnected nodes to upload again.
+	accept("new-node", end.Add(LiveWindow+time.Minute), 1)
+	for _, node := range nodes {
+		entry := cache.entries[node]
+		if len(entry.points) != 0 || len(entry.snapshot) == 0 {
+			t.Fatalf("%s did not reclaim expired points and retain its observation", node)
+		}
+	}
+}
+
+func TestTelemetryLiveCandidateCannotRestoreDiscardedPoints(t *testing.T) {
+	batch, start := ingressFixture(t)
+	batch.Full = nil
+	settings := v1.DefaultTelemetrySettings()
+	cache := newTelemetryLiveCache()
+	for i := range 5 {
+		at := start.Add(time.Duration(i) * time.Second)
+		batch.Fast[0].Sequence, batch.Fast[0].SampledAt = uint64(i+1), at
+		next, err := cache.prepare(batch, at, settings, [3]uint64{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 4 {
+			// Model another node reclaiming this window between preparation
+			// and the acceptance of its next frame.
+			cache.trimPoints("another-node", 3*telemetryPointBudget, 0)
+		}
+		cache.commit(batch.NodeID, next, at)
+	}
+	entry := cache.entries[batch.NodeID]
+	view, err := cache.entries[batch.NodeID].project(start.Add(4*time.Second), Cursor{Generation: entry.generation, Sequence: 2}, false, false, false)
+	if err != nil || !view.Reset || view.Sequence != 5 || len(view.Points) != 2 || view.Points[0].Sequence != 4 || cache.bytes != entry.bytes {
+		t.Fatalf("discarded points reappeared or accounting drifted: %+v %v", view.Points, err)
+	}
+}
+
+func TestTelemetryLiveStatusRetainsLatestFastPoints(t *testing.T) {
+	batch, start := ingressFixture(t)
+	settings := v1.DefaultTelemetrySettings()
+	ingress := NewTelemetryIngress(nil)
+	interfaces := batch.Fast[0].Interfaces
+	for i := range 26 {
+		at := start.Add(time.Duration(i) * time.Second)
+		batch.Fast[0].Sequence, batch.Fast[0].SampledAt = uint64(i+1), at
+		batch.Full[0].Sequence, batch.Full[0].SampledAt = uint64(i+1), at
+		batch.Fast[0].Interfaces = interfaces
+		if i == 15 {
+			batch.Fast[0].Interfaces = nil
+		}
+		next, err := ingress.live.prepare(batch, at, settings, [3]uint64{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ingress.live.commit(batch.NodeID, next, at)
+	}
+	at := start.Add(25 * time.Second)
+	full, err := ingress.LiveWithDaily(batch.NodeID, at, Cursor{}, true, false, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, err := ingress.LiveStatusWithDaily(batch.NodeID, at, true, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fast := []TelemetryLivePoint{}
+	for _, point := range full.Points {
+		if point.Group == "fast" {
+			fast = append(fast, point)
+		}
+	}
+	if !reflect.DeepEqual(status.TelemetrySnapshot, full.TelemetrySnapshot) || !reflect.DeepEqual(status.Points, fast[len(fast)-statusSpeedPoints:]) {
+		t.Fatalf("public projection changed snapshot or speed point semantics: points=%d", len(status.Points))
+	}
+	if _, ok := status.Points[9].Values["rx_bytes_per_second"]; ok {
+		t.Fatal("fast point lost its missing-speed semantics")
+	}
+	status.Points[0].Values["rx_bytes_per_second"] = -1
+	again, err := ingress.LiveStatusWithDaily(batch.NodeID, at, true, nil)
+	if err != nil || again.Points[0].Values["rx_bytes_per_second"] == -1 {
+		t.Fatalf("public speed projection aliased cache: %v", err)
+	}
+	stale, err := ingress.LiveStatusWithDaily(batch.NodeID, at.Add(LiveWindow), true, nil)
+	if err != nil || len(stale.Points) != 0 || stale.Fast == nil || !stale.FastStale {
+		t.Fatalf("expired chart points or lost latest observation: %v", err)
 	}
 }
 
@@ -108,11 +243,11 @@ func TestListTCPProbeSnapshotHasIndependentFreshness(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cache.commit(batch.NodeID, entry)
+		cache.commit(batch.NodeID, entry, at)
 	}
 	read := func(at time.Time) TelemetryLiveSnapshot {
 		t.Helper()
-		live, err := cache.get(batch.NodeID, at, Cursor{}, false, true)
+		live, err := cache.entries[batch.NodeID].project(at, Cursor{}, false, true, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -177,14 +312,6 @@ func TestTelemetryIngressLiveAdmissionAndNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ingress.live.bytes = telemetryLiveBudget
-	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, true, now); !errors.Is(err, ErrTelemetryOverloaded) {
-		t.Fatalf("unbounded cache: %v", err)
-	}
-	if recorder.nodes[batch.NodeID] != nil || ingress.bindings[batch.NodeID].run != "" || notifications != 0 {
-		t.Fatal("cache rejection mutated history")
-	}
-	ingress.live.bytes = 0
 	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, false, now); err != nil {
 		t.Fatal(err)
 	}
@@ -202,6 +329,48 @@ func TestTelemetryIngressLiveAdmissionAndNotification(t *testing.T) {
 	missing, err := ingress.Live(batch.NodeID, now, Cursor{}, false, false)
 	if err != nil || missing.Fast != nil || !missing.FastStale {
 		t.Fatal("forgotten snapshot remains", err)
+	}
+}
+
+func TestTelemetryIngressKeepsHistoryWhenLiveSnapshotCannotFit(t *testing.T) {
+	batch, now := ingressFixture(t)
+	repo := &telemetryMemoryRepo{}
+	recorder, err := NewTelemetryRecorder(t.Context(), repo, now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ingress := NewTelemetryIngress(recorder)
+	const session = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	if err := ingress.Activate(batch.NodeID, session, "generation", now.Add(time.Hour), v1.DefaultTelemetrySettings(), now); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(batch)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Simulate an exhausted snapshot budget after all disposable points have
+	// already been reclaimed.
+	ingress.live.bytes = telemetryLiveBudget
+	reply, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", raw, true, now)
+	if err != nil || reply.AcceptedCount != 2 || len(ingress.live.entries) != 0 || ingress.live.bytes != telemetryLiveBudget {
+		t.Fatalf("history receipt or live budget changed under pressure: %+v %v", reply, err)
+	}
+	if err := recorder.Flush(t.Context(), now, true); err != nil {
+		t.Fatal(err)
+	}
+	if len(repo.commits) != 1 || len(repo.commits[0]) != 1 || len(repo.commits[0][0].Checkpoints) != 2 {
+		t.Fatal("history or checkpoints were lost under live pressure")
+	}
+	// Retrying after room is available may restore the latest snapshot without
+	// adding discarded points or counting persisted history twice.
+	ingress.live.bytes = 0
+	reply, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", raw, true, now.Add(time.Second))
+	if err != nil || reply.AcceptedCount != 0 || reply.DuplicateCount != 2 {
+		t.Fatalf("pressure changed durable deduplication: %+v %v", reply, err)
+	}
+	live, err := ingress.Live(batch.NodeID, now.Add(time.Second), Cursor{}, true, false)
+	if err != nil || live.Fast == nil || len(live.Points) != 0 {
+		t.Fatalf("retry did not restore the latest snapshot correctly: %+v %v", live, err)
 	}
 }
 
@@ -363,8 +532,8 @@ func TestTelemetryFullLivePointsKeepCadenceAndGaps(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		cache.commit(batch.NodeID, next)
-		live, err := cache.get(batch.NodeID, now, Cursor{}, false, false)
+		cache.commit(batch.NodeID, next, now)
+		live, err := cache.entries[batch.NodeID].project(now, Cursor{}, false, false, false)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -399,7 +568,7 @@ func TestTelemetryFullLivePointsKeepCadenceAndGaps(t *testing.T) {
 	if len(third.Points) != 4 || third.Points[3].Group != "full" || len(third.Points[3].Values) != 0 {
 		t.Fatal("unavailable full observation lost its gap", third.Points)
 	}
-	delta, err := cache.get(batch.NodeID, now, Cursor{Generation: second.Generation, Sequence: second.Sequence}, false, false)
+	delta, err := cache.entries[batch.NodeID].project(now, Cursor{Generation: second.Generation, Sequence: second.Sequence}, false, false, false)
 	if err != nil || delta.Reset || len(delta.Points) != 1 || delta.Points[0].Group != "full" {
 		t.Fatal("full-only delta missing", delta, err)
 	}

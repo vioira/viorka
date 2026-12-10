@@ -27,6 +27,11 @@ import { UsageBar } from '@/components/usage/UsageBar';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
 
+const overviewTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 function Resource({
   label,
   icon: Icon,
@@ -100,9 +105,7 @@ function ResourceSparkline({
           label={`${metric === 'cpu' ? 'CPU' : '内存'}最近 10 分钟`}
           showLabel={false}
           data={run.map((point) => point.stats[metric].sum / point.stats[metric].count)}
-          labels={run.map((point) =>
-            new Date(point.at).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }),
-          )}
+          labels={run.map((point) => overviewTimeFormat.format(new Date(point.at)))}
           width={280}
           height={36}
           area={false}

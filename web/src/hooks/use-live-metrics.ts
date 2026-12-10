@@ -16,7 +16,7 @@ export function useListMetrics(scope: string) {
 }
 function useMetricStream<T extends LiveSnapshot | MetricSummary, F>(
   scope: string,
-  parse: (raw: string) => F,
+  parse: (raw: unknown) => F,
   merge: (current: Record<string, T>, frame: F) => Record<string, T>,
 ) {
   const enabled = useRealtimeEnabled();
@@ -55,7 +55,7 @@ function useMetricStream<T extends LiveSnapshot | MetricSummary, F>(
       }
       if (event.event !== 'metrics') return;
       try {
-        const frame = parse(JSON.stringify(event.data));
+        const frame = parse(event.data);
         const sameScope = mergedScope.current === scope;
         mergedScope.current = scope;
         setItems((previous) => merge(sameScope ? previous : {}, frame));

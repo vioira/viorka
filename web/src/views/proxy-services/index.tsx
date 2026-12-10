@@ -107,21 +107,35 @@ export default function ProxyServicesPage() {
     );
   }
   const setLens = (value: StatusLens) => updateFilter('status', value);
-  const setQuery = (value: string) => updateFilter('q', value, '');
   const setNode = (value: string) => updateFilter('node', value);
   const setEngine = (value: string) => updateFilter('engine', value);
   const setRelayFilter = (value: RelayFilter) => updateFilter('access', value);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
+  const [queryInput, setQueryInput] = useState(query);
   const [search, setSearch] = useState(query.trim());
+  const paramsRef = useRef(params);
+  paramsRef.current = params;
+
   useEffect(() => {
-    const value = query.trim();
-    if (value === search) return;
+    setQueryInput(query);
+    setSearch(query.trim());
+  }, [query]);
+
+  useEffect(() => {
+    const trimmed = queryInput.trim();
+    if (queryInput === query && trimmed === search) return;
     const timer = setTimeout(() => {
-      setSearch(value);
+      setSearch(trimmed);
+      if (queryInput !== (paramsRef.current.get('q') ?? '')) {
+        void setParams(patchQuery(paramsRef.current, { q: queryInput || null, after: null }), {
+          replace: true,
+          preventScrollReset: true,
+        });
+      }
     }, 200);
     return () => clearTimeout(timer);
-  }, [query, search]);
+  }, [queryInput, query, search, setParams]);
 
   const selectedId = params.get('service');
   const rows = useMemo(() => data?.items.map(serviceRow) ?? [], [data]);
@@ -200,6 +214,14 @@ export default function ProxyServicesPage() {
     return () => controller.abort();
   }, [reload, report, cursor, search, lens, node, engine, relayFilter]);
 
+  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+    },
+    [],
+  );
+
   useServerEvent(
     (event) => {
       // BrowserSocket sends queued reads after the initial subscription is ready.
@@ -211,7 +233,11 @@ export default function ProxyServicesPage() {
         event.type === 'ready' ||
         (event.type === 'change' && ['engines', 'recovery'].includes(event.change.kind))
       ) {
-        setReload((v) => v + 1);
+        if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+        reloadTimerRef.current = setTimeout(() => {
+          reloadTimerRef.current = null;
+          setReload((v) => v + 1);
+        }, 150);
       }
     },
     [
@@ -370,8 +396,8 @@ export default function ProxyServicesPage() {
               hideLabel
               label="搜索服务"
               placeholder="服务名、节点、端口或关联中转"
-              value={query}
-              onValueChange={setQuery}
+              value={queryInput}
+              onValueChange={setQueryInput}
             />
           </div>
 

@@ -42,8 +42,8 @@ const record = (v: unknown): v is Record<string, unknown> =>
   !!v && typeof v === 'object' && !Array.isArray(v);
 const date = (v: unknown): v is string => typeof v === 'string' && Number.isFinite(Date.parse(v));
 const sequence = (v: unknown): v is number => Number.isSafeInteger(v) && (v as number) >= 0;
-export function parseResourceChange(raw: string): ResourceChange {
-  const v: unknown = JSON.parse(raw);
+export function parseResourceChange(raw: unknown): ResourceChange {
+  const v: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (
     !record(v) ||
     ![
@@ -116,8 +116,8 @@ export function parseResourceChange(raw: string): ResourceChange {
         : parseTelemetrySettingsResponse(v.telemetry_settings),
   };
 }
-export function parseMetricFrame(raw: string): MetricFrame {
-  const v: unknown = JSON.parse(raw);
+export function parseMetricFrame(raw: unknown): MetricFrame {
+  const v: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw;
   if (
     !record(v) ||
     typeof v.reset !== 'boolean' ||

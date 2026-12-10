@@ -102,12 +102,30 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	actor := session.User.ID
 	admin := session.User.Role == "admin"
 	metrics := browserMetrics{a: a}
-	var overviewWanted atomic.Bool
+	var overviewSignals browserOverviewSignals
+	var historyInterest atomic.Pointer[browserHistoryInterest]
 	var tcpWanted atomic.Pointer[browserTCPHistorySubscription]
 	sub := a.Events.Subscribe(func(c realtime.Change) bool {
 		if c.Kind == "metrics" {
+			if c.UserID != "" && c.UserID != actor {
+				return false
+			}
+			overviewSignals.markMetrics(c.NodeID)
 			scope := metrics.interest.Load()
-			return (c.UserID == "" || c.UserID == actor) && (overviewWanted.Load() || (scope != nil && scope.contains(c.NodeID)))
+			return scope != nil && scope.contains(c.NodeID)
+		}
+		if c.Kind == "history" {
+			if c.UserID != "" && c.UserID != actor {
+				return false
+			}
+			if c.DailyTraffic && overviewSignals.wanted.Load() {
+				overviewSignals.daily.Store(true)
+			}
+			interest := historyInterest.Load()
+			return interest != nil && interest.includes(c)
+		}
+		if c.Kind == "access" && (c.UserID == "" || c.UserID == actor) {
+			overviewSignals.access.Store(true)
 		}
 		if c.Kind == "tcp_history" {
 			wanted := tcpWanted.Load()
@@ -117,10 +135,10 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			return admin
 		}
 		if c.Kind == "subscription.access" {
-			return admin && overviewWanted.Load()
+			return admin && overviewSignals.wanted.Load()
 		}
 		if c.Kind == "agent.releases" {
-			return overviewWanted.Load()
+			return overviewSignals.wanted.Load()
 		}
 		return c.UserID == "" || c.UserID == actor
 	})
@@ -133,6 +151,26 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	metrics.demand = demand
 	tcpHistory := browserTCPHistory{a: a}
 	var overview browserOverview
+	overviewRole := session.User.Role
+	sendOverview := func(initialOnly bool) bool {
+		// Invalidate as soon as a matching access change is published, even
+		// when the refresh tick wins the race with draining that event.
+		if overviewSignals.access.Swap(false) || overviewRole != session.User.Role {
+			overview.reset()
+			overviewRole = session.User.Role
+		}
+		now := time.Now()
+		if overview.trafficStats.due(now) {
+			// In-flight ranking changes can include nodes outside the old ranking.
+			overviewSignals.ranking.Store(nil)
+		}
+		ok := overview.send(ctx, a, actor, func(frame browserFrame) bool {
+			// Reconnect and read a new baseline if a revoke races this read.
+			return !overviewSignals.access.Load() && send(frame)
+		}, now, initialOnly)
+		overviewSignals.ranking.Store(overview.trafficBase)
+		return ok
+	}
 	views := browserViews{}
 	sendViews := func(initialOnly bool) bool {
 		return views.send(a, r, hello.CSRF, commands, send, time.Now(), initialOnly)
@@ -290,11 +328,12 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					conn.Close(websocket.StatusPolicyViolation, "无效的页面订阅")
 					return
 				}
+				historyInterest.Store(&browserHistoryInterest{views: m.Views, changes: m.Changes})
 				if !overview.set(m.Overview) {
 					conn.Close(websocket.StatusPolicyViolation, "无效的总览订阅")
 					return
 				}
-				overviewWanted.Store(m.Overview != nil)
+				overviewSignals.wanted.Store(m.Overview != nil)
 				if !tcpHistory.set(m.TCPHistory) {
 					conn.Close(websocket.StatusPolicyViolation, "无效的 TCP 历史订阅")
 					return
@@ -310,7 +349,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					return
 				}
 				if updates && !wasUpdates {
-					overview.stats.dirty, overview.traffic.dirty = true, true
+					overview.refresh()
 					for _, v := range views {
 						v.dirty = true
 					}
@@ -320,7 +359,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 						return
 					}
 				}
-				if !sendViews(!updates) || !overview.send(ctx, a, actor, send, time.Now(), !updates) {
+				if !sendViews(!updates) || !sendOverview(!updates) {
 					return
 				}
 				if tcpHistory.subscription.Node != "" && tcpHistory.reset && !tcpHistory.send(ctx, send, time.Now()) {
@@ -462,11 +501,20 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 				}
 			}
 		case <-tick.C:
+			if overviewSignals.live.Swap(false) {
+				overview.live.dirty = true
+			}
+			if overviewSignals.traffic.Swap(false) {
+				overview.traffic.dirty = true
+			}
+			if overviewSignals.daily.Swap(false) {
+				overview.trafficStats.dirty = true
+			}
 			if updates && views.due(time.Now()) && (!access() || !sendViews(false)) {
 				return
 			}
 			if updates && overview.due(time.Now()) {
-				if !access() || !overview.send(ctx, a, actor, send, time.Now(), false) {
+				if !access() || !sendOverview(false) {
 					return
 				}
 			}
@@ -482,6 +530,22 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			}
 		}
 	}
+}
+
+type browserHistoryInterest struct {
+	views   map[string]browserView
+	changes []browserChangeSubscription
+}
+
+func (i *browserHistoryInterest) includes(c realtime.Change) bool {
+	if !c.DailyTraffic {
+		for _, key := range []string{"minute_history", "metric_trends"} {
+			if view, ok := i.views[key]; ok && (c.NodeID == "" || c.NodeID == view.Node) {
+				return true
+			}
+		}
+	}
+	return matchesBrowserChange(i.changes, c)
 }
 
 // Browser subscriptions select resources; existing session and resource checks

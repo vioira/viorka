@@ -290,14 +290,6 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		reply.ErrorCode = "overloaded"
 		return reply, err
 	}
-	committed := false
-	defer func() {
-		if !committed {
-			s.live.mu.Lock()
-			s.live.release(next)
-			s.live.mu.Unlock()
-		}
-	}()
 	if b.run == "" {
 		if err = s.recorder.BindRun(node, batch.RunID, now); err != nil {
 			reply.ErrorCode = "overloaded"
@@ -346,8 +338,7 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	if err == nil && accepted.State == "accepted" {
 		accepted.DailyTrafficAcks = dailyAcks
 		s.live.mu.Lock()
-		s.live.commit(node, next)
-		committed = true
+		s.live.commit(node, next, now)
 		notify = s.notify
 		s.live.mu.Unlock()
 	}
@@ -379,19 +370,37 @@ func (s *TelemetryIngress) CurrentDailyTraffic(ctx context.Context, nodes []stri
 }
 
 func (s *TelemetryIngress) LiveWithDaily(node string, now time.Time, cursor Cursor, realtime, summary bool, daily *v1.TelemetryDailyTraffic) (TelemetryLiveSnapshot, error) {
+	return s.liveWithDaily(node, now, cursor, realtime, summary, false, daily)
+}
+
+// LiveStatusWithDaily projects only the fast points needed by the public speed
+// strip while retaining the snapshot fields used by public metrics and probes.
+func (s *TelemetryIngress) LiveStatusWithDaily(node string, now time.Time, realtime bool, daily *v1.TelemetryDailyTraffic) (TelemetryLiveSnapshot, error) {
+	return s.liveWithDaily(node, now, Cursor{}, realtime, false, true, daily)
+}
+
+func (s *TelemetryIngress) liveWithDaily(node string, now time.Time, cursor Cursor, realtime, summary, speedsOnly bool, daily *v1.TelemetryDailyTraffic) (TelemetryLiveSnapshot, error) {
 	s.live.mu.Lock()
-	out, err := s.live.get(node, now, cursor, realtime, summary)
+	entry := s.live.entries[node]
+	var applied *v1.TelemetrySettings
+	tcpProbe := true
 	if binding := s.bindings[node]; binding != nil {
-		applied := binding.settings
-		out.Settings = &applied
-		if !binding.tcpProbe {
-			out.TCPProbes = nil
-			if summary && out.Full != nil {
-				out.Full.TcpProbes = nil
-			}
-		}
+		settings := binding.settings
+		applied, tcpProbe = &settings, binding.tcpProbe
 	}
 	s.live.mu.Unlock()
+	// Committed entries are immutable. Snapshot decoding and copying point
+	// values do not need to serialize against uploads or other readers.
+	out, err := entry.project(now, cursor, realtime, summary, speedsOnly)
+	if applied != nil {
+		out.Settings = applied
+	}
+	if !tcpProbe {
+		out.TCPProbes = nil
+		if summary && out.Full != nil {
+			out.Full.TcpProbes = nil
+		}
+	}
 	out.DailyTraffic = daily
 	return out, err
 }

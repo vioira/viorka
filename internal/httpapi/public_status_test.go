@@ -172,6 +172,61 @@ func TestPublicStatusStreamWithdrawsOnClose(t *testing.T) {
 		t.Fatalf("missing withdrawal event: %v", scan.Err())
 	}
 }
+func TestPublicStatusSharesDailyTrafficReads(t *testing.T) {
+	f := setup(t, "admin")
+	ctx := t.Context()
+	daily := &countedDailyReads{DailyTrafficRepository: f.store}
+	ingress := monitoring.NewTelemetryIngress(nil)
+	ingress.ConfigureDailyTraffic(daily)
+	f.gate.ConfigureTelemetry(ingress)
+	a := &api{Dependencies: Dependencies{Gateway: f.gate, History: f.store}}
+
+	pub := inventory.StatusPublication{Enabled: true, Revision: 1}
+	ids := make([]string, 3)
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	day := now.Add(-time.Hour)
+	for i := range ids {
+		id, _ := f.enroll()
+		ids[i] = id
+		pub.Nodes = append(pub.Nodes, inventory.PublishedNode{ID: id, Alias: id})
+		if _, err := f.store.SaveDailyTraffic(ctx, id, []*v1.TelemetryDailyTraffic{{
+			DayStart: day, DayEnd: day.Add(24 * time.Hour), SampledAt: now,
+			RXBytes: "123", TXBytes: "456", Revision: 1,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	feed, err := a.buildStatusFeed(ctx, f.store, pub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(daily.reads) != 1 || !slices.Equal(daily.reads[0], slices.Sorted(slices.Values(ids))) {
+		t.Fatalf("public baseline daily reads: %v", daily.reads)
+	}
+	if len(feed.page.Nodes) != len(ids) {
+		t.Fatalf("public baseline nodes: %d", len(feed.page.Nodes))
+	}
+	for _, node := range feed.page.Nodes {
+		if node.Daily == nil || node.Daily.RXBytes != "123" || node.Daily.TXBytes != "456" {
+			t.Fatalf("public daily traffic missing for %s: %+v", node.ID, node.Daily)
+		}
+	}
+	for range 3 {
+		var trends statusTrendStream
+		frame := statusFrame{event: "snapshot", value: StatusPage{Nodes: []StatusNode{feed.page.Nodes[0]}}}
+		if err := trends.attach(ctx, a, ids[0], &frame); err != nil {
+			t.Fatal(err)
+		}
+		node := frame.value.(StatusPage).Nodes[0]
+		if len(node.MetricTrends) == 0 || node.Daily == nil || node.Daily.RXBytes != "123" {
+			t.Fatalf("public detail snapshot lost data: %+v", node)
+		}
+	}
+	if len(daily.reads) != 1 {
+		t.Fatalf("detail viewers reread daily traffic: %v", daily.reads)
+	}
+}
+
 func TestStatusLinesKeepAddressesPrivate(t *testing.T) {
 	at := time.Now().Add(-time.Hour).UTC()
 	batch := v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: "example.org:443", Ping: -1, Loss: 100}}}

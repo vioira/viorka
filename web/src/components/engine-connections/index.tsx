@@ -1,6 +1,5 @@
 import { ArrowUpRight, Check, Globe, QrCode, Waypoints } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
-import QRCode from 'react-qr-code';
 import { Link } from 'react-router';
 import { type Connection, engineStatus } from '@/api/engines';
 import type { RelayRoute } from '@/api/relays';
@@ -10,6 +9,7 @@ import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import EmptyStates from '@/components/empty-states';
+import QRCode from '@/components/lazy-qr-code';
 import {
   endpointText,
   isNatMapped,

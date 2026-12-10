@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
+import { memo, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent, type Ref } from "react";
 import { AnimatePresence, animate, motion, useInView, useMotionValue, useMotionValueEvent, useSpring, useTransform, type MotionValue } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./line-chart.module.css";
@@ -281,6 +281,65 @@ function axisPicks(data: LineChartDatum[], width: number) {
   return labeled.reverse().filter((_, rank) => rank % stride === 0).reverse();
 }
 
+const MAX_SR_TABLE_ROWS = 60;
+
+const AccessibleDataTable = memo(function AccessibleDataTable({
+  label,
+  categoryLabel,
+  data,
+  series,
+  unit,
+  formatValue,
+}: {
+  label: string;
+  categoryLabel: string;
+  data: LineChartDatum[];
+  series: LineChartSeries[];
+  unit: string;
+  formatValue?: (value: number, series: LineChartSeries) => string;
+}) {
+  const rows = useMemo(() => {
+    if (data.length <= MAX_SR_TABLE_ROWS) return data;
+    const sampled: LineChartDatum[] = [];
+    const lastIndex = data.length - 1;
+    const step = lastIndex / (MAX_SR_TABLE_ROWS - 1);
+    for (let i = 0; i < MAX_SR_TABLE_ROWS; i += 1) {
+      sampled.push(data[Math.min(lastIndex, Math.round(i * step))]!);
+    }
+    return sampled;
+  }, [data]);
+
+  const readCell = (datum: LineChartDatum, line: LineChartSeries) => {
+    if (datum.valueLabels?.[line.key] !== undefined) return datum.valueLabels[line.key];
+    const value = datum.values[line.key];
+    if (value === null) return "无采样";
+    const n = value ?? 0;
+    return `${formatValue ? formatValue(n, line) : grouped.format(n)}${unit ? ` ${unit}` : ""}`;
+  };
+
+  return (
+    <div className={styles.srOnly}>
+      <table>
+        <caption>{label}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{categoryLabel}</th>
+            {series.map(line => <th key={line.key} scope="col">{line.label}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map(item => (
+            <tr key={item.key}>
+              <th scope="row">{item.label}</th>
+              {series.map(line => <td key={line.key}>{readCell(item, line)}</td>)}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+});
+
 export function LineChart({ data, series, label, unit = "", height = 220, formatValue, formatTick = value => compact.format(value), minYSpan = 1, hiddenSeries, defaultHiddenSeries, onHiddenSeriesChange, onActiveChange, loading = false, realtime = false, realtimeSpacing = "time", realtimeReset = false, emptyLabel = "No data for this range", legend, categoryLabel = "Date", curve = "smooth", ref, className }: LineChartProps) {
   const reduced = useReducedMotionSafe();
   const figure = useRef<HTMLElement>(null);
@@ -325,18 +384,24 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     if (hiddenSeries === undefined) setOwnHidden(next);
     onHiddenSeriesChange?.(next);
   };
-  const visible = series.filter(item => !hidden.includes(item.key));
+  const visible = useMemo(() => series.filter(item => !hidden.includes(item.key)), [series, hidden]);
   const showLegend = legend ?? series.length > 1;
 
   // Each series becomes a dense curve in data units; the scale fits only the series on show.
-  const signature = `${curve}|${series.map(item => item.key).join(",")}|${data.map(item => `${item.key}:${item.timestamp ?? ""}:${series.map(line => (item.values[line.key] === null ? "gap" : item.values[line.key] ?? 0)).join(",")}`).join(";")}`;
+  const seriesKeys = useMemo(() => series.map(item => item.key).join(","), [series]);
+  const signature = useMemo(
+    () => `${curve}|${seriesKeys}|${data.map(item => `${item.key}:${item.timestamp ?? ""}:${series.map(line => (item.values[line.key] === null ? "gap" : item.values[line.key] ?? 0)).join(",")}`).join(";")}`,
+    [curve, seriesKeys, data, series],
+  );
 
   let low = Infinity, high = -Infinity;
   for (const line of visible) for (const item of data) { if (item.values[line.key] === null) continue; const value = item.values[line.key] ?? 0; low = Math.min(low, value); high = Math.max(high, value); }
   const range = Number.isFinite(low) ? niceScale(low, high, minYSpan) : null;
   const [steady, setSteady] = useState(() => range ?? niceScale(0, 100, minYSpan));
   if (range && (range.min !== steady.min || range.max !== steady.max)) setSteady(range);
-  const scale = { min: useMotionValue(steady.min), max: useMotionValue(steady.max) };
+  const scaleMin = useMotionValue(steady.min);
+  const scaleMax = useMotionValue(steady.max);
+  const scale = useMemo(() => ({ min: scaleMin, max: scaleMax }), [scaleMin, scaleMax]);
 
   // 数据更新后按 key 保留选中点，仅在该点移出范围时收起信息框。
   const [active, setActive] = useState<number | null>(null);
@@ -533,7 +598,8 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     return () => morph.current?.stop();
   }, [signature, layoutStreamAxis, paint, paintOverlay, reduced, realtime, realtimeSpacing, canScroll, realtimeReset]);
 
-  useLayoutEffect(paint);
+  useLayoutEffect(paint, [seriesKeys, paint]);
+  useLayoutEffect(paintOverlay, [index, paintOverlay]);
 
   // A hidden series flattens into the baseline as it fades; the ones that stay rescale around it.
   const hiddenKey = hidden.join("|");
@@ -581,8 +647,20 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
   useLayoutEffect(() => { onActive.current = onActiveChange; });
   useEffect(() => { onActive.current?.(index, index === null ? null : data[index] ?? null); }, [index, signature]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const pointAt = (clientX: number) => {
+  const plotRect = useRef<{ left: number; width: number } | null>(null);
+  const moveFrame = useRef<number | null>(null);
+  const pendingClientX = useRef<number | null>(null);
+  const measurePlotRect = useCallback(() => {
     const rect = plot.current?.getBoundingClientRect();
+    plotRect.current = rect ? { left: rect.left, width: rect.width } : null;
+    return plotRect.current;
+  }, []);
+  useEffect(() => () => {
+    if (moveFrame.current !== null) cancelAnimationFrame(moveFrame.current);
+  }, []);
+
+  const pointAt = (clientX: number, refreshRect = false) => {
+    const rect = refreshRect || !plotRect.current?.width ? measurePlotRect() : plotRect.current;
     if (!rect?.width || last < 1) return Math.max(0, last);
     const frame = stream.current;
     if (frame) {
@@ -603,12 +681,31 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     event.preventDefault();
     setActive(clamp(next, 0, last));
   };
+  const cancelPendingMove = () => {
+    pendingClientX.current = null;
+    if (moveFrame.current !== null) {
+      cancelAnimationFrame(moveFrame.current);
+      moveFrame.current = null;
+    }
+  };
   const onPointerDown = (event: PointerEvent<HTMLDivElement>) => {
     if (empty) return;
     if (event.pointerType !== "mouse") event.currentTarget.setPointerCapture?.(event.pointerId);
-    setActive(pointAt(event.clientX));
+    cancelPendingMove();
+    setActive(pointAt(event.clientX, true));
   };
-  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => { if (!empty && (event.pointerType === "mouse" || event.buttons)) setActive(pointAt(event.clientX)); };
+  const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
+    if (empty || (event.pointerType !== "mouse" && !event.buttons)) return;
+    pendingClientX.current = event.clientX;
+    if (moveFrame.current !== null) return;
+    moveFrame.current = requestAnimationFrame(() => {
+      moveFrame.current = null;
+      if (pendingClientX.current === null) return;
+      const x = pendingClientX.current;
+      pendingClientX.current = null;
+      setActive(pointAt(x));
+    });
+  };
 
   const format = (value: number, line: LineChartSeries) => `${formatValue ? formatValue(value, line) : grouped.format(value)}${unit ? ` ${unit}` : ""}`;
   const reading = index === null ? null : data[index];
@@ -628,7 +725,7 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     </div>}
     <div className={styles.chart} data-scrubbing={scrubbing || undefined} data-loading={loading || undefined}>
       <div ref={plot} className={styles.plot} style={{ height }} role="slider" tabIndex={empty ? -1 : 0} aria-label={`${label}, explore by ${categoryLabel.toLowerCase()}`} aria-orientation="horizontal" aria-valuemin={1} aria-valuemax={Math.max(1, data.length)} aria-valuenow={(index ?? last) + 1} aria-valuetext={valueText}
-        onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={event => { if (event.pointerType !== "mouse") setActive(null); }} onPointerCancel={() => setActive(null)} onPointerLeave={event => { if (event.pointerType === "mouse") setActive(null); }} onKeyDown={onKeyDown} onBlur={() => setActive(null)}
+        onPointerEnter={measurePlotRect} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={event => { if (event.pointerType !== "mouse") { cancelPendingMove(); setActive(null); } }} onPointerCancel={() => { cancelPendingMove(); setActive(null); }} onPointerLeave={event => { if (event.pointerType === "mouse") { cancelPendingMove(); setActive(null); } }} onKeyDown={onKeyDown} onBlur={() => { cancelPendingMove(); setActive(null); }}
         onFocus={event => { if (event.currentTarget.matches(":focus-visible") && !empty) setActive(current => current ?? last); }}>
         <svg className={styles.svg} width="100%" height={height} aria-hidden="true" focusable="false">
           <defs><clipPath id={`${uid}-draw`} clipPathUnits="userSpaceOnUse"><rect ref={clip} x={realtime ? 0 : -8} y={-16} width={0} height={height + 32} /></clipPath></defs>
@@ -677,11 +774,16 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
       </div>
     </div>
     <p className={styles.srOnly}>{summary}</p>
-    {!empty && <div className={styles.srOnly}><table>
-      <caption>{label}</caption>
-      <thead><tr><th scope="col">{categoryLabel}</th>{series.map(line => <th key={line.key} scope="col">{line.label}</th>)}</tr></thead>
-      <tbody>{data.map(item => <tr key={item.key}><th scope="row">{item.label}</th>{series.map(line => <td key={line.key}>{readValue(item, line)}</td>)}</tr>)}</tbody>
-    </table></div>}
+    {!empty && (
+      <AccessibleDataTable
+        label={label}
+        categoryLabel={categoryLabel}
+        data={data}
+        series={series}
+        unit={unit}
+        formatValue={formatValue}
+      />
+    )}
     <p className={styles.srOnly} aria-live="polite" aria-atomic="true">{loading ? "Loading" : ""}</p>
   </figure>;
 }

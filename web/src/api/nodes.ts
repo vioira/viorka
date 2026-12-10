@@ -182,11 +182,21 @@ export function parseNode(value: unknown): NodeRecord {
   return value as NodeRecord;
 }
 
+const nodeTimeFormat = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: 'numeric',
+  day: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hour12: false,
+});
+
 export const nodeKind = (kind: string) => ({ vps: '公网 VPS', nat: 'NAT VPS' })[kind] ?? kind;
 export const nodeState = (state: string) =>
   ({ online: '在线', offline: '离线', disabled: '已禁用', pending: '待注册' })[state] ?? '未知';
 export const nodeTime = (value: string) =>
-  value ? new Date(value).toLocaleString('zh-CN') : '尚未上报';
+  value ? nodeTimeFormat.format(new Date(value)) : '尚未上报';
 
 export async function getNode(id: string, signal?: AbortSignal): Promise<NodeRecord> {
   const node = parseNode(await apiRequest<unknown>(`/nodes/${encodeURIComponent(id)}`, { signal }));

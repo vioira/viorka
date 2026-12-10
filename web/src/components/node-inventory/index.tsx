@@ -1,5 +1,5 @@
 import { Terminal } from 'lucide-react';
-import { type ReactNode, type RefCallback, useEffect, useState } from 'react';
+import { type ReactNode, type RefCallback, useCallback, useMemo } from 'react';
 import { useOutletContext } from 'react-router';
 import { nodeKind, nodeRegion, originMigrationLabels } from '@/api/nodes';
 import { filesystemUsagePercent } from '@/api/telemetry';
@@ -9,6 +9,7 @@ import type { EmptyStatesProps } from '@/components/empty-states';
 import NodeSummaryTable from '@/components/node-summary-table';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import { NodeCardObserver } from '@/hooks/node-card-observer';
+import { useSharedClock } from '@/hooks/use-clock';
 import type { ListedNode } from '@/hooks/use-nodes';
 import type { PanelContext } from '@/layouts/PanelContext';
 import { formatBytes, GB } from '@/utils/byte-units';
@@ -76,45 +77,27 @@ export default function NodeInventory({
 }) {
   const panel = useOutletContext<PanelContext | null>();
   const showTCPProbes = panel?.panelSettings?.settings.tcp_probe_display_targets?.length !== 0;
-  const [now, setNow] = useState(0);
-  useEffect(() => {
-    setNow(Date.now());
-    const timer = setInterval(() => setNow(Date.now()), 1000);
-    return () => clearInterval(timer);
-  }, []);
-  const byId = new Map(nodes.map((node) => [node.id, node]));
-  const table = (
-    <NodeSummaryTable
-      framed={framed}
-      plain={plain}
-      loaded={loaded}
-      emptyState={emptyState}
-      showAll={showAll}
-      loading={loading}
-      selectable={selectable}
-      batchMode={batchMode}
-      selectedKeys={selectedKeys}
-      onSelectionChange={onSelectionChange}
-      headerAction={headerAction}
-      onRowClick={
-        onRowClick
-          ? (summaryNode) => {
-              const raw = byId.get(summaryNode.id);
-              if (raw) onRowClick(raw);
-            }
-          : undefined
-      }
-      onFilterByGroup={onFilterByGroup}
-      onFilterByTag={onFilterByTag}
-      renderCategoryEditor={
-        renderCategoryEditor
-          ? (summaryNode) => {
-              const raw = byId.get(summaryNode.id);
-              return raw ? renderCategoryEditor(raw) : null;
-            }
-          : undefined
-      }
-      nodes={nodes.map((node) => {
+  const now = useSharedClock(10_000);
+  const byId = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+  const handleRowClick = useCallback(
+    (summaryNode: { id: string }) => {
+      if (!onRowClick) return;
+      const raw = byId.get(summaryNode.id);
+      if (raw) onRowClick(raw);
+    },
+    [byId, onRowClick],
+  );
+  const handleRenderCategoryEditor = useCallback(
+    (summaryNode: { id: string }) => {
+      if (!renderCategoryEditor) return null;
+      const raw = byId.get(summaryNode.id);
+      return raw ? renderCategoryEditor(raw) : null;
+    },
+    [byId, renderCategoryEditor],
+  );
+  const summaryNodes = useMemo(
+    () =>
+      nodes.map((node) => {
         const uptime = nodeUptimeParts(node, now);
         const metrics = node.metrics;
         const online = node.state === 'online';
@@ -201,7 +184,27 @@ export default function NodeInventory({
             showTCPProbes && (online || node.state === 'offline') ? freshProbes : undefined,
           ...nodeDailyTraffic(node, now),
         };
-      })}
+      }),
+    [nodes, now, showTCPProbes],
+  );
+  const table = (
+    <NodeSummaryTable
+      framed={framed}
+      plain={plain}
+      loaded={loaded}
+      emptyState={emptyState}
+      showAll={showAll}
+      loading={loading}
+      selectable={selectable}
+      batchMode={batchMode}
+      selectedKeys={selectedKeys}
+      onSelectionChange={onSelectionChange}
+      headerAction={headerAction}
+      onRowClick={onRowClick ? handleRowClick : undefined}
+      onFilterByGroup={onFilterByGroup}
+      onFilterByTag={onFilterByTag}
+      renderCategoryEditor={renderCategoryEditor ? handleRenderCategoryEditor : undefined}
+      nodes={summaryNodes}
       emptyMessage={emptyMessage ?? '暂无节点'}
     />
   );

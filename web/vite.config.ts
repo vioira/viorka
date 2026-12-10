@@ -13,7 +13,6 @@ export default defineConfig(({ mode }) => {
   if (Boolean(tlsCertificate) !== Boolean(tlsPrivateKey)) {
     throw new Error('VITE_TLS_CERTIFICATE 和 VITE_TLS_PRIVATE_KEY 必须同时配置');
   }
-  const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf-8'));
   return {
     plugins: [
       react(),

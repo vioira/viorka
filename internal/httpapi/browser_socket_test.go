@@ -78,6 +78,35 @@ func readBrowserMetrics(t *testing.T, c *websocket.Conn) MetricFrame {
 	decodeBrowserData(t, browserReceiveWithin(t, c, "metrics", "", 8*time.Second), &metrics)
 	return metrics
 }
+
+func TestBrowserHistoryInterestPreservesExplicitSubscriptions(t *testing.T) {
+	interest := browserHistoryInterest{
+		views: map[string]browserView{
+			"minute_history": {Node: "minute"},
+			"metric_trends":  {Node: "trend"},
+		},
+		changes: []browserChangeSubscription{{Kind: "history", NodeID: "explicit"}},
+	}
+	for _, tc := range []struct {
+		node        string
+		daily, want bool
+	}{
+		{"minute", false, true},
+		{"trend", false, true},
+		{"minute", true, false},
+		{"explicit", false, true},
+		{"explicit", true, true},
+		{"unrelated", false, false},
+		{"unrelated", true, false},
+		{"", false, true},
+		{"", true, true},
+	} {
+		if got := interest.includes(realtime.Change{Kind: "history", NodeID: tc.node, DailyTraffic: tc.daily}); got != tc.want {
+			t.Errorf("node=%q daily=%t: got %t, want %t", tc.node, tc.daily, got, tc.want)
+		}
+	}
+}
+
 func TestBrowserSocketRequestsAndMetricSwitch(t *testing.T) {
 	f := setup(t, "admin")
 	e, err := f.agents.CreateEnrollment(context.Background(), f.session.User.ID, "browser node", "vps")

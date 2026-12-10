@@ -1,5 +1,6 @@
 import {
   type ReactNode,
+  useCallback,
   useContext,
   useEffect,
   useLayoutEffect,
@@ -15,6 +16,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import {
   type Listener,
   RealtimeContext,
+  RealtimeSubscribeContext,
   type ServerEvent,
   SocketContext,
 } from './realtime-context';
@@ -44,22 +46,26 @@ export function RealtimeProvider({
   const [connected, setConnected] = useState(false);
   const listeners = useRef(new Set<Listener>());
   const { toast, dismiss } = useToastStack();
+  const subscribe = useCallback(
+    (listener: Listener, changes: readonly ChangeSubscription[]) => {
+      const unsubscribe = socket.subscribeChanges(changes);
+      listeners.current.add(listener);
+      return () => {
+        listeners.current.delete(listener);
+        unsubscribe();
+      };
+    },
+    [socket],
+  );
   const value = useMemo(
     () => ({
       enabled: enabled === true && serverEnabled,
       initialized: enabled !== null,
       generation,
       connected,
-      subscribe(listener: Listener, changes: readonly ChangeSubscription[]) {
-        const unsubscribe = socket.subscribeChanges(changes);
-        listeners.current.add(listener);
-        return () => {
-          listeners.current.delete(listener);
-          unsubscribe();
-        };
-      },
+      subscribe,
     }),
-    [enabled, serverEnabled, generation, connected, socket],
+    [enabled, serverEnabled, generation, connected, subscribe],
   );
   useLayoutEffect(() => {
     const uninstall = installApiTransport(socket.request);
@@ -84,7 +90,7 @@ export function RealtimeProvider({
         emit({ type: 'ready' });
       } else if (frame.event === 'change') {
         try {
-          emit({ type: 'change', change: parseResourceChange(JSON.stringify(frame.data)) });
+          emit({ type: 'change', change: parseResourceChange(frame.data) });
         } catch {
           toast({
             id: 'realtime-connection',
@@ -94,7 +100,7 @@ export function RealtimeProvider({
           });
         }
       } else if (frame.event === 'snapshot' || frame.event === 'notifications') {
-        emit({ type: frame.event, data: JSON.stringify(frame.data) });
+        emit({ type: frame.event, data: frame.data });
       } else if (frame.event === 'recovery_error') {
         toast({
           id: 'subscription-recovery-load',
@@ -122,13 +128,15 @@ export function RealtimeProvider({
   }, [socket, toast, dismiss]);
   return (
     <SocketContext.Provider value={socket}>
-      <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>
+      <RealtimeSubscribeContext.Provider value={subscribe}>
+        <RealtimeContext.Provider value={value}>{children}</RealtimeContext.Provider>
+      </RealtimeSubscribeContext.Provider>
     </SocketContext.Provider>
   );
 }
 export function useServerEvent(listener: Listener, changes: readonly ChangeSubscription[] = []) {
   const subscriptionKey = JSON.stringify(changes);
-  const { subscribe } = useContext(RealtimeContext);
+  const subscribe = useContext(RealtimeSubscribeContext);
   const latest = useRef(listener);
   useEffect(() => {
     latest.current = listener;

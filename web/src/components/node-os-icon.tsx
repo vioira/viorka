@@ -1,58 +1,45 @@
 import { Monitor } from 'lucide-react';
-import alibaba from '@/assets/os-icons/alibaba.svg';
-import almalinux from '@/assets/os-icons/almalinux.svg';
-import alpinelinux from '@/assets/os-icons/alpinelinux.svg';
-import apple from '@/assets/os-icons/apple.svg';
-import archlinux from '@/assets/os-icons/archlinux.svg';
-import armbian from '@/assets/os-icons/armbian.png';
-import centos from '@/assets/os-icons/centos.svg';
-import debian from '@/assets/os-icons/debian.svg';
-import fedora from '@/assets/os-icons/fedora.svg';
-import gentoo from '@/assets/os-icons/gentoo.svg';
-import istoreos from '@/assets/os-icons/istoreos.png';
-import kali from '@/assets/os-icons/kali.svg';
-import linux from '@/assets/os-icons/linux.svg';
-import linuxmint from '@/assets/os-icons/linuxmint.svg';
-import manjaro from '@/assets/os-icons/manjaro.svg';
-import nixos from '@/assets/os-icons/nixos.svg';
-import opencloudos from '@/assets/os-icons/opencloudos.svg';
-import opensuse from '@/assets/os-icons/opensuse.svg';
-import openwrt from '@/assets/os-icons/openwrt.svg';
-import oracle from '@/assets/os-icons/oracle.svg';
-import proxmox from '@/assets/os-icons/proxmox.png';
-import redhat from '@/assets/os-icons/redhat.svg';
-import rockylinux from '@/assets/os-icons/rockylinux.svg';
-import synology from '@/assets/os-icons/synology.png';
-import ubuntu from '@/assets/os-icons/ubuntu.svg';
-import windows11 from '@/assets/os-icons/windows11.svg';
+
+const icons = import.meta.glob<string>('/src/assets/os-icons/*.{svg,png}', {
+  eager: true,
+  import: 'default',
+  query: '?url&no-inline',
+});
+
+function icon(file: string): string {
+  return icons[`/src/assets/os-icons/${file}`] ?? '';
+}
+
+const apple = icon('apple.svg');
+const linux = icon('linux.svg');
 
 const systems: [RegExp, string, string][] = [
-  [/\b(?:alibaba|alinux)\b/i, alibaba, 'Alibaba Cloud Linux'],
-  [/\barmbian/i, armbian, 'Armbian'],
-  [/\bistore/i, istoreos, 'iStoreOS'],
-  [/\bkali/i, kali, 'Kali Linux'],
-  [/\bmanjaro/i, manjaro, 'Manjaro'],
-  [/\b(?:linux\s*)?mint\b/i, linuxmint, 'Linux Mint'],
-  [/\bopencloud/i, opencloudos, 'OpenCloudOS'],
-  [/\bopenwrt/i, openwrt, 'OpenWrt'],
-  [/\boracle/i, oracle, 'Oracle Linux'],
-  [/\b(?:proxmox|pve)\b/i, proxmox, 'Proxmox VE'],
-  [/\b(?:synology|dsm)\b/i, synology, 'Synology DSM'],
-  [/\balpine/i, alpinelinux, 'Alpine Linux'],
-  [/\bubuntu/i, ubuntu, 'Ubuntu'],
-  [/\bdebian/i, debian, 'Debian'],
-  [/\bcentos/i, centos, 'CentOS'],
-  [/\bfedora/i, fedora, 'Fedora'],
-  [/\bred\s*hat|\brhel\b/i, redhat, 'Red Hat Enterprise Linux'],
-  [/\brocky/i, rockylinux, 'Rocky Linux'],
-  [/\barch(?:linux|\b)/i, archlinux, 'Arch Linux'],
-  [/\bwindows/i, windows11, 'Windows'],
+  [/\b(?:alibaba|alinux)\b/i, icon('alibaba.svg'), 'Alibaba Cloud Linux'],
+  [/\barmbian/i, icon('armbian.png'), 'Armbian'],
+  [/\bistore/i, icon('istoreos.png'), 'iStoreOS'],
+  [/\bkali/i, icon('kali.svg'), 'Kali Linux'],
+  [/\bmanjaro/i, icon('manjaro.svg'), 'Manjaro'],
+  [/\b(?:linux\s*)?mint\b/i, icon('linuxmint.svg'), 'Linux Mint'],
+  [/\bopencloud/i, icon('opencloudos.svg'), 'OpenCloudOS'],
+  [/\bopenwrt/i, icon('openwrt.svg'), 'OpenWrt'],
+  [/\boracle/i, icon('oracle.svg'), 'Oracle Linux'],
+  [/\b(?:proxmox|pve)\b/i, icon('proxmox.png'), 'Proxmox VE'],
+  [/\b(?:synology|dsm)\b/i, icon('synology.png'), 'Synology DSM'],
+  [/\balpine/i, icon('alpinelinux.svg'), 'Alpine Linux'],
+  [/\bubuntu/i, icon('ubuntu.svg'), 'Ubuntu'],
+  [/\bdebian/i, icon('debian.svg'), 'Debian'],
+  [/\bcentos/i, icon('centos.svg'), 'CentOS'],
+  [/\bfedora/i, icon('fedora.svg'), 'Fedora'],
+  [/\bred\s*hat|\brhel\b/i, icon('redhat.svg'), 'Red Hat Enterprise Linux'],
+  [/\brocky/i, icon('rockylinux.svg'), 'Rocky Linux'],
+  [/\barch(?:linux|\b)/i, icon('archlinux.svg'), 'Arch Linux'],
+  [/\bwindows/i, icon('windows11.svg'), 'Windows'],
   [/\bmac\s*os|\bos x\b|\bdarwin\b/i, apple, 'macOS'],
-  [/\balma\s*linux/i, almalinux, 'AlmaLinux'],
-  [/\bopensuse/i, opensuse, 'openSUSE'],
-  [/\bsuse/i, opensuse, 'SUSE Linux'],
-  [/\bnixos/i, nixos, 'NixOS'],
-  [/\bgentoo/i, gentoo, 'Gentoo'],
+  [/\balma\s*linux/i, icon('almalinux.svg'), 'AlmaLinux'],
+  [/\bopensuse/i, icon('opensuse.svg'), 'openSUSE'],
+  [/\bsuse/i, icon('opensuse.svg'), 'SUSE Linux'],
+  [/\bnixos/i, icon('nixos.svg'), 'NixOS'],
+  [/\bgentoo/i, icon('gentoo.svg'), 'Gentoo'],
   [/\blinux\b/i, linux, 'Linux'],
 ];
 
@@ -61,6 +48,8 @@ function SystemIcon({ src }: { src?: string }) {
   return (
     <img
       src={src}
+      loading="lazy"
+      decoding="async"
       className={
         src === apple || src === linux ? 'shrink-0 in-[[data-theme=dark]]:invert' : 'shrink-0'
       }

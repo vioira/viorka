@@ -286,7 +286,7 @@ func TestLiveNetworkTrendRegularCadenceAndMissingSample(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			cache.commit(batch.NodeID, entry)
+			cache.commit(batch.NodeID, entry, sample.SampledAt)
 			delta := windows.Update(entry.points, sample.SampledAt)["network"]
 			if i < 2 && (len(delta.Points) != 1 || delta.Points[0].Gap) {
 				t.Fatalf("normal %ds sample marked missing: %+v", seconds, delta)

@@ -1,9 +1,16 @@
 import { motion, useReducedMotion } from 'motion/react';
+import { memo } from 'react';
 import { motionTokens } from '@/components/arc/lib/motion-tokens';
 
 import { usageColor } from '@/utils/usage-tone';
 
-export function UsageBar({ value, label }: { value?: number; label?: string }) {
+export const UsageBar = memo(function UsageBar({
+  value,
+  label,
+}: {
+  value?: number;
+  label?: string;
+}) {
   const reduceMotion = useReducedMotion();
   const percent =
     value !== undefined && Number.isFinite(value) && value >= 0 ? Math.min(value, 100) : undefined;
@@ -20,13 +27,13 @@ export function UsageBar({ value, label }: { value?: number; label?: string }) {
     >
       {percent !== undefined && (
         <motion.span
-          className="block h-full rounded-full"
+          className="block h-full w-full origin-left rounded-full will-change-transform"
           style={{ backgroundColor: usageColor(percent) }}
           initial={false}
-          animate={{ width: `${percent}%` }}
+          animate={{ scaleX: percent / 100 }}
           transition={reduceMotion ? { duration: 0 } : motionTokens.spring.smooth}
         />
       )}
     </span>
   );
-}
+});

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import { newerMonitoring } from '@/api/monitoring';
 import { getNode, type NodeRecord } from '@/api/nodes';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
+import { useSharedClock } from '@/hooks/use-clock';
 import { useLiveMetrics } from '@/hooks/use-live-metrics';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
@@ -16,7 +17,7 @@ export function useNode(
   const [loading, setLoading] = useState(!seed);
   const [nodeId, setNodeId] = useState(id);
   const [missing, setMissing] = useState(false);
-  const [now, setNow] = useState(0);
+  const now = useSharedClock(5000);
   const view = viewForNode(nodeId === id ? node : seed);
   const metrics = useLiveMetrics(view ? `node=${encodeURIComponent(id)}&view=${view}` : '');
   const connection = useRealtimeConnection();
@@ -76,7 +77,6 @@ export function useNode(
     setNode(seed);
     setMissing(false);
     setLoading(!seed);
-    setNow(Date.now());
   }
   useEffect(() => {
     void id; // Each node owns its in-flight detail request.
@@ -98,13 +98,6 @@ export function useNode(
     const timer = setTimeout(() => void refresh(), 3000);
     return () => clearTimeout(timer);
   }, [initialized, enabled, generation, refresh]);
-  useEffect(() => {
-    setNow(Date.now());
-    const clock = setInterval(() => setNow(Date.now()), 1000);
-    return () => {
-      clearInterval(clock);
-    };
-  }, []);
   useServerEvent(
     (event) => {
       if (event.type !== 'change') return;
@@ -124,22 +117,32 @@ export function useNode(
     ],
   );
   const latest = newerMonitoring(metrics.items[id], node?.monitoring);
+  const resolvedNode = useMemo(
+    () =>
+      node
+        ? {
+            ...node,
+            monitoring: latest
+              ? { ...latest, stale: latest.stale || (!latest.telemetry && node.state !== 'online') }
+              : undefined,
+          }
+        : null,
+    [node, latest],
+  );
+  const metricsRefresh = metrics.refresh;
+  const refreshAll = useCallback(
+    (background = false) => {
+      if (!background) metricsRefresh();
+      return refresh(background, true);
+    },
+    [metricsRefresh, refresh],
+  );
   return {
-    node: node
-      ? {
-          ...node,
-          monitoring: latest
-            ? { ...latest, stale: latest.stale || (!latest.telemetry && node.state !== 'online') }
-            : undefined,
-        }
-      : null,
+    node: resolvedNode,
     metrics,
     loading,
     missing,
     now,
-    refresh: (background = false) => {
-      if (!background) metrics.refresh();
-      return refresh(background, true);
-    },
+    refresh: refreshAll,
   };
 }

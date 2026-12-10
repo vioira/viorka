@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { MetricSummary } from '@/api/metric-summary';
 import { listAllNodes, listNodes, type NodeListItem, type NodeRecord } from '@/api/nodes';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
@@ -37,11 +37,17 @@ export function useNodes(limit?: number, notificationId?: string) {
   const patches = useRef(new Map<string, NodeRecord>());
   const { scope, observe } = useVisibleNodeScope();
   const live = useListMetrics(scope);
-  const latest = useRef(live.items);
-  useEffect(() => {
-    latest.current = live.items;
-    if (Object.keys(live.items).length) setNodes((list) => applySummaries(list, live.items));
-  }, [live.items]);
+  const latest = useRef<Record<string, MetricSummary>>({});
+  for (const [id, summary] of Object.entries(live.items)) {
+    const prev = latest.current[id];
+    if (!prev || Date.parse(summary.received_at) >= Date.parse(prev.received_at)) {
+      latest.current[id] = summary;
+    }
+  }
+  const mergedNodes = useMemo(() => {
+    void live.items;
+    return Object.keys(latest.current).length ? applySummaries(nodes, latest.current) : nodes;
+  }, [nodes, live.items]);
   const load = useCallback(
     (background = false, invalidate = false): Promise<void> => {
       if (inFlight.current) {
@@ -127,16 +133,21 @@ export function useNodes(limit?: number, notificationId?: string) {
       ...(nodes.length ? [{ kind: 'node', through: nodes.at(-1)?.id }] : []),
     ],
   );
+  const liveRefresh = live.refresh;
+  const refresh = useCallback(() => {
+    liveRefresh();
+    return load();
+  }, [liveRefresh, load]);
+  const connected = connection.connected;
+  const created = useCallback(() => (connected ? Promise.resolve() : load()), [connected, load]);
+
   return {
     observe,
-    nodes,
+    nodes: mergedNodes,
     loaded,
     loading,
     error,
-    refresh: () => {
-      live.refresh();
-      return load();
-    },
-    created: () => (connection.connected ? Promise.resolve() : load()),
+    refresh,
+    created,
   };
 }

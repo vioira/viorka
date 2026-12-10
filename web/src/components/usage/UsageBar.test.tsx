@@ -9,18 +9,23 @@ describe('UsageBar', () => {
       const html = renderToStaticMarkup(<UsageBar value={value} label="CPU" />);
       expect(html).toContain('aria-label="CPU"');
       expect(html).toContain('aria-valuetext="未知"');
-      expect(html).not.toContain('width:');
+      expect(html).not.toContain('scaleX(');
     },
   );
-  it.each([0, 23.5, 100])('renders the measured percentage %s', (value) => {
+  it.each([
+    [0, 'transform:scaleX(0)'],
+    [23.5, 'transform:scaleX(0.235)'],
+    [100, 'transform:none'],
+  ])('renders the measured percentage %s', (value, expectedTransform) => {
     const html = renderToStaticMarkup(<UsageBar value={value} label="CPU" />);
     expect(html).toContain(`aria-valuenow="${value}"`);
-    expect(html).toContain(`width:${value}%`);
+    expect(html).toContain(expectedTransform);
   });
   it('bounds the bar while announcing the actual above-range measurement', () => {
     const html = renderToStaticMarkup(<UsageBar value={125} label="CPU" />);
+    expect(html).toContain('aria-valuenow="100"');
     expect(html).toContain('aria-valuetext="125.0%"');
-    expect(html).toContain('width:100%');
-    expect(html).not.toContain('width:125%');
+    expect(html).toContain('transform:none');
+    expect(html).not.toContain('scaleX(1.25)');
   });
 });

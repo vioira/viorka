@@ -3,8 +3,10 @@
 package realtime
 
 import (
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"sync"
+	"sync/atomic"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type Change struct {
@@ -26,8 +28,9 @@ type Change struct {
 }
 
 type Hub struct {
-	mu   sync.Mutex
-	subs map[*Subscription]struct{}
+	mu          sync.Mutex
+	subs        map[*Subscription]struct{}
+	nodeVersion atomic.Uint64
 }
 
 type Subscription struct {
@@ -43,6 +46,14 @@ func New() *Hub { return &Hub{subs: make(map[*Subscription]struct{})} }
 // Source lets adapters share the application hub without a global singleton.
 type Source interface{ Events() *Hub }
 
+// NodeVersion invalidates projections of node identity and presence.
+func (h *Hub) NodeVersion() uint64 {
+	if h == nil {
+		return 0
+	}
+	return h.nodeVersion.Load()
+}
+
 func (h *Hub) Subscribe(filter func(Change) bool) *Subscription {
 	s := &Subscription{hub: h, Wake: make(chan struct{}, 1), filter: filter, pending: make(map[Change]struct{})}
 	h.mu.Lock()
@@ -57,6 +68,9 @@ func (h *Hub) Publish(c Change) {
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if c.Kind == "node" || c.Kind == "nodes" {
+		h.nodeVersion.Add(1)
+	}
 	for s := range h.subs {
 		if !s.filter(c) {
 			continue

@@ -74,5 +74,5 @@ export function RouteError() {
 }
 
 export function RoutePending() {
-  return <RouteStatus title="登录状态" message="正在检查当前会话…" />;
+  return <RouteStatus title="页面加载中" message="正在加载当前页面…" />;
 }

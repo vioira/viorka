@@ -1,4 +1,4 @@
-const flags = import.meta.glob<string>('/node_modules/flag-icons/flags/4x3/*.svg', {
+const flags = import.meta.glob<string>('/node_modules/flag-icons/flags/4x3/??.svg', {
   eager: true,
   import: 'default',
   query: '?url&no-inline',
@@ -21,6 +21,8 @@ export function CountryFlag({
       width={20}
       height={15}
       src={src}
+      loading="lazy"
+      decoding="async"
       alt={standalone ? country.toUpperCase() : ''}
       className={`inline-block shrink-0 align-middle ${className}`}
     />

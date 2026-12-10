@@ -399,19 +399,22 @@ func (a *api) runStatusBroadcast(ctx context.Context, repo statusRepository, b *
 			}
 			read, cancel := context.WithTimeout(ctx, 8*time.Second)
 			err := a.refreshStatusSources(read, repo, feed, dirty, time.Now().UTC())
+			if err != nil {
+				cancel()
+				return err
+			}
+			metrics, err := a.statusMetrics(read, slices.Collect(maps.Keys(dirty)))
 			cancel()
 			if err != nil {
 				return err
 			}
-			for id := range dirty {
-				node, err := a.projectStatusNode(feed.nodes[id].source)
-				if err != nil {
-					return err
-				}
+			if len(dirty) > 0 {
 				if err := startWindow(time.Now()); err != nil {
 					return err
 				}
-				window.nodes[id] = node
+				for id := range dirty {
+					window.nodes[id] = projectStatusNode(feed.nodes[id].source, metrics[id])
+				}
 			}
 		case <-ready:
 			if err := flush(); err != nil {

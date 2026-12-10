@@ -9,7 +9,7 @@ import {
   RefreshCw,
   Tags,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router';
 import {
   activateMemberSubscription,
@@ -155,6 +155,14 @@ export default function MembersWorkbenchPage() {
     void tagCatalog.refresh();
   }
 
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(
+    () => () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    },
+    [],
+  );
+
   useServerEvent(
     (event) => {
       if (!isAdmin) return;
@@ -162,7 +170,11 @@ export default function MembersWorkbenchPage() {
         event.type === 'ready' ||
         (event.type === 'change' && ['engines', 'tasks', 'recovery'].includes(event.change.kind))
       ) {
-        void list.refresh();
+        if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+        refreshTimerRef.current = setTimeout(() => {
+          refreshTimerRef.current = null;
+          void list.refresh();
+        }, 150);
       }
     },
     isAdmin

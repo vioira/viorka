@@ -11,7 +11,6 @@ import {
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import QRCode from 'react-qr-code';
 import type { Session } from '@/api/auth';
 import {
   activateMemberSubscription,
@@ -51,6 +50,7 @@ import { Input } from '@/components/arc/input/input';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import QRCode from '@/components/lazy-qr-code';
 import QuotaFields, {
   quotaDraft,
   quotaPolicy,

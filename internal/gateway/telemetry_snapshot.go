@@ -34,6 +34,14 @@ func (g *Gateway) publishTelemetryStatus(node string, t *telemetrySession) {
 	}
 }
 
+type metricProjection uint8
+
+const (
+	metricDetail metricProjection = iota
+	metricSummary
+	metricStatus
+)
+
 // ReadMetrics projects telemetry v3. Cache failures propagate to REST/SSE.
 func (g *Gateway) ReadMetrics(node string, cursor monitoring.Cursor, summary bool) (monitoring.LiveSnapshot, error) {
 	now := time.Now()
@@ -47,12 +55,35 @@ func (g *Gateway) ReadMetrics(node string, cursor monitoring.Cursor, summary boo
 		}
 		daily = rows[node]
 	}
-	return g.readMetrics(node, cursor, summary, now, daily)
+	projection := metricDetail
+	if summary {
+		projection = metricSummary
+	}
+	return g.readMetrics(node, cursor, projection, now, daily)
 }
 
 // ReadMetricSummaries reads one database snapshot of today's intervals and projects only
 // the requested live cache entries. List projections never require a replay cursor.
 func (g *Gateway) ReadMetricSummaries(ctx context.Context, nodes []string) (map[string]monitoring.LiveSnapshot, error) {
+	return g.readMetricBatch(ctx, nodes, metricSummary)
+}
+
+// ReadStatusMetrics reads the status feed's current daily traffic in one query
+// and projects snapshots with only the speed samples used by public cards.
+func (g *Gateway) ReadStatusMetrics(ctx context.Context, nodes []string) (map[string]monitoring.LiveSnapshot, error) {
+	return g.readMetricBatch(ctx, nodes, metricStatus)
+}
+
+// ReadTrendSamples supplies the cursor and live samples for public charts.
+// The shared status feed already publishes the persisted daily interval.
+func (g *Gateway) ReadTrendSamples(node string, cursor monitoring.Cursor) (monitoring.LiveSnapshot, error) {
+	return g.readMetrics(node, cursor, metricDetail, time.Now(), nil)
+}
+
+func (g *Gateway) readMetricBatch(ctx context.Context, nodes []string, projection metricProjection) (map[string]monitoring.LiveSnapshot, error) {
+	if len(nodes) == 0 {
+		return nil, nil
+	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	now := time.Now()
@@ -69,7 +100,7 @@ func (g *Gateway) ReadMetricSummaries(ctx context.Context, nodes []string) (map[
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		value, err := g.readMetrics(id, monitoring.Cursor{}, true, now, daily[id])
+		value, err := g.readMetrics(id, monitoring.Cursor{}, projection, now, daily[id])
 		if err != nil {
 			return nil, err
 		}
@@ -97,7 +128,7 @@ func (g *Gateway) ReadOverviewMetrics(ctx context.Context, nodes []string, now t
 	return values, nil
 }
 
-func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, summary bool, now time.Time, daily *v1.TelemetryDailyTraffic) (monitoring.LiveSnapshot, error) {
+func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, projection metricProjection, now time.Time, daily *v1.TelemetryDailyTraffic) (monitoring.LiveSnapshot, error) {
 	out := monitoring.LiveSnapshot{Snapshot: monitoring.Snapshot{Stale: true, History: []monitoring.Point{}}, Reset: true, Points: []monitoring.LivePoint{}}
 	if g.telemetry == nil {
 		return out, nil
@@ -117,7 +148,13 @@ func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, summary boo
 	} else {
 		liveCursor.Generation &^= telemetryGenerationBit
 	}
-	live, err := g.telemetry.LiveWithDaily(node, now, liveCursor, mode == "realtime", summary, daily)
+	var live monitoring.TelemetryLiveSnapshot
+	var err error
+	if projection == metricStatus {
+		live, err = g.telemetry.LiveStatusWithDaily(node, now, mode == "realtime", daily)
+	} else {
+		live, err = g.telemetry.LiveWithDaily(node, now, liveCursor, mode == "realtime", projection == metricSummary, daily)
+	}
 	if err != nil {
 		return monitoring.LiveSnapshot{}, err
 	}

@@ -77,8 +77,8 @@ export function isMetricSummary(value: unknown): value is MetricSummary {
   );
 }
 
-export function parseMetricSummaryFrame(raw: string): MetricSummaryFrame {
-  const frame = JSON.parse(raw) as MetricSummaryFrame;
+export function parseMetricSummaryFrame(raw: unknown): MetricSummaryFrame {
+  const frame = (typeof raw === 'string' ? JSON.parse(raw) : raw) as MetricSummaryFrame;
   if (
     !frame ||
     typeof frame.reset !== 'boolean' ||

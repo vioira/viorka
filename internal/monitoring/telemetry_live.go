@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"math/big"
+	"slices"
 	"sync"
 	"time"
 
@@ -15,6 +16,7 @@ const telemetryLiveBudget = 32 << 20
 const telemetryPointBudget = 1024 // conservative map/point overhead, in addition to encoded snapshot
 const tcpProbeTargetBudget = 512  // result, pointer and bounded host:port
 const overviewFastBudget = 512    // fixed fields, rates and bounded traffic quality strings
+const statusSpeedPoints = 20
 
 type TelemetryLivePoint struct {
 	Group           string             `json:"group" enum:"fast,full"`
@@ -36,13 +38,12 @@ type TelemetryLiveSnapshot struct {
 	Points     []TelemetryLivePoint `json:"points"`
 }
 type telemetryLiveEntry struct {
-	reservedBytes        int
-	reservedNode         bool
 	run                  string
 	groupSequence        [3]uint64
 	snapshot             json.RawMessage // immutable, bounded by the validated source batch
 	points               []TelemetryLivePoint
 	generation, sequence uint64
+	discardedThrough     uint64
 	bytes                int
 	settings             v1.TelemetrySettings
 	tcpProbes            *v1.TelemetryTCPProbeBatch
@@ -52,15 +53,15 @@ type telemetryLiveEntry struct {
 	activityAt           time.Time
 }
 
-// mu protects the ingress bindings, committed entries and budget reservations.
-// Each node serializes preparation with activation, forgetting and admission.
+// mu protects the ingress bindings and committed entries. Each node serializes
+// preparation with activation, forgetting and admission.
 // Entries are immutable after commit, so expensive encoding can run unlocked.
 type telemetryLiveCache struct {
-	mu            sync.Mutex
-	reservedNodes int
-	entries       map[string]telemetryLiveEntry
-	bytes         int
-	generation    uint64
+	mu         sync.Mutex
+	entries    map[string]telemetryLiveEntry
+	bytes      int
+	generation uint64
+	lastSweep  time.Time
 }
 
 func newTelemetryLiveCache() *telemetryLiveCache {
@@ -68,7 +69,7 @@ func newTelemetryLiveCache() *telemetryLiveCache {
 }
 func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, settings v1.TelemetrySettings, floor [3]uint64, persistedHostAt int64) (telemetryLiveEntry, error) {
 	c.mu.Lock()
-	old, exists := c.entries[batch.NodeID]
+	old := c.entries[batch.NodeID]
 	c.mu.Unlock()
 	next := old
 	var snapshot TelemetrySnapshot
@@ -80,12 +81,13 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 	snapshot.RunID = batch.RunID
 	snapshot.MetricsReceivedAt = now
 	next.settings = settings
+	cutoff := now.Add(-LiveWindow)
 	// Copy the retained slice. Published maps are immutable and safe to share
 	// internally; external readers receive independent map copies below.
 	next.points = make([]TelemetryLivePoint, 0, min(MaxLiveSamples, len(old.points)+len(batch.Fast)+len(batch.Full)))
 	if old.run == batch.RunID {
 		for _, point := range old.points {
-			if point.At.After(now.Add(-LiveWindow)) {
+			if point.At.After(cutoff) {
 				next.points = append(next.points, point)
 			}
 		}
@@ -105,6 +107,9 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 			continue
 		}
 		next.sequence++
+		if !sample.SampledAt.After(cutoff) {
+			continue
+		}
 		// A batch can contain regular-cadence samples even after switching to
 		// realtime. Use the measured interval only when it matches the applied
 		// collection cadence (within one second of scheduler jitter).
@@ -153,6 +158,9 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 				return telemetryLiveEntry{}, ErrTelemetryOverloaded
 			}
 			next.sequence++
+			if !sample.SampledAt.After(cutoff) {
+				continue
+			}
 			next.points = append(next.points, TelemetryLivePoint{Group: "full", Sequence: next.sequence, SampleSequence: snapshot.Full.Sequence, At: sample.SampledAt, ReceivedAt: now, Values: telemetryFullValues(sample)})
 			if len(next.points) > MaxLiveSamples {
 				next.points[0] = TelemetryLivePoint{}
@@ -179,48 +187,141 @@ func (c *telemetryLiveCache) prepare(batch v1.TelemetryBatch, now time.Time, set
 	if next.tcpProbes != nil {
 		next.bytes += 128 + len(next.tcpProbes.Targets)*tcpProbeTargetBudget
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if !exists && len(c.entries)+c.reservedNodes >= MaxNodes || c.bytes-old.bytes+next.bytes > telemetryLiveBudget {
-		return telemetryLiveEntry{}, ErrTelemetryOverloaded
+	return next, nil
+}
+
+func (e *telemetryLiveEntry) expirePoints(cutoff time.Time) {
+	count := 0
+	for _, point := range e.points {
+		if !point.At.After(cutoff) {
+			count++
+		}
+	}
+	if count == 0 {
+		return
+	}
+	points := make([]TelemetryLivePoint, 0, len(e.points)-count)
+	for _, point := range e.points {
+		if point.At.After(cutoff) {
+			points = append(points, point)
+		}
+	}
+	e.points = points
+	e.bytes -= count * telemetryPointBudget
+}
+
+func (e *telemetryLiveEntry) discardPoints(count int) {
+	if count > 0 {
+		e.discardedThrough = max(e.discardedThrough, e.points[count-1].Sequence)
+		e.points = append([]TelemetryLivePoint(nil), e.points[count:]...)
+		e.bytes -= count * telemetryPointBudget
+	}
+}
+
+func (c *telemetryLiveCache) sweep(now time.Time) {
+	if now.Sub(c.lastSweep) < 30*time.Second {
+		return
+	}
+	c.lastSweep = now
+	cutoff := now.Add(-LiveWindow)
+	for node, entry := range c.entries {
+		before := entry.bytes
+		entry.expirePoints(cutoff)
+		if entry.bytes != before {
+			c.bytes -= before - entry.bytes
+			c.entries[node] = entry
+		}
+	}
+}
+
+func (c *telemetryLiveCache) trimPoints(except string, bytesNeeded, keepLatest int) {
+	if bytesNeeded <= 0 {
+		return
+	}
+	available := 0
+	for node, entry := range c.entries {
+		if node != except {
+			available += max(0, len(entry.points)-keepLatest)
+		}
+	}
+	needed := min(available, (bytesNeeded+telemetryPointBudget-1)/telemetryPointBudget)
+	for node, entry := range c.entries {
+		if needed == 0 {
+			return
+		}
+		if node == except || len(entry.points) <= keepLatest {
+			continue
+		}
+		// Reclaim proportionally to the amount each window can spare.
+		disposable := len(entry.points) - keepLatest
+		count := (needed*disposable + available - 1) / available
+		entry.discardPoints(count)
+		c.bytes -= count * telemetryPointBudget
+		needed -= count
+		available -= disposable
+		c.entries[node] = entry
+	}
+}
+
+// commit publishes only accepted telemetry. Real-time chart points may be shed
+// to keep recent snapshots within budget without rejecting recorded history.
+func (c *telemetryLiveCache) commit(node string, next telemetryLiveEntry, now time.Time) {
+	c.sweep(now)
+	old, exists := c.entries[node]
+	if !exists && len(c.entries) >= MaxNodes {
+		return
 	}
 	if next.run != old.run {
 		if c.generation == math.MaxInt64 {
-			return telemetryLiveEntry{}, ErrTelemetryOverloaded
+			return
 		}
+	} else if old.discardedThrough > next.discardedThrough {
+		// Another node may have trimmed the published entry while this candidate
+		// awaited recorder acceptance. Do not restore those discarded points.
+		count := 0
+		for _, point := range next.points {
+			if point.Sequence > old.discardedThrough {
+				break
+			}
+			count++
+		}
+		next.discardPoints(count)
+		next.discardedThrough = old.discardedThrough
+	}
+	if now.Before(c.lastSweep) {
+		next.expirePoints(c.lastSweep.Add(-LiveWindow))
+	}
+	remaining := telemetryLiveBudget - c.bytes + old.bytes
+	if next.bytes > remaining {
+		// Reclaim a little headroom so full windows need not be trimmed on
+		// every sample. Leave a short tail for recent charts when possible.
+		const headroom = 512 << 10
+		c.trimPoints(node, next.bytes-remaining+headroom, statusSpeedPoints)
+		remaining = telemetryLiveBudget - c.bytes + old.bytes
+		snapshotBytes := next.bytes - len(next.points)*telemetryPointBudget
+		if snapshotBytes > remaining {
+			c.trimPoints(node, snapshotBytes-remaining, 0)
+			remaining = telemetryLiveBudget - c.bytes + old.bytes
+			if snapshotBytes > remaining {
+				return
+			}
+		}
+		next.discardPoints(max(0, len(next.points)-(remaining-snapshotBytes)/telemetryPointBudget))
+	}
+	if next.run != old.run {
 		c.generation++
 		next.generation = c.generation
 	}
-	next.reservedBytes = max(0, next.bytes-old.bytes)
-	next.reservedNode = !exists
-	c.bytes += next.reservedBytes
-	if next.reservedNode {
-		c.reservedNodes++
-	}
-	return next, nil
-}
-func (c *telemetryLiveCache) release(next telemetryLiveEntry) {
-	c.bytes -= next.reservedBytes
-	if next.reservedNode {
-		c.reservedNodes--
-	}
-}
-func (c *telemetryLiveCache) commit(node string, next telemetryLiveEntry) {
-	c.release(next)
-	next.reservedNode = false
-	next.reservedBytes = 0
-	c.bytes += next.bytes - c.entries[node].bytes
+	c.bytes += next.bytes - old.bytes
 	c.entries[node] = next
-
 }
 func (c *telemetryLiveCache) forget(node string) {
 	c.bytes -= c.entries[node].bytes
 	delete(c.entries, node)
 }
-func (c *telemetryLiveCache) get(node string, now time.Time, cursor Cursor, realtime, summary bool) (TelemetryLiveSnapshot, error) {
+func (entry telemetryLiveEntry) project(now time.Time, cursor Cursor, realtime, summary, speedsOnly bool) (TelemetryLiveSnapshot, error) {
 	out := TelemetryLiveSnapshot{Reset: true, Points: []TelemetryLivePoint{}}
-	entry, ok := c.entries[node]
-	if !ok {
+	if len(entry.snapshot) == 0 {
 		out.TelemetrySnapshot = out.TelemetrySnapshot.freshness(now, v1.DefaultTelemetrySettings(), realtime)
 		return out, nil
 	}
@@ -232,7 +333,7 @@ func (c *telemetryLiveCache) get(node string, now time.Time, cursor Cursor, real
 	out.Settings = &applied
 	out.Generation = entry.generation
 	out.Sequence = entry.sequence
-	out.Reset = summary || cursor.Generation != entry.generation || cursor.Sequence == 0 || cursor.Sequence > entry.sequence || (len(entry.points) > 0 && cursor.Sequence < entry.points[0].Sequence-1)
+	out.Reset = summary || cursor.Generation != entry.generation || cursor.Sequence == 0 || cursor.Sequence > entry.sequence || cursor.Sequence < entry.discardedThrough || (len(entry.points) > 0 && cursor.Sequence < entry.points[0].Sequence-1)
 	if summary {
 		if entry.tcpProbes != nil && now.Before(entry.tcpProbesExpireAt) {
 			out.TCPProbes = summarizeTCPProbes(entry.tcpProbes, entry.tcpProbesExpireAt, applied.TcpProbe)
@@ -247,7 +348,17 @@ func (c *telemetryLiveCache) get(node string, now time.Time, cursor Cursor, real
 			}
 		}
 	}
-	if !summary {
+	if speedsOnly {
+		cutoff := now.Add(-LiveWindow)
+		for i := len(entry.points) - 1; i >= 0 && len(out.Points) < statusSpeedPoints; i-- {
+			point := entry.points[i]
+			if point.Group == "fast" && point.At.After(cutoff) {
+				point.Values = maps.Clone(point.Values)
+				out.Points = append(out.Points, point)
+			}
+		}
+		slices.Reverse(out.Points)
+	} else if !summary {
 		for _, point := range entry.points {
 			if point.At.After(now.Add(-LiveWindow)) && (out.Reset || point.Sequence > cursor.Sequence) {
 				point.Values = maps.Clone(point.Values)

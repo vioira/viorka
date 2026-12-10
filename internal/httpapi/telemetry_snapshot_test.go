@@ -317,10 +317,9 @@ func TestListAndPublicProbeSelectionFollowNodeOrder(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Fatalf("node list: %v, want %v", got, tc.want)
 		}
-		var a api
-		n, err := a.projectStatusNode(statusNodeSource{probes: cfg.TcpProbe, displayTargets: tc.selection})
-		if err != nil || len(n.Lines) != len(targets) {
-			t.Fatal(n, err)
+		n := projectStatusNode(statusNodeSource{probes: cfg.TcpProbe, displayTargets: tc.selection}, monitoring.LiveSnapshot{})
+		if len(n.Lines) != len(targets) {
+			t.Fatal(n)
 		}
 		page := StatusPage{Nodes: []StatusNode{n}}
 		got = nil

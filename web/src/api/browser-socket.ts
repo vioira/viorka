@@ -47,6 +47,7 @@ export class BrowserSocket {
   private pending = new Map<string, Pending>();
   private changeSubscriptions = new Map<symbol, readonly ChangeSubscription[]>();
   private changes: ChangeSubscription[] = [];
+  private subscriptionScheduled = false;
   private listeners = new Set<(event: SocketEvent) => void>();
 
   constructor(private csrf: string) {}
@@ -104,7 +105,7 @@ export class BrowserSocket {
           this.ready = true;
           this.attempt = 0;
           if (first) {
-            this.sendSubscription();
+            this.flushSubscription();
             for (const pending of this.pending.values()) {
               socket.send(pending.message);
             }
@@ -255,6 +256,15 @@ export class BrowserSocket {
     };
   }
   private sendSubscription() {
+    if (!this.ready || this.subscriptionScheduled) return;
+    this.subscriptionScheduled = true;
+    queueMicrotask(() => {
+      this.subscriptionScheduled = false;
+      this.flushSubscription();
+    });
+  }
+  private flushSubscription() {
+    this.subscriptionScheduled = false;
     if (this.ready)
       this.socket?.send(
         JSON.stringify({

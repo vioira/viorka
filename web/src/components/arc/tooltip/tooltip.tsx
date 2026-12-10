@@ -3,7 +3,7 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ReactElement, ReactNode } from 'react';
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { motionTokens } from '../lib/motion-tokens';
 import styles from './tooltip.module.css';
 
@@ -19,36 +19,38 @@ export interface TooltipProps {
 const DELAY = 250;
 const SKIP_WINDOW = 300;
 
-/* Every Tooltip brings its own provider, so the skip window is shared here: while any tooltip is open, and briefly after the last one closes, the next opens without delay or travel. */
+const TooltipProviderContext = createContext(false);
+
+export function TooltipProvider({ children }: { children: ReactNode }) {
+  return (
+    <TooltipProviderContext.Provider value={true}>
+      <TooltipPrimitive.Provider delayDuration={DELAY} skipDelayDuration={SKIP_WINDOW}>
+        {children}
+      </TooltipPrimitive.Provider>
+    </TooltipProviderContext.Provider>
+  );
+}
+
+/* Lightweight warmth tracker without global React re-render broadcasts:
+   Radix TooltipProvider natively handles skipDelayDuration; we only read this
+   synchronously on open to set data-instant for the active tooltip bubble. */
 let warm = false;
 let openCount = 0;
 let coolTimer = 0;
-const listeners = new Set<() => void>();
 const warmth = {
-  subscribe(listener: () => void) {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  },
   get: () => warm,
-  set(next: boolean) {
-    if (warm === next) return;
-    warm = next;
-    listeners.forEach((listener) => {
-      listener();
-    });
-  },
   opened() {
     openCount += 1;
     window.clearTimeout(coolTimer);
-    warmth.set(true);
+    warm = true;
   },
   closed() {
     openCount = Math.max(0, openCount - 1);
     if (openCount) return;
     window.clearTimeout(coolTimer);
-    coolTimer = window.setTimeout(() => warmth.set(false), SKIP_WINDOW);
+    coolTimer = window.setTimeout(() => {
+      warm = false;
+    }, SKIP_WINDOW);
   },
 };
 
@@ -131,7 +133,7 @@ export function Tooltip({
   openOnClick = false,
   anchorOffset,
 }: TooltipProps) {
-  const isWarm = useSyncExternalStore(warmth.subscribe, warmth.get, () => false);
+  const insideProvider = useContext(TooltipProviderContext);
   // Controlled so the instant flag lands in the same render that mounts the content (Radix reports uncontrolled changes a frame late).
   const [open, setOpen] = useState(false);
   const [instant, setInstant] = useState(false);
@@ -147,45 +149,54 @@ export function Tooltip({
     warmth.opened();
     return warmth.closed;
   }, [open]);
-  return (
-    <TooltipPrimitive.Provider delayDuration={DELAY} skipDelayDuration={0}>
-      <TooltipPrimitive.Root
-        open={open}
-        delayDuration={isWarm ? 0 : DELAY}
-        onOpenChange={(next) => {
-          if (next) setInstant(warmth.get());
-          setOpen(next);
-        }}
+
+  const root = (
+    <TooltipPrimitive.Root
+      open={open}
+      onOpenChange={(next) => {
+        if (next) setInstant(warmth.get());
+        setOpen(next);
+      }}
+    >
+      <TooltipPrimitive.Trigger
+        asChild
+        onClick={
+          openOnClick
+            ? (event) => {
+                event.preventDefault();
+                setInstant(true);
+                setOpen((current) => !current);
+              }
+            : undefined
+        }
       >
-        <TooltipPrimitive.Trigger
-          asChild
-          onClick={openOnClick ? (event) => {
-            event.preventDefault();
-            setInstant(true);
-            setOpen((current) => !current);
-          } : undefined}
+        {children}
+      </TooltipPrimitive.Trigger>
+      <TooltipPrimitive.Portal>
+        <TooltipPrimitive.Content
+          ref={contentRef}
+          className={`${styles.tooltip} ${contentClassName}`}
+          data-instant={instant || undefined}
+          side={side}
+          sideOffset={8}
+          align={anchorOffset === undefined ? 'center' : 'start'}
+          alignOffset={anchorOffset === undefined ? 0 : anchorOffset - contentWidth / 2}
+          collisionPadding={12}
         >
-          {children}
-        </TooltipPrimitive.Trigger>
-        <TooltipPrimitive.Portal>
-          <TooltipPrimitive.Content
-            ref={contentRef}
-            className={`${styles.tooltip} ${contentClassName}`}
-            data-instant={instant || undefined}
-            side={side}
-            sideOffset={8}
-            align={anchorOffset === undefined ? 'center' : 'start'}
-            alignOffset={anchorOffset === undefined ? 0 : anchorOffset - contentWidth / 2}
-            collisionPadding={12}
-          >
-            {typeof content === 'string' || typeof content === 'number' ? (
-              <TooltipText text={String(content)} />
-            ) : (
-              content
-            )}
-          </TooltipPrimitive.Content>
-        </TooltipPrimitive.Portal>
-      </TooltipPrimitive.Root>
+          {typeof content === 'string' || typeof content === 'number' ? (
+            <TooltipText text={String(content)} />
+          ) : (
+            content
+          )}
+        </TooltipPrimitive.Content>
+      </TooltipPrimitive.Portal>
+    </TooltipPrimitive.Root>
+  );
+
+  if (insideProvider) return root;
+  return (
+    <TooltipPrimitive.Provider delayDuration={DELAY} skipDelayDuration={SKIP_WINDOW}>
+      {root}
     </TooltipPrimitive.Provider>
   );
 }
