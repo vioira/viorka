@@ -6,7 +6,8 @@ api=github.com/vioira/viorka/internal/httpapi
 suite="$storage/TestPostgresRepositories"
 case "${1:-}" in
   general)
-    args=(-skip '^TestPostgresRepositories$' ./...)
+    # Start the two longest packages first; Go deduplicates the ./... expansion.
+    args=(-skip '^TestPostgresRepositories$' ./internal/storage ./internal/httpapi ./...)
     required=(--require "$storage/TestPostgresSnapshotAndSchema"
               --require "$storage/TestPostgresReadPoolDuringWrite"
               --require "$storage/TestPostgresConnectionCancellation"

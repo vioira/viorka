@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/crypto/bcrypt"
@@ -47,8 +48,14 @@ type Service struct {
 	slots chan struct{}
 }
 
+// The dummy hash is not a credential. Share it to avoid rehashing the same
+// dummy password for every Service; each rejected login still runs bcrypt.
+var dummyLoginHash = sync.OnceValues(func() ([]byte, error) {
+	return bcrypt.GenerateFromPassword([]byte("dummy-not-a-real-password"), bcrypt.DefaultCost)
+})
+
 func New(repo Repository) (*Service, error) {
-	h, err := bcrypt.GenerateFromPassword([]byte("dummy-not-a-real-password"), bcrypt.DefaultCost)
+	h, err := dummyLoginHash()
 	return &Service{repo: repo, dummy: h, slots: make(chan struct{}, 4)}, err
 }
 func Random() string {

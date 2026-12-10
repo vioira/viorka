@@ -28,13 +28,6 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
-      - name: Check formatting
-        run: test -z "$(gofmt -l $(find . -name '*.go' -type f))"
-      - name: Test scripts
-        run: |
-          python3 scripts/release.py --check-version
-          python3 scripts/test_release.py
-          python3 scripts/test_go_test_summary.py
       - name: Test
         env:
           VIORKA_TEST_POSTGRES_TEMPLATE: "1"
@@ -47,6 +40,21 @@ jobs:
           path: artifacts/go-tests/general/
           retention-days: 14
           if-no-files-found: error
+  go-static:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Check formatting
+        run: test -z "$(gofmt -l $(find . -name '*.go' -type f))"
+      - name: Test scripts
+        run: |
+          python3 scripts/release.py --check-version
+          python3 scripts/test_release.py
+          python3 scripts/test_go_test_summary.py
       - name: Vet
         run: go vet ./...
       - name: Install schema validators
@@ -97,14 +105,15 @@ jobs:
           if-no-files-found: error
   go:
     if: always()
-    needs: [go-general, go-postgres]
+    needs: [go-general, go-postgres, go-static]
     runs-on: ubuntu-latest
     steps:
-      - name: Require both Go jobs to succeed
+      - name: Require all Go jobs to succeed
         env:
           GENERAL: ${{ needs.go-general.result }}
           POSTGRES: ${{ needs.go-postgres.result }}
-        run: test "$GENERAL" = success && test "$POSTGRES" = success
+          STATIC: ${{ needs.go-static.result }}
+        run: test "$GENERAL" = success && test "$POSTGRES" = success && test "$STATIC" = success
   web:
     runs-on: ubuntu-latest
     defaults:

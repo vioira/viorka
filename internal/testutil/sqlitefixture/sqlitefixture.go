@@ -3,6 +3,7 @@ package sqlitefixture
 
 import (
 	"context"
+	"crypto/rand"
 	"io"
 	"os"
 	"path/filepath"
@@ -12,7 +13,8 @@ import (
 
 // NewOpener migrates one empty database per package, then opens a private copy
 // at each fixture's fresh path. Closing the template checkpoints its WAL.
-// Only database bytes are shared: Open generates a new engine key per fixture.
+// Only database bytes are shared: the empty clone gets its own random engine key
+// before Open, so it does not need to look for encrypted rows without a key.
 func NewOpener[T io.Closer](open func(context.Context, string) (T, error)) func(*testing.T, context.Context, string) (T, error) {
 	var once sync.Once
 	var database []byte
@@ -35,6 +37,13 @@ func NewOpener[T io.Closer](open func(context.Context, string) (T, error)) func(
 			return zero, initErr
 		}
 		if err := os.WriteFile(path, database, 0600); err != nil {
+			return zero, err
+		}
+		var key [32]byte
+		if _, err := rand.Read(key[:]); err != nil {
+			return zero, err
+		}
+		if err := os.WriteFile(path+".engine-key", key[:], 0600); err != nil {
 			return zero, err
 		}
 		return open(ctx, path)
