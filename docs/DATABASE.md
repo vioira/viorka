@@ -72,6 +72,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0026_scheduler_indexes.up.sql` | 任务分页与 24 小时汇总、在线节点过期预检、审计分页索引 | `tasks`、`nodes`、`audit_logs` |
 | `0027_subscription_rule_order.up.sql` | 相同优先级的应用规则支持相邻换位 | `subscription_rules` |
 | `0028_history_cleanup.up.sql` | 分别保存任务历史和审计日志的清理策略、下次执行时间与最近执行结果 | `history_cleanup_policies` |
+| `0029_turnstile_access.up.sql` | 将原登录策略迁移为独立开关。首次访问默认关闭，登录沿用旧开关的实际效果，保留已保存密钥 | `turnstile_settings` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 

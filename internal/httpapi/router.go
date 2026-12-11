@@ -120,6 +120,9 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	d := a.Dependencies
 	commands := map[string]browserCommand{}
 	routes := routeRegistry{mux: m, doc: doc, commands: commands}
+	if a.Auth != nil {
+		routes.guard = a.requireBrowserAccess
+	}
 	a.registerRegistration(routes)
 	a.registerSettings(routes)
 	a.registerMembers(routes)
@@ -266,7 +269,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	m.HandleFunc("/api/", a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		fail(w, 404, "not_found", "接口不存在")
 	}))
-	serveDocumentation(m, doc)
+	a.serveDocumentation(m, doc)
 }
 
 func secureHandler(m http.Handler) http.Handler {

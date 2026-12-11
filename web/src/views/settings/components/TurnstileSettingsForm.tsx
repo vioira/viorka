@@ -8,6 +8,7 @@ import {
 } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
+import { PasswordField } from '@/components/arc/password-field/password-field';
 import { Switch } from '@/components/arc/switch/switch';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
@@ -69,6 +70,7 @@ export default function TurnstileSettingsForm({ session }: { session: Session })
       setSecretKey('');
       reportError('');
       reportSuccess('Turnstile 设置已保存。');
+      if (values.enabled) window.dispatchEvent(new Event('viorka-access-required'));
     } catch (e) {
       if (e instanceof ApiError && e.status === 409) {
         setConflict(true);
@@ -85,7 +87,7 @@ export default function TurnstileSettingsForm({ session }: { session: Session })
   return (
     <SettingsSection
       title="Cloudflare Turnstile"
-      description="同时开启两个开关后，密码和通行密钥登录均需要人机验证。"
+      description="首次访问验证通过后，12 小时内可在同一浏览器会话中访问各页面并登录。"
     >
       {values ? (
         <form
@@ -98,14 +100,13 @@ export default function TurnstileSettingsForm({ session }: { session: Session })
           <fieldset disabled={loading || saving || conflict} className="min-w-0 space-y-4">
             <div className="grid gap-2 justify-items-start [--switch-thumb:var(--text-secondary)]">
               <Switch
-                label="启用 Turnstile 人机验证码（全局）"
+                label="首次访问时验证"
                 checked={values.enabled}
                 onCheckedChange={(enabled) => setDraft({ ...values, enabled })}
               />
               <Switch
-                label="登录时启用 Turnstile 人机验证码"
+                label="登录时验证"
                 checked={values.login_enabled}
-                disabled={!values.enabled}
                 onCheckedChange={(login_enabled) => setDraft({ ...values, login_enabled })}
               />
             </div>
@@ -116,18 +117,18 @@ export default function TurnstileSettingsForm({ session }: { session: Session })
                 maxLength={256}
                 autoComplete="off"
                 spellCheck={false}
-                required={values.enabled}
+                required={values.enabled || values.login_enabled}
                 onChange={(event) => setDraft({ ...values, site_key: event.target.value })}
               />
-              <Input
+              <PasswordField
                 label="服务端密钥（Secret Key）"
-                type="password"
+                messages={{ showPassword: '显示密钥', hidePassword: '隐藏密钥' }}
                 value={secretKey}
                 maxLength={256}
                 autoComplete="new-password"
                 spellCheck={false}
                 placeholder={values.secret_configured ? '已配置，留空保留现有密钥' : undefined}
-                required={values.enabled && !values.secret_configured}
+                required={(values.enabled || values.login_enabled) && !values.secret_configured}
                 onChange={(event) => setSecretKey(event.target.value)}
               />
             </div>

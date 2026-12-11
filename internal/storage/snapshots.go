@@ -155,7 +155,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	var validTurnstile bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM turnstile_settings WHERE id=1 AND revision>=1
 		AND enabled IN (0,1) AND login_enabled IN (0,1) AND length(site_key)<=256
-		AND (enabled=0 OR (site_key!='' AND secret_encrypted!='')))`).Scan(&validTurnstile); err != nil || !validTurnstile {
+		AND ((enabled=0 AND login_enabled=0) OR (site_key!='' AND secret_encrypted!='')))`).Scan(&validTurnstile); err != nil || !validTurnstile {
 		return errors.New("invalid Turnstile settings in snapshot")
 	}
 	var invalidUserCredentials bool
@@ -419,8 +419,11 @@ func PreserveRestoreRevocations(ctx context.Context, snapshot, previous string) 
 		// A restore must not undo a local login policy change or revive a rotated key.
 		// A freshly initialized destination has no administrator policy to preserve.
 		_, err = tx.ExecContext(ctx, `UPDATE main.turnstile_settings AS target SET
-			revision=max(target.revision,live.revision)+1,enabled=live.enabled,login_enabled=live.login_enabled,
-			site_key=live.site_key,secret_encrypted=live.secret_encrypted FROM prior.turnstile_settings AS live
+			revision=max(target.revision,live.revision)+1,
+			enabled=CASE WHEN upgraded THEN live.enabled ELSE 0 END,
+			login_enabled=CASE WHEN upgraded OR live.enabled=1 THEN live.login_enabled ELSE 0 END,
+			site_key=live.site_key,secret_encrypted=live.secret_encrypted FROM prior.turnstile_settings AS live,
+			(SELECT EXISTS(SELECT 1 FROM prior.schema_migrations WHERE version='0029_turnstile_access.up.sql') AS upgraded)
 			WHERE target.id=live.id AND live.revision>1`)
 		if err != nil {
 			return err

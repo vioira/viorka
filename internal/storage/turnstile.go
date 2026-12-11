@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
 	"fmt"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -11,27 +13,38 @@ import (
 
 func (s *Store) Turnstile(ctx context.Context) (settings.TurnstileConfig, error) {
 	var c settings.TurnstileConfig
-	err := s.db.QueryRowContext(ctx, `SELECT revision,enabled,login_enabled,site_key,secret_encrypted!=''
+	err := s.reader().QueryRowContext(ctx, `SELECT revision,enabled,login_enabled,site_key,secret_encrypted!=''
 		FROM turnstile_settings WHERE id=1`).Scan(&c.Revision, &c.Enabled, &c.LoginEnabled, &c.SiteKey, &c.SecretConfigured)
 	return c, err
 }
 
-func (s *Store) TurnstileLogin(ctx context.Context) (string, string, error) {
-	var enabled, loginEnabled bool
-	var siteKey, encrypted string
-	err := s.db.QueryRowContext(ctx, `SELECT enabled,login_enabled,site_key,secret_encrypted FROM turnstile_settings WHERE id=1`).
-		Scan(&enabled, &loginEnabled, &siteKey, &encrypted)
-	if err != nil || !enabled || !loginEnabled {
-		return "", "", err
+func (s *Store) TurnstilePolicy(ctx context.Context, includeSecret bool) (auth.TurnstilePolicy, error) {
+	var p auth.TurnstilePolicy
+	var encrypted string
+	err := s.reader().QueryRowContext(ctx, `SELECT revision,enabled,login_enabled,site_key,secret_encrypted FROM turnstile_settings WHERE id=1`).
+		Scan(&p.Revision, &p.Global, &p.Login, &p.SiteKey, &encrypted)
+	if err != nil || (!p.Global && !p.Login) {
+		return p, err
 	}
-	raw, err := s.openEngine("turnstile", encrypted)
-	if err != nil {
-		return "", "", err
+	if p.SiteKey == "" || encrypted == "" {
+		return p, fmt.Errorf("missing Turnstile credentials")
 	}
-	if len(raw) == 0 || siteKey == "" {
-		return "", "", fmt.Errorf("missing Turnstile login credentials")
+	if includeSecret {
+		raw, err := s.openEngine("turnstile", encrypted)
+		if err != nil {
+			return p, err
+		}
+		if len(raw) == 0 {
+			return p, fmt.Errorf("empty Turnstile secret")
+		}
+		p.Secret = string(raw)
 	}
-	return siteKey, string(raw), nil
+	if p.Global {
+		key := hmac.New(sha256.New, s.engineKey)
+		fmt.Fprintf(key, "turnstile-access-v1:%d:%s", p.Revision, encrypted)
+		p.AccessSigningKey = key.Sum(nil)
+	}
+	return p, nil
 }
 
 func (s *Store) SaveTurnstile(ctx context.Context, actor string, c settings.TurnstileConfig, secretKey string) (settings.TurnstileConfig, error) {
@@ -55,7 +68,7 @@ func (s *Store) SaveTurnstile(ctx context.Context, actor string, c settings.Turn
 			return settings.TurnstileConfig{}, err
 		}
 	}
-	if c.Enabled && encrypted == "" {
+	if (c.Enabled || c.LoginEnabled) && encrypted == "" {
 		return settings.TurnstileConfig{}, auth.ErrInvalid
 	}
 	result, err := tx.ExecContext(ctx, `UPDATE turnstile_settings SET revision=revision+1,enabled=?,login_enabled=?,site_key=?,secret_encrypted=? WHERE id=1 AND revision=?`,

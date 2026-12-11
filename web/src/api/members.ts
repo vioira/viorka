@@ -307,7 +307,7 @@ export const getPortalGrantLink = (
 ) =>
   apiRequest<{ url: string }>(
     `/subscription-links/${encodeURIComponent(token)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/connection`,
-    { credentials: 'omit', signal },
+    { signal },
   );
 
 export const removeMemberGrant = (
@@ -485,7 +485,6 @@ export const saveMemberAllocation = (
 
 export const getMemberPortal = (token: string, signal: AbortSignal) =>
   apiRequest<MemberPortal>(`/subscription-links/${encodeURIComponent(token)}/portal`, {
-    credentials: 'omit',
     signal,
   });
 

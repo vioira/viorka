@@ -6,10 +6,9 @@ import AppearanceSwitch from '@/components/AppearanceSwitch';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import { PasswordField } from '@/components/arc/password-field/password-field';
+import TurnstileChallenge from '@/components/TurnstileChallenge';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
-
 import { version } from '../../../package.json';
-import LoginChallenge from './components/LoginChallenge';
 
 export default function LoginPage() {
   const [username, setUsername] = useState('');
@@ -122,7 +121,11 @@ export default function LoginPage() {
                 readOnly={pending}
                 messages={{ showPassword: '显示密码', hidePassword: '隐藏密码' }}
               />
-              <LoginChallenge key={challengeAttempt} onReady={setToken} onRetry={resetChallenge} />
+              <TurnstileChallenge
+                key={challengeAttempt}
+                onReady={setToken}
+                onRetry={resetChallenge}
+              />
               <Button
                 type="submit"
                 variant="primary"

@@ -143,6 +143,9 @@ export async function apiRequest<T>(
       const body = error.data;
       const payload =
         typeof body === 'object' && body !== null ? (body as Record<string, unknown>) : {};
+      if (payload.code === 'turnstile_access_required') {
+        window.dispatchEvent(new Event('viorka-access-required'));
+      }
       throw new ApiError(
         typeof payload.message === 'string' && payload.message
           ? payload.message

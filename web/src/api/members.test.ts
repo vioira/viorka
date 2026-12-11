@@ -46,12 +46,12 @@ it('sends search and filter together with the opaque member cursor', async () =>
   expect(fetch).toHaveBeenCalledOnce();
 });
 
-it('loads a member portal using the subscription token without session cookies', async () => {
+it('loads a member portal using the subscription token and same-origin access cookie', async () => {
   const token = 'a'.repeat(64);
   const portal = { username: 'alice', relay_routes: [] };
   const fetch = vi.fn(async (request: Request) => {
     expect(new URL(request.url).pathname).toBe(`/api/v1/subscription-links/${token}/portal`);
-    expect(request.credentials).toBe('omit');
+    expect(request.credentials).toBe('same-origin');
     expect(request.headers.has('X-CSRF-Token')).toBe(false);
     return Response.json(portal);
   });
@@ -84,7 +84,12 @@ it('requests one grant link with the credentials for the current surface', async
     ]),
   ).toEqual([
     ['POST', '/api/v1/members/alice/grants/engine/service/connection', 'same-origin', 'csrf'],
-    ['GET', `/api/v1/subscription-links/${token}/grants/engine/service/connection`, 'omit', null],
+    [
+      'GET',
+      `/api/v1/subscription-links/${token}/grants/engine/service/connection`,
+      'same-origin',
+      null,
+    ],
   ]);
 });
 

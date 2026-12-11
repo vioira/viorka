@@ -36,6 +36,17 @@ components:
         - format
         - result
       type: object
+    AccessOptions:
+      additionalProperties: false
+      properties:
+        turnstile_site_key:
+          type: string
+        valid_for_ms:
+          format: int64
+          type: integer
+      required:
+        - turnstile_site_key
+      type: object
     AccessSummary:
       additionalProperties: false
       properties:
@@ -49,6 +60,16 @@ components:
         - at
         - format
         - result
+      type: object
+    AccessVerification:
+      additionalProperties: false
+      properties:
+        turnstile_token:
+          maxLength: 2048
+          minLength: 1
+          type: string
+      required:
+        - turnstile_token
       type: object
     Account:
       additionalProperties: false
@@ -9787,7 +9808,7 @@ components:
       scheme: bearer
       type: http
 info:
-  description: Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. Subscription downloads and member portals use an independent bearer token in the path. Keep credentials out of query strings and logs.
+  description: Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. When first-visit Turnstile is enabled, browser endpoints require the viorka_access clearance cookie. Agent traffic, certificate hooks, health checks and subscription downloads use their own access contracts. Subscription downloads and member portals use an independent bearer token in the path. Keep credentials out of query strings and logs.
   title: Viorka M0 API
   version: 0.5.0
 openapi: 3.1.0
@@ -10210,9 +10231,90 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Service Unavailable
       summary: Accept an invitation
+  /api/v1/auth/access/options:
+    get:
+      description: Returns the site key for action access when a browser first needs clearance, or an empty string when it may proceed.
+      operationId: accessOptions
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AccessOptions"
+          description: OK
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      summary: Get first-visit verification options
+  /api/v1/auth/access/verify:
+    post:
+      description: Validates the token for action access and issues a host-only HttpOnly session cookie valid for up to 12 hours.
+      operationId: verifyAccess
+      parameters:
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AccessVerification"
+        required: true
+      responses:
+        "204":
+          description: No Content
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unsupported Media Type
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      summary: Verify first visit
   /api/v1/auth/login:
     post:
-      description: When login verification is enabled, a single-use Turnstile token for action login is required. Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie.
+      description: Login-only verification requires a single-use Turnstile token for action login. Site-wide protection accepts the access cookie instead. Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie.
       operationId: login
       parameters:
         - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
@@ -10284,7 +10386,7 @@ paths:
       summary: Log in
   /api/v1/auth/login/options:
     get:
-      description: Returns the public Turnstile site key when login verification is enabled, or an empty string otherwise.
+      description: Returns the site key for login-only verification, or an empty string after site-wide clearance or when login verification is disabled.
       operationId: loginOptions
       responses:
         "200":
@@ -10293,6 +10395,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/LoginOptions"
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "429":
           content:
             application/json:
@@ -10431,7 +10539,7 @@ paths:
         - cookieAuth: []
   /api/v1/auth/passkeys/login/begin:
     post:
-      description: WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin. When login verification is enabled, a single-use Turnstile token for action login is required.
+      description: WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin. Login-only verification requires a single-use Turnstile token for action login. Site-wide protection accepts the access cookie instead.
       operationId: beginPasskeyLogin
       parameters:
         - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
@@ -21716,7 +21824,7 @@ paths:
         - cookieAuth: []
   /api/v1/settings/turnstile:
     get:
-      description: "Minimum role: admin. Login protection requires both switches. The secret is write-only. An omitted or empty secret preserves the saved value."
+      description: "Minimum role: admin. The enabled switch protects first visits to all browser pages. The independent login_enabled switch protects password and passkey login. A valid site-wide clearance also satisfies login protection. The secret is write-only. An omitted or empty secret preserves the saved value."
       operationId: getTurnstileSettings
       responses:
         "200":
@@ -21747,7 +21855,7 @@ paths:
         - cookieAuth: []
       summary: Get Turnstile settings
     put:
-      description: "Minimum role: admin. Login protection requires both switches. The secret is write-only. An omitted or empty secret preserves the saved value."
+      description: "Minimum role: admin. The enabled switch protects first visits to all browser pages. The independent login_enabled switch protects password and passkey login. A valid site-wide clearance also satisfies login protection. The secret is write-only. An omitted or empty secret preserves the saved value."
       operationId: saveTurnstileSettings
       parameters:
         - in: header
@@ -21836,6 +21944,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/StatusPage"
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -21890,6 +22004,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "429":
           content:
             application/json:
@@ -21917,6 +22037,12 @@ paths:
                   - array
                   - "null"
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -21975,6 +22101,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -22209,6 +22341,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
       summary: Export a service connection link using the member's subscription token
   /api/v1/subscription-links/{token}/portal:
     get:
@@ -22235,6 +22373,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "404":
           content:
             application/json:
@@ -24657,6 +24801,18 @@ paths:
               schema:
                 $ref: "#/components/schemas/VersionResponse"
           description: OK
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
       summary: Product version
   /api/v1/ws:
     get:

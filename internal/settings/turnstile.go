@@ -32,7 +32,7 @@ func (s *Service) SaveTurnstile(ctx context.Context, actor string, edit Turnstil
 	edit.SiteKey = strings.TrimSpace(edit.SiteKey)
 	edit.SecretKey = strings.TrimSpace(edit.SecretKey)
 	if edit.Revision < 1 || edit.Enabled == nil || edit.LoginEnabled == nil ||
-		!validTurnstileKey(edit.SiteKey) || !validTurnstileKey(edit.SecretKey) || (*edit.Enabled && edit.SiteKey == "") {
+		!validTurnstileKey(edit.SiteKey) || !validTurnstileKey(edit.SecretKey) || ((*edit.Enabled || *edit.LoginEnabled) && edit.SiteKey == "") {
 		return TurnstileConfig{}, auth.ErrInvalid
 	}
 	c := TurnstileConfig{Revision: edit.Revision, Enabled: *edit.Enabled, LoginEnabled: *edit.LoginEnabled, SiteKey: edit.SiteKey}

@@ -4,11 +4,14 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/vioira/viorka/internal/auth"
 )
 
 type LoginOptions struct {
@@ -27,55 +30,82 @@ func turnstileUnavailable(w http.ResponseWriter) {
 	fail(w, http.StatusServiceUnavailable, "turnstile_unavailable", "人机验证服务暂时不可用，请稍后重试或联系管理员")
 }
 
-func (a *api) loginTurnstileKeys(w http.ResponseWriter, r *http.Request) (siteKey, secret string, ok bool) {
+func (a *api) readTurnstile(w http.ResponseWriter, r *http.Request, includeSecret bool) (auth.TurnstilePolicy, bool) {
 	if a.Auth != nil {
-		siteKey, secret, err := a.Auth.TurnstileLogin(r.Context())
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		p, err := a.Auth.TurnstilePolicy(ctx, includeSecret)
 		if err == nil {
-			return siteKey, secret, true
+			return p, true
 		}
 	}
 	turnstileUnavailable(w)
-	return "", "", false
+	return auth.TurnstilePolicy{}, false
+}
+
+func (a *api) loginTurnstile(w http.ResponseWriter, r *http.Request, includeSecret bool) (auth.TurnstilePolicy, bool) {
+	p, ok := a.readTurnstile(w, r, includeSecret)
+	if ok && p.Global && accessExpiry(r, p).IsZero() {
+		accessRequired(w)
+		return p, false
+	}
+	return p, ok
+}
+
+// Bind both passkey steps to the policy under which the ceremony started.
+func loginBinding(p auth.TurnstilePolicy) string {
+	if p.Global || p.Login {
+		return fmt.Sprintf("turnstile:%d", p.Revision)
+	}
+	return ""
 }
 
 func (a *api) loginOptions(w http.ResponseWriter, r *http.Request) {
 	if !a.allow(w, r) {
 		return
 	}
-	if siteKey, _, ok := a.loginTurnstileKeys(w, r); ok {
+	if p, ok := a.loginTurnstile(w, r, false); ok {
+		siteKey := ""
+		if p.Login && !p.Global {
+			siteKey = p.SiteKey
+		}
 		writeJSON(w, http.StatusOK, LoginOptions{TurnstileSiteKey: siteKey})
 	}
 }
 
 func (a *api) verifyLoginTurnstile(w http.ResponseWriter, r *http.Request, token string) (string, bool) {
-	siteKey, secret, ok := a.loginTurnstileKeys(w, r)
+	p, ok := a.loginTurnstile(w, r, true)
 	if !ok {
 		return "", false
 	}
-	if siteKey == "" {
-		return "", true
+	if p.Login && !p.Global && !a.checkTurnstileToken(w, r, p, token, "login") {
+		return "", false
 	}
-	// Both login endpoints have already checked Origin against the panel allowlist.
+	return loginBinding(p), true
+}
+
+func (a *api) checkTurnstileToken(w http.ResponseWriter, r *http.Request, p auth.TurnstilePolicy, token, action string) bool {
+	// Callers have already checked Origin against the panel allowlist.
 	origin, err := url.Parse(r.Header.Get("Origin"))
 	if err != nil || origin.Hostname() == "" {
 		fail(w, http.StatusForbidden, "origin_rejected", "请求来源不受信任")
-		return "", false
+		return false
 	}
 	if len(token) > 0 && len(token) <= 2048 {
-		valid, err := a.verifyTurnstile(r.Context(), secret, token, a.requestIP(r), origin.Hostname())
+		valid, err := a.verifyTurnstile(r.Context(), p.Secret, token, a.requestIP(r), origin.Hostname(), action)
 		if err != nil {
 			turnstileUnavailable(w)
-			return "", false
+			return false
 		}
 		if valid {
-			return siteKey, true
+			return true
 		}
 	}
 	fail(w, http.StatusForbidden, "turnstile_failed", "请重新完成人机验证")
-	return "", false
+	return false
 }
 
-func (a *api) verifyTurnstile(ctx context.Context, secret, token, ip, hostname string) (bool, error) {
+func (a *api) verifyTurnstile(ctx context.Context, secret, token, ip, hostname, action string) (bool, error) {
 	form := url.Values{"secret": {secret}, "response": {token}}
 	if ip != "" {
 		form.Set("remoteip", ip)
@@ -113,5 +143,5 @@ func (a *api) verifyTurnstile(ctx context.Context, secret, token, ip, hostname s
 			return false, errors.New("turnstile siteverify unavailable")
 		}
 	}
-	return *result.Success && result.Action == "login" && strings.EqualFold(result.Hostname, hostname), nil
+	return *result.Success && result.Action == action && strings.EqualFold(result.Hostname, hostname), nil
 }

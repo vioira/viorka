@@ -9,7 +9,7 @@ interface Turnstile {
     container: HTMLElement,
     options: {
       sitekey: string;
-      action: 'login';
+      action: 'login' | 'access';
       theme: 'dark' | 'light';
       size: 'compact';
       retry: 'never';
@@ -58,10 +58,12 @@ function loadTurnstile(): Promise<Turnstile> {
 }
 
 // null means pending verification, an empty string means the server disabled the challenge.
-export default function LoginChallenge({
+export default function TurnstileChallenge({
+  accessSiteKey,
   onReady,
   onRetry,
 }: {
+  accessSiteKey?: string;
   onReady: (token: string | null) => void;
   onRetry: () => void;
 }) {
@@ -83,7 +85,7 @@ export default function LoginChallenge({
     async function verify() {
       onReady(null);
       setFailed(false);
-      const sitekey = await getLoginSiteKey(signal);
+      const sitekey = accessSiteKey ?? (await getLoginSiteKey(signal));
       if (signal.aborted) return;
       if (!sitekey) {
         onReady('');
@@ -93,18 +95,22 @@ export default function LoginChallenge({
       if (signal.aborted || !container.current) return;
       widgetId = widget.render(container.current, {
         sitekey,
-        action: 'login',
+        action: accessSiteKey ? 'access' : 'login',
         theme: dark ? 'dark' : 'light',
         size: 'compact',
         retry: 'never',
         callback: (token) => {
-          if (!signal.aborted) onReady(token || null);
+          if (!signal.aborted) {
+            setFailed(false);
+            reportError('');
+            onReady(token || null);
+          }
         },
         'expired-callback': () => {
-          if (!signal.aborted) onReady(null);
+          fail('人机验证已失效，请重新验证。');
         },
         'timeout-callback': () => {
-          if (!signal.aborted) onReady(null);
+          fail('人机验证已失效，请重新验证。');
         },
         'error-callback': () => fail('人机验证失败，请重新验证。'),
       });
@@ -114,7 +120,7 @@ export default function LoginChallenge({
       controller.abort();
       if (widgetId !== undefined) window.turnstile?.remove(widgetId);
     };
-  }, [dark, onReady, reportError]);
+  }, [accessSiteKey, dark, onReady, reportError]);
 
   return (
     <>
@@ -128,7 +134,7 @@ export default function LoginChallenge({
             onRetry();
           }}
         >
-          重新加载登录验证
+          重新加载验证
         </Button>
       )}
     </>

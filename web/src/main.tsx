@@ -3,7 +3,7 @@ import React from 'react';
 import ReactDOM from 'react-dom/client';
 import { ToastStack, ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { TooltipProvider } from '@/components/arc/tooltip/tooltip';
-import App from './App';
+import AccessGate from './views/access-verification';
 import '@/assets/styles/index.css';
 import '@/components/arc/foundation.css';
 import '@/assets/styles/theme.css';
@@ -14,7 +14,7 @@ ReactDOM.createRoot(root).render(
   <React.StrictMode>
     <TooltipProvider>
       <ToastStackProvider>
-        <App />
+        <AccessGate />
         <DismissableLayerBranch>
           <ToastStack label="消息提示" position="top-center" />
         </DismissableLayerBranch>

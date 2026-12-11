@@ -87,6 +87,8 @@ func (a *api) requestMetadata(r *http.Request, method string) auth.LoginMetadata
 	return auth.LoginMetadata{IP: a.requestIP(r), UserAgent: ua, Source: source, Method: method}
 }
 func (a *api) registerLoginSecurity(routes routeRegistry) {
+	routes.handle("GET /api/v1/auth/access/options", "accessOptions", "", 200, nil, AccessOptions{}, a.accessOptions)
+	routes.handle("POST /api/v1/auth/access/verify", "verifyAccess", "", 204, AccessVerification{}, nil, a.verifyAccess)
 	routes.handle("GET /api/v1/auth/login/options", "loginOptions", "", 200, nil, LoginOptions{}, a.loginOptions)
 	routes.handle("GET /api/v1/auth/sessions", "listSessions", "viewer", 200, nil, SessionHistoryResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		limit := 20
@@ -280,7 +282,7 @@ func (a *api) beginPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 	if !decode(w, r, &v) {
 		return
 	}
-	siteKey, ok := a.verifyLoginTurnstile(w, r, v.TurnstileToken)
+	binding, ok := a.verifyLoginTurnstile(w, r, v.TurnstileToken)
 	if !ok {
 		return
 	}
@@ -296,7 +298,7 @@ func (a *api) beginPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		problem(w, e)
 		return
 	}
-	token, e := a.Auth.SaveCeremony(r.Context(), "", "login", siteKey, data)
+	token, e := a.Auth.SaveCeremony(r.Context(), "", "login", binding, data)
 	if e != nil {
 		problem(w, e)
 		return
@@ -322,11 +324,11 @@ func (a *api) finishPasskeyLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Require a ceremony started under the current login policy.
-	siteKey, _, ok := a.loginTurnstileKeys(w, r)
+	policy, ok := a.loginTurnstile(w, r, false)
 	if !ok {
 		return
 	}
-	_, data, e := a.Auth.TakeCeremony(r.Context(), c.Value, "login", siteKey)
+	_, data, e := a.Auth.TakeCeremony(r.Context(), c.Value, "login", loginBinding(policy))
 	a.ceremonyCookie(w, "", "login")
 	if e != nil {
 		problem(w, e)

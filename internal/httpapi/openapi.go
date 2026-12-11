@@ -16,7 +16,7 @@ import (
 
 func newOpenAPI() *huma.OpenAPI {
 	return &huma.OpenAPI{OpenAPI: "3.1.0", Info: &huma.Info{Title: "Viorka M0 API", Version: Version,
-		Description: "Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. Subscription downloads and member portals use an independent bearer token in the path. Keep credentials out of query strings and logs."},
+		Description: "Generated from Go route registrations and transport types. All roles are installation-wide. JSON requests reject unknown fields and are limited to 16384 bytes unless the operation declares a different limit. String length limits described in bytes are enforced by the application. When first-visit Turnstile is enabled, browser endpoints require the viorka_access clearance cookie. Agent traffic, certificate hooks, health checks and subscription downloads use their own access contracts. Subscription downloads and member portals use an independent bearer token in the path. Keep credentials out of query strings and logs."},
 		Components: &huma.Components{Schemas: huma.NewMapRegistry("#/components/schemas/", func(t reflect.Type, hint string) string {
 			name := huma.DefaultSchemaNamer(t, hint)
 			if t.PkgPath() == "github.com/vioira/viorka/internal/alerts" {
@@ -39,6 +39,7 @@ func OpenAPIDocument() *huma.OpenAPI {
 }
 
 type routeRegistry struct {
+	guard    func(http.HandlerFunc, bool) http.HandlerFunc
 	mux      *http.ServeMux
 	doc      *huma.OpenAPI
 	commands map[string]browserCommand
@@ -49,6 +50,9 @@ type routeRegistry struct {
 // authorization and streaming behavior instead of adopting framework defaults.
 func (r routeRegistry) handle(pattern, id, role string, status int, input, output any, handler http.HandlerFunc) {
 	method, path, _ := strings.Cut(pattern, " ")
+	if r.guard != nil && browserAccessRoute(path, id, role) {
+		handler = r.guard(handler, id == "browserWebSocket" || id == "publicStatusEvents")
+	}
 	if r.commands != nil && browserOperations[id] {
 		r.commands[id] = browserCommand{method: method, path: path, handler: handler}
 	}
@@ -124,7 +128,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Parameters = append(op.Parameters, &huma.Param{Name: "X-CSRF-Token", In: "header", Required: true, Schema: &huma.Schema{Type: "string"}})
 		}
 	}
-	if (role != "" && role != "agent" && role != "scan_hook" && method != http.MethodGet) || id == "login" || id == "acceptInvitation" || id == "beginPasskeyLogin" || id == "finishPasskeyLogin" {
+	if (role != "" && role != "agent" && role != "scan_hook" && method != http.MethodGet) || id == "login" || id == "verifyAccess" || id == "acceptInvitation" || id == "beginPasskeyLogin" || id == "finishPasskeyLogin" {
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "Origin", In: "header", Required: true, Description: "Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS", Schema: &huma.Schema{Type: "string"}})
 	}
 	if input != nil {
@@ -311,7 +315,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 401, 403, 409, 429, 503)
 		op.Description += "WebAuthn with required user verification. RP ID is the configured public-origin hostname; only that origin is accepted by WebAuthn. Challenge cookie is HttpOnly, SameSite=Strict, five-minute and single-use. Registration is bound to the current session and requires password verification at begin; maximum 20 keys per user. Login begins without a username and resolves the signed assertion against the discoverable credential owner. Ceremony failures require a new begin."
 		if id == "beginPasskeyLogin" {
-			op.Description += " When login verification is enabled, a single-use Turnstile token for action login is required."
+			op.Description += " Login-only verification requires a single-use Turnstile token for action login. Site-wide protection accepts the access cookie instead."
 		}
 
 	case "listCertificates":
@@ -377,7 +381,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Newest first by start time and ID descending. Use next_cursor as after; empty means end. A removed or unknown cursor returns 400; refresh the first page."
 	case "getTurnstileSettings", "saveTurnstileSettings":
-		op.Description += "Login protection requires both switches. The secret is write-only. An omitted or empty secret preserves the saved value."
+		op.Description += "The enabled switch protects first visits to all browser pages. The independent login_enabled switch protects password and passkey login. A valid site-wide clearance also satisfies login protection. The secret is write-only. An omitted or empty secret preserves the saved value."
 		if id == "saveTurnstileSettings" {
 			errors = append(errors, 409)
 		}
@@ -422,14 +426,20 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "acceptInvitation":
 		errors = append(errors, 401, 403, 409, 429, 503)
 
-	case "loginOptions":
+	case "accessOptions":
 		errors = append(errors, 429, 503)
-		op.Description += "Returns the public Turnstile site key when login verification is enabled, or an empty string otherwise."
+		op.Description += "Returns the site key for action access when a browser first needs clearance, or an empty string when it may proceed."
+	case "verifyAccess":
+		errors = append(errors, 400, 403, 429, 503)
+		op.Description += "Validates the token for action access and issues a host-only HttpOnly session cookie valid for up to 12 hours."
+	case "loginOptions":
+		errors = append(errors, 403, 429, 503)
+		op.Description += "Returns the site key for login-only verification, or an empty string after site-wide clearance or when login verification is disabled."
 	case "ready":
 		errors = append(errors, 503)
 	case "login":
 		errors = append(errors, 401, 403, 429, 503)
-		op.Description += "When login verification is enabled, a single-use Turnstile token for action login is required. Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie."
+		op.Description += "Login-only verification requires a single-use Turnstile token for action login. Site-wide protection accepts the access cookie instead. Creates a 12-hour session, allowing concurrent devices and retaining login history. Returns an HttpOnly viorka_session cookie."
 		response.Headers = map[string]*huma.Param{"Set-Cookie": {Schema: &huma.Schema{Type: "string"}, Description: "viorka_session; HttpOnly; SameSite=Strict; Secure on HTTPS"}}
 	case "resetEnrollment":
 		errors = append(errors, 400, 404, 409)
@@ -542,6 +552,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}}})
 		op.Description += "Display-ready historical charts, each at most 120 points. Panel computes means, peaks, latest values, missing buckets and per-chart periods. Seven days uses 5040-second buckets. No client aggregation or truncation is required. start and end delimit the closed query window; each chart period_seconds describes its buckets."
 	}
+	if browserAccessRoute(path, id, role) {
+		errors = append(errors, 403, 503)
+	}
 	for _, code := range errors {
 		op.Responses[strconv.Itoa(code)] = &huma.Response{Description: http.StatusText(code), Content: map[string]*huma.MediaType{"application/json": {Schema: schema(ErrorResponse{})}}}
 	}
@@ -582,7 +595,7 @@ func operationSummary(id string) string {
 		"rotateMemberGrant": "Rotate one member credential for a shared service", "revokeRecoveryOrphanUser": "Request revocation of one node-only identity", "listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",
 		"listTasks": "List instance tasks", "taskSummary": "Get task center summary",
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
-		"getTurnstileSettings": "Get Turnstile settings", "saveTurnstileSettings": "Save Turnstile settings",
+		"accessOptions": "Get first-visit verification options", "verifyAccess": "Verify first visit", "getTurnstileSettings": "Get Turnstile settings", "saveTurnstileSettings": "Save Turnstile settings",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
 		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMemberPortal": "Read the member portal by subscription token", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
 		"getCleanupPolicy": "Read history cleanup policy and execution status", "saveCleanupPolicy": "Save history cleanup policy", "previewCleanupPolicy": "Preview history cleanup without deleting records",
@@ -598,7 +611,7 @@ func operationSummary(id string) string {
 	}[id]
 }
 
-func serveDocumentation(mux *http.ServeMux, doc *huma.OpenAPI) {
+func (a *api) serveDocumentation(mux *http.ServeMux, doc *huma.OpenAPI) {
 	mux.HandleFunc("GET /openapi.json", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json; charset=utf-8")
 		_ = json.NewEncoder(w).Encode(doc)
@@ -612,10 +625,10 @@ func serveDocumentation(mux *http.ServeMux, doc *huma.OpenAPI) {
 		w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
 		_, _ = w.Write(b)
 	})
-	mux.HandleFunc("GET /docs", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /docs", a.documentationPage(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write([]byte(`<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Viorka API</title></head><body><redoc spec-url="/openapi.json"></redoc><noscript>JavaScript is required. <a href="/openapi.yaml">Download OpenAPI</a></noscript><script src="https://cdn.redoc.ly/redoc/v2.5.0/bundles/redoc.standalone.js"></script></body></html>`))
-	})
+	}))
 }
 
 func ptrFloat(v float64) *float64 { return &v }
