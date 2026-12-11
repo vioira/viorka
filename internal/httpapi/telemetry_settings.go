@@ -161,7 +161,7 @@ func decodeTelemetrySettings(w http.ResponseWriter, raw json.RawMessage, setting
 				return false
 			}
 		}
-		fail(w, 400, "invalid_settings", "请核对监控间隔、TCP 公网目标、网卡名称、计费日期、时区与流量额度")
+		fail(w, 400, "invalid_settings", "请核对监控间隔、线路探测目标、网卡名称、计费日期、时区与流量额度")
 		return false
 	}
 	return true
@@ -172,7 +172,7 @@ func tcpProbePortMessage(targets []string) string {
 	for i, target := range targets {
 		if strings.HasPrefix(target, v1.ICMPPrefix) {
 			if v1.ValidateTCPProbeTargets([]string{target}) != nil {
-				return fmt.Sprintf("第 %d 个 ICMP 目标须为公网 IP 或域名。", i+1)
+				return fmt.Sprintf("第 %d 个 ICMP 目标须为有效的 IP 或域名。", i+1)
 			}
 			continue
 		}

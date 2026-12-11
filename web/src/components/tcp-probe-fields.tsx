@@ -325,7 +325,7 @@ export default function TCPProbeFields(props: EditorProps) {
             尚未配置延迟探测目标
           </p>
           <p className="mt-1 text-(length:--text-xs) text-text-secondary">
-            填写公网域名或 IP，可选附带 TCP 端口，未附端口时由各节点按默认规则探测。
+            填写域名或 IP，可选附带 TCP 端口，未附端口时由各节点按默认规则探测。
           </p>
         </div>
       ) : visibleEntries.length === 0 ? (

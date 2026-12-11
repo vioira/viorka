@@ -64,7 +64,7 @@ func TestTCPHistoryAPI(t *testing.T) {
 	}{
 		{"", 401, false}, {"?range=7d", 200, true}, {"?range=24h", 200, true}, {"?range=6h", 200, true},
 		{"?range=7d&period_seconds=60", 400, true}, {"?period_seconds=0", 400, true}, {"?range=bad", 400, true},
-		{"?start=bad&end=bad", 400, true}, {"?target=127.0.0.1:80", 400, true}, {"?unknown=1", 400, true}, {"?range=1h&range=7d", 400, true},
+		{"?start=bad&end=bad", 400, true}, {"?target=0.0.0.0:80", 400, true}, {"?target=224.0.0.1:80", 400, true}, {"?target=127.0.0.1:80", 200, true}, {"?unknown=1", 400, true}, {"?range=1h&range=7d", 400, true},
 		{"?target=example.net:443", 200, true},
 	} {
 		res := f.request("GET", path+tc.suffix, nil, tc.auth)

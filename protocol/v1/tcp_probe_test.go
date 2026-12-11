@@ -76,3 +76,68 @@ func TestTCPProbeNames(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTCPProbeTargetsAndUpdateProxyBoundary(t *testing.T) {
+	allowed := []string{
+		"example.com:443",
+		"localhost:80",
+		"icmp:localhost",
+		"127.0.0.1:443",
+		"icmp:127.0.0.1",
+		"10.0.0.1:443",
+		"192.168.1.1:80",
+		"100.64.0.1:443",
+		"198.18.0.1:443",
+		"169.254.169.254:80",
+		"[::1]:443",
+		"icmp:::1",
+		"[fc00::1]:443",
+		"[fe80::1]:443",
+	}
+	if err := ValidateTCPProbeTargets(allowed); err != nil {
+		t.Fatalf("allowed probe targets rejected: %v", err)
+	}
+	for _, target := range []string{
+		"0.0.0.0:443",
+		"icmp:0.0.0.0",
+		"[::]:443",
+		"icmp:::",
+		"[::ffff:0.0.0.0]:443",
+		"224.0.0.1:443",
+		"icmp:224.0.0.1",
+		"[ff02::1]:443",
+		"icmp:ff02::1",
+		"[::ffff:224.0.0.1]:443",
+		"https://example.com:443",
+		"bad..example:443",
+		".:443",
+		"icmp:.",
+	} {
+		if err := ValidateTCPProbeTargets([]string{target}); err == nil {
+			t.Errorf("invalid probe target accepted: %s", target)
+		}
+	}
+	// Update/download proxy validation must stay strictly public-only.
+	for _, proxy := range []string{
+		"https://127.0.0.1",
+		"https://10.0.0.1:8443",
+		"https://100.64.0.1",
+		"https://[::1]",
+		"https://localhost",
+		"https://0.0.0.0",
+		"https://224.0.0.1",
+	} {
+		if ValidUpdateProxy(proxy) {
+			t.Errorf("non-public update proxy accepted: %s", proxy)
+		}
+	}
+	for _, proxy := range []string{
+		"",
+		"https://mirror.example.com",
+		"https://1.1.1.1:8443/prefix",
+	} {
+		if !ValidUpdateProxy(proxy) {
+			t.Errorf("public update proxy rejected: %s", proxy)
+		}
+	}
+}

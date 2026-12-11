@@ -223,7 +223,7 @@ export default function NodeMonitoringSettings({
               <p className="text-(length:--text-xs) text-text-secondary">
                 {values.tcp_global
                   ? '随系统设置中的全局探测目标自动同步。'
-                  : '最多 30 个公网目标，填写域名或 IP，可附 TCP 端口。全部留空即关闭本节点探测。'}
+                  : '最多 30 个目标，填写域名或 IP，可附 TCP 端口。全部留空即关闭本节点探测。'}
               </p>
             </div>
             <fieldset disabled={disabled}>

@@ -197,7 +197,7 @@ func (a *api) registerTCPProbeHistory(routes routeRegistry) {
 		}
 		target := q.Get("target")
 		if target != "" && v1.ValidateTCPProbeTargets([]string{target}) != nil {
-			fail(w, 400, "invalid_target", "TCP 目标须为公网 host:port")
+			fail(w, 400, "invalid_target", "探测目标格式无效")
 			return
 		}
 		if a.TCPHistory == nil {

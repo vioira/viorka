@@ -94,7 +94,16 @@ func TestTCPProbeSettingsREST(t *testing.T) {
 	if nodeSettings.TcpProbe == nil || !nodeSettings.TcpProbe.UseGlobal || nodeSettings.TcpProbe.Targets[0] != "icmp:example.com" || nodeSettings.TcpProbe.Names[0] != "全局线路" {
 		t.Fatal(nodeSettings)
 	}
-	for _, target := range []string{"127.0.0.1:80", "https://example.com:443", "100.64.0.1:80"} {
+	for _, target := range []string{"127.0.0.1:80", "100.64.0.1:80", "10.0.0.1:443", "icmp:localhost"} {
+		allowed := saved.Settings
+		allowed.TCPProbeTargets = []string{target}
+		allowed.TCPProbeNames = []string{"受限地址"}
+		saved = decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", allowed, true), 200)
+		nodeSettings = decodeResponse[v1.TelemetrySettings](t, f.request("GET", path, nil, true), 200)
+		nodeSettings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{target}}
+		nodeSettings = decodeResponse[v1.TelemetrySettings](t, f.request("PUT", path, nodeSettings, true), 200)
+	}
+	for _, target := range []string{"0.0.0.0:80", "[::]:80", "224.0.0.1:80", "icmp:ff02::1", "https://example.com:443"} {
 		invalid := saved.Settings
 		invalid.TCPProbeTargets = []string{target}
 		expectStatus(t, f.request("PUT", "/api/v1/settings", invalid, true), 400)

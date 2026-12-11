@@ -707,8 +707,8 @@ function GeneralForm({ context }: { context: PanelContext }) {
                     </Badge>
                   </div>
                   <p className="v-card-description">
-                    由开启「使用全局配置」的节点自动继承，最多 30 个公网目标，填写域名或 IP，可附
-                    TCP 端口。
+                    由开启「使用全局配置」的节点自动继承，最多 30 个目标，填写域名或 IP，可附 TCP
+                    端口。
                   </p>
                 </div>
                 {probesDirty && (

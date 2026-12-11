@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -212,10 +213,24 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		settings = v1.DefaultTelemetrySettings()
 	}
 	if fault.expandedProbes {
-		// localhost resolves to loopback, which the Agent rejects before dialing.
-		// Distinct ports exercise a complete round without contacting external services.
-		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{}
-		for i := 0; i < v1.MaxTCPProbeTargets; i++ {
+		// Use a local loopback listener plus 29 localhost ports to exercise a full
+		// 30-target round without contacting external services.
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = listener.Close() })
+		go func() {
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				_ = conn.Close()
+			}
+		}()
+		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{listener.Addr().String()}}
+		for i := 1; i < v1.MaxTCPProbeTargets; i++ {
 			settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, fmt.Sprintf("localhost.:%d", 8000+i))
 		}
 	}
@@ -375,8 +390,11 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			t.Fatalf("received %d probe results", len(probes.Targets))
 		}
 		for i, p := range probes.Targets {
-			if p.Target != settings.TcpProbe.Targets[i] || p.Ping != -1 || p.Loss != 100 {
+			if p.Target != settings.TcpProbe.Targets[i] {
 				t.Fatal(i, p)
+			}
+			if (fault.icmpProbes || i == 0) && (p.Ping < 0 || p.Loss != 0) {
+				t.Fatalf("expected loopback probe %d (%s) to succeed: %+v", i, p.Target, p)
 			}
 		}
 		now := time.Now().UTC()
