@@ -171,12 +171,10 @@
 
 .highlight {
   position: absolute;
-  top: 0;
-  right: 8px;
-  left: 8px;
-  border-radius: var(--radius-control);
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
   background: var(--nav-selected);
-  opacity: 0;
   pointer-events: none;
 }
 
@@ -208,6 +206,7 @@
 /* One line per result: icon, title, right-aligned metadata or shortcut cue. */
 .result {
   position: relative;
+  isolation: isolate;
   display: flex;
   width: 100%;
   min-height: 40px;
@@ -387,11 +386,6 @@
   .results {
     max-height: min(56dvh, 420px);
     padding: 6px;
-  }
-
-  .highlight {
-    right: 6px;
-    left: 6px;
   }
 
   .result {

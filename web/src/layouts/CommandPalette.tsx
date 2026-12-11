@@ -37,7 +37,7 @@ import {
   useRef,
   useState,
 } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { matchPath, useLocation, useNavigate } from 'react-router';
 import type { Session } from '@/api/auth';
 import { type SearchItem, searchEntities } from '@/api/entity-search';
 import { Button } from '@/components/arc/button/button';
@@ -53,18 +53,7 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { getRecentVisits, type RecentVisit } from './recent-visits';
 
 export type ConsoleRole = Session['user']['role'];
-export type SearchScope =
-  | 'all'
-  | 'page'
-  | 'node'
-  | 'service'
-  | 'relay'
-  | 'preset'
-  | 'outbound'
-  | 'certificate'
-  | 'template'
-  | 'rule'
-  | 'member';
+export type SearchScope = 'all' | 'general' | SearchItem['kind'];
 
 export interface ConsoleCommand extends CommandItem {
   path: string;
@@ -74,36 +63,45 @@ export interface ConsoleCommand extends CommandItem {
   actionKind?: 'toggle-theme' | 'cycle-palette' | 'change-password';
 }
 
-interface ScopeOption {
-  id: SearchScope;
+interface ResourceScope {
+  id: SearchItem['kind'];
   label: string;
+  routes: string[];
   adminOnly?: boolean;
 }
 
-const SCOPE_OPTIONS: ScopeOption[] = [
-  { id: 'all', label: '全部' },
-  { id: 'page', label: '页面与操作' },
-  { id: 'node', label: '节点' },
-  { id: 'service', label: '服务' },
-  { id: 'relay', label: '中转' },
-  { id: 'preset', label: '协议' },
-  { id: 'outbound', label: '出口' },
-  { id: 'certificate', label: '证书' },
-  { id: 'template', label: '模板' },
-  { id: 'rule', label: '规则' },
-  { id: 'member', label: '成员', adminOnly: true },
+const RESOURCE_SCOPES: ResourceScope[] = [
+  { id: 'node', label: '节点', routes: ['/nodes/*', '/'] },
+  { id: 'service', label: '服务', routes: ['/proxy/services/*'] },
+  { id: 'relay', label: '中转', routes: ['/proxy/relays/*'] },
+  { id: 'preset', label: '协议', routes: ['/proxy/protocol-presets/*'] },
+  { id: 'outbound', label: '出口', routes: ['/proxy/outbounds/*'] },
+  { id: 'certificate', label: '证书', routes: ['/proxy/certificates/*'] },
+  { id: 'template', label: '模板', routes: ['/subscriptions/templates/*'] },
+  { id: 'rule', label: '规则', routes: ['/subscriptions/rules/*'] },
+  { id: 'member', label: '成员', routes: ['/subscriptions/members/*'], adminOnly: true },
 ];
+
+export function scopeForPath(path: string, role: ConsoleRole): ConsoleCommand['scope'] {
+  const [pathname] = path.split(/[?#]/, 1);
+  if (!pathname) return 'general';
+  // The subscription index opens the member workbench for admins and rules for other roles.
+  if (matchPath('/subscriptions', pathname)) return role === 'admin' ? 'member' : 'rule';
+  return (
+    RESOURCE_SCOPES.find(({ routes }) => routes.some((route) => matchPath(route, pathname)))?.id ??
+    'general'
+  );
+}
 
 const iconProps = { size: 16, strokeWidth: 1.75, 'aria-hidden': true as const };
 
-const STATIC_COMMANDS: ConsoleCommand[] = [
+const STATIC_COMMANDS: Omit<ConsoleCommand, 'scope'>[] = [
   // Quick Actions
   {
     id: 'action-add-node',
     label: '添加节点',
     description: '生成节点安装令牌',
     group: '快捷操作',
-    scope: 'page',
     path: '/nodes?create=1',
     icon: <Plus {...iconProps} />,
     keywords: ['node', 'add', 'create', 'enroll', 'token', '节点', '添加', '新建'],
@@ -114,7 +112,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '创建中转线路',
     description: 'Realm 单跳中转',
     group: '快捷操作',
-    scope: 'page',
     path: '/proxy/relays?create=1',
     icon: <Plus {...iconProps} />,
     keywords: ['relay', 'realm', 'create', 'new', 'forward', '中转', '新建'],
@@ -125,7 +122,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '新建协议配置',
     description: '实例共享入站预设',
     group: '快捷操作',
-    scope: 'page',
     path: '/proxy/protocol-presets/new',
     icon: <Plus {...iconProps} />,
     keywords: ['preset', 'protocol', 'vless', 'hysteria2', 'tuic', 'shadowsocks', '协议', '新建'],
@@ -136,7 +132,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '新建出口配置',
     description: 'sing-box 分流出口',
     group: '快捷操作',
-    scope: 'page',
     path: '/proxy/outbounds/new',
     icon: <Plus {...iconProps} />,
     keywords: ['outbound', 'socks5', 'http', 'vless', 'shadowsocks', '出口', '新建'],
@@ -147,7 +142,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '上传集中证书',
     description: '代理 / 证书管理',
     group: '快捷操作',
-    scope: 'page',
     path: '/proxy/certificates?upload=1',
     icon: <Upload {...iconProps} />,
     keywords: ['certificate', 'cert', 'upload', 'tls', 'ssl', '证书', '上传'],
@@ -158,7 +152,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '新建配置模板',
     description: '订阅客户端模板',
     group: '快捷操作',
-    scope: 'page',
     path: '/subscriptions/templates/new',
     icon: <Plus {...iconProps} />,
     keywords: ['template', 'mihomo', 'sing-box', 'clash', 'surge', 'new', '模板'],
@@ -169,7 +162,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '公开状态页编排',
     description: '发布节点、分组与别名顺序',
     group: '快捷操作',
-    scope: 'page',
     path: '/nodes/public-status',
     icon: <Globe {...iconProps} />,
     keywords: ['public', 'status', 'publish', 'arrange', '公开', '状态页', '编排'],
@@ -180,7 +172,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '打开公开状态页',
     description: '前往对外节点状态页',
     group: '快捷操作',
-    scope: 'page',
     path: '/',
     icon: <ExternalLink {...iconProps} />,
     keywords: ['public', 'status', 'open', '查看', '公开状态页'],
@@ -190,7 +181,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '切换浅色 / 深色模式',
     description: '调整当前界面明暗外观',
     group: '快捷操作',
-    scope: 'page',
     path: '#action:toggle-theme',
     actionKind: 'toggle-theme',
     icon: <SunMoon {...iconProps} />,
@@ -201,7 +191,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '切换主题调色板',
     description: '在四套语义调色板间切换',
     group: '快捷操作',
-    scope: 'page',
     path: '#action:cycle-palette',
     actionKind: 'cycle-palette',
     icon: <Palette {...iconProps} />,
@@ -225,7 +214,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '修改当前账号密码',
     description: '账户安全',
     group: '快捷操作',
-    scope: 'page',
     path: '#action:change-password',
     actionKind: 'change-password',
     icon: <LockKeyhole {...iconProps} />,
@@ -236,7 +224,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '管理通行密钥',
     description: '系统设置 / 安全',
     group: '快捷操作',
-    scope: 'page',
     path: '/settings?tab=security',
     icon: <KeyRound {...iconProps} />,
     keywords: ['passkey', 'webauthn', 'security', '2fa', '安全', '密钥'],
@@ -246,7 +233,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '查看登录会话',
     description: '系统设置 / 会话',
     group: '快捷操作',
-    scope: 'page',
     path: '/settings?tab=sessions',
     icon: <KeyRound {...iconProps} />,
     keywords: ['session', 'device', 'login', '会话', '登录'],
@@ -258,7 +244,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '总览',
     description: '主要',
     group: '页面导航',
-    scope: 'page',
     path: '/overview',
     icon: <LayoutGrid {...iconProps} />,
     keywords: ['overview', 'dashboard', 'home', '首页'],
@@ -268,7 +253,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '节点',
     description: '主要',
     group: '页面导航',
-    scope: 'page',
     path: '/nodes',
     icon: <Server {...iconProps} />,
     keywords: ['nodes', 'vps', 'nat', 'server', '服务器'],
@@ -278,7 +262,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '代理服务',
     description: '代理',
     group: '页面导航',
-    scope: 'page',
     path: '/proxy/services',
     icon: <Waypoints {...iconProps} />,
     keywords: [
@@ -298,7 +281,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '中转线路',
     description: '代理',
     group: '页面导航',
-    scope: 'page',
     path: '/proxy/relays',
     icon: <ArrowRightLeft {...iconProps} />,
     keywords: ['relay', 'realm', 'route', 'forward'],
@@ -308,7 +290,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '协议配置',
     description: '代理',
     group: '页面导航',
-    scope: 'page',
     path: '/proxy/protocol-presets',
     icon: <SlidersHorizontal {...iconProps} />,
     keywords: ['preset', 'protocol', 'reality', 'vless'],
@@ -318,7 +299,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '证书管理',
     description: '代理',
     group: '页面导航',
-    scope: 'page',
     path: '/proxy/certificates',
     icon: <ShieldCheck {...iconProps} />,
     keywords: ['certificate', 'cert', 'tls', 'ssl', 'acme'],
@@ -328,7 +308,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '出口配置',
     description: '代理',
     group: '页面导航',
-    scope: 'page',
     path: '/proxy/outbounds',
     icon: <Network {...iconProps} />,
     keywords: ['outbound', 'exit', 'route', 'warp'],
@@ -338,7 +317,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '订阅',
     description: '主要',
     group: '页面导航',
-    scope: 'page',
     path: '/subscriptions',
     icon: <Rss {...iconProps} />,
     keywords: ['subscriptions', 'members', 'sub', '订阅用户'],
@@ -348,7 +326,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '分发规则',
     description: '订阅',
     group: '页面导航',
-    scope: 'page',
     path: '/subscriptions/rules',
     icon: <GitBranch {...iconProps} />,
     keywords: ['rules', 'distribution', 'dispatch'],
@@ -358,7 +335,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '配置模板',
     description: '订阅',
     group: '页面导航',
-    scope: 'page',
     path: '/subscriptions/templates',
     icon: <FileCode2 {...iconProps} />,
     keywords: ['templates', 'mihomo', 'sing-box', 'loon', 'shadowrocket', 'surge', 'stash'],
@@ -368,7 +344,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '恢复核对',
     description: '订阅',
     group: '页面导航',
-    scope: 'page',
     path: '/subscriptions/recovery',
     icon: <RotateCcw {...iconProps} />,
     keywords: ['recovery', 'reconcile', 'sync'],
@@ -381,7 +356,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '任务中心',
     description: '运维',
     group: '运维与管理',
-    scope: 'page',
     path: '/operations/tasks',
     icon: <ListTodo {...iconProps} />,
     keywords: ['tasks', 'jobs', 'queue', 'operations', '运维'],
@@ -391,7 +365,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '审计日志',
     description: '运维',
     group: '运维与管理',
-    scope: 'page',
     path: '/operations/audit-logs',
     icon: <ScrollText {...iconProps} />,
     keywords: ['audit', 'logs', 'history'],
@@ -402,7 +375,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '用户与角色',
     description: '管理',
     group: '运维与管理',
-    scope: 'page',
     path: '/users',
     icon: <Users {...iconProps} />,
     keywords: ['users', 'roles', 'rbac', 'accounts'],
@@ -412,7 +384,6 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '通知与告警',
     description: '管理',
     group: '运维与管理',
-    scope: 'page',
     path: '/notification-settings',
     icon: <BellRing {...iconProps} />,
     keywords: ['alerts', 'notifications', 'telegram', 'webhook', 'bark', 'smtp'],
@@ -423,21 +394,29 @@ const STATIC_COMMANDS: ConsoleCommand[] = [
     label: '系统设置',
     description: '管理',
     group: '运维与管理',
-    scope: 'page',
     path: '/settings',
     icon: <Settings {...iconProps} />,
     keywords: ['settings', 'config', 'backup', 's3'],
   },
 ];
 
-export function getVisibleScopes(role: ConsoleRole): ScopeOption[] {
-  return SCOPE_OPTIONS.filter((scope) => !scope.adminOnly || role === 'admin');
+export function getVisibleScopes(role: ConsoleRole, items: ConsoleCommand[]) {
+  const options: { id: SearchScope; label: string }[] = [
+    { id: 'all', label: '全部' },
+    { id: 'general', label: '通用' },
+    ...RESOURCE_SCOPES.filter((scope) => !scope.adminOnly || role === 'admin'),
+  ];
+  return options.map(({ id, label }) => ({
+    id,
+    label,
+    items: id === 'all' ? items : items.filter((item) => item.scope === id),
+  }));
 }
 
 export function getLocalCommands(role: ConsoleRole): ConsoleCommand[] {
   return STATIC_COMMANDS.filter(
     (item) => (!item.adminOnly || role === 'admin') && (!item.manageOnly || role !== 'viewer'),
-  );
+  ).map((item) => ({ ...item, scope: scopeForPath(item.path, role) }));
 }
 
 export function entityToCommand(item: SearchItem, role: ConsoleRole = 'viewer'): ConsoleCommand {
@@ -642,9 +621,6 @@ export default function CommandPalette({
     };
   }, [open, term, retryNonce, report, role]);
 
-  const scopes = useMemo(() => getVisibleScopes(role), [role]);
-  const activeScope: SearchScope = scopes.some((s) => s.id === scope) ? scope : 'all';
-
   const currentNodeId = useMemo(() => {
     const match = /^\/nodes\/([^/]+)$/.exec(location.pathname);
     if (!match || match[1] === 'public-status') return '';
@@ -658,11 +634,11 @@ export default function CommandPalette({
         label: visit.label,
         description: visit.description ?? visit.path,
         group: '最近访问',
-        scope: 'page',
+        scope: scopeForPath(visit.path, role),
         path: visit.path,
         icon: <History {...iconProps} />,
       })),
-    [recentVisits],
+    [recentVisits, role],
   );
 
   const localCommands = useMemo(() => {
@@ -690,7 +666,7 @@ export default function CommandPalette({
       label: `当前节点 / ${target.label}`,
       description: `切换至「${target.label}」子页`,
       group: '当前节点子页',
-      scope: 'page',
+      scope: 'node',
       path: `/nodes/${encodeURIComponent(currentNodeId)}?tab=${target.tab}`,
       icon: <Server {...iconProps} />,
       keywords: ['node', 'tab', ...target.keywords],
@@ -715,38 +691,14 @@ export default function CommandPalette({
     [term, remoteItems, matchedLocal, recentCommands, localCommands],
   );
 
-  const scopeCounts = useMemo<Record<SearchScope, number>>(
-    () => ({
-      all: allMatched.length,
-      page: (term ? matchedLocal : [...recentCommands, ...localCommands]).length,
-      node: remoteItems.filter((item) => item.scope === 'node').length,
-      service: remoteItems.filter((item) => item.scope === 'service').length,
-      relay: remoteItems.filter((item) => item.scope === 'relay').length,
-      preset: remoteItems.filter((item) => item.scope === 'preset').length,
-      outbound: remoteItems.filter((item) => item.scope === 'outbound').length,
-      certificate: remoteItems.filter((item) => item.scope === 'certificate').length,
-      template: remoteItems.filter((item) => item.scope === 'template').length,
-      rule: remoteItems.filter((item) => item.scope === 'rule').length,
-      member: remoteItems.filter((item) => item.scope === 'member').length,
-    }),
-    [allMatched.length, term, matchedLocal, recentCommands, localCommands, remoteItems],
-  );
-
-  const visibleItems = useMemo(
-    () =>
-      activeScope === 'all' ? allMatched : allMatched.filter((item) => item.scope === activeScope),
-    [allMatched, activeScope],
-  );
+  const scopes = useMemo(() => getVisibleScopes(role, allMatched), [role, allMatched]);
+  const selectedScope = scopes.find((option) => option.id === scope) ?? scopes[0];
+  const { id: activeScope, label: activeScopeLabel, items: visibleItems } = selectedScope;
 
   const commandById = useMemo(
     () => new Map(visibleItems.map((item) => [item.id, item])),
     [visibleItems],
   );
-
-  const prompt =
-    role === 'admin'
-      ? '搜索页面、操作、节点、服务、中转、预设、出口、证书、模板或成员'
-      : '搜索页面、操作、节点、服务、中转、预设、出口、证书或模板';
 
   const handleSelect = useCallback(
     (item: CommandItem) => {
@@ -802,9 +754,7 @@ export default function CommandPalette({
       aria-live="polite"
       className="flex items-center justify-between gap-2 px-4 py-2 text-(length:--text-xs) text-text-secondary"
     >
-      <span>
-        {role === 'admin' ? '正在检索节点、服务、中转与成员…' : '正在检索节点、服务与中转…'}
-      </span>
+      <span>正在搜索资源…</span>
     </div>
   ) : remoteFailed ? (
     <div
@@ -826,8 +776,6 @@ export default function CommandPalette({
       </button>
     </div>
   ) : null;
-
-  const activeScopeLabel = scopes.find((s) => s.id === activeScope)?.label ?? '实体';
 
   return (
     <Dialog open={open} onOpenChange={changeOpen}>
@@ -886,8 +834,13 @@ export default function CommandPalette({
           onInputKeyDown={handleInputKeyDown}
           inputRef={field}
           resetKey={activeScope}
-          label={prompt}
-          placeholder={prompt}
+          placeholder={
+            activeScope === 'all'
+              ? '搜索页面、操作或资源'
+              : activeScope === 'general'
+                ? '搜索通用页面与操作'
+                : `搜索${activeScopeLabel}`
+          }
           maxLength={64}
           loading={remotePending}
           captureShortcut={false}
@@ -903,9 +856,6 @@ export default function CommandPalette({
             >
               {scopes.map((option) => {
                 const selected = option.id === activeScope;
-                const count = scopeCounts[option.id];
-                const showCount =
-                  count > 0 && (Boolean(term) || option.id === 'all' || option.id === 'page');
                 return (
                   <button
                     key={option.id}
@@ -923,7 +873,7 @@ export default function CommandPalette({
                     }}
                   >
                     <span>{option.label}</span>
-                    {showCount ? <span className="tabular-nums opacity-85">{count}</span> : null}
+                    <span className="tabular-nums opacity-85">{option.items.length}</span>
                   </button>
                 );
               })}
@@ -957,7 +907,8 @@ export default function CommandPalette({
             </div>
           }
           renderEmpty={(trimmed) => {
-            const isEntityScopeIdle = !trimmed && activeScope !== 'all' && activeScope !== 'page';
+            const isEntityScopeIdle =
+              !trimmed && activeScope !== 'all' && activeScope !== 'general';
             return (
               <>
                 <span>

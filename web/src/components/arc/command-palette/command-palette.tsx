@@ -2,8 +2,8 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent as ReactKeyboardEvent, ReactNode, Ref } from "react";
-import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } from "motion/react";
-import type { Transition, ValueAnimationTransition, Variants } from "motion/react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import type { Transition, Variants } from "motion/react";
 import { Command as CommandIcon, CornerDownLeft, Loader2, Search, X } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./command-palette.module.css";
@@ -235,12 +235,8 @@ export function CommandPalette({
   const inputRef = useRef<HTMLInputElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const lastPointer = useRef({ x: -1, y: -1 });
-  const highlightShown = useRef(false);
   /** Keyboard moves land the highlight instantly; only pointer moves glide. */
   const keyboardMove = useRef(false);
-  const highlightY = useMotionValue(0);
-  const highlightHeight = useMotionValue(0);
-  const highlightOpacity = useMotionValue(0);
 
   const assignInputRef = (node: HTMLInputElement | null) => {
     inputRef.current = node;
@@ -320,30 +316,6 @@ export function CommandPalette({
     observer.observe(list);
     return () => observer.disconnect();
   }, []);
-
-  // One highlight follows the active result: it glides on a snappy spring for the pointer, lands instantly for arrow keys.
-  useLayoutEffect(() => {
-    const node = activeId ? document.getElementById(`${inputId}-${activeId}`) : null;
-    if (!node) {
-      highlightShown.current = false;
-      animate(highlightOpacity, 0, { duration: reduced ? 0 : motionTokens.duration.instant });
-      return;
-    }
-    const move: ValueAnimationTransition<number> =
-      !highlightShown.current || reduced || keyboardMove.current ? { duration: 0 } : motionTokens.spring.snappy;
-    let top = 0;
-    for (
-      let element: HTMLElement | null = node;
-      element && element !== listRef.current;
-      element = element.offsetParent as HTMLElement | null
-    ) {
-      top += element.offsetTop + (element === node ? 0 : element.clientTop);
-    }
-    animate(highlightY, top, move);
-    animate(highlightHeight, node.offsetHeight, move);
-    animate(highlightOpacity, 1, { duration: reduced ? 0 : motionTokens.duration.instant });
-    highlightShown.current = true;
-  }, [activeId, filtered, inputId, reduced, highlightY, highlightHeight, highlightOpacity]);
 
   useEffect(() => {
     if (!activeId) return;
@@ -504,12 +476,7 @@ export function CommandPalette({
           aria-label="搜索结果"
           aria-busy={loading || undefined}
         >
-          <motion.span
-            className={styles.highlight}
-            style={{ y: highlightY, height: highlightHeight, opacity: highlightOpacity }}
-            aria-hidden="true"
-          />
-          <AnimatePresence mode="wait" initial={false}>
+          <AnimatePresence key={resetKey} mode="wait" initial={false}>
             {filtered.length ? (
               <motion.div
                 key="results"
@@ -564,6 +531,14 @@ export function CommandPalette({
                               exit="exit"
                               transition={reduced ? { duration: 0 } : { default: enter, layout: motionTokens.spring.smooth }}
                             >
+                              {isActive ? (
+                                <motion.span
+                                  aria-hidden="true"
+                                  className={styles.highlight}
+                                  layoutId={`${inputId}-highlight-${resetKey ?? ""}`}
+                                  transition={reduced || keyboardMove.current ? { duration: 0 } : motionTokens.spring.snappy}
+                                />
+                              ) : null}
                               <span className={styles.itemIcon} aria-hidden="true">
                                 {item.icon ?? <CommandIcon width={16} height={16} strokeWidth={1.75} />}
                               </span>

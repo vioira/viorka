@@ -42,9 +42,26 @@ it('isolates command history by login, account and role and clears it at logout'
 it('retains the five most recent distinct destinations when storage is unavailable', () => {
   for (let n = 1; n <= 6; n++)
     recordRecentVisit('a', 'admin', { path: `/nodes/${n}`, label: String(n) });
-  recordRecentVisit('a', 'admin', { path: '/nodes/4', label: 'four' });
+  const revisit = { path: '/nodes/4?tab=metrics', label: 'four' };
+  recordRecentVisit('a', 'admin', revisit);
+  expect(getRecentVisits('a', 'admin')[0]).toEqual(revisit);
   expect(getRecentVisits('a', 'admin').map((v) => v.label)).toEqual(['four', '6', '5', '3', '2']);
   expect(getRecentVisits('b', 'admin')).toEqual([]);
+});
+
+it('collapses stored filter variants to the newest visit while preserving distinct pages', () => {
+  const audit = { path: '/operations/audit-logs?kind=login', label: '审计日志' };
+  const tasks = { path: '/operations/tasks?status=failed', label: '任务中心' };
+  const nodes = ['a', 'b'].map((id) => ({ path: `/nodes/${id}`, label: '节点' }));
+  vi.stubGlobal('sessionStorage', {
+    getItem: () =>
+      JSON.stringify({
+        owner: 'a',
+        items: [audit, tasks, { ...audit, path: '/operations/audit-logs/' }, ...nodes],
+      }),
+    removeItem: () => {},
+  });
+  expect(getRecentVisits('a', 'admin')).toEqual([audit, tasks, ...nodes]);
 });
 
 it('filters visits against current route permissions on read', () => {

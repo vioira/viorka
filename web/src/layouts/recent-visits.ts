@@ -61,25 +61,38 @@ function allowedVisit(visit: RecentVisit, role: Role) {
   );
 }
 
-export function getRecentVisits(owner: string, role: Role): RecentVisit[] {
-  if (memory?.owner === owner) return memory.items.filter((item) => allowedVisit(item, role));
+function readRecentVisits(owner: string): RecentVisit[] {
+  if (memory?.owner === owner) return memory.items;
   try {
     const raw = sessionStorage.getItem(key);
     const stored = raw ? JSON.parse(raw) : null;
-    return stored?.owner === owner && Array.isArray(stored.items)
-      ? stored.items.filter((item: RecentVisit) => allowedVisit(item, role)).slice(0, 5)
-      : [];
+    return stored?.owner === owner && Array.isArray(stored.items) ? stored.items : [];
   } catch {
     return [];
   }
 }
 
+function distinctRecentPages(visits: RecentVisit[], role: Role): RecentVisit[] {
+  const seen = new Set<string>();
+  const items: RecentVisit[] = [];
+  for (const visit of visits) {
+    if (!allowedVisit(visit, role)) continue;
+    const page = new URL(visit.path, 'https://panel.invalid').pathname.replace(/\/+$/, '');
+    if (seen.has(page)) continue;
+    seen.add(page);
+    items.push(visit);
+    if (items.length === 5) break;
+  }
+  return items;
+}
+
+export function getRecentVisits(owner: string, role: Role): RecentVisit[] {
+  return distinctRecentPages(readRecentVisits(owner), role);
+}
+
 export function recordRecentVisit(owner: string, role: Role, visit: RecentVisit) {
   if (!allowedVisit(visit, role)) return;
-  const items = [
-    visit,
-    ...getRecentVisits(owner, role).filter((item) => item.path !== visit.path),
-  ].slice(0, 5);
+  const items = distinctRecentPages([visit, ...readRecentVisits(owner)], role);
   memory = { owner, items };
   try {
     sessionStorage.setItem(key, JSON.stringify(memory));

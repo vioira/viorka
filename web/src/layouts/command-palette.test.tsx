@@ -10,13 +10,14 @@ import CommandPalette, {
   entityToCommand,
   getLocalCommands,
   getVisibleScopes,
+  scopeForPath,
 } from './CommandPalette';
 
 describe('console command palette', () => {
   it('gates member scope and privileged commands by role', () => {
-    expect(getVisibleScopes('admin').map((s) => s.id)).toContain('member');
-    expect(getVisibleScopes('operator').map((s) => s.id)).not.toContain('member');
-    expect(getVisibleScopes('viewer').map((s) => s.id)).not.toContain('member');
+    expect(getVisibleScopes('admin', []).map((s) => s.id)).toContain('member');
+    expect(getVisibleScopes('operator', []).map((s) => s.id)).not.toContain('member');
+    expect(getVisibleScopes('viewer', []).map((s) => s.id)).not.toContain('member');
 
     const adminLabels = getLocalCommands('admin').map((c) => c.label);
     const operatorLabels = getLocalCommands('operator').map((c) => c.label);
@@ -47,6 +48,45 @@ describe('console command palette', () => {
     expect(viewerLabels).toContain('打开公开状态页');
     expect(viewerLabels).toContain('修改当前账号密码');
     expect(viewerLabels).toContain('管理通行密钥');
+  });
+
+  it('places pages and actions into usable resource scopes before typing', () => {
+    const scopes = getVisibleScopes('admin', getLocalCommands('admin'));
+    const ids = (scope: string) => scopes.find((s) => s.id === scope)?.items.map((item) => item.id);
+    expect(ids('node')).toContain('action-add-node');
+    expect(ids('service')).toContain('nav-proxy-services');
+    expect(ids('relay')).toContain('action-create-relay');
+    expect(ids('preset')).toContain('action-create-preset');
+    expect(ids('outbound')).toContain('action-create-outbound');
+    expect(ids('certificate')).toContain('action-upload-certificate');
+    expect(ids('template')).toContain('action-create-template');
+    expect(ids('rule')).toContain('nav-subscription-rules');
+    expect(ids('member')).toContain('nav-subscriptions');
+    expect(ids('general')).toEqual(expect.arrayContaining(['nav-tasks', 'action-toggle-theme']));
+
+    for (const role of ['admin', 'operator', 'viewer'] as const) {
+      const [all, ...categories] = getVisibleScopes(role, getLocalCommands(role));
+      expect(categories.every((category) => category.items.length > 0)).toBe(true);
+      expect(
+        categories.flatMap((category) => category.items.map((item) => item.id)).sort(),
+      ).toEqual(all.items.map((item) => item.id).sort());
+    }
+  });
+
+  it('groups history destinations and matched resources with their local commands', () => {
+    expect(scopeForPath('/nodes/hk?tab=metrics', 'admin')).toBe('node');
+    expect(scopeForPath('/proxy/protocol-presets/id/edit?q=a', 'operator')).toBe('preset');
+    expect(scopeForPath('/subscriptions/members/id', 'admin')).toBe('member');
+    expect(scopeForPath('/subscriptions/', 'viewer')).toBe('rule');
+    expect(scopeForPath('/operations/audit-logs?kind=user', 'admin')).toBe('general');
+    const local = getLocalCommands('admin').filter((item) => matchesCommandQuery(item, '中转'));
+    const remote = entityToCommand({ kind: 'relay', id: 'hk', name: '香港中转', detail: '' });
+    const relay = getVisibleScopes('admin', [remote, ...local]).find((s) => s.id === 'relay');
+    expect(relay?.items.map((item) => item.id)).toEqual([
+      remote.id,
+      'action-create-relay',
+      'nav-proxy-relays',
+    ]);
   });
 
   it('matches Chinese substrings, English keywords, and skipFilter remote items', () => {
