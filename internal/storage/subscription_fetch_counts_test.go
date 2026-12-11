@@ -155,7 +155,7 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 	defer s.Close()
 	clock := time.Now().UTC()
 	if _, err = s.db.Exec(`
-		DROP TABLE turnstile_settings;
+		DROP TABLE history_cleanup_policies; DROP TABLE turnstile_settings;
 		ALTER TABLE system_settings DROP COLUMN subscription_portal_header;
 		ALTER TABLE user_quotas DROP COLUMN upload_bytes;
 		ALTER TABLE subscription_templates DROP COLUMN node_name;

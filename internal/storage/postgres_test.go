@@ -55,6 +55,8 @@ func TestPostgresRepositories(t *testing.T) {
 	}{
 		{"scheduled backup failure queues a notification", TestBackupFailureEnqueuesNotification},
 		{"expiry_preserves_observed", TestExpirePreservesObservedForUnsentAndInspect},
+		{"history_cleanup", TestHistoryCleanup},
+		{"cleanup_snapshot", TestCleanupSnapshotAndRollback},
 		{"task_cancel", TestTaskCancelAndForceFinish},
 		{"audit_filters", TestAuditLogsFiltered},
 		{"task_filters", TestTaskPageFiltered},

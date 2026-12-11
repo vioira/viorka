@@ -16,6 +16,7 @@ import (
 // socket. The same handler owns validation, authorization, transactions and audit
 // for both transports; no loopback HTTP request or arbitrary URL is accepted.
 var browserOperations = map[string]bool{
+	"getCleanupPolicy": true, "saveCleanupPolicy": true, "previewCleanupPolicy": true,
 	"listCertificates": true, "getCertificate": true, "getCertificateScanner": true, "updateCertificateScanner": true, "runCertificateScan": true,
 	"revokeCertificateVersion": true, "deployCertificate": true, "setCertificateGrants": true, "reconcileCertificateNode": true,
 	"saveNodeSettings": true, "saveNodeBilling": true, "renameNode": true, "createRegistrationToken": true, "listRegistrationTokens": true, "revokeRegistrationToken": true, "listRegistrationRecords": true,

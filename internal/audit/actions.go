@@ -9,6 +9,8 @@ func ActionLabel(action string) string {
 }
 
 var actionLabels = map[string]string{
+	"settings.cleanup.update":             "更新历史清理策略",
+	"settings.cleanup.run":                "自动清理历史记录",
 	"node.create":                         "创建节点",
 	"node.delete":                         "删除节点",
 	"node.enrollment.revoke":              "吊销注册令牌",

@@ -9,6 +9,7 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
 import { cursorForPage, firstCursor, hasUnknownPage } from '@/hooks/cursor-page';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -242,7 +243,13 @@ export default function AuditLogsPage() {
             />
           </fieldset>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {admin && (hasAnyFilter || (!!after && error)) && (
+            {admin && <HistoryCleanupSettings scope="audit-logs" session={session} />}
+            {admin && !!after && !!error && (
+              <Button variant="secondary" onClick={() => write(firstCursor, pageSize)}>
+                返回第一页
+              </Button>
+            )}
+            {admin && hasAnyFilter && (
               <Button variant="secondary" disabled={loading} onClick={clearAllFilters}>
                 <X size={16} aria-hidden="true" />
                 清除筛选

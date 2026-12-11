@@ -149,6 +149,9 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if err := validateSnapshotTCPProbes(ctx, db); err != nil {
 		return err
 	}
+	if err := validateSnapshotCleanup(ctx, db); err != nil {
+		return err
+	}
 	var validTurnstile bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM turnstile_settings WHERE id=1 AND revision>=1
 		AND enabled IN (0,1) AND login_enabled IN (0,1) AND length(site_key)<=256

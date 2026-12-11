@@ -94,7 +94,7 @@ func TestTaskCancelAndForceFinish(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE tasks SET updated_at=?`, at(time.Now().Add(-100*24*time.Hour))); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.pruneTaskHistory(ctx, time.Now()); err != nil {
+	if err = s.runDueCleanup(ctx, "tasks", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = s.Task(ctx, q.ID); !errors.Is(err, auth.ErrNotFound) {

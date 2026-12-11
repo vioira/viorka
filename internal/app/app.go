@@ -71,6 +71,8 @@ func Run(cfg config.Config) error {
 	background, finish := context.WithCancel(ctx)
 	catalogDone := make(chan struct{})
 	go func() { defer close(catalogDone); catalog.Run(background) }()
+	cleanupDone := make(chan struct{})
+	go func() { defer close(cleanupDone); store.RunHistoryCleanup(background) }()
 	expiryDone := make(chan struct{})
 	go func() { defer close(expiryDone); store.RunTaskExpiry(background) }()
 	backgroundDone := make(chan struct{})
@@ -123,6 +125,7 @@ func Run(cfg config.Config) error {
 		<-updatesDone
 		<-catalogDone
 		<-backgroundDone
+		<-cleanupDone
 		<-expiryDone
 		<-backupDone
 		<-deliveryDone
@@ -177,7 +180,7 @@ func Run(cfg config.Config) error {
 			slog.Error("final metric history flush failed")
 		}
 	}()
-	srv := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.NewRouter(httpapi.Dependencies{EngineCatalog: catalog, Web: os.DirFS(cfg.WebDir), Locations: loginLocations, TrustedProxies: cfg.TrustedProxies, Telemetry: telemetry, Audit: store, History: store, DailyTraffic: store, TCPHistory: store, Settings: settings.New(store), Backups: backups, Auth: users, Agents: agents, Nodes: store, Tasks: scheduler.New(store), Gateway: gate, Ready: store, Origin: cfg.Origin, AllowedOrigins: cfg.AllowedOrigins, Shutdown: ctx}), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
+	srv := &http.Server{Addr: cfg.ListenAddr, Handler: httpapi.NewRouter(httpapi.Dependencies{EngineCatalog: catalog, Web: os.DirFS(cfg.WebDir), Locations: loginLocations, TrustedProxies: cfg.TrustedProxies, Telemetry: telemetry, Cleanup: store, Audit: store, History: store, DailyTraffic: store, TCPHistory: store, Settings: settings.New(store), Backups: backups, Auth: users, Agents: agents, Nodes: store, Tasks: scheduler.New(store), Gateway: gate, Ready: store, Origin: cfg.Origin, AllowedOrigins: cfg.AllowedOrigins, Shutdown: ctx}), ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16384, TLSConfig: &tls.Config{MinVersion: tls.VersionTLS12}}
 	var cert panelCertificate
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)

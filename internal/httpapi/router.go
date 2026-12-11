@@ -44,6 +44,7 @@ type Dependencies struct {
 	TrustedProxies []netip.Prefix
 	Telemetry      *monitoring.TelemetryIngress
 	Events         *realtime.Hub
+	Cleanup        settings.CleanupRepository
 	Audit          audit.Repository
 	DailyTraffic   monitoring.DailyTrafficRepository
 	History        monitoring.HistoryRepository
@@ -123,6 +124,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	a.registerSettings(routes)
 	a.registerMembers(routes)
 	a.registerLoginSecurity(routes)
+	a.registerHistoryCleanup(routes)
 	a.registerAudit(routes)
 	a.registerTaskCenter(routes)
 	a.registerAgentUpdates(routes)

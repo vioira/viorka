@@ -585,6 +585,7 @@ func operationSummary(id string) string {
 		"getTurnstileSettings": "Get Turnstile settings", "saveTurnstileSettings": "Save Turnstile settings",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
 		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMemberPortal": "Read the member portal by subscription token", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
+		"getCleanupPolicy": "Read history cleanup policy and execution status", "saveCleanupPolicy": "Save history cleanup policy", "previewCleanupPolicy": "Preview history cleanup without deleting records",
 		"listAuditLogs": "List audit logs (admin only)", "health": "Process liveness", "ready": "SQLite readiness", "version": "Product version",
 		"loginOptions": "Get login options", "login": "Log in", "session": "Get current session", "logout": "Log out",
 		"resetEnrollment": "Reset node identity while preserving history",

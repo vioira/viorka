@@ -107,8 +107,6 @@ func (s *Store) RunTaskExpiry(ctx context.Context) {
 		return c.Kind == "tasks" || c.Kind == "engines" || c.Kind == "access" || c.Kind == "recovery" || c.Kind == "certificate.updated"
 	})
 	defer sub.Close()
-	cleanup := time.NewTicker(time.Hour)
-	defer cleanup.Stop()
 	timer := time.NewTimer(0)
 	defer timer.Stop()
 	for ctx.Err() == nil {
@@ -128,13 +126,6 @@ func (s *Store) RunTaskExpiry(ctx context.Context) {
 			return
 		case <-sub.Wake:
 			sub.Drain()
-		case <-cleanup.C:
-			work, cancel := context.WithTimeout(ctx, 5*time.Second)
-			err := s.pruneTaskHistory(work, time.Now())
-			cancel()
-			if err != nil && ctx.Err() == nil {
-				slog.Error("prune task history", "err", err)
-			}
 		case <-timer.C:
 			if due.IsZero() || time.Now().Before(due) {
 				continue
@@ -152,19 +143,4 @@ func (s *Store) RunTaskExpiry(ctx context.Context) {
 			}
 		}
 	}
-}
-
-// Resource operations are immutable revision and reconciliation evidence.
-// Retire standalone task history in bounded batches, preserving the newest
-// update per node and unconfirmed journal receipts for late reconnects.
-func (s *Store) pruneTaskHistory(ctx context.Context, t time.Time) error {
-	result, err := s.db.ExecContext(ctx, `DELETE FROM tasks WHERE id IN (SELECT t.id FROM tasks t WHERE t.state IN ('succeeded','failed','cancelled','rolled_back') AND t.updated_at<? AND t.task_type IN ('node.inspect','traffic.calibrate','agent.update') AND (t.task_type IN ('node.inspect','traffic.calibrate') OR (t.task_type='agent.update' AND coalesce(t.last_error,'')!='update_result_unknown' AND EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type=t.task_type AND (u.created_at,u.id)>(t.created_at,t.id)))) ORDER BY t.updated_at,t.id LIMIT 512)`, at(t.Add(-90*24*time.Hour)))
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count > 0 {
-		s.events.Publish(realtime.Change{Kind: "tasks"})
-	}
-	return err
 }

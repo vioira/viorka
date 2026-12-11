@@ -1,5 +1,8 @@
 // Explicit browser WS operation names share the REST operation IDs.
 const operations: [string, RegExp, string][] = [
+  ['GET', /^\/settings\/cleanup\/(tasks|audit-logs)$/, 'getCleanupPolicy'],
+  ['PUT', /^\/settings\/cleanup\/(tasks|audit-logs)$/, 'saveCleanupPolicy'],
+  ['POST', /^\/settings\/cleanup\/(tasks|audit-logs)\/preview$/, 'previewCleanupPolicy'],
   ['GET', /^\/nodes\/([^/]+)\/agent-update$/, 'getAgentUpdate'],
   ['PUT', /^\/nodes\/([^/]+)\/agent-update$/, 'setAgentUpdatePolicy'],
   ['POST', /^\/nodes\/([^/]+)\/agent-update$/, 'startAgentUpdate'],

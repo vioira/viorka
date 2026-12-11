@@ -10,6 +10,7 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
 import { cursorForPage, firstCursor, hasUnknownPage } from '@/hooks/cursor-page';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -182,7 +183,15 @@ export default function TasksPage() {
             />
           </fieldset>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {(hasAnyFilter || (!!cursor.after && tasks.pageFailed)) && (
+            {session.user.role === 'admin' && (
+              <HistoryCleanupSettings scope="tasks" session={session} />
+            )}
+            {!!cursor.after && tasks.pageFailed && (
+              <Button variant="secondary" onClick={() => write(firstCursor, 50)}>
+                返回第一页
+              </Button>
+            )}
+            {hasAnyFilter && (
               <Button variant="secondary" disabled={tasks.loading} onClick={clearAllFilters}>
                 <X size={16} aria-hidden="true" />
                 清除筛选

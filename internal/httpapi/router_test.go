@@ -86,7 +86,7 @@ func setupConfiguredMiddleware(t *testing.T, role string, telemetryEnabled bool,
 		gate.ConfigureTelemetry(ingress)
 	}
 
-	ts.Config.Handler = NewRouter(Dependencies{Telemetry: ingress, Audit: s, History: s, DailyTraffic: s, TCPHistory: s, Auth: users, Agents: agents, Nodes: s, Tasks: scheduler.New(s), Gateway: gate, Ready: s, Origin: ts.URL, Shutdown: ctx})
+	ts.Config.Handler = NewRouter(Dependencies{Telemetry: ingress, Cleanup: s, Audit: s, History: s, DailyTraffic: s, TCPHistory: s, Auth: users, Agents: agents, Nodes: s, Tasks: scheduler.New(s), Gateway: gate, Ready: s, Origin: ts.URL, Shutdown: ctx})
 	if wrap != nil {
 		ts.Config.Handler = wrap(ts.Config.Handler)
 	}
