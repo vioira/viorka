@@ -299,12 +299,13 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - 列表页 `/`：最大宽度 `max-w-[112rem]`（1792px），内边距 `px-3 py-4 sm:px-6 sm:py-6 lg:px-8`，纯 `bg-background`。顶栏左 Viorka Logo + 面板名称 `<h1>`（`--text-2xl`），右 `AppearanceSwitch` + 刷新状态图标钮（`ToolbarIconButton`）+ 控制台入口（`/overview`）；主体为 4 列汇总卡（`grid-cols-2 lg:grid-cols-4`）→ 分组/地区筛选条（无地区数据时隐藏）→ 节点卡片网格（`md:2 lg:3 2xl:4`）。无公开节点时隐藏空汇总与筛选栏，统一以 `.v-card` + `EmptyStates` 展示。离线节点卡片使用 `bg-(--danger-muted) border-danger` 强警示。
   - 详情页 `/status/:nodeId`：收窄至 `max-w-[88rem]`（1408px）。双行顶栏（第一行返回全部 + 公开节点切换器 + 实时徽章/复制链接/`AppearanceSwitch`/刷新图标钮/控制台入口；第二行国旗 + 节点 `<h1>` + 在线徽章 + 元信息 + 采样新鲜度 Popover）；主体为 4 列实时体征条 → `xl:12`（7:5）流量账期与资产运行环境 → 粘性时间窗控制栏（`md:sticky md:top-3 md:z-20`，同步 `?range=`）→ TCP 线路质量（色块/折线切换）→ 资源趋势图网格。
 
-### 5.5 表面四：认证与异常页（`/login`、`/accept-invitation`、`404`、`RouteFeedback`）
+### 5.5 表面四：认证与异常页（`/login`、`/accept-invitation`、`/verify-access`、`404`、`RouteFeedback`）
 
-- **认证类表面**（`/login`、`/accept-invitation`）：
+- **认证类表面**（`/login`、`/accept-invitation`、`/verify-access`）：
   - 统一规范为居中视口（`grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 sm:p-8`）+ 卡片容器 + `AppearanceSwitch`。
   - `/login` 为双栏品牌卡片（`max-w-200`，宽屏左 `--brand-panel` 品牌区 + 右账密/Passkey 登录表单，表单控件局部加高至 `52px`；窄屏折单列）。
   - `/accept-invitation` 使用居中卡片、`--workspace-wash` 背景和 `AppearanceSwitch`。邀请 token 从 URL hash 读取后立即通过 `history.replaceState` 抹除。
+  - `/verify-access`（Turnstile 首次访问验证门禁）使用与 `RouteFeedback` 一致的语义坐标网格画布与居中浮层卡片（`max-w-md`，`--radius-panel`，`--shadow-floating`）；顶栏提供内联 Viorka 标识、版本与 `AppearanceSwitch`，中部随检查/加载/核验态切换 `--usage-fill` 进度轨与 Arc `Badge` 状态胶囊，以 `size="flexible"` 承载 Cloudflare Turnstile 验证组件并预留 `65px` 稳定高度，底部展示 12 小时同浏览器有效期与站点 Cookie 约束；错误细节统一交由全局 `ToastStack` 反馈。
 - **异常与会话加载页**：
   - `404`（`NotFoundPage`）：通过 `web/src/layouts/StatusLayout.tsx`（`max-w-160` 居中）渲染 `EmptyStates variant="not-found"` + 返回入口。**明确约定：`StatusLayout.tsx` 仅用于系统异常页，不服务于公开状态页（`/` 与 `/status/:nodeId`）。**
   - `RouteFeedback`（会话恢复加载 / 路由错误边界）：`--workspace-wash` 搭配语义坐标网格画布与居中浮层卡片（`max-w-96`，`--radius-panel`，`--shadow-floating`）；顶部舞台呈现内联 Viorka 标识、轨道遥测环与 Arc `Badge` 状态胶囊，衔接 `--usage-fill` 进度光轨、`<h1>`（`--text-xl`）与状态说明；错误态提供主重试按钮并同步推送至全局 `ToastStack`。

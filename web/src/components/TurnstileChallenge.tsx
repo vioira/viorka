@@ -1,8 +1,13 @@
+import { RotateCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { getLoginSiteKey } from '@/api/auth';
-import { Button } from '@/components/arc/button/button';
+import { Button, type ButtonVariant } from '@/components/arc/button/button';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { useTheme } from '@/hooks/use-theme';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+
+export type TurnstileSize = 'compact' | 'normal' | 'flexible';
+export type TurnstileStatus = 'loading' | 'ready' | 'verified' | 'failed';
 
 interface Turnstile {
   render(
@@ -11,7 +16,7 @@ interface Turnstile {
       sitekey: string;
       action: 'login' | 'access';
       theme: 'dark' | 'light';
-      size: 'compact';
+      size: TurnstileSize;
       retry: 'never';
       callback: (token: string) => void;
       'expired-callback': () => void;
@@ -60,48 +65,73 @@ function loadTurnstile(): Promise<Turnstile> {
 // null means pending verification, an empty string means the server disabled the challenge.
 export default function TurnstileChallenge({
   accessSiteKey,
+  size = 'compact',
+  retryVariant = 'secondary',
   onReady,
   onRetry,
+  onStatusChange,
 }: {
   accessSiteKey?: string;
+  size?: TurnstileSize;
+  retryVariant?: ButtonVariant;
   onReady: (token: string | null) => void;
   onRetry: () => void;
+  onStatusChange?: (status: TurnstileStatus) => void;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  const [failed, setFailed] = useState(false);
-  const [, reportError] = useToastFeedback('error', 'login-challenge');
+  const onStatusChangeRef = useRef(onStatusChange);
+  onStatusChangeRef.current = onStatusChange;
+  const [status, setStatus] = useState<TurnstileStatus>('loading');
+  const [loadingWidget, setLoadingWidget] = useState(Boolean(accessSiteKey));
+  const [disabled, setDisabled] = useState(false);
+  const [, reportError] = useToastFeedback(
+    'error',
+    accessSiteKey ? 'access-challenge' : 'login-challenge',
+  );
   const { dark } = useTheme();
 
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
     let widgetId: string | undefined;
+    const updateStatus = (next: TurnstileStatus) => {
+      setStatus(next);
+      onStatusChangeRef.current?.(next);
+    };
     const fail = (message: string) => {
       if (signal.aborted) return;
       onReady(null);
-      setFailed(true);
+      setLoadingWidget(false);
+      updateStatus('failed');
       reportError(message);
     };
     async function verify() {
       onReady(null);
-      setFailed(false);
+      setDisabled(false);
+      setLoadingWidget(Boolean(accessSiteKey));
+      updateStatus('loading');
       const sitekey = accessSiteKey ?? (await getLoginSiteKey(signal));
       if (signal.aborted) return;
       if (!sitekey) {
+        setDisabled(true);
+        setLoadingWidget(false);
+        updateStatus('verified');
         onReady('');
         return;
       }
+      setLoadingWidget(true);
       const widget = await loadTurnstile();
       if (signal.aborted || !container.current) return;
       widgetId = widget.render(container.current, {
         sitekey,
         action: accessSiteKey ? 'access' : 'login',
         theme: dark ? 'dark' : 'light',
-        size: 'compact',
+        size,
         retry: 'never',
         callback: (token) => {
           if (!signal.aborted) {
-            setFailed(false);
+            setLoadingWidget(false);
+            updateStatus('verified');
             reportError('');
             onReady(token || null);
           }
@@ -114,26 +144,52 @@ export default function TurnstileChallenge({
         },
         'error-callback': () => fail('人机验证失败，请重新验证。'),
       });
+      setLoadingWidget(false);
+      updateStatus('ready');
     }
     void verify().catch((error) => fail(error instanceof Error ? error.message : unavailable));
     return () => {
       controller.abort();
       if (widgetId !== undefined) window.turnstile?.remove(widgetId);
     };
-  }, [accessSiteKey, dark, onReady, reportError]);
+  }, [accessSiteKey, dark, onReady, reportError, size]);
+
+  if (disabled) return null;
+
+  const wide = size === 'flexible';
 
   return (
     <>
-      <div ref={container} className="min-w-0 empty:hidden" />
-      {failed && (
+      {loadingWidget && status === 'loading' && (
+        <div
+          className={
+            wide
+              ? 'flex min-h-[65px] items-center rounded-(--radius-control) border border-border-subtle bg-surface-muted/45 px-4 py-3'
+              : 'rounded-(--radius-control) border border-border-subtle bg-surface-muted/45 p-3'
+          }
+        >
+          <InitialSkeleton label="正在加载人机验证" lines={2} className="w-full" />
+        </div>
+      )}
+      <div
+        ref={container}
+        className={
+          wide
+            ? 'w-full min-w-0 overflow-x-auto empty:hidden'
+            : 'min-w-0 overflow-x-auto empty:hidden'
+        }
+      />
+      {status === 'failed' && (
         <Button
           type="button"
-          variant="secondary"
+          variant={retryVariant}
+          className={wide ? 'w-full' : undefined}
           onClick={() => {
             reportError('');
             onRetry();
           }}
         >
+          <RotateCw size={16} strokeWidth={1.75} aria-hidden="true" />
           重新加载验证
         </Button>
       )}

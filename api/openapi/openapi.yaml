@@ -603,6 +603,9 @@ components:
           type: string
         source_ip:
           type: string
+        source_location:
+          description: 读取时按来源 IP 解析的近似归属地，与登录会话格式一致
+          type: string
         target_user_id:
           description: 节点授权的目标用户或订阅归属移交的接收者
           type: string
@@ -616,6 +619,7 @@ components:
         - resource_type
         - resource_id
         - source_ip
+        - source_location
         - created_at
       type: object
     AuthenticatorSelection:

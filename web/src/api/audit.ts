@@ -1,3 +1,4 @@
+import { sessionCountryCode, sessionRegion } from '@/utils/ip-region';
 import { ApiError, apiRequest } from './client';
 export type AuditRecord = {
   id: string;
@@ -6,6 +7,8 @@ export type AuditRecord = {
   action: string;
   target: string;
   ip: string;
+  countryCode?: string;
+  region?: string;
   time: string;
 };
 type AuditDTO = {
@@ -19,6 +22,7 @@ type AuditDTO = {
   resource_id: string;
   target_user_id?: string;
   source_ip: string;
+  source_location?: string;
   created_at: string;
 };
 export type AuditQueryFilters = {
@@ -69,6 +73,7 @@ export async function listAuditLogs(
           'source_ip',
           'created_at',
         ].every((key) => typeof v[key as keyof AuditDTO] === 'string') &&
+        (v.source_location === undefined || typeof v.source_location === 'string') &&
         v.id &&
         v.action_label.trim() &&
         (v.kind === 'user' || v.kind === 'system') &&
@@ -93,6 +98,8 @@ export async function listAuditLogs(
           .filter(Boolean)
           .join(' / '),
         ip: v.source_ip || '未记录',
+        countryCode: v.source_ip ? sessionCountryCode(v.source_location) : undefined,
+        region: v.source_ip ? sessionRegion(v.source_location) : undefined,
         time: v.created_at,
       }),
     ),

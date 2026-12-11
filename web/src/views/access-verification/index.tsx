@@ -1,9 +1,11 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { apiRequest } from '@/api/client';
-import { Button } from '@/components/arc/button/button';
-import InitialSkeleton from '@/components/initial-skeleton';
-import TurnstileChallenge from '@/components/TurnstileChallenge';
+import TurnstileChallenge, { type TurnstileStatus } from '@/components/TurnstileChallenge';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import AccessVerificationCard, {
+  GateFallback,
+  type VerificationPhase,
+} from './components/AccessVerificationCard';
 
 // Creating the router starts its loaders. Import it only after clearance.
 const App = lazy(() => import('@/App'));
@@ -36,8 +38,10 @@ export default function AccessGate() {
 function AccessCheck({ retry }: { retry: () => void }) {
   const [siteKey, setSiteKey] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
+  const [challengeStatus, setChallengeStatus] = useState<TurnstileStatus>('loading');
   const verification = useRef<AbortController | null>(null);
   const [error, reportError] = useToastFeedback('error', 'access-verification');
+  const onChallenge = typeof location !== 'undefined' && location.pathname === verifyPath;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,7 +50,6 @@ function AccessCheck({ retry }: { retry: () => void }) {
     const show = (e: PageTransitionEvent) => {
       if (e.persisted) restore();
     };
-    const onChallenge = location.pathname === verifyPath;
     window.addEventListener('viorka-access-required', retry);
     window.addEventListener('pageshow', show);
     if (onChallenge) window.addEventListener('popstate', restore);
@@ -86,7 +89,7 @@ function AccessCheck({ retry }: { retry: () => void }) {
       window.removeEventListener('pageshow', show);
       window.removeEventListener('popstate', restore);
     };
-  }, [reportError, retry]);
+  }, [onChallenge, reportError, retry]);
 
   const verify = useCallback(
     async (token: string | null) => {
@@ -117,27 +120,45 @@ function AccessCheck({ retry }: { retry: () => void }) {
     },
     [reportError],
   );
-  if (siteKey === null && !error) return <InitialSkeleton label="正在打开页面" />;
-  if (siteKey === '')
+
+  if (siteKey === null && !error) {
+    return onChallenge ? (
+      <AccessVerificationCard phase="checking" onRetry={retry} />
+    ) : (
+      <GateFallback label="正在打开页面" />
+    );
+  }
+  if (siteKey === '') {
     return (
-      <Suspense fallback={<InitialSkeleton label="正在打开页面" />}>
+      <Suspense fallback={<GateFallback label="正在打开页面" />}>
         <App />
       </Suspense>
     );
+  }
+
+  let phase: VerificationPhase;
+  if (pending) phase = 'verifying';
+  else if (!siteKey) phase = 'error';
+  else if (challengeStatus === 'failed') phase = 'challenge-failed';
+  else if (challengeStatus === 'ready') phase = 'ready';
+  else phase = 'loading-challenge';
+
   return (
-    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 text-foreground sm:p-8">
-      <section className="grid w-full max-w-sm gap-4 rounded-(--radius-panel) border border-border bg-surface p-6">
-        <h1 className="font-title text-(length:--text-xl) font-medium">访问验证</h1>
-        {pending ? (
-          <InitialSkeleton label="正在验证" />
-        ) : siteKey ? (
-          <TurnstileChallenge accessSiteKey={siteKey} onReady={verify} onRetry={retry} />
-        ) : (
-          <Button variant="secondary" onClick={retry}>
-            重新读取验证设置
-          </Button>
-        )}
-      </section>
-    </main>
+    <AccessVerificationCard
+      phase={phase}
+      onRetry={retry}
+      challenge={
+        siteKey ? (
+          <TurnstileChallenge
+            accessSiteKey={siteKey}
+            size="flexible"
+            retryVariant="primary"
+            onReady={verify}
+            onRetry={retry}
+            onStatusChange={setChallengeStatus}
+          />
+        ) : undefined
+      }
+    />
   );
 }

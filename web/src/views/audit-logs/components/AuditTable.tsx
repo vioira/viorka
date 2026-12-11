@@ -5,8 +5,23 @@ import type { AuditRecord } from '@/api/audit';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
+import { CountryFlag } from '@/components/country-flag';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import type { EmptyStatesProps } from '@/components/empty-states';
+
+function AuditSource({ record }: { record: AuditRecord }) {
+  return (
+    <div className="min-w-0 space-y-1 wrap-anywhere">
+      <span className="block font-mono tabular-nums">{record.ip}</span>
+      {record.region && (
+        <span className="block text-(length:--text-xs) text-text-secondary">
+          <CountryFlag code={record.countryCode} className="mr-1" />
+          {record.region}
+        </span>
+      )}
+    </div>
+  );
+}
 
 function LocalTime({ value }: { value: string }) {
   const [label, setLabel] = useState(value);
@@ -103,15 +118,9 @@ export default function AuditTable({
     {
       key: 'ip',
       label: '来源 IP',
-      width: 160,
-      render: (_, row) => (
-        <span
-          className="block max-w-full truncate font-mono text-text-secondary sm:max-w-36"
-          title={row.ip}
-        >
-          {row.ip}
-        </span>
-      ),
+      width: 192,
+      mobileRole: 'wide',
+      render: (_, row) => <AuditSource record={row} />,
     },
     {
       key: 'details',
@@ -173,7 +182,6 @@ export default function AuditTable({
                   ['操作', selected.action],
                   ['操作者', selected.actor],
                   ['对象', selected.target || '未记录'],
-                  ['来源 IP', selected.ip],
                 ].map(([label, value]) => (
                   <div key={label} className="contents">
                     <dt className="text-text-secondary">{label}</dt>
@@ -182,6 +190,10 @@ export default function AuditTable({
                     </dd>
                   </div>
                 ))}
+                <dt className="text-text-secondary">来源 IP</dt>
+                <dd className="min-w-0 select-text">
+                  <AuditSource record={selected} />
+                </dd>
                 <dt className="text-text-secondary">本地时间</dt>
                 <dd className="wrap-anywhere">
                   <LocalTime value={selected.time} />
@@ -198,6 +210,7 @@ export default function AuditTable({
                   `操作者：${selected.actor}`,
                   `对象：${selected.target || '未记录'}`,
                   `来源 IP：${selected.ip}`,
+                  ...(selected.region ? [`归属地：${selected.region}`] : []),
                   `时间（UTC）：${selected.time}`,
                 ].join('\n')}
               />

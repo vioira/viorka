@@ -140,6 +140,8 @@ src/
 
 `GET /api/v1/audit-logs` 保留 `action` 操作标识，并返回必填的 `action_label` 中文文案。列表、详情、复制和导出统一使用后端文案，前端不维护翻译表。未知操作显示“未知操作”，原始标识仍保留在接口与数据库中。引擎及流量任务文案明确表示提交，不代表执行成功。
 
+审计列表和详情抽屉在来源 IP 下方展示国旗和近似归属地。接口读取记录时按已保存的 `source_ip` 解析 `source_location`，与登录会话共用本地 GeoIP 库。内网地址和未知地区仅显示文字，来源 IP 缺失时显示“未记录”。
+
 ## 弹框布局
 
 弹框统一使用 `src/components/arc/dialog/dialog.tsx` 的 `DialogContent`：`title` / `description` 放在固定头部，`children` 是唯一滚动区域，弹框级操作通过 `footer` 传入。footer 统一负责右对齐、12px 间距和窄屏换行，调用方直接传按钮或 Fragment，不再添加操作行布局和分隔线。只有确认操作时可以省略 `children`；记录内的复制等局部操作保留在对应内容旁。

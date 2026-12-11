@@ -12,6 +12,9 @@ func TestAuditAPI(t *testing.T) {
 	if empty.Items == nil || len(empty.Items) != 1 || empty.Items[0].Action != "session.login" || empty.Items[0].ActionLabel != "登录" || empty.NextCursor != "" {
 		t.Fatalf("empty: %+v", empty)
 	}
+	if item := empty.Items[0]; item.SourceIP != "127.0.0.1" || item.SourceLocation != "内网 / 非公网地址" {
+		t.Fatalf("login source: %q (%q)", item.SourceIP, item.SourceLocation)
+	}
 	f.enroll()
 	f.enroll()
 	first := decodeResponse[AuditLogsResponse](t, f.request("GET", "/api/v1/audit-logs?limit=1&kind=user", nil, true), 200)

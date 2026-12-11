@@ -22,7 +22,17 @@ it('uses backend labels for known and unknown actions and sends filter and curso
     expect(url.searchParams.get('kind')).toBe('user');
     expect(url.searchParams.get('after')).toBe('previous');
     return Response.json({
-      items: [record, { ...record, id: 'b', action: 'future.action', action_label: '未知操作' }],
+      items: [
+        record,
+        {
+          ...record,
+          id: 'b',
+          action: 'future.action',
+          action_label: '未知操作',
+          source_ip: '8.8.8.8',
+          source_location: 'US / 加利福尼亚州 / 山景城',
+        },
+      ],
       next_cursor: 'b',
     });
   });
@@ -31,9 +41,15 @@ it('uses backend labels for known and unknown actions and sends filter and curso
   expect(result.items[0]).toMatchObject({
     action: '提交节点任务',
     ip: '未记录',
+    region: undefined,
     target: 'node / n',
   });
-  expect(result.items[1].action).toBe('未知操作');
+  expect(result.items[1]).toMatchObject({
+    action: '未知操作',
+    ip: '8.8.8.8',
+    countryCode: 'US',
+    region: '美国山景城',
+  });
 });
 it.each([
   null,
@@ -42,6 +58,7 @@ it.each([
   {},
   { items: [], next_cursor: null },
   { items: [{ ...record, created_at: 'invalid' }], next_cursor: '' },
+  { items: [{ ...record, source_location: 123 }], next_cursor: '' },
 ])('rejects malformed responses', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listAuditLogs('all')).rejects.toMatchObject({ kind: 'invalid-response' });

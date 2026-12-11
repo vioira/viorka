@@ -1,24 +1,26 @@
 package httpapi
 
 import (
-	"github.com/vioira/viorka/internal/audit"
-	"github.com/vioira/viorka/internal/auth"
 	"net/http"
 	"strconv"
+
+	"github.com/vioira/viorka/internal/audit"
+	"github.com/vioira/viorka/internal/auth"
 )
 
 type AuditRecord struct {
-	TargetUserID string `json:"target_user_id,omitempty" doc:"节点授权的目标用户或订阅归属移交的接收者"`
-	ID           string `json:"id"`
-	Kind         string `json:"kind" enum:"user,system"`
-	ActorID      string `json:"actor_id"`
-	Actor        string `json:"actor"`
-	Action       string `json:"action" doc:"稳定的审计操作标识"`
-	ActionLabel  string `json:"action_label" doc:"后端提供的中文操作文案，未知操作返回未知操作；任务提交不代表执行成功"`
-	ResourceType string `json:"resource_type"`
-	ResourceID   string `json:"resource_id"`
-	SourceIP     string `json:"source_ip"`
-	CreatedAt    string `json:"created_at"`
+	TargetUserID   string `json:"target_user_id,omitempty" doc:"节点授权的目标用户或订阅归属移交的接收者"`
+	ID             string `json:"id"`
+	Kind           string `json:"kind" enum:"user,system"`
+	ActorID        string `json:"actor_id"`
+	Actor          string `json:"actor"`
+	Action         string `json:"action" doc:"稳定的审计操作标识"`
+	ActionLabel    string `json:"action_label" doc:"后端提供的中文操作文案，未知操作返回未知操作；任务提交不代表执行成功"`
+	ResourceType   string `json:"resource_type"`
+	ResourceID     string `json:"resource_id"`
+	SourceIP       string `json:"source_ip"`
+	SourceLocation string `json:"source_location" doc:"读取时按来源 IP 解析的近似归属地，与登录会话格式一致"`
+	CreatedAt      string `json:"created_at"`
 }
 type AuditLogsResponse struct {
 	Items      []AuditRecord `json:"items"`
@@ -81,12 +83,23 @@ func (a *api) registerAudit(routes routeRegistry) {
 			items = items[:limit]
 			result.NextCursor = items[len(items)-1].ID
 		}
+		locations := make(map[string]string)
 		for _, v := range items {
 			k := "user"
 			if v.ActorID == "" {
 				k = "system"
 			}
-			result.Items = append(result.Items, AuditRecord{v.TargetUserID, v.ID, k, v.ActorID, v.Actor, v.Action, audit.ActionLabel(v.Action), v.ResourceType, v.ResourceID, v.SourceIP, v.CreatedAt})
+			location, ok := locations[v.SourceIP]
+			if !ok {
+				location = a.ipLocation(v.SourceIP)
+				locations[v.SourceIP] = location
+			}
+			result.Items = append(result.Items, AuditRecord{
+				TargetUserID: v.TargetUserID, ID: v.ID, Kind: k,
+				ActorID: v.ActorID, Actor: v.Actor, Action: v.Action, ActionLabel: audit.ActionLabel(v.Action),
+				ResourceType: v.ResourceType, ResourceID: v.ResourceID,
+				SourceIP: v.SourceIP, SourceLocation: location, CreatedAt: v.CreatedAt,
+			})
 		}
 		writeJSON(w, 200, result)
 	}))
