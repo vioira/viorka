@@ -85,7 +85,7 @@ function Traffic({
   const peak = Math.max(1, ...samples.map((p) => p[direction] ?? 0));
   return (
     <div className="row-span-3 grid min-w-0 grid-cols-1 grid-rows-subgrid gap-y-2">
-      <div className="flex flex-wrap items-baseline justify-between gap-1">
+      <div className="flex flex-wrap items-center justify-between gap-1">
         <span className="inline-flex shrink-0 items-center gap-1.5 text-text-secondary">
           <Icon size={14} aria-hidden />
           {up ? '上行' : '下行'}
@@ -114,7 +114,7 @@ function Traffic({
         </div>
         <span className="shrink-0 text-text-secondary">{rate == null ? '无读数' : '实时'}</span>
       </div>
-      <div className="flex flex-wrap items-baseline justify-between gap-1 text-text-secondary">
+      <div className="flex flex-wrap items-center justify-between gap-1 text-text-secondary">
         <span className="inline-flex shrink-0 items-center gap-1">
           <Globe size={14} aria-hidden />
           {up ? '出站' : '入站'}
@@ -351,17 +351,7 @@ const NodeCard = memo(function NodeCard({
           ratio={n.cpu_cores && d?.load1 != null ? (100 * d.load1) / n.cpu_cores : null}
         />
       </div>
-      {f && (stale || !n.online) && (
-        <p className="text-(length:--text-xs) text-text-secondary">
-          {stale ? 'CPU 与内存采样已过期' : '离线前的 CPU 与内存采样'}（{stamp(f.sampled_at)}）
-        </p>
-      )}
-      {d && (!statusFullFresh(n, now) || !n.online) && (
-        <p className="text-(length:--text-xs) text-text-secondary">
-          {!statusFullFresh(n, now) ? '磁盘与负载采样已过期' : '离线前的磁盘与负载采样'}（
-          {stamp(d.sampled_at)}）
-        </p>
-      )}
+
       <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-2 border-t border-border pt-3 text-(length:--text-xs)">
         <Traffic node={n} direction="tx" now={now} />
         <Traffic node={n} direction="rx" now={now} />
