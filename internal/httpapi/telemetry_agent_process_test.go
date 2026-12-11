@@ -56,7 +56,7 @@ func TestTelemetryAgentProcessICMPProbes(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{icmpProbes: true})
 }
 
-type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket bool }
+type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile bool }
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
 	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
@@ -87,7 +87,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	var observedMu sync.Mutex
 	observed := map[uint64]time.Time{}
 	observe := func(batch v1.TelemetryBatch, receipt v1.TelemetryReceipt) {
-		if fault.steadyBatch || fault.loseWSSReceipt {
+		if fault.steadyBatch || fault.loseWSSReceipt || fault.dailyReconcile {
 			select {
 			case accepted <- acceptedFrame{batch, receipt, time.Now()}:
 			default:
@@ -109,7 +109,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			observed[sample.Sequence] = sample.SampledAt
 		}
 	}
-	relay := fault.loseWSSReceipt || fault.steadyBatch || fault.refuseUploads || fault.singleWebSocket
+	relay := fault.dailyReconcile || fault.loseWSSReceipt || fault.steadyBatch || fault.refuseUploads || fault.singleWebSocket
 	receiptProxy := &telemetryReceiptProxy{lost: make(chan lostTelemetryReceipt, 1), accepted: observe}
 	if fault.singleWebSocket {
 		receiptProxy.panelFrame = func(e v1.Envelope) {
@@ -247,6 +247,10 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if output, err := enroll.CombinedOutput(); err != nil {
 		t.Fatalf("enrollment: %v: %s", err, output)
 	}
+	var closedDay time.Time
+	if fault.dailyReconcile {
+		closedDay = seedDailyProcessLedger(t, f, enrollment.ID, filepath.Join(dir, "state", "traffic.dat"))
+	}
 	command := exec.CommandContext(ctx, binary, "run", "--config", cfg)
 	command.WaitDelay = 5 * time.Second
 	// Do not pipe unlimited process logs into test memory.
@@ -324,6 +328,43 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	run := ordinarySnapshot.Telemetry.RunID
 	if run == "" || ordinarySnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
+	}
+	if fault.dailyReconcile {
+		demand, err := f.gate.SubscribeTelemetry([]string{enrollment.ID})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer demand.Close(time.Now())
+		sawCorrection := false
+		deadline := time.After(65 * time.Second)
+		for {
+			select {
+			case frame := <-accepted:
+				if sawCorrection && len(frame.batch.DailyTraffic) > 0 {
+					for _, d := range frame.batch.DailyTraffic {
+						if d.DayStart.Equal(closedDay) {
+							t.Fatal("settled day was retransmitted", d)
+						}
+					}
+					checkSettledProcessLedger(t, filepath.Join(dir, "state", "traffic.dat"), closedDay)
+					return
+				}
+				for i, d := range frame.batch.DailyTraffic {
+					if !d.DayStart.Equal(closedDay) {
+						continue
+					}
+					ack := frame.receipt.DailyTrafficAcks[i]
+					if !ack.Matches(d, true) || ack.Correction == nil || ack.Correction.RXBytes != "49097001" || ack.Correction.TXBytes != "1578006" || frame.receipt.AcceptedCount == 0 {
+						t.Fatal(ack, frame.receipt)
+					}
+					sawCorrection = true
+				}
+			case <-deadline:
+				t.Fatal("missing real Agent daily report")
+			case <-ctx.Done():
+				t.Fatal(ctx.Err())
+			}
+		}
 	}
 	if fault.expandedProbes || fault.icmpProbes {
 		snapshot := await("complete probe round", func(s monitoring.LiveSnapshot) bool {

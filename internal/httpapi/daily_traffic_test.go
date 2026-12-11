@@ -2,12 +2,16 @@ package httpapi
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/monitoring"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"net/http/httptest"
 	"os"
+	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -94,5 +98,102 @@ func TestDailyTrafficIngressAndAPI(t *testing.T) {
 	receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, now)
 	if err == nil || len(receipt.DailyTrafficAcks) > 0 {
 		t.Fatal("conflict acknowledged", receipt, err)
+	}
+
+	// One regressed day and one fresh day travel alongside a new fast sample.
+	if err = ingress.Activate(node, auth.Hash(token), "generation", now.Add(time.Hour), v1.DefaultTelemetrySettings(), now, monitoring.TelemetryCapabilities{DailyTraffic: true, DailyTrafficReconcile: true}); err != nil {
+		t.Fatal(err)
+	}
+	yesterday := *b.DailyTraffic[0]
+	yesterday.DayStart, yesterday.DayEnd, yesterday.SampledAt = start.AddDate(0, 0, -1), start, start
+	yesterday.RXBytes, yesterday.TXBytes = "49097001", "1578006"
+	if _, err = f.store.SaveDailyTraffic(ctx, node, []*v1.TelemetryDailyTraffic{&yesterday}); err != nil {
+		t.Fatal(err)
+	}
+	yesterday.Revision++
+	yesterday.RXBytes, yesterday.TXBytes = "49095749", "1575914"
+	b.DailyTraffic[0].Revision++
+	b.DailyTraffic = append([]*v1.TelemetryDailyTraffic{&yesterday}, b.DailyTraffic...)
+	b.Fast[0].Sequence++
+	b.Fast[0].SampledAt = now.Add(time.Second)
+	raw, err = json.Marshal(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err = ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, now.Add(time.Second))
+	if err != nil || receipt.State != "accepted" || receipt.AcceptedCount != 1 || len(receipt.DailyTrafficAcks) != 2 {
+		t.Fatal(receipt, err)
+	}
+	correction := receipt.DailyTrafficAcks[0].Correction
+	if correction == nil || correction.RXBytes != "49097001" || correction.TXBytes != "1578006" || receipt.DailyTrafficAcks[1].Correction != nil {
+		t.Fatal(receipt.DailyTrafficAcks)
+	}
+	live, err = ingress.Live(node, now.Add(time.Second), monitoring.Cursor{}, false, true)
+	if err != nil || live.Fast == nil || live.Fast.Sequence != strconv.FormatUint(b.Fast[0].Sequence, 10) || live.DailyTraffic.RXBytes != "9999" {
+		t.Fatal(live, err)
+	}
+	if err = recorder.Flush(ctx, now.Add(time.Second), true); err != nil {
+		t.Fatal(err)
+	}
+	points, err := f.store.TelemetryHistory(ctx, node, now.Add(-2*time.Minute), now.Add(time.Minute), now.Add(time.Minute), 30)
+	if err != nil || len(points) == 0 {
+		t.Fatal(points, err)
+	}
+}
+
+func TestTelemetryAgentProcessDailyReconciliation(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{dailyReconcile: true})
+}
+
+func seedDailyProcessLedger(t *testing.T, f *fixture, node, path string) time.Time {
+	t.Helper()
+	now := time.Now().UTC().Truncate(time.Millisecond)
+	today := now.Truncate(24 * time.Hour)
+	old := v1.TelemetryDailyTraffic{DayStart: today.AddDate(0, 0, -1), DayEnd: today, SampledAt: today, Revision: 1, RXBytes: "49097001", TXBytes: "1578006"}
+	if _, err := f.store.SaveDailyTraffic(t.Context(), node, []*v1.TelemetryDailyTraffic{&old}); err != nil {
+		t.Fatal(err)
+	}
+	old.Revision++
+	old.RXBytes, old.TXBytes = "49095749", "1575914"
+	current := v1.TelemetryDailyTraffic{DayStart: today, DayEnd: today.AddDate(0, 0, 1), SampledAt: now, Revision: 3, RXBytes: "0", TXBytes: "0"}
+	days, err := json.Marshal([]v1.TelemetryDailyTraffic{old, current})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Canonical bytes of a pre-reconciliation Agent checkpoint, including
+	// its checksum and old field order. The Agent uses its real file reader.
+	const snapshot = `{"daily":%s,"format_version":1,"panel_url":%q,"node_id":%q,"month_start":%q,"boot_id":"11111111-1111-4111-8111-111111111111","filter_revision":%q,"interfaces":[],"rx_bytes":0,"tx_bytes":0,"sampled_at":%q,"saved_at":%q,"quality":[]}`
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	body := fmt.Sprintf(snapshot, days, f.server.URL, node, month.Format(time.RFC3339), strings.Repeat("a", 64), now.Format(time.RFC3339Nano), now.Format(time.RFC3339Nano))
+	envelope := fmt.Sprintf(`{"snapshot":%s,"sha256":"%x"}`, body, sha256.Sum256([]byte(body)))
+	if err := os.WriteFile(path, []byte(envelope), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return old.DayStart
+}
+
+func checkSettledProcessLedger(t *testing.T, path string, day time.Time) {
+	t.Helper()
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ledger struct {
+		Snapshot struct {
+			Settled []*v1.TelemetryDailyTraffic `json:"last_settled_daily"`
+			Daily   []*v1.TelemetryDailyTraffic `json:"daily"`
+		} `json:"snapshot"`
+	}
+	if err = json.Unmarshal(raw, &ledger); err != nil {
+		t.Fatal(err)
+	}
+	settled := ledger.Snapshot.Settled
+	if len(settled) != 1 || !settled[0].DayStart.Equal(day) || settled[0].RXBytes != "49097001" || settled[0].TXBytes != "1578006" {
+		t.Fatal("missing durable settlement", settled)
+	}
+	for _, d := range ledger.Snapshot.Daily {
+		if d.DayStart.Equal(day) {
+			t.Fatal("closed day still pending", d)
+		}
 	}
 }

@@ -175,3 +175,53 @@ func TestDailyTrafficReenrollmentStartsIndependentLedger(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestDailyTrafficReconciliation(t *testing.T) {
+	s := testStore(t)
+	metricNode(t, s, "ldc")
+	ctx := t.Context()
+	start := time.Date(2026, 12, 9, 0, 0, 0, 0, time.UTC)
+	old := v1.TelemetryDailyTraffic{DayStart: start, DayEnd: start.AddDate(0, 0, 1), SampledAt: start.Add(20 * time.Hour), RXBytes: "49097001", TXBytes: "1578006", Revision: 10, Quality: v1.DailyTrafficPartial}
+	if _, err := s.SaveDailyTraffic(ctx, "ldc", []*v1.TelemetryDailyTraffic{&old}); err != nil {
+		t.Fatal(err)
+	}
+	report := old
+	report.RXBytes, report.TXBytes, report.Revision, report.Quality, report.SampledAt = "49095749", "1575914", 11, 0, old.DayEnd
+	next := report
+	next.DayStart, next.DayEnd, next.SampledAt = old.DayEnd, old.DayEnd.AddDate(0, 0, 1), old.DayEnd
+	overlap := report
+	overlap.DayStart = start.Add(time.Hour)
+	save := func(recs ...*v1.TelemetryDailyTraffic) []*v1.TelemetryDailyTrafficAck {
+		t.Helper()
+		got, err := s.ReconcileDailyTraffic(ctx, "ldc", recs)
+		if err != nil || len(got) != len(recs) {
+			t.Fatal(got, err)
+		}
+		for i, a := range got {
+			if !a.Matches(recs[i], true) {
+				t.Fatalf("invalid receipt %+v", a)
+			}
+		}
+		return got
+	}
+	for range 2 {
+		result := save(&report, &overlap, &next)
+		corrected := result[0].Correction
+		if corrected == nil || corrected.RXBytes != old.RXBytes || corrected.TXBytes != old.TXBytes || corrected.Revision != report.Revision || corrected.Quality != old.Quality || result[1].Conflict != "overlapping_interval" || result[2].Correction != nil || result[2].Conflict != "" {
+			t.Fatal(result)
+		}
+	}
+	// A lost receipt with one newer direction neither loses TX nor adds snapshots.
+	report.Revision++
+	report.TXBytes = "1579001"
+	for range 2 {
+		got := save(&report)[0].Correction
+		if got == nil || got.RXBytes != old.RXBytes || got.TXBytes != report.TXBytes || got.Revision != report.Revision {
+			t.Fatal(got)
+		}
+	}
+	rows, err := s.DailyTraffic(ctx, "ldc", start, next.DayEnd)
+	if err != nil || len(rows) != 2 || rows[0].RXBytes != old.RXBytes || rows[0].TXBytes != report.TXBytes || rows[1].Revision != next.Revision {
+		t.Fatal(rows, err)
+	}
+}

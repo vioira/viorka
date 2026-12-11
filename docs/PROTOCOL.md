@@ -71,7 +71,7 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `node.uptime.slow.v1` | 经慢速通道上报主机运行时长 |
 | `node.resources.v1` | Linux 完整采样组上报可见 cgroup v2 额度、归属和 Agent RSS |
 | `node.tcp_probe.v2`、`node.tcp_probe.settings.v2` | TCP 线路探测与探测目标/名称下发 |
-| `node.traffic.v1`、`node.traffic.daily.v1` | 月流量账本/校准与按日流量持久化确认 |
+| `node.traffic.v1`、`node.traffic.daily.v1`、`node.traffic.daily.reconcile.v1` | 月流量账本/校准、日流量持久化确认和回退对账 |
 | `engine.download.proxy.v1` | 引擎安装、升级的 `release_proxy` 为可选 HTTPS 下载前缀，随任务固定，仅用于安装包 |
 | `engine.manage.v9` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期、选版安装、同大版本升级与实际安装修订核对 |
 | `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |

@@ -99,6 +99,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"relay_public_gate", TestRelayPublicProbeSubscriptionGate},
 		{"relay_public_refresh", TestPeriodicPublicProbeFailureThreshold},
 		{"telemetry_two_partitions", TestTelemetryHistoryTwoPartitionsRangeAndGaps},
+		{"daily_traffic_reconciliation", TestDailyTrafficReconciliation},
 		{"tcp_history_extrema", TestTCPHistoryPartitionsResolutionAndConstraints},
 		{"relay_public_auth", TestRelayPublicProbeRevokedMappingAndGrants},
 		{"relay_race", TestRelayConcurrentEditsAndLatePublish},

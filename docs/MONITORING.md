@@ -35,6 +35,7 @@ Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），
 
 - **月度账期设置**：在节点监控设置中配置 `reset_day`、`reset_hour`、`reset_minute`、`timezone`（IANA 时区）、`billing_mode`（`both` / `outbound` / `inbound`）、`quota_bytes` 与网卡白名单；Agent 在本地 `traffic.dat` 持久累计并上报账期用量。
 - **日流量账本（`node.traffic.daily.v1`）**：Agent 上报按本地计费日切分的出入站流量；Panel 持久化至 `node_daily_traffic` 后才在 `node.metrics.receipt` 中返回 `daily_traffic_acks`。通过 `GET /api/v1/nodes/{id}/traffic/daily` 查询（单次范围上限 366 天），并用于总览与公开状态页累计流量展示。
+- **日流量对账**。协商 `node.traffic.daily.reconcile.v1` 后，某一天累计回退时，Panel 对该日的接收、发送字节分别取较大值并随回执下发。Agent 立即保存校准后的日账本，其他采样照常接收。旧 Agent 仍使用原有的严格确认规则。
 - **手动校准**：管理员通过 `POST /api/v1/nodes/{id}/traffic-calibrations`（返回 `202`）下发 `traffic.calibrate` 任务（5 分钟超时、最多 3 次尝试），对齐当期 `rx_bytes` 与 `tx_bytes`。
 
 ## 线路延迟探测

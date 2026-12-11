@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"strconv"
 	"time"
 
@@ -14,6 +15,14 @@ import (
 )
 
 func (s *Store) SaveDailyTraffic(ctx context.Context, node string, records []*v1.TelemetryDailyTraffic) ([]*v1.TelemetryDailyTrafficAck, error) {
+	return s.saveDailyTraffic(ctx, node, records, false)
+}
+
+func (s *Store) ReconcileDailyTraffic(ctx context.Context, node string, records []*v1.TelemetryDailyTraffic) ([]*v1.TelemetryDailyTrafficAck, error) {
+	return s.saveDailyTraffic(ctx, node, records, true)
+}
+
+func (s *Store) saveDailyTraffic(ctx context.Context, node string, records []*v1.TelemetryDailyTraffic, reconcile bool) ([]*v1.TelemetryDailyTrafficAck, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
@@ -29,45 +38,17 @@ func (s *Store) SaveDailyTraffic(ctx context.Context, node string, records []*v1
 		if d == nil || d.Validate() != nil {
 			return nil, v1.ErrTelemetryPayload
 		}
-		rx, _ := strconv.ParseInt(d.RXBytes, 10, 64)
-		ty, _ := strconv.ParseInt(d.TXBytes, 10, 64)
-		var end, oldRX, oldTX, at, rev, quality int64
-		err = tx.QueryRowContext(ctx, `SELECT day_end,rx_bytes,tx_bytes,sampled_at,revision,quality FROM node_daily_traffic WHERE node_id=? AND registration_at=? AND day_start=?`, node, registration, d.DayStart.UnixMilli()).Scan(&end, &oldRX, &oldTX, &at, &rev, &quality)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			changed = true
-			var overlaps int
-			if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM node_daily_traffic WHERE node_id=? AND registration_at=? AND day_start<? AND day_end>?`, node, registration, d.DayEnd.UnixMilli(), d.DayStart.UnixMilli()).Scan(&overlaps); err != nil {
+		ack := &v1.TelemetryDailyTrafficAck{DayStart: d.DayStart, Revision: d.Revision}
+		updated, err := saveDailyRecord(ctx, tx, node, registration, *d, reconcile, ack)
+		if err != nil {
+			var conflict *monitoring.DailyTrafficConflictError
+			if !reconcile || !errors.As(err, &conflict) {
 				return nil, err
 			}
-			if overlaps > 0 {
-				return nil, &monitoring.DailyTrafficConflictError{Reason: "overlapping_interval"}
-			}
-			_, err = tx.ExecContext(ctx, `INSERT INTO node_daily_traffic(node_id,registration_at,day_start,day_end,rx_bytes,tx_bytes,sampled_at,revision,quality) VALUES(?,?,?,?,?,?,?,?,?)`, node, registration, d.DayStart.UnixMilli(), d.DayEnd.UnixMilli(), rx, ty, d.SampledAt.UnixMilli(), d.Revision, d.Quality)
-		case err != nil:
-			return nil, err
-		case d.Revision == uint64(rev):
-			if end != d.DayEnd.UnixMilli() || oldRX != rx || oldTX != ty || at != d.SampledAt.UnixMilli() || quality != int64(d.Quality) {
-				return nil, &monitoring.DailyTrafficConflictError{Reason: "same_revision_different_content"}
-			}
-		case d.Revision > uint64(rev):
-			changed = true
-			switch {
-			case end != d.DayEnd.UnixMilli():
-				return nil, &monitoring.DailyTrafficConflictError{Reason: "day_end_changed"}
-			case rx < oldRX || ty < oldTX:
-				return nil, &monitoring.DailyTrafficConflictError{Reason: "counter_regression"}
-			case d.SampledAt.UnixMilli() < at:
-				return nil, &monitoring.DailyTrafficConflictError{Reason: "sample_time_regression"}
-			case d.Quality&uint64(quality) != uint64(quality):
-				return nil, &monitoring.DailyTrafficConflictError{Reason: "quality_regression"}
-			}
-			_, err = tx.ExecContext(ctx, `UPDATE node_daily_traffic SET rx_bytes=?,tx_bytes=?,sampled_at=?,revision=?,quality=? WHERE node_id=? AND registration_at=? AND day_start=?`, rx, ty, d.SampledAt.UnixMilli(), d.Revision, d.Quality, node, registration, d.DayStart.UnixMilli())
+			ack.Conflict = conflict.Reason
 		}
-		if err != nil {
-			return nil, err
-		}
-		acks = append(acks, &v1.TelemetryDailyTrafficAck{DayStart: d.DayStart, Revision: d.Revision})
+		changed = changed || updated
+		acks = append(acks, ack)
 	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
@@ -76,6 +57,72 @@ func (s *Store) SaveDailyTraffic(ctx context.Context, node string, records []*v1
 		s.events.Publish(realtime.Change{Kind: "history", NodeID: node, DailyTraffic: true})
 	}
 	return acks, nil
+}
+
+func saveDailyRecord(ctx context.Context, tx *sql.Tx, node, registration string, d v1.TelemetryDailyTraffic, reconcile bool, ack *v1.TelemetryDailyTrafficAck) (bool, error) {
+	rx, _ := strconv.ParseInt(d.RXBytes, 10, 64)
+	sent, _ := strconv.ParseInt(d.TXBytes, 10, 64)
+	var end, oldRX, oldTX, at int64
+	var rev, quality uint64
+	start := d.DayStart.UnixMilli()
+	err := tx.QueryRowContext(ctx, `SELECT day_end,rx_bytes,tx_bytes,sampled_at,revision,quality FROM node_daily_traffic WHERE node_id=? AND registration_at=? AND day_start=?`, node, registration, start).Scan(&end, &oldRX, &oldTX, &at, &rev, &quality)
+	if errors.Is(err, sql.ErrNoRows) {
+		var overlaps int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_daily_traffic WHERE node_id=? AND registration_at=? AND day_start<? AND day_end>?`, node, registration, d.DayEnd.UnixMilli(), start).Scan(&overlaps); err != nil {
+			return false, err
+		}
+		if overlaps > 0 {
+			return false, &monitoring.DailyTrafficConflictError{Reason: "overlapping_interval"}
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO node_daily_traffic(node_id,registration_at,day_start,day_end,rx_bytes,tx_bytes,sampled_at,revision,quality) VALUES(?,?,?,?,?,?,?,?,?)`, node, registration, start, d.DayEnd.UnixMilli(), rx, sent, d.SampledAt.UnixMilli(), d.Revision, d.Quality)
+		return err == nil, err
+	}
+	if err != nil {
+		return false, err
+	}
+	// Legacy Agents use an ordinary ACK for every stale revision.
+	if !reconcile && d.Revision < rev {
+		return false, nil
+	}
+	if d.DayEnd.UnixMilli() != end {
+		if !reconcile && d.Revision == rev {
+			return false, &monitoring.DailyTrafficConflictError{Reason: "same_revision_different_content"}
+		}
+		return false, &monitoring.DailyTrafficConflictError{Reason: "day_end_changed"}
+	}
+	if reconcile && (rx < oldRX || sent < oldTX) {
+		rx, sent = max(rx, oldRX), max(sent, oldTX)
+		d.RXBytes, d.TXBytes = strconv.FormatInt(rx, 10), strconv.FormatInt(sent, 10)
+		d.SampledAt = time.UnixMilli(max(at, d.SampledAt.UnixMilli())).UTC()
+		d.Quality |= quality
+		d.Revision = max(rev, d.Revision)
+		if d.Revision == rev && (rx != oldRX || sent != oldTX || d.SampledAt.UnixMilli() != at || d.Quality != quality) {
+			if rev == math.MaxInt64 {
+				return false, &monitoring.DailyTrafficConflictError{Reason: "revision_exhausted"}
+			}
+			d.Revision++
+		}
+		ack.Correction = &d
+	}
+	if d.Revision < rev {
+		return false, nil
+	}
+	if d.Revision == rev {
+		if rx != oldRX || sent != oldTX || d.SampledAt.UnixMilli() != at || d.Quality != quality {
+			return false, &monitoring.DailyTrafficConflictError{Reason: "same_revision_different_content"}
+		}
+		return false, nil
+	}
+	switch {
+	case rx < oldRX || sent < oldTX:
+		return false, &monitoring.DailyTrafficConflictError{Reason: "counter_regression"}
+	case d.SampledAt.UnixMilli() < at:
+		return false, &monitoring.DailyTrafficConflictError{Reason: "sample_time_regression"}
+	case d.Quality&quality != quality:
+		return false, &monitoring.DailyTrafficConflictError{Reason: "quality_regression"}
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE node_daily_traffic SET rx_bytes=?,tx_bytes=?,sampled_at=?,revision=?,quality=? WHERE node_id=? AND registration_at=? AND day_start=?`, rx, sent, d.SampledAt.UnixMilli(), d.Revision, d.Quality, node, registration, start)
+	return err == nil, err
 }
 
 // A newly registered Agent owns a separate cumulative ledger. Keep old records,

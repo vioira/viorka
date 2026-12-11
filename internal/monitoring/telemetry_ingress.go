@@ -16,7 +16,7 @@ var ErrTelemetrySession = errors.New("telemetry session is not negotiated")
 var ErrTelemetryRate = errors.New("telemetry admission rate exceeded")
 
 type TelemetryCapabilities struct {
-	HistoryReplay                                                                          bool
+	HistoryReplay, DailyTrafficReconcile                                                   bool
 	ICMPProbe, TCPProbe, DailyTraffic, SlowUptime, Resources, ServiceActivity, UserTraffic bool
 }
 
@@ -29,6 +29,7 @@ type telemetryBinding struct {
 	lastLegacyUptime         time.Time
 	windows                  alerts.Windows
 	dailyTraffic             bool
+	dailyTrafficReconcile    bool
 	icmpProbe                bool
 	tcpProbe                 bool
 	session, generation, run string
@@ -36,6 +37,7 @@ type telemetryBinding struct {
 	settings                 v1.TelemetrySettings
 	creditAt                 time.Time
 	lastRejectionLog         time.Time
+	lastDailyResultLog       time.Time
 	requests, bytes          float64
 }
 
@@ -109,6 +111,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 		old.resources = capabilities.Resources
 		old.slowUptime = capabilities.SlowUptime
 		old.dailyTraffic = capabilities.DailyTraffic
+		old.dailyTrafficReconcile = capabilities.DailyTrafficReconcile
 		old.icmpProbe = capabilities.ICMPProbe
 		old.tcpProbe = capabilities.TCPProbe
 		old.generation = generation
@@ -120,7 +123,7 @@ func (s *TelemetryIngress) Activate(node, session, generation string, expires ti
 	if len(s.bindings) >= MaxNodes && s.bindings[node] == nil {
 		return ErrTelemetryOverloaded
 	}
-	s.bindings[node] = &telemetryBinding{historyReplay: capabilities.HistoryReplay, userTraffic: capabilities.UserTraffic, serviceActivity: capabilities.ServiceActivity, resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
+	s.bindings[node] = &telemetryBinding{historyReplay: capabilities.HistoryReplay, userTraffic: capabilities.UserTraffic, serviceActivity: capabilities.ServiceActivity, resources: capabilities.Resources, slowUptime: capabilities.SlowUptime, dailyTraffic: capabilities.DailyTraffic, dailyTrafficReconcile: capabilities.DailyTrafficReconcile, icmpProbe: capabilities.ICMPProbe, tcpProbe: capabilities.TCPProbe, session: session, generation: generation, expires: expires, settings: settings, creditAt: now, requests: 32, bytes: 2 * v1.TelemetryMaxBodyBytes}
 	changed = true
 	return nil
 }
@@ -299,7 +302,11 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	var dailyAcks []*v1.TelemetryDailyTrafficAck
 	if len(batch.DailyTraffic) > 0 {
 		persistCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		dailyAcks, err = s.dailyTraffic.SaveDailyTraffic(persistCtx, node, batch.DailyTraffic)
+		save := s.dailyTraffic.SaveDailyTraffic
+		if b.dailyTrafficReconcile {
+			save = s.dailyTraffic.ReconcileDailyTraffic
+		}
+		dailyAcks, err = save(persistCtx, node, batch.DailyTraffic)
 		cancel()
 		if err != nil {
 			if errors.Is(err, ErrDailyTrafficConflict) || errors.Is(err, v1.ErrTelemetryPayload) {
@@ -311,6 +318,9 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 				return reply, v1.ErrTelemetryPayload
 			}
 			return reply, errors.Join(ErrTelemetryOverloaded, err)
+		}
+		if b.dailyTrafficReconcile && now.Sub(b.lastDailyResultLog) >= time.Minute && logDailyResults(ctx, node, dailyAcks) {
+			b.lastDailyResultLog = now
 		}
 	}
 	onAccepted := func() error {
