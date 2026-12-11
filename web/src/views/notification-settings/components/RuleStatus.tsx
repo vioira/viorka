@@ -5,6 +5,8 @@ import { Button } from '@/components/arc/button/button';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import DataTable, { type DataColumn } from '@/components/data-table';
+import Pagination from '@/components/pagination';
+import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 const judgments: Record<string, { label: string; dot: string }> = {
@@ -68,19 +70,22 @@ export default function RuleStatus({ id }: { id: string }) {
   const [search, setSearch] = useState('');
   const [filter, setFilter] = useState('all');
   const [items, setItems] = useState<AlertNodeStatus[] | null>(null);
-  const [next, setNext] = useState('');
-  const [request, setRequest] = useState({ after: '' });
+  const [total, setTotal] = useState(0);
+  const paging = useLocalPage(50);
+  const { page, pageSize } = paging;
+  const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
   const [, error] = useToastFeedback('error', 'notification-status');
 
   useEffect(() => {
+    void revision;
     const ctl = new AbortController();
     setBusy(true);
-    getAlertRuleStatus(id, request.after, ctl.signal)
+    getAlertRuleStatus(id, page, ctl.signal, pageSize)
       .then((v) => {
         if (!ctl.signal.aborted) {
-          setItems((old) => (request.after ? [...(old ?? []), ...v.items] : v.items));
-          setNext(v.next_cursor);
+          setItems(v.items);
+          setTotal(v.total);
           error('');
         }
       })
@@ -91,7 +96,7 @@ export default function RuleStatus({ id }: { id: string }) {
         if (!ctl.signal.aborted) setBusy(false);
       });
     return () => ctl.abort();
-  }, [id, request, error]);
+  }, [id, page, pageSize, revision, error]);
 
   const query = search.trim().toLowerCase();
   const activeCount = items?.filter((node) => node.active).length;
@@ -113,7 +118,7 @@ export default function RuleStatus({ id }: { id: string }) {
         <h3 id="rule-status-nodes" className="font-medium text-foreground">
           节点状态
         </h3>
-        <Button variant="secondary" disabled={busy} onClick={() => setRequest({ after: '' })}>
+        <Button variant="secondary" disabled={busy} onClick={() => setRevision((n) => n + 1)}>
           <RefreshCw size={16} aria-hidden="true" />
           刷新状态
         </Button>
@@ -172,15 +177,8 @@ export default function RuleStatus({ id }: { id: string }) {
           emptyState={{ variant: items?.length ? 'no-results' : 'empty' }}
         />
       </div>
-      {next && (
-        <div className="flex items-center justify-between gap-3">
-          <span role="status" className="text-text-secondary tabular-nums">
-            已加载 {items?.length} 台
-          </span>
-          <Button variant="secondary" disabled={busy} onClick={() => setRequest({ after: next })}>
-            加载更多节点
-          </Button>
-        </div>
+      {items && (
+        <Pagination label="告警节点分页" {...paging} total={total} busy={busy} maxPageSize={50} />
       )}
     </section>
   );

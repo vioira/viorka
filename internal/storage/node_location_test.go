@@ -45,7 +45,7 @@ func TestNodeLocationLifecycle(t *testing.T) {
 		if err != nil || n.Location != want {
 			t.Fatalf("location=%+v err=%v want=%+v", n.Location, err, want)
 		}
-		ns, err := s.Nodes(ctx, 10, "")
+		ns, _, err := s.Nodes(ctx, 10, 0)
 		if err != nil || len(ns) != 1 || ns[0].Location != want {
 			t.Fatalf("list=%+v err=%v", ns, err)
 		}
@@ -109,7 +109,7 @@ func TestNodeLocationLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	save("2606:4700:4700::1111", us)
-	ns, err := s.Nodes(ctx, 10, "")
+	ns, _, err := s.Nodes(ctx, 10, 0)
 	if err != nil || len(ns) != 0 {
 		t.Fatalf("deleted node resurrected: %+v %v", ns, err)
 	}

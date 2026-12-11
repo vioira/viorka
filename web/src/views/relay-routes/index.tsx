@@ -16,6 +16,7 @@ import {
   shouldHandleCardClick,
 } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import Pagination from '@/components/pagination';
 import {
   endpointText,
   isNatMapped,
@@ -31,6 +32,7 @@ import {
   relayVerificationSteps,
 } from '@/components/proxy/relay-meta';
 import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
+import { useUrlPage } from '@/hooks/use-url-page';
 import RelayDiagnostics from './components/RelayDiagnostics';
 import RelayDraftDrawer from './components/RelayDraftDrawer';
 import RelayPublishDialog from './components/RelayPublishDialog';
@@ -62,6 +64,7 @@ export default function RelayRoutesPage() {
   const session = useOutletContext<Session>();
   const canManage = session.user.role !== 'viewer';
   const [params, setParams] = useSearchParams();
+  const { pageIndex, pageSize, write } = useUrlPage(50, 50);
   const { data, busy, reload } = useRelays();
 
   const lens = queryChoice(params.get('status'), 'all', ['available', 'pending', 'attention']);
@@ -70,10 +73,13 @@ export default function RelayRoutesPage() {
   const landingFilter = params.get('filterLanding') || 'all';
   const sort = queryChoice(params.get('sort'), 'attention', ['name']);
   function updateFilter(key: string, value: string, fallback: string) {
-    void setParams(patchQuery(params, { [key]: value === fallback ? null : value }), {
-      replace: true,
-      preventScrollReset: true,
-    });
+    void setParams(
+      patchQuery(params, { [key]: value === fallback ? null : value, pageIndex: null }),
+      {
+        replace: true,
+        preventScrollReset: true,
+      },
+    );
   }
   const setLens = (value: RelayLens) => updateFilter('status', value, 'all');
   const setQuery = (value: string) => updateFilter('q', value, '');
@@ -204,6 +210,7 @@ export default function RelayRoutesPage() {
         q: null,
         status: null,
         sort: null,
+        pageIndex: null,
         filterEntry: null,
         filterLanding: null,
       }),
@@ -423,7 +430,7 @@ export default function RelayRoutesPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {visibleRoutes.map((r) => {
+            {visibleRoutes.slice((pageIndex - 1) * pageSize, pageIndex * pageSize).map((r) => {
               const path = r.serving_path ?? r.published ?? r.draft;
               const nat = isNatMapped(path);
               const publicAddr = endpointText(path.public);
@@ -608,6 +615,19 @@ export default function RelayRoutesPage() {
           </div>
         )}
       </section>
+
+      {data && (
+        <Pagination
+          label="中转线路分页"
+          page={pageIndex}
+          pageSize={pageSize}
+          total={visibleRoutes.length}
+          busy={busy}
+          maxPageSize={50}
+          onPageChange={(index) => write(index)}
+          onPageSizeChange={(size) => write(1, size)}
+        />
+      )}
 
       <RelayDiagnostics
         route={editRoute ? null : selectedRoute}

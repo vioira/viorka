@@ -128,7 +128,7 @@ func TestRelayPublicationAndWithdrawal(t *testing.T) {
 	if _, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(unchanged, "duplicate")); !errors.Is(err, proxy.ErrRelayApplied) {
 		t.Fatal("identical publish could invalidate public verification", err)
 	}
-	candidates, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "香港")
+	candidates, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "香港")
 	if err != nil || len(candidates) != 1 || candidates[0].EntryType != "relay" {
 		t.Fatal(candidates, err)
 	}
@@ -939,26 +939,26 @@ func TestRelayPublishReviewsCurrentInstanceWithoutRewritingRoute(t *testing.T) {
 func TestRelayLandingSelection(t *testing.T) {
 	ctx := t.Context()
 	s, _, _ := relayFixture(t)
-	first, cursor, err := s.RelayLandings(ctx, "admin", "", 1, "")
-	if err != nil || len(first) != 1 || cursor == "" {
+	first, cursor, err := s.RelayLandings(ctx, "admin", 0, 1, "")
+	if err != nil || len(first) != 1 || cursor < 2 {
 		t.Fatal(first, cursor, err)
 	}
-	next, _, err := s.RelayLandings(ctx, "admin", cursor, 1, "")
+	next, _, err := s.RelayLandings(ctx, "admin", 1, 1, "")
 	if err != nil || len(next) != 1 || first[0].ServiceRef == next[0].ServiceRef {
 		t.Fatal(next, err)
 	}
-	denied, _, err := s.RelayLandings(ctx, "operator", "", 20, "")
+	denied, _, err := s.RelayLandings(ctx, "operator", 0, 20, "")
 	if err != nil || len(denied) != 0 {
 		t.Fatal(denied, err)
 	}
 	if _, err := s.db.Exec("UPDATE engines SET status='stopped' WHERE id='sing'"); err != nil {
 		t.Fatal(err)
 	}
-	items, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
+	items, _, err := s.RelayLandings(ctx, "admin", 0, 20, "")
 	if err != nil || len(items) != 0 {
 		t.Fatal(items, err)
 	}
-	direct, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+	direct, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "")
 	if err != nil || len(direct) == 0 {
 		t.Fatal("ordinary subscription eligibility changed", err)
 	}
@@ -1011,7 +1011,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 				replyEngine(t, s, dispatch, "running")
 			}
 			applyLanding()
-			list, _, err := s.RelayLandings(ctx, "admin", "", 20, protocol)
+			list, _, err := s.RelayLandings(ctx, "admin", 0, 20, protocol)
 			if err != nil || len(list) != 1 || list[0].ServiceID != svc.ID || list[0].Protocol != protocol {
 				t.Fatal("missing selectable landing", list, err)
 			}

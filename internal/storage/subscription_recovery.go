@@ -21,17 +21,27 @@ func engineRestoreNeedsReview(ctx context.Context, q engineQuery, engine string)
 	return pending, err
 }
 
-func (s *Store) SubscriptionRecoveries(ctx context.Context, actor, after string, limit int) ([]subscription.RestoreStatus, string, error) {
-	if len(after) > 128 || limit < 1 || limit > 20 {
-		return nil, "", subscription.ErrInvalid
+func (s *Store) SubscriptionRecoveries(ctx context.Context, actor string, offset, limit int) ([]subscription.RestoreStatus, int, error) {
+	if offset < 0 || limit < 1 || limit > 20 {
+		return nil, 0, subscription.ErrInvalid
 	}
-	admin, err := subscriptionActor(ctx, s.db, actor, false)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, "", err
+		return nil, 0, err
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.engine_id FROM subscription_restore_engines r JOIN engines e ON e.id=r.engine_id WHERE r.engine_id>? AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_manage=1)) ORDER BY r.engine_id LIMIT ?`, after, admin, actor, limit+1)
+	defer tx.Rollback()
+	admin, err := subscriptionActor(ctx, tx, actor, false)
 	if err != nil {
-		return nil, "", err
+		return nil, 0, err
+	}
+	from := ` FROM subscription_restore_engines r JOIN engines e ON e.id=r.engine_id WHERE (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_manage=1))`
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+from, admin, actor).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT r.engine_id"+from+" ORDER BY r.engine_id LIMIT ? OFFSET ?", admin, actor, limit, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	ids := []string{}
 	for rows.Next() {
@@ -46,22 +56,20 @@ func (s *Store) SubscriptionRecoveries(ctx context.Context, actor, after string,
 	}
 	rows.Close()
 	if err != nil {
-		return nil, "", err
+		return nil, 0, err
 	}
-	next := ""
-	if len(ids) > limit {
-		ids = ids[:limit]
-		next = ids[limit-1]
+	if err = tx.Commit(); err != nil {
+		return nil, 0, err
 	}
 	items := make([]subscription.RestoreStatus, 0, len(ids))
 	for _, id := range ids {
 		v, err := s.subscriptionRecovery(ctx, actor, id, false)
 		if err != nil {
-			return nil, "", err
+			return nil, 0, err
 		}
 		items = append(items, v)
 	}
-	return items, next, nil
+	return items, total, nil
 }
 
 func truncateRecoveryName(name, suffix string) string {

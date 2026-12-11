@@ -31,7 +31,7 @@ export interface Backup {
 export interface BackupList {
   items: Backup[];
   pending_restore: string;
-  next_cursor: string;
+  total: number;
   retention_days: number;
 }
 export interface Notification {
@@ -73,8 +73,8 @@ export const logoutAll = (session: Session) =>
     csrfToken: session.csrf_token,
     responseType: 'void',
   });
-export const listBackups = (signal?: AbortSignal, after?: string) =>
-  apiRequest<BackupList>('/backups', { signal, query: { after } });
+export const listBackups = (signal?: AbortSignal, pageIndex = 1, pageSize = 50) =>
+  apiRequest<BackupList>('/backups', { signal, query: { pageIndex, pageSize } });
 export const createBackup = (session: Session) =>
   apiRequest<Backup>('/backups', {
     method: 'POST',

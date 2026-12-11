@@ -155,9 +155,9 @@ export const testSubscriptionRules = (userAgent: string, session: Session) =>
     csrfToken: session.csrf_token,
     json: { user_agent: userAgent, rule_ids: [] },
   });
-export const listSubscriptionRecoveries = (after = '', signal?: AbortSignal) =>
-  apiRequest<{ items: RecoveryStatus[]; next_cursor: string }>('/subscription-recovery', {
-    query: { after, limit: 20 },
+export const listSubscriptionRecoveries = (pageIndex = 1, signal?: AbortSignal, pageSize = 20) =>
+  apiRequest<{ items: RecoveryStatus[]; total: number }>('/subscription-recovery', {
+    query: { pageIndex, pageSize },
     signal,
   });
 export const getSubscriptionRecovery = (id: string, signal?: AbortSignal) =>

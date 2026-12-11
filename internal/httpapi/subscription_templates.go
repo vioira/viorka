@@ -15,7 +15,7 @@ type subscriptionTemplateRepository interface {
 	SubscriptionTemplates(context.Context, string) ([]subscription.Template, error)
 	SaveSubscriptionTemplate(context.Context, string, string, subscription.TemplateEdit) (subscription.Template, error)
 	DeleteSubscriptionTemplate(context.Context, string, string, int64) error
-	SubscriptionTemplateImpact(context.Context, string, string, string, int) (subscription.TemplateImpactPage, error)
+	SubscriptionTemplateImpact(context.Context, string, string, int, int) (subscription.TemplateImpactPage, error)
 	CompareSubscriptionTemplate(context.Context, string, string, string, subscription.TemplateEdit, subscription.TemplateRequest) (subscription.TemplateComparison, error)
 	SubscriptionTemplateHistory(context.Context, string, string) (subscription.TemplateRevisions, error)
 	SubscriptionTemplateVersion(context.Context, string, string, int64) (subscription.Template, error)
@@ -58,7 +58,7 @@ func (a *api) registerSubscriptionTemplates(routes routeRegistry) {
 		return repo, ok
 	}
 	routes.handle("GET /api/v1/subscription-templates/{id}/impact", "listTemplateAffectedSubscriptions", "admin", 200, nil, subscription.TemplateImpactPage{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
-		limit, after, err := subscriptionPage(r, 50)
+		limit, offset, err := listPage(r, 50, 50)
 		if err != nil {
 			templateProblem(w, err)
 			return
@@ -67,7 +67,7 @@ func (a *api) registerSubscriptionTemplates(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		out, err := repo.SubscriptionTemplateImpact(r.Context(), sess.User.ID, r.PathValue("id"), after, limit)
+		out, err := repo.SubscriptionTemplateImpact(r.Context(), sess.User.ID, r.PathValue("id"), offset, limit)
 		if err != nil {
 			templateProblem(w, err)
 			return

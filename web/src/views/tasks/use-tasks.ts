@@ -11,22 +11,26 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 const validID = /^[A-Za-z0-9_-]{1,128}$/;
 
-export function taskFilterError(after: string, filters: TaskQueryFilters) {
+export function taskFilterError(filters: TaskQueryFilters) {
   const query = filters.q ?? '';
   if (new TextEncoder().encode(query).length > 128 || /\p{Cc}/u.test(query)) {
     return '搜索内容须在 128 字节以内，且不能包含控制字符。';
   }
   if (filters.node_id && !validID.test(filters.node_id)) return '节点标识无效，请清除节点筛选。';
-  if (after && !validID.test(after)) return '任务分页游标无效，请清除筛选后重试。';
   return '';
 }
 
-export function useTasks(state: string, after: string, filters: TaskQueryFilters) {
+export function useTasks(
+  state: string,
+  pageIndex: number,
+  pageSize: number,
+  filters: TaskQueryFilters,
+) {
   const [revision, setRevision] = useState(0);
   const [page, setPage] = useState<TaskPage | null>(null);
   const [summary, setSummary] = useState<TaskSummary | null>(null);
   const [, report] = useToastFeedback('error', 'task-filter');
-  const error = taskFilterError(after, filters);
+  const error = taskFilterError(filters);
   useEffect(() => {
     report(error);
   }, [error, report]);
@@ -37,7 +41,8 @@ export function useTasks(state: string, after: string, filters: TaskQueryFilters
       ? null
       : {
           state,
-          after,
+          pageIndex,
+          pageSize,
           ...(filters.node_id ? { node: filters.node_id } : {}),
           ...(filters.operation ? { operation: filters.operation } : {}),
           ...(filters.q ? { query: filters.q } : {}),

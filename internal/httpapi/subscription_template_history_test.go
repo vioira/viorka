@@ -27,7 +27,7 @@ func TestSubscriptionTemplateHistoryHTTP(t *testing.T) {
 		t.Fatal("history differs from original")
 	}
 	expectStatus(t, f.request("GET", base+"/history/a", nil, true), 400)
-	expectStatus(t, f.request("GET", base+"/impact?limit=0", nil, true), 400)
+	expectStatus(t, f.request("GET", base+"/impact?pageSize=0", nil, true), 400)
 	impact := decodeResponse[subscription.TemplateImpactPage](t, f.request("GET", base+"/impact", nil, true), 200)
 	if len(impact.Items) != 0 {
 		t.Fatal("unexpected subscriptions")

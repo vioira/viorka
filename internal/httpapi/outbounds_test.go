@@ -16,7 +16,7 @@ func TestOutboundHTTP(t *testing.T) {
 		body          any
 		authenticated bool
 		status        int
-	}{{"GET", "/api/v1/outbounds", nil, false, 401}, {"POST", "/api/v1/outbounds", edit, true, 201}, {"POST", "/api/v1/outbounds", edit, true, 409}, {"GET", "/api/v1/outbounds?limit=101", nil, true, 400}, {"GET", "/api/v1/outbounds?unknown=x", nil, true, 400}, {"POST", "/api/v1/outbounds/parse", OutboundLinkRequest{Link: "vless://invalid"}, true, 400}, {"POST", "/api/v1/outbounds", map[string]any{"config": edit.Config, "override": true}, true, 400}, {"PUT", "/api/v1/engines/missing/draft", map[string]any{"version": 0, "services": []any{}, "outbounds": []any{edit.Config}}, true, 400}} {
+	}{{"GET", "/api/v1/outbounds", nil, false, 401}, {"POST", "/api/v1/outbounds", edit, true, 201}, {"POST", "/api/v1/outbounds", edit, true, 409}, {"GET", "/api/v1/outbounds?pageSize=101", nil, true, 400}, {"GET", "/api/v1/outbounds?unknown=x", nil, true, 400}, {"POST", "/api/v1/outbounds/parse", OutboundLinkRequest{Link: "vless://invalid"}, true, 400}, {"POST", "/api/v1/outbounds", map[string]any{"config": edit.Config, "override": true}, true, 400}, {"PUT", "/api/v1/engines/missing/draft", map[string]any{"version": 0, "services": []any{}, "outbounds": []any{edit.Config}}, true, 400}} {
 		r := f.request(tc.method, tc.path, tc.body, tc.authenticated)
 		if r.StatusCode != tc.status {
 			t.Errorf("%s: %d %s", tc.path, r.StatusCode, read(r))

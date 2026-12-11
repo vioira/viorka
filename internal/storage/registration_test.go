@@ -73,7 +73,7 @@ func TestBatchRegistrationAtomicQuotaAndIdentity(t *testing.T) {
 	if count != 3 {
 		t.Fatal(count)
 	}
-	items, err := a.RegistrationTokens(ctx, 50, "")
+	items, _, err := a.RegistrationTokens(ctx, 50, 0)
 	if err != nil || len(items) != 1 || items[0].UsedCount != 3 {
 		t.Fatal(items, err)
 	}
@@ -81,11 +81,11 @@ func TestBatchRegistrationAtomicQuotaAndIdentity(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT token_hash FROM node_registration_tokens WHERE id=?`, token.ID).Scan(&stored); err != nil || stored != auth.Hash(token.Token) {
 		t.Fatal(stored, err)
 	}
-	records, err := a.RegistrationRecords(ctx, token.ID, 1, "")
+	records, _, err := a.RegistrationRecords(ctx, token.ID, 1, 0)
 	if err != nil || len(records) != 1 {
 		t.Fatal(records, err)
 	}
-	next, err := a.RegistrationRecords(ctx, token.ID, 1, records[0].ID)
+	next, _, err := a.RegistrationRecords(ctx, token.ID, 1, 1)
 	if err != nil || len(next) != 1 || next[0].ID == records[0].ID {
 		t.Fatal(next, err)
 	}
@@ -112,7 +112,7 @@ func TestBatchRegistrationLifecycleAndRollback(t *testing.T) {
 			t.Fatal(table, count, err)
 		}
 	}
-	tokens, _ := a.RegistrationTokens(ctx, 10, "")
+	tokens, _, _ := a.RegistrationTokens(ctx, 10, 0)
 	if tokens[0].UsedCount != 0 {
 		t.Fatal("quota leaked")
 	}
@@ -145,7 +145,7 @@ func TestBatchRegistrationLifecycleAndRollback(t *testing.T) {
 	if _, err = a.Register(ctx, request); !errors.Is(err, auth.ErrConflict) {
 		t.Fatal(err)
 	}
-	records, err := a.RegistrationRecords(ctx, token.ID, 10, "")
+	records, _, err := a.RegistrationRecords(ctx, token.ID, 10, 0)
 	if err != nil || len(records) != 1 || records[0].State != "deleted" {
 		t.Fatal(records, err)
 	}
@@ -270,7 +270,7 @@ func TestBatchConcurrentSameKeyAndRevocation(t *testing.T) {
 	if _, err := a.Challenge(ctx, ids[0], "https://panel.test"); err != nil {
 		t.Fatal("revoking batch token revoked node", err)
 	}
-	tokens, err := a.RegistrationTokens(ctx, 10, "")
+	tokens, _, err := a.RegistrationTokens(ctx, 10, 0)
 	if err != nil || tokens[0].UsedCount != 1 {
 		t.Fatal(tokens, err)
 	}

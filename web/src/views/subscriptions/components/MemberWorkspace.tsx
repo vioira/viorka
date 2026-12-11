@@ -35,7 +35,7 @@ import {
   updateMemberProfile,
   updateMemberSubscription,
 } from '@/api/members';
-import { listRelays, type RelayRoute } from '@/api/relays';
+import { listAllRelays, type RelayRoute } from '@/api/relays';
 import {
   type SubscriptionFormat,
   type SubscriptionRule,
@@ -412,8 +412,7 @@ export default function MemberWorkspace({
     setLoadingRelays(true);
     const controller = new AbortController();
     try {
-      const page = await listRelays(undefined, undefined, '', controller.signal);
-      setAvailableRelays(page.items);
+      setAvailableRelays(await listAllRelays(undefined, undefined, controller.signal));
     } catch (error) {
       toast({
         id: 'member-relays-load',

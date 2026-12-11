@@ -26,7 +26,7 @@ func TestOverviewRelayGrantScope(t *testing.T) {
 	}
 	assertScope := func(actor string, count int, cleanupOnly, readProbe bool) {
 		t.Helper()
-		routes, err := s.RelayRoutes(ctx, actor, "", "", "", "")
+		routes, _, err := s.RelayRoutes(ctx, actor, "", "", "", 0, 50)
 		if err != nil || len(routes) != count {
 			t.Fatalf("%s relay list: %+v, %v", actor, routes, err)
 		}

@@ -57,9 +57,9 @@ type RegisterRequest struct {
 type RegistrationRepository interface {
 	CreateRegistrationToken(context.Context, RegistrationToken, string) error
 	RegistrationTokenValue(context.Context, string) (string, error)
-	RegistrationTokens(context.Context, int, string) ([]RegistrationToken, error)
+	RegistrationTokens(context.Context, int, int) ([]RegistrationToken, int, error)
 	RevokeRegistrationToken(context.Context, string, string) error
-	RegistrationRecords(context.Context, string, int, string) ([]RegistrationRecord, error)
+	RegistrationRecords(context.Context, string, int, int) ([]RegistrationRecord, int, error)
 	RegisterAgent(context.Context, string, string, string, string, []*v1.EngineRecovery) (string, error)
 }
 
@@ -79,14 +79,14 @@ func (a *Agents) CreateRegistrationToken(ctx context.Context, actor string, o Re
 func (a *Agents) RegistrationTokenValue(ctx context.Context, id string) (string, error) {
 	return a.repo.RegistrationTokenValue(ctx, id)
 }
-func (a *Agents) RegistrationTokens(ctx context.Context, limit int, after string) ([]RegistrationToken, error) {
-	return a.repo.RegistrationTokens(ctx, limit, after)
+func (a *Agents) RegistrationTokens(ctx context.Context, limit, offset int) ([]RegistrationToken, int, error) {
+	return a.repo.RegistrationTokens(ctx, limit, offset)
 }
 func (a *Agents) RevokeRegistrationToken(ctx context.Context, actor, id string) error {
 	return a.repo.RevokeRegistrationToken(ctx, actor, id)
 }
-func (a *Agents) RegistrationRecords(ctx context.Context, id string, limit int, after string) ([]RegistrationRecord, error) {
-	return a.repo.RegistrationRecords(ctx, id, limit, after)
+func (a *Agents) RegistrationRecords(ctx context.Context, id string, limit, offset int) ([]RegistrationRecord, int, error) {
+	return a.repo.RegistrationRecords(ctx, id, limit, offset)
 }
 func (a *Agents) Register(ctx context.Context, v RegisterRequest) (string, error) {
 	key, err := base64.StdEncoding.DecodeString(v.PublicKey)

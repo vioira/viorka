@@ -19,10 +19,15 @@ export interface TemplateComparison {
   after_invalid: boolean;
 }
 
-export const listTemplateImpact = (id: string, after: string, signal?: AbortSignal) =>
-  apiRequest<{ items: AffectedSubscription[]; next_cursor: string }>(
+export const listTemplateImpact = (
+  id: string,
+  pageIndex: number,
+  signal?: AbortSignal,
+  pageSize = 20,
+) =>
+  apiRequest<{ items: AffectedSubscription[]; total: number }>(
     `/subscription-templates/${id}/impact`,
-    { query: { limit: 25, after }, signal },
+    { query: { pageIndex, pageSize }, signal },
   );
 
 export const compareTemplate = (

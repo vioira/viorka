@@ -23,21 +23,21 @@ func TestAuditStablePaginationAndProjection(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	first, err := s.AuditLogs(ctx, 2, "", "system")
+	first, _, err := s.AuditLogs(ctx, 2, 0, "system")
 	if err != nil || len(first) != 2 || first[0].ID != "c" || first[1].ID != "b" {
 		t.Fatalf("%+v %v", first, err)
 	}
-	// New records must not shift the next page.
+	// Each page reflects the current matching records.
 	_, err = s.db.Exec(`INSERT INTO audit_logs(id,action,resource_type,created_at) VALUES('d','test','node','2026-10-31T00:00:01Z')`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	second, err := s.AuditLogs(ctx, 2, "b", "all")
-	if err != nil || len(second) != 1 || second[0].ID != "a" || second[0].ActorID != "" || second[0].SourceIP != "" {
+	second, _, err := s.AuditLogs(ctx, 2, 2, "all")
+	if err != nil || len(second) != 2 || second[0].ID != "b" || second[1].ID != "a" || second[0].ActorID != "" || second[0].SourceIP != "" {
 		t.Fatalf("%+v %v", second, err)
 	}
 	s.Close()
-	if _, err = s.AuditLogs(ctx, 2, "", "all"); err == nil {
+	if _, _, err = s.AuditLogs(ctx, 2, 0, "all"); err == nil {
 		t.Fatal("storage failure hidden")
 	}
 }
@@ -61,7 +61,7 @@ func TestAuditSystemSourceIP(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rows, err := s.AuditLogs(ctx, 10, "", "system")
+	rows, _, err := s.AuditLogs(ctx, 10, 0, "system")
 	if err != nil || len(rows) != 2 {
 		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
@@ -100,43 +100,43 @@ func TestAuditLogsFiltered(t *testing.T) {
 	}
 
 	for _, filter := range []auditlog.Filter{{Actor: "ALICE"}, {Actor: "actor-42"}, {Query: "alice"}, {Query: "ACTOR-42"}} {
-		byActor, err := s.AuditLogsFiltered(ctx, 10, "", "all", filter)
+		byActor, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", filter)
 		if err != nil || len(byActor) != 2 || byActor[0].ID != "a2" || byActor[1].ID != "a1" {
 			t.Fatalf("actor filter %+v: %+v %v", filter, byActor, err)
 		}
 	}
 
-	byPrefix, err := s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{Action: "node."})
+	byPrefix, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{Action: "node."})
 	if err != nil || len(byPrefix) != 2 {
 		t.Fatalf("action prefix filter unexpected: %+v %v", byPrefix, err)
 	}
 
-	byExactAction, err := s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{Action: "node.rename"})
+	byExactAction, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{Action: "node.rename"})
 	if err != nil || len(byExactAction) != 1 || byExactAction[0].ID != "a2" {
 		t.Fatalf("exact action filter unexpected: %+v %v", byExactAction, err)
 	}
 
-	byResource, err := s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{ResourceType: "certificate"})
+	byResource, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{ResourceType: "certificate"})
 	if err != nil || len(byResource) != 1 || byResource[0].ID != "a3" {
 		t.Fatalf("resource filter unexpected: %+v %v", byResource, err)
 	}
 
-	byQuery, err := s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{Query: "edge-2"})
+	byQuery, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{Query: "edge-2"})
 	if err != nil || len(byQuery) != 1 || byQuery[0].ID != "a2" {
 		t.Fatalf("query filter unexpected: %+v %v", byQuery, err)
 	}
 
-	noSecret, err := s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{Query: "hidden_summary"})
+	noSecret, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{Query: "hidden_summary"})
 	if err != nil || len(noSecret) != 0 {
 		t.Fatalf("summary_json leaked into query filter: %+v %v", noSecret, err)
 	}
 
-	sinceOnly, err := s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{Since: "2026-10-31T00:00:00Z", Until: "2026-10-31T11:00:00Z"})
+	sinceOnly, _, err := s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{Since: "2026-10-31T00:00:00Z", Until: "2026-10-31T11:00:00Z"})
 	if err != nil || len(sinceOnly) != 1 || sinceOnly[0].ID != "a2" {
 		t.Fatalf("window filter unexpected: %+v %v", sinceOnly, err)
 	}
 
-	if _, err = s.AuditLogsFiltered(ctx, 10, "", "all", auditlog.Filter{Since: "2026-10-31T12:00:00Z", Until: "2026-10-30T12:00:00Z"}); !errors.Is(err, auth.ErrInvalid) {
+	if _, _, err = s.AuditLogsFiltered(ctx, 10, 0, "all", auditlog.Filter{Since: "2026-10-31T12:00:00Z", Until: "2026-10-30T12:00:00Z"}); !errors.Is(err, auth.ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for reversed time window, got %v", err)
 	}
 }

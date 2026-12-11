@@ -1,6 +1,7 @@
 import { type PortAllocation, portEndpoint } from '@/api/port-allocations';
 import { Button } from '@/components/arc/button/button';
 import { Select } from '@/components/arc/select/select';
+import Pagination from '@/components/pagination';
 import { usePortAllocations } from './use-port-allocations';
 
 export default function PortPicker({
@@ -12,7 +13,7 @@ export default function PortPicker({
   transport: 'tcp' | 'udp';
   onPick: (item: PortAllocation) => void;
 }) {
-  const { page, load, loading } = usePortAllocations(node, true);
+  const { page, load, loading, paging } = usePortAllocations(node, true);
   const items = page?.items.filter((item) => item.transport === transport) ?? [];
   return (
     <div className="space-y-2">
@@ -38,16 +39,19 @@ export default function PortPicker({
           if (item) onPick(item);
         }}
       />
-      {((!page && !loading) || page?.next_cursor) && (
-        <Button
-          type="button"
-          size="sm"
-          variant="ghost"
-          disabled={loading}
-          onClick={() => load(page?.next_cursor)}
-        >
-          {page ? '读取更多映射' : '重试读取'}
+      {!page && !loading && (
+        <Button variant="secondary" onClick={() => void load()}>
+          重新读取端口
         </Button>
+      )}
+      {page && (
+        <Pagination
+          label="可用端口分页"
+          {...paging}
+          total={page.total}
+          busy={loading}
+          maxPageSize={100}
+        />
       )}
     </div>
   );

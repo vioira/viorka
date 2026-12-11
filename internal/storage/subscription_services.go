@@ -3,7 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
-	"encoding/base64"
+
 	"errors"
 	"sort"
 	"strings"
@@ -62,52 +62,40 @@ func describeSubscriptionFormats(view *subscription.ServiceView, node subscripti
 	}
 }
 
-// SubscriptionCandidates counts matching services, with an opaque cursor over
-// stable engine and service identities. Only published, authorized connections
-// are searched; drafts and credentials are never returned.
-func (s *Store) SubscriptionCandidates(ctx context.Context, actor, after string, limit int, query string) ([]subscription.ServiceView, string, error) {
-	return s.serviceCandidates(ctx, actor, after, limit, query, false)
+// SubscriptionCandidates lists published services visible to the actor.
+func (s *Store) SubscriptionCandidates(ctx context.Context, actor string, offset, limit int, query string) ([]subscription.ServiceView, int, error) {
+	return s.serviceCandidates(ctx, actor, offset, limit, query, false)
 }
 
-func (s *Store) RelayLandings(ctx context.Context, actor, after string, limit int, query string) ([]subscription.ServiceView, string, error) {
-	return s.serviceCandidates(ctx, actor, after, limit, query, true)
+func (s *Store) RelayLandings(ctx context.Context, actor string, offset, limit int, query string) ([]subscription.ServiceView, int, error) {
+	return s.serviceCandidates(ctx, actor, offset, limit, query, true)
 }
 
-func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limit int, query string, landingsOnly bool) ([]subscription.ServiceView, string, error) {
-	if len(after) > 512 || limit < 1 || limit > 20 || !validSubscriptionSearch(query) {
-		return nil, "", subscription.ErrInvalid
+func (s *Store) serviceCandidates(ctx context.Context, actor string, offset, limit int, query string, landingsOnly bool) ([]subscription.ServiceView, int, error) {
+	if offset < 0 || limit < 1 || limit > 20 || !validSubscriptionSearch(query) {
+		return nil, 0, subscription.ErrInvalid
 	}
-	var startEngine, startService string
-	if after != "" {
-		raw, err := base64.RawURLEncoding.DecodeString(after)
-		var ok bool
-		startEngine, startService, ok = strings.Cut(string(raw), "\x00")
-		if err != nil || !ok || startEngine == "" || !validSubscriptionSearch(startEngine) || len(startEngine) > 128 || startService == "" || len(startService) > 64 || !validSubscriptionSearch(startService) {
-			return nil, "", subscription.ErrInvalid
-		}
-	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	total := 0
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, "", err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
 	admin, err := subscriptionActor(ctx, tx, actor, false)
 	if err != nil {
-		return nil, "", err
+		return nil, 0, err
 	}
 	items := []subscription.ServiceView{}
 	keyword := strings.ToLower(strings.TrimSpace(query))
-	first := true
-	engineCursor := startEngine
+	engineCursor := ""
 	eligible := "e.name IN ('sing-box','xray','realm')"
 	if landingsOnly {
 		eligible = "e.name IN ('sing-box','xray') AND " + runningRelayLanding
 	}
 	for {
-		// The first batch revisits the cursor's engine for its remaining services.
-		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name FROM engines e JOIN nodes n ON n.id=e.node_id WHERE (e.id>? OR (?=1 AND e.id=?)) AND `+eligible+` AND e.ownership='managed' AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_export=1)) ORDER BY e.id LIMIT 20`, engineCursor, first, engineCursor, admin, actor)
+		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id>? AND `+eligible+` AND e.ownership='managed' AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_export=1)) ORDER BY e.id LIMIT 20`, engineCursor, admin, actor)
 		if err != nil {
-			return nil, "", err
+			return nil, 0, err
 		}
 		engines := []subscriptionEngine{}
 		for rows.Next() {
@@ -122,7 +110,7 @@ func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limi
 		}
 		rows.Close()
 		if err != nil {
-			return nil, "", err
+			return nil, 0, err
 		}
 		for _, e := range engines {
 			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e, landingsOnly)
@@ -130,32 +118,26 @@ func (s *Store) serviceCandidates(ctx context.Context, actor, after string, limi
 				continue
 			}
 			if err != nil {
-				return nil, "", err
+				return nil, 0, err
 			}
 			sort.Slice(views, func(i, j int) bool { return views[i].ServiceID < views[j].ServiceID })
 			for _, view := range views {
-				if e.ID == startEngine && view.ServiceID <= startService {
-					continue
-				}
 				searchable := strings.Join([]string{e.NodeName, e.NodeID, e.Name, view.ServiceName, view.ServiceID, view.Protocol}, " ")
 				if !strings.Contains(strings.ToLower(searchable), keyword) {
 					continue
 				}
-				if len(items) == limit {
-					last := items[len(items)-1]
-					next := base64.RawURLEncoding.EncodeToString([]byte(last.EngineID + "\x00" + last.ServiceID))
-					return items, next, tx.Commit()
+				total++
+				if total > offset && len(items) < limit {
+					items = append(items, view)
 				}
-				items = append(items, view)
 			}
 		}
 		if len(engines) < 20 {
 			break
 		}
 		engineCursor = engines[len(engines)-1].ID
-		first = false
 	}
-	return items, "", tx.Commit()
+	return items, total, tx.Commit()
 }
 
 // subscriptionServiceTx returns an explicit state for previously selected

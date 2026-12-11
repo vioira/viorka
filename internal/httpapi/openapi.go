@@ -140,9 +140,8 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 429)
 	case "listProxyServices":
 		op.Description += "Lists authorized managed services with relay routes grouped by draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links."
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(50)}})
 		for _, param := range []struct{ name, description string }{
-			{"after", "Exclusive engine_id/service_id cursor"}, {"selected", "Deep-linked engine_id/service_id"},
+			{"selected", "Deep-linked engine_id/service_id"},
 			{"node", "Node ID"}, {"engine", "sing-box, xray, or realm"}, {"status", "running, pending, or attention"},
 			{"access", "direct or relayed"}, {"q", "Service, endpoint, preset, or relay search, up to 256 bytes"},
 		} {
@@ -150,7 +149,6 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 		errors = append(errors, 400)
 	case "listRelays", "listRelayEngines":
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "after", In: "query", Description: "Exclusive resource ID cursor. Up to 50 records per page.", Schema: &huma.Schema{Type: "string"}})
 		if id == "listRelays" {
 			for _, key := range []string{"landing_engine", "service", "entry_engine"} {
 				op.Parameters = append(op.Parameters, &huma.Param{Name: key, In: "query", Schema: &huma.Schema{Type: "string"}})
@@ -204,8 +202,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Revision-checked batch assignment; request body limit is 32 KiB."
 	case "getAlertRuleStatus":
 		errors = append(errors, 400, 404)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Returns up to 50 matching nodes in ID order; pass next_cursor as after."
+		op.Description += "Returns matching nodes in ID order."
 	case "searchEntities":
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "q", In: "query", Required: true, Schema: &huma.Schema{Type: "string"}})
 		op.Description += "Returns up to eight visible matches per entity type. Only administrators can search subscription members."
@@ -247,15 +244,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Reads the member's subscription links, quotas and assigned service status using the path token. Revoked or rotated links and disabled members return 404. Quota expiration and exhaustion remain visible in the snapshot. Responses are no-store."
 	case "listRelayLandings", "listMemberServiceCandidates", "listSubscriptionRecoveries":
 		errors = append(errors, 400, 404, 409)
-		maximum := float64(20)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: maximum, Minimum: ptrFloat(1), Maximum: &maximum}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Send next_cursor as after to request the next page."
 		if id != "listSubscriptionRecoveries" {
 			op.Parameters = append(op.Parameters, &huma.Param{Name: "q", In: "query", Description: "Case-insensitive search before pagination", Schema: &huma.Schema{Type: "string"}})
 		}
 	case "listTemplateAffectedSubscriptions":
 		errors = append(errors, 400, 404)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(50)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 	case "getSubscriptionTemplateVersion":
 		errors = append(errors, 400, 404)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "version", In: "path", Required: true, Schema: &huma.Schema{Type: "integer", Minimum: ptrFloat(1)}})
@@ -275,13 +268,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "After snapshot restore, a node manager initiates an authenticated read-only Agent check. A mismatch requires explicit adoption and export permission. Public endpoints require separate confirmation and are not connectivity-tested."
 	case "listPortAllocations", "listAvailablePorts":
 		errors = append(errors, 400, 403, 404)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 100, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
 	case "updatePortAllocation", "createPortAllocation", "deletePortAllocation", "importPortAllocations":
 		errors = append(errors, 400, 403, 404, 409)
 	case "listRegistrationTokens", "listRegistrationRecords":
 		errors = append(errors, 400, 404)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Bounded ascending ID pagination. Use the last item ID as after. Registration records retain deleted-node tombstones."
+		op.Description += "Ascending ID order. Registration records retain deleted-node tombstones."
 	case "createRegistrationToken", "revokeRegistrationToken":
 		errors = append(errors, 404, 409)
 		op.Description += "Administrator-only batch registration credential; 1–720 hours, 1–10000 new identities. Secret is encrypted at rest and can be retrieved by administrators until expiry or revocation. Revocation does not affect existing identities."
@@ -306,8 +297,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 
 	case "listSessions":
 		errors = append(errors, 400)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 20, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Own sessions only; created_at and ID descending. Pass next_cursor as after. Each record includes the latest 100 distinct IPs and first/last use timestamps. Expired records derive ended_at from expiry. User-Agent is client-reported, at most 2048 bytes."
+		op.Description += "Own sessions only; created_at and ID descending. Each record includes the latest 100 distinct IPs and first/last use timestamps. Expired records derive ended_at from expiry. User-Agent is client-reported, at most 2048 bytes."
 	case "revokeSession", "removePasskey", "renamePasskey", "listPasskeys":
 		errors = append(errors, 404, 409)
 		op.Description += "Own resources only. Passkey public key material is never returned."
@@ -319,10 +309,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 
 	case "listCertificates":
-		for _, key := range []string{"after", "source", "status", "query", "node_id", "sni"} {
+		for _, key := range []string{"source", "status", "query", "node_id", "sni"} {
 			op.Parameters = append(op.Parameters, &huma.Param{Name: key, In: "query", Schema: &huma.Schema{Type: "string"}})
 		}
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Minimum: ptrFloat(1), Maximum: ptrFloat(100), Default: 50}})
 		errors = append(errors, 400)
 	case "deployCertificate", "reconcileCertificateNode":
 		op.RequestBody.Required = false
@@ -336,9 +325,8 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Description += " Empty REALITY short_ids generates and persists two distinct 16-character hexadecimal IDs; supplied IDs are preserved."
 		}
 		if id == "listProtocolPresets" {
-			min, max, length := float64(1), float64(100), 128
-			op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string", MaxLength: &length}})
-			op.Description += " Ordered by ID ascending; next_cursor is empty at the end. Unknown/repeated query parameters are rejected."
+
+			op.Description += " Ordered by ID ascending. Unknown/repeated query parameters are rejected."
 		}
 
 	case "nodeEngineCatalog", "refreshNodeEngineCatalog":
@@ -358,17 +346,16 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Administrator only. A capable online Agent reads the original managed engine without changing the running service. A successful preview carries no credentials. The initiating administrator confirms within the task deadline. Confirmation preserves the engine ID and is idempotent."
 	case "listTasks":
 		errors = append(errors, 400)
-		min, max, length := float64(1), float64(100), 128
+
+		length := 128
 		op.Parameters = append(op.Parameters,
-			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}},
-			&huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "state", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "queued", "dispatched", "accepted", "running", "succeeded", "failed", "cancelled", "rolled_back"}}},
 			&huma.Param{Name: "node_id", In: "query", Description: "Filter tasks by node ID", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "operation", In: "query", Description: "Filter tasks by exact operation key", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive search across task ID, node ID, node name and operation", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "since", In: "query", Description: "Inclusive RFC3339 lower bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "until", In: "query", Description: "Inclusive RFC3339 upper bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
-		op.Description += "Instance-wide tasks, newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. Unknown cursors, unknown/repeated query parameters and invalid filters return 400."
+		op.Description += "Instance-wide tasks, newest first by created_at and ID descending. Unknown/repeated query parameters and invalid filters return 400."
 	case "taskSummary":
 		errors = append(errors, 400)
 		op.Description += "Counts tasks created within the returned UTC 24-hour window. Retries count as one task. success_rate is succeeded/(succeeded+failed)*100, null without completed outcomes. active counts all queued/dispatched/accepted/running tasks regardless of creation time. Rejects query parameters."
@@ -377,9 +364,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Backup policy uses a separate revision. Five-field Cron uses UTC. Zero retention days or copies disables that limit. S3 secret is never returned; an empty secret on update preserves the stored value. Downloads contain encrypted bytes only. Pending restore targets cannot be deleted."
 	case "listBackups":
 		errors = append(errors, 400, 404)
-		min, max := float64(1), float64(100)
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}}, &huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Newest first by start time and ID descending. Use next_cursor as after; empty means end. A removed or unknown cursor returns 400; refresh the first page."
+		op.Description += "Newest first by start time and ID descending."
 	case "getTurnstileSettings", "saveTurnstileSettings":
 		op.Description += "The enabled switch protects first visits to all browser pages. The independent login_enabled switch protects password and passkey login. A valid site-wide clearance also satisfies login protection. The secret is write-only. An omitted or empty secret preserves the saved value."
 		if id == "saveTurnstileSettings" {
@@ -401,10 +386,8 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			&huma.Param{Name: "status", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"all", "healthy", "attention", "quota", "inactive"}}},
 			&huma.Param{Name: "tags", In: "query", Description: "Comma-separated member tag IDs to filter by", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "tag_mode", In: "query", Description: "Whether to match any or all specified tags", Schema: &huma.Schema{Type: "string", Enum: []any{"any", "all"}}},
-			&huma.Param{Name: "untagged", In: "query", Description: "When true, return only members without tags (mutually exclusive with tags)", Schema: &huma.Schema{Type: "boolean"}},
-			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: ptrFloat(1), Maximum: ptrFloat(100)}},
-			&huma.Param{Name: "after", In: "query", Description: "Exclusive member cursor returned as next_cursor", Schema: &huma.Schema{Type: "string"}})
-		op.Description += "Lists ordinary members with personal subscription summaries, dual quotas, and tags. Search, status, and tag filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members. An unknown cursor returns 400."
+			&huma.Param{Name: "untagged", In: "query", Description: "When true, return only members without tags (mutually exclusive with tags)", Schema: &huma.Schema{Type: "boolean"}})
+		op.Description += "Lists ordinary members with personal subscription summaries, dual quotas, and tags. Search, status, and tag filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members."
 	case "listMemberTags":
 		op.Description += "Lists all subscription member tags with live member counts."
 	case "createMemberTag", "updateMemberTag", "deleteMemberTag", "setMemberTags", "batchUpdateMemberTags":
@@ -514,10 +497,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Persists node.inspect and returns 202. Acceptance is not execution success; inspect the task state for its outcome."
 	case "listAuditLogs":
 		errors = append(errors, 400)
-		min, max, length := float64(1), float64(100), 128
+
+		length := 128
 		op.Parameters = append(op.Parameters,
-			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}},
-			&huma.Param{Name: "after", In: "query", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "kind", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "user", "system"}}},
 			&huma.Param{Name: "actor", In: "query", Description: "Case-insensitive actor username or ID filter", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "action", In: "query", Description: "Exact action key or trailing-dot category prefix (e.g. engine.)", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
@@ -525,7 +507,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive search across ID, actor, action, resource and source IP", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "since", In: "query", Description: "Inclusive RFC3339 lower bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "until", In: "query", Description: "Inclusive RFC3339 upper bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
-		op.Description += "Newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. System records have no actor_id. Unknown cursors return 400. Does not expose summary_json."
+		op.Description += "Newest first by created_at and ID descending. System records have no actor_id. Does not expose summary_json."
 	case "listNodes", "listUsers", "listNodeTasks":
 		if id == "listNodes" {
 			// Huma cannot infer nullable object references from Go pointers.
@@ -538,19 +520,33 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 		if id == "listNodeTasks" {
 			errors = append(errors, 404)
-			op.Description += "Newest first by creation time and ID descending. after is an exclusive task ID belonging to this node; unknown or cross-node cursors return 400."
+			op.Description += "Newest first by creation time and ID descending."
 		}
 		errors = append(errors, 400)
-		min, max, length := float64(1), float64(100), 128
-		op.Parameters = append(op.Parameters,
-			&huma.Param{Name: "limit", In: "query", Schema: &huma.Schema{Type: "integer", Default: 50, Minimum: &min, Maximum: &max}},
-			&huma.Param{Name: "after", In: "query", Description: "Exclusive resource ID cursor; node/user lists use ascending ID order, node tasks use descending creation time and ID", Schema: &huma.Schema{Type: "string", MaxLength: &length}})
+
 	case "agentWebSocket":
 		op.Description = "WebSocket upgrade authenticated with an Agent bearer token. Browser Origin and all query parameters are rejected. Agent message schemas are maintained separately under api/agent/v1; this document describes only the HTTP handshake."
 	case "nodeMetricTrends":
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}}})
 		op.Description += "Display-ready historical charts, each at most 120 points. Panel computes means, peaks, latest values, missing buckets and per-chart periods. Seven days uses 5040-second buckets. No client aggregation or truncation is required. start and end delimit the closed query window; each chart period_seconds describes its buckets."
+	}
+	defaultSize, maxSize := 50, 0
+	switch id {
+	case "listNodes", "listUsers", "listTasks", "listNodeTasks", "listAuditLogs", "listBackups", "listCertificates", "listMembers", "listRegistrationTokens", "listRegistrationRecords", "listOutbounds", "listProtocolPresets":
+		maxSize = 100
+	case "listSessions":
+		defaultSize, maxSize = 20, 100
+	case "listPortAllocations", "listAvailablePorts":
+		defaultSize, maxSize = 100, 100
+	case "listProxyServices", "listRelays", "listRelayEngines", "getAlertRuleStatus", "listTemplateAffectedSubscriptions":
+		maxSize = 50
+	case "listRelayLandings", "listMemberServiceCandidates", "listSubscriptionRecoveries":
+		defaultSize, maxSize = 20, 20
+	}
+	if maxSize > 0 {
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "pageIndex", In: "query", Schema: &huma.Schema{Type: "integer", Minimum: ptrFloat(1), Default: 1}}, &huma.Param{Name: "pageSize", In: "query", Schema: &huma.Schema{Type: "integer", Minimum: ptrFloat(1), Maximum: ptrFloat(float64(maxSize)), Default: defaultSize}})
+		op.Description += " The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
 	}
 	if browserAccessRoute(path, id, role) {
 		errors = append(errors, 403, 503)

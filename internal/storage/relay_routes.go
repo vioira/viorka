@@ -176,27 +176,28 @@ func relayEngineReady(ctx context.Context, tx *sql.Tx, e proxy.Engine) error {
 	}
 	return nil
 }
-func (s *Store) RelayEntries(ctx context.Context, actor, after string) ([]proxy.RelayEntry, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.domain,n.realm_udp_capable,e.version,coalesce(nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'') FROM engines e JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0 WHERE e.id>? AND e.version IS NOT NULL AND e.name='realm' AND e.ownership='managed' AND e.status IN ('installed','running','stopped') AND n.engine_capable=1 AND n.os='linux' AND n.arch IN ('amd64','arm64') AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND (r.state!='matched' OR r.draft_needs_review=1)) AND (u.role='admin' OR (u.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1))) ORDER BY e.id`, actor, after)
+func (s *Store) RelayEntries(ctx context.Context, actor string, offset, limit int) ([]proxy.RelayEntry, int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.domain,n.realm_udp_capable,e.version,coalesce(nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'') FROM engines e JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0 WHERE e.version IS NOT NULL AND e.name='realm' AND e.ownership='managed' AND e.status IN ('installed','running','stopped') AND n.engine_capable=1 AND n.os='linux' AND n.arch IN ('amd64','arm64') AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND (r.state!='matched' OR r.draft_needs_review=1)) AND (u.role='admin' OR (u.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1))) ORDER BY e.id`, actor)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
+	total := 0
 	items := []proxy.RelayEntry{}
 	for rows.Next() {
 		var version string
 		var item proxy.RelayEntry
 		if err = rows.Scan(&item.ID, &item.NodeID, &item.Name, &item.Domain, &item.UDPCapable, &version, &item.PublicHost); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if v1.EngineVersionSupported("realm", version) {
-			items = append(items, item)
-			if len(items) == 50 {
-				break
+			total++
+			if total > offset && len(items) < limit {
+				items = append(items, item)
 			}
 		}
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 
 // SQLite serializes writes. On PostgreSQL both ordinary and managed-rule

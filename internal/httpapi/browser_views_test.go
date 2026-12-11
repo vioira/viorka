@@ -34,12 +34,19 @@ func TestBrowserTaskPageAndScopedChanges(t *testing.T) {
 	if page.Generation != 2 || len(page.Data.(map[string]any)["items"].([]any)) != 0 {
 		t.Fatal(page)
 	}
+	views["task_page"] = browserView{PageIndex: new(2), PageSize: new(1), Generation: 3}
+	browserSend(t, c, browserMessage{Type: "subscribe", Views: views})
+	page = browserReceive(t, c, "task_page", "")
+	data := page.Data.(map[string]any)
+	if page.Generation != 3 || data["total"] != float64(1) || len(data["items"].([]any)) != 0 {
+		t.Fatal(page)
+	}
 	for i, invalid := range []browserView{
 		{State: "all", Query: strings.Repeat("节", 43)},
-		{State: "all", After: "bad cursor"},
+		{State: "all", PageIndex: new(0)},
 		{State: "all", Node: "bad node"},
 	} {
-		invalid.Generation = uint64(i + 3)
+		invalid.Generation = uint64(i + 4)
 		views["task_page"] = invalid
 		browserSend(t, c, browserMessage{Type: "subscribe", Views: views})
 		failed := browserReceive(t, c, "task_page_error", "")

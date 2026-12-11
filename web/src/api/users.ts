@@ -14,8 +14,11 @@ export interface Invitation {
   token: string;
   expires_at: string;
 }
-export const listUsers = (after = '', signal?: AbortSignal, limit = 50) =>
-  apiRequest<{ items: Account[] }>('/users', { query: { limit, after }, signal });
+export const listUsers = (pageIndex = 1, signal?: AbortSignal, pageSize = 50) =>
+  apiRequest<{ items: Account[]; total: number }>('/users', {
+    query: { pageIndex, pageSize },
+    signal,
+  });
 export const inviteUser = (session: Session, username: string, email: string, role: TeamRole) =>
   apiRequest<Invitation>('/users/invitations', {
     method: 'POST',

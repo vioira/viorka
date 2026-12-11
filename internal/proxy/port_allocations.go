@@ -23,8 +23,8 @@ type PortAllocation struct {
 	ID string `json:"id"`
 }
 type PortAllocationPage struct {
-	Items      []PortAllocation `json:"items"`
-	NextCursor string           `json:"next_cursor"`
+	Items []PortAllocation `json:"items"`
+	Total int              `json:"total"`
 }
 type PortMappingRange struct {
 	PortMapping

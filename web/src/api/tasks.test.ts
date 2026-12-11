@@ -45,18 +45,18 @@ it('reads summary over HTTP while task details use the installed socket transpor
     uninstall();
   }
 });
-it('requests the server filter and exclusive cursor without aggregating node pages', async () => {
+it('requests the server filter and page index without aggregating node pages', async () => {
   let url: URL | undefined;
   vi.stubGlobal('fetch', async (request: Request) => {
     url = new URL(request.url);
-    return Response.json({ items: [task], next_cursor: task.id });
+    return Response.json({ items: [task], total: 1 });
   });
-  expect((await listTasks('queued', 'previous')).items).toEqual([task]);
+  expect((await listTasks('queued', 2)).items).toEqual([task]);
   expect(url?.pathname).toBe('/api/v1/tasks');
   expect(Object.fromEntries(url?.searchParams ?? [])).toEqual({
     state: 'queued',
-    after: 'previous',
-    limit: '50',
+    pageIndex: '2',
+    pageSize: '50',
   });
 });
 it('rejects a detail response for a different task', async () => {
@@ -67,12 +67,12 @@ it('rejects a detail response for a different task', async () => {
 it.each([
   null,
   {},
-  { items: [{ ...task, operation_name: '' }], next_cursor: '' },
-  { items: [{ ...task, operation_name: undefined }], next_cursor: '' },
-  { items: [null], next_cursor: '' },
-  { items: [{ ...task, created_at: 'bad' }], next_cursor: '' },
-  { items: [task, task], next_cursor: '' },
-  { items: [task], next_cursor: 'wrong' },
+  { items: [{ ...task, operation_name: '' }], total: 1 },
+  { items: [{ ...task, operation_name: undefined }], total: 1 },
+  { items: [null], total: 1 },
+  { items: [{ ...task, created_at: 'bad' }], total: 1 },
+  { items: [task, task], total: 1 },
+  { items: [task], total: -1 },
 ])('rejects malformed task pages', async (value) => {
   vi.stubGlobal('fetch', async () => Response.json(value));
   await expect(listTasks()).rejects.toMatchObject({ kind: 'invalid-response' });
@@ -98,7 +98,7 @@ it.each([
 it('preserves cancellation and reports authorization failures', async () => {
   const controller = new AbortController();
   controller.abort();
-  await expect(listTasks('all', '', controller.signal)).rejects.toBe(controller.signal.reason);
+  await expect(listTasks('all', 1, controller.signal)).rejects.toBe(controller.signal.reason);
   vi.stubGlobal('fetch', async () => Response.json({ code: 'unauthorized' }, { status: 401 }));
   await expect(listTasks()).rejects.toMatchObject({ status: 401 });
 });

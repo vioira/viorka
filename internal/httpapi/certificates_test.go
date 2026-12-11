@@ -56,7 +56,7 @@ func TestCertificateWebRoutes(t *testing.T) {
 		params browserParams
 		status int
 	}{
-		{"listCertificates", browserParams{Query: map[string]string{"limit": "10"}}, 200},
+		{"listCertificates", browserParams{Query: map[string]string{"pageIndex": "1", "pageSize": "10"}}, 200},
 		{"getCertificateScanner", browserParams{}, 200},
 		{"runCertificateScan", browserParams{}, 400},
 		{"reconcileCertificateNode", browserParams{ID: "missing", NodeID: "node", Body: json.RawMessage(`{}`)}, 404},

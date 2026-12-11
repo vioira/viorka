@@ -174,7 +174,7 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 	if f.Limit < 1 || f.Limit > 100 {
 		return out, auth.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
 	}
@@ -189,7 +189,7 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 			return out, err
 		}
 	}
-	after := f.After
+	after := ""
 	for {
 		rows, err := tx.QueryContext(ctx, certificateSelect+` WHERE c.id>? AND (?='' OR c.source=?)
  AND (?='' OR EXISTS(SELECT 1 FROM certificate_node_grants g WHERE g.node_id=? AND g.certificate_id=c.id)) ORDER BY c.id LIMIT 100`, admin, actor, after, f.Source, f.Source, f.NodeID, f.NodeID)
@@ -262,11 +262,10 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 			if f.Status == "unreferenced" && len(refs) != 0 || f.Status == "issue" && p.FailedNodes+p.PendingNodes+p.UnknownNodes == 0 && c.LastScanError == "" && !c.LatestRevoked {
 				continue
 			}
-			if int64(len(out.Items)) == f.Limit {
-				out.NextCursor = out.Items[len(out.Items)-1].ID
-				return out, tx.Commit()
+			out.Total++
+			if out.Total > f.Offset && len(out.Items) < f.Limit {
+				out.Items = append(out.Items, c)
 			}
-			out.Items = append(out.Items, c)
 		}
 		if len(batch) < 100 {
 			return out, tx.Commit()

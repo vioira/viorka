@@ -48,20 +48,23 @@ it('creates a bounded batch token using CSRF and never retains a secret in list 
   ).toBe('a'.repeat(64));
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url);
-    expect(url.searchParams.get('after')).toBe('previous');
-    expect(url.searchParams.get('limit')).toBe('20');
-    return Response.json({ items: [{ ...token, token: 'accidental-secret' }] });
+    expect(url.searchParams.get('pageIndex')).toBe('2');
+    expect(url.searchParams.get('pageSize')).toBe('20');
+    return Response.json({ total: 21, items: [{ ...token, token: 'accidental-secret' }] });
   });
-  expect(await listRegistrationTokens('previous')).toEqual([{ ...token, revoked_at: undefined }]);
+  expect(await listRegistrationTokens(2)).toEqual({
+    items: [{ ...token, revoked_at: undefined }],
+    total: 21,
+  });
 });
 it.each([
   null,
   {},
   { items: null },
-  { items: [{ ...token, used_count: 3 }] },
-  { items: [{ ...token, expires_at: 'bad' }] },
-  { items: [{ ...token, expires_at: 2026 }] },
-  { items: [{ ...token, revoked_at: null }] },
+  { items: [{ ...token, used_count: 3 }], total: 1 },
+  { items: [{ ...token, expires_at: 'bad' }], total: 1 },
+  { items: [{ ...token, expires_at: 2026 }], total: 1 },
+  { items: [{ ...token, revoked_at: null }], total: 1 },
 ])('rejects malformed token lists', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listRegistrationTokens()).rejects.toMatchObject({ kind: 'invalid-response' });
@@ -87,8 +90,8 @@ it('keeps deleted-node registrations and distinguishes failure from empty result
     state: 'deleted',
     created_at: token.created_at,
   };
-  vi.stubGlobal('fetch', async () => Response.json({ items: [record] }));
-  expect(await listRegistrationRecords(token.id)).toEqual([record]);
+  vi.stubGlobal('fetch', async () => Response.json({ items: [record], total: 1 }));
+  expect(await listRegistrationRecords(token.id)).toEqual({ items: [record], total: 1 });
   vi.stubGlobal('fetch', async () => Response.json({ code: 'unavailable' }, { status: 503 }));
   await expect(listRegistrationRecords(token.id)).rejects.toMatchObject({ status: 503 });
 });

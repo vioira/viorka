@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
-import { listRelays, type RelayList } from '@/api/relays';
+import { listAllRelays, type RelayList } from '@/api/relays';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useServerEvent } from '@/hooks/realtime';
 
@@ -25,13 +25,8 @@ export function useRelays(engine?: string, service?: string, enabled = true, ent
     req.current = controller;
     setBusy(true);
     try {
-      const page = await listRelays(engine, service, undefined, controller.signal, entry);
-      while (page.next_cursor) {
-        const next = await listRelays(engine, service, page.next_cursor, controller.signal, entry);
-        page.items.push(...next.items);
-        page.next_cursor = next.next_cursor;
-      }
-      if (!controller.signal.aborted) setData(page);
+      const items = await listAllRelays(engine, service, controller.signal, entry);
+      if (!controller.signal.aborted) setData({ items, total: items.length });
     } catch (err) {
       if (!controller.signal.aborted) {
         if (err instanceof ApiError && [401, 403].includes(err.status ?? 0)) setData(null);

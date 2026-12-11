@@ -25,16 +25,16 @@ const node = {
 };
 beforeEach(() => vi.stubGlobal('location', { origin: 'http://localhost' }));
 afterEach(() => vi.unstubAllGlobals());
-it('reads real node fields and sends the exclusive pagination cursor', async () => {
+it('reads real node fields and sends the page index', async () => {
   let url: URL | undefined;
   vi.stubGlobal('fetch', async (request: Request) => {
     url = new URL(request.url);
-    return Response.json({ items: [node] });
+    return Response.json({ items: [node], total: 51 });
   });
-  expect(await listNodes('previous')).toEqual([node]);
+  expect(await listNodes(2)).toEqual({ items: [node], total: 51 });
   expect(url?.pathname).toBe('/api/v1/nodes');
-  expect(url?.searchParams.get('after')).toBe('previous');
-  expect(url?.searchParams.get('limit')).toBe('50');
+  expect(url?.searchParams.get('pageIndex')).toBe('2');
+  expect(url?.searchParams.get('pageSize')).toBe('50');
   expect(nodeState(node.state)).toBe('待注册');
   expect(nodeState('unexpected')).toBe('未知');
 });
@@ -42,10 +42,10 @@ it.each([
   null,
   {},
   { items: null },
-  { items: [{ ...node, id: '' }] },
-  { items: [{ ...node, cpu_cores: 0 }] },
-  { items: [{ ...node, last_seen_at: 'invalid' }] },
-  { items: [{ ...node, metrics: { received_at: 'invalid' } }] },
+  { items: [{ ...node, id: '' }], total: 1 },
+  { items: [{ ...node, cpu_cores: 0 }], total: 1 },
+  { items: [{ ...node, last_seen_at: 'invalid' }], total: 1 },
+  { items: [{ ...node, metrics: { received_at: 'invalid' } }], total: 1 },
 ])('rejects malformed responses rather than reporting an empty inventory', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listNodes()).rejects.toMatchObject({ kind: 'invalid-response' });
@@ -55,13 +55,13 @@ it('can read inventory without requesting monitoring data on any page', async ()
   vi.stubGlobal('fetch', async (request: Request) => {
     const params = new URL(request.url).searchParams;
     expect(params.get('metrics')).toBe('false');
-    return Response.json({ items: params.get('after') ? [] : page });
+    return Response.json({ items: params.get('pageIndex') === '1' ? page : [], total: 50 });
   });
   expect(await listAllNodes(undefined, false)).toEqual(page);
 });
 it('distinguishes an empty inventory from an unauthorized request', async () => {
-  vi.stubGlobal('fetch', async () => Response.json({ items: [] }));
-  expect(await listNodes()).toEqual([]);
+  vi.stubGlobal('fetch', async () => Response.json({ items: [], total: 0 }));
+  expect(await listNodes()).toEqual({ items: [], total: 0 });
   vi.stubGlobal('fetch', async () => Response.json({ code: 'unauthorized' }, { status: 401 }));
   await expect(listNodes()).rejects.toMatchObject({ status: 401 });
 });
@@ -75,8 +75,8 @@ it('reads persisted distribution and dual-stack inventory', async () => {
     public_ipv6: '',
     errors: ['public_ipv6_unavailable'],
   };
-  vi.stubGlobal('fetch', async () => Response.json({ items: [{ ...node, inventory }] }));
-  expect((await listNodes())[0].inventory).toEqual(inventory);
+  vi.stubGlobal('fetch', async () => Response.json({ items: [{ ...node, inventory }], total: 1 }));
+  expect((await listNodes()).items[0].inventory).toEqual(inventory);
   expect(defaultPublicHost({ domain: 'node.example.net', inventory })).toBe('node.example.net');
   expect(defaultPublicHost({ inventory })).toBe('8.8.8.8');
   expect(
@@ -87,7 +87,9 @@ it('reads persisted distribution and dual-stack inventory', async () => {
 it.each([null, { os_name: 'Debian' }, { sampled_at: 'invalid' }])(
   'rejects malformed asset snapshots',
   async (inventory) => {
-    vi.stubGlobal('fetch', async () => Response.json({ items: [{ ...node, inventory }] }));
+    vi.stubGlobal('fetch', async () =>
+      Response.json({ items: [{ ...node, inventory }], total: 1 }),
+    );
     await expect(listNodes()).rejects.toMatchObject({ kind: 'invalid-response' });
   },
 );
@@ -204,23 +206,27 @@ it('maps batchDeleteNodes onto the browser WebSocket operation table', async () 
   });
 });
 
-it('automatically reads every page, including the final empty page for exact multiples', async () => {
+it('automatically reads every page, handling exact multiples without an extra request', async () => {
   const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: `node-${i}` }));
-  const cursors: string[] = [];
+  const requestedPages: string[] = [];
   vi.stubGlobal('fetch', async (request: Request) => {
-    const after = new URL(request.url).searchParams.get('after') ?? '';
-    cursors.push(after);
-    return Response.json({ items: after ? [] : page });
+    const after = new URL(request.url).searchParams.get('pageIndex') ?? '';
+    requestedPages.push(after);
+    return Response.json({ items: after === '1' ? page : [], total: 50 });
   });
   expect(await listAllNodes()).toEqual(page);
-  expect(cursors).toEqual(['', 'node-49']);
+  expect(requestedPages).toEqual(['1']);
 });
 
 it('includes a short final page and rejects a failed later page', async () => {
   const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: `node-${i}` }));
   vi.stubGlobal('fetch', async (request: Request) =>
     Response.json({
-      items: new URL(request.url).searchParams.get('after') ? [{ ...node, id: 'last' }] : page,
+      total: 51,
+      items:
+        new URL(request.url).searchParams.get('pageIndex') === '2'
+          ? [{ ...node, id: 'last' }]
+          : page,
     }),
   );
   expect((await listAllNodes()).map((item) => item.id)).toEqual([
@@ -228,16 +234,16 @@ it('includes a short final page and rejects a failed later page', async () => {
     'last',
   ]);
   vi.stubGlobal('fetch', async (request: Request) =>
-    new URL(request.url).searchParams.get('after')
+    new URL(request.url).searchParams.get('pageIndex') === '2'
       ? Response.json({ code: 'forbidden' }, { status: 403 })
-      : Response.json({ items: page }),
+      : Response.json({ items: page, total: 100 }),
   );
   await expect(listAllNodes()).rejects.toMatchObject({ status: 403 });
 });
 
-it('rejects repeated cursors and respects cancellation', async () => {
+it('rejects repeated pages and respects cancellation', async () => {
   const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: `node-${i}` }));
-  vi.stubGlobal('fetch', async () => Response.json({ items: page }));
+  vi.stubGlobal('fetch', async () => Response.json({ items: page, total: 100 }));
   await expect(listAllNodes()).rejects.toMatchObject({ kind: 'invalid-response' });
   const controller = new AbortController();
   controller.abort();
@@ -273,10 +279,10 @@ it('requests only five nodes for the overview', async () => {
   let url: URL | undefined;
   vi.stubGlobal('fetch', async (request: Request) => {
     url = new URL(request.url);
-    return Response.json({ items: [node] });
+    return Response.json({ items: [node], total: 51 });
   });
-  expect(await listNodes('', undefined, 5)).toEqual([node]);
-  expect(url?.searchParams.get('limit')).toBe('5');
+  expect(await listNodes(1, undefined, 5)).toEqual({ items: [node], total: 51 });
+  expect(url?.searchParams.get('pageSize')).toBe('5');
 });
 
 it('renames only the display name with a concurrency precondition and preserves conflict errors', async () => {

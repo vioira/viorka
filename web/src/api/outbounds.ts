@@ -1,5 +1,6 @@
 import type { Session } from './auth';
 import { apiRequest } from './client';
+import { readAllPages } from './pagination';
 export interface OutboundConfig {
   id: string;
   name: string;
@@ -89,21 +90,18 @@ export const newOutbound = (): OutboundConfig => ({
   flow: 'xtls-rprx-vision',
   fingerprint: 'chrome',
 });
-export const listOutbounds = (after = '', signal?: AbortSignal, limit = 100) =>
-  apiRequest<{ items: Outbound[]; next_cursor: string }>('/outbounds', {
-    query: { after, limit },
+export const listOutbounds = (pageIndex = 1, signal?: AbortSignal, pageSize = 100) =>
+  apiRequest<{ items: Outbound[]; total: number }>('/outbounds', {
+    query: { pageIndex, pageSize },
     signal,
   });
 export async function allOutbounds(signal?: AbortSignal) {
-  const items: Outbound[] = [];
-  let after = '';
-  do {
-    const page = await listOutbounds(after, signal);
-    items.push(...page.items);
-    after = page.next_cursor;
-    if (items.length > 5000) throw new Error('出口数量超过选择器上限，请精简出口配置。');
-  } while (after);
-  return items;
+  return readAllPages(
+    100,
+    (index, size) => listOutbounds(index, signal, size),
+    (outbound) => outbound.id,
+    5000,
+  );
 }
 export const parseOutbound = (link: string, session: Session) =>
   apiRequest<OutboundConfig>('/outbounds/parse', {

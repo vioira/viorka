@@ -22,21 +22,31 @@ func constraint(err error) error {
 	}
 	return err
 }
-func (s *Store) Accounts(ctx context.Context, limit int, after string) ([]auth.Account, error) {
-	rows, e := s.db.QueryContext(ctx, `SELECT id,username,email,role,CASE WHEN disabled=0 THEN 'active' ELSE 'disabled' END,'' FROM users WHERE deleted_at='' AND role!='member' AND id>? UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? AND id>? ORDER BY id LIMIT ?`, after, now(), after, limit)
+func (s *Store) Accounts(ctx context.Context, limit, offset int) ([]auth.Account, int, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	cutoff := now()
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT id FROM users WHERE deleted_at='' AND role!='member' UNION ALL SELECT id FROM user_invitations WHERE expires_at>?) accounts`, cutoff).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT id,username,email,role,CASE WHEN disabled=0 THEN 'active' ELSE 'disabled' END,'' FROM users WHERE deleted_at='' AND role!='member' UNION ALL SELECT id,username,email,role,'invited',expires_at FROM user_invitations WHERE expires_at>? ORDER BY id LIMIT ? OFFSET ?`, cutoff, limit, offset)
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	defer rows.Close()
 	out := []auth.Account{}
 	for rows.Next() {
 		var a auth.Account
 		if e = rows.Scan(&a.ID, &a.Username, &a.Email, &a.Role, &a.Status, &a.ExpiresAt); e != nil {
-			return nil, e
+			return nil, 0, e
 		}
 		out = append(out, a)
 	}
-	return out, rows.Err()
+	return out, total, rows.Err()
 }
 func (s *Store) ChangePassword(ctx context.Context, id, old, next, keep string) error {
 	tx, e := s.db.BeginTx(ctx, nil)

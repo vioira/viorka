@@ -402,16 +402,16 @@ func TestSubscriptionNodeDeletionPermanentlyInvalidatesSelections(t *testing.T) 
 func TestSubscriptionCandidateCursor(t *testing.T) {
 	ctx := context.Background()
 	s, _ := publishedSubscriptionFixture(t)
-	candidates, cursor, err := s.SubscriptionCandidates(ctx, "admin", "", 1, "VLESS")
-	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "one" || cursor == "" {
-		t.Fatalf("initial candidates: %+v %q %v", candidates, cursor, err)
+	candidates, cursor, err := s.SubscriptionCandidates(ctx, "admin", 0, 1, "VLESS")
+	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "one" || cursor < 2 {
+		t.Fatalf("initial candidates: %+v %d %v", candidates, cursor, err)
 	}
-	candidates, cursor, err = s.SubscriptionCandidates(ctx, "admin", cursor, 1, "vless")
-	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "two" || cursor != "" {
-		t.Fatalf("next candidates: %+v %q %v", candidates, cursor, err)
+	candidates, cursor, err = s.SubscriptionCandidates(ctx, "admin", 1, 1, "vless")
+	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "two" || cursor != 2 {
+		t.Fatalf("next candidates: %+v %d %v", candidates, cursor, err)
 	}
-	candidates, cursor, err = s.SubscriptionCandidates(ctx, "admin", "", 1, "two")
-	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "two" || cursor != "" {
-		t.Fatalf("filtered candidates: %+v %q %v", candidates, cursor, err)
+	candidates, cursor, err = s.SubscriptionCandidates(ctx, "admin", 0, 1, "two")
+	if err != nil || len(candidates) != 1 || candidates[0].ServiceID != "two" || cursor != 1 {
+		t.Fatalf("filtered candidates: %+v %d %v", candidates, cursor, err)
 	}
 }

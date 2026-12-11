@@ -60,7 +60,7 @@ func TestRelayPublicProbeSubscriptionGate(t *testing.T) {
 		if want && err != nil || !want && !errors.Is(err, subscription.ErrNoServices) {
 			t.Fatalf("eligible=%v err=%v", want, err)
 		}
-		list, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "香港")
+		list, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "香港")
 		if err != nil || (len(list) == 1) != want {
 			t.Fatal("picker", list, err)
 		}

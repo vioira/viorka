@@ -24,7 +24,7 @@ type Invitation struct {
 type AccountRepository interface {
 	UpdateMemberAllocation(context.Context, string, string, MemberEdit) (MemberAllocation, error)
 	SetMemberDisabled(context.Context, string, string, int64, bool) error
-	Accounts(context.Context, int, string) ([]Account, error)
+	Accounts(context.Context, int, int) ([]Account, int, error)
 	ChangePassword(context.Context, string, string, string, string) error
 	LogoutAll(context.Context, string) error
 	Invite(context.Context, string, Account, string, time.Time) error
@@ -74,8 +74,8 @@ func (s *Service) ChangePassword(ctx context.Context, sess Session, current, nex
 	}
 	return s.repo.ChangePassword(ctx, u.ID, u.PasswordHash, string(hash), Hash(token))
 }
-func (s *Service) Accounts(ctx context.Context, limit int, after string) ([]Account, error) {
-	return s.repo.Accounts(ctx, limit, after)
+func (s *Service) Accounts(ctx context.Context, limit, offset int) ([]Account, int, error) {
+	return s.repo.Accounts(ctx, limit, offset)
 }
 func (s *Service) LogoutAll(ctx context.Context, id string) error {
 	return s.repo.LogoutAll(ctx, id)

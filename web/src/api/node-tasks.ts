@@ -58,14 +58,19 @@ export function parseTask(value: unknown, nodeId: string): NodeTask {
 export async function getNodeTask(node: string, id: string, signal?: AbortSignal) {
   return parseTask(await apiRequest(`/tasks/${encodeURIComponent(id)}`, { signal }), node);
 }
-export async function listNodeTasks(id: string, after = '', signal?: AbortSignal) {
-  const data = await apiRequest<{ items?: unknown }>(`/nodes/${id}/tasks`, {
-    query: { limit: 50, after },
+export async function listNodeTasks(
+  id: string,
+  pageIndex = 1,
+  signal?: AbortSignal,
+  pageSize = 50,
+) {
+  const data = await apiRequest<{ items?: unknown; total: number }>(`/nodes/${id}/tasks`, {
+    query: { pageIndex, pageSize },
     signal,
   });
   if (!data || !Array.isArray(data.items))
     throw new ApiError('任务列表格式无效，请刷新重试。', 'invalid-response');
-  return data.items.map((task) => parseTask(task, id));
+  return { items: data.items.map((task) => parseTask(task, id)), total: data.total };
 }
 export async function inspectNode(id: string, session: Session, key: string) {
   return parseTask(

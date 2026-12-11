@@ -217,7 +217,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 | 组件 / 目录 | 职责 |
 | --- | --- |
 | `data-table/` | 封装 `SortableDataTable`，统一首次骨架屏、刷新保旧行、空态/未知态切换与失败自动推送「重新加载」Toast |
-| `pagination/` | 统一游标/页码分页、±5 快跳、每页条数切换与加载期防重复点击 |
+| `pagination/` | 统一页码分页与总条数、±5 快跳、每页条数切换与加载期防重复点击 |
 | `empty-states/` | 封装 Arc `EmptyState`，接入 12 种浅/深主题 SVG 插画；`variant="unknown"` 不显示插画 |
 | `page-tabs.tsx` | 吸顶二级导航 `PageTabsList`，自动监听 `#panel-content` 与页面滚动切换吸顶视觉 |
 | `card-kit/` | 卡片列表交互辅助：`shouldHandleCardClick`、`EndpointCopyButton`、`CardGridSkeleton`、`LensStrip`（状态聚合条） |
@@ -344,8 +344,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - 顶部状态聚合概览优先复用 `card-kit/LensStrip`。
   - 当次级筛选条件 ≥ 2 项时，移动端应将次级筛选收纳至底部 `Drawer`，并在筛选触发按钮上显示当前生效筛选数。
 - **分页**：
-  - 优先复用共享 `Pagination`（支持游标翻页或页码 + 每页条数）。
-  - 仅在纯流式追加且无需回翻的历史/核对列表使用「加载更多」按钮；避免无限滚动。
+  - 分页列表统一使用共享 `Pagination` 展示总条数、页码和每页条数选择。切换每页条数回到首页，选项遵循接口上限。
 
 ### 6.3 表单、反馈、剪贴板与敏感凭据
 

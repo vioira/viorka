@@ -31,7 +31,7 @@ type Task struct {
 }
 type Repository interface {
 	Tasks(context.Context, string, int, string) ([]Task, error)
-	TaskPage(context.Context, int, string, string) (Page, error)
+	TaskPageFiltered(context.Context, int, int, string, TaskFilter) (Page, error)
 	TaskSummary(context.Context) (Summary, error)
 	CreateTask(context.Context, string, string, string) (Task, error)
 	Task(context.Context, string) (Task, error)
@@ -56,10 +56,10 @@ func (s *Service) List(ctx context.Context, node string, limit int, after string
 	return s.repo.Tasks(ctx, node, limit, after)
 }
 
-// Page uses an exclusive task ID cursor ordered by creation time and ID descending.
+// Page is ordered by creation time and ID descending.
 type Page struct {
-	Items      []Task `json:"items"`
-	NextCursor string `json:"next_cursor"`
+	Items []Task `json:"items"`
+	Total int    `json:"total"`
 }
 
 // Summary counts tasks created in [Since, Until]; Active spans all creation times.
@@ -81,10 +81,6 @@ type TaskFilter struct {
 	Query     string
 	Since     string
 	Until     string
-}
-
-type FilterRepository interface {
-	TaskPageFiltered(context.Context, int, string, string, TaskFilter) (Page, error)
 }
 
 func printableFilterText(v string, max int) bool {
@@ -134,12 +130,12 @@ func ValidateTaskFilter(f TaskFilter) (TaskFilter, error) {
 	return f, nil
 }
 
-func (s *Service) Page(ctx context.Context, limit int, after, state string) (Page, error) {
-	return s.PageFiltered(ctx, limit, after, state, TaskFilter{})
+func (s *Service) Page(ctx context.Context, limit, offset int, state string) (Page, error) {
+	return s.PageFiltered(ctx, limit, offset, state, TaskFilter{})
 }
 
-func (s *Service) PageFiltered(ctx context.Context, limit int, after, state string, f TaskFilter) (Page, error) {
-	if limit < 1 || limit > 100 || len(after) > 128 {
+func (s *Service) PageFiltered(ctx context.Context, limit, offset int, state string, f TaskFilter) (Page, error) {
+	if limit < 1 || limit > 100 || offset < 0 {
 		return Page{}, auth.ErrInvalid
 	}
 	switch state {
@@ -151,9 +147,6 @@ func (s *Service) PageFiltered(ctx context.Context, limit int, after, state stri
 	if err != nil {
 		return Page{}, err
 	}
-	if repo, ok := s.repo.(FilterRepository); ok {
-		return repo.TaskPageFiltered(ctx, limit, after, state, clean)
-	}
-	return s.repo.TaskPage(ctx, limit, after, state)
+	return s.repo.TaskPageFiltered(ctx, limit, offset, state, clean)
 }
 func (s *Service) Summary(ctx context.Context) (Summary, error) { return s.repo.TaskSummary(ctx) }

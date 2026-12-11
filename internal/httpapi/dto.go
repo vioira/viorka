@@ -57,6 +57,7 @@ type NodeListItem struct {
 }
 
 type NodesResponse struct {
+	Total int            `json:"total"`
 	Items []NodeListItem `json:"items"`
 }
 type ErrorResponse struct {
@@ -65,6 +66,7 @@ type ErrorResponse struct {
 }
 
 type NodeTasksResponse struct {
+	Total int            `json:"total"`
 	Items []TaskResponse `json:"items"`
 }
 

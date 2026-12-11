@@ -189,11 +189,11 @@ it('switches task pages without resubscribing the summary and ignores late frame
     old = vi.fn(),
     next = vi.fn();
   client.subscribeView('task_summary', {}, summary);
-  const remove = client.subscribeView('task_page', { state: 'all', after: '' }, old);
+  const remove = client.subscribeView('task_page', { state: 'all', pageIndex: 1 }, old);
   await Promise.resolve();
   const views = socket.sent.at(-1)?.views as Record<string, { generation: number }>;
   remove();
-  client.subscribeView('task_page', { state: 'queued', after: 'a' }, next);
+  client.subscribeView('task_page', { state: 'queued', pageIndex: 2 }, next);
   await Promise.resolve();
   const current = socket.sent.at(-1)?.views as typeof views;
   expect(current.task_summary).toEqual(views.task_summary);

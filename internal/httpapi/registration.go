@@ -1,19 +1,21 @@
 package httpapi
 
 import (
+	"net/http"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
-	"net/http"
-	"strconv"
 )
 
 type RegistrationTokenValueResponse struct {
 	Token string `json:"token"`
 }
 type RegistrationTokensResponse struct {
+	Total int                      `json:"total"`
 	Items []auth.RegistrationToken `json:"items"`
 }
 type RegistrationRecordsResponse struct {
+	Total int                       `json:"total"`
 	Items []auth.RegistrationRecord `json:"items"`
 }
 type RenameNodeRequest struct {
@@ -21,18 +23,6 @@ type RenameNodeRequest struct {
 	ExpectedName string `json:"expected_name" doc:"Previously read name; stale changes return 409"`
 }
 
-func registrationPage(r *http.Request) (int, string, error) {
-	limit := 50
-	var err error
-	if v := r.URL.Query().Get("limit"); v != "" {
-		limit, err = strconv.Atoi(v)
-	}
-	after := r.URL.Query().Get("after")
-	if err != nil || limit < 1 || limit > 100 || len(after) > 128 || len(r.PathValue("id")) > 128 {
-		return 0, "", auth.ErrInvalid
-	}
-	return limit, after, nil
-}
 func (a *api) registerRegistration(routes routeRegistry) {
 	routes.handle("POST /api/v1/node-registration-tokens", "createRegistrationToken", "admin", 201, auth.RegistrationOptions{}, auth.RegistrationSecret{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var v auth.RegistrationOptions
@@ -48,22 +38,22 @@ func (a *api) registerRegistration(routes routeRegistry) {
 		writeJSON(w, 201, result)
 	}))
 	routes.handle("GET /api/v1/node-registration-tokens", "listRegistrationTokens", "admin", 200, nil, RegistrationTokensResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit, after, err := registrationPage(r)
+		limit, offset, err := listPage(r, 50, 100)
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		items, err := a.Agents.RegistrationTokens(r.Context(), limit, after)
+		items, total, err := a.Agents.RegistrationTokens(r.Context(), limit, offset)
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		writeJSON(w, 200, RegistrationTokensResponse{Items: items})
+		writeJSON(w, 200, RegistrationTokensResponse{Items: items, Total: total})
 	}))
 	routes.handle("GET /api/v1/node-registration-tokens/{id}/secret", "getRegistrationTokenValue", "admin", 200, nil, RegistrationTokenValueResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		w.Header().Set("Cache-Control", "no-store")
-		if _, _, err := registrationPage(r); err != nil {
-			problem(w, err)
+		if len(r.PathValue("id")) > 128 || r.URL.RawQuery != "" {
+			problem(w, auth.ErrInvalid)
 			return
 		}
 		token, err := a.Agents.RegistrationTokenValue(r.Context(), r.PathValue("id"))
@@ -74,8 +64,8 @@ func (a *api) registerRegistration(routes routeRegistry) {
 		writeJSON(w, 200, RegistrationTokenValueResponse{Token: token})
 	}))
 	routes.handle("DELETE /api/v1/node-registration-tokens/{id}", "revokeRegistrationToken", "admin", 204, nil, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		if _, _, err := registrationPage(r); err != nil {
-			problem(w, err)
+		if len(r.PathValue("id")) > 128 || r.URL.RawQuery != "" {
+			problem(w, auth.ErrInvalid)
 			return
 		}
 		if err := a.Agents.RevokeRegistrationToken(r.Context(), s.User.ID, r.PathValue("id")); err != nil {
@@ -85,17 +75,21 @@ func (a *api) registerRegistration(routes routeRegistry) {
 		w.WriteHeader(204)
 	}))
 	routes.handle("GET /api/v1/node-registration-tokens/{id}/nodes", "listRegistrationRecords", "admin", 200, nil, RegistrationRecordsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit, after, err := registrationPage(r)
+		if len(r.PathValue("id")) > 128 {
+			problem(w, auth.ErrInvalid)
+			return
+		}
+		limit, offset, err := listPage(r, 50, 100)
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		items, err := a.Agents.RegistrationRecords(r.Context(), r.PathValue("id"), limit, after)
+		items, total, err := a.Agents.RegistrationRecords(r.Context(), r.PathValue("id"), limit, offset)
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		writeJSON(w, 200, RegistrationRecordsResponse{Items: items})
+		writeJSON(w, 200, RegistrationRecordsResponse{Items: items, Total: total})
 	}))
 	routes.handle("POST /api/v1/agents/register", "registerAgent", "", 201, auth.RegisterRequest{}, EnrollResponse{}, func(w http.ResponseWriter, r *http.Request) {
 		if !a.allow(w, r) {

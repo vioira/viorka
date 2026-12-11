@@ -71,16 +71,19 @@ export function registrationStatus(v: RegistrationToken, now: number): string {
   return '可注册';
 }
 export async function listRegistrationTokens(
-  after = '',
+  pageIndex = 1,
   signal?: AbortSignal,
-  limit = REGISTRATION_PAGE_SIZE,
-): Promise<RegistrationToken[]> {
-  const result = await apiRequest<{ items: unknown[] }>('/node-registration-tokens', {
-    query: { after, limit },
-    signal,
-  });
+  pageSize = REGISTRATION_PAGE_SIZE,
+): Promise<{ items: RegistrationToken[]; total: number }> {
+  const result = await apiRequest<{ items: unknown[]; total: number }>(
+    '/node-registration-tokens',
+    {
+      query: { pageIndex, pageSize },
+      signal,
+    },
+  );
   if (!result || !Array.isArray(result.items)) return invalid();
-  return result.items.map(parseToken);
+  return { items: result.items.map(parseToken), total: result.total };
 }
 export async function createRegistrationToken(
   session: Session,
@@ -112,26 +115,29 @@ export async function revokeRegistrationToken(session: Session, id: string): Pro
 }
 export async function listRegistrationRecords(
   id: string,
-  after = '',
+  pageIndex = 1,
   signal?: AbortSignal,
-  limit = REGISTRATION_PAGE_SIZE,
-): Promise<RegistrationRecord[]> {
-  const result = await apiRequest<{ items: unknown[] }>(
+  pageSize = REGISTRATION_PAGE_SIZE,
+): Promise<{ items: RegistrationRecord[]; total: number }> {
+  const result = await apiRequest<{ items: unknown[]; total: number }>(
     `/node-registration-tokens/${encodeURIComponent(id)}/nodes`,
-    { query: { after, limit }, signal },
+    { query: { pageIndex, pageSize }, signal },
   );
   if (!result || !Array.isArray(result.items)) return invalid();
-  return result.items.map((value) => {
-    if (!value || typeof value !== 'object') return invalid();
-    const v = value as RegistrationRecord;
-    if (
-      ['id', 'node_id', 'name', 'state', 'created_at'].some(
-        (key) => typeof (value as Record<string, unknown>)[key] !== 'string',
-      ) ||
-      !v.id ||
-      !Number.isFinite(Date.parse(v.created_at))
-    )
-      return invalid();
-    return v;
-  });
+  return {
+    total: result.total,
+    items: result.items.map((value) => {
+      if (!value || typeof value !== 'object') return invalid();
+      const v = value as RegistrationRecord;
+      if (
+        ['id', 'node_id', 'name', 'state', 'created_at'].some(
+          (key) => typeof (value as Record<string, unknown>)[key] !== 'string',
+        ) ||
+        !v.id ||
+        !Number.isFinite(Date.parse(v.created_at))
+      )
+        return invalid();
+      return v;
+    }),
+  };
 }

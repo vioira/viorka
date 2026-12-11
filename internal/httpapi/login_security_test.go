@@ -156,7 +156,7 @@ func TestPasskeyRegistrationAndSignedLogin(t *testing.T) {
 func TestSessionHistoryAccess(t *testing.T) {
 	f := setup(t, "viewer")
 	expectStatus(t, f.request("GET", "/api/v1/auth/sessions", nil, false), 401)
-	for _, q := range []string{"limit=0", "limit=101", "after=missing", "sort=id"} {
+	for _, q := range []string{"pageSize=0", "pageSize=101", "after=missing", "sort=id"} {
 		expectStatus(t, f.request("GET", "/api/v1/auth/sessions?"+q, nil, true), 400)
 	}
 	expectStatus(t, f.request("DELETE", "/api/v1/auth/sessions/other", nil, true), 404)

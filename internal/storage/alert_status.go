@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"sync"
 	"time"
 
@@ -47,12 +48,12 @@ func (s *Store) recordAlertReadings(node string, entries map[string]alerts.Readi
 		}
 	}
 }
-func (s *Store) AlertRuleStatus(ctx context.Context, id, after string) (alerts.StatusPage, error) {
+func (s *Store) AlertRuleStatus(ctx context.Context, id string, offset, limit int) (alerts.StatusPage, error) {
 	out := alerts.StatusPage{Items: []alerts.NodeStatus{}}
-	if len(after) > 128 {
+	if offset < 0 || limit < 1 || limit > 50 {
 		return out, auth.ErrInvalid
 	}
-	tx, e := s.db.BeginTx(ctx, nil)
+	tx, e := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if e != nil {
 		return out, e
 	}
@@ -71,12 +72,16 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id, after string) (alerts.S
 	if rule.ID == "" {
 		return out, auth.ErrNotFound
 	}
-	query := `SELECT n.id,n.name,n.state,coalesce(n.outage_since,''),coalesce(s.started_ms,0) FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE n.id>?`
-	args := []any{id, after}
+	columns := `SELECT n.id,n.name,n.state,coalesce(n.outage_since,''),coalesce(s.started_ms,0)`
+	query := ` FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE 1=1`
+	args := []any{id}
 	scope, selected := alertNodeScope(rule)
 	query += scope
 	args = append(args, selected...)
-	rows, e := tx.QueryContext(ctx, query+" ORDER BY n.id LIMIT 51", args...)
+	if e := tx.QueryRowContext(ctx, "SELECT count(*)"+query, args...).Scan(&out.Total); e != nil {
+		return out, e
+	}
+	rows, e := tx.QueryContext(ctx, columns+query+" ORDER BY n.id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if e != nil {
 		return out, e
 	}
@@ -90,10 +95,6 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id, after string) (alerts.S
 		var started int64
 		if e = rows.Scan(&item.ID, &item.Name, &state, &since, &started); e != nil {
 			return out, e
-		}
-		if len(out.Items) == 50 {
-			out.Next = out.Items[49].ID
-			break
 		}
 		item.Active = started > 0
 		item.State = "insufficient"

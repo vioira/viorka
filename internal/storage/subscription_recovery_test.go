@@ -89,17 +89,17 @@ func TestSubscriptionRecoveryPageLookahead(t *testing.T) {
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id, restored_at, state) VALUES ('sing', ?, 'pending'), ('xray', ?, 'pending')`, now(), now()); err != nil {
 		t.Fatal(err)
 	}
-	full, next, err := s.SubscriptionRecoveries(ctx, "admin", "", 2)
-	if err != nil || len(full) != 2 || full[0].EngineID != "sing" || full[1].EngineID != "xray" || next != "" {
-		t.Fatalf("exactly full page: %v, cursor %q, error %v", full, next, err)
+	full, next, err := s.SubscriptionRecoveries(ctx, "admin", 0, 2)
+	if err != nil || len(full) != 2 || full[0].EngineID != "sing" || full[1].EngineID != "xray" || next != 2 {
+		t.Fatalf("exactly full page: %v, total %d, error %v", full, next, err)
 	}
-	first, next, err := s.SubscriptionRecoveries(ctx, "admin", "", 1)
-	if err != nil || len(first) != 1 || first[0].EngineID != "sing" || next != "sing" {
-		t.Fatalf("page with lookahead: %v, cursor %q, error %v", first, next, err)
+	first, next, err := s.SubscriptionRecoveries(ctx, "admin", 0, 1)
+	if err != nil || len(first) != 1 || first[0].EngineID != "sing" || next != 2 {
+		t.Fatalf("page with lookahead: %v, total %d, error %v", first, next, err)
 	}
-	last, next, err := s.SubscriptionRecoveries(ctx, "admin", next, 1)
-	if err != nil || len(last) != 1 || last[0].EngineID != "xray" || next != "" {
-		t.Fatalf("final page: %v, cursor %q, error %v", last, next, err)
+	last, next, err := s.SubscriptionRecoveries(ctx, "admin", 1, 1)
+	if err != nil || len(last) != 1 || last[0].EngineID != "xray" || next != 2 {
+		t.Fatalf("final page: %v, total %d, error %v", last, next, err)
 	}
 }
 
@@ -134,7 +134,7 @@ func TestSubscriptionRecoveryMatchAndEndpointConfirmation(t *testing.T) {
 			if _, err := s.db.Exec(`UPDATE nodes SET domain=?,inventory_json=nullif(?,'') WHERE id='node'`, tc.domain, tc.inventory); err != nil {
 				t.Fatal(err)
 			}
-			items, _, err := s.SubscriptionRecoveries(ctx, "admin", "", 20)
+			items, _, err := s.SubscriptionRecoveries(ctx, "admin", 0, 20)
 			if err != nil || len(items) == 0 {
 				t.Fatalf("list recovery items: %+v %v", items, err)
 			}
@@ -261,7 +261,7 @@ func TestSubscriptionRecoveryShowsServicesPublishedAfterRestore(t *testing.T) {
 	if err = s.ConfirmSubscriptionEndpoint(ctx, "admin", "sing", "three", "example.net", 443, "example.net", 443, true); err != nil {
 		t.Fatal(err)
 	}
-	items, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+	items, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "")
 	if err != nil {
 		t.Fatal(err)
 	}

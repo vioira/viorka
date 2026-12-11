@@ -1,35 +1,23 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  type Cursor,
-  cursorForPage,
-  firstCursor,
-  hasUnknownPage,
-  pageWithLookahead,
-} from './cursor-page';
-import type { UrlCursor } from './use-url-cursor';
+import type { Page } from '@/api/pagination';
+import type { UrlPage } from './use-url-page';
 
-// These collection endpoints accept at most 100 rows per request. Reserve one for lookahead.
-export const cursorListPageSizes = [10, 20, 50];
-
-type Request = { cursor: Cursor; pageSize: number };
-type Result<T> = Request & { items: T[]; nextCursor: string };
-type Fetch<T> = (after: string, signal: AbortSignal, limit: number) => Promise<T>;
-type CursorSource<T> =
-  | { fetchItems: Fetch<T[]>; fetchPage?: never }
-  | { fetchPage: Fetch<{ items: T[]; nextCursor: string }>; fetchItems?: never };
-
-export function useCursorList<T extends { id: string }>({
+type Request = { pageIndex: number; pageSize: number };
+type Result<T> = Request & Page<T>;
+export function usePageList<T>({
   enabled,
-  fetchItems,
   fetchPage,
   defaultPageSize,
   errorMessage,
   urlPage,
-}: CursorSource<T> & {
+  debounceMs = 0,
+}: {
   enabled: boolean;
+  fetchPage: (index: number, signal: AbortSignal, size: number) => Promise<Page<T>>;
   defaultPageSize: number;
   errorMessage: string;
-  urlPage?: UrlCursor;
+  urlPage?: UrlPage;
+  debounceMs?: number;
 }) {
   const [result, setResult] = useState<Result<T>>();
   const [loading, setLoading] = useState(enabled);
@@ -40,11 +28,11 @@ export function useCursorList<T extends { id: string }>({
   const resetCompletion = useRef<((loaded: boolean) => void) | null>(null);
   const urlControlled = urlPage !== undefined;
   const lastRequest = useRef<Request | null>(null);
-  const routeCursor = urlPage?.cursor ?? firstCursor;
+  const routeIndex = urlPage?.pageIndex ?? 1;
   const routeSize = urlPage?.pageSize ?? defaultPageSize;
-  const cursor = result?.cursor ?? routeCursor;
+  const pageIndex = result?.pageIndex ?? routeIndex;
   const pageSize = result?.pageSize ?? routeSize;
-  const nextCursor = result?.nextCursor ?? '';
+  const total = result?.total ?? 0;
 
   const load = useCallback(
     async (request: Request): Promise<boolean> => {
@@ -56,12 +44,7 @@ export function useCursorList<T extends { id: string }>({
       setLoading(true);
       setError('');
       try {
-        const page = fetchPage
-          ? await fetchPage(request.cursor.after, controller.signal, request.pageSize)
-          : pageWithLookahead(
-              await fetchItems(request.cursor.after, controller.signal, request.pageSize + 1),
-              request.pageSize,
-            );
+        const page = await fetchPage(request.pageIndex, controller.signal, request.pageSize);
         if (controller.signal.aborted) return false;
         committed.current = request;
         setResult({ ...request, ...page });
@@ -77,26 +60,26 @@ export function useCursorList<T extends { id: string }>({
         }
       }
     },
-    [fetchItems, fetchPage, errorMessage],
+    [fetchPage, errorMessage],
   );
 
   const refresh = useCallback(
     async (fromFirst = false) => {
       const request = urlPage
-        ? { cursor: routeCursor, pageSize: routeSize }
-        : (committed.current ?? { cursor: firstCursor, pageSize: defaultPageSize });
-      if (fromFirst && urlPage && routeCursor.after) {
+        ? { pageIndex: routeIndex, pageSize: routeSize }
+        : (committed.current ?? { pageIndex: 1, pageSize: defaultPageSize });
+      if (fromFirst && urlPage && routeIndex > 1) {
         if (!live.current) return false;
         // A URL change starts the read below. Return that read's result to the mutation caller.
         return new Promise<boolean>((resolve) => {
           resetCompletion.current?.(false);
           resetCompletion.current = resolve;
-          urlPage.write(firstCursor);
+          urlPage.write(1);
         });
       }
-      return load({ ...request, cursor: fromFirst ? firstCursor : request.cursor });
+      return load({ ...request, pageIndex: fromFirst ? 1 : request.pageIndex });
     },
-    [defaultPageSize, load, routeCursor, routeSize, urlPage],
+    [defaultPageSize, load, routeIndex, routeSize, urlPage],
   );
   const retry = useCallback(() => {
     if (lastRequest.current) void load(lastRequest.current);
@@ -111,37 +94,41 @@ export function useCursorList<T extends { id: string }>({
     }
     live.current = true;
     const size = urlControlled ? routeSize : (committed.current?.pageSize ?? routeSize);
-    const pending = load({ cursor: routeCursor, pageSize: size });
-    if (finishReset) void pending.then((ok) => finishReset(ok && !routeCursor.after));
+    const start = () => {
+      const pending = load({ pageIndex: routeIndex, pageSize: size });
+      if (finishReset) void pending.then((ok) => finishReset(ok && routeIndex === 1));
+    };
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (debounceMs) {
+      setResult(undefined);
+      setLoading(true);
+      timer = setTimeout(start, debounceMs);
+    } else start();
     return () => {
+      clearTimeout(timer);
       live.current = false;
       active.current?.abort();
       active.current = null;
     };
-  }, [enabled, load, routeCursor, routeSize, urlControlled]);
+  }, [enabled, load, routeIndex, routeSize, urlControlled, debounceMs]);
 
   return {
     items: result?.items ?? [],
     loaded: result !== undefined,
     loading: loading || (enabled && result === undefined && !error),
     error,
-    page: cursor.history.length + 1,
-    hasNext: !!nextCursor,
-    hasPrevious: !!cursor.after,
-    onFirstPage: urlPage && hasUnknownPage(cursor) ? () => urlPage.write(firstCursor) : undefined,
+    total,
+    page: pageIndex,
+    hasPrevious: pageIndex > 1,
+    hasNext: pageIndex * pageSize < total,
     pageSize,
     goToPage: (page: number) => {
-      if (loading || active.current) return;
-      const target = cursorForPage(cursor, page, nextCursor);
-      if (target === cursor) return;
-      if (urlPage) urlPage.write(target, pageSize);
-      else void load({ cursor: target, pageSize });
+      if (urlPage) urlPage.write(page, pageSize);
+      else void load({ pageIndex: page, pageSize });
     },
     changePageSize: (size: number) => {
-      if (loading || active.current || size === pageSize || !cursorListPageSizes.includes(size))
-        return;
-      if (urlPage) urlPage.write(firstCursor, size);
-      else void load({ cursor: firstCursor, pageSize: size });
+      if (urlPage) urlPage.write(1, size);
+      else void load({ pageIndex: 1, pageSize: size });
     },
     refresh,
     retry,

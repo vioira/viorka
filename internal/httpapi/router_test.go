@@ -131,7 +131,7 @@ func TestAuthenticationBoundaries(t *testing.T) {
 		body         any
 		auth         bool
 		status       int
-	}{{"GET", "/healthz", nil, false, 200}, {"GET", "/readyz", nil, false, 200}, {"GET", "/api/v1/nodes", nil, false, 401}, {"GET", "/api/v1/nodes", nil, true, 200}, {"POST", "/api/v1/nodes", map[string]string{"name": "test", "kind": "nat"}, true, 403}, {"POST", "/api/v1/nodes/other/tasks", map[string]string{"operation": "node.inspect", "idempotency_key": "key"}, true, 403}, {"GET", "/api/v1/nodes?limit=101", nil, true, 400}} {
+	}{{"GET", "/healthz", nil, false, 200}, {"GET", "/readyz", nil, false, 200}, {"GET", "/api/v1/nodes", nil, false, 401}, {"GET", "/api/v1/nodes", nil, true, 200}, {"POST", "/api/v1/nodes", map[string]string{"name": "test", "kind": "nat"}, true, 403}, {"POST", "/api/v1/nodes/other/tasks", map[string]string{"operation": "node.inspect", "idempotency_key": "key"}, true, 403}, {"GET", "/api/v1/nodes?pageSize=101", nil, true, 400}} {
 		res := f.request(tc.method, tc.path, tc.body, tc.auth)
 		if res.StatusCode != tc.status {
 			t.Errorf("%s got %d: %s", tc.path, res.StatusCode, read(res))

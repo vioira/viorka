@@ -29,7 +29,7 @@ func TestSessionHistoryLifecycle(t *testing.T) {
 			t.Fatal(e)
 		}
 	}
-	records, e := s.SessionHistory(ctx, "admin", "first", "", 10)
+	records, _, e := s.SessionHistory(ctx, "admin", "first", 0, 10)
 	if e != nil || len(records) != 2 {
 		t.Fatal(records, e)
 	}
@@ -48,7 +48,7 @@ func TestSessionHistoryLifecycle(t *testing.T) {
 	if e = s.DeleteSession(ctx, "first"); e != nil {
 		t.Fatal(e)
 	}
-	records, e = s.SessionHistory(ctx, "admin", "", "", 10)
+	records, _, e = s.SessionHistory(ctx, "admin", "", 0, 10)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -57,11 +57,11 @@ func TestSessionHistoryLifecycle(t *testing.T) {
 			t.Fatal(r)
 		}
 	}
-	page, e := s.SessionHistory(ctx, "admin", "", "", 1)
+	page, _, e := s.SessionHistory(ctx, "admin", "", 0, 1)
 	if e != nil || len(page) != 1 {
 		t.Fatal(e)
 	}
-	next, e := s.SessionHistory(ctx, "admin", "", page[0].ID, 1)
+	next, _, e := s.SessionHistory(ctx, "admin", "", 1, 1)
 	if e != nil || len(next) != 1 || next[0].ID == page[0].ID {
 		t.Fatal(next, e)
 	}
@@ -75,7 +75,7 @@ func TestSessionHistoryLifecycle(t *testing.T) {
 	if e = s.SaveSession(ctx, "expired", v); e != nil {
 		t.Fatal(e)
 	}
-	records, e = s.SessionHistory(ctx, "admin", "", "", 10)
+	records, _, e = s.SessionHistory(ctx, "admin", "", 0, 10)
 	if e != nil {
 		t.Fatal(e)
 	}

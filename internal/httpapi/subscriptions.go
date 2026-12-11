@@ -8,7 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"net/url"
-	"slices"
+
 	"strconv"
 	"strings"
 	"unicode"
@@ -29,7 +29,7 @@ type subscriptionRepository interface {
 	FetchSubscription(context.Context, string, string, string, ...map[string]string) (subscription.Rendered, error)
 	PortalGrantLink(context.Context, string, string, string, string) (string, error)
 	MemberPortal(context.Context, string) (auth.MemberPortal, error)
-	SubscriptionRecoveries(context.Context, string, string, int) ([]subscription.RestoreStatus, string, error)
+	SubscriptionRecoveries(context.Context, string, int, int) ([]subscription.RestoreStatus, int, error)
 	SubscriptionRecovery(context.Context, string, string) (subscription.RestoreStatus, error)
 	AdoptSubscriptionRecovery(context.Context, string, string, string, bool) error
 	RevokeOrphanUser(context.Context, string, string, string, int64, bool) error
@@ -45,8 +45,8 @@ type SubscriptionRulesResponse struct {
 	Items []subscription.Rule `json:"items"`
 }
 type SubscriptionServicesResponse struct {
-	Items      []subscription.ServiceView `json:"items"`
-	NextCursor string                     `json:"next_cursor"`
+	Items []subscription.ServiceView `json:"items"`
+	Total int                        `json:"total"`
 }
 type SubscriptionAccessResponse struct {
 	Items []subscription.Access `json:"items"`
@@ -64,8 +64,8 @@ type SubscriptionRuleTestResponse struct {
 	Matched bool   `json:"matched"`
 }
 type SubscriptionRecoveriesResponse struct {
-	Items      []subscription.RestoreStatus `json:"items"`
-	NextCursor string                       `json:"next_cursor"`
+	Items []subscription.RestoreStatus `json:"items"`
+	Total int                          `json:"total"`
 }
 type SubscriptionRecoveryCheckRequest struct {
 	IdempotencyKey string `json:"idempotency_key" maxLength:"128"`
@@ -109,27 +109,6 @@ func subscriptionProblem(w http.ResponseWriter, err error) {
 	default:
 		problem(w, err)
 	}
-}
-
-func subscriptionPage(r *http.Request, maximum int, extras ...string) (int, string, error) {
-	limit := maximum
-	valuesByKey, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return 0, "", subscription.ErrInvalid
-	}
-	for key, values := range valuesByKey {
-		if (key != "limit" && key != "after" && !slices.Contains(extras, key)) || len(values) != 1 {
-			return 0, "", subscription.ErrInvalid
-		}
-	}
-	if value := valuesByKey.Get("limit"); value != "" {
-		limit, err = strconv.Atoi(value)
-	}
-	after := valuesByKey.Get("after")
-	if err != nil || limit < 1 || limit > maximum || len(after) > 512 {
-		return 0, "", subscription.ErrInvalid
-	}
-	return limit, after, nil
 }
 
 func subscriptionBrowserNavigation(r *http.Request) bool {
@@ -282,7 +261,7 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		w.WriteHeader(204)
 	}))
 	routes.handle("GET /api/v1/subscription-recovery", "listSubscriptionRecoveries", "operator", 200, nil, SubscriptionRecoveriesResponse{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
-		limit, after, err := subscriptionPage(r, 20)
+		limit, offset, err := listPage(r, 20, 20)
 		if err != nil {
 			subscriptionProblem(w, err)
 			return
@@ -291,12 +270,12 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		items, next, err := repo.SubscriptionRecoveries(r.Context(), sess.User.ID, after, limit)
+		items, total, err := repo.SubscriptionRecoveries(r.Context(), sess.User.ID, offset, limit)
 		if err != nil {
 			subscriptionProblem(w, err)
 			return
 		}
-		writeJSON(w, 200, SubscriptionRecoveriesResponse{Items: items, NextCursor: next})
+		writeJSON(w, 200, SubscriptionRecoveriesResponse{Items: items, Total: total})
 	}))
 	routes.handle("GET /api/v1/subscription-recovery/{id}", "getSubscriptionRecovery", "operator", 200, nil, subscription.RestoreStatus{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, sess auth.Session) {
 		repo, ok := repository(w)

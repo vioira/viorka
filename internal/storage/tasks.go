@@ -403,26 +403,16 @@ func escapeLikeTerm(raw string) string {
 	return "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(strings.ToLower(raw)) + "%"
 }
 
-func (s *Store) TaskPage(ctx context.Context, limit int, after, state string) (scheduler.Page, error) {
-	return s.TaskPageFiltered(ctx, limit, after, state, scheduler.TaskFilter{})
+func (s *Store) TaskPage(ctx context.Context, limit, offset int, state string) (scheduler.Page, error) {
+	return s.TaskPageFiltered(ctx, limit, offset, state, scheduler.TaskFilter{})
 }
 
-func (s *Store) TaskPageFiltered(ctx context.Context, limit int, after, state string, f scheduler.TaskFilter) (scheduler.Page, error) {
+func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state string, f scheduler.TaskFilter) (scheduler.Page, error) {
 	clean, err := scheduler.ValidateTaskFilter(f)
 	if err != nil {
 		return scheduler.Page{}, err
 	}
-	var created string
-	if after != "" {
-		err := s.reader().QueryRowContext(ctx, `SELECT created_at FROM tasks WHERE id=?`, after).Scan(&created)
-		if errors.Is(err, sql.ErrNoRows) {
-			return scheduler.Page{}, auth.ErrInvalid
-		}
-		if err != nil {
-			return scheduler.Page{}, err
-		}
-	}
-	query := `SELECT ` + taskColumns + ` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE 1=1`
+	query := ` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE 1=1`
 	var args []any
 	if state != "all" {
 		query += " AND t.state=?"
@@ -448,16 +438,21 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit int, after, state st
 		query += " AND t.created_at<=?"
 		args = append(args, clean.Until)
 	}
-	if after != "" {
-		query += " AND (t.created_at,t.id)<(?,?)"
-		args = append(args, created, after)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return scheduler.Page{}, err
 	}
-	rows, err := s.reader().QueryContext(ctx, query+" ORDER BY t.created_at DESC,t.id DESC LIMIT ?", append(args, limit+1)...)
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, args...).Scan(&total); err != nil {
+		return scheduler.Page{}, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+query+" ORDER BY t.created_at DESC,t.id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
 		return scheduler.Page{}, err
 	}
 	defer rows.Close()
-	page := scheduler.Page{Items: []scheduler.Task{}}
+	page := scheduler.Page{Total: total, Items: []scheduler.Task{}}
 	for rows.Next() {
 		task, err := scanTask(rows)
 		if err != nil {
@@ -467,10 +462,6 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit int, after, state st
 	}
 	if err := rows.Err(); err != nil {
 		return scheduler.Page{}, err
-	}
-	if len(page.Items) > limit {
-		page.Items = page.Items[:limit]
-		page.NextCursor = page.Items[limit-1].ID
 	}
 	return page, nil
 }

@@ -12,9 +12,9 @@ import { type LensItem, LensStrip } from '@/components/card-kit';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
-import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
-import { useUrlCursor } from '@/hooks/use-url-cursor';
+import { useUrlPage } from '@/hooks/use-url-page';
 import InviteUser from './components/InviteUser';
 import LocalTimestamp from './components/LocalTimestamp';
 import MemberDetailDrawer from './components/MemberDetailDrawer';
@@ -25,17 +25,17 @@ export default function UsersPage() {
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
   const isAdmin = session.user.role === 'admin';
-  const urlPage = useUrlCursor(50, cursorListPageSizes);
+  const urlPage = useUrlPage(50);
 
-  const fetchItems = useCallback(
-    async (after: string, signal: AbortSignal, limit: number) =>
-      (await listUsers(after, signal, limit)).items,
+  const fetchPage = useCallback(
+    async (pageIndex: number, signal: AbortSignal, limit: number) =>
+      listUsers(pageIndex, signal, limit),
     [],
   );
 
-  const accounts = useCursorList({
+  const accounts = usePageList({
     enabled: isAdmin,
-    fetchItems,
+    fetchPage,
     defaultPageSize: 50,
     errorMessage: '无法读取团队成员列表，请稍后重试。',
     urlPage,
@@ -92,7 +92,7 @@ export default function UsersPage() {
 
   const clearFilters = useCallback(() => {
     setQuery('');
-    urlPage.write(urlPage.cursor, urlPage.pageSize, { lens: null, q: null });
+    urlPage.write(urlPage.pageIndex, urlPage.pageSize, { lens: null, q: null });
   }, [setQuery, urlPage]);
 
   const handleManualRefresh = useCallback(async () => {
@@ -259,8 +259,7 @@ export default function UsersPage() {
       >
         {accounts.loaded && isMultiPage && (
           <p className="mb-3 text-(length:--text-xs) text-text-secondary tabular-nums">
-            {accounts.onFirstPage ? '正在浏览游标所在页' : `当前展示第 ${accounts.page} 页记录`}
-            ，顶部计数与搜索筛选仅作用于当前页。
+            顶部计数与搜索筛选仅作用于当前页。
           </p>
         )}
         <DataTable
@@ -285,20 +284,16 @@ export default function UsersPage() {
             ) : undefined,
           }}
         />
-        {accounts.loaded && (accounts.items.length > 0 || accounts.hasPrevious) && (
+        {accounts.loaded && (
           <div className="mt-4">
             <Pagination
               label="用户分页"
               page={accounts.page}
-              onFirstPage={accounts.onFirstPage}
-              hasNext={accounts.hasNext}
+              total={accounts.total}
               busy={accounts.loading}
               onPageChange={accounts.goToPage}
-              pageSize={{
-                value: accounts.pageSize,
-                options: cursorListPageSizes,
-                onChange: accounts.changePageSize,
-              }}
+              pageSize={accounts.pageSize}
+              onPageSizeChange={accounts.changePageSize}
             />
           </div>
         )}

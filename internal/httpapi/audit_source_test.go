@@ -53,7 +53,7 @@ func TestAuditRequestSource(t *testing.T) {
 				if w.Code != operation.status {
 					t.Fatalf("%s: %d %s", operation.path, w.Code, w.Body.String())
 				}
-				rows, err := f.store.AuditLogs(context.Background(), 100, "", "all")
+				rows, _, err := f.store.AuditLogs(context.Background(), 100, 0, "all")
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -3,15 +3,15 @@ import { listRelays } from './relays';
 
 afterEach(() => vi.unstubAllGlobals());
 
-it('omits the empty first-page cursor and sends the returned cursor for the next page', async () => {
+it('requests successive numbered pages', async () => {
   vi.stubGlobal('location', { origin: 'http://localhost' });
-  const cursors: (string | null)[] = [];
+  const pages: (string | null)[] = [];
   vi.stubGlobal('fetch', async (request: Request) => {
-    cursors.push(new URL(request.url).searchParams.get('after'));
-    return Response.json({ items: [], next_cursor: 'relay-50' });
+    pages.push(new URL(request.url).searchParams.get('pageIndex'));
+    return Response.json({ items: [], total: 51 });
   });
   const signal = new AbortController().signal;
-  const page = await listRelays(undefined, undefined, '', signal);
-  await listRelays(undefined, undefined, page.next_cursor, signal);
-  expect(cursors).toEqual([null, 'relay-50']);
+  await listRelays(undefined, undefined, 1, signal);
+  await listRelays(undefined, undefined, 2, signal);
+  expect(pages).toEqual(['1', '2']);
 });

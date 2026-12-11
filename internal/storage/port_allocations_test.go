@@ -26,7 +26,7 @@ func TestPortAllocationRangeAndPermissions(t *testing.T) {
 	if _, err = s.SavePortAllocations(ctx, "admin", "other", "", input); !errors.Is(err, proxy.ErrRelayMapping) {
 		t.Fatal(err)
 	}
-	page, err := s.PortAllocations(ctx, "admin", "other", "", 100, false)
+	page, err := s.PortAllocations(ctx, "admin", "other", 0, 100, false)
 	if err != nil || len(page.Items) != 0 {
 		t.Fatal("partial import", page, err)
 	}
@@ -40,11 +40,11 @@ func TestPortAllocationRangeAndPermissions(t *testing.T) {
 	if err != nil || len(items) != 3 || items[1].PublicHost != "edge.example" || items[1].PrivatePort != 30001 {
 		t.Fatal(items, err)
 	}
-	page, err = s.PortAllocations(ctx, "admin", "node", "", 1, false)
-	if err != nil || len(page.Items) != 1 || page.NextCursor == "" {
+	page, err = s.PortAllocations(ctx, "admin", "node", 0, 1, false)
+	if err != nil || len(page.Items) != 1 || page.Total < 2 {
 		t.Fatal("pagination", page, err)
 	}
-	if _, err = s.PortAllocations(ctx, "operator", "node", "", 100, true); !errors.Is(err, proxy.ErrForbidden) {
+	if _, err = s.PortAllocations(ctx, "operator", "node", 0, 100, true); !errors.Is(err, proxy.ErrForbidden) {
 		t.Fatal("ungranted list", err)
 	}
 	if err = s.SetEngineGrant(ctx, "admin", "node", proxy.Grant{UserID: "operator", CanManage: true}); err != nil {
@@ -53,7 +53,7 @@ func TestPortAllocationRangeAndPermissions(t *testing.T) {
 	if _, err = s.db.Exec(`INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES('node','sing','svc','::',30000,'udp')`); err != nil {
 		t.Fatal(err)
 	}
-	page, err = s.PortAllocations(ctx, "operator", "node", "", 100, true)
+	page, err = s.PortAllocations(ctx, "operator", "node", 0, 100, true)
 	if err != nil || len(page.Items) != 2 {
 		t.Fatal("reserved wildcard returned", page, err)
 	}

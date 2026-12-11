@@ -22,10 +22,10 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
-import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
 import { useOpenListItem } from '@/hooks/use-list-return';
+import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
-import { useUrlCursor } from '@/hooks/use-url-cursor';
+import { useUrlPage } from '@/hooks/use-url-page';
 
 import PresetInspectorDrawer from './components/PresetInspectorDrawer';
 
@@ -64,17 +64,17 @@ export default function ProtocolPresetsPage() {
   const [copyName, setCopyName] = useState('');
   const [saving, setSaving] = useState(false);
   const focusRef = useRef<HTMLElement | null>(null);
-  const urlPage = useUrlCursor(50, cursorListPageSizes);
+  const urlPage = useUrlPage(50);
 
-  const fetchItems = useCallback(
-    async (after: string, signal: AbortSignal, limit: number) =>
-      (await listProtocolPresets(after, signal, limit)).items,
+  const fetchPage = useCallback(
+    async (pageIndex: number, signal: AbortSignal, limit: number) =>
+      listProtocolPresets(pageIndex, signal, limit),
     [],
   );
-  const list = useCursorList({
+  const list = usePageList({
     enabled: true,
     defaultPageSize: 50,
-    fetchItems,
+    fetchPage,
     errorMessage: '请刷新列表重试。',
     urlPage,
   });
@@ -379,19 +379,15 @@ export default function ProtocolPresetsPage() {
           </div>
         )}
 
-        {(list.hasNext || list.hasPrevious) && (
+        {list.loaded && (
           <Pagination
             label="协议配置分页"
             page={list.page}
-            onFirstPage={list.onFirstPage}
-            hasNext={list.hasNext}
+            total={list.total}
             onPageChange={list.goToPage}
             busy={list.loading}
-            pageSize={{
-              value: list.pageSize,
-              options: cursorListPageSizes,
-              onChange: list.changePageSize,
-            }}
+            pageSize={list.pageSize}
+            onPageSizeChange={list.changePageSize}
           />
         )}
       </section>

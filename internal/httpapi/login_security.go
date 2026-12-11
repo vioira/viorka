@@ -7,7 +7,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
-	"strconv"
+
 	"strings"
 
 	"github.com/go-webauthn/webauthn/protocol"
@@ -38,8 +38,8 @@ type PasskeyListResponse struct {
 	Items []auth.Passkey `json:"items"`
 }
 type SessionHistoryResponse struct {
-	Items      []auth.SessionRecord `json:"items"`
-	NextCursor string               `json:"next_cursor"`
+	Items []auth.SessionRecord `json:"items"`
+	Total int                  `json:"total"`
 }
 
 func (a *api) requestIP(r *http.Request) string {
@@ -91,29 +91,13 @@ func (a *api) registerLoginSecurity(routes routeRegistry) {
 	routes.handle("POST /api/v1/auth/access/verify", "verifyAccess", "", 204, AccessVerification{}, nil, a.verifyAccess)
 	routes.handle("GET /api/v1/auth/login/options", "loginOptions", "", 200, nil, LoginOptions{}, a.loginOptions)
 	routes.handle("GET /api/v1/auth/sessions", "listSessions", "viewer", 200, nil, SessionHistoryResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit := 20
-		q := r.URL.Query()
-		for k, v := range q {
-			if (k != "limit" && k != "after") || len(v) != 1 {
-				problem(w, auth.ErrInvalid)
-				return
-			}
-		}
-		if q.Has("limit") {
-			n, e := strconv.Atoi(q.Get("limit"))
-			if e != nil || n < 1 || n > 100 {
-				problem(w, auth.ErrInvalid)
-				return
-			}
-			limit = n
-		}
-		after := q.Get("after")
-		if len(after) > 64 {
-			problem(w, auth.ErrInvalid)
+		limit, offset, err := listPage(r, 20, 100)
+		if err != nil {
+			problem(w, err)
 			return
 		}
 		c, _ := r.Cookie("viorka_session")
-		items, e := a.Auth.SessionHistory(r.Context(), s.User.ID, c.Value, after, limit)
+		items, total, e := a.Auth.SessionHistory(r.Context(), s.User.ID, c.Value, offset, limit)
 		if e != nil {
 			problem(w, e)
 			return
@@ -125,10 +109,7 @@ func (a *api) registerLoginSecurity(routes routeRegistry) {
 			items[i].FirstLocation = a.ipLocation(items[i].FirstIP)
 			items[i].LatestLocation = a.ipLocation(items[i].LatestIP)
 		}
-		out := SessionHistoryResponse{Items: items}
-		if len(items) == limit {
-			out.NextCursor = items[len(items)-1].ID
-		}
+		out := SessionHistoryResponse{Items: items, Total: total}
 		writeJSON(w, 200, out)
 	}))
 	routes.handle("DELETE /api/v1/auth/sessions/{id}", "revokeSession", "viewer", 204, nil, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {

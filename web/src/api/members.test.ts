@@ -24,25 +24,25 @@ const session = {
 beforeEach(() => vi.stubGlobal('location', { origin: 'http://localhost' }));
 afterEach(() => vi.unstubAllGlobals());
 
-it('sends search and filter together with the opaque member cursor', async () => {
-  const page = { items: [], counts: { all: 230 }, next_cursor: 'new+cursor' };
+it('sends search and filter together with the member page index', async () => {
+  const page = { items: [], counts: { all: 230 }, total: 40 };
   const fetch = vi.fn(async (request: Request) => {
     const url = new URL(request.url);
     expect(url.pathname).toBe('/api/v1/members');
     expect(Object.fromEntries(url.searchParams)).toEqual({
       q: 'older member',
       status: 'attention',
-      after: 'opaque+cursor',
-      limit: '20',
+      pageIndex: '2',
+      pageSize: '20',
     });
     return Response.json(page);
   });
   vi.stubGlobal('fetch', fetch);
 
   const controller = new AbortController();
-  await expect(
-    listMembers('older member', 'attention', 'opaque+cursor', 20, controller.signal),
-  ).resolves.toEqual(page);
+  await expect(listMembers('older member', 'attention', 2, 20, controller.signal)).resolves.toEqual(
+    page,
+  );
   expect(fetch).toHaveBeenCalledOnce();
 });
 
@@ -130,12 +130,12 @@ it('sends member tag filters and executes tag CRUD and batch endpoints with CSRF
   vi.stubGlobal('fetch', async (request: Request) => {
     requests.push(request.clone());
     if (request.method === 'DELETE') return new Response(null, { status: 204 });
-    return Response.json({ items: [], updated_count: 2 });
+    return Response.json({ items: [], total: 0, updated_count: 2 });
   });
 
   const signal = new AbortController().signal;
-  await listMembers('', 'all', '', 20, signal, { tagIds: ['t1', 't2'], tagMode: 'all' });
-  await listMembers('', 'all', '', 20, signal, { untagged: true });
+  await listMembers('', 'all', 1, 20, signal, { tagIds: ['t1', 't2'], tagMode: 'all' });
+  await listMembers('', 'all', 1, 20, signal, { untagged: true });
   await listMemberTags(signal);
   await createMemberTag(session, { name: 'VIP', tone: 'info' });
   await updateMemberTag(session, 't1', { name: '核心', tone: 'success' });
@@ -151,11 +151,13 @@ it('sends member tag filters and executes tag CRUD and batch endpoints with CSRF
   expect(Object.fromEntries(urls[0].searchParams)).toEqual({
     tags: 't1,t2',
     tag_mode: 'all',
-    limit: '20',
+    pageIndex: '1',
+    pageSize: '20',
   });
   expect(Object.fromEntries(urls[1].searchParams)).toEqual({
     untagged: 'true',
-    limit: '20',
+    pageIndex: '1',
+    pageSize: '20',
   });
   expect(
     requests

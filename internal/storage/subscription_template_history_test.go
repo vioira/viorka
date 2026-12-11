@@ -28,11 +28,11 @@ func TestSubscriptionTemplateImpactAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page, err := s.SubscriptionTemplateImpact(ctx, "admin", "mihomo", "", 1)
-	if err != nil || len(page.Items) != 1 || page.Items[0].ID != sub.ID || page.NextCursor != "" {
+	page, err := s.SubscriptionTemplateImpact(ctx, "admin", "mihomo", 0, 1)
+	if err != nil || len(page.Items) != 1 || page.Items[0].ID != sub.ID || page.Total != 1 {
 		t.Fatalf("wrong impact: %+v %v", page, err)
 	}
-	if _, err = s.SubscriptionTemplateImpact(ctx, "operator", "mihomo", "", 1); !errors.Is(err, subscription.ErrForbidden) {
+	if _, err = s.SubscriptionTemplateImpact(ctx, "operator", "mihomo", 0, 1); !errors.Is(err, subscription.ErrForbidden) {
 		t.Fatal("impact visible to operator", err)
 	}
 	current, err := adminTemplate(ctx, s.db, "admin", "mihomo")

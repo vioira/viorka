@@ -5,8 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"net/url"
-	"strconv"
+
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -56,27 +55,20 @@ func certificateProblem(w http.ResponseWriter, err error) {
 	fail(w, status, string(e), e.Message())
 }
 func certificateFilters(r *http.Request) (proxy.ListCertificatesParams, error) {
-	f := proxy.ListCertificatesParams{Limit: 50}
-	q, err := url.ParseQuery(r.URL.RawQuery)
+	limit, offset, err := listPage(r, 50, 100, "source", "status", "query", "node_id", "sni")
+	f := proxy.ListCertificatesParams{Limit: limit, Offset: offset}
 	if err != nil {
-		return f, auth.ErrInvalid
+		return f, err
 	}
+	q := r.URL.Query()
 	for k, v := range q {
 		if len(v) != 1 {
 			return f, auth.ErrInvalid
 		}
 		value := v[0]
 		switch k {
-		case "limit":
-			f.Limit, err = strconv.ParseInt(value, 10, 64)
-			if err != nil || f.Limit < 1 || f.Limit > 100 {
-				return f, auth.ErrInvalid
-			}
-		case "after":
-			if len(value) > 128 {
-				return f, auth.ErrInvalid
-			}
-			f.After = value
+		case "pageSize", "pageIndex":
+			continue
 		case "source":
 			if value != "" && value != "manual" && value != "directory" {
 				return f, auth.ErrInvalid

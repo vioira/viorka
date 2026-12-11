@@ -5,6 +5,7 @@ import { listRelayLandings } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { SearchField } from '@/components/arc/search-field/search-field';
+import Pagination from '@/components/pagination';
 import { endpointText } from '@/components/proxy/relay-meta';
 import { useSubscriptionPages } from '@/views/subscriptions/components/useSubscriptionPages';
 
@@ -23,10 +24,11 @@ export default function RelayLandingPicker({
 }) {
   const [query, setQuery] = useState('');
   const request = useCallback(
-    (after: string, signal: AbortSignal) => listRelayLandings(after, query, signal),
+    (index: number, signal: AbortSignal, size: number) =>
+      listRelayLandings(index, query, signal, size),
     [query],
   );
-  const page = useSubscriptionPages(query, request, 'relay-landing-list', '未能读取可用落地服务');
+  const page = useSubscriptionPages(request, 'relay-landing-list', '未能读取可用落地服务');
   const items = page.items ?? [];
   const selectedKey = engine && service ? `${engine}/${service}` : '';
   const selectedInList = items.some((s) => `${s.engine_id}/${s.service_id}` === selectedKey);
@@ -139,17 +141,14 @@ export default function RelayLandingPicker({
         </div>
       )}
 
-      {page.cursor && (
-        <Button
-          variant="secondary"
-          type="button"
-          size="sm"
-          disabled={page.loading}
-          loading={page.loading}
-          onClick={() => void page.load(page.cursor)}
-        >
-          加载更多落地服务
-        </Button>
+      {page.items && (
+        <Pagination
+          label="候选服务分页"
+          {...page.paging}
+          total={page.total}
+          busy={page.loading}
+          maxPageSize={20}
+        />
       )}
     </div>
   );

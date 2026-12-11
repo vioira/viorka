@@ -233,8 +233,8 @@ type UpdateCertificateScannerRequest struct {
 }
 
 type ListCertificatesParams struct {
-	Limit  int64  `json:"limit,omitempty"`
-	After  string `json:"after,omitempty"`
+	Limit  int
+	Offset int
 	Source string `json:"source,omitempty"`
 	Status string `json:"status,omitempty"`
 	Query  string `json:"query,omitempty"`
@@ -243,8 +243,8 @@ type ListCertificatesParams struct {
 }
 
 type CertificateList struct {
-	Items      []CertificateSummary `json:"items"`
-	NextCursor string               `json:"next_cursor"`
+	Items []CertificateSummary `json:"items"`
+	Total int                  `json:"total"`
 }
 type CertificateGrants struct {
 	NodeIDs []string `json:"node_ids"`

@@ -72,8 +72,8 @@ with tempfile.TemporaryDirectory(prefix='viorka-agent-connection-') as directory
         task=api(f"/api/v1/nodes/{node['id']}/tasks",'POST',body)
         result=wait_for(lambda: (v if (v:=api('/api/v1/tasks/'+task['id']))['state']=='succeeded' else None))
         assert result['result']['inspection']['hostname']
-        page=api('/api/v1/tasks?state=succeeded&limit=1')
-        assert page['items'][0]['id']==task['id'] and page['next_cursor']==''
+        page=api('/api/v1/tasks?state=succeeded&pageSize=1&pageIndex=1')
+        assert page['items'][0]['id']==task['id'] and page['total']==1
         assert page['items'][0]['node_name']=='NAT outbound test'
         assert page['items'][0]['created_at'] and page['items'][0]['updated_at']
         assert page['items'][0]['attempt']==1 and page['items'][0]['max_attempts']==3

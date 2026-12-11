@@ -33,19 +33,20 @@ describe('certificates api client', () => {
     let seenUrl: URL | undefined;
     vi.stubGlobal('fetch', async (request: Request) => {
       seenUrl = new URL(request.url);
-      return Response.json({ items: [], next_cursor: '' });
+      return Response.json({ items: [], total: 1 });
     });
 
     await listCertificates({
       node_id: 'node-hk-01',
       sni: 'hy2.edge.example.com',
       source: 'directory',
-      limit: 100,
+      pageSize: 100,
     });
 
     expect(seenUrl?.pathname).toBe('/api/v1/certificates');
     expect(Object.fromEntries(seenUrl?.searchParams ?? [])).toEqual({
-      limit: '100',
+      pageSize: '100',
+      pageIndex: '1',
       source: 'directory',
       node_id: 'node-hk-01',
       sni: 'hy2.edge.example.com',
@@ -195,12 +196,12 @@ describe('certificates api client', () => {
 
 it('routes certificate metadata over the browser socket and keeps PEM on REST', async () => {
   const { installApiTransport } = await import('./client');
-  const rpc = vi.fn(async () => ({}));
+  const rpc = vi.fn(async () => ({ items: [], total: 0 }));
   const restore = installApiTransport(rpc);
   const http = vi.fn(async () => Response.json({}));
   vi.stubGlobal('fetch', http);
   try {
-    await listCertificates({ query: 'edge', source: 'manual', after: 'cert_1' });
+    await listCertificates({ query: 'edge', source: 'manual', pageIndex: 2 });
     await getCertificateScanner();
     await getCertificate('cert_2');
     await reconcileCertificateNode('cert_2', 'node-2', session, true);
@@ -230,7 +231,7 @@ it('routes certificate metadata over the browser socket and keeps PEM on REST', 
     expect(rpc).toHaveBeenCalledWith(
       'listCertificates',
       expect.objectContaining({
-        query: { query: 'edge', source: 'manual', after: 'cert_1', limit: '50' },
+        query: { query: 'edge', source: 'manual', pageIndex: '2', pageSize: '50' },
       }),
       expect.anything(),
     );

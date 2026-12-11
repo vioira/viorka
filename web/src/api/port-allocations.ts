@@ -16,13 +16,19 @@ export interface PortAllocation extends PortMapping {
 }
 export interface PortAllocationPage {
   items: PortAllocation[];
-  next_cursor: string;
+  total: number;
 }
 const collection = (node: string) => `/nodes/${encodeURIComponent(node)}/port-allocations`;
-export const listPorts = (node: string, available: boolean, after: string, signal: AbortSignal) =>
+export const listPorts = (
+  node: string,
+  available: boolean,
+  pageIndex: number,
+  signal: AbortSignal,
+  pageSize = 100,
+) =>
   apiRequest<PortAllocationPage>(
     available ? `/nodes/${encodeURIComponent(node)}/available-ports` : collection(node),
-    { signal, query: { after, limit: 100 } },
+    { signal, query: { pageIndex, pageSize } },
   );
 export function savePorts(
   node: string,
@@ -32,7 +38,7 @@ export function savePorts(
   csrfToken: string,
 ) {
   if (count > 1)
-    return apiRequest<PortAllocationPage>(`${collection(node)}/import`, {
+    return apiRequest<{ items: PortAllocation[] }>(`${collection(node)}/import`, {
       method: 'POST',
       json: { ...value, count },
       csrfToken,

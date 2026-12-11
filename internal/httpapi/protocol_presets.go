@@ -6,7 +6,6 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"net/http"
-	"strconv"
 )
 
 type CopyPresetRequest struct {
@@ -15,15 +14,15 @@ type CopyPresetRequest struct {
 type presetRepository interface {
 	CopyProtocolPreset(context.Context, string, string, string) (proxy.Preset, error)
 	DeleteProtocolPreset(context.Context, string, string) error
-	ProtocolPresets(context.Context, string, string, int) ([]proxy.Preset, error)
+	ProtocolPresets(context.Context, string, int, int) ([]proxy.Preset, int, error)
 	CreateProtocolPreset(context.Context, string, proxy.PresetConfig) (proxy.Preset, error)
 	ProtocolPreset(context.Context, string, string) (proxy.PresetDetail, error)
 	PreviewProtocolPreset(context.Context, string, string, proxy.PresetEdit) (proxy.PresetPreview, error)
 	UpdateProtocolPreset(context.Context, string, string, proxy.PresetEdit) (proxy.PresetDetail, error)
 }
 type ProtocolPresetsResponse struct {
-	Items      []proxy.Preset `json:"items"`
-	NextCursor string         `json:"next_cursor"`
+	Items []proxy.Preset `json:"items"`
+	Total int            `json:"total"`
 }
 
 func (a *api) registerProtocolPresets(routes routeRegistry) {
@@ -104,20 +103,9 @@ func (a *api) registerProtocolPresets(routes routeRegistry) {
 		writeJSON(w, 200, p)
 	}))
 	routes.handle("GET /api/v1/protocol-presets", "listProtocolPresets", "viewer", 200, nil, ProtocolPresetsResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit := 50
-		var err error
-		for key, values := range r.URL.Query() {
-			if (key != "limit" && key != "after") || len(values) != 1 {
-				presetProblem(w, proxy.ErrInvalid)
-				return
-			}
-		}
-		if v := r.URL.Query().Get("limit"); v != "" {
-			limit, err = strconv.Atoi(v)
-		}
-		after := r.URL.Query().Get("after")
-		if err != nil || limit < 1 || limit > 100 || len(after) > 128 {
-			presetProblem(w, proxy.ErrInvalid)
+		limit, offset, err := listPage(r, 50, 100)
+		if err != nil {
+			problem(w, err)
 			return
 		}
 		repo, ok := a.Nodes.(presetRepository)
@@ -125,15 +113,12 @@ func (a *api) registerProtocolPresets(routes routeRegistry) {
 			presetProblem(w, proxy.ErrUnavailable)
 			return
 		}
-		items, err := repo.ProtocolPresets(r.Context(), s.User.ID, after, limit)
+		items, total, err := repo.ProtocolPresets(r.Context(), s.User.ID, offset, limit)
 		if err != nil {
 			presetProblem(w, err)
 			return
 		}
-		response := ProtocolPresetsResponse{Items: items}
-		if len(items) == limit {
-			response.NextCursor = items[len(items)-1].ID
-		}
+		response := ProtocolPresetsResponse{Items: items, Total: total}
 		writeJSON(w, 200, response)
 	}))
 	routes.handle("POST /api/v1/protocol-presets", "createProtocolPreset", "operator", 201, proxy.PresetConfig{}, proxy.Preset{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, s auth.Session) {

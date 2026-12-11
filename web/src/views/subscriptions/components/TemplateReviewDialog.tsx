@@ -12,6 +12,8 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import Pagination from '@/components/pagination';
+import { useLocalPage } from '@/hooks/use-local-page';
 import { useDialogFocus } from './useDialogFocus';
 
 export function templateParams(query: string): Record<string, string> {
@@ -116,39 +118,40 @@ export default function TemplateReviewDialog({
   const { toast } = useToastStack();
   const focus = useDialogFocus();
   const [items, setItems] = useState<AffectedSubscription[] | null>(null);
-  const [next, setNext] = useState('');
+  const [total, setTotal] = useState(0);
+  const paging = useLocalPage(20);
+  const { page: index, pageSize } = paging;
   const [selected, setSelected] = useState('');
   const [loading, setLoading] = useState(true);
   const [checking, setChecking] = useState(false);
   const [comparison, setComparison] = useState<TemplateComparison | null>(null);
   const listAbort = useRef<AbortController | null>(null);
   const compareAbort = useRef<AbortController | null>(null);
-  const load = useCallback(
-    async (after = '') => {
-      listAbort.current?.abort();
-      const controller = new AbortController();
-      listAbort.current = controller;
-      setLoading(true);
-      try {
-        const page = await listTemplateImpact(source.id, after, controller.signal);
-        if (controller.signal.aborted) return;
-        setItems((old) => (after ? [...(old ?? []), ...page.items] : page.items));
-        if (!after) setSelected(page.items[0]?.id ?? '');
-        setNext(page.next_cursor);
-      } catch (error) {
-        if (!controller.signal.aborted)
-          toast({
-            id: 'template-impact-load',
-            type: 'error',
-            title: '未能读取关联订阅',
-            description: error instanceof Error ? error.message : '请重试读取。',
-          });
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    },
-    [source.id, toast],
-  );
+  const load = useCallback(async () => {
+    listAbort.current?.abort();
+    const controller = new AbortController();
+    listAbort.current = controller;
+    setLoading(true);
+    try {
+      const page = await listTemplateImpact(source.id, index, controller.signal, pageSize);
+      if (controller.signal.aborted) return;
+      setItems(page.items);
+      setSelected(page.items[0]?.id ?? '');
+      setComparison(null);
+      setChecking(false);
+      setTotal(page.total);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        toast({
+          id: 'template-impact-load',
+          type: 'error',
+          title: '未能读取关联订阅',
+          description: error instanceof Error ? error.message : '请重试读取。',
+        });
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [source.id, toast, index, pageSize]);
   useEffect(() => {
     void load();
     return () => {
@@ -250,18 +253,17 @@ export default function TemplateReviewDialog({
                 >
                   比较脱敏输出
                 </Button>
-                {next && (
-                  <Button
-                    variant="ghost"
-                    loading={loading}
-                    disabled={busy}
-                    onClick={() => void load(next)}
-                  >
-                    加载更多订阅
-                  </Button>
-                )}
               </div>
             </>
+          )}
+          {items && (
+            <Pagination
+              label="受影响订阅分页"
+              {...paging}
+              total={total}
+              busy={loading || busy}
+              maxPageSize={50}
+            />
           )}
           {comparison && <Comparison value={comparison} />}
         </div>

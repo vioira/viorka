@@ -346,11 +346,11 @@ export default function MemberSwitcher({
     void revision;
     const controller = new AbortController();
     setLoading(true);
-    listMembers(debounced, 'all', '', 50, controller.signal)
+    listMembers(debounced, 'all', 1, 50, controller.signal)
       .then((res) => {
         if (controller.signal.aborted) return;
-        const nextHasMore = Boolean(res.next_cursor);
-        const nextTotalAll = res.counts.all;
+        const nextHasMore = res.total > res.items.length;
+        const nextTotalAll = res.total;
         setMembers(res.items);
         setHasMore(nextHasMore);
         setTotalAll(nextTotalAll);

@@ -61,7 +61,7 @@ export type ServiceGrants = {
 type ServiceList = {
   items: ServiceItem[];
   selected?: ServiceItem;
-  next_cursor?: string;
+  total: number;
   counts: { all: number; running: number; pending: number; attention: number };
   nodes: ServiceNode[];
   restricted: boolean;
@@ -75,7 +75,7 @@ export type ServiceFilters = {
   q?: string;
 };
 export const listProxyServices = (
-  query: ServiceFilters & { after?: string; selected?: string },
+  query: ServiceFilters & { pageIndex?: number; pageSize?: number; selected?: string },
   signal: AbortSignal,
 ) => apiRequest<ServiceList>('/proxy/services', { query, signal });
 

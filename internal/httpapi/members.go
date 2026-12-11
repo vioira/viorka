@@ -21,7 +21,7 @@ type memberWorkbenchRepository interface {
 	AddMemberGrant(context.Context, string, string, subscription.ServiceRef) (subscription.MemberDetail, error)
 	RemoveMemberGrant(context.Context, string, string, string, string) (subscription.MemberDetail, error)
 	LockdownMemberSubscription(context.Context, string, string, int64) (subscription.MemberOnboardResponse, int, error)
-	SubscriptionCandidates(context.Context, string, string, int, string) ([]subscription.ServiceView, string, error)
+	SubscriptionCandidates(context.Context, string, int, int, string) ([]subscription.ServiceView, int, error)
 	UpdateMemberSubscription(context.Context, string, string, subscription.Edit) (subscription.MemberDetail, error)
 	ClaimRestoredMemberSubscription(context.Context, string, string, int64) (subscription.MemberDetail, error)
 	MemberSubscriptionLink(context.Context, string, string) (subscription.MemberOnboardResponse, error)
@@ -76,15 +76,12 @@ func (a *api) registerMembers(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		limit, after, err := subscriptionPage(r, 100, "q", "status", "tags", "tag_mode", "untagged")
+		limit, offset, err := listPage(r, 50, 100, "q", "status", "tags", "tag_mode", "untagged")
 		if err != nil {
 			memberProblem(w, err)
 			return
 		}
 		q := r.URL.Query()
-		if q.Get("limit") == "" {
-			limit = 50
-		}
 		var tagIDs []string
 		if rawTags := strings.TrimSpace(q.Get("tags")); rawTags != "" {
 			for _, part := range strings.Split(rawTags, ",") {
@@ -111,7 +108,7 @@ func (a *api) registerMembers(routes routeRegistry) {
 			TagIDs:   tagIDs,
 			TagMode:  q.Get("tag_mode"),
 			Untagged: untagged,
-			After:    after,
+			Offset:   offset,
 			Limit:    limit,
 		})
 		if err != nil {
@@ -313,7 +310,7 @@ func (a *api) registerMembers(routes routeRegistry) {
 	}))
 
 	routes.handle("GET /api/v1/members/service-candidates", "listMemberServiceCandidates", "operator", 200, nil, SubscriptionServicesResponse{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit, after, err := subscriptionPage(r, 20, "q")
+		limit, offset, err := listPage(r, 20, 20, "q")
 		if err != nil {
 			memberProblem(w, err)
 			return
@@ -322,12 +319,12 @@ func (a *api) registerMembers(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		items, next, err := repo.SubscriptionCandidates(r.Context(), s.User.ID, after, limit, r.URL.Query().Get("q"))
+		items, total, err := repo.SubscriptionCandidates(r.Context(), s.User.ID, offset, limit, r.URL.Query().Get("q"))
 		if err != nil {
 			memberProblem(w, err)
 			return
 		}
-		writeJSON(w, 200, SubscriptionServicesResponse{Items: items, NextCursor: next})
+		writeJSON(w, 200, SubscriptionServicesResponse{Items: items, Total: total})
 	}))
 
 	routes.handle("PUT /api/v1/members/{id}/subscription", "updateMemberSubscription", "admin", 200, subscription.Edit{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {

@@ -30,8 +30,8 @@ func TestNodeDetailsAndTaskList(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := "/api/v1/nodes/" + node + "/tasks"
-	first := decodeResponse[NodeTasksResponse](t, f.request("GET", path+"?limit=1", nil, true), 200)
-	second := decodeResponse[NodeTasksResponse](t, f.request("GET", path+"?limit=1&after="+first.Items[0].ID, nil, true), 200)
+	first := decodeResponse[NodeTasksResponse](t, f.request("GET", path+"?pageSize=1", nil, true), 200)
+	second := decodeResponse[NodeTasksResponse](t, f.request("GET", path+"?pageSize=1&pageIndex=2", nil, true), 200)
 	if len(first.Items) != 1 || len(second.Items) != 1 || first.Items[0].ID == second.Items[0].ID || first.Items[0].NodeID != node || second.Items[0].NodeID != node {
 		t.Fatal("pagination or isolation failed")
 	}
@@ -40,11 +40,11 @@ func TestNodeDetailsAndTaskList(t *testing.T) {
 	}
 	otherTasks := decodeResponse[NodeTasksResponse](t, f.request("GET", "/api/v1/nodes/"+other+"/tasks", nil, true), 200)
 	expectStatus(t, f.request("GET", path+"?after="+otherTasks.Items[0].ID, nil, true), 400)
-	last := decodeResponse[NodeTasksResponse](t, f.request("GET", path+"?after="+second.Items[0].ID, nil, true), 200)
+	last := decodeResponse[NodeTasksResponse](t, f.request("GET", path+"?pageSize=1&pageIndex=3", nil, true), 200)
 	if len(last.Items) != 0 {
 		t.Fatal("unexpected tasks")
 	}
-	expectStatus(t, f.request("GET", path+"?limit=101", nil, true), 400)
+	expectStatus(t, f.request("GET", path+"?pageSize=101", nil, true), 400)
 	expectStatus(t, f.request("GET", path+"?after=missing", nil, true), 400)
 	expectStatus(t, f.request("GET", path+"?after="+strings.Repeat("x", 129), nil, true), 400)
 	f.store.Close()

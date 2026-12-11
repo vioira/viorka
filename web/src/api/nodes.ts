@@ -4,6 +4,7 @@ import { ApiError, apiRequest } from './client';
 import { isMetricSummary, type MetricSummary } from './metric-summary';
 import { isMonitoringSnapshot, type MonitoringSnapshot } from './monitoring';
 import { isNodeBilling, type NodeBilling } from './node-billing';
+import { readAllPages } from './pagination';
 
 export type NodeInventory = {
   sampled_at: string;
@@ -96,44 +97,37 @@ export type NodeListItem = Omit<NodeRecord, 'monitoring'> & { metrics?: MetricSu
 
 export const NODE_PAGE_SIZE = 50;
 export async function listNodes(
-  after = '',
+  pageIndex = 1,
   signal?: AbortSignal,
-  limit = NODE_PAGE_SIZE,
+  pageSize = NODE_PAGE_SIZE,
   includeMetrics = true,
-): Promise<NodeListItem[]> {
-  const response = await apiRequest<{ items?: unknown } | null>('/nodes', {
-    query: { limit, after, ...(includeMetrics ? {} : { metrics: false }) },
+) {
+  const response = await apiRequest<{ items?: unknown; total: number } | null>('/nodes', {
+    query: { pageIndex, pageSize, ...(includeMetrics ? {} : { metrics: false }) },
     signal,
   });
   if (!response || !Array.isArray(response.items))
     throw new ApiError('节点数据格式无效，请刷新重试。', 'invalid-response');
-  return response.items.map((value: unknown) => {
-    const node = parseNode(value) as NodeListItem;
-    if (node.metrics !== undefined && !isMetricSummary(node.metrics))
-      throw new ApiError('节点指标摘要格式无效，请刷新重试。', 'invalid-response');
-    return node;
-  });
+  return {
+    total: response.total,
+    items: response.items.map((value: unknown) => {
+      const node = parseNode(value) as NodeListItem;
+      if (node.metrics !== undefined && !isMetricSummary(node.metrics))
+        throw new ApiError('节点指标摘要格式无效，请刷新重试。', 'invalid-response');
+      return node;
+    }),
+  };
 }
 
-/** Read all cursor pages; reject a stalled cursor instead of looping indefinitely. */
 export async function listAllNodes(
   signal?: AbortSignal,
   includeMetrics = true,
 ): Promise<NodeListItem[]> {
-  const items = new Map<string, NodeListItem>();
-  const cursors = new Set<string>();
-  let after = '';
-  while (!signal?.aborted) {
-    const page = await listNodes(after, signal, NODE_PAGE_SIZE, includeMetrics);
-    for (const node of page) items.set(node.id, node);
-    if (page.length < NODE_PAGE_SIZE) return [...items.values()];
-    const next = page.at(-1)?.id ?? '';
-    if (!next || next === after || cursors.has(next))
-      throw new ApiError('节点分页未前进，请刷新重试。', 'invalid-response');
-    cursors.add(next);
-    after = next;
-  }
-  throw new DOMException('请求已取消', 'AbortError');
+  return readAllPages(
+    NODE_PAGE_SIZE,
+    (index, size) => listNodes(index, signal, size, includeMetrics),
+    (node) => node.id,
+  );
 }
 
 export function parseNode(value: unknown): NodeRecord {

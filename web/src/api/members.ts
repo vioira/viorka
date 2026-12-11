@@ -115,7 +115,7 @@ export interface MemberSummary {
 export interface MemberList {
   items: MemberSummary[];
   counts: MemberCounts;
-  next_cursor: string;
+  total: number;
 }
 
 export interface MemberDetail {
@@ -175,8 +175,8 @@ export interface MemberLockdownResponse {
 export const listMembers = (
   query: string,
   status: MemberCategory | 'all',
-  after: string,
-  limit: number,
+  pageIndex: number,
+  pageSize: number,
   signal: AbortSignal,
   tagFilter?: MemberTagFilter,
 ) => {
@@ -193,8 +193,8 @@ export const listMembers = (
               ...(tagFilter?.tagMode === 'all' ? { tag_mode: 'all' } : {}),
             }
           : {}),
-      ...(after ? { after } : {}),
-      limit,
+      pageIndex,
+      pageSize,
     },
     signal,
   });
@@ -347,9 +347,14 @@ export type MemberSubscriptionLink = {
   format_urls: Partial<Record<SubscriptionFormat, string>>;
 };
 
-export const listMemberServiceCandidates = (after: string, q: string, signal: AbortSignal) =>
-  apiRequest<{ items: SubscriptionService[]; next_cursor: string }>('/members/service-candidates', {
-    query: { after, limit: 20, q },
+export const listMemberServiceCandidates = (
+  pageIndex: number,
+  q: string,
+  signal: AbortSignal,
+  pageSize = 20,
+) =>
+  apiRequest<{ items: SubscriptionService[]; total: number }>('/members/service-candidates', {
+    query: { pageIndex, pageSize, q },
     signal,
   });
 

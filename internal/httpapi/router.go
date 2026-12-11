@@ -10,7 +10,7 @@ import (
 	"mime"
 	"net/http"
 	"net/netip"
-	"strconv"
+
 	"strings"
 	"sync"
 	"time"
@@ -461,23 +461,18 @@ func (a *api) agentSession(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s)
 }
 func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
-	limit := 50
-	var err error
-	q := r.URL.Query()
-	if q.Get("limit") != "" {
-		limit, err = strconv.Atoi(q.Get("limit"))
+	limit, offset, err := listPage(r, 50, 100, "metrics")
+	if err != nil {
+		problem(w, err)
+		return
 	}
-	after := q.Get("after")
+	q := r.URL.Query()
 	metrics := q.Get("metrics")
 	if q.Has("metrics") && (len(q["metrics"]) != 1 || (metrics != "true" && metrics != "false")) {
 		problem(w, auth.ErrInvalid)
 		return
 	}
-	if err != nil || limit < 1 || limit > 100 || len(after) > 128 {
-		problem(w, auth.ErrInvalid)
-		return
-	}
-	items, err := a.Nodes.Nodes(r.Context(), limit, after)
+	items, total, err := a.Nodes.Nodes(r.Context(), limit, offset)
 	if err != nil {
 		problem(w, err)
 		return
@@ -513,7 +508,7 @@ func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 			}
 		}
 	}
-	writeJSON(w, 200, NodesResponse{Items: rows})
+	writeJSON(w, 200, NodesResponse{Items: rows, Total: total})
 }
 func (a *api) createTask(w http.ResponseWriter, r *http.Request, s auth.Session) {
 	var v TaskRequest

@@ -191,10 +191,10 @@ it('keeps the session while filtering and paging tasks or audits', async () => {
   );
   try {
     await vi.waitFor(() => expect(router.state.initialized).toBe(true));
-    await router.navigate('/operations/tasks?state=failed&after=cursor&q=ab');
+    await router.navigate('/operations/tasks?state=failed&pageIndex=2&q=ab');
     expect(fetcher).toHaveBeenCalledTimes(1);
     await router.navigate('/operations/audit-logs');
-    await router.navigate('/operations/audit-logs?kind=user&actor=u1&size=20&after=id');
+    await router.navigate('/operations/audit-logs?kind=user&actor=u1&pageSize=20&pageIndex=3');
     expect(fetcher).toHaveBeenCalledTimes(2);
   } finally {
     router.dispose();

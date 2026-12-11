@@ -60,7 +60,7 @@ func TestNodeAssetsPersistAndRestore(t *testing.T) {
 		if err != nil || detail.UptimeSeconds == nil || *detail.UptimeSeconds != 0 || detail.UptimeSampledAt == nil || *detail.UptimeSampledAt != at(start.Add(11*time.Minute)) || !reflect.DeepEqual(detail.Billing, b) {
 			t.Fatal(detail, err)
 		}
-		list, err := repo.Nodes(ctx, 10, "")
+		list, _, err := repo.Nodes(ctx, 10, 0)
 		if err != nil || len(list) != 1 || !reflect.DeepEqual(detail, list[0]) {
 			t.Fatal(list, err)
 		}

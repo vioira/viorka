@@ -33,11 +33,7 @@ type Filter struct {
 }
 
 type Repository interface {
-	AuditLogs(context.Context, int, string, string) ([]Record, error)
-}
-
-type FilterRepository interface {
-	AuditLogsFiltered(context.Context, int, string, string, Filter) ([]Record, error)
+	AuditLogsFiltered(context.Context, int, int, string, Filter) ([]Record, int, error)
 }
 
 func printable(v string, max int) bool {

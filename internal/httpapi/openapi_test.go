@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestHTTPResponsesMatchGeneratedContract(t *testing.T) {
 		{"GET", "/api/v1/tasks", "/api/v1/tasks", nil, true, 200},
 		{"GET", "/api/v1/tasks?state=invalid", "/api/v1/tasks", nil, true, 400},
 		{"GET", "/api/v1/tasks/summary", "/api/v1/tasks/summary", nil, true, 200},
-		{"GET", "/api/v1/nodes?limit=101", "/api/v1/nodes", nil, true, 400},
+		{"GET", "/api/v1/nodes?pageSize=101", "/api/v1/nodes", nil, true, 400},
 		{"POST", "/api/v1/nodes", "/api/v1/nodes", EnrollmentRequest{Name: "test", Kind: "nat"}, true, 201},
 		{"POST", "/api/v1/nodes", "/api/v1/nodes", map[string]string{"name": "test", "kind": "nat", "extra": "rejected"}, true, 400},
 		{"POST", "/api/v1/nodes/" + node + "/tasks", "/api/v1/nodes/{id}/tasks", TaskRequest{Operation: "node.inspect", IdempotencyKey: "contract"}, true, 202},
@@ -143,5 +144,37 @@ func TestStreamingAndSecurityContracts(t *testing.T) {
 	}
 	if task.Responses["202"] == nil || task.Responses["200"] != nil {
 		t.Fatal("task must document acceptance, not completion")
+	}
+}
+
+func TestListPaginationContracts(t *testing.T) {
+	doc := OpenAPIDocument()
+	for _, path := range []string{
+		"/audit-logs", "/auth/sessions", "/backups", "/certificates", "/members", "/members/service-candidates",
+		"/node-registration-tokens", "/node-registration-tokens/{id}/nodes", "/nodes", "/nodes/{id}/tasks",
+		"/nodes/{nodeId}/available-ports", "/nodes/{nodeId}/port-allocations", "/outbounds", "/protocol-presets",
+		"/proxy/services", "/relay-entries", "/relay-landings", "/relays", "/settings/notifications/rules/{id}/status",
+		"/subscription-recovery", "/subscription-templates/{id}/impact", "/tasks", "/users",
+	} {
+		t.Run(path, func(t *testing.T) {
+			route := doc.Paths["/api/v1"+path]
+			if route == nil || route.Get == nil {
+				t.Fatal("missing GET route")
+			}
+			params := map[string]bool{}
+			for _, param := range route.Get.Parameters {
+				if param.In == "query" {
+					params[param.Name] = true
+				}
+			}
+			if !params["pageIndex"] || !params["pageSize"] || params["limit"] || params["after"] {
+				t.Fatalf("invalid pagination parameters: %v", params)
+			}
+			response := route.Get.Responses["200"].Content["application/json"].Schema
+			schema := doc.Components.Schemas.SchemaFromRef(response.Ref)
+			if !slices.Contains(schema.Required, "items") || !slices.Contains(schema.Required, "total") || schema.Properties["total"].Type != "integer" || schema.Properties["next_cursor"] != nil {
+				t.Fatalf("invalid pagination response: %v", schema.Required)
+			}
+		})
 	}
 }

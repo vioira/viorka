@@ -14,7 +14,7 @@ func TestTaskCenterAPI(t *testing.T) {
 		expectStatus(t, f.request("GET", path, nil, false), 401)
 	}
 	empty := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks", nil, true), 200)
-	if empty.Items == nil || len(empty.Items) != 0 || empty.NextCursor != "" {
+	if empty.Items == nil || len(empty.Items) != 0 || empty.Total != 0 {
 		t.Fatalf("empty %+v", empty)
 	}
 	n1, _ := f.enroll()
@@ -27,16 +27,20 @@ func TestTaskCenterAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	page := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks?limit=1", nil, true), 200)
-	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.Items[0].OperationName != "检查节点" || page.NextCursor != second.ID {
+	page := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks?pageSize=1", nil, true), 200)
+	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.Items[0].OperationName != "检查节点" || page.Total != 2 {
 		t.Fatalf("page %+v", page)
 	}
-	next := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks?limit=1&after="+page.NextCursor, nil, true), 200)
-	if len(next.Items) != 1 || next.Items[0].ID != first.ID || next.NextCursor != "" {
+	next := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks?pageSize=1&pageIndex=2", nil, true), 200)
+	if len(next.Items) != 1 || next.Items[0].ID != first.ID || next.Total != 2 {
 		t.Fatalf("next %+v", next)
 	}
+	beyond := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks?pageSize=1&pageIndex=3", nil, true), 200)
+	if beyond.Items == nil || len(beyond.Items) != 0 || beyond.Total != 2 {
+		t.Fatalf("beyond last page: %+v", beyond)
+	}
 	failed := decodeResponse[TaskPageResponse](t, f.request("GET", "/api/v1/tasks?state=failed", nil, true), 200)
-	if len(failed.Items) != 0 {
+	if len(failed.Items) != 0 || failed.Total != 0 {
 		t.Fatal("state filter ignored")
 	}
 	detail := decodeResponse[TaskResponse](t, f.request("GET", "/api/v1/tasks/"+second.ID, nil, true), 200)
@@ -55,10 +59,10 @@ func TestTaskCenterAPI(t *testing.T) {
 	if created.OperationName != "检查节点" || created.Operation != "node.inspect" {
 		t.Fatalf("created task name: %+v", created)
 	}
-	for _, query := range []string{"limit=0", "limit=101", "limit=no", "limit=", "after=missing", "state=invalid", "limit=1&limit=2", "state=all&state=failed", "sort=id", "after=" + strings.Repeat("a", 129)} {
+	for _, query := range []string{"limit=10", "pageIndex=0", "pageIndex=1&pageIndex=2", "pageIndex=9223372036854775807&pageSize=2", "pageSize=0", "pageSize=101", "pageSize=no", "pageSize=", "after=missing", "state=invalid", "pageSize=1&pageSize=2", "state=all&state=failed", "sort=id", "after=" + strings.Repeat("a", 129)} {
 		expectStatus(t, f.request("GET", "/api/v1/tasks?"+query, nil, true), 400)
 	}
-	expectStatus(t, f.request("GET", "/api/v1/tasks/summary?limit=1", nil, true), 400)
+	expectStatus(t, f.request("GET", "/api/v1/tasks/summary?pageSize=1", nil, true), 400)
 	expectStatus(t, f.request("GET", "/api/v1/tasks/missing", nil, true), 404)
 	expectStatus(t, f.request("POST", "/api/v1/tasks/"+first.ID+"/cancel", CancelTaskRequest{}, true), 204)
 	cancelled := decodeResponse[TaskResponse](t, f.request("GET", "/api/v1/tasks/"+first.ID, nil, true), 200)

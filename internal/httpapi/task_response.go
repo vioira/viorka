@@ -28,8 +28,8 @@ type TaskResponse struct {
 }
 
 type TaskPageResponse struct {
-	Items      []TaskResponse `json:"items"`
-	NextCursor string         `json:"next_cursor"`
+	Items []TaskResponse `json:"items"`
+	Total int            `json:"total"`
 }
 
 func taskResponse(task scheduler.Task) TaskResponse {

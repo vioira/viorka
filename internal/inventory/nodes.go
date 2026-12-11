@@ -56,7 +56,7 @@ type Repository interface {
 	MetricNodeStates(context.Context, []string) ([]NodeState, error)
 	SaveNodeBilling(context.Context, string, string, BillingUpdate) (Billing, error)
 	RenameNode(context.Context, string, string, string, string) error
-	Nodes(context.Context, int, string) ([]Node, error)
+	Nodes(context.Context, int, int) ([]Node, int, error)
 	EngineSummaries(context.Context, string, []string) (map[string][]EngineSummary, error)
 	Node(context.Context, string) (Node, error)
 	DeleteNode(context.Context, string, string) error

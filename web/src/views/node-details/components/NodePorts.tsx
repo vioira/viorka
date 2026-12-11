@@ -13,6 +13,7 @@ import { Input } from '@/components/arc/input/input';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
+import Pagination from '@/components/pagination';
 import { usePortAllocations } from './use-port-allocations';
 
 const initial: PortMapping = {
@@ -27,7 +28,7 @@ const initial: PortMapping = {
 const states = { assigned: '已分配', active: '使用中', inactive: '已停用' };
 const owners = { provider: '服务商', node: '节点', manual: '手动' };
 export default function NodePorts({ node, csrfToken }: { node: string; csrfToken: string }) {
-  const { page, load, loading } = usePortAllocations(node, false);
+  const { page, load, loading, paging } = usePortAllocations(node, false);
   const [editing, setEditing] = useState<string | null>(null);
   const [value, setValue] = useState(initial);
   const [count, setCount] = useState(1);
@@ -119,10 +120,14 @@ export default function NodePorts({ node, csrfToken }: { node: string; csrfToken
           title={page ? '尚未登记端口' : loading ? '正在读取端口池' : '端口池尚未读取'}
         />
       )}
-      {page?.next_cursor && (
-        <Button variant="secondary" disabled={loading} onClick={() => load(page.next_cursor)}>
-          加载更多端口
-        </Button>
+      {page && (
+        <Pagination
+          label="端口池分页"
+          {...paging}
+          total={page.total}
+          busy={loading}
+          maxPageSize={100}
+        />
       )}
       <Drawer
         open={editing !== null}

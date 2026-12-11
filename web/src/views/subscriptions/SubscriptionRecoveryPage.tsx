@@ -32,6 +32,7 @@ import { type LensItem, LensStrip } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useServerEvent } from '@/hooks/realtime';
+import { useLocalPage } from '@/hooks/use-local-page';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import RecoveryChanges from './components/RecoveryChanges';
 import RecoveryEndpoints from './components/RecoveryEndpoints';
@@ -56,13 +57,11 @@ export default function SubscriptionRecoveryPage() {
   const { toast } = useToastStack();
   const confirmationFocus = useDialogFocus();
 
-  const [pages, setPages] = useState<RecoveryStatus[][] | null>(null);
-  const [page, setPage] = useState(1);
-  const items = useMemo(() => pages?.flat() ?? null, [pages]);
-  const pageItems = pages?.[page - 1];
-  const [cursor, setCursor] = useState('');
+  const [items, setItems] = useState<RecoveryStatus[] | null>(null);
+  const paging = useLocalPage(20);
+  const { page, pageSize, onPageChange } = paging;
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
   const [lens, setLens] = useQueryChoice<RecoveryLens>('lens', 'all', [
     'all',
     'needs_check',
@@ -78,7 +77,7 @@ export default function SubscriptionRecoveryPage() {
 
   const abort = useRef<AbortController | null>(null);
   const rowRead = useRef<{ id: string; controller: AbortController } | null>(null);
-  const pageCount = useRef(1);
+
   const patches = useRef(new Map<string, RecoveryStatus>());
   const keys = useRef<Record<string, string>>({});
 
@@ -97,59 +96,41 @@ export default function SubscriptionRecoveryPage() {
     [setSearchParams],
   );
 
-  const load = useCallback(
-    async (after = '') => {
-      abort.current?.abort();
-      const controller = new AbortController();
-      abort.current = controller;
-      if (after) setLoadingMore(true);
-      else setLoading(true);
-      patches.current.clear();
-      try {
-        let response = await listSubscriptionRecoveries(after, controller.signal);
-        const batches = [response.items];
-        let count = 1;
-        while (
-          !after &&
-          count < pageCount.current &&
-          response.next_cursor &&
-          !controller.signal.aborted
-        ) {
-          response = await listSubscriptionRecoveries(response.next_cursor, controller.signal);
-          batches.push(response.items);
-          count++;
-        }
-        if (controller.signal.aborted) return;
-        pageCount.current = after ? pageCount.current + 1 : count;
-        const updated = batches.map((batch) =>
-          batch.map((item) => patches.current.get(item.engine_id) ?? item),
-        );
-        setPages((old) => (after ? [...(old ?? []), ...updated] : updated));
-        const lastPage = pageCount.current;
-        setPage((current) => (after ? lastPage : Math.min(current, lastPage)));
-        setCursor(response.next_cursor);
-      } catch (error) {
+  const load = useCallback(async () => {
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    setLoading(true);
+    patches.current.clear();
+    try {
+      const result = await listSubscriptionRecoveries(page, controller.signal, pageSize);
+      if (controller.signal.aborted) return;
+      const last = Math.max(1, Math.ceil(result.total / pageSize));
+      if (page > last) {
+        onPageChange(last);
+        return;
+      }
+      setItems(result.items.map((item) => patches.current.get(item.engine_id) ?? item));
+      setTotal(result.total);
+    } catch (error) {
+      if (!controller.signal.aborted) {
+        toast({
+          id: 'subscription-recovery-load',
+          type: 'error',
+          title: '未能读取恢复核对状态',
+          description: error instanceof Error ? error.message : '请刷新后重试。',
+        });
+      }
+    } finally {
+      if (abort.current === controller) {
+        abort.current = null;
+        patches.current.clear();
         if (!controller.signal.aborted) {
-          toast({
-            id: 'subscription-recovery-load',
-            type: 'error',
-            title: '未能读取恢复核对状态',
-            description: error instanceof Error ? error.message : '请刷新后重试。',
-          });
-        }
-      } finally {
-        if (abort.current === controller) {
-          abort.current = null;
-          patches.current.clear();
-          if (!controller.signal.aborted) {
-            setLoading(false);
-            setLoadingMore(false);
-          }
+          setLoading(false);
         }
       }
-    },
-    [toast],
-  );
+    }
+  }, [toast, page, pageSize, onPageChange]);
 
   useEffect(() => {
     if (!canManage) return;
@@ -187,23 +168,14 @@ export default function SubscriptionRecoveryPage() {
   );
 
   function patchRow(row: RecoveryStatus) {
-    setPages(
-      (old) =>
-        old?.map((batch) => batch.map((item) => (item.engine_id === row.engine_id ? row : item))) ??
-        old,
-    );
+    setItems((old) => old?.map((item) => (item.engine_id === row.engine_id ? row : item)) ?? null);
   }
 
   const summary = useMemo(() => summarizeRecoveries(items ?? []), [items]);
   const filteredItems = useMemo(
-    () => filterRecoveries(pageItems ?? [], lens, query),
-    [pageItems, lens, query],
+    () => filterRecoveries(items ?? [], lens, query),
+    [items, lens, query],
   );
-  function changePage(value: number) {
-    if (!pages || loading || loadingMore) return;
-    if (value >= 1 && value <= pages.length) setPage(value);
-    else if (value === pages.length + 1 && cursor) void load(cursor);
-  }
   const hasFilter = lens !== 'all' || query.trim() !== '';
 
   const active = useMemo(() => {
@@ -223,27 +195,27 @@ export default function SubscriptionRecoveryPage() {
 
   const lensItems = useMemo<LensItem<RecoveryLens>[]>(
     () => [
-      { key: 'all', label: '全部受隔离引擎', count: summary.total },
+      { key: 'all', label: '全部受隔离引擎', count: total },
       {
         key: 'needs_check',
-        label: '待核对或有差异',
+        label: '本页待核对或有差异',
         count: summary.needsCheck,
         dotClass: summary.needsCheck > 0 ? 'bg-warning' : undefined,
       },
       {
         key: 'needs_confirm',
-        label: '待清理或确认入口',
+        label: '本页待清理或确认入口',
         count: summary.needsConfirm,
         dotClass: summary.needsConfirm > 0 ? 'bg-(--info)' : undefined,
       },
       {
         key: 'completed',
-        label: '已完成核对',
+        label: '本页已完成核对',
         count: summary.completed,
         dotClass: summary.completed > 0 ? 'bg-success' : undefined,
       },
     ],
-    [summary],
+    [summary, total],
   );
 
   if (!canManage) return <Navigate to="/subscriptions" replace />;
@@ -351,7 +323,7 @@ export default function SubscriptionRecoveryPage() {
 
   const loaded = items !== null;
   const allLoadedCompleted =
-    loaded && summary.total > 0 && summary.completed === summary.total && !cursor;
+    loaded && summary.total > 0 && summary.completed === summary.total && total === items?.length;
   const progressPct = summary.total > 0 ? Math.round((summary.completed / summary.total) * 100) : 0;
 
   const activeStage = active ? recoveryStage(active) : null;
@@ -393,8 +365,7 @@ export default function SubscriptionRecoveryPage() {
                 </span>
                 {loaded && summary.total > 0 && (
                   <span className="text-(length:--text-xs) font-medium text-text-secondary tabular-nums">
-                    已完成 {summary.completed} / {summary.total}
-                    {cursor ? '+' : ''}
+                    本页已完成 {summary.completed} / {summary.total}
                   </span>
                 )}
               </div>
@@ -538,12 +509,12 @@ export default function SubscriptionRecoveryPage() {
               <DrawerContent
                 side="bottom"
                 title="切换受隔离引擎"
-                description={`已加载 ${items.length}${cursor ? '+' : ''} 个引擎，已完成 ${summary.completed} 个`}
+                description={`本页 ${items.length} 个引擎，已完成 ${summary.completed} 个`}
               >
                 <RecoveryEngineList
                   inDrawer
                   items={filteredItems}
-                  pageLength={pageItems?.length ?? 0}
+                  pageLength={items?.length ?? 0}
                   selectedId={active?.engine_id ?? ''}
                   query={query}
                   onQueryChange={setQuery}
@@ -553,10 +524,9 @@ export default function SubscriptionRecoveryPage() {
                     selectEngine(engineId);
                     setSwitcherOpen(false);
                   }}
-                  page={page}
-                  hasNext={page < (pages?.length ?? 0) || Boolean(cursor)}
-                  loading={loading || loadingMore}
-                  onPageChange={changePage}
+                  {...paging}
+                  total={total}
+                  loading={loading}
                 />
               </DrawerContent>
             </Drawer>
@@ -570,17 +540,16 @@ export default function SubscriptionRecoveryPage() {
             >
               <RecoveryEngineList
                 items={filteredItems}
-                pageLength={pageItems?.length ?? 0}
+                pageLength={items?.length ?? 0}
                 selectedId={active?.engine_id ?? ''}
                 query={query}
                 onQueryChange={setQuery}
                 hasFilter={hasFilter}
                 onClearFilters={clearFilters}
                 onSelect={selectEngine}
-                page={page}
-                hasNext={page < (pages?.length ?? 0) || Boolean(cursor)}
-                loading={loading || loadingMore}
-                onPageChange={changePage}
+                {...paging}
+                total={total}
+                loading={loading}
               />
             </aside>
 
@@ -649,13 +618,6 @@ export default function SubscriptionRecoveryPage() {
                               setLens('all');
                               setQuery('');
                             }
-                            const index =
-                              pages?.findIndex((batch) =>
-                                batch.some(
-                                  (item) => item.engine_id === nextPendingEngine.engine_id,
-                                ),
-                              ) ?? -1;
-                            if (index >= 0) setPage(index + 1);
                             selectEngine(nextPendingEngine.engine_id);
                           }}
                         >

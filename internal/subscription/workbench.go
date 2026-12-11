@@ -57,7 +57,7 @@ type MemberListQuery struct {
 	TagIDs   []string
 	TagMode  string
 	Untagged bool
-	After    string
+	Offset   int
 	Limit    int
 }
 
@@ -132,9 +132,9 @@ type MemberSummary struct {
 }
 
 type MemberList struct {
-	Items      []MemberSummary `json:"items"`
-	Counts     MemberCounts    `json:"counts"`
-	NextCursor string          `json:"next_cursor"`
+	Items  []MemberSummary `json:"items"`
+	Counts MemberCounts    `json:"counts"`
+	Total  int             `json:"total"`
 }
 
 type MemberDetail struct {

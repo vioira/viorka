@@ -46,12 +46,12 @@ func scanAllocation(row interface{ Scan(...any) error }) (proxy.PortAllocation, 
 	return m, err
 }
 
-func (s *Store) PortAllocations(ctx context.Context, actor, node, after string, limit int, available bool) (proxy.PortAllocationPage, error) {
+func (s *Store) PortAllocations(ctx context.Context, actor, node string, offset, limit int, available bool) (proxy.PortAllocationPage, error) {
 	page := proxy.PortAllocationPage{Items: []proxy.PortAllocation{}}
-	if len(after) > 128 || limit < 1 || limit > 100 {
+	if offset < 0 || limit < 1 || limit > 100 {
 		return page, proxy.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return page, err
 	}
@@ -59,14 +59,17 @@ func (s *Store) PortAllocations(ctx context.Context, actor, node, after string, 
 	if err = portAccess(ctx, tx, actor, node, available); err != nil {
 		return page, err
 	}
-	query := `SELECT ` + portColumns + ` FROM port_allocations a WHERE node_id=? AND id>?`
+	query := ` FROM port_allocations a WHERE node_id=?`
 	if available {
 		query += ` AND state!='inactive' AND NOT EXISTS(SELECT 1 FROM port_allocations other WHERE other.node_id!=a.node_id AND other.state!='inactive' AND other.transport=a.transport AND lower(other.public_host)=lower(a.public_host) AND other.public_port=a.public_port)
        AND NOT EXISTS(SELECT 1 FROM engine_port_reservations r WHERE r.node_id=a.node_id AND r.network=a.transport AND r.listen_port=a.private_port
        AND (r.listen_host=a.private_host OR r.listen_host='::' OR (r.listen_host='0.0.0.0' AND a.private_host NOT LIKE '%:%')))
        AND NOT EXISTS(SELECT 1 FROM relay_public_bindings b WHERE b.host=lower(a.public_host) AND b.port=a.public_port AND b.transport=a.transport)`
 	}
-	rows, err := tx.QueryContext(ctx, query+" ORDER BY id LIMIT ?", node, after, limit+1)
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, node).Scan(&page.Total); err != nil {
+		return page, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT "+portColumns+query+" ORDER BY id LIMIT ? OFFSET ?", node, limit, offset)
 	if err != nil {
 		return page, err
 	}
@@ -75,10 +78,6 @@ func (s *Store) PortAllocations(ctx context.Context, actor, node, after string, 
 		m, err := scanAllocation(rows)
 		if err != nil {
 			return page, err
-		}
-		if len(page.Items) == limit {
-			page.NextCursor = page.Items[limit-1].ID
-			break
 		}
 		if available {
 			m.Note, m.ProviderName = "", ""

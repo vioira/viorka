@@ -51,7 +51,7 @@ export type TaskRecord = {
   update_diagnostic?: UpdateDiagnostic;
   result: unknown;
 };
-export type TaskPage = { items: TaskRecord[]; next_cursor: string };
+export type TaskPage = { items: TaskRecord[]; total: number };
 export type TaskSummary = {
   since: string;
   until: string;
@@ -112,15 +112,16 @@ export type TaskQueryFilters = {
 
 export async function listTasks(
   state = 'all',
-  after = '',
+  pageIndex = 1,
   signal?: AbortSignal,
   filters: TaskQueryFilters = {},
+  pageSize = 50,
 ): Promise<TaskPage> {
   const result = await apiRequest<TaskPage>('/tasks', {
     query: {
       state,
-      after,
-      limit: 50,
+      pageIndex,
+      pageSize,
       ...(filters.node_id ? { node_id: filters.node_id } : {}),
       ...(filters.operation ? { operation: filters.operation } : {}),
       ...(filters.q ? { q: filters.q } : {}),
@@ -133,15 +134,17 @@ export async function listTasks(
 }
 export function parseTaskPage(value: unknown): TaskPage {
   const result = value as TaskPage;
-  if (!result || !Array.isArray(result.items) || typeof result.next_cursor !== 'string')
-    return invalid();
-  const items = result.items.map(parseTask);
   if (
-    new Set(items.map((task) => task.id)).size !== items.length ||
-    (result.next_cursor && result.next_cursor !== items.at(-1)?.id)
+    !result ||
+    !Array.isArray(result.items) ||
+    !Number.isSafeInteger(result.total) ||
+    result.total < 0
   )
     return invalid();
-  return { items, next_cursor: result.next_cursor };
+  const items = result.items.map(parseTask);
+  if (new Set(items.map((task) => task.id)).size !== items.length || items.length > result.total)
+    return invalid();
+  return { items, total: result.total };
 }
 export async function getTask(id: string, signal?: AbortSignal): Promise<TaskRecord> {
   const task = parseTask(await apiRequest(`/tasks/${id}`, { signal }));

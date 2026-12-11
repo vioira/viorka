@@ -10,15 +10,24 @@ import (
 
 const usesEnabledTemplate = `EXISTS(SELECT 1 FROM subscription_rule_links l JOIN subscription_rules r ON r.id=l.rule_id WHERE l.subscription_id=s.id AND r.enabled=1 AND r.template_id=?)`
 
-func (s *Store) SubscriptionTemplateImpact(ctx context.Context, actor, id, after string, limit int) (subscription.TemplateImpactPage, error) {
+func (s *Store) SubscriptionTemplateImpact(ctx context.Context, actor, id string, offset, limit int) (subscription.TemplateImpactPage, error) {
 	out := subscription.TemplateImpactPage{Items: []subscription.TemplateSubscriber{}}
-	if _, err := adminTemplate(ctx, s.db, actor, id); err != nil {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
 		return out, err
 	}
-	if len(after) > 128 || limit < 1 || limit > 50 {
+	defer tx.Rollback()
+	if _, err := adminTemplate(ctx, tx, actor, id); err != nil {
+		return out, err
+	}
+	if offset < 0 || limit < 1 || limit > 50 {
 		return out, subscription.ErrInvalid
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT s.id,s.name,u.username FROM subscriptions s JOIN users u ON u.id=s.owner_id WHERE `+usesEnabledTemplate+` AND s.id>? ORDER BY s.id LIMIT ?`, id, after, limit+1)
+	from := ` FROM subscriptions s JOIN users u ON u.id=s.owner_id WHERE ` + usesEnabledTemplate
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+from, id).Scan(&out.Total); err != nil {
+		return out, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT s.id,s.name,u.username"+from+" ORDER BY s.id LIMIT ? OFFSET ?", id, limit, offset)
 	if err != nil {
 		return out, err
 	}
@@ -27,10 +36,6 @@ func (s *Store) SubscriptionTemplateImpact(ctx context.Context, actor, id, after
 		var row subscription.TemplateSubscriber
 		if err := rows.Scan(&row.ID, &row.Name, &row.OwnerName); err != nil {
 			return out, err
-		}
-		if len(out.Items) == limit {
-			out.NextCursor = out.Items[limit-1].ID
-			break
 		}
 		out.Items = append(out.Items, row)
 	}

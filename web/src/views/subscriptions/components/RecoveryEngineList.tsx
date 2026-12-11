@@ -17,7 +17,9 @@ export interface RecoveryEngineListProps {
   onClearFilters: () => void;
   onSelect: (engineId: string) => void;
   page: number;
-  hasNext: boolean;
+  total: number;
+  pageSize: number;
+  onPageSizeChange: (size: number) => void;
   loading: boolean;
   onPageChange: (value: number) => void;
   inDrawer?: boolean;
@@ -33,7 +35,9 @@ export default function RecoveryEngineList({
   onClearFilters,
   onSelect,
   page,
-  hasNext,
+  total,
+  pageSize,
+  onPageSizeChange,
   loading,
   onPageChange,
   inDrawer = false,
@@ -139,17 +143,18 @@ export default function RecoveryEngineList({
         </ul>
       )}
 
-      {(page > 1 || hasNext) && (
-        <div className={inDrawer ? 'pt-3' : 'border-t border-border-subtle p-2.5'}>
-          <Pagination
-            label="核对引擎分页"
-            page={page}
-            hasNext={hasNext}
-            busy={loading}
-            onPageChange={onPageChange}
-          />
-        </div>
-      )}
+      <div className={inDrawer ? 'pt-3' : 'border-t border-border-subtle p-2.5'}>
+        <Pagination
+          label="核对引擎分页"
+          page={page}
+          total={total}
+          pageSize={pageSize}
+          onPageSizeChange={onPageSizeChange}
+          maxPageSize={20}
+          busy={loading}
+          onPageChange={onPageChange}
+        />
+      </div>
     </div>
   );
 }

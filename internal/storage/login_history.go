@@ -81,28 +81,29 @@ func (s *Store) TouchSession(ctx context.Context, hash string, m auth.LoginMetad
 	}
 	return s.sessionTouches.commit(tx, key)
 }
-func (s *Store) SessionHistory(ctx context.Context, user, hash, after string, limit int) ([]auth.SessionRecord, error) {
+func (s *Store) SessionHistory(ctx context.Context, user, hash string, offset, limit int) ([]auth.SessionRecord, int, error) {
 	if limit < 1 || limit > 100 {
-		return nil, auth.ErrInvalid
+		return nil, 0, auth.ErrInvalid
 	}
-	cursorTime := "9999"
-	if after != "" {
-		if e := s.db.QueryRowContext(ctx, `SELECT created_at FROM login_history WHERE id=? AND user_id=?`, after, user).Scan(&cursorTime); errors.Is(e, sql.ErrNoRows) {
-			return nil, auth.ErrInvalid
-		} else if e != nil {
-			return nil, e
-		}
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, 0, err
 	}
-	rows, e := s.db.QueryContext(ctx, `SELECT h.id,h.user_id,u.username,h.method,h.source,h.user_agent,h.first_ip,h.latest_ip,h.created_at,h.last_active_at,h.expires_at,h.ended_at,h.end_reason,h.token_hash=? FROM login_history h JOIN users u ON u.id=h.user_id WHERE h.user_id=? AND (h.created_at<? OR (h.created_at=? AND h.id<?)) ORDER BY h.created_at DESC,h.id DESC LIMIT ?`, hash, user, cursorTime, cursorTime, after, limit)
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM login_history WHERE user_id=?`, user).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, e := tx.QueryContext(ctx, `SELECT h.id,h.user_id,u.username,h.method,h.source,h.user_agent,h.first_ip,h.latest_ip,h.created_at,h.last_active_at,h.expires_at,h.ended_at,h.end_reason,h.token_hash=? FROM login_history h JOIN users u ON u.id=h.user_id WHERE h.user_id=? ORDER BY h.created_at DESC,h.id DESC LIMIT ? OFFSET ?`, hash, user, limit, offset)
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	out := []auth.SessionRecord{}
 	for rows.Next() {
 		var v auth.SessionRecord
 		if e = rows.Scan(&v.ID, &v.UserID, &v.Username, &v.Method, &v.Source, &v.UserAgent, &v.FirstIP, &v.LatestIP, &v.CreatedAt, &v.LastActiveAt, &v.ExpiresAt, &v.EndedAt, &v.EndReason, &v.Current); e != nil {
 			rows.Close()
-			return nil, e
+			return nil, 0, e
 		}
 		if v.EndedAt == "" && v.ExpiresAt <= now() {
 			v.EndedAt = v.ExpiresAt
@@ -113,29 +114,29 @@ func (s *Store) SessionHistory(ctx context.Context, user, hash, after string, li
 	e = rows.Err()
 	rows.Close()
 	if e != nil {
-		return nil, e
+		return nil, 0, e
 	}
 	for i := range out {
 		out[i].IPs = []auth.SessionIP{}
-		ips, e := s.db.QueryContext(ctx, `SELECT ip,first_used_at,last_used_at FROM login_ips WHERE session_id=? ORDER BY last_used_at DESC,ip LIMIT 100`, out[i].ID)
+		ips, e := tx.QueryContext(ctx, `SELECT ip,first_used_at,last_used_at FROM login_ips WHERE session_id=? ORDER BY last_used_at DESC,ip LIMIT 100`, out[i].ID)
 		if e != nil {
-			return nil, e
+			return nil, 0, e
 		}
 		for ips.Next() {
 			var ip auth.SessionIP
 			if e = ips.Scan(&ip.IP, &ip.FirstUsedAt, &ip.LastUsedAt); e != nil {
 				ips.Close()
-				return nil, e
+				return nil, 0, e
 			}
 			out[i].IPs = append(out[i].IPs, ip)
 		}
 		e = ips.Err()
 		ips.Close()
 		if e != nil {
-			return nil, e
+			return nil, 0, e
 		}
 	}
-	return out, nil
+	return out, total, nil
 }
 func (s *Store) RevokeSession(ctx context.Context, user, id string) error {
 	tx, e := s.db.BeginTx(ctx, nil)

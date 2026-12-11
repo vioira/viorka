@@ -15,12 +15,12 @@ const record = {
 };
 beforeEach(() => vi.stubGlobal('location', { origin: 'http://localhost' }));
 afterEach(() => vi.unstubAllGlobals());
-it('uses backend labels for known and unknown actions and sends filter and cursor', async () => {
+it('uses backend labels for known and unknown actions and sends filter and page index', async () => {
   vi.stubGlobal('fetch', async (request: Request) => {
     const url = new URL(request.url);
     expect(url.pathname).toBe('/api/v1/audit-logs');
     expect(url.searchParams.get('kind')).toBe('user');
-    expect(url.searchParams.get('after')).toBe('previous');
+    expect(url.searchParams.get('pageIndex')).toBe('2');
     return Response.json({
       items: [
         record,
@@ -33,11 +33,11 @@ it('uses backend labels for known and unknown actions and sends filter and curso
           source_location: 'US / 加利福尼亚州 / 山景城',
         },
       ],
-      next_cursor: 'b',
+      total: 52,
     });
   });
-  const result = await listAuditLogs('user', 'previous');
-  expect(result.nextCursor).toBe('b');
+  const result = await listAuditLogs('user', 2);
+  expect(result.total).toBe(52);
   expect(result.items[0]).toMatchObject({
     action: '提交节点任务',
     ip: '未记录',
@@ -53,18 +53,18 @@ it('uses backend labels for known and unknown actions and sends filter and curso
 });
 it.each([
   null,
-  { items: [{ ...record, action_label: undefined }], next_cursor: '' },
-  { items: [{ ...record, action_label: ' ' }], next_cursor: '' },
+  { items: [{ ...record, action_label: undefined }], total: 1 },
+  { items: [{ ...record, action_label: ' ' }], total: 1 },
   {},
-  { items: [], next_cursor: null },
-  { items: [{ ...record, created_at: 'invalid' }], next_cursor: '' },
-  { items: [{ ...record, source_location: 123 }], next_cursor: '' },
+  { items: [], total: null },
+  { items: [{ ...record, created_at: 'invalid' }], total: 1 },
+  { items: [{ ...record, source_location: 123 }], total: 1 },
 ])('rejects malformed responses', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listAuditLogs('all')).rejects.toMatchObject({ kind: 'invalid-response' });
 });
 it('distinguishes empty results from denied access', async () => {
-  vi.stubGlobal('fetch', async () => Response.json({ items: [], next_cursor: '' }));
+  vi.stubGlobal('fetch', async () => Response.json({ items: [], total: 0 }));
   expect((await listAuditLogs('system')).items).toEqual([]);
   vi.stubGlobal('fetch', async () => Response.json({ code: 'forbidden' }, { status: 403 }));
   await expect(listAuditLogs('all')).rejects.toMatchObject({ status: 403 });
@@ -74,7 +74,7 @@ it('shows node deletion audit records after the node is removed', async () => {
   vi.stubGlobal('fetch', async () =>
     Response.json({
       items: [{ ...record, action: 'node.delete', action_label: '删除节点' }],
-      next_cursor: '',
+      total: 1,
     }),
   );
   expect((await listAuditLogs('user')).items[0]).toMatchObject({

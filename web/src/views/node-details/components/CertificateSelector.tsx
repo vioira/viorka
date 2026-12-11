@@ -7,6 +7,7 @@ import {
   formatCalendarDate,
   listCertificates,
 } from '@/api/certificates';
+import { readAllPages } from '@/api/pagination';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -44,18 +45,13 @@ export function useCertificateCandidates(
     abortRef.current = abort;
     setLoading(true);
     try {
-      const params = { node_id: nodeId, sni: trimmedSni, limit: 100 };
-      const candidates: CertificateSummary[] = [];
-      const cursors = new Set<string>();
-      let after = '';
-      do {
-        const page = await listCertificates({ ...params, after }, abort.signal);
-        if (abort.signal.aborted) return;
-        candidates.push(...page.items);
-        after = page.next_cursor;
-        if (after && cursors.has(after)) throw new Error('证书分页未前进，请刷新候选证书。');
-        cursors.add(after);
-      } while (after);
+      const candidates = await readAllPages(
+        100,
+        (pageIndex, pageSize) =>
+          listCertificates({ node_id: nodeId, sni: trimmedSni, pageIndex, pageSize }, abort.signal),
+        (cert) => cert.id,
+      );
+      if (abort.signal.aborted) return;
       setResult({ nodeId, sni: trimmedSni, items: candidates, verified: true });
     } catch (error) {
       if (!abort.signal.aborted) {

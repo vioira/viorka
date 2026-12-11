@@ -42,14 +42,14 @@ func TestProtocolPresetPersistenceAndReference(t *testing.T) {
 	if _, err = s.CreateProtocolPreset(ctx, "admin", c); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatal(err)
 	}
-	items, err := s.ProtocolPresets(ctx, "viewer", "", 1)
+	items, _, err := s.ProtocolPresets(ctx, "viewer", 0, 1)
 	if err != nil || len(items) != 1 || items[0].ID != p.ID || !items[0].Referenceable || items[0].Config.Target != c.Target {
 		t.Fatalf("%+v %v", items, err)
 	}
 	if !reflect.DeepEqual(items[0].Config.ShortIDs, p.Config.ShortIDs) {
 		t.Fatal("saved short IDs changed on read")
 	}
-	items, err = s.ProtocolPresets(ctx, "viewer", p.ID, 1)
+	items, _, err = s.ProtocolPresets(ctx, "viewer", 1, 1)
 	if err != nil || len(items) != 0 {
 		t.Fatal(items, err)
 	}
@@ -186,7 +186,7 @@ func TestShadowsocksPresetLifecycle(t *testing.T) {
 	if err != nil || !p.Referenceable || len(p.Config.ShortIDs) != 0 {
 		t.Fatal(p, err)
 	}
-	list, err := s.ProtocolPresets(ctx, "viewer", "", 10)
+	list, _, err := s.ProtocolPresets(ctx, "viewer", 0, 10)
 	if err != nil || len(list) != 1 || list[0].Config.Method != c.Method {
 		t.Fatal(list, err)
 	}
@@ -273,7 +273,7 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 				t.Fatal("unconfirmed export", err)
 			}
 			replyEngine(t, s, dispatch, "running")
-			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "shadowsocks")
+			views, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "shadowsocks")
 			if err != nil || len(views) != 1 || views[0].ServiceID != svc.ID {
 				t.Fatal("missing published SS candidate", err)
 			}
@@ -401,11 +401,11 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			} else if u.User.Username() != wire.Password {
 				t.Fatal("wrong Hysteria2 credentials")
 			}
-			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+			views, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "")
 			if err != nil || len(views) != 2 || views[0].ServiceID != "quic" || views[0].Protocol != tc.protocol || views[1].ServiceID != "tcp" {
 				t.Fatal("mixed subscription candidates", err)
 			}
-			landings, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
+			landings, _, err := s.RelayLandings(ctx, "admin", 0, 20, "")
 			if err != nil || len(landings) != 2 || landings[0].Protocol != tc.protocol || landings[1].ServiceID != "tcp" {
 				t.Fatal("invalid relay landing", err)
 			}
@@ -493,7 +493,7 @@ func TestPlainProxyPresetDeployment(t *testing.T) {
 				t.Fatal("mixed protocols must have independent credentials")
 			}
 			replyEngine(t, s, dispatch, "running")
-			views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+			views, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "")
 			if err != nil || len(views) != 1 || views[0].Protocol != "http" || views[0].PublicHost != "lan.test" {
 				t.Fatal("expected only the explicitly published HTTP endpoint", err)
 			}

@@ -87,7 +87,7 @@ func TestTelemetryCachedWSSFeedsRESTAndBrowserSocket(t *testing.T) {
 		t.Fatal("node REST repeated live curve")
 	}
 	// The same enrolled node and sample used to be serialized with its monitoring snapshot.
-	listPath := "/api/v1/nodes?limit=50&after="
+	listPath := "/api/v1/nodes?pageSize=50&pageIndex=1"
 	list := decodeResponse[struct{ Items []map[string]json.RawMessage }](t, f.request("GET", listPath, nil, true), 200)
 	if len(list.Items) != 1 {
 		t.Fatal("missing node in inventory")

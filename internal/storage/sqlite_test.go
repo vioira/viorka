@@ -192,7 +192,7 @@ func TestTaskLeaseAttemptFencingAndRecovery(t *testing.T) {
 	if err = s.Recover(ctx); err != nil {
 		t.Fatal(err)
 	}
-	nodes, err := s.Nodes(ctx, 50, "")
+	nodes, _, err := s.Nodes(ctx, 50, 0)
 	if err != nil || nodes[0].State != "offline" {
 		t.Fatal(nodes, err)
 	}
@@ -235,7 +235,7 @@ func TestEnrollmentBelongsToPendingNode(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	nodes, err := s.Nodes(ctx, 50, "")
+	nodes, _, err := s.Nodes(ctx, 50, 0)
 	if err != nil || len(nodes) != 1 || nodes[0].ID != v.ID || nodes[0].Name != "first" || nodes[0].Kind != "nat" || nodes[0].State != "pending" {
 		t.Fatal(nodes, err)
 	}
@@ -257,7 +257,7 @@ func TestEnrollmentBelongsToPendingNode(t *testing.T) {
 	if _, err := s.Enroll(ctx, auth.Hash(v.Token), "other-key"); !errors.Is(err, auth.ErrUnauthorized) {
 		t.Fatal("replay accepted", err)
 	}
-	nodes, err = s.Nodes(ctx, 50, "")
+	nodes, _, err = s.Nodes(ctx, 50, 0)
 	if err != nil || len(nodes) != 1 || nodes[0].State != "offline" {
 		t.Fatal("registration must not imply online", nodes, err)
 	}
@@ -293,7 +293,7 @@ func TestEnrollmentBelongsToPendingNode(t *testing.T) {
 	if _, err = a.CreateEnrollment(ctx, "missing-user", "invalid", "vps"); err == nil {
 		t.Fatal("invalid actor accepted")
 	}
-	nodes, err = s.Nodes(ctx, 50, "")
+	nodes, _, err = s.Nodes(ctx, 50, 0)
 	if err != nil || len(nodes) != 4 {
 		t.Fatal("failed creation left a node", nodes, err)
 	}

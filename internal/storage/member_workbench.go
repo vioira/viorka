@@ -297,7 +297,7 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 	if tagMode == "" {
 		tagMode = "any"
 	}
-	query, after, limit := filter.Query, filter.After, filter.Limit
+	query, offset, limit := filter.Query, filter.Offset, filter.Limit
 	tagIDs, err := normalizeTagIDList(filter.TagIDs, subscription.MaxMemberTagsPerUser)
 	if err != nil {
 		return out, subscription.ErrInvalid
@@ -305,12 +305,12 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 	if filter.Untagged && len(tagIDs) > 0 {
 		return out, subscription.ErrInvalid
 	}
-	if !validSubscriptionSearch(query) || len(after) > 128 || !validSubscriptionSearch(after) || limit < 1 || limit > 100 ||
+	if !validSubscriptionSearch(query) || offset < 0 || limit < 1 || limit > 100 ||
 		!slices.Contains([]string{"all", "healthy", "attention", "quota", "inactive"}, status) ||
 		!slices.Contains([]string{"any", "all"}, tagMode) {
 		return out, subscription.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return out, err
 	}
@@ -321,16 +321,6 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 	tagsByUser, err := allMemberTagsMapTx(ctx, tx)
 	if err != nil {
 		return out, err
-	}
-	var afterCreated string
-	if after != "" {
-		err = tx.QueryRowContext(ctx, `SELECT created_at FROM users WHERE role='member' AND deleted_at='' AND id=?`, after).Scan(&afterCreated)
-		if errors.Is(err, sql.ErrNoRows) {
-			return out, subscription.ErrInvalid
-		}
-		if err != nil {
-			return out, err
-		}
 	}
 	keyword := strings.ToLower(strings.TrimSpace(query))
 	t := time.Now().UTC()
@@ -402,9 +392,7 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 		}
 		for _, rec := range batch {
 			item := rec.summary
-			candidate := out.NextCursor == "" &&
-				(after == "" || item.CreatedAt < afterCreated || (item.CreatedAt == afterCreated && item.ID < after)) &&
-				matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
+			candidate := matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
 				matchesMemberTags(item.Tags, tagIDs, tagMode, filter.Untagged)
 			c := counts[item.SubscriptionID]
 			item.ServiceAvailable, item.ServicePending, item.ServiceAttention = c.available, c.pending, c.attention
@@ -424,11 +412,10 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 			if !candidate || (status != "all" && status != item.Category) {
 				continue
 			}
-			if len(out.Items) == limit {
-				out.NextCursor = out.Items[len(out.Items)-1].ID
-				continue
+			out.Total++
+			if out.Total > offset && len(out.Items) < limit {
+				out.Items = append(out.Items, item)
 			}
-			out.Items = append(out.Items, item)
 		}
 		if len(batch) < batchSize {
 			break

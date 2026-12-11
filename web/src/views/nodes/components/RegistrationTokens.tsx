@@ -15,7 +15,7 @@ import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/di
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
-import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { usePageList } from '@/hooks/use-page-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import CreateRegistrationToken from './CreateRegistrationToken';
 import RegistrationRecords from './RegistrationRecords';
@@ -42,9 +42,9 @@ export default function RegistrationTokens({
     if (!controlled) setUncontrolledOpen(next);
     onOpenChange?.(next);
   };
-  const list = useCursorList({
+  const list = usePageList({
     enabled: open,
-    fetchItems: listRegistrationTokens,
+    fetchPage: listRegistrationTokens,
     defaultPageSize: REGISTRATION_PAGE_SIZE,
     errorMessage: '无法读取批量令牌，请重试。',
   });
@@ -177,14 +177,11 @@ export default function RegistrationTokens({
             <Pagination
               label="批量注册令牌分页"
               page={list.page}
-              hasNext={list.hasNext}
+              total={list.total}
               busy={list.loading}
               onPageChange={list.goToPage}
-              pageSize={{
-                value: list.pageSize,
-                options: cursorListPageSizes,
-                onChange: list.changePageSize,
-              }}
+              pageSize={list.pageSize}
+              onPageSizeChange={list.changePageSize}
             />
           )}
         </div>

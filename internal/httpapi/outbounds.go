@@ -7,19 +7,18 @@ import (
 	"github.com/vioira/viorka/internal/proxy"
 
 	"net/http"
-	"strconv"
 )
 
 type outboundRepository interface {
 	CopyOutbound(context.Context, string, string, string) (proxy.Outbound, error)
-	Outbounds(context.Context, string, string, int) ([]proxy.Outbound, error)
+	Outbounds(context.Context, string, int, int) ([]proxy.Outbound, int, error)
 	SaveOutbound(context.Context, string, string, proxy.OutboundEdit) (proxy.Outbound, error)
 	PreviewOutbound(context.Context, string, string, proxy.OutboundEdit) (proxy.OutboundPreview, error)
 	DeleteOutbound(context.Context, string, string, int64) error
 }
 type OutboundsResponse struct {
-	Items      []proxy.Outbound `json:"items"`
-	NextCursor string           `json:"next_cursor"`
+	Items []proxy.Outbound `json:"items"`
+	Total int              `json:"total"`
 }
 type OutboundLinkRequest struct {
 	Link string `json:"link"`
@@ -96,19 +95,9 @@ func (a *api) registerOutbounds(routes routeRegistry) {
 		writeJSON(w, 200, c)
 	}))
 	routes.handle("GET /api/v1/outbounds", "listOutbounds", "viewer", 200, nil, OutboundsResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit := 50
-		var err error
-		for k, v := range r.URL.Query() {
-			if (k != "limit" && k != "after") || len(v) != 1 {
-				outboundProblem(w, proxy.ErrInvalid)
-				return
-			}
-		}
-		if v := r.URL.Query().Get("limit"); v != "" {
-			limit, err = strconv.Atoi(v)
-		}
-		if err != nil || limit < 1 || limit > 100 {
-			outboundProblem(w, proxy.ErrInvalid)
+		limit, offset, err := listPage(r, 50, 100)
+		if err != nil {
+			problem(w, err)
 			return
 		}
 		repo, ok := a.Nodes.(outboundRepository)
@@ -116,15 +105,12 @@ func (a *api) registerOutbounds(routes routeRegistry) {
 			outboundProblem(w, proxy.ErrUnavailable)
 			return
 		}
-		items, err := repo.Outbounds(r.Context(), s.User.ID, r.URL.Query().Get("after"), limit)
+		items, total, err := repo.Outbounds(r.Context(), s.User.ID, offset, limit)
 		if err != nil {
 			outboundProblem(w, err)
 			return
 		}
-		res := OutboundsResponse{Items: items}
-		if len(items) == limit {
-			res.NextCursor = items[len(items)-1].ID
-		}
+		res := OutboundsResponse{Items: items, Total: total}
 		writeJSON(w, 200, res)
 	}))
 	for _, route := range []struct {

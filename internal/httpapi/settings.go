@@ -3,7 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/http"
-	"strconv"
+
 	"strings"
 	"time"
 
@@ -21,6 +21,7 @@ type PasswordRequest struct {
 	NewPassword     string `json:"new_password"`
 }
 type AccountsResponse struct {
+	Total int            `json:"total"`
 	Items []auth.Account `json:"items"`
 }
 type InviteRequest struct {
@@ -39,7 +40,7 @@ type BackupResponse struct {
 	Items          []settings.Backup `json:"items"`
 	PendingRestore string            `json:"pending_restore"`
 	RetentionDays  int               `json:"retention_days"`
-	NextCursor     string            `json:"next_cursor"`
+	Total          int               `json:"total"`
 }
 type RestoreRequest struct {
 	ID              string `json:"id"`
@@ -181,22 +182,17 @@ func (a *api) registerSettings(routes routeRegistry) {
 		w.WriteHeader(204)
 	}))
 	routes.handle("GET /api/v1/users", "listUsers", "admin", 200, nil, AccountsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit := 50
-		var e error
-		if raw := r.URL.Query().Get("limit"); raw != "" {
-			limit, e = strconv.Atoi(raw)
-		}
-		after := r.URL.Query().Get("after")
-		if e != nil || limit < 1 || limit > 100 || len(after) > 128 {
-			problem(w, auth.ErrInvalid)
+		limit, offset, err := listPage(r, 50, 100)
+		if err != nil {
+			problem(w, err)
 			return
 		}
-		items, e := a.Auth.Accounts(r.Context(), limit, after)
+		items, total, e := a.Auth.Accounts(r.Context(), limit, offset)
 		if e != nil {
 			problem(w, e)
 			return
 		}
-		writeJSON(w, 200, AccountsResponse{items})
+		writeJSON(w, 200, AccountsResponse{Items: items, Total: total})
 	}))
 	routes.handle("POST /api/v1/users/invitations", "inviteUser", "admin", 201, InviteRequest{}, auth.Invitation{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var v InviteRequest
@@ -280,43 +276,14 @@ func (a *api) registerSettings(routes routeRegistry) {
 			problem(w, e)
 			return
 		}
-		limit := 50
-		for key, values := range r.URL.Query() {
-			if (key != "limit" && key != "after") || len(values) != 1 {
-				problem(w, auth.ErrInvalid)
-				return
-			}
-		}
-		if len(r.URL.Query().Get("after")) > 128 {
-			problem(w, auth.ErrInvalid)
+		limit, offset, err := listPage(r, 50, 100)
+		if err != nil {
+			problem(w, err)
 			return
 		}
-		if raw := r.URL.Query().Get("limit"); raw != "" {
-			limit, e = strconv.Atoi(raw)
-		}
-		if e != nil || limit < 1 || limit > 100 {
-			problem(w, auth.ErrInvalid)
-			return
-		}
-		if after := r.URL.Query().Get("after"); after != "" {
-			found := false
-			for i, item := range items {
-				if item.ID == after {
-					items = items[i+1:]
-					found = true
-					break
-				}
-			}
-			if !found {
-				problem(w, auth.ErrInvalid)
-				return
-			}
-		}
-		next := ""
-		if len(items) > limit {
-			items = items[:limit]
-			next = items[len(items)-1].ID
-		}
+		total := len(items)
+		start := min(offset, total)
+		items = items[start : start+min(limit, total-start)]
 		for i := range items {
 			items[i].ExpiresAt = nil
 			if policy.RetentionDays > 0 {
@@ -324,7 +291,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 				items[i].ExpiresAt = &expiry
 			}
 		}
-		writeJSON(w, 200, BackupResponse{items, pending, policy.RetentionDays, next})
+		writeJSON(w, 200, BackupResponse{items, pending, policy.RetentionDays, total})
 	}))
 	routes.handle("POST /api/v1/backups", "createBackup", "admin", 201, nil, settings.Backup{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if a.Backups == nil {

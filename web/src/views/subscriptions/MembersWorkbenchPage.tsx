@@ -33,12 +33,11 @@ import {
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
 import { useServerEvent } from '@/hooks/realtime';
-import { cursorListPageSizes } from '@/hooks/use-cursor-list';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { useMemberList } from '@/hooks/use-member-list';
 import { useMemberTags } from '@/hooks/use-member-tags';
 import { useDebouncedSearchParam } from '@/hooks/use-query-choice';
-import { useUrlCursor } from '@/hooks/use-url-cursor';
+import { useUrlPage } from '@/hooks/use-url-page';
 import { formatBytes } from '@/utils/byte-units';
 import BatchMemberTagBar from './components/BatchMemberTagBar';
 import MemberOnboardDrawer from './components/MemberOnboardDrawer';
@@ -136,8 +135,8 @@ export default function MembersWorkbenchPage() {
     [selectedTagIds, tagMode, untagged],
   );
 
-  const [query, setQuery, committedQuery] = useDebouncedSearchParam('q', 200, ['after']);
-  const urlPage = useUrlCursor(20, cursorListPageSizes);
+  const [query, setQuery, committedQuery] = useDebouncedSearchParam('q', 200, ['pageIndex']);
+  const urlPage = useUrlPage(20);
   const list = useMemberList(isAdmin, committedQuery, lens, tagFilter, urlPage);
   const tagCatalog = useMemberTags(isAdmin);
   const allTags = tagCatalog.tags ?? [];
@@ -197,7 +196,7 @@ export default function MembersWorkbenchPage() {
         const params = new URLSearchParams(prev);
         if (next === 'all') params.delete('status');
         else params.set('status', next);
-        params.delete('after');
+        params.delete('pageIndex');
         return params;
       },
       { replace: true },
@@ -223,7 +222,7 @@ export default function MembersWorkbenchPage() {
             params.delete('tag_mode');
           }
         }
-        params.delete('after');
+        params.delete('pageIndex');
         return params;
       },
       { replace: true },
@@ -247,7 +246,7 @@ export default function MembersWorkbenchPage() {
         params.delete('tag_mode');
         params.delete('untagged');
         params.delete('q');
-        params.delete('after');
+        params.delete('pageIndex');
         return params;
       },
       { replace: true },
@@ -804,20 +803,16 @@ export default function MembersWorkbenchPage() {
             })}
           </div>
 
-          {(list.hasNext || list.hasPrevious) && (
+          {list.loaded && (
             <div className="pt-1">
               <Pagination
                 label="订阅用户分页"
                 page={list.page}
-                onFirstPage={list.onFirstPage}
-                hasNext={list.hasNext}
+                total={list.total}
                 busy={list.loading}
                 onPageChange={list.goToPage}
-                pageSize={{
-                  value: list.pageSize,
-                  options: cursorListPageSizes,
-                  onChange: list.changePageSize,
-                }}
+                pageSize={list.pageSize}
+                onPageSizeChange={list.changePageSize}
               />
             </div>
           )}

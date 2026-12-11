@@ -22,12 +22,12 @@ it('uses node scope, bounded pagination and rejects cross-node responses', async
   let url: URL | undefined;
   vi.stubGlobal('fetch', async (request: Request) => {
     url = new URL(request.url);
-    return Response.json({ items: [task] });
+    return Response.json({ items: [task], total: 51 });
   });
-  expect(await listNodeTasks('node-1', 'previous')).toEqual([task]);
+  expect(await listNodeTasks('node-1', 2)).toEqual({ items: [task], total: 51 });
   expect(url?.pathname).toBe('/api/v1/nodes/node-1/tasks');
-  expect(url?.searchParams.get('limit')).toBe('50');
-  expect(url?.searchParams.get('after')).toBe('previous');
+  expect(url?.searchParams.get('pageSize')).toBe('50');
+  expect(url?.searchParams.get('pageIndex')).toBe('2');
   await expect(listNodeTasks('other')).rejects.toMatchObject({ kind: 'invalid-response' });
 });
 it('submits typed inspect with CSRF and caller-owned idempotency key', async () => {

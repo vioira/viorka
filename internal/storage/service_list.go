@@ -184,13 +184,8 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 		return out, err
 	}
 	keyword := strings.ToLower(strings.TrimSpace(q.Search))
-	afterEngine, afterService, _ := strings.Cut(q.After, "/")
 	pageQuery := ""
 	args := []any{actor}
-	if afterEngine != "" {
-		pageQuery += " AND e.id>=?"
-		args = append(args, afterEngine)
-	}
 	if q.Node != "" {
 		pageQuery += " AND e.node_id=?"
 		args = append(args, q.Node)
@@ -225,9 +220,6 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 					continue
 				}
 				if selectedOnly && key != q.Selected {
-					continue
-				}
-				if !selectedOnly && e.ID == afterEngine && svc.ID <= afterService {
 					continue
 				}
 				protocol, presetName := "VLESS / TCP / REALITY", ""
@@ -279,11 +271,10 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 				if !item.MatchesSearch(keyword) && !slices.ContainsFunc(refs, func(ref serviceRelayRef) bool { return strings.Contains(ref.search, keyword) }) {
 					continue
 				}
-				if len(out.Items) == q.Limit {
-					out.NextCursor = out.Items[q.Limit-1].ID
-					return nil
+				out.Total++
+				if out.Total > q.Offset && len(out.Items) < q.Limit {
+					out.Items = append(out.Items, item)
 				}
-				out.Items = append(out.Items, item)
 			}
 		}
 		return rows.Err()

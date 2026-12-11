@@ -1,6 +1,6 @@
 import { useLocation, useNavigate } from 'react-router';
 
-type ListOrigin = { pathname: string; search: string; cursorPage?: unknown };
+type ListOrigin = { pathname: string; search: string };
 
 export function listReturnTarget(origin: ListOrigin | undefined, fallback: string) {
   if (
@@ -13,16 +13,16 @@ export function listReturnTarget(origin: ListOrigin | undefined, fallback: strin
   }
   return {
     to: fallback + origin.search,
-    state: origin.cursorPage ? { cursorPage: origin.cursorPage } : null,
+    state: null,
   };
 }
 
 export function useOpenListItem() {
-  const { pathname, search, state } = useLocation();
+  const { pathname, search } = useLocation();
   const navigate = useNavigate();
   return (to: string, options?: { state?: Record<string, unknown> }) =>
     navigate(to, {
-      state: { ...options?.state, listReturn: { pathname, search, cursorPage: state?.cursorPage } },
+      state: { ...options?.state, listReturn: { pathname, search } },
     });
 }
 

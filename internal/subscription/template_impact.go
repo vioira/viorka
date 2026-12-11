@@ -16,8 +16,8 @@ type TemplateSubscriber struct {
 	OwnerName string `json:"owner_name"`
 }
 type TemplateImpactPage struct {
-	Items      []TemplateSubscriber `json:"items"`
-	NextCursor string               `json:"next_cursor"`
+	Items []TemplateSubscriber `json:"items"`
+	Total int                  `json:"total"`
 }
 type TemplateRevision struct {
 	Version    int64  `json:"version"`

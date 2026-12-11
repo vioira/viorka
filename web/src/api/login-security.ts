@@ -34,12 +34,12 @@ export interface SessionRecord {
 }
 export interface SessionHistory {
   items: SessionRecord[];
-  next_cursor: string;
+  total: number;
 }
 export const listPasskeys = (signal?: AbortSignal) =>
   apiRequest<{ items: Passkey[] }>('/auth/passkeys', { signal });
-export const listSessions = (after = '', signal?: AbortSignal) =>
-  apiRequest<SessionHistory>('/auth/sessions', { query: { after, limit: 20 }, signal });
+export const listSessions = (pageIndex = 1, signal?: AbortSignal, pageSize = 20) =>
+  apiRequest<SessionHistory>('/auth/sessions', { query: { pageIndex, pageSize }, signal });
 export const revokeSession = (s: Session, id: string) =>
   apiRequest(`/auth/sessions/${id}`, {
     method: 'DELETE',

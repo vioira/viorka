@@ -44,10 +44,19 @@ func (s *Store) RegistrationTokenValue(ctx context.Context, id string) (string, 
 	value, err := s.openEngine("registration:"+id, encrypted)
 	return string(value), err
 }
-func (s *Store) RegistrationTokens(ctx context.Context, limit int, after string) ([]auth.RegistrationToken, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT id,name,kind,name_prefix,max_uses,used_count,created_by,created_at,expires_at,revoked_at FROM node_registration_tokens WHERE id>? ORDER BY id LIMIT ?`, after, limit)
+func (s *Store) RegistrationTokens(ctx context.Context, limit, offset int) ([]auth.RegistrationToken, int, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_registration_tokens`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,name,kind,name_prefix,max_uses,used_count,created_by,created_at,expires_at,revoked_at FROM node_registration_tokens ORDER BY id LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 	items := []auth.RegistrationToken{}
@@ -56,24 +65,24 @@ func (s *Store) RegistrationTokens(ctx context.Context, limit int, after string)
 		var created, expires string
 		var revoked sql.NullString
 		if err = rows.Scan(&v.ID, &v.Name, &v.Kind, &v.NamePrefix, &v.MaxUses, &v.UsedCount, &v.CreatedBy, &created, &expires, &revoked); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if v.CreatedAt, err = time.Parse(time.RFC3339Nano, created); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if v.ExpiresAt, err = time.Parse(time.RFC3339Nano, expires); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		if revoked.Valid {
 			t, e := time.Parse(time.RFC3339Nano, revoked.String)
 			if e != nil {
-				return nil, e
+				return nil, 0, e
 			}
 			v.RevokedAt = &t
 		}
 		items = append(items, v)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 func (s *Store) RevokeRegistrationToken(ctx context.Context, actor, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -97,28 +106,37 @@ func (s *Store) RevokeRegistrationToken(ctx context.Context, actor, id string) e
 	}
 	return tx.Commit()
 }
-func (s *Store) RegistrationRecords(ctx context.Context, id string, limit int, after string) ([]auth.RegistrationRecord, error) {
-	var exists int
-	if err := s.db.QueryRowContext(ctx, `SELECT 1 FROM node_registration_tokens WHERE id=?`, id).Scan(&exists); err != nil {
-		if errors.Is(err, sql.ErrNoRows) {
-			return nil, auth.ErrNotFound
-		}
-		return nil, err
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT r.id,coalesce(n.id,''),coalesce(n.name,''),coalesce(n.state,'deleted'),r.created_at FROM node_registrations r LEFT JOIN nodes n ON n.id=r.node_id WHERE r.token_id=? AND r.id>? ORDER BY r.id LIMIT ?`, id, after, limit)
+func (s *Store) RegistrationRecords(ctx context.Context, id string, limit, offset int) ([]auth.RegistrationRecord, int, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	var exists int
+	if err := tx.QueryRowContext(ctx, `SELECT 1 FROM node_registration_tokens WHERE id=?`, id).Scan(&exists); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, 0, auth.ErrNotFound
+		}
+		return nil, 0, err
+	}
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM node_registrations WHERE token_id=?`, id).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT r.id,coalesce(n.id,''),coalesce(n.name,''),coalesce(n.state,'deleted'),r.created_at FROM node_registrations r LEFT JOIN nodes n ON n.id=r.node_id WHERE r.token_id=? ORDER BY r.id LIMIT ? OFFSET ?`, id, limit, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 	items := []auth.RegistrationRecord{}
 	for rows.Next() {
 		var v auth.RegistrationRecord
 		if err = rows.Scan(&v.ID, &v.NodeID, &v.Name, &v.State, &v.CreatedAt); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		items = append(items, v)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 func (s *Store) RegisterAgent(ctx context.Context, hash, key, name, hostname string, engines []*v1.EngineRecovery) (string, error) {
 	tx, err := s.db.BeginTx(ctx, nil)

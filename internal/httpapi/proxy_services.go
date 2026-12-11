@@ -22,17 +22,17 @@ func validServiceKey(value string) bool {
 
 func (a *api) registerProxyServices(routes routeRegistry) {
 	routes.handle("GET /api/v1/proxy/services", "listProxyServices", "viewer", 200, nil, proxy.ServiceList{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, session auth.Session) {
-		limit, after, err := subscriptionPage(r, 50, "selected", "node", "engine", "status", "access", "q")
+		limit, offset, err := listPage(r, 50, 50, "selected", "node", "engine", "status", "access", "q")
 		if err != nil {
 			subscriptionProblem(w, err)
 			return
 		}
 		v := r.URL.Query()
 		q := proxy.ServiceListQuery{
-			Limit: limit, After: after, Selected: v.Get("selected"), Search: v.Get("q"),
+			Limit: limit, Offset: offset, Selected: v.Get("selected"), Search: v.Get("q"),
 			Node: v.Get("node"), Engine: v.Get("engine"), Status: v.Get("status"), Access: v.Get("access"),
 		}
-		if !validServiceKey(after) || !validServiceKey(q.Selected) ||
+		if !validServiceKey(q.Selected) ||
 			q.Node != "" && !proxy.ValidID(q.Node) || q.Engine != "" && !proxy.ValidEngine(q.Engine) ||
 			!slices.Contains([]string{"", "running", "pending", "attention"}, q.Status) ||
 			!slices.Contains([]string{"", "direct", "relayed"}, q.Access) {

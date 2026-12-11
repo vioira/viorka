@@ -8,8 +8,9 @@ import (
 )
 
 type ServiceListQuery struct {
-	After, Selected, Node, Engine, Status, Access, Search string
-	Limit                                                 int
+	Offset                                         int
+	Selected, Node, Engine, Status, Access, Search string
+	Limit                                          int
 }
 
 type ServiceNode struct {
@@ -88,7 +89,7 @@ type ServiceCounts struct {
 type ServiceList struct {
 	Items             []ServiceListItem `json:"items"`
 	Selected          *ServiceListItem  `json:"selected,omitempty"`
-	NextCursor        string            `json:"next_cursor,omitempty"`
+	Total             int               `json:"total"`
 	Counts            ServiceCounts     `json:"counts"`
 	Nodes             []ServiceNode     `json:"nodes"`
 	Restricted        bool              `json:"restricted"`

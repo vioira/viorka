@@ -14,9 +14,11 @@ import {
   useCategoryCatalog,
 } from '@/components/node-classification';
 import NodeInventory from '@/components/node-inventory';
+import Pagination from '@/components/pagination';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
 import { useSharedClock } from '@/hooks/use-clock';
 import { type ListedNode, useNodes } from '@/hooks/use-nodes';
+import { useUrlPage } from '@/hooks/use-url-page';
 import NodeFilterBar from './components/NodeFilterBar';
 import NodeGroupedList from './components/NodeGroupedList';
 import NodeInventoryTable from './components/NodeInventoryTable';
@@ -47,6 +49,7 @@ export default function NodesPage() {
   const admin = session.user.role === 'admin';
   const catalogState = useCategoryCatalog(true);
   const [searchParams, setSearchParams] = useSearchParams();
+  const { pageIndex, pageSize, write } = useUrlPage(50);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchMode, setBatchMode] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
@@ -74,9 +77,11 @@ export default function NodesPage() {
 
   const updateFilters = useCallback(
     (next: NodeFilterState) => {
-      setSearchParams(serializeNodeFilters(next), { replace: true, preventScrollReset: true });
+      const params = serializeNodeFilters(next);
+      if (pageSize !== 50) params.set('pageSize', String(pageSize));
+      setSearchParams(params, { replace: true, preventScrollReset: true });
     },
-    [setSearchParams],
+    [setSearchParams, pageSize],
   );
 
   const categories = useMemo(
@@ -99,6 +104,7 @@ export default function NodesPage() {
     [data.nodes, deferredFilters, now],
   );
 
+  const pageNodes = filteredNodes.slice((pageIndex - 1) * pageSize, pageIndex * pageSize);
   const active = hasActiveNodeFilters(filters);
   const visibleSelectedNodes = useMemo(() => {
     const selectedSet = new Set(selectedIds);
@@ -108,6 +114,10 @@ export default function NodesPage() {
     () => visibleSelectedNodes.map((node) => node.id),
     [visibleSelectedNodes],
   );
+  const pageKeys = new Set(pageNodes.map((node) => node.id));
+  const selectedOnPage = visibleSelectedIds.filter((id) => pageKeys.has(id));
+  const updatePageSelection = (next: string[]) =>
+    setSelectedIds((previous) => [...previous.filter((id) => !pageKeys.has(id)), ...next]);
   const batchActive = admin && (batchMode || visibleSelectedNodes.length > 0);
 
   const toggleGroupFilter = useCallback(
@@ -307,14 +317,14 @@ export default function NodesPage() {
         {filters.view === 'grouped' && data.loaded && filteredNodes.length > 0 ? (
           <NodeGroupedList
             observe={data.observe}
-            nodes={filteredNodes}
+            nodes={pageNodes}
             categories={categories}
             loaded={data.loaded}
             loading={data.loading}
             selectable={admin}
             batchMode={batchActive}
-            selectedKeys={visibleSelectedIds}
-            onSelectionChange={setSelectedIds}
+            selectedKeys={selectedOnPage}
+            onSelectionChange={updatePageSelection}
             onEnterBatchMode={() => setBatchMode(true)}
             onRowClick={openNodeDetails}
             onFilterByGroup={toggleGroupFilter}
@@ -351,12 +361,12 @@ export default function NodesPage() {
         ) : filters.view === 'table' ? (
           <NodeInventoryTable
             observe={data.observe}
-            nodes={filteredNodes}
+            nodes={pageNodes}
             loaded={data.loaded}
             loading={data.loading}
             selectable={admin}
-            selectedKeys={visibleSelectedIds}
-            onSelectionChange={setSelectedIds}
+            selectedKeys={selectedOnPage}
+            onSelectionChange={updatePageSelection}
             onRowClick={openNodeDetails}
             onFilterByGroup={toggleGroupFilter}
             renderCategoryEditor={renderCategoryEditor}
@@ -382,13 +392,13 @@ export default function NodesPage() {
         ) : (
           <NodeInventory
             observe={data.observe}
-            nodes={filteredNodes}
+            nodes={pageNodes}
             loaded={data.loaded}
             loading={data.loading}
             selectable={admin}
             batchMode={batchActive}
-            selectedKeys={visibleSelectedIds}
-            onSelectionChange={setSelectedIds}
+            selectedKeys={selectedOnPage}
+            onSelectionChange={updatePageSelection}
             onRowClick={openNodeDetails}
             onFilterByGroup={toggleGroupFilter}
             onFilterByTag={toggleTagFilter}
@@ -412,6 +422,19 @@ export default function NodesPage() {
               ) : undefined,
             }}
           />
+        )}
+        {data.loaded && (
+          <div className="mt-4">
+            <Pagination
+              label="节点分页"
+              page={pageIndex}
+              pageSize={pageSize}
+              total={filteredNodes.length}
+              busy={data.loading}
+              onPageChange={(index) => write(index)}
+              onPageSizeChange={(size) => write(1, size)}
+            />
+          </div>
         )}
       </div>
 

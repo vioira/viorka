@@ -1,3 +1,5 @@
+export const pageSizes = [10, 20, 50, 100];
+
 const jumpSize = 5;
 
 export function pageItems(page: number, last: number): (number | 'back' | 'forward')[] {

@@ -227,15 +227,15 @@ func TestMemberPaginationBeyondOldLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	result, err := s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", Limit: 100})
-	if err != nil || len(result.Items) != 100 || result.Counts.All != 202 || result.Counts.Inactive != 202 || result.NextCursor != "member-102" {
-		t.Fatalf("unexpected first page: size=%d counts=%+v cursor=%q err=%v", len(result.Items), result.Counts, result.NextCursor, err)
+	if err != nil || len(result.Items) != 100 || result.Counts.All != 202 || result.Counts.Inactive != 202 || result.Total != 202 {
+		t.Fatalf("unexpected first page: size=%d counts=%+v total=%d err=%v", len(result.Items), result.Counts, result.Total, err)
 	}
-	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", After: result.NextCursor, Limit: 100})
-	if err != nil || len(result.Items) != 100 || result.Counts.All != 202 || result.NextCursor != "member-002" {
-		t.Fatalf("unexpected second page: size=%d counts=%+v cursor=%q err=%v", len(result.Items), result.Counts, result.NextCursor, err)
+	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", Offset: 100, Limit: 100})
+	if err != nil || len(result.Items) != 100 || result.Counts.All != 202 || result.Total != 202 {
+		t.Fatalf("unexpected second page: size=%d counts=%+v total=%d err=%v", len(result.Items), result.Counts, result.Total, err)
 	}
-	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", After: result.NextCursor, Limit: 100})
-	if err != nil || len(result.Items) != 2 || result.Items[1].ID != "member-000" || result.NextCursor != "" {
+	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Status: "inactive", Offset: 200, Limit: 100})
+	if err != nil || len(result.Items) != 2 || result.Items[1].ID != "member-000" || result.Total != 202 {
 		t.Fatalf("unexpected last page: %+v err=%v", result, err)
 	}
 	result, err = s.Members(ctx, "admin", subscription.MemberListQuery{Query: "MEMBER-000", Status: "all", Limit: 1})

@@ -39,27 +39,39 @@ func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	return n, err
 }
 
-func (s *Store) Nodes(ctx context.Context, limit int, after string) ([]inventory.Node, error) {
-	rows, err := s.db.QueryContext(ctx, nodeSelect+` WHERE id>? ORDER BY id LIMIT ?`, after, limit)
+func (s *Store) Nodes(ctx context.Context, limit, offset int) ([]inventory.Node, int, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM nodes`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, nodeSelect+` ORDER BY id LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 	items := []inventory.Node{}
 	for rows.Next() {
 		n, err := scanNode(rows)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		items = append(items, n)
 	}
 	if err := rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if err := rows.Close(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return items, s.loadNodeCategories(ctx, items)
+	if err := tx.Commit(); err != nil {
+		return nil, 0, err
+	}
+	return items, total, s.loadNodeCategories(ctx, items)
 }
 
 // MetricNodeStates selects management state for the nodes visible to the client.

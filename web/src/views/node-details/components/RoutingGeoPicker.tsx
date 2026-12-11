@@ -236,16 +236,13 @@ function GeoSelection({
           <Pagination
             label="分类分页"
             page={current}
-            pageCount={pages}
+            total={matches.length}
             busy={state.status === 'loading'}
             onPageChange={changePage}
-            pageSize={{
-              value: pageSize,
-              options: pageSizes,
-              onChange: (size) => {
-                setPageSize(size);
-                changePage(1);
-              },
+            pageSize={pageSize}
+            onPageSizeChange={(size) => {
+              setPageSize(size);
+              changePage(1);
             }}
           />
         )}

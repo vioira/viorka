@@ -8,6 +8,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import Pagination from '@/components/pagination';
 import { serviceRefKey, unavailableReasonLabel } from './service-meta';
 import { useSubscriptionPages } from './useSubscriptionPages';
 
@@ -32,15 +33,11 @@ export default function MemberServicePickerDialog({
 
   const search = query.trim();
   const request = useCallback(
-    (after: string, signal: AbortSignal) => listMemberServiceCandidates(after, search, signal),
+    (index: number, signal: AbortSignal, size: number) =>
+      listMemberServiceCandidates(index, search, signal, size),
     [search],
   );
-  const page = useSubscriptionPages(
-    open ? search : '__closed__',
-    request,
-    'member-add-service',
-    '未能读取可选服务',
-  );
+  const page = useSubscriptionPages(request, 'member-add-service', '未能读取可选服务');
   const candidates = open ? (page.items ?? []) : [];
   const existingKeys = new Set((member.subscription?.services ?? []).map(serviceRefKey));
 
@@ -148,18 +145,14 @@ export default function MemberServicePickerDialog({
             </ul>
           )}
 
-          {page.cursor && (
-            <div className="flex justify-center pt-1">
-              <Button
-                type="button"
-                size="sm"
-                variant="secondary"
-                disabled={page.loading}
-                onClick={() => void page.load(page.cursor)}
-              >
-                加载更多服务
-              </Button>
-            </div>
+          {page.items && (
+            <Pagination
+              label="候选服务分页"
+              {...page.paging}
+              total={page.total}
+              busy={page.loading}
+              maxPageSize={20}
+            />
           )}
         </div>
       </DialogContent>

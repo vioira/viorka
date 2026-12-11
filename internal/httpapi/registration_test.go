@@ -64,7 +64,7 @@ func TestRegistrationAPI(t *testing.T) {
 	key, _, _ = ed25519.GenerateKey(rand.Reader)
 	request.PublicKey = base64.StdEncoding.EncodeToString(key)
 	expectStatus(t, f.request("POST", "/api/v1/agents/register", request, false), 409)
-	expectStatus(t, f.request("GET", path+"?limit=101", nil, true), 400)
+	expectStatus(t, f.request("GET", path+"?pageSize=101", nil, true), 400)
 	expectStatus(t, f.request("GET", path+"/missing/nodes", nil, true), 404)
 	expectStatus(t, f.request("DELETE", path+"/"+token.ID, nil, true), 204)
 	expectStatus(t, f.request("GET", secretPath, nil, true), 404)

@@ -25,11 +25,10 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import Pagination from '@/components/pagination';
-import { firstCursor } from '@/hooks/cursor-page';
 import { useServerEvent } from '@/hooks/realtime';
-import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
-import { useUrlCursor } from '@/hooks/use-url-cursor';
+import { useUrlPage } from '@/hooks/use-url-page';
 import CertificateDetailDrawer from './components/CertificateDetailDrawer';
 import CertificateUploadDialog from './components/CertificateUploadDialog';
 import ScannerSettingsDialog from './components/ScannerSettingsDialog';
@@ -60,21 +59,21 @@ export default function CertificatesPage() {
   const [scanning, setScanning] = useState(false);
   const [nodes, setNodes] = useState<NodeListItem[] | null>(null);
 
-  const [query, setQuery, urlQuery] = useDebouncedSearchParam('q', 200, ['after']);
+  const [query, setQuery, urlQuery] = useDebouncedSearchParam('q', 200, ['pageIndex']);
   const [sourceFilter, setSourceFilter] = useQueryChoice<SourceFilter>(
     'source',
     'all',
     ['all', 'manual', 'directory'],
-    ['after'],
+    ['pageIndex'],
   );
   const [statusFilter, setStatusFilter] = useQueryChoice<StatusFilter>(
     'status',
     'all',
     ['all', 'issue', 'expiring'],
-    ['after'],
+    ['pageIndex'],
   );
   const search = urlQuery.trim();
-  const urlPage = useUrlCursor(50, cursorListPageSizes);
+  const urlPage = useUrlPage(50);
 
   const [inspectId, setInspectId] = useState<string | null>(null);
   const [savedDetail, setSavedDetail] = useState<CertificateDetail | null>(null);
@@ -122,22 +121,22 @@ export default function CertificatesPage() {
   }, []);
 
   const fetchPage = useCallback(
-    async (after: string, signal: AbortSignal, limit: number) => {
+    async (pageIndex: number, signal: AbortSignal, limit: number) => {
       const page = await listCertificates(
         {
-          after,
-          limit,
+          pageIndex,
+          pageSize: limit,
           query: search,
           source: sourceFilter === 'all' ? '' : sourceFilter,
           status: statusFilter === 'all' ? '' : statusFilter,
         },
         signal,
       );
-      return { items: page.items, nextCursor: page.next_cursor };
+      return page;
     },
     [search, sourceFilter, statusFilter],
   );
-  const list = useCursorList({
+  const list = usePageList({
     enabled: true,
     fetchPage,
     defaultPageSize: 50,
@@ -646,7 +645,7 @@ export default function CertificatesPage() {
                 variant="secondary"
                 onClick={() => {
                   setQuery('');
-                  urlPage.write(firstCursor, urlPage.pageSize, {
+                  urlPage.write(1, urlPage.pageSize, {
                     q: null,
                     source: null,
                     status: null,
@@ -660,19 +659,15 @@ export default function CertificatesPage() {
           }}
         />
 
-        {(list.hasPrevious || list.hasNext) && (
+        {list.loaded && (
           <Pagination
             label="证书分页"
             page={list.page}
-            onFirstPage={list.onFirstPage}
-            hasNext={list.hasNext}
+            total={list.total}
             onPageChange={list.goToPage}
             busy={list.loading}
-            pageSize={{
-              value: list.pageSize,
-              options: cursorListPageSizes,
-              onChange: list.changePageSize,
-            }}
+            pageSize={list.pageSize}
+            onPageSizeChange={list.changePageSize}
           />
         )}
       </section>

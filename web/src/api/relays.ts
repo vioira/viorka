@@ -1,6 +1,7 @@
 import type { Session } from './auth';
 import { apiRequest } from './client';
 import type { EngineRecord } from './engines';
+import { readAllPages } from './pagination';
 import type { PresetConfig } from './protocol-presets';
 import type { SubscriptionService } from './subscriptions';
 
@@ -88,43 +89,58 @@ export interface RelayEntry {
 }
 export interface RelayList {
   items: RelayRoute[];
-  next_cursor?: string;
+  total: number;
 }
 export const listRelays = (
   engine: string | undefined,
   service: string | undefined,
-  after: string | undefined,
+  pageIndex: number,
   signal: AbortSignal,
   entry?: string,
 ) =>
   apiRequest<RelayList>('/relays', {
-    query: { landing_engine: engine, entry_engine: entry, service, after: after || undefined },
+    query: { landing_engine: engine, entry_engine: entry, service, pageIndex, pageSize: 50 },
     signal,
   });
+export function listAllRelays(
+  engine: string | undefined,
+  service: string | undefined,
+  signal: AbortSignal,
+  entry?: string,
+) {
+  return readAllPages(
+    50,
+    (index) => listRelays(engine, service, index, signal, entry),
+    (route) => route.id,
+  );
+}
 export const getRelay = (id: string, signal: AbortSignal) =>
   apiRequest<RelayRoute>(`/relays/${id}`, { signal });
-export const listRelayLandings = (after: string, q: string, signal: AbortSignal) =>
+export const listRelayLandings = (
+  pageIndex: number,
+  q: string,
+  signal: AbortSignal,
+  pageSize = 20,
+) =>
   apiRequest<{
     items: (SubscriptionService & { protocol: PresetConfig['protocol'] })[];
-    next_cursor: string;
+    total: number;
   }>('/relay-landings', {
-    query: { after, q },
+    query: { pageIndex, pageSize, q },
     signal,
   });
 export const getLanding = (engine: string, service: string, signal: AbortSignal) =>
   apiRequest<RelayPath>(`/engines/${engine}/services/${service}/relay-landing`, { signal });
 export async function getRelayEntries(signal: AbortSignal) {
-  const entries: RelayEntry[] = [];
-  let after: string | undefined;
-  do {
-    const page = await apiRequest<{ items: RelayEntry[]; next_cursor?: string }>('/relay-entries', {
-      query: { after },
-      signal,
-    });
-    entries.push(...page.items);
-    after = page.next_cursor;
-  } while (after);
-  return entries;
+  return readAllPages(
+    50,
+    (pageIndex, pageSize) =>
+      apiRequest<{ items: RelayEntry[]; total: number }>('/relay-entries', {
+        query: { pageIndex, pageSize },
+        signal,
+      }),
+    (v) => v.id,
+  );
 }
 export const saveRelay = (id: string | undefined, edit: RelayEdit, session: Session) =>
   apiRequest<RelayRoute>(id ? `/relays/${id}` : '/relays', {

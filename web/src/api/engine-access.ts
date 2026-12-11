@@ -1,5 +1,6 @@
 import type { Session } from './auth';
 import { apiRequest } from './client';
+import { readAllPages } from './pagination';
 import { type Account, listUsers } from './users';
 
 export type EngineGrant = {
@@ -38,16 +39,12 @@ export function removeEngineAccess(session: Session, node: string, user: string)
   );
 }
 export async function activeTeamAccounts(signal: AbortSignal) {
-  const result: Account[] = [];
-  let after = '';
-  for (;;) {
-    const { items } = await listUsers(after, signal, 100);
-    result.push(...items.filter((item) => item.status === 'active'));
-    if (items.length < 100) return result;
-    const next = items.at(-1)?.id;
-    if (!next || next <= after) throw new Error('成员列表游标无效，请刷新重试。');
-    after = next;
-  }
+  const items = await readAllPages(
+    100,
+    (index, size) => listUsers(index, signal, size),
+    (account) => account.id,
+  );
+  return items.filter((account) => account.status === 'active');
 }
 export function transferSubscriptionOwnership(session: Session, user: string, recipient: string) {
   return apiRequest<{ transferred_count: number }>(

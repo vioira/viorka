@@ -12,15 +12,13 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
-import { cursorForPage, firstCursor, hasUnknownPage } from '@/hooks/cursor-page';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
-import { useUrlCursor } from '@/hooks/use-url-cursor';
+import { useUrlPage } from '@/hooks/use-url-page';
 import TaskDetails from './components/TaskDetails';
 import TaskMetrics from './components/TaskMetrics';
 import TaskTable from './components/TaskTable';
 import { useTasks } from './use-tasks';
 
-const PAGE_SIZES = [50] as const;
 const VALID_STATES = new Set(taskFilters.map((f) => f.value));
 const VALID_OPERATIONS = new Set<string>(taskOperations.map((item) => item.value));
 const TASK_WINDOWS = ['all', '1h', '24h', '7d', '30d'] as const;
@@ -46,14 +44,14 @@ export default function TasksPage() {
   const [params, setParams] = useSearchParams();
   const rawState = params.get('state') ?? 'all';
   const urlState = VALID_STATES.has(rawState) ? rawState : 'all';
-  const { cursor, write } = useUrlCursor(50, PAGE_SIZES);
+  const { pageIndex, pageSize, write } = useUrlPage(50);
   const urlNode = params.get('node') ?? '';
   const rawOp = params.get('op') ?? '';
   const urlOp = VALID_OPERATIONS.has(rawOp) ? rawOp : '';
   const [urlWindow, setUrlWindow] = useQueryChoice<TaskWindow>('window', 'all', TASK_WINDOWS, [
-    'after',
+    'pageIndex',
   ]);
-  const [searchInput, setSearchInput, urlQ] = useDebouncedSearchParam('q', 200, ['after']);
+  const [searchInput, setSearchInput, urlQ] = useDebouncedSearchParam('q', 200, ['pageIndex']);
   const [windowAnchor, setWindowAnchor] = useState(() => Date.now());
   const { toast, dismiss } = useToastStack();
   const [nodeRevision, setNodeRevision] = useState(0);
@@ -123,10 +121,10 @@ export default function TasksPage() {
     urlState !== 'all' ||
     Boolean(urlNode || urlOp || urlWindow !== 'all' || urlQ.trim() || searchInput.trim());
 
-  const tasks = useTasks(urlState, cursor.after, filters);
+  const tasks = useTasks(urlState, pageIndex, pageSize, filters);
 
   function updateQueryParam(key: 'node' | 'op', value: string) {
-    write(firstCursor, 50, { [key]: value === 'all' ? null : value });
+    write(1, pageSize, { [key]: value === 'all' ? null : value });
   }
 
   function handleWindowChange(next: string) {
@@ -159,7 +157,7 @@ export default function TasksPage() {
   const selected = params.get('task') ?? '';
   const open = !!selected;
   function setSelected(id: string) {
-    write(cursor, 50, { task: id || null });
+    write(pageIndex, pageSize, { task: id || null });
   }
 
   const trigger = useRef<HTMLElement | null>(null);
@@ -178,7 +176,7 @@ export default function TasksPage() {
               options={taskFilters}
               value={urlState}
               onValueChange={(value) =>
-                write(firstCursor, 50, { state: value === 'all' ? null : value })
+                write(1, pageSize, { state: value === 'all' ? null : value })
               }
             />
           </fieldset>
@@ -186,8 +184,8 @@ export default function TasksPage() {
             {session.user.role === 'admin' && (
               <HistoryCleanupSettings scope="tasks" session={session} />
             )}
-            {!!cursor.after && tasks.pageFailed && (
-              <Button variant="secondary" onClick={() => write(firstCursor, 50)}>
+            {pageIndex > 1 && tasks.pageFailed && (
+              <Button variant="secondary" onClick={() => write(1, pageSize)}>
                 返回第一页
               </Button>
             )}
@@ -267,14 +265,12 @@ export default function TasksPage() {
         {!!tasks.page && (
           <Pagination
             label="任务分页"
-            page={cursor.history.length + 1}
-            onFirstPage={hasUnknownPage(cursor) ? () => write(firstCursor) : undefined}
-            hasNext={!!tasks.page.next_cursor}
+            page={pageIndex}
+            total={tasks.page.total}
+            pageSize={pageSize}
+            onPageSizeChange={(size) => write(1, size)}
+            onPageChange={(index) => write(index)}
             busy={tasks.loading || tasks.pageFailed}
-            onPageChange={(page) => {
-              const next = cursorForPage(cursor, page, tasks.page?.next_cursor ?? '');
-              if (next !== cursor) write(next);
-            }}
           />
         )}
       </div>

@@ -55,7 +55,7 @@ func TestOutboundEncryptionAndReferenceValidation(t *testing.T) {
 	if read.Draft.Routing.Final != o.ID {
 		t.Fatal("routing not persisted")
 	}
-	items, err := s.Outbounds(ctx, "admin", "", 10)
+	items, _, err := s.Outbounds(ctx, "admin", 0, 10)
 	if err != nil || len(items) != 1 || items[0].References != 1 || items[0].Config.Password != "" {
 		t.Fatal(items, err)
 	}
@@ -326,7 +326,7 @@ func TestOutboundRejectsIncompleteIPv4BeforePreviewAndSave(t *testing.T) {
 	if _, err := s.SaveOutbound(ctx, "admin", "", edit); !errors.Is(err, proxy.ErrInvalid) {
 		t.Fatalf("create returned %v", err)
 	}
-	items, err := s.Outbounds(ctx, "admin", "", 10)
+	items, _, err := s.Outbounds(ctx, "admin", 0, 10)
 	if err != nil || len(items) != 1 || items[0].Version != o.Version || items[0].Config.Server != o.Config.Server {
 		t.Fatal("rejected writes changed stored configuration", err)
 	}

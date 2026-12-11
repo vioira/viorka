@@ -11,13 +11,11 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
-import { cursorForPage, firstCursor, hasUnknownPage } from '@/hooks/cursor-page';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
-import { useUrlCursor } from '@/hooks/use-url-cursor';
+import { useUrlPage } from '@/hooks/use-url-page';
 import AuditTable from './components/AuditTable';
 import { auditCsv } from './export';
 
-const pageSizes = [10, 20, 50, 100];
 const VALID_KINDS = new Set(['all', 'user', 'system']);
 
 const AUDIT_ACTION_OPTIONS = [
@@ -82,17 +80,18 @@ export default function AuditLogsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const rawKind = searchParams.get('kind') ?? 'all';
   const urlKind = VALID_KINDS.has(rawKind) ? rawKind : 'all';
-  const { cursor, pageSize, write } = useUrlCursor(50, pageSizes);
-  const after = cursor.after;
+  const { pageIndex, pageSize, write } = useUrlPage(50);
   const rawAction = searchParams.get('action') ?? '';
   const urlAction = VALID_ACTIONS.has(rawAction) ? rawAction : '';
   const rawResource = searchParams.get('resource') ?? '';
   const urlResource = VALID_RESOURCES.has(rawResource) ? rawResource : '';
   const [urlWindow, setUrlWindow] = useQueryChoice<AuditWindow>('window', 'all', AUDIT_WINDOWS, [
-    'after',
+    'pageIndex',
   ]);
-  const [searchInput, setSearchInput, urlQ] = useDebouncedSearchParam('q', 200, ['after']);
-  const [actorInput, setActorInput, urlActor] = useDebouncedSearchParam('actor', 200, ['after']);
+  const [searchInput, setSearchInput, urlQ] = useDebouncedSearchParam('q', 200, ['pageIndex']);
+  const [actorInput, setActorInput, urlActor] = useDebouncedSearchParam('actor', 200, [
+    'pageIndex',
+  ]);
   const [windowAnchor, setWindowAnchor] = useState(() => Date.now());
 
   const since = useMemo(
@@ -102,7 +101,7 @@ export default function AuditLogsPage() {
   );
 
   const [records, setRecords] = useState<AuditRecord[]>([]);
-  const [nextCursor, setNextCursor] = useState('');
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState('');
@@ -138,11 +137,11 @@ export default function AuditLogsPage() {
       q: cleanQ,
       since,
     };
-    listAuditLogs(urlKind, after, controller.signal, pageSize, filters)
+    listAuditLogs(urlKind, pageIndex, controller.signal, pageSize, filters)
       .then((result) => {
         if (controller.signal.aborted) return;
         setRecords(result.items);
-        setNextCursor(result.nextCursor);
+        setTotal(result.total);
         setLoaded(true);
       })
       .catch((e) => {
@@ -156,7 +155,7 @@ export default function AuditLogsPage() {
   }, [
     admin,
     urlKind,
-    after,
+    pageIndex,
     pageSize,
     cleanActor,
     urlAction,
@@ -170,7 +169,7 @@ export default function AuditLogsPage() {
     setRevision((n) => n + 1);
   }
   function updateSelectParam(key: 'action' | 'resource', value: string) {
-    write(firstCursor, pageSize, { [key]: value === 'all' ? null : value });
+    write(1, pageSize, { [key]: value === 'all' ? null : value });
   }
   function handleWindowChange(value: string) {
     const chosen = AUDIT_WINDOWS.find((item) => item === value) ?? 'all';
@@ -232,7 +231,7 @@ export default function AuditLogsPage() {
               value={urlKind}
               onValueChange={(value) => {
                 if (admin && !loading && value !== urlKind) {
-                  write(firstCursor, pageSize, { kind: value === 'all' ? null : value });
+                  write(1, pageSize, { kind: value === 'all' ? null : value });
                 }
               }}
               options={[
@@ -244,8 +243,8 @@ export default function AuditLogsPage() {
           </fieldset>
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
             {admin && <HistoryCleanupSettings scope="audit-logs" session={session} />}
-            {admin && !!after && !!error && (
-              <Button variant="secondary" onClick={() => write(firstCursor, pageSize)}>
+            {admin && pageIndex > 1 && !!error && (
+              <Button variant="secondary" onClick={() => write(1, pageSize)}>
                 返回第一页
               </Button>
             )}
@@ -350,19 +349,12 @@ export default function AuditLogsPage() {
       {admin && loaded && (
         <Pagination
           label="审计日志分页"
-          page={cursor.history.length + 1}
-          hasNext={!!nextCursor}
+          page={pageIndex}
+          total={total}
+          pageSize={pageSize}
+          onPageSizeChange={(size) => write(1, size)}
+          onPageChange={(index) => write(index)}
           busy={loading || !!error}
-          onFirstPage={hasUnknownPage(cursor) ? () => write(firstCursor) : undefined}
-          onPageChange={(page) => {
-            const next = cursorForPage(cursor, page, nextCursor);
-            if (next !== cursor) write(next);
-          }}
-          pageSize={{
-            value: pageSize,
-            options: pageSizes,
-            onChange: (size) => write(firstCursor, size),
-          }}
         />
       )}
     </>

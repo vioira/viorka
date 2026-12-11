@@ -102,6 +102,20 @@ export async function apiRequest<T>(
     if (value !== undefined) searchParams.set(key, String(value));
   }
 
+  function checked(result: unknown): T {
+    if (query?.pageIndex !== undefined) {
+      const page = result as { items?: unknown; total?: number } | null;
+      if (
+        !page ||
+        !Array.isArray(page.items) ||
+        typeof page.total !== 'number' ||
+        !Number.isSafeInteger(page.total) ||
+        page.total < page.items.length
+      )
+        throw new ApiError('分页响应格式无效，请刷新重试。', 'invalid-response');
+    }
+    return result as T;
+  }
   const operation = browserOperation(method, path);
   if (transport && operation && credentials !== 'omit') {
     const result = await transport(
@@ -115,7 +129,7 @@ export async function apiRequest<T>(
       },
       { signal, timeoutMs },
     );
-    return responseType === 'void' ? undefined : (result as T);
+    return responseType === 'void' ? undefined : checked(result);
   }
 
   try {
@@ -135,7 +149,7 @@ export async function apiRequest<T>(
       await response;
       return;
     }
-    return await response.json<T>();
+    return checked(await response.json<T>());
   } catch (error) {
     // A cancelled route is not a network failure. Preserve the caller's reason.
     if (signal?.aborted) throw signal.reason;

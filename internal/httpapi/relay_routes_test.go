@@ -24,8 +24,8 @@ func TestRelayResourceAuthorization(t *testing.T) {
 		t.Fatal(res.Status, read(res))
 	}
 	res.Body.Close()
-	expectStatus(t, f.request("GET", "/api/v1/relay-landings?limit=1", nil, true), 200)
-	expectStatus(t, f.request("GET", "/api/v1/relay-landings?limit=21", nil, true), 400)
+	expectStatus(t, f.request("GET", "/api/v1/relay-landings?pageSize=1", nil, true), 200)
+	expectStatus(t, f.request("GET", "/api/v1/relay-landings?pageSize=21", nil, true), 400)
 	expectStatus(t, f.request("POST", "/api/v1/relays/test/publish", map[string]any{"version": 1, "request_key": "test"}, true), 400)
 	expectStatus(t, f.request("POST", "/api/v1/relays/test/public-probe", map[string]any{"revision": 1, "host": "example.test", "port": 42}, true), 400)
 	expectStatus(t, f.request("POST", "/api/v1/relays/test/checks", map[string]any{"revision": 1, "stage": "public", "outcome": "passed", "method": "manual"}, true), 404)

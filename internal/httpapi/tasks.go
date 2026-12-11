@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"net/http"
-	"strconv"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/scheduler"
@@ -34,25 +33,9 @@ func (a *api) registerTaskCenter(routes routeRegistry) {
 	}))
 	routes.handle("GET /api/v1/tasks", "listTasks", "viewer", 200, nil, TaskPageResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		q := r.URL.Query()
-		for key, values := range q {
-			switch key {
-			case "limit", "after", "state", "node_id", "operation", "q", "since", "until":
-				if len(values) != 1 {
-					problem(w, auth.ErrInvalid)
-					return
-				}
-			default:
-				problem(w, auth.ErrInvalid)
-				return
-			}
-		}
-		limit := 50
-		var err error
-		if q.Has("limit") {
-			limit, err = strconv.Atoi(q.Get("limit"))
-		}
+		limit, offset, err := listPage(r, 50, 100, "state", "node_id", "operation", "q", "since", "until")
 		if err != nil {
-			problem(w, auth.ErrInvalid)
+			problem(w, err)
 			return
 		}
 		state := q.Get("state")
@@ -66,12 +49,12 @@ func (a *api) registerTaskCenter(routes routeRegistry) {
 			Since:     q.Get("since"),
 			Until:     q.Get("until"),
 		}
-		result, err := a.Tasks.PageFiltered(r.Context(), limit, q.Get("after"), state, filter)
+		result, err := a.Tasks.PageFiltered(r.Context(), limit, offset, state, filter)
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		writeJSON(w, 200, TaskPageResponse{Items: taskResponses(result.Items), NextCursor: result.NextCursor})
+		writeJSON(w, 200, TaskPageResponse{Items: taskResponses(result.Items), Total: result.Total})
 	}))
 	routes.handle("GET /api/v1/tasks/summary", "taskSummary", "viewer", 200, nil, scheduler.Summary{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		if len(r.URL.Query()) != 0 {

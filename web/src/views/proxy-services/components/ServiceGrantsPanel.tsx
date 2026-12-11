@@ -402,11 +402,13 @@ export default function ServiceGrantsPanel({
                 })}
               </ul>
             )}
-            {(memberList.hasNext || memberList.page > 1) && (
+            {memberList.loaded && (
               <Pagination
                 label="可授权用户分页"
                 page={memberList.page}
-                hasNext={memberList.hasNext}
+                total={memberList.total}
+                pageSize={memberList.pageSize}
+                onPageSizeChange={memberList.changePageSize}
                 busy={memberList.loading || busy}
                 onPageChange={memberList.goToPage}
               />

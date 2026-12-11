@@ -1,11 +1,13 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
-import { getNodeTask, listNodeTasks, type NodeTask } from '@/api/node-tasks';
+import { listNodeTasks, type NodeTask } from '@/api/node-tasks';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import DataTable from '@/components/data-table';
+import Pagination from '@/components/pagination';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
+import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import TaskDetails from '@/views/tasks/components/TaskDetails';
 import TaskStatus from '@/views/tasks/components/TaskStatus';
@@ -18,104 +20,55 @@ export default function NodeTasks({ id, session }: { id: string; session: Sessio
   const [items, setItems] = useState<NodeTask[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [loading, setLoading] = useState(true);
-  const [more, setMore] = useState(false);
-  const rows = useRef<NodeTask[]>([]);
-  const pages = useRef(1);
+  const paging = useLocalPage(50);
+  const { page, pageSize } = paging;
+  const [total, setTotal] = useState(0);
   const request = useRef<AbortController | null>(null);
-  const inFlight = useRef<Promise<void> | null>(null);
-  const resync = useRef(false);
-  const pending = useRef(new Set<string>());
-  const updates = useRef(new Map<string, NodeTask>());
   const connection = useRealtimeConnection();
   const [, report] = useToastFeedback('error');
-  const load = useCallback(
-    (mode: 'sync' | 'more' | 'changes' = 'sync'): Promise<void> => {
-      if (inFlight.current) {
-        if (mode === 'sync') resync.current = true;
-        return inFlight.current;
-      }
-      const controller = new AbortController();
-      request.current = controller;
-      setLoading(true);
-      const work = (async () => {
-        try {
-          let currentMode = mode;
-          do {
-            resync.current = false;
-            if (currentMode === 'sync' || currentMode === 'more') {
-              const next = currentMode === 'more' ? [...rows.current] : [];
-              let batch: NodeTask[] = [];
-              for (let page = 0; page < (currentMode === 'more' ? 1 : pages.current); page++) {
-                batch = await listNodeTasks(id, next.at(-1)?.id, controller.signal);
-                next.push(...batch);
-                if (batch.length < 50) break;
-              }
-              if (controller.signal.aborted) return;
-              rows.current = next;
-              if (currentMode === 'more') pages.current++;
-              setMore(batch.length === 50);
-            }
-            const ids = [...pending.current];
-            pending.current.clear();
-            for (const taskId of ids) {
-              const task =
-                updates.current.get(taskId) ?? (await getNodeTask(id, taskId, controller.signal));
-              updates.current.delete(taskId);
-              if (controller.signal.aborted) return;
-              const exists = rows.current.some((item) => item.id === task.id);
-              const last = rows.current.at(-1);
-              if (
-                exists ||
-                !last ||
-                task.created_at > last.created_at ||
-                (task.created_at === last.created_at && task.id > last.id)
-              ) {
-                rows.current = [...rows.current.filter((item) => item.id !== task.id), task].sort(
-                  (a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
-                );
-              }
-            }
-            if (rows.current.length > pages.current * 50) {
-              rows.current = rows.current.slice(0, pages.current * 50);
-              setMore(true);
-            }
-            setItems(rows.current);
-            setLoaded(true);
-            report('');
-            currentMode = resync.current ? 'sync' : 'changes';
-          } while (resync.current || pending.current.size > 0);
-        } catch (error) {
-          if (!controller.signal.aborted)
-            report(error instanceof Error ? error.message : '无法读取任务，请刷新重试。');
-        } finally {
-          if (request.current === controller) {
-            setLoading(false);
-            inFlight.current = null;
-          }
-        }
-      })();
-      inFlight.current = work;
-      return work;
-    },
-    [id, report],
-  );
-  const { initialized, enabled, generation } = connection;
-  useEffect(() => {
-    if (!initialized) return;
-    if (!enabled || generation > 0) {
-      void load();
+  const queued = useRef(false);
+  const load = useCallback(async () => {
+    if (request.current) {
+      queued.current = true;
       return;
     }
-    const timer = setTimeout(() => void load(), 3000);
-    return () => clearTimeout(timer);
-  }, [initialized, enabled, generation, load]);
-  useEffect(
-    () => () => {
+    const controller = new AbortController();
+    request.current = controller;
+    setLoading(true);
+    try {
+      do {
+        queued.current = false;
+        const result = await listNodeTasks(id, page, controller.signal, pageSize);
+        if (controller.signal.aborted) return;
+        setItems(result.items);
+        setTotal(result.total);
+        setLoaded(true);
+        report('');
+      } while (queued.current);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        report(error instanceof Error ? error.message : '无法读取任务，请刷新重试。');
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setLoading(false);
+      }
+    }
+  }, [id, page, pageSize, report]);
+  const { initialized, enabled, generation } = connection;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    if (initialized) {
+      if (!enabled || generation > 0) void load();
+      else timer = setTimeout(() => void load(), 3000);
+    }
+    return () => {
+      clearTimeout(timer);
       request.current?.abort();
-      inFlight.current = null;
-    },
-    [],
-  );
+      request.current = null;
+      queued.current = false;
+    };
+  }, [initialized, enabled, generation, load]);
   useServerEvent(
     (event) => {
       if (
@@ -124,14 +77,7 @@ export default function NodeTasks({ id, session }: { id: string; session: Sessio
         (event.change.node_id && event.change.node_id !== id)
       )
         return;
-      if (!event.change.task_id || pending.current.size >= 256) {
-        pending.current.clear();
-        void load();
-        return;
-      }
-      if (event.change.task) updates.current.set(event.change.task_id, event.change.task);
-      pending.current.add(event.change.task_id);
-      void load('changes');
+      void load();
     },
     [{ kind: 'tasks', node_id: id }],
   );
@@ -233,10 +179,14 @@ export default function NodeTasks({ id, session }: { id: string; session: Sessio
           ]}
         />
       </div>
-      {more && (
-        <Button variant="secondary" disabled={loading} onClick={() => void load('more')}>
-          加载更多任务
-        </Button>
+      {loaded && (
+        <Pagination
+          label="节点任务分页"
+          {...paging}
+          total={total}
+          busy={loading}
+          maxPageSize={100}
+        />
       )}
       <Drawer
         open={!!selected}

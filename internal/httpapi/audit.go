@@ -2,7 +2,6 @@ package httpapi
 
 import (
 	"net/http"
-	"strconv"
 
 	"github.com/vioira/viorka/internal/audit"
 	"github.com/vioira/viorka/internal/auth"
@@ -23,36 +22,23 @@ type AuditRecord struct {
 	CreatedAt      string `json:"created_at"`
 }
 type AuditLogsResponse struct {
-	Items      []AuditRecord `json:"items"`
-	NextCursor string        `json:"next_cursor"`
+	Items []AuditRecord `json:"items"`
+	Total int           `json:"total"`
 }
 
 func (a *api) registerAudit(routes routeRegistry) {
 	routes.handle("GET /api/v1/audit-logs", "listAuditLogs", "admin", 200, nil, AuditLogsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		q := r.URL.Query()
-		limit := 50
-		var err error
-		for key, values := range q {
-			switch key {
-			case "limit", "after", "kind", "actor", "action", "resource_type", "q", "since", "until":
-				if len(values) != 1 {
-					problem(w, auth.ErrInvalid)
-					return
-				}
-			default:
-				problem(w, auth.ErrInvalid)
-				return
-			}
-		}
-		if q.Has("limit") {
-			limit, err = strconv.Atoi(q.Get("limit"))
+		limit, offset, err := listPage(r, 50, 100, "kind", "actor", "action", "resource_type", "q", "since", "until")
+		if err != nil {
+			problem(w, err)
+			return
 		}
 		kind := q.Get("kind")
 		if kind == "" {
 			kind = "all"
 		}
-		after := q.Get("after")
-		if err != nil || limit < 1 || limit > 100 || len(after) > 128 || (kind != "all" && kind != "user" && kind != "system") {
+		if kind != "all" && kind != "user" && kind != "system" {
 			problem(w, auth.ErrInvalid)
 			return
 		}
@@ -68,21 +54,12 @@ func (a *api) registerAudit(routes routeRegistry) {
 			Since:        q.Get("since"),
 			Until:        q.Get("until"),
 		}
-		var items []audit.Record
-		if filteredRepo, ok := a.Audit.(audit.FilterRepository); ok {
-			items, err = filteredRepo.AuditLogsFiltered(r.Context(), limit+1, after, kind, filter)
-		} else {
-			items, err = a.Audit.AuditLogs(r.Context(), limit+1, after, kind)
-		}
+		items, total, err := a.Audit.AuditLogsFiltered(r.Context(), limit, offset, kind, filter)
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		result := AuditLogsResponse{Items: make([]AuditRecord, 0)}
-		if len(items) > limit {
-			items = items[:limit]
-			result.NextCursor = items[len(items)-1].ID
-		}
+		result := AuditLogsResponse{Items: []AuditRecord{}, Total: total}
 		locations := make(map[string]string)
 		for _, v := range items {
 			k := "user"

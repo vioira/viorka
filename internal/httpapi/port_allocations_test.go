@@ -26,10 +26,10 @@ func TestPortAllocationHTTP(t *testing.T) {
 		t.Fatal(page, err)
 	}
 	res.Body.Close()
-	if res = f.request("GET", path+"?limit=1", nil, true); res.StatusCode != 200 {
+	if res = f.request("GET", path+"?pageSize=1", nil, true); res.StatusCode != 200 {
 		t.Fatal(read(res))
 	}
-	if err := json.NewDecoder(res.Body).Decode(&page); err != nil || page.NextCursor == "" || len(page.Items) != 1 {
+	if err := json.NewDecoder(res.Body).Decode(&page); err != nil || page.Total < 2 || len(page.Items) != 1 {
 		t.Fatal(page, err)
 	}
 	res.Body.Close()

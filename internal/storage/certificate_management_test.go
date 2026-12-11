@@ -54,11 +54,11 @@ func TestCertificateManagement(t *testing.T) {
 		t.Fatal(err)
 	}
 	list, err := s.ListCertificates(ctx, "admin", proxy.ListCertificatesParams{Limit: 1})
-	if err != nil || len(list.Items) != 1 || list.NextCursor == "" {
+	if err != nil || len(list.Items) != 1 || list.Total != 2 {
 		t.Fatal("first page", err)
 	}
-	next, err := s.ListCertificates(ctx, "admin", proxy.ListCertificatesParams{Limit: 1, After: list.NextCursor})
-	if err != nil || len(next.Items) != 1 || next.Items[0].ID == list.Items[0].ID || next.NextCursor != "" {
+	next, err := s.ListCertificates(ctx, "admin", proxy.ListCertificatesParams{Limit: 1, Offset: 1})
+	if err != nil || len(next.Items) != 1 || next.Items[0].ID == list.Items[0].ID || next.Total != 2 {
 		t.Fatal("next page", err)
 	}
 	list, err = s.ListCertificates(ctx, "admin", proxy.ListCertificatesParams{NodeID: "node", SNI: "quic.example.test", Query: "first", Source: "manual"})

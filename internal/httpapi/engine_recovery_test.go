@@ -52,11 +52,11 @@ func TestRegistrationRestoresEngineSnapshot(t *testing.T) {
 	request.PublicKey = base64.StdEncoding.EncodeToString(key)
 	request.Token = batch.Token
 	expectStatus(t, f.request("POST", "/api/v1/agents/register", request, false), 409)
-	tokens, err := f.agents.RegistrationTokens(context.Background(), 10, "")
+	tokens, _, err := f.agents.RegistrationTokens(context.Background(), 10, 0)
 	if err != nil || len(tokens) != 1 || tokens[0].UsedCount != 0 {
 		t.Fatal("conflict consumed quota", err)
 	}
-	records, err := f.agents.RegistrationRecords(context.Background(), batch.ID, 10, "")
+	records, _, err := f.agents.RegistrationRecords(context.Background(), batch.ID, 10, 0)
 	if err != nil || len(records) != 0 {
 		t.Fatal("conflict left a registration", err)
 	}
@@ -73,7 +73,7 @@ func TestRegistrationRestoresEngineSnapshot(t *testing.T) {
 	if err != nil || engine.NodeID != registered.NodeID || engine.ObservedRevision != 9 || len(engine.Draft.Services) != 1 {
 		t.Fatal("incorrect batch recovery or retry overwrote engine", err)
 	}
-	tokens, err = f.agents.RegistrationTokens(context.Background(), 10, "")
+	tokens, _, err = f.agents.RegistrationTokens(context.Background(), 10, 0)
 	if err != nil || len(tokens) != 1 || tokens[0].UsedCount != 1 {
 		t.Fatal("incorrect batch quota after retry", err)
 	}

@@ -36,16 +36,16 @@ export type AuditQueryFilters = {
 
 export async function listAuditLogs(
   kind: string,
-  after = '',
+  pageIndex = 1,
   signal?: AbortSignal,
-  limit = 50,
+  pageSize = 50,
   filters: AuditQueryFilters = {},
 ) {
-  const result = await apiRequest<{ items: AuditDTO[]; next_cursor: string }>('/audit-logs', {
+  const result = await apiRequest<{ items: AuditDTO[]; total: number }>('/audit-logs', {
     query: {
       kind,
-      after,
-      limit,
+      pageIndex,
+      pageSize,
       ...(filters.actor ? { actor: filters.actor } : {}),
       ...(filters.action ? { action: filters.action } : {}),
       ...(filters.resource_type ? { resource_type: filters.resource_type } : {}),
@@ -58,7 +58,8 @@ export async function listAuditLogs(
   if (
     !result ||
     !Array.isArray(result.items) ||
-    typeof result.next_cursor !== 'string' ||
+    !Number.isSafeInteger(result.total) ||
+    result.total < 0 ||
     !result.items.every(
       (v) =>
         v &&
@@ -83,7 +84,7 @@ export async function listAuditLogs(
     throw new ApiError('审计日志响应格式无效，请联系管理员。', 'invalid-response');
   }
   return {
-    nextCursor: result.next_cursor,
+    total: result.total,
     items: result.items.map(
       (v): AuditRecord => ({
         id: v.id,

@@ -297,42 +297,48 @@ const relayReadLanding = `(u.role='admin' OR (
 const relayReadAccess = `(u.role='admin' OR (entry_grant.user_id IS NOT NULL
 	AND ((u.role='operator' AND entry_grant.can_manage=1) OR ` + relayReadLanding + `)))`
 
-func (s *Store) RelayRoutes(ctx context.Context, actor, landing, service, entry, after string) ([]proxy.RelayRoute, error) {
-	tx, err := s.db.BeginTx(ctx, nil)
+func (s *Store) RelayRoutes(ctx context.Context, actor, landing, service, entry string, offset, limit int) ([]proxy.RelayRoute, int, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
-	rows, err := tx.QueryContext(ctx, `SELECT r.id`+relayReadFrom+`
-		WHERE r.deleted=0 AND r.id>? AND (?='' OR r.engine_id=?)
+	from := relayReadFrom + `
+		WHERE r.deleted=0 AND (?='' OR r.engine_id=?)
 		AND (?='' OR r.landing_engine_id=?) AND (?='' OR r.landing_service_id=?)
-		AND `+relayReadAccess+` ORDER BY r.id LIMIT 50`, actor, after, entry, entry, landing, landing, service, service)
+		AND ` + relayReadAccess
+	args := []any{actor, entry, entry, landing, landing, service, service}
+	var total int
+	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT r.id"+from+" ORDER BY r.id LIMIT ? OFFSET ?", append(args, limit, offset)...)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	var ids []string
 	for rows.Next() {
 		var id string
 		if err = rows.Scan(&id); err != nil {
 			rows.Close()
-			return nil, err
+			return nil, 0, err
 		}
 		ids = append(ids, id)
 	}
 	err = rows.Err()
 	rows.Close()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	items := []proxy.RelayRoute{}
 	for _, id := range ids {
 		r, _, err := s.relayDetailTx(ctx, tx, actor, id, false)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		items = append(items, r)
 	}
-	return items, tx.Commit()
+	return items, total, tx.Commit()
 }
 
 // A failed preflight changes no active configuration. A start failure is only

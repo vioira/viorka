@@ -252,5 +252,5 @@ type NodeStatus struct {
 }
 type StatusPage struct {
 	Items []NodeStatus `json:"items"`
-	Next  string       `json:"next_cursor"`
+	Total int          `json:"total"`
 }

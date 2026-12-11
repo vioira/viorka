@@ -110,8 +110,13 @@ export type AlertNodeStatus = {
   state: string;
   active: boolean;
 };
-export const getAlertRuleStatus = (id: string, after: string, signal: AbortSignal) =>
-  apiRequest<{ items: AlertNodeStatus[]; next_cursor: string }>(`${path}/rules/${id}/status`, {
-    query: { after },
+export const getAlertRuleStatus = (
+  id: string,
+  pageIndex: number,
+  signal: AbortSignal,
+  pageSize = 50,
+) =>
+  apiRequest<{ items: AlertNodeStatus[]; total: number }>(`${path}/rules/${id}/status`, {
+    query: { pageIndex, pageSize },
     signal,
   });

@@ -102,7 +102,11 @@ components:
           type:
             - array
             - "null"
+        total:
+          format: int64
+          type: integer
       required:
+        - total
         - items
       type: object
     Action:
@@ -505,11 +509,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     AlertTemplate:
       additionalProperties: false
@@ -569,11 +574,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     AuditRecord:
       additionalProperties: false
@@ -711,18 +717,19 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
         pending_restore:
           type: string
         retention_days:
+          format: int64
+          type: integer
+        total:
           format: int64
           type: integer
       required:
         - items
         - pending_restore
         - retention_days
-        - next_cursor
+        - total
       type: object
     BatchDeleteNodeFailure:
       additionalProperties: false
@@ -1070,11 +1077,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     CertificateParsedMeta:
       additionalProperties: false
@@ -3019,6 +3027,18 @@ components:
         - period_seconds
         - points
       type: object
+    ImportPortsResponse:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/PortAllocation"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+      type: object
     InstallEngineRequest:
       additionalProperties: false
       properties:
@@ -3505,12 +3525,13 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
         - counts
-        - next_cursor
+        - total
       type: object
     MemberLockdownRequest:
       additionalProperties: false
@@ -4518,7 +4539,11 @@ components:
           type:
             - array
             - "null"
+        total:
+          format: int64
+          type: integer
       required:
+        - total
         - items
       type: object
     NodesResponse:
@@ -4530,7 +4555,11 @@ components:
           type:
             - array
             - "null"
+        total:
+          format: int64
+          type: integer
       required:
+        - total
         - items
       type: object
     Notification:
@@ -4796,11 +4825,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     Overview:
       additionalProperties: false
@@ -5425,11 +5455,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     PortMapping:
       additionalProperties: false
@@ -5793,11 +5824,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     PublicKeyCredentialCreationOptions:
       additionalProperties: false
@@ -6125,7 +6157,11 @@ components:
           type:
             - array
             - "null"
+        total:
+          format: int64
+          type: integer
       required:
+        - total
         - items
       type: object
     RegistrationSecret:
@@ -6226,7 +6262,11 @@ components:
           type:
             - array
             - "null"
+        total:
+          format: int64
+          type: integer
       required:
+        - total
         - items
       type: object
     RelayAction:
@@ -6298,10 +6338,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
+        - total
       type: object
     RelayEntry:
       additionalProperties: false
@@ -6335,10 +6377,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
+        - total
       type: object
     RelayPath:
       additionalProperties: false
@@ -7317,8 +7361,6 @@ components:
         managed_relay_count:
           format: int64
           type: integer
-        next_cursor:
-          type: string
         nodes:
           items:
             $ref: "#/components/schemas/ServiceNode"
@@ -7329,8 +7371,12 @@ components:
           type: boolean
         selected:
           $ref: "#/components/schemas/ServiceListItem"
+        total:
+          format: int64
+          type: integer
       required:
         - items
+        - total
         - counts
         - nodes
         - restricted
@@ -7562,11 +7608,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     SessionIP:
       additionalProperties: false
@@ -8314,11 +8361,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     SubscriptionRecoveryAdoptRequest:
       additionalProperties: false
@@ -8411,11 +8459,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     SubscriptionTemplateComparisonRequest:
       additionalProperties: false
@@ -8645,11 +8694,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     TaskRequest:
       additionalProperties: false
@@ -9501,11 +9551,12 @@ components:
           type:
             - array
             - "null"
-        next_cursor:
-          type: string
+        total:
+          format: int64
+          type: integer
       required:
         - items
-        - next_cursor
+        - total
       type: object
     TemplateRequest:
       additionalProperties: false
@@ -10074,21 +10125,9 @@ paths:
       summary: Connect Agent WebSocket
   /api/v1/audit-logs:
     get:
-      description: "Minimum role: admin. Newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. System records have no actor_id. Unknown cursors return 400. Does not expose summary_json."
+      description: "Minimum role: admin. Newest first by created_at and ID descending. System records have no actor_id. Does not expose summary_json. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listAuditLogs
       parameters:
-        - in: query
-          name: limit
-          schema:
-            default: 50
-            maximum: 100
-            minimum: 1
-            type: integer
-        - in: query
-          name: after
-          schema:
-            maxLength: 128
-            type: string
         - in: query
           name: kind
           schema:
@@ -10133,6 +10172,19 @@ paths:
           schema:
             format: date-time
             type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 100
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -11085,20 +11137,22 @@ paths:
       summary: Get current session
   /api/v1/auth/sessions:
     get:
-      description: "Minimum role: viewer. Own sessions only; created_at and ID descending. Pass next_cursor as after. Each record includes the latest 100 distinct IPs and first/last use timestamps. Expired records derive ended_at from expiry. User-Agent is client-reported, at most 2048 bytes."
+      description: "Minimum role: viewer. Own sessions only; created_at and ID descending. Each record includes the latest 100 distinct IPs and first/last use timestamps. Expired records derive ended_at from expiry. User-Agent is client-reported, at most 2048 bytes. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listSessions
       parameters:
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 20
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -11190,20 +11244,22 @@ paths:
         - cookieAuth: []
   /api/v1/backups:
     get:
-      description: "Minimum role: admin. Newest first by start time and ID descending. Use next_cursor as after; empty means end. A removed or unknown cursor returns 400; refresh the first page."
+      description: "Minimum role: admin. Newest first by start time and ID descending. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listBackups
       parameters:
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -11712,13 +11768,9 @@ paths:
       summary: Download encrypted backup
   /api/v1/certificates:
     get:
-      description: "Minimum role: viewer. "
+      description: "Minimum role: viewer.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listCertificates
       parameters:
-        - in: query
-          name: after
-          schema:
-            type: string
         - in: query
           name: source
           schema:
@@ -11740,7 +11792,13 @@ paths:
           schema:
             type: string
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
@@ -13452,7 +13510,7 @@ paths:
       summary: Rename a member tag or change its semantic tone
   /api/v1/members:
     get:
-      description: "Minimum role: admin. Lists ordinary members with personal subscription summaries, dual quotas, and tags. Search, status, and tag filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members. An unknown cursor returns 400."
+      description: "Minimum role: admin. Lists ordinary members with personal subscription summaries, dual quotas, and tags. Search, status, and tag filters apply before pagination. Results are ordered by creation time then ID, both descending. Category counts cover all members. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listMembers
       parameters:
         - description: Case-insensitive substring search across username, email, and bound tag names
@@ -13489,17 +13547,18 @@ paths:
           schema:
             type: boolean
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - description: Exclusive member cursor returned as next_cursor
-          in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -13695,25 +13754,27 @@ paths:
       summary: Batch add or remove tags across multiple ordinary members
   /api/v1/members/service-candidates:
     get:
-      description: "Minimum role: operator. Send next_cursor as after to request the next page."
+      description: "Minimum role: operator.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listMemberServiceCandidates
       parameters:
-        - in: query
-          name: limit
-          schema:
-            default: 20
-            maximum: 20
-            minimum: 1
-            type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
         - description: Case-insensitive search before pagination
           in: query
           name: q
           schema:
             type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 20
+            maximum: 20
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -15484,20 +15545,22 @@ paths:
         - cookieAuth: []
   /api/v1/node-registration-tokens:
     get:
-      description: "Minimum role: admin. Bounded ascending ID pagination. Use the last item ID as after. Registration records retain deleted-node tombstones."
+      description: "Minimum role: admin. Ascending ID order. Registration records retain deleted-node tombstones. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRegistrationTokens
       parameters:
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -15673,7 +15736,7 @@ paths:
         - cookieAuth: []
   /api/v1/node-registration-tokens/{id}/nodes:
     get:
-      description: "Minimum role: admin. Bounded ascending ID pagination. Use the last item ID as after. Registration records retain deleted-node tombstones."
+      description: "Minimum role: admin. Ascending ID order. Registration records retain deleted-node tombstones. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRegistrationRecords
       parameters:
         - in: path
@@ -15682,16 +15745,18 @@ paths:
           schema:
             type: string
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -15782,7 +15847,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes:
     get:
-      description: "Minimum role: viewer. The optional metrics object is the same summary used by list subscriptions. Read /nodes/{id}/metrics for the monitoring snapshot. Includes installed engine name/version summaries in one batch; engines is omitted without node engine access, and is an empty array when authorized but none are installed."
+      description: "Minimum role: viewer. The optional metrics object is the same summary used by list subscriptions. Read /nodes/{id}/metrics for the monitoring snapshot. Includes installed engine name/version summaries in one batch; engines is omitted without node engine access, and is an empty array when authorized but none are installed. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listNodes
       parameters:
         - description: Include compact list metrics when available. Set false for inventory-only reads.
@@ -15792,18 +15857,18 @@ paths:
             default: true
             type: boolean
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - description: Exclusive resource ID cursor; node/user lists use ascending ID order, node tasks use descending creation time and ID
-          in: query
-          name: after
-          schema:
-            maxLength: 128
-            type: string
       responses:
         "200":
           content:
@@ -17696,7 +17761,7 @@ paths:
       summary: Recheck sing-box shared users capability
   /api/v1/nodes/{id}/tasks:
     get:
-      description: "Minimum role: viewer. Newest first by creation time and ID descending. after is an exclusive task ID belonging to this node; unknown or cross-node cursors return 400."
+      description: "Minimum role: viewer. Newest first by creation time and ID descending. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listNodeTasks
       parameters:
         - in: path
@@ -17705,18 +17770,18 @@ paths:
           schema:
             type: string
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - description: Exclusive resource ID cursor; node/user lists use ascending ID order, node tasks use descending creation time and ID
-          in: query
-          name: after
-          schema:
-            maxLength: 128
-            type: string
       responses:
         "200":
           content:
@@ -18238,7 +18303,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes/{nodeId}/available-ports:
     get:
-      description: "Minimum role: operator. "
+      description: "Minimum role: operator.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listAvailablePorts
       parameters:
         - in: path
@@ -18247,16 +18312,18 @@ paths:
           schema:
             type: string
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 100
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -18298,7 +18365,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes/{nodeId}/port-allocations:
     get:
-      description: "Minimum role: admin. "
+      description: "Minimum role: admin.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listPortAllocations
       parameters:
         - in: path
@@ -18307,16 +18374,18 @@ paths:
           schema:
             type: string
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 100
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -18471,7 +18540,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/PortAllocationPage"
+                $ref: "#/components/schemas/ImportPortsResponse"
           description: Created
         "400":
           content:
@@ -18843,8 +18912,22 @@ paths:
         - cookieAuth: []
   /api/v1/outbounds:
     get:
-      description: "Minimum role: viewer. "
+      description: "Minimum role: viewer.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listOutbounds
+      parameters:
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 100
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -19380,21 +19463,22 @@ paths:
         - cookieAuth: []
   /api/v1/protocol-presets:
     get:
-      description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Ordered by ID ascending; next_cursor is empty at the end. Unknown/repeated query parameters are rejected."
+      description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Ordered by ID ascending. Unknown/repeated query parameters are rejected. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listProtocolPresets
       parameters:
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            maxLength: 128
-            type: string
       responses:
         "200":
           content:
@@ -19887,21 +19971,9 @@ paths:
         - cookieAuth: []
   /api/v1/proxy/services:
     get:
-      description: "Minimum role: viewer. Lists authorized managed services with relay routes grouped by draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links."
+      description: "Minimum role: viewer. Lists authorized managed services with relay routes grouped by draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listProxyServices
       parameters:
-        - in: query
-          name: limit
-          schema:
-            default: 50
-            maximum: 50
-            minimum: 1
-            type: integer
-        - description: Exclusive engine_id/service_id cursor
-          in: query
-          name: after
-          schema:
-            type: string
         - description: Deep-linked engine_id/service_id
           in: query
           name: selected
@@ -19932,6 +20004,19 @@ paths:
           name: q
           schema:
             type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 50
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -20129,14 +20214,22 @@ paths:
       summary: List REALITY candidates and available probe nodes
   /api/v1/relay-entries:
     get:
-      description: "Minimum role: operator. "
+      description: "Minimum role: operator.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRelayEngines
       parameters:
-        - description: Exclusive resource ID cursor. Up to 50 records per page.
-          in: query
-          name: after
+        - in: query
+          name: pageIndex
           schema:
-            type: string
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 50
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -20172,25 +20265,27 @@ paths:
         - cookieAuth: []
   /api/v1/relay-landings:
     get:
-      description: "Minimum role: operator. Send next_cursor as after to request the next page."
+      description: "Minimum role: operator.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRelayLandings
       parameters:
-        - in: query
-          name: limit
-          schema:
-            default: 20
-            maximum: 20
-            minimum: 1
-            type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
         - description: Case-insensitive search before pagination
           in: query
           name: q
           schema:
             type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 20
+            maximum: 20
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -20238,14 +20333,9 @@ paths:
         - cookieAuth: []
   /api/v1/relays:
     get:
-      description: "Minimum role: viewer. "
+      description: "Minimum role: viewer.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRelays
       parameters:
-        - description: Exclusive resource ID cursor. Up to 50 records per page.
-          in: query
-          name: after
-          schema:
-            type: string
         - in: query
           name: landing_engine
           schema:
@@ -20258,6 +20348,19 @@ paths:
           name: entry_engine
           schema:
             type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 50
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -21591,7 +21694,7 @@ paths:
         - cookieAuth: []
   /api/v1/settings/notifications/rules/{id}/status:
     get:
-      description: "Minimum role: admin. Returns up to 50 matching nodes in ID order; pass next_cursor as after."
+      description: "Minimum role: admin. Returns matching nodes in ID order. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: getAlertRuleStatus
       parameters:
         - in: path
@@ -21600,9 +21703,18 @@ paths:
           schema:
             type: string
         - in: query
-          name: after
+          name: pageIndex
           schema:
-            type: string
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 50
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -22410,20 +22522,22 @@ paths:
       summary: Read the member portal by subscription token
   /api/v1/subscription-recovery:
     get:
-      description: "Minimum role: operator. Send next_cursor as after to request the next page."
+      description: "Minimum role: operator.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listSubscriptionRecoveries
       parameters:
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 20
             maximum: 20
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -23806,7 +23920,7 @@ paths:
       summary: Read a previous template version
   /api/v1/subscription-templates/{id}/impact:
     get:
-      description: "Minimum role: admin. "
+      description: "Minimum role: admin.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listTemplateAffectedSubscriptions
       parameters:
         - in: path
@@ -23815,16 +23929,18 @@ paths:
           schema:
             type: string
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 50
             minimum: 1
             type: integer
-        - in: query
-          name: after
-          schema:
-            type: string
       responses:
         "200":
           content:
@@ -23952,21 +24068,9 @@ paths:
       summary: Restore a previous template version
   /api/v1/tasks:
     get:
-      description: "Minimum role: viewer. Instance-wide tasks, newest first by created_at and ID descending. Use next_cursor as after; empty means no next page. Unknown cursors, unknown/repeated query parameters and invalid filters return 400."
+      description: "Minimum role: viewer. Instance-wide tasks, newest first by created_at and ID descending. Unknown/repeated query parameters and invalid filters return 400. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listTasks
       parameters:
-        - in: query
-          name: limit
-          schema:
-            default: 50
-            maximum: 100
-            minimum: 1
-            type: integer
-        - in: query
-          name: after
-          schema:
-            maxLength: 128
-            type: string
         - in: query
           name: state
           schema:
@@ -24011,6 +24115,19 @@ paths:
           schema:
             format: date-time
             type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 100
+            minimum: 1
+            type: integer
       responses:
         "200":
           content:
@@ -24209,22 +24326,22 @@ paths:
         - cookieAuth: []
   /api/v1/users:
     get:
-      description: "Minimum role: admin. "
+      description: "Minimum role: admin.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listUsers
       parameters:
         - in: query
-          name: limit
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
           schema:
             default: 50
             maximum: 100
             minimum: 1
             type: integer
-        - description: Exclusive resource ID cursor; node/user lists use ascending ID order, node tasks use descending creation time and ID
-          in: query
-          name: after
-          schema:
-            maxLength: 128
-            type: string
       responses:
         "200":
           content:

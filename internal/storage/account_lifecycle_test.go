@@ -23,7 +23,7 @@ func TestAccountRestoreAndPermanentDeletion(t *testing.T) {
 	if err := s.RemoveAccount(ctx, "admin", "ops"); err != nil {
 		t.Fatal(err)
 	}
-	rows, err := s.Accounts(ctx, 10, "admin")
+	rows, _, err := s.Accounts(ctx, 10, 1)
 	if err != nil || len(rows) != 1 || rows[0].Status != "disabled" {
 		t.Fatalf("disabled accounts: %+v %v", rows, err)
 	}

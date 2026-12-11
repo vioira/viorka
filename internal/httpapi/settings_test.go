@@ -177,7 +177,7 @@ func TestInvitationAcceptanceAndAdminProtection(t *testing.T) {
 	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{Username: "lin", Password: "lin-password-123"}, false), 200)
 	expectStatus(t, f.request("DELETE", "/api/v1/users/"+id, nil, true), 204)
 	expectStatus(t, f.request("POST", "/api/v1/auth/login", LoginRequest{Username: "lin", Password: "lin-password-123"}, false), 401)
-	expectStatus(t, f.request("GET", "/api/v1/users?limit=101", nil, true), 400)
+	expectStatus(t, f.request("GET", "/api/v1/users?pageSize=101", nil, true), 400)
 }
 func TestBackupCreationAndRestorePlanning(t *testing.T) {
 	f := setup(t, "admin")

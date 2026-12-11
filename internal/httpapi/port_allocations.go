@@ -8,8 +8,12 @@ import (
 	"github.com/vioira/viorka/internal/proxy"
 )
 
+type ImportPortsResponse struct {
+	Items []proxy.PortAllocation `json:"items"`
+}
+
 type portAllocationRepository interface {
-	PortAllocations(context.Context, string, string, string, int, bool) (proxy.PortAllocationPage, error)
+	PortAllocations(context.Context, string, string, int, int, bool) (proxy.PortAllocationPage, error)
 	SavePortAllocations(context.Context, string, string, string, proxy.PortMappingRange) ([]proxy.PortAllocation, error)
 	DeletePortAllocation(context.Context, string, string, string) error
 }
@@ -25,7 +29,7 @@ func (a *api) registerPortAllocations(routes routeRegistry) {
 	}
 	list := func(available bool, role string) http.HandlerFunc {
 		return a.user(role, func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-			limit, after, err := subscriptionPage(r, 100)
+			limit, offset, err := listPage(r, 100, 100)
 			if err != nil {
 				problem(w, proxy.ErrInvalid)
 				return
@@ -34,7 +38,7 @@ func (a *api) registerPortAllocations(routes routeRegistry) {
 			if !ok {
 				return
 			}
-			page, err := store.PortAllocations(r.Context(), s.User.ID, r.PathValue("nodeId"), after, limit, available)
+			page, err := store.PortAllocations(r.Context(), s.User.ID, r.PathValue("nodeId"), offset, limit, available)
 			if err != nil {
 				problem(w, err)
 				return
@@ -65,14 +69,14 @@ func (a *api) registerPortAllocations(routes routeRegistry) {
 				return
 			}
 			if batch {
-				writeJSON(w, status, proxy.PortAllocationPage{Items: items})
+				writeJSON(w, status, ImportPortsResponse{Items: items})
 				return
 			}
 			writeJSON(w, status, items[0])
 		})
 	}
 	routes.handle("POST "+path, "createPortAllocation", "admin", 201, proxy.PortMapping{}, proxy.PortAllocation{}, save(false, 201))
-	routes.handle("POST "+path+"/import", "importPortAllocations", "admin", 201, proxy.PortMappingRange{}, proxy.PortAllocationPage{}, save(true, 201))
+	routes.handle("POST "+path+"/import", "importPortAllocations", "admin", 201, proxy.PortMappingRange{}, ImportPortsResponse{}, save(true, 201))
 	routes.handle("PUT "+path+"/{id}", "updatePortAllocation", "admin", 200, proxy.PortMapping{}, proxy.PortAllocation{}, save(false, 200))
 	routes.handle("DELETE "+path+"/{id}", "deletePortAllocation", "admin", 204, nil, nil, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		store, ok := repo(w)

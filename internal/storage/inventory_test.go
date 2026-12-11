@@ -64,7 +64,7 @@ func TestInventoryPersistenceAndValidation(t *testing.T) {
 		t.Fatal(node.CPUCores, e)
 	}
 
-	nodes, err := s.Nodes(ctx, 10, "")
+	nodes, _, err := s.Nodes(ctx, 10, 0)
 	if err != nil || len(nodes) != 1 || nodes[0].Inventory == nil || nodes[0].Inventory.OSName != v.OSName || nodes[0].Inventory.PublicIpv6 != v.PublicIpv6 {
 		t.Fatalf("%+v %v", nodes, err)
 	}

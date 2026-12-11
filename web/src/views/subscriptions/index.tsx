@@ -100,14 +100,12 @@ export default function SubscriptionsLayout() {
     recoveryAbort.current = controller;
     try {
       const map = new Map<string, RecoveryStatus>();
-      let cursor = '';
       // Bounded walk (max 5 pages = 100 engines) to avoid unbounded polling on layout mount.
-      for (let page = 0; page < 5; page++) {
-        const response = await listSubscriptionRecoveries(cursor, controller.signal);
+      for (let page = 1; page <= 5; page++) {
+        const response = await listSubscriptionRecoveries(page, controller.signal);
         if (controller.signal.aborted) return;
         for (const item of response.items) map.set(item.engine_id, item);
-        if (!response.next_cursor) break;
-        cursor = response.next_cursor;
+        if (page * 20 >= response.total) break;
       }
       if (!controller.signal.aborted) setRecoveryMap(map);
     } catch {

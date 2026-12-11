@@ -26,7 +26,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	svc := sampleService("shared", 8443)
 	svc.SharedUsers = true
 	draft := saveEngine(t, s, "xray", proxy.Draft{Services: []proxy.Service{svc}})
-	views, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "shared")
+	views, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "shared")
 	if err != nil || len(views) != 1 || views[0].Status != "pending" || views[0].Reason != "service_unpublished" {
 		t.Fatal(views, err)
 	}
@@ -144,7 +144,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 		if err := s.ConfirmSubscriptionEndpoint(ctx, "admin", "new-engine", svc.ID, "", 0, "recovered.example", 11443, true); err != nil {
 			t.Fatal(err)
 		}
-		items, _, err := s.SubscriptionCandidates(ctx, "admin", "", 20, "")
+		items, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "")
 		if err != nil {
 			t.Fatal(err)
 		}

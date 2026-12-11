@@ -14,7 +14,8 @@ export type BrowserViewParams = {
   node?: string;
   range?: string;
   state?: string;
-  after?: string;
+  pageIndex?: number;
+  pageSize?: number;
   operation?: string;
   query?: string;
   since?: string;

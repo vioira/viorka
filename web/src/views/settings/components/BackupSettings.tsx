@@ -16,6 +16,8 @@ import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
+import Pagination from '@/components/pagination';
+import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatBytes } from '@/utils/byte-units';
 import BackupPolicyForm from './BackupPolicyForm';
@@ -30,32 +32,34 @@ export default function BackupSettings() {
   const [error, setError] = useToastFeedback('error');
   const [, setNotice] = useToastFeedback('success');
   const [pending, setPending] = useState(false);
+  const paging = useLocalPage(50);
+  const { page, pageSize } = paging;
+  const request = useRef<AbortController | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const busy = useRef(false);
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState('');
   const [password, setPassword] = useState('');
   const reload = useCallback(async () => {
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
     setRefreshing(true);
     try {
-      setData(await listBackups());
+      const result = await listBackups(controller.signal, page, pageSize);
+      if (!controller.signal.aborted) setData(result);
     } catch (e) {
-      setError(e instanceof Error ? e.message : '无法加载备份，请重试。');
+      if (!controller.signal.aborted)
+        setError(e instanceof Error ? e.message : '无法加载备份，请重试。');
     } finally {
-      setRefreshing(false);
+      if (!controller.signal.aborted) setRefreshing(false);
     }
-  }, [setError]);
+  }, [setError, page, pageSize]);
   useEffect(() => {
     if (!admin) return;
-    const controller = new AbortController();
-    listBackups(controller.signal)
-      .then(setData)
-      .catch((e) => {
-        if (!controller.signal.aborted)
-          setError(e instanceof Error ? e.message : '无法加载备份，请重试。');
-      });
-    return () => controller.abort();
-  }, [admin, setError]);
+    void reload();
+    return () => request.current?.abort();
+  }, [admin, reload]);
   async function run<T>(
     action: () => Promise<T>,
     message: string,
@@ -199,7 +203,7 @@ export default function BackupSettings() {
                     <EmptyStates
                       headingLevel={3}
                       title="当前列表暂无可恢复备份"
-                      description="请先创建备份，或加载更多备份记录。"
+                      description="可前往其他页查找备份，或创建新备份。"
                     />
                   )}
                 </div>
@@ -244,29 +248,14 @@ export default function BackupSettings() {
           onDelete={(id) => run(() => deleteBackup(session, id), '备份已删除。')}
         />
       )}
-      {admin && data?.next_cursor && (
-        <Button
-          variant="secondary"
-          disabled={pending}
-          onClick={async () => {
-            if (busy.current) return;
-            busy.current = true;
-            setPending(true);
-            try {
-              const page = await listBackups(undefined, data.next_cursor);
-              setData(
-                (current) => current && { ...page, items: [...current.items, ...page.items] },
-              );
-            } catch (e) {
-              setError(e instanceof Error ? e.message : '无法加载更多备份，请重试。');
-            } finally {
-              busy.current = false;
-              setPending(false);
-            }
-          }}
-        >
-          加载更多备份
-        </Button>
+      {admin && data && (
+        <Pagination
+          label="备份记录分页"
+          {...paging}
+          total={data.total}
+          busy={pending || refreshing}
+          maxPageSize={100}
+        />
       )}
     </div>
   );

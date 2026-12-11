@@ -38,16 +38,16 @@ func TestBackupPolicyAndFileEndpoints(t *testing.T) {
 	if err != nil || int64(len(payload)) != backup.Size || strings.Contains(string(payload), "SQLite format") {
 		t.Fatal("invalid download", err)
 	}
-	for _, query := range []string{"?limit=0", "?limit=101", "?unknown=value", "?limit=1&limit=2", "?after=missing"} {
+	for _, query := range []string{"?pageSize=0", "?pageSize=101", "?unknown=value", "?pageSize=1&pageSize=2", "?after=missing"} {
 		expectStatus(t, f.request("GET", "/api/v1/backups"+query, nil, true), 400)
 	}
 	second := decodeResponse[settings.Backup](t, f.request("POST", "/api/v1/backups", nil, true), 201)
-	page := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups?limit=1", nil, true), 200)
-	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.NextCursor == "" {
+	page := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups?pageSize=1", nil, true), 200)
+	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.Total < 2 {
 		t.Fatal(page)
 	}
-	next := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups?limit=1&after="+page.NextCursor, nil, true), 200)
-	if len(next.Items) != 1 || next.Items[0].ID != backup.ID || next.NextCursor != "" {
+	next := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups?pageSize=1&pageIndex=2", nil, true), 200)
+	if len(next.Items) != 1 || next.Items[0].ID != backup.ID || next.Total != 2 {
 		t.Fatal(next)
 	}
 	expectStatus(t, f.request("DELETE", "/api/v1/backups/"+backup.ID, nil, true), 204)

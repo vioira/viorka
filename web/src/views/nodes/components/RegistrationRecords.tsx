@@ -10,7 +10,7 @@ import DataTable from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
-import { cursorListPageSizes, useCursorList } from '@/hooks/use-cursor-list';
+import { usePageList } from '@/hooks/use-page-list';
 
 function recordStateTone(state: string): BadgeTone {
   if (state === 'online') return 'success';
@@ -21,14 +21,14 @@ function recordStateTone(state: string): BadgeTone {
 
 export default function RegistrationRecords({ id, name }: { id: string; name: string }) {
   const [open, setOpen] = useState(false);
-  const fetchItems = useCallback(
-    (after: string, signal: AbortSignal, limit: number) =>
-      listRegistrationRecords(id, after, signal, limit),
+  const fetchPage = useCallback(
+    (pageIndex: number, signal: AbortSignal, limit: number) =>
+      listRegistrationRecords(id, pageIndex, signal, limit),
     [id],
   );
-  const list = useCursorList({
+  const list = usePageList({
     enabled: open,
-    fetchItems,
+    fetchPage,
     defaultPageSize: REGISTRATION_PAGE_SIZE,
     errorMessage: '无法读取注册记录，请重试。',
   });
@@ -157,14 +157,11 @@ export default function RegistrationRecords({ id, name }: { id: string; name: st
               <Pagination
                 label="注册节点分页"
                 page={list.page}
-                hasNext={list.hasNext}
+                total={list.total}
                 busy={list.loading}
                 onPageChange={list.goToPage}
-                pageSize={{
-                  value: list.pageSize,
-                  options: cursorListPageSizes,
-                  onChange: list.changePageSize,
-                }}
+                pageSize={list.pageSize}
+                onPageSizeChange={list.changePageSize}
               />
             )}
           </div>

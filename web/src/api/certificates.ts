@@ -242,8 +242,8 @@ export interface UpdateCertificateScannerRequest {
 }
 
 export interface ListCertificatesParams {
-  limit?: number;
-  after?: string;
+  pageSize?: number;
+  pageIndex?: number;
   source?: CertificateSource | '';
   status?: 'issue' | 'expiring' | 'unreferenced' | '';
   query?: string;
@@ -252,10 +252,10 @@ export interface ListCertificatesParams {
 }
 
 export const listCertificates = (params: ListCertificatesParams = {}, signal?: AbortSignal) =>
-  apiRequest<{ items: CertificateSummary[]; next_cursor: string }>('/certificates', {
+  apiRequest<{ items: CertificateSummary[]; total: number }>('/certificates', {
     query: {
-      limit: params.limit ?? 50,
-      ...(params.after ? { after: params.after } : {}),
+      pageSize: params.pageSize ?? 50,
+      pageIndex: params.pageIndex ?? 1,
       ...(params.source ? { source: params.source } : {}),
       ...(params.status ? { status: params.status } : {}),
       ...(params.query ? { query: params.query } : {}),

@@ -41,27 +41,36 @@ func scanPreset(row interface{ Scan(...any) error }) (proxy.Preset, error) {
 	p.ReferenceIssues = proxy.PresetReferenceIssues(p.Config)
 	return p, err
 }
-func (s *Store) ProtocolPresets(ctx context.Context, actor, after string, limit int) ([]proxy.Preset, error) {
-	if err := presetAccess(ctx, s.db, actor, false); err != nil {
-		return nil, err
-	}
-	if limit < 1 || limit > 100 || len(after) > 128 {
-		return nil, proxy.ErrInvalid
-	}
-	rows, err := s.db.QueryContext(ctx, `SELECT id,config_json,created_at FROM protocol_presets WHERE id>? ORDER BY id LIMIT ?`, after, limit)
+func (s *Store) ProtocolPresets(ctx context.Context, actor string, offset, limit int) ([]proxy.Preset, int, error) {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	defer tx.Rollback()
+	if err := presetAccess(ctx, tx, actor, false); err != nil {
+		return nil, 0, err
+	}
+	if limit < 1 || limit > 100 || offset < 0 {
+		return nil, 0, proxy.ErrInvalid
+	}
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM protocol_presets`).Scan(&total); err != nil {
+		return nil, 0, err
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT id,config_json,created_at FROM protocol_presets ORDER BY id LIMIT ? OFFSET ?`, limit, offset)
+	if err != nil {
+		return nil, 0, err
 	}
 	defer rows.Close()
 	items := []proxy.Preset{}
 	for rows.Next() {
 		p, e := scanPreset(rows)
 		if e != nil {
-			return nil, e
+			return nil, 0, e
 		}
 		items = append(items, p)
 	}
-	return items, rows.Err()
+	return items, total, rows.Err()
 }
 func (s *Store) CreateProtocolPreset(ctx context.Context, actor string, c proxy.PresetConfig) (proxy.Preset, error) {
 	return s.createPreset(ctx, actor, "", "", c)

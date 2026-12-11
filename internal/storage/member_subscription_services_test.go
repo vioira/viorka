@@ -25,7 +25,7 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 	if path, err := s.RelayLanding(ctx, "admin", "sing", "one"); err != nil || path.BillingOwner == "" {
 		t.Fatal("missing landing billing owner", err)
 	}
-	landings, _, err := s.RelayLandings(ctx, "admin", "", 20, "")
+	landings, _, err := s.RelayLandings(ctx, "admin", 0, 20, "")
 	if err != nil || len(landings) != 2 {
 		t.Fatal("unexpected shared landing candidates", landings, err)
 	}

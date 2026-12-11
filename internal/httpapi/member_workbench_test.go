@@ -60,9 +60,9 @@ func TestMemberWorkbenchLifecycle(t *testing.T) {
 	if len(listSearch.Items) != 1 || listSearch.Items[0].Username != "alice" {
 		t.Fatalf("unexpected search list: %+v", listSearch)
 	}
-	firstPage := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?limit=1", nil, true), 200)
-	lastPage := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?limit=1&after="+firstPage.NextCursor, nil, true), 200)
-	if len(firstPage.Items) != 1 || len(lastPage.Items) != 1 || firstPage.Items[0].ID == lastPage.Items[0].ID || lastPage.NextCursor != "" || lastPage.Counts.All != 2 {
+	firstPage := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?pageSize=1", nil, true), 200)
+	lastPage := decodeResponse[subscription.MemberList](t, f.request("GET", "/api/v1/members?pageSize=1&pageIndex=2", nil, true), 200)
+	if len(firstPage.Items) != 1 || len(lastPage.Items) != 1 || firstPage.Items[0].ID == lastPage.Items[0].ID || lastPage.Total != 2 || lastPage.Counts.All != 2 {
 		t.Fatalf("unexpected member pages: %+v and %+v", firstPage, lastPage)
 	}
 

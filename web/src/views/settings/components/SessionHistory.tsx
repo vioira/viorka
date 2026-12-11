@@ -17,6 +17,8 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import Pagination from '@/components/pagination';
+import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { sessionCountryCode, sessionRegion } from '@/utils/ip-region';
 import EndSessionsDialog from './EndSessionsDialog';
@@ -177,36 +179,26 @@ export default function SessionHistory() {
   const request = useRef<AbortController | null>(null);
   const [, error] = useToastFeedback('error');
   const [, success] = useToastFeedback('success');
-  const refresh = useCallback(
-    async (after = '') => {
-      if (busy.current) return;
-      request.current?.abort();
-      const controller = new AbortController();
-      request.current = controller;
-      setPending(true);
-      try {
-        const next = await listSessions(after, controller.signal);
-        if (!controller.signal.aborted) {
-          setHistory((previous) => ({
-            ...next,
-            items: after
-              ? Array.from(
-                  new Map(
-                    [...(previous?.items ?? []), ...next.items].map((item) => [item.id, item]),
-                  ).values(),
-                )
-              : next.items,
-          }));
-          error('');
-        }
-      } catch (e) {
-        if (!controller.signal.aborted) error(passkeyError(e));
-      } finally {
-        if (!controller.signal.aborted) setPending(false);
+  const paging = useLocalPage(20);
+  const { page, pageSize } = paging;
+  const refresh = useCallback(async () => {
+    if (busy.current) return;
+    request.current?.abort();
+    const controller = new AbortController();
+    request.current = controller;
+    setPending(true);
+    try {
+      const next = await listSessions(page, controller.signal, pageSize);
+      if (!controller.signal.aborted) {
+        setHistory(next);
+        error('');
       }
-    },
-    [error],
-  );
+    } catch (e) {
+      if (!controller.signal.aborted) error(passkeyError(e));
+    } finally {
+      if (!controller.signal.aborted) setPending(false);
+    }
+  }, [error, page, pageSize]);
   useEffect(() => {
     void refresh();
     return () => request.current?.abort();
@@ -348,14 +340,14 @@ export default function SessionHistory() {
       </div>
       <footer className="flex flex-wrap items-center justify-between gap-4 border-t-[1px] border-border pt-4">
         <div>
-          {history?.next_cursor && (
-            <Button
-              variant="secondary"
-              loading={pending}
-              onClick={() => refresh(history.next_cursor)}
-            >
-              加载更多会话
-            </Button>
+          {history && (
+            <Pagination
+              label="登录会话分页"
+              {...paging}
+              total={history.total}
+              busy={pending}
+              maxPageSize={100}
+            />
           )}
         </div>
         <EndSessionsDialog />

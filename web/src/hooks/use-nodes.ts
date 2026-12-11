@@ -64,7 +64,7 @@ export function useNodes(limit?: number, notificationId?: string) {
             dirty.current = false;
             patches.current.clear();
             const items = await (limit
-              ? listNodes('', controller.signal, limit)
+              ? listNodes(1, controller.signal, limit).then((page) => page.items)
               : listAllNodes(controller.signal));
             if (controller.signal.aborted) return;
             setNodes(

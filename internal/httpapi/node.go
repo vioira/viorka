@@ -5,8 +5,9 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
+	"github.com/vioira/viorka/internal/scheduler"
 	"net/http"
-	"strconv"
+
 	"strings"
 )
 
@@ -119,25 +120,25 @@ func (a *api) node(w http.ResponseWriter, r *http.Request, s auth.Session) {
 }
 
 func (a *api) nodeTasks(w http.ResponseWriter, r *http.Request, s auth.Session) {
-	limit := 50
-	var err error
-	if value := r.URL.Query().Get("limit"); value != "" {
-		limit, err = strconv.Atoi(value)
-	}
-	if err != nil || limit < 1 || limit > 100 || len(r.URL.Query().Get("after")) > 128 || len(r.PathValue("id")) > 128 {
+	if len(r.PathValue("id")) > 128 {
 		problem(w, auth.ErrInvalid)
+		return
+	}
+	limit, offset, err := listPage(r, 50, 100)
+	if err != nil {
+		problem(w, err)
 		return
 	}
 	if _, err := a.Nodes.Node(r.Context(), r.PathValue("id")); err != nil {
 		problem(w, err)
 		return
 	}
-	items, err := a.Tasks.List(r.Context(), r.PathValue("id"), limit, r.URL.Query().Get("after"))
+	page, err := a.Tasks.PageFiltered(r.Context(), limit, offset, "all", scheduler.TaskFilter{NodeID: r.PathValue("id")})
 	if err != nil {
 		problem(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, NodeTasksResponse{Items: taskResponses(items)})
+	writeJSON(w, http.StatusOK, NodeTasksResponse{Items: taskResponses(page.Items), Total: page.Total})
 }
 
 func (a *api) saveNodeBilling(w http.ResponseWriter, r *http.Request, session auth.Session) {

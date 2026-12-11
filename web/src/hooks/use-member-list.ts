@@ -6,15 +6,15 @@ import {
   type MemberTagFilter,
 } from '@/api/members';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { useCursorList } from './use-cursor-list';
-import type { UrlCursor } from './use-url-cursor';
+import { usePageList } from './use-page-list';
+import type { UrlPage } from './use-url-page';
 
 export function useMemberList(
   enabled: boolean,
   query: string,
   status: MemberCategory | 'all',
   tagFilter?: MemberTagFilter,
-  urlPage?: UrlCursor,
+  urlPage?: UrlPage,
 ) {
   const [localQuery, setLocalQuery] = useState(query.trim());
   const search = urlPage ? query.trim() : localQuery;
@@ -33,19 +33,19 @@ export function useMemberList(
   const tagIdsCsv = (tagFilter?.tagIds ?? []).filter(Boolean).join(',');
 
   const fetchPage = useCallback(
-    async (after: string, signal: AbortSignal, limit: number) => {
+    async (pageIndex: number, signal: AbortSignal, limit: number) => {
       const parsedFilter: MemberTagFilter | undefined = untagged
         ? { untagged: true }
         : tagIdsCsv
           ? { tagIds: tagIdsCsv.split(','), tagMode }
           : undefined;
-      const page = await listMembers(search, status, after, limit, signal, parsedFilter);
+      const page = await listMembers(search, status, pageIndex, limit, signal, parsedFilter);
       if (!signal.aborted) setCounts(page.counts);
-      return { items: page.items, nextCursor: page.next_cursor };
+      return page;
     },
     [search, status, tagIdsCsv, tagMode, untagged],
   );
-  const page = useCursorList({
+  const page = usePageList({
     enabled,
     fetchPage,
     defaultPageSize: 20,

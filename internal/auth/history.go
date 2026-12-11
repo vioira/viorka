@@ -39,13 +39,13 @@ type SessionRecord struct {
 	IPs            []SessionIP `json:"ips"`
 }
 type HistoryRepository interface {
-	SessionHistory(context.Context, string, string, string, int) ([]SessionRecord, error)
+	SessionHistory(context.Context, string, string, int, int) ([]SessionRecord, int, error)
 	RevokeSession(context.Context, string, string) error
 	TouchSession(context.Context, string, LoginMetadata) error
 }
 
-func (s *Service) SessionHistory(ctx context.Context, user, token, after string, limit int) ([]SessionRecord, error) {
-	return s.repo.SessionHistory(ctx, user, Hash(token), after, limit)
+func (s *Service) SessionHistory(ctx context.Context, user, token string, offset, limit int) ([]SessionRecord, int, error) {
+	return s.repo.SessionHistory(ctx, user, Hash(token), offset, limit)
 }
 func (s *Service) RevokeSession(ctx context.Context, user, id string) error {
 	return s.repo.RevokeSession(ctx, user, id)

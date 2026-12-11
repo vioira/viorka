@@ -36,7 +36,7 @@ React + TypeScript + Vite，使用 pnpm 管理依赖和 Arc 基础组件。
 
 代理与运维使用 Arc Tabs 切换嵌套子路由，默认进入服务列表和任务中心，标签选中状态由 URL 决定。协议新建与编辑路径分别为 `/proxy/protocol-presets/new` 和 `/proxy/protocol-presets/:presetId/edit`。
 
-代理服务页通过 `GET /api/v1/proxy/services` 读取服务及其关联中转。浏览器管理连接使用同一处理器的 `listProxyServices` 操作。默认每页 50 条，按引擎 ID、服务 ID 排序，`after` 是上一页最后一条的复合 ID。服务、节点、协议及入口名称在已授权服务范围内搜索，状态计数覆盖所有可见服务。`selected` 可随首屏请求读取不在当前页的服务详情。托管 Realm 规则按草稿指向的落地服务归组，独立转发单列。连接凭证在点击「连接」时单独读取。
+代理服务页通过 `GET /api/v1/proxy/services` 读取服务及其关联中转。浏览器管理连接使用同一处理器的 `listProxyServices` 操作。默认每页 50 条，按引擎 ID、服务 ID 排序，`total` 统计授权范围内符合当前筛选条件的服务数。服务、节点、协议及入口名称在已授权服务范围内搜索，状态计数覆盖所有可见服务。`selected` 可随首屏请求读取不在当前页的服务详情。托管 Realm 规则按草稿指向的落地服务归组，独立转发单列。连接凭证在点击「连接」时单独读取。
 
 每个目录以默认导出的 `index.tsx` 作为页面入口；新增页面目前只说明尚未接入的功能。会话与退出登录由 `src/layouts/AuthenticatedLayout.tsx` 统一管理，侧栏选中状态随路由变化。
 
@@ -54,7 +54,7 @@ React + TypeScript + Vite，使用 pnpm 管理依赖和 Arc 基础组件。
 import { apiRequest } from '@/api/client';
 
 const result = await apiRequest<NodeList>('/nodes', {
-  query: { limit: 20, cursor },
+  query: { pageIndex: 1, pageSize: 20 },
   signal, // 传入 React Router loader 的 request.signal
 });
 
@@ -115,11 +115,11 @@ src/
 
 ## 列表分页
 
-任务、审计日志、用户和批量注册列表共用分页控件。游标列表可返回已读取的页，并根据返回结果继续读取下一页。审计日志、用户与批量注册可切换每页条数，切换后从第一页读取。Geo 分类目录支持直接选择首尾页和点击省略号跳页。
+列表请求统一传 `pageIndex`（从 1 起）和 `pageSize`，返回 `items` 和当前权限及服务端筛选条件下的 `total`。超过末页返回空数组和实际总数。前端共享分页控件显示总条数、页码和每页条数。切换每页条数回到首页。
 
 ## 任务中心
 
-`/operations/tasks` 已接入全局任务列表、近 24 小时统计与任务详情，支持状态筛选、游标分页、自动刷新、复制幂等键和失败后重新提交只读检查。数据来自 Panel API，不使用原型的静态统计或模拟日志。接口口径、权限与能力边界见 [任务中心说明](../docs/TASK_CENTER.md)。
+`/operations/tasks` 已接入全局任务列表、近 24 小时统计与任务详情，支持状态筛选、页码分页、自动刷新、复制幂等键和失败后重新提交只读检查。数据来自 Panel API，不使用原型的静态统计或模拟日志。接口口径、权限与能力边界见 [任务中心说明](../docs/TASK_CENTER.md)。
 
 ## 通知中心
 

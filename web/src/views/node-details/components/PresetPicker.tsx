@@ -2,6 +2,7 @@ import { Check, ChevronDown, ExternalLink, RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { EngineRecord } from '@/api/engines';
+import { readAllPages } from '@/api/pagination';
 import {
   isPlainProxy,
   listProtocolPresets,
@@ -14,6 +15,8 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popove
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
+import Pagination from '@/components/pagination';
+import { useLocalPage } from '@/hooks/use-local-page';
 
 export type InboundCapabilities = Pick<
   EngineRecord,
@@ -74,35 +77,35 @@ export default function PresetPicker({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const search = query.trim().toLowerCase();
-  const [next, setNext] = useState('');
+  const paging = useLocalPage(50);
   const [loading, setLoading] = useState(true);
   const abort = useRef<AbortController | null>(null);
-  const autoPages = useRef(new Set<string>());
-  const load = useCallback(
-    async (after = '') => {
-      abort.current?.abort();
-      const controller = new AbortController();
-      abort.current = controller;
-      setLoading(true);
-      try {
-        const result = await listProtocolPresets(after, controller.signal);
-        if (controller.signal.aborted) return;
-        setItems((previous) => (after ? [...(previous ?? []), ...result.items] : result.items));
-        setNext(result.next_cursor);
-      } catch (error) {
-        if (!controller.signal.aborted)
-          toast({
-            id: 'preset-picker',
-            type: 'error',
-            title: '未能读取协议配置',
-            description: error instanceof Error ? error.message : '请刷新协议配置后重试。',
-          });
-      } finally {
-        if (!controller.signal.aborted) setLoading(false);
-      }
-    },
-    [toast],
-  );
+
+  const load = useCallback(async () => {
+    abort.current?.abort();
+    const controller = new AbortController();
+    abort.current = controller;
+    setLoading(true);
+    try {
+      const result = await readAllPages(
+        100,
+        (index, size) => listProtocolPresets(index, controller.signal, size),
+        (preset) => preset.id,
+      );
+      if (controller.signal.aborted) return;
+      setItems(result);
+    } catch (error) {
+      if (!controller.signal.aborted)
+        toast({
+          id: 'preset-picker',
+          type: 'error',
+          title: '未能读取协议配置',
+          description: error instanceof Error ? error.message : '请刷新协议配置后重试。',
+        });
+    } finally {
+      if (!controller.signal.aborted) setLoading(false);
+    }
+  }, [toast]);
   useEffect(() => {
     void load();
     return () => abort.current?.abort();
@@ -111,25 +114,12 @@ export default function PresetPicker({
   useEffect(() => {
     onResolve(selected);
   }, [selected, onResolve]);
-  // Both a saved reference and a text match may be on a later page.
-  useEffect(() => {
-    if (
-      ((value && !selected) || (open && search)) &&
-      items &&
-      next &&
-      !loading &&
-      !autoPages.current.has(next)
-    ) {
-      autoPages.current.add(next);
-      void load(next);
-    }
-  }, [value, items, selected, open, search, next, loading, load]);
   const issue = (preset: ProtocolPreset) =>
     presetIssue(preset, engine, capabilities) || selectionIssue?.(preset) || '';
   const status = selected
     ? issue(selected)
     : value
-      ? items === null || next || loading
+      ? items === null || loading
         ? '正在查找引用的配置，请稍后或刷新。'
         : '引用的配置已不可用，请重新选择。'
       : '';
@@ -144,6 +134,7 @@ export default function PresetPicker({
         .join(' / ')
     : '';
   const groups = new Map<string, ProtocolPreset[]>();
+  let total = 0;
   for (const preset of items ?? []) {
     const config = preset.config;
     const protocol = protocolLabel(config.protocol);
@@ -158,6 +149,9 @@ export default function PresetPicker({
       .join(' ')
       .toLowerCase();
     if (!searchable.includes(search)) continue;
+    total++;
+    if (total <= (paging.page - 1) * paging.pageSize || total > paging.page * paging.pageSize)
+      continue;
     const group = groups.get(protocol);
     if (group) group.push(preset);
     else groups.set(protocol, [preset]);
@@ -227,7 +221,10 @@ export default function PresetPicker({
                   hideLabel
                   placeholder="搜索名称、协议或端口"
                   value={query}
-                  onValueChange={setQuery}
+                  onValueChange={(value) => {
+                    setQuery(value);
+                    paging.onPageChange(1);
+                  }}
                   onKeyDown={(event) => {
                     if (event.key === 'Enter') event.preventDefault();
                   }}
@@ -302,26 +299,17 @@ export default function PresetPicker({
                     role="status"
                     className="px-3 py-6 text-center text-(length:--text-sm) text-text-secondary"
                   >
-                    {loading
-                      ? '正在搜索配置…'
-                      : next
-                        ? '已读取的配置中没有匹配项。'
-                        : '没有匹配的协议配置。'}
+                    {loading ? '正在搜索配置…' : '没有匹配的协议配置。'}
                   </p>
                 )}
-                {next && (
-                  <div className="border-t border-border-subtle pt-1.5">
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="sm"
-                      className="w-full"
-                      loading={loading}
-                      onClick={() => load(next)}
-                    >
-                      加载更多配置
-                    </Button>
-                  </div>
+                {items && (
+                  <Pagination
+                    label="协议配置分页"
+                    {...paging}
+                    total={total}
+                    busy={loading}
+                    maxPageSize={100}
+                  />
                 )}
               </div>
             </PopoverContent>
@@ -336,7 +324,6 @@ export default function PresetPicker({
             loading={loading}
             onClick={() => {
               if (loading) return;
-              autoPages.current.clear();
               return load();
             }}
           >

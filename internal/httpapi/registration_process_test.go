@@ -58,7 +58,7 @@ func TestRegistrationAgentProcess(t *testing.T) {
 		if output, err := register.CombinedOutput(); err != nil {
 			t.Fatalf("register failed: %v: %s", err, output)
 		}
-		records, err := f.agents.RegistrationRecords(ctx, token.ID, 10, "")
+		records, _, err := f.agents.RegistrationRecords(ctx, token.ID, 10, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -117,7 +117,7 @@ func TestRegistrationAgentProcess(t *testing.T) {
 			t.Fatal("registered Agent did not establish WSS")
 		}
 	}
-	tokens, err := f.agents.RegistrationTokens(ctx, 10, "")
+	tokens, _, err := f.agents.RegistrationTokens(ctx, 10, 0)
 	if err != nil || len(tokens) != 1 || tokens[0].UsedCount != 2 {
 		t.Fatal(tokens, err)
 	}

@@ -42,28 +42,32 @@ func redactOutbound(o proxy.Outbound) proxy.Outbound {
 	o.Config.Uuid = ""
 	return o
 }
-func (s *Store) Outbounds(ctx context.Context, actor, after string, limit int) ([]proxy.Outbound, error) {
-	if limit < 1 || limit > 100 || len(after) > 128 {
-		return nil, proxy.ErrInvalid
+func (s *Store) Outbounds(ctx context.Context, actor string, offset, limit int) ([]proxy.Outbound, int, error) {
+	if limit < 1 || limit > 100 || offset < 0 {
+		return nil, 0, proxy.ErrInvalid
 	}
 	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer tx.Rollback()
 	if err = presetAccess(ctx, tx, actor, false); err != nil {
-		return nil, err
+		return nil, 0, err
+	}
+	var total int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM outbound_configs`).Scan(&total); err != nil {
+		return nil, 0, err
 	}
 	rows, err := tx.QueryContext(ctx, `WITH page AS (
-		SELECT id,version,config_encrypted FROM outbound_configs WHERE id>? ORDER BY id LIMIT ?
+		SELECT id,version,config_encrypted FROM outbound_configs ORDER BY id LIMIT ? OFFSET ?
 	), refs AS (
 		SELECT d.engine_id,r.value AS id FROM engine_drafts d CROSS JOIN json_each(d.routing_json,'$.outbound_ids') r JOIN page p ON p.id=r.value
 		UNION
 		SELECT t.engine_id,r.value AS id FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.routing.outbound_ids') r JOIN page p ON p.id=r.value
 	), counts AS (SELECT id,count(*) AS n FROM refs GROUP BY id)
-	SELECT p.id,p.version,p.config_encrypted,coalesce(c.n,0) FROM page p LEFT JOIN counts c ON c.id=p.id ORDER BY p.id`, after, limit)
+	SELECT p.id,p.version,p.config_encrypted,coalesce(c.n,0) FROM page p LEFT JOIN counts c ON c.id=p.id ORDER BY p.id`, limit, offset)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	result := []proxy.Outbound{}
@@ -71,18 +75,18 @@ func (s *Store) Outbounds(ctx context.Context, actor, after string, limit int) (
 		var o proxy.Outbound
 		var encrypted string
 		if err = rows.Scan(&o.ID, &o.Version, &encrypted, &o.References); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		o, err = s.decryptOutbound(o, encrypted)
 		if err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		result = append(result, redactOutbound(o))
 	}
 	if err = rows.Err(); err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	return result, tx.Commit()
+	return result, total, tx.Commit()
 }
 
 type outboundQuery interface {

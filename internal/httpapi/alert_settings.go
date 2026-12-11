@@ -10,7 +10,7 @@ import (
 )
 
 type alertRepository interface {
-	AlertRuleStatus(context.Context, string, string) (alerts.StatusPage, error)
+	AlertRuleStatus(context.Context, string, int, int) (alerts.StatusPage, error)
 	AlertSettings(context.Context) (alerts.View, error)
 	SaveAlertSettings(context.Context, string, alerts.Edit) error
 	TestAlertChannel(context.Context, string, string) error
@@ -32,7 +32,12 @@ func (a *api) registerAlertSettings(routes routeRegistry) {
 			problem(w, auth.ErrNotFound)
 			return
 		}
-		v, e := repo.AlertRuleStatus(r.Context(), r.PathValue("id"), r.URL.Query().Get("after"))
+		limit, offset, err := listPage(r, 50, 50)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		v, e := repo.AlertRuleStatus(r.Context(), r.PathValue("id"), offset, limit)
 		if e != nil {
 			problem(w, e)
 			return
