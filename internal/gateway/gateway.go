@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+	"github.com/vioira/viorka/internal/agentupdate"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
@@ -286,7 +287,8 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		}()
 	}
 	ack := v1.HelloAck{ProtocolVersion: v1.Version, HeartbeatSeconds: 30}
-	if slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability) {
+	canUpdate := agentupdate.Supported(h)
+	if canUpdate && slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) {
 		if repo, ok := g.repo.(interface {
 			AgentUpdateReceiptTask(context.Context, string) (string, error)
 		}); ok {
@@ -395,7 +397,6 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	syncEndpoints := hasBackupRepo && slices.Contains(h.Capabilities, v1.EngineEndpointsCapability)
 	canInspectNode := slices.Contains(h.Capabilities, "node.inspect")
 	canManageEngine := slices.Contains(h.Capabilities, v1.EngineCapability)
-	canUpdate := slices.Contains(h.Capabilities, v1.AgentUpdateCapability)
 	var nextEndpointSync, nextClaim, nextAuth time.Time
 	checkAfter := time.Minute
 	if changes == nil {

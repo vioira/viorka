@@ -16,6 +16,11 @@ func (t transport) RoundTrip(r *http.Request) (*http.Response, error) { return t
 
 func TestReleaseAssetsRequireStableTagDigestAndSignature(t *testing.T) {
 	payload := `{"tag_name":"v2.3.4","assets":[{"name":"viorka-agent-linux-arm64","digest":"sha256:` + strings.Repeat("b", 64) + `"},{"name":"viorka-agent-linux-arm64.sig"},{"name":"viorka-agent-linux-amd64","digest":"sha256:` + strings.Repeat("a", 64) + `"}]}`
+	// A valid detached signature does not make a standalone probe updatable.
+	for _, arch := range []string{"armv6", "armv7", "mips", "mipsle", "mips64", "mips64le"} {
+		name := "viorka-agent-linux-" + arch
+		payload = strings.TrimSuffix(payload, "]}") + ` ,{"name":"` + name + `","digest":"sha256:` + strings.Repeat("c", 64) + `"},{"name":"` + name + `.sig"}]}`
+	}
 	client := githubrelease.New("", nil)
 	client.Transport = transport(func(r *http.Request) (*http.Response, error) {
 		if r.URL.String() != "https://api.github.com/repos/vioira/viorka-agent/releases/latest" {

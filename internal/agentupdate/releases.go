@@ -5,12 +5,21 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/platform/githubrelease"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
+
+// Probe-only releases also carry signatures. Only builds with an independent
+// update supervisor can receive an update or reconcile a pending receipt.
+var managedArchitectures = [...]string{"amd64", "arm64"}
+
+func Supported(h v1.Hello) bool {
+	return h.OS == "linux" && slices.Contains(managedArchitectures[:], h.Arch) && slices.Contains(h.Capabilities, v1.AgentUpdateCapability)
+}
 
 // TaskInfo is the immutable, public target recorded when the task is submitted.
 type TaskInfo struct {
@@ -95,7 +104,7 @@ func fetch(ctx context.Context, c *githubrelease.Client) (map[string]v1.AgentUpd
 		digests[a.Name] = a.Digest
 	}
 	result := map[string]v1.AgentUpdate{}
-	for _, arch := range []string{"amd64", "arm64"} {
+	for _, arch := range managedArchitectures {
 		name := "viorka-agent-linux-" + arch
 		digest, ok := strings.CutPrefix(digests[name], "sha256:")
 		target := v1.AgentUpdate{Version: r.Tag, SHA256: digest}

@@ -58,7 +58,7 @@
 
 实现位于 `internal/agentupdate/releases.go`、`internal/storage/agent_updates.go` 与 `internal/httpapi/agent_updates.go`：
 
-- **Release 轮询**：后台每 1 小时拉取 `https://api.github.com/repos/vioira/viorka-agent/releases/latest`（失败 5 分钟重试，20 秒超时、禁止重定向、响应上限 2 MiB），拒绝草稿与预发布版本，仅入库同时具备 `sha256:` 摘要与配套 `.sig` Ed25519 签名文件的 `linux/amd64`、`linux/arm64` 资产至 `agent_release_assets`。
+- **Release 轮询**：后台每 1 小时拉取 `https://api.github.com/repos/vioira/viorka-agent/releases/latest`（失败 5 分钟重试，20 秒超时、禁止重定向、响应上限 2 MiB），拒绝草稿与预发布版本，仅入库同时具备 `sha256:` 摘要与配套 `.sig` Ed25519 签名文件的 `linux/amd64`、`linux/arm64` 资产至 `agent_release_assets`。ARM32 和 MIPS 探针发行包即使附带签名也不进入此目录。群晖 DSM 和 procd 服务不声明自更新能力，这些节点请使用安装器升级。
 - **资格校验**：目标节点须运行于 Linux `amd64`/`arm64` 并在 `system.hello` 中宣告 `agent.update.v1`；目标版本须为严格更新的正式 SemVer 且最近一次检查在 2 小时内。
 - **自动与手动更新**：
   - `GET /api/v1/nodes/{id}/agent-update`（viewer+）查看当前版本、目标版本、节点下载代理、代理能力、在途任务以及最近一次已结束的更新。

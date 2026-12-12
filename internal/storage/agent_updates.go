@@ -45,7 +45,7 @@ func agentStatus(ctx context.Context, q updateQuery, node string) (agentupdate.A
 	}
 	if u.Valid() {
 		s.Target = &u
-		s.Available = u.NewerThan(s.Current) && s.CheckedAt > at(time.Now().Add(-agentReleaseMaxAge))
+		s.Available = s.Capable && u.NewerThan(s.Current) && s.CheckedAt > at(time.Now().Add(-agentReleaseMaxAge))
 	}
 	return s, err
 }

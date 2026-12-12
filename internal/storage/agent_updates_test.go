@@ -157,3 +157,37 @@ func TestAgentUpdateProxyAndFailure(t *testing.T) {
 		t.Fatal(summary, err)
 	}
 }
+
+func TestProbePlatformsDoNotOfferManagedOperations(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	target := v1.AgentUpdate{Version: "v10.0.0", SHA256: strings.Repeat("a", 64)}
+	if err := s.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{"amd64": target, "arm64": target}); err != nil {
+		t.Fatal(err)
+	}
+	for _, arch := range []string{"armv6", "armv7", "mips", "mipsle", "mips64", "mips64le", "amd64", "arm64"} {
+		t.Run(arch, func(t *testing.T) {
+			h := v1.Hello{OS: "linux", Arch: arch, AgentVersion: "1.0.0", Capabilities: []string{v1.TelemetryCapability}}
+			if arch != "amd64" && arch != "arm64" {
+				// Even contradictory capabilities must not bypass the platform check.
+				h.Capabilities = append(h.Capabilities, v1.AgentUpdateCapability, v1.UpdateDeliveryCapability, v1.EngineCapability)
+			}
+			if err := s.Online(ctx, "node", h); err != nil {
+				t.Fatal(err)
+			}
+			var got string
+			var engines bool
+			if err := s.db.QueryRowContext(ctx, "SELECT arch,engine_capable FROM nodes WHERE id='node'").Scan(&got, &engines); err != nil || got != arch || engines {
+				t.Fatal(got, engines, err)
+			}
+			status, err := s.AgentUpdateStatus(ctx, "node")
+			if err != nil || !status.Online || status.Capable || status.DeliveryCapable || status.Available {
+				t.Fatal(status, err)
+			}
+			yes := true
+			if err = s.SetAgentUpdatePolicy(ctx, "admin", "node", &yes, nil); !errors.Is(err, auth.ErrConflict) {
+				t.Fatal(err)
+			}
+		})
+	}
+}
