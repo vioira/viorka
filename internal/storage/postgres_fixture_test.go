@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
@@ -74,6 +75,13 @@ func fixtureAdmin(t *testing.T) (*sql.DB, string) {
 	return admin, raw
 }
 
+func logPostgresFixture(t *testing.T, mode, phase string, start time.Time) {
+	t.Helper()
+	elapsed := time.Since(start)
+	t.Attr("fixture.postgres."+mode+"."+phase+"_ns", strconv.FormatInt(elapsed.Nanoseconds(), 10))
+	t.Logf("postgres fixture %s %s %s", mode, phase, elapsed)
+}
+
 // Register DROP immediately after CREATE. The store cleanup registered by
 // the caller runs first, even if a later assertion fails.
 func postgresFixtureDDL(t *testing.T, admin *sql.DB, mode, create, drop string) {
@@ -88,13 +96,13 @@ func postgresFixtureDDL(t *testing.T, admin *sql.DB, mode, create, drop string) 
 	if err := run(create); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("postgres fixture %s create %s", mode, time.Since(start))
+	logPostgresFixture(t, mode, "create", start)
 	t.Cleanup(func() {
 		start := time.Now()
 		if err := run(drop); err != nil {
 			t.Error(err)
 		}
-		t.Logf("postgres fixture %s drop %s", mode, time.Since(start))
+		logPostgresFixture(t, mode, "drop", start)
 	})
 }
 
@@ -114,7 +122,7 @@ func startPostgresFixtureTemplate(t *testing.T) {
 	if err = s.Close(); err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("postgres fixture template init %s", time.Since(start))
+	logPostgresFixture(t, "template", "init", start)
 	postgresFixtureTemplate = name
 	t.Cleanup(func() { postgresFixtureTemplate = "" })
 }
@@ -141,7 +149,7 @@ func newPostgresTestStoreWithReplica(t *testing.T, path, replicaURL string) *Sto
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Logf("postgres fixture %s init %s", mode, time.Since(start))
+	logPostgresFixture(t, mode, "init", start)
 	t.Cleanup(func() {
 		if err := s.Close(); err != nil {
 			t.Error(err)

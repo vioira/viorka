@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/realtime"
@@ -34,6 +35,7 @@ func engineFixture(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { s.Close() })
+	defer recordFixtureTime(t, "repository.engine_seed", time.Now())
 	_, err = s.db.Exec(`INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','now'),('operator','operator','hash','operator','now'),('viewer','viewer','hash','viewer','now');
  INSERT INTO nodes(id,name,kind,state,os,arch,engine_capable,created_at) VALUES('node','node','vps','online','linux','amd64',1,'now'),('other','other','nat','online','linux','amd64',1,'now');
  INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('sing','node','sing-box','1.14.5','managed','installed'),('xray','node','xray','26.10.31','managed','installed'),('realm','node','realm','2.9.6','managed','installed');`)

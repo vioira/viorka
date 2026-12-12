@@ -26,6 +26,11 @@ func TestPostgresPlaceholders(t *testing.T) {
 	}
 }
 
+func recordFixtureTime(t *testing.T, phase string, start time.Time) {
+	t.Helper()
+	t.Attr("fixture."+phase+"_ns", strconv.FormatInt(time.Since(start).Nanoseconds(), 10))
+}
+
 var openFixtureDB = sqlitefixture.NewOpener(Open)
 
 func openRepositoryTestStore(t *testing.T, path string) (*Store, error) {

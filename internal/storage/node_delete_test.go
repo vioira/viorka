@@ -15,11 +15,14 @@ import (
 
 func deletionStore(t *testing.T) *Store {
 	t.Helper()
+	start := time.Now()
 	s, err := Open(context.Background(), filepath.Join(t.TempDir(), "db"))
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordFixtureTime(t, "sqlite.create", start)
 	t.Cleanup(func() { s.Close() })
+	defer recordFixtureTime(t, "sqlite.seed", time.Now())
 	if err = s.Bootstrap(context.Background(), auth.User{ID: "admin", Username: "admin", Role: "admin", PasswordHash: "unused"}); err != nil {
 		t.Fatal(err)
 	}

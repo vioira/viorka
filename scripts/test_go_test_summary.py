@@ -38,6 +38,32 @@ class SummaryTests(unittest.TestCase):
         self.assertIn("pkg/Parent/child20", out)
         self.assertEqual(log, "diagnostic\n")
 
+        # Per-package fixture totals count only top-level elapsed times,
+        # even when child events overlap and clones share a phase.
+        with self.subTest("fixture timings"):
+            self.check_fixture_timings()
+
+    def check_fixture_timings(self):
+        e = self.event
+        events = [e("attr", "Parent", Key="fixture.sqlite.template_ns", Value="2000000000"),
+                  e("attr", "Parent/child", Key="fixture.sqlite.clone_ns", Value="400000000"),
+                  e("attr", "Parent/child", Key="fixture.sqlite.clone_ns", Value="300000000"),
+                  e("pass", "Parent/child", Elapsed=1), e("pass", "Parent", Elapsed=5),
+                  e("pass", "Other", Elapsed=3), e("pass", Elapsed=6),
+                  dict(Package="pg", Test="Suite", Action="attr", Key="fixture.postgres.clone.create_ns",
+                       Value="500000000"), dict(Package="pg", Test="Suite", Action="pass", Elapsed=2),
+                  dict(Package="pg", Action="pass", Elapsed=2)]
+        rc, out, _ = self.report(events)
+        self.assertEqual(rc, 0)
+        self.assertIn("sqlite.template | 1 | 2.000", out)
+        self.assertIn("sqlite.clone | 2 | 0.700", out)
+        self.assertIn("`pkg` | Other test time | — | 5.300", out)
+        self.assertIn("`pg` | Other test time | — | 1.500", out)
+        rc, out, _ = self.report([events[0], e("fail", "Parent"), e("fail")])
+        self.assertEqual(rc, 1)
+        self.assertNotIn("`pkg` | Other test time", out)
+        self.assertEqual(self.report([dict(events[0], Value="-1"), e("pass")])[0], 1)
+
     def test_timeout_lists_failed_and_unfinished(self):
         e = self.event
         rc, out, _ = self.report([e("start"), e("run", "Parent"), e("run", "Parent/child"),
@@ -119,6 +145,7 @@ class RunnerTests(unittest.TestCase):
                     self.assertEqual((dest / "stderr.log").read_text(), "diagnostic\n")
                     self.assertEqual((dest / "summary.md").read_text(), step.read_text())
                     self.assertIn(f"go test={go_rc}", step.read_text())
+                    self.assertIn("Test pipeline wall time", step.read_text())
                     self.assertEqual((dest / "args").read_text().splitlines(),
                                      ["test", "-race", "-count=1", "-timeout=10m", "-json", "-run",
                                       "^TestPostgresRepositories$", "./internal/storage"])

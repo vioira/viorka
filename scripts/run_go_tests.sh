@@ -33,12 +33,15 @@ esac
 
 dir="${GO_TEST_ARTIFACT_DIR:-artifacts/go-tests/$1}"
 mkdir -p "$dir"
+started=$(python3 -c 'import time; print(time.monotonic_ns())')
 set +e
 go test -race -count=1 -timeout=10m -json "${args[@]}" 2>"$dir/stderr.log" |
   tee "$dir/events.jsonl" |
   python3 scripts/go_test_summary.py "${required[@]}" >"$dir/summary.md"
 status=("${PIPESTATUS[@]}")
 set -e
+finished=$(python3 -c 'import time; print(time.monotonic_ns())')
+printf '\nTest pipeline wall time (including build and summary): %d ms\n' "$(( (finished - started) / 1000000 ))" >>"$dir/summary.md"
 cat "$dir/stderr.log" >&2
 printf '\nExit codes: go test=%d, tee=%d, summary=%d\n' "${status[@]}" >>"$dir/summary.md"
 cat "$dir/summary.md"

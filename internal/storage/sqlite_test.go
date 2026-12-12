@@ -22,6 +22,7 @@ func testStore(t *testing.T) *Store {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { s.Close() })
+	defer recordFixtureTime(t, "repository.bootstrap", time.Now())
 	if e = s.Bootstrap(context.Background(), auth.User{ID: "admin", Username: "admin", Role: "admin", PasswordHash: "not-used"}); e != nil {
 		t.Fatal(e)
 	}

@@ -1,6 +1,7 @@
 """Summarize a single uncached go test -json invocation."""
 
 import argparse
+from collections import defaultdict
 import json
 import math
 import sys
@@ -8,6 +9,8 @@ import sys
 
 def summarize(lines, output, log, required=(), required_suites=()):
     timings = {"Packages": [], "Top-level tests": [], "Subtests": []}
+    fixture_times = defaultdict(list)
+    top_level = defaultdict(float)
     running = set()
     results = {}
     errors = []
@@ -47,10 +50,19 @@ def summarize(lines, output, log, required=(), required_suites=()):
                     failed.add(name)
                 group = "Packages" if not test else "Subtests" if "/" in test else "Top-level tests"
                 timings[group].append((elapsed, name))
+                if group == "Top-level tests":
+                    top_level[package] += elapsed
                 if elapsed >= 480:
                     warnings.append(f"{name} ({elapsed:.3f}s)")
             elif action == "attr" and event["Key"] == "required_contracts":
                 expected_counts[name] = int(event["Value"])
+            elif (action == "attr" and isinstance(event["Key"], str) and
+                  event["Key"].startswith("fixture.") and event["Key"].endswith("_ns")):
+                duration = int(event["Value"])
+                if duration < 0:
+                    raise ValueError("invalid fixture duration")
+                phase = event["Key"].removeprefix("fixture.").removesuffix("_ns")
+                fixture_times[package, phase].append(duration / 1e9)
             elif action not in ("pause", "cont", "bench", "attr", "artifacts"):
                 raise ValueError("unknown action")
         except (ValueError, TypeError, KeyError) as exc:
@@ -85,6 +97,20 @@ def summarize(lines, output, log, required=(), required_suites=()):
             write(f"\n### {title}\n")
             for item in items:
                 write(f"- {item}")
+    if fixture_times:
+        write("\n### Database fixtures (cumulative seconds)\n")
+        write("SQLite template includes migration, clone includes the private key, open measures reopening.")
+        write("Other test time = top-level test sum minus measured phases, including uninstrumented setup and cleanup.")
+        write("Concurrent tests overlap. These totals are not wall time.\n")
+        write("| Package | Phase | Count | Seconds |\n| --- | --- | ---: | ---: |")
+        totals = defaultdict(float)
+        for (package, phase), samples in sorted(fixture_times.items()):
+            total = sum(samples)
+            totals[package] += total
+            write(f"| `{package}` | {phase} | {len(samples)} | {total:.3f} |")
+        for package, total in totals.items():
+            if package not in failed and not any(n.startswith(package + "/") for n in running):
+                write(f"| `{package}` | Other test time | — | {top_level[package] - total:.3f} |")
     for group, entries in timings.items():
         if entries:
             write(f"\n### {group} (slowest 20 of {len(entries)})\n")
