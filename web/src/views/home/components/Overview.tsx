@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import { Link, useLocation, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
+import { nodeState } from '@/api/nodes';
 import type { TrafficRange } from '@/api/overview';
 import { Button } from '@/components/arc/button/button';
 import { MetricCard, type MetricCardProps } from '@/components/arc/metric-card/metric-card';
@@ -132,18 +133,18 @@ export default function OverviewPage() {
   const rangeLabel = ranges.find((item) => item.value === range)?.label ?? '近 7 天';
   const trafficTitle = `${rangeLabel}流量`;
 
-  const nodeChange = overview
-    ? overview.offline > 0
-      ? `${overview.offline} 台离线`
-      : overview.nodes > 0
+  const nodeIssue = (['offline', 'pending', 'disabled'] as const).find(
+    (state) => overview && overview[state] > 0,
+  );
+  const nodeChange =
+    overview && nodeIssue
+      ? `${overview[nodeIssue]} 台${nodeState(nodeIssue)}`
+      : overview && overview.nodes > 0 && overview.online === overview.nodes
         ? '全部在线'
-        : undefined
-    : undefined;
-  const nodeChangeTone: MetricCardProps['changeTone'] = overview
-    ? overview.offline > 0
-      ? 'danger'
-      : 'success'
-    : 'neutral';
+        : undefined;
+  const nodeChangeTone = nodeIssue
+    ? ({ offline: 'danger', pending: 'warning', disabled: 'neutral' } as const)[nodeIssue]
+    : 'success';
 
   const serviceChange = overview
     ? overview.failed_services > 0
@@ -224,10 +225,8 @@ export default function OverviewPage() {
           suffix={overview ? ` / ${overview.nodes}` : ' 台'}
           change={nodeChange}
           changeTone={nodeChangeTone}
-          changeTo={overview && overview.offline > 0 ? '/nodes?state=offline' : undefined}
-          changeLabel={
-            overview && overview.offline > 0 ? `查看 ${overview.offline} 台离线节点` : undefined
-          }
+          changeTo={nodeIssue && `/nodes?state=${nodeIssue}`}
+          changeLabel={nodeIssue && `查看 ${nodeChange}节点`}
           loading={awaitingStats}
           context={
             overview

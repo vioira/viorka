@@ -287,6 +287,39 @@ describe('OverviewPage redesign', () => {
     expect(allOnlineHtml).not.toContain('href="/nodes?state=offline"');
   });
 
+  it.each([
+    [0, 0, 0, 0, '', ''],
+    [0, 0, 1, 0, 'pending', '1 台待注册'],
+    [0, 0, 0, 2, 'disabled', '2 台已禁用'],
+    [1, 0, 2, 3, 'pending', '2 台待注册'],
+    [2, 1, 2, 3, 'offline', '1 台离线'],
+  ] as const)(
+    'matches the node filters for %i online, %i offline, %i pending and %i disabled',
+    (online, offline, pending, disabled, state, text) => {
+      vi.mocked(useOverview).mockReturnValue({
+        overview: {
+          ...sampleOverview,
+          nodes: online + offline + pending + disabled,
+          online,
+          offline,
+          pending,
+          disabled,
+        },
+        loading: false,
+        trafficLoading: false,
+        traffic: sampleTraffic,
+        refresh: vi.fn(),
+      });
+      const html = renderOverview(adminSession);
+      expect(html).not.toContain('全部在线');
+      expect(html).toContain('href="/nodes?state=online"');
+      if (state) {
+        expect(html).toContain(`href="/nodes?state=${state}"`);
+        expect(html).toContain(`aria-label="查看 ${text}节点"`);
+      }
+    },
+  );
+
   it('formats protocol metadata accurately', () => {
     expect(protocolMeta('tuic').label).toBe('TUIC v5');
   });
