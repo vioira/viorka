@@ -79,14 +79,22 @@ func (c *subscriptionRenderCache) put(key [32]byte, value subscription.Rendered)
 	}
 }
 
-// Only subscriptionExportNodesTx installs this cache. Nested relay and shared
-// landing lookups may reuse decrypted data only within that exact read transaction.
+// Decrypted targets and published connections belong to a single read
+// transaction. Never attach this context to the Store or a background task.
 type exportReadCacheKey struct{}
 type exportReadCache struct {
 	tx          *sql.Tx
 	owner       string
 	targets     map[string]engineTarget
 	connections map[string][]EngineConnection
+}
+
+func withExportReads(ctx context.Context, tx *sql.Tx, owner string) context.Context {
+	return context.WithValue(ctx, exportReadCacheKey{}, &exportReadCache{
+		tx: tx, owner: owner,
+		targets:     make(map[string]engineTarget),
+		connections: make(map[string][]EngineConnection),
+	})
 }
 
 func cachedExportReads(ctx context.Context, q engineQuery) *exportReadCache {

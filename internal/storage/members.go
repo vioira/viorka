@@ -137,6 +137,9 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 		}
 	}
 	if token != "" {
+		// Only the read-only portal supplies a token. Resolve the subscription
+		// owner before reusing connections, never the recipient's identity.
+		ctx = withExportReads(ctx, tx, manager)
 		rules, err := subscriptionRulesTx(ctx, tx, sub.ID)
 		if err != nil {
 			return out, err

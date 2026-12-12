@@ -278,7 +278,7 @@ func subscriptionProfileTx(ctx context.Context, tx *sql.Tx, id, format string, c
 // under the same node permissions and client compatibility rules. Callers first
 // verify that the subscription owner can still manage subscriptions.
 func (s *Store) subscriptionExportNodesTx(ctx context.Context, tx *sql.Tx, id, owner string, client subscription.ExportClient) ([]subscription.ClientNode, error) {
-	ctx = context.WithValue(ctx, exportReadCacheKey{}, &exportReadCache{tx: tx, owner: owner, targets: make(map[string]engineTarget), connections: make(map[string][]EngineConnection)})
+	ctx = withExportReads(ctx, tx, owner)
 	refs, err := authorizedSubscriptionRefsTx(ctx, tx, id, owner)
 	if err != nil {
 		return nil, err
