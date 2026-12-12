@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
-import { newerMonitoring } from '@/api/monitoring';
-import { getNode, type NodeRecord } from '@/api/nodes';
+import { type MonitoringSnapshot, newerMonitoring } from '@/api/monitoring';
+import { getNode, getNodeMetrics, type NodeRecord } from '@/api/nodes';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useSharedClock } from '@/hooks/use-clock';
 import { useLiveMetrics } from '@/hooks/use-live-metrics';
@@ -11,8 +11,10 @@ export function useNode(
   id: string,
   viewForNode: (node: NodeRecord | null) => string,
   initialNode?: NodeRecord,
+  detailGeneration?: number,
 ) {
   const seed = initialNode?.id === id ? initialNode : null;
+  const prefetched = seed && detailGeneration;
   const [node, setNode] = useState<NodeRecord | null>(seed);
   const [loading, setLoading] = useState(!seed);
   const [nodeId, setNodeId] = useState(id);
@@ -21,6 +23,7 @@ export function useNode(
   const view = viewForNode(nodeId === id ? node : seed);
   const metrics = useLiveMetrics(view ? `node=${encodeURIComponent(id)}&view=${view}` : '');
   const connection = useRealtimeConnection();
+  const readGeneration = useRef<number | null>(null);
   const inFlight = useRef<Promise<void> | null>(null);
   const dirty = useRef(false);
   const patch = useRef<NodeRecord | null>(null);
@@ -42,16 +45,17 @@ export function useNode(
             patch.current = null;
             const result = await getNode(id, controller.signal);
             if (controller.signal.aborted) return;
-            setNode(
-              patch.current
-                ? { ...(patch.current as NodeRecord), monitoring: result.monitoring }
-                : result,
-            );
+            const detail = patch.current ?? result;
+            setNode((previous) => ({
+              ...detail,
+              monitoring: newerMonitoring(result.monitoring, previous?.monitoring),
+            }));
             setMissing(false);
             report('');
           } while (dirty.current && !controller.signal.aborted);
         } catch (cause) {
           if (!controller.signal.aborted) {
+            readGeneration.current = null;
             if (cause instanceof ApiError && cause.status === 404) {
               setMissing(true);
               setNode(null);
@@ -81,6 +85,7 @@ export function useNode(
   useEffect(() => {
     void id; // Each node owns its in-flight detail request.
     return () => {
+      readGeneration.current = null;
       request.current?.abort();
       request.current = null;
       inFlight.current = null;
@@ -91,13 +96,21 @@ export function useNode(
   const { initialized, enabled, generation } = connection;
   useEffect(() => {
     if (!initialized) return;
-    if (!enabled || generation > 0) {
-      void refresh(true, true);
+    // Requests queued before the first ready frame already belong to generation 1.
+    const target = generation || 1;
+    if (readGeneration.current === target) return;
+    if (prefetched === target) {
+      readGeneration.current = target;
       return;
     }
-    const timer = setTimeout(() => void refresh(), 3000);
+    const read = () => {
+      readGeneration.current = target;
+      void refresh(true, generation > 1);
+    };
+    if (!enabled || generation > 0) return read();
+    const timer = setTimeout(read, 3000);
     return () => clearTimeout(timer);
-  }, [initialized, enabled, generation, refresh]);
+  }, [initialized, enabled, generation, refresh, prefetched]);
   useServerEvent(
     (event) => {
       if (event.type !== 'change') return;
@@ -116,7 +129,12 @@ export function useNode(
       { kind: 'nodes', node_id: id },
     ],
   );
-  const latest = newerMonitoring(metrics.items[id], node?.monitoring);
+  const { latest, syncing, syncSnapshot } = useSnapshot(
+    id,
+    generation,
+    node?.monitoring,
+    metrics.items[id],
+  );
   const resolvedNode = useMemo(
     () =>
       node
@@ -140,9 +158,75 @@ export function useNode(
   return {
     node: resolvedNode,
     metrics,
+    syncing,
+    syncSnapshot,
     loading,
     missing,
     now,
     refresh: refreshAll,
   };
+}
+
+function useSnapshot(
+  id: string,
+  generation: number,
+  detail?: MonitoringSnapshot,
+  stream?: MonitoringSnapshot,
+) {
+  const request = useRef<AbortController | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [manual, setManual] = useState<{
+    id: string;
+    snapshot: MonitoringSnapshot;
+    streamAtStart?: MonitoringSnapshot;
+  }>();
+  const [, report] = useToastFeedback('error');
+  useEffect(() => {
+    void id;
+    void generation;
+    setSyncing(false);
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
+  }, [id, generation]);
+
+  const syncSnapshot = async () => {
+    if (request.current) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setSyncing(true);
+    try {
+      const snapshot = await getNodeMetrics(id, controller.signal);
+      if (request.current !== controller) return;
+      setManual((previous) =>
+        previous?.id === id && newerMonitoring(snapshot, previous.snapshot) !== snapshot
+          ? previous
+          : { id, snapshot, streamAtStart: stream },
+      );
+      report('');
+    } catch {
+      if (!controller.signal.aborted) report('无法读取监控快照，请重新同步。');
+    } finally {
+      if (request.current === controller) {
+        request.current = null;
+        setSyncing(false);
+      }
+    }
+  };
+
+  // Control state can change without a new sample. On ties prefer a stream frame
+  // received after the click, otherwise let the explicit read update that state.
+  const latest = useMemo(() => {
+    const snapshot = manual?.id === id ? manual.snapshot : undefined;
+    const rest = newerMonitoring(snapshot, detail);
+    const result =
+      stream === manual?.streamAtStart
+        ? newerMonitoring(rest, stream)
+        : newerMonitoring(stream, rest);
+    return result && !result.metric_trends && stream?.metric_trends
+      ? { ...result, metric_trends: stream.metric_trends }
+      : result;
+  }, [id, manual, detail, stream]);
+  return { latest, syncing, syncSnapshot };
 }

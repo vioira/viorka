@@ -198,6 +198,15 @@ export async function getNode(id: string, signal?: AbortSignal): Promise<NodeRec
   return node;
 }
 
+export async function getNodeMetrics(id: string, signal: AbortSignal) {
+  const snapshot = await apiRequest<unknown>(`/nodes/${encodeURIComponent(id)}/metrics`, {
+    signal,
+  });
+  if (!isMonitoringSnapshot(snapshot))
+    throw new ApiError('监控快照格式无效，请重新同步。', 'invalid-response');
+  return snapshot;
+}
+
 export async function recheckSingboxMetering(
   id: string,
   session: Session,

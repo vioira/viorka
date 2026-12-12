@@ -1,5 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
+import {
+  useLocation,
+  useNavigationType,
+  useOutletContext,
+  useParams,
+  useSearchParams,
+} from 'react-router';
 import type { Session } from '@/api/auth';
 import { defaultPublicHost, type NodeRecord } from '@/api/nodes';
 import { telemetryStale } from '@/api/telemetry';
@@ -26,6 +32,7 @@ export default function NodeDetailsPage() {
 function NodePage({ id }: { id: string }) {
   const session = useOutletContext<Session>();
   const { state } = useLocation();
+  const navigation = useNavigationType();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab') ?? 'overview';
   const requestedTab = ['overview', 'engines', 'metrics', 'tasks', 'settings', 'ports'].includes(
@@ -44,7 +51,7 @@ function NodePage({ id }: { id: string }) {
     '2d',
     '7d',
   ]);
-  const { node, metrics, loading, missing, now, refresh } = useNode(
+  const { node, metrics, syncing, syncSnapshot, loading, missing, now, refresh } = useNode(
     id,
     (node) => {
       const tab = tabForNode(node);
@@ -53,6 +60,7 @@ function NodePage({ id }: { id: string }) {
       return tab === 'settings' ? tab : '';
     },
     state?.initialNode,
+    navigation === 'PUSH' ? state?.detailGeneration : undefined,
   );
   const tab = tabForNode(node);
   useDocumentTitle(node ? [node.name, '节点'] : ['节点']);
@@ -167,9 +175,10 @@ function NodePage({ id }: { id: string }) {
               active={tab === 'metrics'}
               snapshot={node.monitoring}
               connectionState={metrics.state}
-              onRefresh={() => {
-                metrics.refresh();
-              }}
+              managementOnline={node.state === 'online'}
+              syncing={syncing}
+              onRefresh={syncSnapshot}
+              onReconnect={metrics.refresh}
             />
           ) : (
             <p className="text-text-secondary">节点尚未读取，请刷新节点。</p>

@@ -16,6 +16,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { useRealtimeConnection } from '@/hooks/realtime';
 
 function stateDotClass(state?: string): string {
   if (state === 'online') return 'bg-success';
@@ -295,6 +296,7 @@ export default function NodeSwitcher({
 
   const { toast } = useToastStack();
   const navigate = useNavigate();
+  const { generation } = useRealtimeConnection();
   const { search } = useLocation();
 
   useEffect(() => () => switchingRef.current?.abort(), []);
@@ -385,7 +387,7 @@ export default function NodeSwitcher({
       const nextNode = await getNode(id, controller.signal);
       if (controller.signal.aborted) return;
       await navigate(`/nodes/${encodeURIComponent(id)}${search}`, {
-        state: { initialNode: nextNode },
+        state: { initialNode: nextNode, detailGeneration: generation },
         preventScrollReset: true,
       });
       setOpen(false);

@@ -5,6 +5,7 @@ import {
   defaultPublicHost,
   deleteNode,
   getNode,
+  getNodeMetrics,
   listAllNodes,
   listNodes,
   MAX_BATCH_DELETE_NODES,
@@ -298,4 +299,19 @@ it('renames only the display name with a concurrency precondition and preserves 
   await expect(
     renameNode('node-1', 'other', '东京', { csrf_token: 'csrf' } as Session),
   ).rejects.toMatchObject({ status: 409 });
+});
+
+it('reads a single complete Panel snapshot without a range or a collection request', async () => {
+  const snapshot = { received_at: '2026-12-05T00:00:00Z', stale: true, history: [] };
+  const fetch = vi.fn(async (req: Request) => {
+    expect(req.method).toBe('GET');
+    expect(req.url).toBe('http://localhost/api/v1/nodes/node-1/metrics');
+    return Response.json(snapshot);
+  });
+  vi.stubGlobal('fetch', fetch);
+  const { signal } = new AbortController();
+  expect(await getNodeMetrics('node-1', signal)).toEqual(snapshot);
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fetch.mockResolvedValueOnce(Response.json({ ...snapshot, received_at: 'invalid' }));
+  await expect(getNodeMetrics('node-1', signal)).rejects.toThrow('监控快照格式无效');
 });

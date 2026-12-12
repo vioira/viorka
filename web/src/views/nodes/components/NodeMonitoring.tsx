@@ -1,6 +1,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import type { MonitoringSnapshot } from '@/api/monitoring';
+import { nodeTime } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import SegmentedControl, {
   type Segment,
@@ -33,11 +34,18 @@ export default function NodeMonitoring({
   range,
   onRangeChange,
   snapshot,
+  connectionState,
+  managementOnline,
+  syncing,
+  onReconnect,
   onRefresh,
 }: {
   id: string;
   active: boolean;
-  connectionState?: string;
+  connectionState: string;
+  managementOnline: boolean;
+  syncing: boolean;
+  onReconnect: () => void;
   range: MetricRange;
   onRangeChange: (range: MetricRange) => void;
   snapshot?: MonitoringSnapshot;
@@ -48,6 +56,7 @@ export default function NodeMonitoring({
   const [refreshSignal, setRefreshSignal] = useState(0);
   const telemetry = snapshot?.telemetry;
   const control = snapshot?.telemetry_control;
+  const sampledAt = telemetry?.fast?.sampled_at ?? telemetry?.full?.sampled_at;
   const charts = useMemo(
     () => (telemetry ? telemetryCharts(telemetry, now, control) : metricCharts()),
     [telemetry, now, control],
@@ -64,28 +73,35 @@ export default function NodeMonitoring({
 
   return (
     <section aria-label="主机监控" className="space-y-4">
-      {!telemetry && (
-        <div className="space-y-4 pt-6">
-          <p className="text-text-secondary">
-            {snapshot ? '尚未收到监控，请连接支持 telemetry v3 的 Agent。' : '正在读取监控…'}
-          </p>
-          <Button variant="secondary" onClick={onRefresh}>
+      <div className="flex flex-wrap items-center justify-between gap-3 pt-4">
+        <span role="status" className="text-(length:--text-sm) tabular-nums text-text-secondary">
+          {managementOnline && '管理在线，'}
+          {control?.reporting_paused && '上报暂缓，'}
+          {sampledAt ? `最后采样 ${nodeTime(sampledAt)}` : '尚无采样'}
+          {connectionState === 'disabled' && '，实时推送已关闭'}
+          {connectionState === 'reconnecting' && '，实时推送重连中'}
+        </span>
+        <div className="flex flex-wrap gap-2">
+          {connectionState === 'closed' && (
+            <Button variant="secondary" onClick={onReconnect}>
+              重新订阅实时指标
+            </Button>
+          )}
+          <Button
+            variant="secondary"
+            onClick={onRefresh}
+            loading={syncing}
+            disabled={syncing}
+            title="读取面板最近收到的监控快照"
+          >
             <RefreshCw size={16} aria-hidden="true" />
             重新同步监控
           </Button>
         </div>
-      )}
+      </div>
       <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] md:z-20 lg:top-[4.5rem]">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h2 className="v-card-title">数据观测</h2>
-          {control?.reporting_paused && (
-            <span role="status" className="text-(length:--text-sm) text-text-secondary">
-              上报暂缓，
-              {telemetry?.fast
-                ? `最后采样 ${new Date(telemetry.fast.sampled_at).toLocaleString()}`
-                : '尚无采样'}
-            </span>
-          )}
           <SegmentedControl
             label="观测时间范围"
             value={range}
@@ -107,7 +123,6 @@ export default function NodeMonitoring({
               variant="secondary"
               onClick={() => {
                 setRefreshSignal((value) => value + 1);
-                onRefresh();
               }}
             >
               <RefreshCw size={16} aria-hidden="true" />
