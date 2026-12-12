@@ -18,11 +18,17 @@ import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/
 import { Switch } from '@/components/arc/switch/switch';
 import { RefreshButton } from '@/components/refresh-button';
 import { builtInGitHubProxy, GitHubProxyFields } from '@/components/registration/GitHubProxyFields';
-import { installPlatforms, normalizeGitHubProxy } from '@/components/registration/install-script';
+import { normalizeGitHubProxy } from '@/components/registration/install-script';
 import { useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { taskNote } from '@/views/tasks/task-display';
+
+const localUpdatePlatforms = new Map([
+  ['freebsd', 'FreeBSD'],
+  ['darwin', 'macOS'],
+  ['windows', 'Windows'],
+]);
 
 export function AgentUpdates({
   node,
@@ -31,12 +37,12 @@ export function AgentUpdates({
   node: Pick<NodeRecord, 'id' | 'name' | 'os' | 'agent_version'>;
   session: Session;
 }) {
-  const native = installPlatforms.find(({ value }) => value === node.os && value !== 'linux');
+  const native = localUpdatePlatforms.get(node.os);
   if (!native) {
     return <ManagedAgentUpdates id={node.id} name={node.name || node.id} session={session} />;
   }
 
-  const windows = native.value === 'windows';
+  const windows = node.os === 'windows';
   return (
     <section aria-labelledby="agent-updates-heading" className="space-y-3">
       <h2
@@ -53,7 +59,7 @@ export function AgentUpdates({
           </span>
         </p>
         <p className="text-(length:--text-sm) text-text-secondary">
-          {native.label} 探针仅支持本地升级。下载并核验官方安装脚本后，
+          {native} 探针仅支持本地升级。下载并核验官方安装脚本后，
           {windows ? '在 64 位 PowerShell 中以管理员身份运行' : '在终端以 root 身份运行'}{' '}
           <code className="wrap-anywhere">
             {windows ? '.\\install.ps1 install' : 'sh install.sh install'}

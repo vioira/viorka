@@ -101,15 +101,26 @@ VIORKA_DATABASE=data/viorka.db
 
 ## 批量自动注册与节点改名
 
+### 通用安装与卸载命令
+
+单节点、批量注册和换钥重注册都可直接点击「复制安装命令」，无需选择操作系统。把整行命令粘贴到目标节点执行，脚本自动识别系统和架构。
+
+- Linux、FreeBSD、macOS 使用 root 的 `sh`、`bash` 或 `zsh`，执行 `install.sh`。Linux 后台安装要求 `HOME=/root`。
+- Windows 使用管理员权限的 64 位 Windows PowerShell 5.1 或 PowerShell 7，执行 `install.ps1`。请勿直接在 `cmd.exe`、`fish` 或 `csh` 中粘贴。
+
+安装命令和注册令牌默认隐藏，可点击「查看命令与令牌」核对。令牌通过标准输入传给安装器，整行命令仍可能保存在剪贴板和终端历史中，请勿分享。脚本从 GitHub 的 `vioira/viorka-agent` 仓库 `main` 分支下载。安装和卸载均可在「高级选项」选择可信的 GitHub 下载代理，Agent 仍直连 Panel。使用前请确认配套脚本和发行文件已发布。
+
+管理员在「节点详情 → 设置 → Agent 与运行」复制通用卸载命令，在目标节点执行。命令无需令牌，只移除受管 Agent 服务和程序，保留本地配置、身份、账本、代理服务和 Panel 节点记录。
+
 ### 单节点注册
 
 管理员在控制台「节点 → 添加节点」创建预建节点，Panel 生成有效期 15 分钟的单节点一次性注册令牌（64 字符十六进制）。在目标主机通过标准输入向 `viorka-agent` 安装脚本或 `viorka-agent register --token-stdin` 传入令牌，调用 `POST /api/v1/agents/register`（兼容 `POST /api/v1/agents/enroll`）绑定节点与 Ed25519 公钥。
 
 ### 仅运行探针
 
-在安装弹层选择 Linux、FreeBSD、macOS 或 Windows。后面三个平台仅支持 amd64 和 arm64 纯探针，分别使用 rc.d、launchd 和 Windows 服务。FreeBSD 和 macOS 在 root 终端执行 `install.sh` 命令，Windows 在管理员权限的 64 位 PowerShell 中执行 `install.ps1` 命令。安装命令含令牌，请勿共享。
+安装时默认自动适配。FreeBSD、macOS 和 Windows 仅支持 amd64 和 arm64 纯探针，分别使用 rc.d、launchd 和 Windows 服务。
 
-Linux 新装时可在安装命令中开启「仅运行探针」，脚本会附加 `--probe-only`。使用 procd 的 OpenWrt 系列路由器（含 NWRT）后台新装会自动启用。Linux ARMv6、ARMv7、MIPS 32/64 位大端和小端，以及群晖 DSM 只运行探针，前台与后台安装均自动开启。该选项需要配套版本的安装器和 Agent。已有配置需在节点本地设置 `"probe_only": true` 并移除 `engine` 和 `engine_session_limits`，更新后继续使用已有身份。
+Linux 新装时可在「高级选项 → 运行模式」选择「仅运行探针」，命令会附加 `--probe-only`。使用 procd 的 OpenWrt 系列路由器（含 NWRT）后台新装会自动启用。Linux ARMv6、ARMv7、MIPS 32/64 位大端和小端，以及群晖 DSM 只运行探针，前台与后台安装均自动开启。该选项需要配套版本的安装器和 Agent。已有配置需在节点本地设置 `"probe_only": true` 并移除 `engine` 和 `engine_session_limits`，更新后继续使用已有身份。
 
 Panel 依据管理连接握手结果展示引擎管理能力。在线且已握手的节点返回布尔字段 `engine_capable`，离线或尚未协商时省略。能力不可用时保留引擎历史，禁止部署。主机监控和网络探测沿用原有设置。
 
@@ -122,7 +133,7 @@ FreeBSD、macOS、Windows、ARM32、MIPS、DSM 和 procd 节点使用安装器�
 管理员可在「节点 → 批量注册」通过 `/api/v1/node-registration-tokens` 创建共享批量令牌：
 
 - 有效期 `1–720` 小时，配额 `1–10000` 次，令牌明文使用 `.engine-key` 静态加密保存。
-- 有效期内未撤销的令牌可通过 `GET /api/v1/node-registration-tokens/{id}/secret` 读取并复制安装命令（响应头 `Cache-Control: no-store`）。
+- 有效期内未撤销的令牌可通过「查看命令」再次读取（`GET /api/v1/node-registration-tokens/{id}/secret`，响应头 `Cache-Control: no-store`）。有剩余配额时可把同一行安装命令粘贴到多台不同系统的新节点。
 - 节点调用 `POST /api/v1/agents/register` 使用批量令牌注册时，Panel 自动创建节点记录并绑定该节点的 Ed25519 公钥，扣减配额并记录 `node_registrations`。
 - 撤销令牌仅阻止后续新节点注册，不影响已注册节点。
 

@@ -12,7 +12,6 @@ import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { InstallInstructions } from './InstallInstructions';
-import { EnrollmentToken } from './RegistrationToken';
 
 const kinds = [
   { value: 'vps', label: '公网 VPS' },
@@ -20,7 +19,7 @@ const kinds = [
 ];
 const steps = [
   ['在面板生成令牌', '填写节点名称与类型，令牌有效期为 15 分钟。'],
-  ['执行安装命令', '选择节点操作系统，复制安装命令到目标节点执行。'],
+  ['执行安装命令', '复制安装命令到目标节点执行，脚本自动识别系统和架构。'],
   ['签名挑战并建立 WSS', 'Agent 本地生成密钥，面板只保存公钥。'],
   ['检查节点连接', '确认节点在线，完成首次只读检查。'],
 ];
@@ -213,7 +212,11 @@ export function GenerateEnrollment({
       <DialogContent
         title={triggerLabel}
         className="[--dialog-width:720px]"
-        description="生成令牌时创建节点。令牌 15 分钟内有效，用于绑定该节点的 Agent 身份。"
+        description={
+          result || expired
+            ? `${name.trim()} / ${kinds.find((item) => item.value === kind)?.label}`
+            : '生成令牌时创建节点。令牌 15 分钟内有效，用于绑定该节点的 Agent 身份。'
+        }
         onPointerDownOutside={(event) => {
           if (result) event.preventDefault();
         }}
@@ -255,21 +258,18 @@ export function GenerateEnrollment({
       >
         {result || expired ? (
           <div className="space-y-5">
-            <p className="break-all text-text-secondary">
-              {name.trim()} / {kinds.find((item) => item.value === kind)?.label}
-            </p>
             {result ? (
-              <EnrollmentToken enrollment={result} />
+              <InstallInstructions enrollment={result} />
             ) : (
               <p role="status" className="text-text-secondary">
                 令牌已过期，明文已清除，节点记录仍保留。可进入节点详情，点击“安装 Agent”重新生成。
               </p>
             )}
-            {result && <InstallInstructions token={result.token} />}
-            <p className="text-(length:--text-xs) text-text-secondary">
-              节点记录已创建，Agent 尚需注册并启动才能在线。关闭或到期后，可从该节点的“安装
-              Agent”入口重新生成命令。
-            </p>
+            {result && (
+              <p className="text-(length:--text-xs) text-text-secondary">
+                Agent 注册并启动后节点才会上线。关闭后可从节点的“安装 Agent”入口重新生成命令。
+              </p>
+            )}
           </div>
         ) : (
           <form

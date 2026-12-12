@@ -1,33 +1,24 @@
-import { RefreshCw } from 'lucide-react';
+import { ChevronDown, ChevronUp, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
+import type { RegistrationSecret } from '@/api/registration';
+import type { Enrollment } from '@/api/registration-tokens';
 import { getSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
-import { Select } from '@/components/arc/select/select';
-import { Switch } from '@/components/arc/switch/switch';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { GitHubProxyFields } from './GitHubProxyFields';
-import { buildInstallScript, installPlatforms, normalizeGitHubProxy } from './install-script';
+import { buildInstallScript, buildUninstallScript, normalizeGitHubProxy } from './install-script';
+import { EnrollmentToken, RegistrationSummary } from './RegistrationToken';
 
-export function InstallInstructions({
-  token,
-  reenrollNode,
-  registration = false,
-  os,
-}: {
-  token?: string;
-  reenrollNode?: string;
-  registration?: boolean;
-  os?: string;
-}) {
+type InstallProps =
+  | { enrollment: Enrollment; reenrollNode?: string; registration?: false }
+  | { enrollment: RegistrationSecret; reenrollNode?: never; registration: true };
+
+export function InstallInstructions(props: InstallProps) {
+  const { enrollment, reenrollNode, registration } = props;
   const [origin, setOrigin] = useState('');
-  const [platform, setPlatform] = useState(
-    installPlatforms.find((item) => item.value === os)?.value ?? 'linux',
-  );
-  const [probeOnly, setProbeOnly] = useState(false);
-  const probeDescription = useId();
-  const [proxyChoice, setProxyChoice] = useState('direct');
-  const [customProxy, setCustomProxy] = useState('');
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [, setError] = useToastFeedback('error');
@@ -35,10 +26,12 @@ export function InstallInstructions({
   useEffect(() => {
     const controller = new AbortController();
     setLoading(true);
+    setError('');
+    setOrigin('');
     getSettings(controller.signal)
       .then(({ active_origin }) => {
         if (controller.signal.aborted) return;
-        buildInstallScript(active_origin, token, reenrollNode, registration);
+        buildInstallScript(active_origin, enrollment.token, reenrollNode, registration);
         setOrigin(active_origin);
       })
       .catch((cause) => {
@@ -49,106 +42,190 @@ export function InstallInstructions({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [token, reenrollNode, registration, attempt, setError]);
-
-  const githubProxy =
-    proxyChoice === 'custom' ? normalizeGitHubProxy(customProxy.trim()) : proxyChoice;
-  const script =
-    origin && githubProxy
-      ? buildInstallScript(
-          origin,
-          token,
-          reenrollNode,
-          registration,
-          githubProxy === 'direct' ? undefined : githubProxy,
-          probeOnly,
-          platform,
-        )
-      : '';
-  let unavailableReason = '安装命令不可用，请检查面板当前公开地址是否为 HTTPS。';
-  if (loading) unavailableReason = '正在读取面板地址…';
-  else if (origin && !githubProxy) unavailableReason = '请输入有效的 HTTPS 代理地址。';
+  }, [enrollment.token, reenrollNode, registration, attempt, setError]);
 
   return (
-    <section aria-label="安装并注册节点" className="min-w-0 space-y-3" aria-busy={loading}>
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 className="font-medium">安装并注册节点</h3>
-        <CopyButton
-          className="overflow-clip"
-          disabled={!script || loading}
-          value={script}
-          label="复制安装命令"
-        />
-      </div>
-      <p className="text-(length:--text-xs) text-text-secondary">
-        {token
-          ? `命令含${registration ? '批量' : '一次性'}注册令牌，可能保存在终端历史中，请勿分享。`
-          : '请在目标节点的交互终端执行命令，按提示粘贴注册令牌。'}
-      </p>
-      <Select
-        label="节点操作系统"
-        options={installPlatforms}
-        value={platform}
-        onValueChange={setPlatform}
+    <section aria-label="安装并注册节点" className="min-w-0 space-y-4" aria-busy={loading}>
+      <RegistrationSummary
+        expiresAt={enrollment.expires_at}
+        batch={props.registration ? props.enrollment : undefined}
       />
-      {platform === 'linux' ? (
-        <div className="space-y-1">
-          <Switch
-            label="仅运行探针"
-            checked={probeOnly}
-            onCheckedChange={setProbeOnly}
-            aria-describedby={probeDescription}
-          />
-          <p id={probeDescription} className="text-(length:--text-xs) text-text-secondary">
-            采集指标并探测网络，不管理代理引擎。ARM32、MIPS、群晖 DSM 和 procd 后台新装自动启用。
-          </p>
-        </div>
-      ) : (
-        <p className="text-(length:--text-xs) text-text-secondary">
-          仅支持 amd64 和 arm64 纯探针。使用安装脚本升级，不支持引擎管理或远程更新。
-        </p>
-      )}
-      <div className="space-y-2">
-        <GitHubProxyFields
-          choice={proxyChoice}
-          custom={customProxy}
-          onChoice={setProxyChoice}
-          onCustom={setCustomProxy}
-        />
-        {proxyChoice !== 'direct' && (
-          <p className="text-(length:--text-xs) text-text-secondary">
-            请仅使用信任的代理，安装脚本和发布文件将通过该代理下载。
-          </p>
-        )}
-      </div>
-      <pre
-        role="region"
-        // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the script region.
-        tabIndex={0}
-        aria-label="安装注册命令"
-        className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-control) bg-surface-muted p-4 text-(length:--text-xs)"
-      >
-        <code>{script || unavailableReason}</code>
-      </pre>
-      {!origin && (
-        <Button
-          variant="secondary"
-          disabled={loading}
-          onClick={() => setAttempt((value) => value + 1)}
-        >
+      <CommandControls {...props} origin={origin} />
+      {loading ? (
+        <InitialSkeleton label="正在读取面板地址" lines={1} />
+      ) : !origin ? (
+        <Button variant="secondary" onClick={() => setAttempt((value) => value + 1)}>
           <RefreshCw size={16} aria-hidden="true" />
           重新读取面板地址
         </Button>
-      )}
-      <p className="text-(length:--text-xs) text-text-secondary">
-        {platform === 'windows'
-          ? '在管理员 64 位 PowerShell 中执行，需要系统 curl.exe。安装后检查 ViorkaAgent 服务和应用程序事件日志。'
-          : platform === 'darwin'
-            ? '在 root 终端执行，需要 curl、shasum 和 Perl。安装后通过 launchd 管理服务。'
-            : platform === 'freebsd'
-              ? '在 root 终端执行，需要 curl、sha256 和 timeout。安装后运行 service viorka_agent status 检查服务。'
-              : '在 root 终端执行，需要 curl 和 sha256sum。私有 CA 可通过 --ca-file=/绝对路径/ca.pem 指定。'}
-      </p>
+      ) : null}
     </section>
+  );
+}
+
+export function UninstallInstructions() {
+  return (
+    <section aria-label="卸载 Agent" className="min-w-0 space-y-3">
+      <h2 className="text-(length:--text-base) font-medium">卸载 Agent</h2>
+      <div className="rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 sm:px-5">
+        <CommandControls uninstall />
+      </div>
+    </section>
+  );
+}
+
+const installModes = [
+  { value: 'auto', label: '自动适配（推荐）' },
+  { value: 'probe', label: '仅运行探针' },
+];
+
+type CommandProps = { uninstall: true } | (InstallProps & { uninstall?: false; origin: string });
+
+function CommandControls(props: CommandProps) {
+  const [revealed, setRevealed] = useState(false);
+  const [advanced, setAdvanced] = useState(false);
+  const [mode, setMode] = useState('auto');
+  const [proxyChoice, setProxyChoice] = useState('direct');
+  const [customProxy, setCustomProxy] = useState('');
+  const VisibilityIcon = revealed ? EyeOff : Eye;
+  const OptionsIcon = advanced ? ChevronUp : ChevronDown;
+  const detailsId = useId();
+  const optionsId = useId();
+  const proxy =
+    proxyChoice === 'direct'
+      ? undefined
+      : proxyChoice === 'custom'
+        ? normalizeGitHubProxy(customProxy.trim())
+        : proxyChoice;
+  const script =
+    proxy === ''
+      ? ''
+      : props.uninstall
+        ? buildUninstallScript(proxy)
+        : props.origin &&
+          buildInstallScript(
+            props.origin,
+            props.enrollment.token,
+            props.reenrollNode,
+            props.registration,
+            proxy,
+            mode === 'probe',
+          );
+
+  return (
+    <div className="min-w-0 space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        {props.uninstall ? (
+          <p>仅移除 Agent，保留本地配置、状态和代理服务。</p>
+        ) : (
+          <h3 className="font-medium">
+            {props.registration ? '批量安装并注册' : '安装并注册节点'}
+          </h3>
+        )}
+        <CopyButton
+          className="overflow-clip"
+          disabled={!script}
+          value={script}
+          label={props.uninstall ? '复制卸载命令' : '复制安装命令'}
+        />
+      </div>
+      <div className="space-y-1 text-(length:--text-sm) text-text-secondary">
+        <p>
+          {!props.uninstall &&
+          props.registration &&
+          props.enrollment.used_count < props.enrollment.max_uses
+            ? '在每台节点执行同一条命令，自动识别系统和架构。'
+            : '自动识别系统和架构。'}
+          Linux、macOS 和 FreeBSD 以 root 身份在 sh、bash 或 zsh 中执行，Windows 使用管理员 64 位
+          PowerShell。
+        </p>
+        {!props.uninstall && (
+          <p>
+            命令含{props.registration ? '批量' : '一次性'}注册令牌，可能保存在终端历史中，请勿分享。
+          </p>
+        )}
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          aria-expanded={revealed}
+          aria-controls={revealed ? detailsId : undefined}
+          onClick={() => setRevealed(!revealed)}
+        >
+          <VisibilityIcon size={16} aria-hidden="true" />
+          {revealed ? '收起' : '查看'}
+          {props.uninstall ? '卸载命令' : '命令与令牌'}
+        </Button>
+        <Button
+          variant="ghost"
+          size="sm"
+          aria-expanded={advanced}
+          aria-controls={advanced ? optionsId : undefined}
+          onClick={() => setAdvanced(!advanced)}
+        >
+          高级选项
+          <OptionsIcon size={16} aria-hidden="true" />
+        </Button>
+        {!advanced && (mode === 'probe' || proxy) && (
+          <span className="wrap-anywhere text-(length:--text-xs) text-text-secondary">
+            {[mode === 'probe' && '仅运行探针', proxy && `下载代理 ${proxy}`]
+              .filter(Boolean)
+              .join(' / ')}
+          </span>
+        )}
+      </div>
+      {advanced && (
+        <div id={optionsId} className="space-y-4">
+          {!props.uninstall && (
+            <div className="space-y-2">
+              <SegmentedControl
+                label="运行模式"
+                options={installModes}
+                value={mode}
+                onValueChange={setMode}
+              />
+              <p className="text-(length:--text-xs) text-text-secondary">
+                新装时自动适配平台能力。仅运行探针时采集指标、探测网络，不管理代理引擎。
+              </p>
+            </div>
+          )}
+          <div className="space-y-2">
+            <GitHubProxyFields
+              choice={proxyChoice}
+              custom={customProxy}
+              onChoice={setProxyChoice}
+              onCustom={setCustomProxy}
+            />
+            {proxyChoice !== 'direct' && (
+              <p className="text-(length:--text-xs) text-text-secondary">
+                请仅使用可信代理，脚本{props.uninstall ? '' : '和发布文件'}将通过该代理下载。
+              </p>
+            )}
+          </div>
+        </div>
+      )}
+      {proxy === '' && (
+        <p className="text-(length:--text-xs) text-text-secondary">
+          请在高级选项中输入有效的 HTTPS 代理地址。
+        </p>
+      )}
+      {revealed && (
+        <div id={detailsId} className="min-w-0 space-y-3">
+          {script && (
+            <pre
+              role="region"
+              // biome-ignore lint/a11y/noNoninteractiveTabindex: Keyboard users must be able to scroll the script region.
+              tabIndex={0}
+              aria-label={props.uninstall ? '卸载命令' : '安装注册命令'}
+              className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-(--radius-control) bg-surface-muted p-4 text-(length:--text-xs)"
+            >
+              <code>{script}</code>
+            </pre>
+          )}
+          {!props.uninstall && <EnrollmentToken token={props.enrollment.token} />}
+        </div>
+      )}
+    </div>
   );
 }

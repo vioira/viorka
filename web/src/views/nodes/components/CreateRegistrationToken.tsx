@@ -8,7 +8,6 @@ import {
   type RegistrationToken,
 } from '@/api/registration';
 import { Button } from '@/components/arc/button/button';
-import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
@@ -131,37 +130,12 @@ export default function CreateRegistrationToken({
       >
         {result ? (
           <div className="min-w-0 space-y-5">
-            <div className="flex items-end gap-2">
-              <div className="min-w-0 flex-1">
-                <Input
-                  label="注册令牌"
-                  value={result.token}
-                  readOnly
-                  autoComplete="off"
-                  spellCheck={false}
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-              </div>
-              <CopyButton iconOnly className="shrink-0" value={result.token} label="复制注册令牌" />
-            </div>
-            <dl className="grid gap-4 text-(length:--text-sm) sm:grid-cols-2">
-              <div className="space-y-1">
-                <dt className="text-text-secondary">已注册 / 上限</dt>
-                <dd className="tabular-nums">
-                  {result.used_count} / {result.max_uses}
-                </dd>
-              </div>
-              <div className="space-y-1">
-                <dt className="text-text-secondary">有效至</dt>
-                <dd className="tabular-nums">
-                  {new Date(result.expires_at).toLocaleString('zh-CN')}
-                </dd>
-              </div>
-            </dl>
-            <p className="text-(length:--text-sm) text-text-secondary">
-              有效期内可从令牌列表再次查看，撤销后不可使用。
+            <InstallInstructions registration enrollment={result} />
+            <p className="text-(length:--text-xs) text-text-secondary">
+              {result.used_count === result.max_uses
+                ? '名额已用尽，仅可重试同一身份的注册。'
+                : '有效期内可在令牌列表再次查看，撤销后不可使用。'}
             </p>
-            <InstallInstructions registration token={result.token} />
           </div>
         ) : existing ? (
           <div aria-busy={pending} className="space-y-4">

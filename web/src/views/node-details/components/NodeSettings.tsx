@@ -19,6 +19,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EngineAccess from '@/components/engine-access';
 import type { useCategoryCatalog } from '@/components/node-classification';
 import { RefreshButton } from '@/components/refresh-button';
+import { UninstallInstructions } from '@/components/registration/InstallInstructions';
 import { type TCPProbeRow, tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useActiveStrip } from '@/hooks/use-active-strip';
@@ -856,6 +857,8 @@ export default function NodeSettings({
             </div>
           )}
         </form>
+
+        {section === 'agent' && admin && node && active && <UninstallInstructions key={id} />}
 
         {section === 'security' && admin && node && (
           <>

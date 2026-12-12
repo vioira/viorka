@@ -8,13 +8,12 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { InstallInstructions } from './InstallInstructions';
-import { EnrollmentToken } from './RegistrationToken';
 
 export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger?: ReactElement }) {
   const session = useOutletContext<Session>();
   const [open, setOpen] = useState(false);
-  const [step, setStep] = useState<'confirm' | 'install'>('install');
   const [result, setResult] = useState<Enrollment | null>(null);
+  const [expired, setExpired] = useState(false);
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
   const [, setError] = useToastFeedback('error');
@@ -22,7 +21,10 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
   useEffect(() => {
     if (!result) return;
     const timer = window.setTimeout(
-      () => setResult(null),
+      () => {
+        setResult(null);
+        setExpired(true);
+      },
       Math.max(0, Date.parse(result.expires_at) - Date.now()),
     );
     return () => window.clearTimeout(timer);
@@ -40,7 +42,7 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
     setPending(true);
     try {
       setResult(await renewEnrollment(session, node.id, node.state !== 'pending'));
-      setStep('install');
+      setExpired(false);
       setNotice('注册令牌已生成，请执行新安装命令完成注册。');
     } catch (cause) {
       setError(
@@ -52,6 +54,7 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
     }
   }
   if (session.user.role !== 'admin' || node.state === 'online') return null;
+  const confirmReset = !result && node.state !== 'pending';
   return (
     <Dialog
       open={open}
@@ -60,7 +63,7 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
         setOpen(value);
         if (!value) setResult(null);
         else {
-          setStep(node.state === 'pending' ? 'install' : 'confirm');
+          setExpired(false);
           if (node.state === 'pending') void generate();
         }
       }}
@@ -74,9 +77,9 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
         )}
       </DialogTrigger>
       <DialogContent
-        title={step === 'confirm' ? '确认重新注册' : '安装 Agent'}
+        title={confirmReset ? '确认重新注册' : '安装 Agent'}
         description={
-          step === 'confirm'
+          confirmReset
             ? `重新注册 ${node.name || node.id}。`
             : `在 ${node.name || node.id} 上安装 Agent。`
         }
@@ -90,49 +93,35 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
             </DialogClose>
             {!result && (
               <Button
+                variant={confirmReset ? 'danger' : 'primary'}
                 loading={pending}
                 disabled={pending || !['pending', 'offline', 'disabled'].includes(node.state)}
                 onClick={generate}
               >
                 <Terminal size={16} aria-hidden="true" />
-                {step === 'confirm' ? '确认重新注册' : '生成安装命令'}
+                {confirmReset ? '确认重新注册' : '生成安装命令'}
               </Button>
             )}
           </>
         }
       >
-        <div className="space-y-5">
-          {step === 'confirm' ? (
-            <p className="text-text-secondary">
-              确认重新注册后，原 Agent 凭证立即失效，节点转为待注册。节点
-              ID、历史记录和服务草稿均保留。请在目标节点执行新命令。已有托管引擎需由支持引擎管理的
-              Agent 上线核对，核对完成前暂停配置下发和相关服务的订阅导出。
-            </p>
-          ) : !result ? (
-            <p className="text-text-secondary">
-              重新生成会立即使该节点之前的注册令牌和安装命令失效。新令牌有效期为 15 分钟。
-            </p>
-          ) : null}
-          {result ? (
-            <>
-              <EnrollmentToken enrollment={result} />
-              <InstallInstructions
-                key={result.token}
-                token={result.token}
-                reenrollNode={node.id}
-                os={node.os}
-              />
-            </>
-          ) : (
-            <p role="status" className="text-text-secondary">
-              {pending
-                ? '正在生成注册令牌和安装命令…'
-                : step === 'install'
-                  ? '尚无有效注册令牌，请重新生成安装命令。'
-                  : '确认重新注册后，将显示新的注册令牌和安装命令。'}
-            </p>
-          )}
-        </div>
+        {result ? (
+          <InstallInstructions enrollment={result} reenrollNode={node.id} />
+        ) : confirmReset ? (
+          <p className="text-text-secondary">
+            确认重新注册后，原 Agent 凭证立即失效，节点转为待注册。节点
+            ID、历史记录和服务草稿均保留。请在目标节点执行新命令。已有托管引擎需由支持引擎管理的
+            Agent 上线核对，核对完成前暂停配置下发和相关服务的订阅导出。
+          </p>
+        ) : (
+          <p role="status" className="text-text-secondary">
+            {pending
+              ? '正在生成注册令牌和安装命令…'
+              : expired
+                ? '令牌已过期，明文已清除，请重新生成安装命令。'
+                : '重新生成后，旧令牌和安装命令立即失效。新令牌有效期为 15 分钟。'}
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );

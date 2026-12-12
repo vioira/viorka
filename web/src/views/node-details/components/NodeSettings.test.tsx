@@ -202,6 +202,17 @@ describe('NodeSettings view', () => {
     expect(html).not.toContain('保存下载方式');
   });
 
+  it('offers local uninstall independently of enrollment to admins only', () => {
+    for (const node of [mockNode, { ...mockNode, state: 'offline' as const, os: 'windows' }]) {
+      const html = renderSection(adminSession, 'agent', node);
+      expect(html).toContain('复制卸载命令');
+      expect(html).toContain('保留本地配置、状态和代理服务');
+      expect(html).not.toMatch(/aria-label="复制卸载命令"[^>]*disabled/);
+      expect(html).not.toContain('生成安装命令');
+      expect(renderSection(viewerSession, 'agent', node)).not.toContain('复制卸载命令');
+    }
+  });
+
   it('renders danger zone in isolated security section for admin', () => {
     const html = renderSection(adminSession, 'security');
 

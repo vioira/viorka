@@ -1,6 +1,9 @@
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { mkdtempSync, readdirSync, rmdirSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { buildInstallScript } from './install-script';
+import { buildInstallScript, buildUninstallScript } from './install-script';
 
 const token = 'a'.repeat(64);
 
@@ -8,7 +11,7 @@ describe('installation command', () => {
   it('omits the token argument so the installer prompts securely in the terminal', () => {
     const command = buildInstallScript('https://panel.example.com');
     execFileSync('sh', ['-n'], { input: command });
-    expect(command).toContain("| sh -s -- install --url='https://panel.example.com'");
+    expect(command).toContain('sh "$f" install --url=\'https://panel.example.com\'');
     expect(command).not.toContain('--token');
     expect(command).not.toContain('--probe-only');
     expect(() => buildInstallScript('http://panel.example.com')).toThrow();
@@ -33,13 +36,13 @@ describe('installation command', () => {
     },
   );
   it.each(['https://panel.example.com', 'https://local.vioira.com:8143', 'https://[::1]:8443'])(
-    'builds a single POSIX shell command for %s with the one-time token',
+    'builds a single cross-platform command for %s with the one-time token',
     (origin) => {
       const command = buildInstallScript(origin, token);
       execFileSync('sh', ['-n'], { input: command });
       expect(command.split('\n')).toHaveLength(1);
       expect(command).toContain(
-        'https://raw.githubusercontent.com/vioira/viorka-agent/main/install.sh',
+        'https://raw.githubusercontent.com/vioira/viorka-agent/main/install',
       );
       expect(command).toContain(`install --url='${origin}'`);
       expect(command).toContain('--token-stdin');
@@ -121,11 +124,15 @@ it.each([
   'https://proxy.example.com/#fragment',
   'https://proxy.example.com/a b',
   "https://proxy.example.com/'$(id)'",
+  'https://proxy.example.com/#>',
+  'https://proxy.example.com/"$env:HOME"',
+  'https://proxy.example.com/`whoami`',
   'https://proxy.example.com/\n',
 ])('rejects invalid proxy prefixes: %s', (proxy) => {
   expect(() =>
     buildInstallScript('https://panel.example.com', token, undefined, false, proxy),
   ).toThrow('GitHub 代理必须是有效的 HTTPS 地址。');
+  expect(() => buildUninstallScript(proxy)).toThrow('GitHub 代理必须是有效的 HTTPS 地址。');
 });
 
 it('rejects invalid batch registration inputs', () => {
@@ -134,59 +141,81 @@ it('rejects invalid batch registration inputs', () => {
   expect(() => buildInstallScript(origin, token, 'node-1', true)).toThrow();
 });
 
-it.each(['darwin', 'freebsd'])('selects the POSIX probe installer for %s', (platform) => {
+it.each([
+  ['single', undefined, false],
+  ['batch', undefined, true],
+  ['replacement', 'node_4', false],
+])('includes the matching PowerShell branch and only one %s token', (_, node, batch) => {
   const command = buildInstallScript(
     'https://panel.test',
     token,
-    undefined,
-    false,
-    undefined,
-    false,
-    platform,
+    node,
+    batch,
+    'https://proxy.example',
   );
-  execFileSync('sh', ['-n'], { input: command });
-  expect(command).toContain("install.sh'");
-  expect(command).toContain('--probe-only --token-stdin');
-  expect(command).not.toContain('--engine');
+  expect(command).toContain(
+    'https://proxy.example/https://raw.githubusercontent.com/vioira/viorka-agent/main/install',
+  );
+  expect(command).toContain('$input | & $f install -Url "https://panel.test"');
+  expect(command).toContain('-TokenStdin');
+  expect(command.includes('-Registration')).toBe(batch);
+  expect(command.includes('-ReenrollNode "node_4"')).toBe(Boolean(node));
+  expect(command).not.toMatch(/powershell.exe|sh -c|--token=|-Token |--engine/);
+  expect(command.split(token)).toHaveLength(2);
+  expect(command).toContain(`echo '${token}' |`);
+  expect(command).not.toMatch(/[\n\r]/);
 });
-it('generates elevated PowerShell input for single, batch and replacement registrations', () => {
-  for (const [node, batch] of [
-    [undefined, false],
-    [undefined, true],
-    ['node_4', false],
-  ]) {
-    const command = buildInstallScript(
-      'https://panel.test',
-      token,
-      node,
-      batch,
-      'https://proxy.example',
-      false,
-      'windows',
-    );
-    expect(command).toContain(
-      'https://proxy.example/https://raw.githubusercontent.com/vioira/viorka-agent/main/install.ps1',
-    );
-    expect(command).toContain(`'${token}' | & $f -Url 'https://panel.test'`);
-    expect(command).toContain('-TokenStdin');
-    expect(command.includes('-Registration')).toBe(batch);
-    expect(command.includes("-ReenrollNode 'node_4'")).toBe(Boolean(node));
-    expect(command).not.toContain('powershell.exe');
-    expect(command).not.toContain('install.sh');
-    expect(command.split(token)).toHaveLength(2);
-  }
+
+it('only downloads the uninstall script and never passes enrollment options', () => {
+  const command = buildUninstallScript('https://proxy.example/');
+  expect(command).toContain('sh "$f" uninstall --agent-only');
+  expect(command).toContain('& $f uninstall');
   expect(
-    buildInstallScript(
-      'https://panel.test',
-      undefined,
-      undefined,
-      false,
-      undefined,
-      false,
-      'windows',
-    ),
-  ).not.toContain('-TokenStdin');
-  expect(() =>
-    buildInstallScript('https://panel.test', token, undefined, false, undefined, false, 'unknown'),
-  ).toThrow();
+    command.match(/https:\/\/proxy\.example\/https:\/\/raw\.githubusercontent\.com/g),
+  ).toHaveLength(1);
+  expect(command).not.toMatch(
+    /token|registration|reenroll|--full|--url|-Url|--github-proxy|-GitHubProxy|[\r\n]/i,
+  );
+});
+
+// Use the same clipboard text, including the PowerShell half, in real shells.
+// No network or service access. A partial download must never execute.
+const shells = ['sh', 'bash', 'dash', 'zsh', 'ash'].filter(
+  (shell) => spawnSync(shell, ['-c', ':']).status === 0,
+);
+it.each(shells)('dispatches only to sh and preserves failures and cleanup in %s', (shell) => {
+  const dir = mkdtempSync(join(tmpdir(), 'viorka tests '));
+  const command = buildInstallScript('https://[::1]:8143', token, undefined, true);
+  const cases = [
+    [command, 0, 0, 'install --url=https://[::1]:8143 --registration --token-stdin'],
+    [command, 0, 42, 'install --url=https://[::1]:8143 --registration --token-stdin'],
+    [command, 22, 0, ''],
+    [buildUninstallScript(), 0, 0, 'uninstall --agent-only'],
+    [buildInstallScript('https://panel.test'), 0, 0, 'install --url=https://panel.test'],
+  ];
+  for (const [line, download, exit, expected] of cases) {
+    const result = spawnSync(shell, [], {
+      input: `curl() {
+        for last do :; done
+        [ "$last" = 'https://raw.githubusercontent.com/vioira/viorka-agent/main/install.sh' ] || return 2
+        cat <<'INSTALLER'
+case "$*" in
+  *--token-stdin) IFS= read -r data && [ "$data" = "${token}" ] || exit 3 ;;
+esac
+echo "$*"
+exit ${exit}
+INSTALLER
+        return ${download}
+      }
+      ${line}\n`,
+      env: { PATH: process.env.PATH, TMPDIR: dir, ZDOTDIR: dir },
+      encoding: 'utf8',
+      timeout: 5000,
+    });
+    expect(result.stderr).toBe('');
+    expect(result.stdout.trim()).toBe(expected);
+    expect(result.status).toBe(download || exit);
+    expect(readdirSync(dir)).toEqual([]);
+  }
+  rmdirSync(dir);
 });
