@@ -178,6 +178,7 @@ function useSnapshot(
   const [manual, setManual] = useState<{
     id: string;
     snapshot: MonitoringSnapshot;
+    detailAtStart?: MonitoringSnapshot;
     streamAtStart?: MonitoringSnapshot;
   }>();
   const [, report] = useToastFeedback('error');
@@ -202,7 +203,7 @@ function useSnapshot(
       setManual((previous) =>
         previous?.id === id && newerMonitoring(snapshot, previous.snapshot) !== snapshot
           ? previous
-          : { id, snapshot, streamAtStart: stream },
+          : { id, snapshot, detailAtStart: detail, streamAtStart: stream },
       );
       report('');
     } catch {
@@ -215,11 +216,14 @@ function useSnapshot(
     }
   };
 
-  // Control state can change without a new sample. On ties prefer a stream frame
-  // received after the click, otherwise let the explicit read update that state.
+  // A reconnect or a live frame can change reporting state without a new sample.
+  // On ties only let the manual read supersede data already present at the click.
   const latest = useMemo(() => {
     const snapshot = manual?.id === id ? manual.snapshot : undefined;
-    const rest = newerMonitoring(snapshot, detail);
+    const rest =
+      detail === manual?.detailAtStart
+        ? newerMonitoring(snapshot, detail)
+        : newerMonitoring(detail, snapshot);
     const result =
       stream === manual?.streamAtStart
         ? newerMonitoring(rest, stream)
