@@ -142,9 +142,6 @@ export default function OverviewPage() {
       : overview && overview.nodes > 0 && overview.online === overview.nodes
         ? '全部在线'
         : undefined;
-  const nodeChangeTone = nodeIssue
-    ? ({ offline: 'danger', pending: 'warning', disabled: 'neutral' } as const)[nodeIssue]
-    : 'success';
 
   const serviceChange = overview
     ? overview.failed_services > 0
@@ -224,7 +221,7 @@ export default function OverviewPage() {
           value={overview?.online}
           suffix={overview ? ` / ${overview.nodes}` : ' 台'}
           change={nodeChange}
-          changeTone={nodeChangeTone}
+          changeTone="neutral"
           changeTo={nodeIssue && `/nodes?state=${nodeIssue}`}
           changeLabel={nodeIssue && `查看 ${nodeChange}节点`}
           loading={awaitingStats}
