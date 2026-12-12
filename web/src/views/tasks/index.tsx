@@ -12,7 +12,7 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
-import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import { useUrlPage } from '@/hooks/use-url-page';
 import TaskDetails from './components/TaskDetails';
 import TaskMetrics from './components/TaskMetrics';
@@ -41,7 +41,7 @@ const WINDOW_MS: Record<Exclude<TaskWindow, 'all'>, number> = {
 
 export default function TasksPage() {
   const session = useOutletContext<Session>();
-  const [params, setParams] = useSearchParams();
+  const [params] = useSearchParams();
   const rawState = params.get('state') ?? 'all';
   const urlState = VALID_STATES.has(rawState) ? rawState : 'all';
   const { pageIndex, pageSize, write } = useUrlPage(50);
@@ -51,7 +51,11 @@ export default function TasksPage() {
   const [urlWindow, setUrlWindow] = useQueryChoice<TaskWindow>('window', 'all', TASK_WINDOWS, [
     'pageIndex',
   ]);
-  const [searchInput, setSearchInput, urlQ] = useDebouncedSearchParam('q', 200, ['pageIndex']);
+  const [searchInput, setSearchInput, urlQ, discardSearchDraft] = useDebouncedSearchParam(
+    'q',
+    200,
+    ['pageIndex'],
+  );
   const [windowAnchor, setWindowAnchor] = useState(() => Date.now());
   const { toast, dismiss } = useToastStack();
   const [nodeRevision, setNodeRevision] = useState(0);
@@ -140,19 +144,8 @@ export default function TasksPage() {
   }
 
   function clearAllFilters() {
-    setSearchInput('');
-    setParams(
-      (current) =>
-        patchQuery(current, {
-          state: null,
-          after: null,
-          node: null,
-          op: null,
-          window: null,
-          q: null,
-        }),
-      { replace: true, preventScrollReset: true },
-    );
+    discardSearchDraft();
+    write(1, pageSize, { state: null, node: null, op: null, window: null, q: null });
   }
   const selected = params.get('task') ?? '';
   const open = !!selected;
@@ -164,7 +157,7 @@ export default function TasksPage() {
 
   return (
     <>
-      <TaskMetrics summary={tasks.summary} />
+      <TaskMetrics summary={tasks.summary} stale={tasks.summaryStale} />
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <fieldset

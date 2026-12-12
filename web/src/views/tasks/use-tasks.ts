@@ -57,6 +57,7 @@ export function useTasks(
   return {
     page,
     summary,
+    summaryStale: stats.failed,
     loading: !error && list.loading,
     pageFailed: Boolean(error) || list.failed,
     stale: Boolean(error) || list.failed || stats.failed,

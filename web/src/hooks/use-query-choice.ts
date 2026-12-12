@@ -71,7 +71,10 @@ export function useDebouncedSearchParam(
     [urlValue],
   );
 
-  return [value, setSearch, urlValue] as const;
+  // A parent clearing several filters owns the URL write. Discard any queued
+  // search without scheduling a second navigation from the old parameters.
+  const discardDraft = useCallback(() => setDraft(null), []);
+  return [value, setSearch, urlValue, discardDraft] as const;
 }
 
 export function patchQuery(params: URLSearchParams, changes: Record<string, string | null>) {

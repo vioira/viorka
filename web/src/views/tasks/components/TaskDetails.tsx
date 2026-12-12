@@ -2,7 +2,7 @@ import { Check, Circle, Copy, RefreshCw, ScanSearch } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
-import { apiRequest } from '@/api/client';
+import { ApiError, apiRequest } from '@/api/client';
 import { inspectNode } from '@/api/node-tasks';
 import { engineStages } from '@/api/task-diagnostics';
 import { getTask, parseTask, type TaskRecord } from '@/api/tasks';
@@ -13,6 +13,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { taskDuration, taskFinished, taskNote } from '../task-display';
+import { useUpdateEligibility } from '../use-update-eligibility';
 import TaskStatus from './TaskStatus';
 import TaskTime from './TaskTime';
 
@@ -32,14 +33,20 @@ export default function TaskDetails({
   const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   const locked = useRef(false);
-  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [confirmation, setConfirmation] = useState<TaskRecord | null>(null);
   const key = useRef<string | null>(null);
   const toastId = useId();
   const { copy } = useCopyFeedback();
   const { toast, dismiss } = useToastStack();
   useServerEvent(
     (event) => {
+      if (event.type === 'disconnected') {
+        setFresh(false);
+        setConfirmation(null);
+        return;
+      }
       if (event.type === 'ready') {
+        setFresh(false);
         setRetry((n) => n + 1);
         return;
       }
@@ -50,6 +57,7 @@ export default function TaskDetails({
       )
         return;
       if (!event.change.task || event.change.task.id !== id) {
+        setFresh(false);
         setRetry((n) => n + 1);
         return;
       }
@@ -127,30 +135,34 @@ export default function TaskDetails({
       setBusy(false);
     }
   }
-  const forceFinish =
-    task?.operation === 'agent.update' &&
-    task.attempt > 0 &&
-    ['dispatched', 'accepted', 'running'].includes(task.state) &&
-    Date.parse(task.deadline_at) <= Date.now();
-  const canCancel =
-    task &&
-    ((task.state === 'queued' &&
-      task.attempt === 0 &&
-      (session.user.role === 'admin' ||
-        (session.user.role === 'operator' && task.operation === 'node.inspect'))) ||
-      (forceFinish && session.user.role === 'admin'));
+  const update = useUpdateEligibility(task, session.user.role === 'admin', fresh && !loading);
+  const forceFinish = Boolean(update.candidate);
+  const queued =
+    task?.state === 'queued' &&
+    task.attempt === 0 &&
+    (session.user.role === 'admin' ||
+      (session.user.role === 'operator' && task.operation === 'node.inspect'));
+  const canCancel = fresh && !loading && (queued || (forceFinish && !update.reason));
+  useEffect(() => {
+    if (!canCancel || confirmation !== task) setConfirmation(null);
+  }, [canCancel, confirmation, task]);
+
   async function cancelTask() {
-    if (!task || !canCancel || locked.current) return;
+    if (!task || confirmation !== task || !canCancel || locked.current) return;
     locked.current = true;
     setBusy(true);
     try {
+      if (forceFinish && !(await update.confirm())) {
+        setConfirmation(null);
+        return;
+      }
       await apiRequest(`/tasks/${encodeURIComponent(task.id)}/cancel`, {
         method: 'POST',
         csrfToken: session.csrf_token,
         json: { force: !!forceFinish },
         responseType: 'void',
       });
-      setConfirmCancel(false);
+      setConfirmation(null);
       setFresh(false);
       setRetry((v) => v + 1);
       toast({
@@ -159,6 +171,12 @@ export default function TaskDetails({
         title: forceFinish ? '已结束等待，更新结果未知' : '任务已取消',
       });
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
+      if (forceFinish || (error instanceof ApiError && error.status === 409)) {
+        setConfirmation(null);
+        setFresh(false);
+        setRetry((n) => n + 1);
+      }
       toast({
         id: `${toastId}-cancel`,
         type: 'error',
@@ -342,26 +360,31 @@ export default function TaskDetails({
           <Copy size={16} aria-hidden="true" />
           复制幂等键
         </Button>
-        {canCancel && (
+        {(queued || forceFinish) && (
           <Button
             variant="danger"
-            disabled={!fresh || loading || busy}
-            onClick={() => setConfirmCancel(true)}
+            disabled={!canCancel || busy}
+            onClick={() => setConfirmation(task)}
           >
             {forceFinish ? '结束更新等待' : '取消任务'}
           </Button>
         )}
+        {forceFinish && update.reason && (
+          <p role="status" className="self-center text-(length:--text-xs) text-text-secondary">
+            {update.reason}
+          </p>
+        )}
         <Dialog
-          open={confirmCancel && !!canCancel}
+          open={!!confirmation && confirmation === task && canCancel}
           onOpenChange={(v) => {
-            if (!busy) setConfirmCancel(v);
+            if (!busy && !v) setConfirmation(null);
           }}
         >
           <DialogContent
             title={forceFinish ? '结束更新结果等待？' : '取消排队任务？'}
             description={
               forceFinish
-                ? `节点 ${task?.node_name} 的更新必须已经超期且管理连接已断开。结束后记录为结果未知，节点将解除任务锁定。`
+                ? `节点 ${task?.node_name || task?.node_id} 的更新已超期且管理连接已断开。结束等待将解除任务锁定，记录为更新结果未知。Agent 仍可能完成更新。`
                 : `任务 ${id} 将从待派发队列移除。`
             }
             footer={
@@ -371,7 +394,12 @@ export default function TaskDetails({
                     返回
                   </Button>
                 </DialogClose>
-                <Button variant="danger" loading={busy} onClick={cancelTask}>
+                <Button
+                  variant="danger"
+                  disabled={!canCancel || busy}
+                  loading={busy}
+                  onClick={cancelTask}
+                >
                   {forceFinish ? '结束等待' : '取消任务'}
                 </Button>
               </>
