@@ -146,6 +146,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"overview_subscription_fetch_window", TestOverviewSubscriptionFetchWindow},
 		{"overview_subscription_fetch_migration_and_snapshot", TestOverviewSubscriptionFetchMigrationAndSnapshot},
 		{"overview_traffic_top_nodes", TestOverviewTrafficTopNodes},
+		{"overview_traffic_sample_time", TestOverviewTrafficSampleTime},
+		{"overview_traffic_registration_overlap", TestOverviewTrafficRegistrationOverlapBoundary},
 		{"public_status", TestStatusCategoryTransactionAndSnapshot},
 		{"public_traffic", TestLifetimeDeduplicatesOverlappingGenerations},
 		{"metric_list_scope", TestMetricListScopeAndCurrentDays},

@@ -223,3 +223,71 @@ func TestOverviewTrafficTopNodes(t *testing.T) {
 		t.Fatalf("top nodes: %+v", res.TopNodes)
 	}
 }
+
+func TestOverviewTrafficSampleTime(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	start := time.UnixMilli(0).UTC()
+	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET enrollment_used_at=?`, at(start)); err != nil {
+		t.Fatal(err)
+	}
+	save := func(node string, day, sampled time.Time) {
+		t.Helper()
+		if _, err := s.SaveDailyTraffic(ctx, node, []*v1.TelemetryDailyTraffic{{
+			DayStart: day, DayEnd: day.AddDate(0, 0, 1), SampledAt: sampled, Revision: 1,
+			RXBytes: "9007199254740993", TXBytes: "0",
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("node", start, start)
+	next := start.AddDate(0, 0, 1)
+	later := next.Add(500 * time.Millisecond)
+	save("node", next, later)
+	save("other", next, next)
+	result, err := s.OverviewTraffic(ctx, 3, time.UTC, later)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{"", "1970-01-01T00:00:00Z", "1970-01-02T00:00:00.5Z"} {
+		if got := result.Points[i].SampledAt; got != want {
+			t.Errorf("point %d sampled at %q, want %q", i, got, want)
+		}
+	}
+	if got := result.Points[2].RX; got == nil || *got != "18014398509481986" {
+		t.Fatalf("incorrect traffic total: %+v", result.Points[2])
+	}
+}
+
+func TestOverviewTrafficRegistrationOverlapBoundary(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	day := time.Date(2026, 11, 13, 0, 0, 0, 0, time.UTC)
+	save := func(node string, registration, start, end time.Time, rx string) {
+		t.Helper()
+		if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET enrollment_used_at=? WHERE id=?`, at(registration), node); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SaveDailyTraffic(ctx, node, []*v1.TelemetryDailyTraffic{{
+			DayStart: start, DayEnd: end, SampledAt: end, RXBytes: rx, TXBytes: "0", Revision: 1,
+		}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := day.AddDate(0, 0, -3)
+	newer := old.AddDate(0, 0, 1)
+	save("node", old, day, day.AddDate(0, 0, 1), "10")
+	save("other", old, day, day.AddDate(0, 0, 1), "20")
+	// Neither new interval starts within the requested day. Only the
+	// second overlaps it, by exactly one millisecond.
+	end := day.Add(time.Millisecond)
+	save("node", newer, day.Add(-26*time.Hour), day, "1")
+	save("other", newer, end.Add(-26*time.Hour), end, "2")
+	result, err := s.OverviewTraffic(ctx, 1, time.UTC, day.Add(12*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.RX == nil || *result.RX != "10" || len(result.TopNodes) != 1 || result.TopNodes[0].NodeID != "node" {
+		t.Fatalf("adjacent report lost or overlapping registration counted twice: %+v", result)
+	}
+}

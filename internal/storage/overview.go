@@ -707,8 +707,9 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 	}
 	out.ExpectedNodes = len(startDates)
 	type bucket struct {
-		rx, tx big.Int
-		nodes  map[string]bool
+		rx, tx      big.Int
+		nodes       map[string]bool
+		sampledAtMs int64
 	}
 	type nodeTotal struct {
 		id, name, country, state string
@@ -723,7 +724,11 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		dates[date] = i
 		buckets[i].nodes = map[string]bool{}
 	}
-	rows, err := snapshot.QueryContext(ctx, `SELECT d.node_id,n.name,n.geo_country_code,n.state,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.quality FROM node_daily_traffic d JOIN nodes n ON n.id=d.node_id WHERE n.state IN ('online','offline') AND d.day_start>=? AND d.day_start<=? AND `+latestDailyTraffic+` ORDER BY d.day_start,d.node_id`, start.UnixMilli(), now.UnixMilli())
+	latest := latestDailyTraffic
+	if !s.postgres {
+		latest = latestSQLiteOverviewTraffic
+	}
+	rows, err := snapshot.QueryContext(ctx, `SELECT d.node_id,n.name,n.geo_country_code,n.state,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.quality FROM node_daily_traffic d JOIN nodes n ON n.id=d.node_id WHERE n.state IN ('online','offline') AND d.day_start>=? AND d.day_start<=? AND `+latest+` ORDER BY d.day_start,d.node_id`, start.UnixMilli(), now.UnixMilli())
 	if err != nil {
 		return out, err
 	}
@@ -762,10 +767,7 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 				}
 			}
 		}
-		stamp := time.UnixMilli(sampled).UTC().Format(time.RFC3339Nano)
-		if stamp > p.SampledAt {
-			p.SampledAt = stamp
-		}
+		b.sampledAtMs = max(b.sampledAtMs, sampled)
 	}
 	if err = rows.Err(); err != nil {
 		return out, err
@@ -784,6 +786,7 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		}
 		out.Partial = out.Partial || p.Partial
 		if p.ReportingNodes > 0 {
+			p.SampledAt = stamp(time.UnixMilli(b.sampledAtMs))
 			a, c := b.rx.String(), b.tx.String()
 			p.RX, p.TX = &a, &c
 			rx.Add(&rx, &b.rx)

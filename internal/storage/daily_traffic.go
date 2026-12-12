@@ -127,7 +127,13 @@ func saveDailyRecord(ctx context.Context, tx *sql.Tx, node, registration string,
 
 // A newly registered Agent owns a separate cumulative ledger. Keep old records,
 // but display only the newest registration for overlapping reporting intervals.
-const latestDailyTraffic = `NOT EXISTS (SELECT 1 FROM node_daily_traffic newer WHERE newer.node_id=d.node_id AND newer.registration_at>d.registration_at AND newer.day_start<d.day_end AND newer.day_end>d.day_start)`
+const newerDailyTraffic = `SELECT 1 FROM node_daily_traffic newer WHERE newer.node_id=d.node_id AND newer.registration_at>d.registration_at AND newer.day_start<d.day_end AND newer.day_end>d.day_start`
+const latestDailyTraffic = `NOT EXISTS (` + newerDailyTraffic + `)`
+
+// Bound SQLite's interval index scan only for the overview. Keep the 26-hour
+// limit in sync with node_daily_traffic's CHECK and TelemetryDailyTraffic.Validate.
+// A newer interval starting exactly 26 hours earlier can only touch this one.
+const latestSQLiteOverviewTraffic = `NOT EXISTS (` + newerDailyTraffic + ` AND newer.day_start > d.day_start - 93600000)`
 
 const dailyTrafficFields = "d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.revision,d.quality"
 
