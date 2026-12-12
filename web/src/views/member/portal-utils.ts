@@ -1,4 +1,6 @@
+import type { MemberPortal } from '@/api/members';
 import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
+import type { BadgeTone } from '@/components/arc/badge/badge';
 import type { PortalFormatKey } from '@/utils/subscription-import';
 
 export const MEMBER_FORMAT_STORAGE_KEY = 'viorka.member.format';
@@ -146,4 +148,52 @@ export function detectPreferredClientFormat(
   if (!availableFormats) return candidates[0] ?? null;
   const available = new Set(availableFormats);
   return candidates.find((fmt) => available.has(fmt)) ?? null;
+}
+
+export function subscriptionAvailability(
+  data: MemberPortal,
+  format: PortalFormatKey,
+  loading = false,
+  failed = false,
+) {
+  const sub = data.subscription;
+  const activeUrl =
+    sub?.url && !sub.revoked
+      ? format === 'auto'
+        ? sub.url
+        : (sub.format_urls?.[format] ?? '')
+      : '';
+  const ready = [
+    ...(sub?.services ?? []),
+    ...(data.relay_quota.status === 'active' ? data.relay_routes : []),
+  ].filter((service) => service.status === 'available');
+  const compatible =
+    format === 'auto'
+      ? ready
+      : ready.filter((service) => !service.incompatible_formats?.includes(format));
+  const skipped = ready.length - compatible.length;
+  const quota = data.subscription_quota.status;
+  let blocked: { label: string; tone: BadgeTone } | undefined;
+  if (!sub) blocked = { label: '待开通', tone: 'neutral' };
+  else if (sub.revoked) blocked = { label: '已吊销', tone: 'danger' };
+  else if (!activeUrl) blocked = { label: '链接不可用', tone: 'warning' };
+  else if (loading) blocked = { label: '正在核对状态', tone: 'neutral' };
+  else if (failed) blocked = { label: '状态未知，请刷新', tone: 'warning' };
+  else if (quota === 'expired') blocked = { label: '订阅已到期', tone: 'danger' };
+  else if (quota === 'exhausted') blocked = { label: '订阅额度已用尽', tone: 'danger' };
+  else if (quota !== 'active') blocked = { label: '额度未知，请刷新', tone: 'warning' };
+  else if (!ready.length) blocked = { label: '暂无就绪服务', tone: 'warning' };
+  else if (!compatible.length) blocked = { label: '所选格式无可用服务', tone: 'warning' };
+
+  return {
+    activeUrl,
+    format,
+    blocked,
+    skipped,
+    availableCount: ready.length,
+    singBoxMinVersion:
+      format === 'sing-box'
+        ? compatible.find((entry) => entry.sing_box_min_version)?.sing_box_min_version
+        : undefined,
+  };
 }

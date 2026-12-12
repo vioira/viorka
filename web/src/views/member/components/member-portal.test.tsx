@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { MemberPortal } from '@/api/members';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import { subscriptionAvailability } from '../portal-utils';
 import QuotaCockpitCard from './QuotaCockpitCard';
 import ServiceDirectoryCard from './ServiceDirectoryCard';
 import SubscriptionImportCard from './SubscriptionImportCard';
@@ -108,11 +109,12 @@ describe('member portal redesigned components', () => {
   });
 
   it('renders deep-link primary action and compatibility warning for specific format', () => {
+    const portal = makePortal();
     const html = renderToStaticMarkup(
       <ToastStackProvider>
         <SubscriptionImportCard
-          data={makePortal()}
-          selectedFormat="quantumult-x"
+          data={portal}
+          availability={subscriptionAvailability(portal, 'quantumult-x')}
           onSelectFormat={() => {}}
         />
       </ToastStackProvider>,
@@ -129,7 +131,11 @@ describe('member portal redesigned components', () => {
     sub.format_urls = { ...sub.format_urls, 'sing-box': `${sub.url}?format=sing-box` };
     const html = renderToStaticMarkup(
       <ToastStackProvider>
-        <SubscriptionImportCard data={portal} selectedFormat="sing-box" onSelectFormat={() => {}} />
+        <SubscriptionImportCard
+          data={portal}
+          availability={subscriptionAvailability(portal, 'sing-box')}
+          onSelectFormat={() => {}}
+        />
       </ToastStackProvider>,
     );
     expect(html).toContain('按内核版本导出');
@@ -182,7 +188,7 @@ describe('member portal redesigned components', () => {
       <ToastStackProvider>
         <SubscriptionImportCard
           data={portal}
-          selectedFormat="shadowrocket"
+          availability={subscriptionAvailability(portal, 'shadowrocket')}
           recommendedFormat="shadowrocket"
           onSelectFormat={() => {}}
         />
@@ -192,4 +198,28 @@ describe('member portal redesigned components', () => {
     expect(html).toContain('一键导入到 Shadowrocket');
     expect(html.indexOf('Shadowrocket')).toBeLessThan(html.indexOf('Mihomo'));
   });
+});
+
+it('gates both import paths by quota, ready services and format without blocking direct access', () => {
+  const data = makePortal();
+  const sub = data.subscription;
+  if (!sub) throw new Error('fixture needs a subscription');
+  data.relay_quota.status = 'exhausted';
+  const check = () => subscriptionAvailability(data, 'quantumult-x');
+  expect(check()).toMatchObject({ skipped: 1, availableCount: 2, blocked: undefined });
+  sub.services = sub.services.slice(1);
+  expect(check().blocked?.label).toBe('所选格式无可用服务');
+  expect(subscriptionAvailability(data, 'auto').blocked).toBeUndefined();
+  expect(subscriptionAvailability(data, 'mihomo').blocked).toBeUndefined();
+  expect(subscriptionAvailability(data, 'mihomo', true).blocked).toBeDefined();
+  expect(subscriptionAvailability(data, 'mihomo', false, true).blocked).toBeDefined();
+  sub.services = [];
+  expect(check().blocked?.label).toBe('暂无就绪服务');
+  data.subscription_quota.status = 'exhausted';
+  expect(check().blocked?.label).toBe('订阅额度已用尽');
+  expect(Boolean(check().activeUrl)).toBe(true);
+  data.subscription_quota.status = 'expired';
+  expect(check().blocked?.label).toBe('订阅已到期');
+  sub.revoked = true;
+  expect(Boolean(check().activeUrl)).toBe(false);
 });

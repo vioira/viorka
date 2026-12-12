@@ -1,5 +1,5 @@
 import { Check, Copy, Eye, EyeOff, Link2, QrCode } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { MemberPortal } from '@/api/members';
 import { type SubscriptionFormat, subscriptionFormats } from '@/api/subscriptions';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
@@ -12,18 +12,18 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import QRCode from '@/components/lazy-qr-code';
 import SubscriptionImportButton from '@/components/subscription-import-button';
 import { clientFormatMeta, type PortalFormatKey } from '@/utils/subscription-import';
-import { maskSubscriptionUrl } from '../portal-utils';
+import { maskSubscriptionUrl, type subscriptionAvailability } from '../portal-utils';
 
 export interface SubscriptionImportCardProps {
   data: MemberPortal;
-  selectedFormat: PortalFormatKey;
+  availability: ReturnType<typeof subscriptionAvailability>;
   recommendedFormat?: SubscriptionFormat | null;
   onSelectFormat: (format: PortalFormatKey) => void;
 }
 
 export default function SubscriptionImportCard({
   data,
-  selectedFormat,
+  availability,
   recommendedFormat,
   onSelectFormat,
 }: SubscriptionImportCardProps) {
@@ -44,14 +44,21 @@ export default function SubscriptionImportCard({
     ? [recommendedItem, ...enabledFormats.filter((fmt) => fmt.value !== recommendedItem.value)]
     : enabledFormats;
 
-  const effectiveFormat: PortalFormatKey =
-    selectedFormat === 'auto' || sub?.format_urls?.[selectedFormat] ? selectedFormat : 'auto';
-
-  const activeUrl = sub?.url
-    ? effectiveFormat === 'auto'
-      ? sub.url
-      : (sub.format_urls?.[effectiveFormat] ?? sub.url)
-    : '';
+  const {
+    format: effectiveFormat,
+    activeUrl,
+    blocked,
+    availableCount,
+    skipped: incompatibleCount,
+    singBoxMinVersion,
+  } = availability;
+  const disabled = Boolean(blocked);
+  useEffect(() => {
+    if (disabled) {
+      setQrOpen(false);
+      setRevealUrl(false);
+    }
+  }, [disabled]);
 
   const formatLabel =
     effectiveFormat === 'auto'
@@ -59,33 +66,18 @@ export default function SubscriptionImportCard({
       : (subscriptionFormats.find((f) => f.value === effectiveFormat)?.label ?? effectiveFormat);
 
   const formatMeta = clientFormatMeta[effectiveFormat];
-  const availableDirect = (sub?.services ?? []).filter((s) => s.status === 'available');
-  const availableRelays = data.relay_routes.filter((r) => r.status === 'available');
-  const availableEntries = [...availableDirect, ...availableRelays];
-
-  const incompatibleCount =
-    effectiveFormat === 'auto'
-      ? 0
-      : availableEntries.filter((entry) => entry.incompatible_formats?.includes(effectiveFormat))
-          .length;
-  const compatibleCount = availableEntries.length - incompatibleCount;
-
-  const singBoxMinVersion =
-    effectiveFormat === 'sing-box'
-      ? availableEntries.find((entry) => Boolean(entry.sing_box_min_version))?.sing_box_min_version
-      : undefined;
-
-  const statusBadge: { label: string; tone: BadgeTone } = !sub
-    ? { label: '尚未开通', tone: 'neutral' }
-    : sub.revoked || !activeUrl
-      ? { label: '暂不可用', tone: 'warning' }
-      : availableEntries.length === 0
-        ? { label: '有效', tone: 'success' }
-        : incompatibleCount > 0
-          ? { label: `${compatibleCount}/${availableEntries.length} 节点兼容`, tone: 'warning' }
-          : singBoxMinVersion
-            ? { label: '按内核版本导出', tone: 'info' }
-            : { label: `全部 ${availableEntries.length} 个可用节点兼容`, tone: 'success' };
+  const statusBadge: { label: string; tone: BadgeTone } =
+    blocked ??
+    (effectiveFormat === 'auto'
+      ? { label: '按实际客户端识别', tone: 'info' }
+      : incompatibleCount > 0
+        ? {
+            label: `${availableCount - incompatibleCount}/${availableCount} 节点兼容`,
+            tone: 'warning',
+          }
+        : singBoxMinVersion
+          ? { label: '按内核版本导出', tone: 'info' }
+          : { label: `全部 ${availableCount} 个可用节点兼容`, tone: 'success' });
 
   async function handleCopyPrimary() {
     if (!activeUrl) return;
@@ -114,7 +106,9 @@ export default function SubscriptionImportCard({
                 ? '管理员尚未为您开通个人订阅'
                 : !activeUrl
                   ? '订阅链接当前不可用或已吊销'
-                  : formatMeta.hint}
+                  : blocked
+                    ? '暂时无法导入。可切换格式或刷新状态后重试。'
+                    : formatMeta.hint}
             </p>
           </div>
           <Badge size="sm" tone={statusBadge.tone} className="shrink-0 tabular-nums">
@@ -178,7 +172,7 @@ export default function SubscriptionImportCard({
               </div>
             )}
 
-            {singBoxMinVersion && (
+            {!disabled && singBoxMinVersion && (
               <p className="rounded-(--radius-control) bg-(--info-muted) px-3 py-2 text-(length:--text-xs) text-(--status-information-text)">
                 部分节点需要 sing-box 内核 {singBoxMinVersion} 或更高版本。订阅优先读取 User-Agent
                 中的内核版本。客户端未上报时，请在此链接末尾追加{' '}
@@ -186,9 +180,9 @@ export default function SubscriptionImportCard({
               </p>
             )}
 
-            {incompatibleCount > 0 && (
+            {!disabled && incompatibleCount > 0 && (
               <p className="rounded-(--radius-control) bg-(--warning-muted) px-3 py-2 text-(length:--text-xs) text-(--status-warning-text)">
-                有 {incompatibleCount} 个可用节点不被 {formatLabel} 支持，导出时将自动跳过。
+                导出时将跳过 {incompatibleCount} 个不支持 {formatLabel} 的可用节点。
               </p>
             )}
 
@@ -238,14 +232,24 @@ export default function SubscriptionImportCard({
                 ) : (
                   <Copy size={15} strokeWidth={1.75} aria-hidden="true" />
                 )}
-                {copyState === 'copied' ? '已复制链接' : '复制订阅链接'}
+                {copyState === 'copied'
+                  ? '已复制链接'
+                  : disabled
+                    ? '复制链接，仅供保存'
+                    : '复制订阅链接'}
               </Button>
-              <SubscriptionImportButton format={effectiveFormat} url={activeUrl} name={sub.name} />
+              <SubscriptionImportButton
+                disabled={disabled}
+                format={effectiveFormat}
+                url={activeUrl}
+                name={sub.name}
+              />
 
               <Button
                 type="button"
                 variant="secondary"
                 className="w-full sm:w-auto"
+                disabled={disabled}
                 aria-haspopup="dialog"
                 onClick={() => setQrOpen(true)}
               >
@@ -268,12 +272,12 @@ export default function SubscriptionImportCard({
         </button>
       </div>
 
-      <Dialog open={qrOpen} onOpenChange={setQrOpen}>
+      <Dialog open={qrOpen && !disabled} onOpenChange={setQrOpen}>
         <DialogContent
           title={`${sub?.name || '个人订阅'} (${formatLabel})`}
           description="使用代理客户端扫码导入。链接与二维码包含个人凭据，请勿分享给他人。"
         >
-          {activeUrl && (
+          {!disabled && activeUrl && (
             <div className="grid min-w-0 gap-4">
               <div className="mx-auto w-56 max-w-full rounded-(--radius-control) border-[1px] border-border bg-white p-4">
                 <QRCode

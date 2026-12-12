@@ -21,6 +21,7 @@ import {
   formatAccessFormatLabel,
   formatPortalTime,
   readStoredMemberFormat,
+  subscriptionAvailability,
   writeStoredMemberFormat,
 } from './portal-utils';
 import { useMemberPortal } from './use-member-portal';
@@ -29,7 +30,10 @@ const formatLabelMap = new Map<string, string>(
   subscriptionFormats.map((item) => [item.value, item.label]),
 );
 
-function buildPortalStatus(data: MemberPortal): {
+function buildPortalStatus(
+  data: MemberPortal,
+  availability: ReturnType<typeof subscriptionAvailability>,
+): {
   healthBadge: { label: string; tone: BadgeTone };
   alerts: string[];
   availableCount: number;
@@ -37,10 +41,8 @@ function buildPortalStatus(data: MemberPortal): {
 } {
   const direct = data.subscription?.services ?? [];
   const relays = data.relay_routes;
-  const availableDirect = direct.filter((s) => s.status === 'available').length;
-  const availableRelays = relays.filter((r) => r.status === 'available').length;
   const totalCount = direct.length + relays.length;
-  const availableCount = availableDirect + availableRelays;
+  const { availableCount, blocked } = availability;
 
   const subQuota = data.subscription_quota;
   const relayQuota = data.relay_quota;
@@ -87,16 +89,10 @@ function buildPortalStatus(data: MemberPortal): {
   }
 
   let healthBadge: { label: string; tone: BadgeTone };
-  if (data.subscription?.revoked) {
-    healthBadge = { label: '已吊销', tone: 'danger' };
-  } else if (subQuota.status === 'expired') {
-    healthBadge = { label: '已过期', tone: 'danger' };
-  } else if (subQuota.status === 'exhausted') {
-    healthBadge = { label: '额度已尽', tone: 'danger' };
+  if (blocked) {
+    healthBadge = blocked;
   } else if (alerts.length > 0) {
     healthBadge = { label: '需要关注', tone: 'warning' };
-  } else if (!data.subscription) {
-    healthBadge = { label: '待开通', tone: 'neutral' };
   } else {
     healthBadge = { label: '运行正常', tone: 'success' };
   }
@@ -139,7 +135,8 @@ function MemberPortalView({ token }: { token?: string }) {
     writeStoredMemberFormat(next);
   }
 
-  const statusSummary = useMemo(() => (data ? buildPortalStatus(data) : null), [data]);
+  const availability = data && subscriptionAvailability(data, selectedFormat, loading, failed);
+  const statusSummary = data && availability && buildPortalStatus(data, availability);
   const lastAccess = data?.subscription?.last_access;
   const lastAccessFormat = lastAccess
     ? formatAccessFormatLabel(lastAccess.format, formatLabelMap)
@@ -243,7 +240,7 @@ function MemberPortalView({ token }: { token?: string }) {
         </section>
       )}
 
-      {data && statusSummary && (
+      {data && statusSummary && availability && (
         <>
           {statusSummary.alerts.length > 0 && (
             <div
@@ -287,7 +284,7 @@ function MemberPortalView({ token }: { token?: string }) {
           <div className="grid items-stretch gap-6 lg:grid-cols-12">
             <SubscriptionImportCard
               data={data}
-              selectedFormat={selectedFormat}
+              availability={availability}
               recommendedFormat={recommendedFormat}
               onSelectFormat={handleSelectFormat}
             />
