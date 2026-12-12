@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/settings"
+	"github.com/vioira/viorka/migrations"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"slices"
 	"testing"
@@ -114,7 +115,7 @@ func TestTCPProbeGlobalInheritanceAndOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	inherited, _ := s.TelemetrySettings(ctx, first.ID)
-	if inherited.Revision != before.Revision+1 || inherited.LogLevel != "debug" || inherited.TcpProbe == nil || !inherited.TcpProbe.UseGlobal || !slices.Equal(inherited.TcpProbe.Targets, []string{"icmp:example.com"}) || !slices.Equal(inherited.TcpProbe.Names, global.TCPProbeNames) {
+	if inherited.Revision != before.Revision+1 || inherited.LogLevel != "debug" || inherited.TcpProbe == nil || !inherited.TcpProbe.UseGlobal || !slices.Equal(inherited.TcpProbe.Targets, global.TCPProbeTargets) || !slices.Equal(inherited.TcpProbe.Names, global.TCPProbeNames) {
 		t.Fatalf("inherit: %+v", inherited)
 	}
 	independent, _ := s.TelemetrySettings(ctx, second.ID)
@@ -208,5 +209,66 @@ func TestTCPProbeDisplaySelection(t *testing.T) {
 	v, err = service.Get(ctx)
 	if err != nil || v.TCPProbeDisplayTargets == nil || len(v.TCPProbeDisplayTargets) != 0 {
 		t.Fatal(v, err)
+	}
+}
+
+func TestDefaultTCPProbeMigration(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	files, prefix := migrations.Files, ""
+	if s.DriverName() == "postgres" {
+		files, prefix = migrations.PostgresFiles, "postgres/"
+	}
+	migration, err := files.ReadFile(prefix + "0030_default_tcp_probe.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	agents := auth.NewAgents(s)
+	for _, tc := range []struct {
+		name          string
+		hasSettings   bool
+		method, probe any
+		wantMethod    string
+		wantRevision  uint64
+	}{
+		{"unacknowledged", false, nil, nil, "tcp", 2},
+		{"inherited", true, nil, nil, "tcp", 6},
+		{"custom", true, nil, `{"targets":["example.org:8080"]}`, "tcp", 6},
+		{"disabled", true, nil, `{"targets":[]}`, "tcp", 5},
+		{"explicit ICMP", true, "icmp", nil, "icmp", 5},
+		{"explicit TCP", true, "tcp", nil, "tcp", 5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			node, err := agents.CreateEnrollment(ctx, "admin", tc.name, "vps")
+			if err != nil {
+				t.Fatal(err)
+			}
+			tx, err := s.db.BeginTx(ctx, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if tc.hasSettings {
+				_, err = tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,probe_method,tcp_probe_json,result_json)
+					VALUES(?,5,30,60,2,'auto_http_wss',?,?,'{"revision":5,"applied_revision":5,"state":"applied"}')`, node.ID, tc.method, tc.probe)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if _, err = tx.ExecContext(ctx, string(migration)); err != nil {
+				t.Fatal(err)
+			}
+			got, err := readTelemetrySettings(ctx, tx, node.ID)
+			if err != nil || got.ProbeMethod != tc.wantMethod || got.Revision != tc.wantRevision {
+				t.Fatalf("unexpected settings: %+v, %v", got, err)
+			}
+			var applied bool
+			if err = tx.QueryRowContext(ctx, "SELECT result_json IS NOT NULL FROM node_telemetry_settings WHERE node_id=?", node.ID).Scan(&applied); err != nil || applied != (tc.wantRevision == 5) {
+				t.Fatalf("unexpected receipt: %t, %v", applied, err)
+			}
+		})
 	}
 }

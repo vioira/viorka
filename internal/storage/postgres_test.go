@@ -70,6 +70,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"subscription_transfer", TestSubscriptionOwnershipTransferOnAdminDeparture},
 		{"tcp_expanded", TestTCPHistoryExpandedTargets},
 		{"tcp_display", TestTCPProbeDisplaySelection},
+		{"default_tcp_probe_migration", TestDefaultTCPProbeMigration},
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"native_probe_releases", TestNativeProbesExcludeLinuxReleases},

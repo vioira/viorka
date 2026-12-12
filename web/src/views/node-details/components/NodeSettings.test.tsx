@@ -171,6 +171,8 @@ describe('NodeSettings view', () => {
     expect(html).toContain('实时高频');
     expect(html).toContain('轻量节流');
     expect(html).toContain('线路延迟探测');
+    expect(html).toContain('data-value="tcp" aria-pressed="true"');
+    expect(html).toContain('data-value="icmp" aria-pressed="false"');
     expect(html).toContain('使用全局配置');
     expect(html).toContain('节点独立配置');
     expect(html).not.toContain('TCP 1 名称');
