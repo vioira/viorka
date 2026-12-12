@@ -65,6 +65,20 @@ func TestProxyServices(t *testing.T) {
 	if len(blocked.Items) != 0 || len(blocked.Nodes) != 0 || !blocked.Restricted || blocked.Selected != nil || blocked.Counts.All != 0 {
 		t.Fatal(blocked)
 	}
+	// Entry-only access exposes a manual forward, never the managed rule
+	// alongside it. Selecting the hidden ID must not bypass list filtering.
+	if err := s.SetEngineGrant(ctx, "admin", "other", proxy.Grant{UserID: "viewer"}); err != nil {
+		t.Fatal(err)
+	}
+	entry := list("viewer", proxy.ServiceListQuery{Limit: 50, Selected: "realm/" + route.ID})
+	if len(entry.Items) != 1 || entry.Items[0].ID != "realm/manual" || entry.Total != 1 || entry.Selected != nil ||
+		entry.ManagedRelayCount != 0 || entry.Counts.All != 1 || entry.Counts.Running != 0 {
+		t.Fatal("managed route exposed as a manual Realm service")
+	}
+	hidden := list("viewer", proxy.ServiceListQuery{Limit: 1, Search: route.Draft.Name, Selected: "realm/" + route.ID})
+	if hidden.Total != 0 || len(hidden.Items) != 0 || hidden.Selected != nil {
+		t.Fatal("hidden route exposed by search or selection")
+	}
 	for _, node := range []string{"node", "other"} {
 		if err := s.SetEngineGrant(ctx, "admin", node, proxy.Grant{UserID: "operator", CanManage: node == "other"}); err != nil {
 			t.Fatal(err)

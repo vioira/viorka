@@ -181,13 +181,17 @@ type relayTargetState struct {
 	blocked bool
 }
 
-func (s *Store) relayTargetStateTx(ctx context.Context, tx *sql.Tx, engine, service string, metadataOnly bool) (relayTargetState, error) {
+func (s *Store) relayTargetStateTx(ctx context.Context, tx *sql.Tx, engine, service string, metadataOnly bool, entry *relayEntryRead) (relayTargetState, error) {
 	var state relayTargetState
 	if !metadataOnly {
-		t, err := s.readTarget(ctx, tx, engine)
-		if err != nil {
-			return state, err
+		if entry.target == nil {
+			t, err := s.readTarget(ctx, tx, engine)
+			if err != nil {
+				return state, err
+			}
+			entry.target = &t
 		}
+		t := entry.target
 		state.draft, state.intent = t.Draft, t.Command.RunIntent
 		for _, svc := range t.Command.Services {
 			if svc.ID == service {

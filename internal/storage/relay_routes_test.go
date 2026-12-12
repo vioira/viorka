@@ -236,6 +236,7 @@ func TestRelayCredentialConfirmationPreservesPendingDraft(t *testing.T) {
 	if err != nil || r.CredentialReview == nil {
 		t.Fatal("missing credential review", err)
 	}
+	checkRelayPageDetail(t, s, "admin", r)
 	if _, err := s.ConfirmRelayCredentials(ctx, "operator", r.ID, *r.CredentialReview); !errors.Is(err, proxy.ErrForbidden) {
 		t.Fatal("unprivileged credential confirmation", err)
 	}
@@ -450,6 +451,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if err != nil || current.Reason != "available" || current.Probe == nil || current.Probe.Dial != "timeout" {
 		t.Fatal("transient failure changed eligibility", current, err)
 	}
+	checkRelayPageDetail(t, s, "admin", current)
 	assertRelayProbeVersions(t, s, r)
 	input.RequestKey = "too-soon"
 	if _, err = s.ProbeRelay(ctx, "admin", r.ID, input); !errors.Is(err, proxy.ErrConflict) {
@@ -484,6 +486,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	if err != nil || current.Reason != "probe_unconfirmed" || current.ServingRevision != 0 {
 		t.Fatal("unconfirmed active files still exported", current, err)
 	}
+	checkRelayPageDetail(t, s, "admin", current)
 	assertRelayProbeVersions(t, s, r)
 	// Withdrawal may reserve the next configuration revision during a probe.
 	// A late diagnostic failure must not mark that withdrawal as failed.
@@ -657,6 +660,7 @@ func TestRelayCleanupAfterLandingGrantLoss(t *testing.T) {
 	if len(view.Landings) > 0 {
 		t.Fatal("revoked landing roles exposed")
 	}
+	checkRelayPageDetail(t, s, "operator", view)
 	if items, total, err := s.RelayRoutes(ctx, "operator", "sing", "one", "", 0, 50); err != nil || total != 0 || len(items) != 0 {
 		t.Fatal("revoked landing count exposed", err)
 	}
@@ -823,6 +827,7 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			checkRelayPageDetail(t, s, "admin", current)
 			checkSingleMemberAvailability(t, s, tc.available)
 			after, err := s.FetchSubscription(ctx, token, "client", "mihomo")
 			if tc.available {

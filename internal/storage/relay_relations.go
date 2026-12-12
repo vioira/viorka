@@ -62,7 +62,8 @@ func (s *Store) relayIndex(ctx context.Context, tx *sql.Tx, actor, entry string)
 	}
 	defer rows.Close()
 	var out []relayIndexRow
-	var rollback []int
+	var rollback []string
+	positions := map[string]int{}
 	for rows.Next() {
 		var r relayIndexRow
 		var draft, target string
@@ -76,7 +77,8 @@ func (s *Store) relayIndex(ctx context.Context, tx *sql.Tx, actor, entry string)
 				r.landings = append(r.landings, target)
 			}
 			if previous {
-				rollback = append(rollback, len(out))
+				positions[r.id] = len(out)
+				rollback = append(rollback, r.id)
 			}
 		}
 		out = append(out, r)
@@ -84,18 +86,17 @@ func (s *Store) relayIndex(ctx context.Context, tx *sql.Tx, actor, entry string)
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	for _, i := range rollback {
-		r := &out[i]
-		detail, _, err := s.relayDetailTx(ctx, tx, actor, r.id, false)
-		if err != nil {
-			return nil, err
-		}
+	err = s.visitRelayPageTx(ctx, tx, actor, rollback, func(detail proxy.RelayRoute) {
+		r := &out[positions[detail.ID]]
 		for _, v := range detail.Landings {
 			key := v.EngineID + "/" + v.ServiceID
 			if !slices.Contains(r.landings, key) {
 				r.landings = append(r.landings, key)
 			}
 		}
+	})
+	if err != nil {
+		return nil, err
 	}
 	return out, nil
 }

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 
@@ -53,7 +54,27 @@ func (s *Store) serviceRelayIndex(ctx context.Context, tx *sql.Tx, actor string,
 		return nil, nil, err
 	}
 	byLanding := map[string][]serviceRelayRef{}
+	// A readable Realm entry does not imply access to its landings. Reserve
+	// every managed rule key on granted entries, including hidden routes, so
+	// none reappear as manual forwards in counts, searches or deep links.
 	managed := map[string]bool{}
+	rows, err := tx.QueryContext(ctx, `SELECT r.engine_id,r.id FROM engine_node_grants g
+ JOIN engines e ON e.node_id=g.node_id JOIN relay_routes r ON r.engine_id=e.id
+ WHERE g.user_id=? AND r.deleted=0`, actor)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var engine, id string
+		if err = rows.Scan(&engine, &id); err != nil {
+			return nil, nil, err
+		}
+		managed[engine+"/"+id] = false
+	}
+	if err = rows.Err(); err != nil {
+		return nil, nil, err
+	}
 	for _, r := range routes {
 		managed[r.engine+"/"+r.id] = true
 		for _, key := range r.landings {
@@ -270,30 +291,30 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 		}
 	}
 	// Only hydrate diagnostics for the returned page and a deep-linked service.
-	hydrate := func(item *proxy.ServiceListItem) error {
-		for _, ref := range relays[item.ID] {
-			route, _, err := s.relayDetailTx(ctx, tx, actor, ref.id, false)
-			if err != nil {
-				return err
-			}
-			if !route.CleanupOnly {
-				item.Relays = append(item.Relays, route)
-			}
-		}
-		return nil
-	}
 	items := make(map[string]*proxy.ServiceListItem, len(out.Items)+1)
 	for i := range out.Items {
 		items[out.Items[i].ID] = &out.Items[i]
-		if err = hydrate(&out.Items[i]); err != nil {
-			return out, err
-		}
 	}
 	if out.Selected != nil {
 		items[out.Selected.ID] = out.Selected
-		if err = hydrate(out.Selected); err != nil {
-			return out, err
+	}
+	// One route can serve, target and draft different services on this page.
+	// Resolve once, then attach to each index match in route ID order.
+	byRoute := map[string][]*proxy.ServiceListItem{}
+	for key, item := range items {
+		for _, ref := range relays[key] {
+			byRoute[ref.id] = append(byRoute[ref.id], item)
 		}
+	}
+	err = s.visitRelayPageTx(ctx, tx, actor, slices.Sorted(maps.Keys(byRoute)), func(route proxy.RelayRoute) {
+		if !route.CleanupOnly {
+			for _, item := range byRoute[route.ID] {
+				item.Relays = append(item.Relays, route)
+			}
+		}
+	})
+	if err != nil {
+		return out, err
 	}
 	if err = serviceMemberCounts(ctx, tx, items); err != nil {
 		return out, err
