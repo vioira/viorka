@@ -1,7 +1,7 @@
 name: viorka-ci
 on:
   push:
-    branches: [main, codex/viorka-handoff-20261212]
+    branches: [main]
   pull_request:
 jobs:
   go-general:
