@@ -122,9 +122,10 @@ export async function listNodes(
 export async function listAllNodes(
   signal?: AbortSignal,
   includeMetrics = true,
+  batchSize = NODE_PAGE_SIZE,
 ): Promise<NodeListItem[]> {
   return readAllPages(
-    NODE_PAGE_SIZE,
+    batchSize,
     (index, size) => listNodes(index, signal, size, includeMetrics),
     (node) => node.id,
   );

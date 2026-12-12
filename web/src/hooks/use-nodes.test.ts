@@ -114,6 +114,7 @@ it('loads once after settings and first ready, then resynchronizes on reconnect'
   await settle();
   await vi.advanceTimersByTimeAsync(3000);
   expect(h.list).toHaveBeenCalledTimes(1);
+  expect(h.list).toHaveBeenCalledWith(expect.any(AbortSignal), true, 100);
   expect(render().nodes).toEqual([node]);
   await render().created();
   expect(h.list).toHaveBeenCalledTimes(1);

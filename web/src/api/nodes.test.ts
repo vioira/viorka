@@ -219,6 +219,29 @@ it('automatically reads every page, handling exact multiples without an extra re
   expect(requestedPages).toEqual(['1']);
 });
 
+it.each([0, 49, 50, 51, 100, 101, 1000])(
+  'reads %i inventory items in batches of 100 with metric summaries',
+  async (total) => {
+    const metrics = {
+      received_at: '2026-11-29T12:00:00Z',
+      expires_at: '2026-11-29T12:02:00Z',
+      cpu: 0,
+      memory: null,
+    };
+    const items = Array.from({ length: total }, (_, i) => ({ ...node, id: `node-${i}`, metrics }));
+    let count = 0;
+    vi.stubGlobal('fetch', async (request: Request) => {
+      const query = new URL(request.url).searchParams;
+      const start = count * 100;
+      count++;
+      expect(Object.fromEntries(query)).toEqual({ pageIndex: String(count), pageSize: '100' });
+      return Response.json({ items: items.slice(start, start + 100), total });
+    });
+    expect(await listAllNodes(undefined, true, 100)).toEqual(items);
+    expect(count).toBe(Math.max(1, Math.ceil(total / 100)));
+  },
+);
+
 it('includes a short final page and rejects a failed later page', async () => {
   const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: `node-${i}` }));
   vi.stubGlobal('fetch', async (request: Request) =>

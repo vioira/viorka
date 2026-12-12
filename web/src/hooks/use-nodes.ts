@@ -9,6 +9,9 @@ import { useVisibleNodeScope } from './use-visible-node-scope';
 
 export type ListedNode = NodeListItem;
 
+// Fetch the full inventory for global sorting independently of the visible page size.
+const INVENTORY_BATCH_SIZE = 100;
+
 function applySummaries(nodes: NodeListItem[], items: Record<string, MetricSummary>) {
   let changed = false;
   const result = nodes.map((node) => {
@@ -65,7 +68,7 @@ export function useNodes(limit?: number, notificationId?: string) {
             patches.current.clear();
             const items = await (limit
               ? listNodes(1, controller.signal, limit).then((page) => page.items)
-              : listAllNodes(controller.signal));
+              : listAllNodes(controller.signal, true, INVENTORY_BATCH_SIZE));
             if (controller.signal.aborted) return;
             setNodes(
               applySummaries(
