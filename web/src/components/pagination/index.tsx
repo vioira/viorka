@@ -73,12 +73,15 @@ export default function Pagination({
     <nav
       ref={navigation}
       aria-label={label}
-      className="flex min-w-0 flex-wrap items-center justify-end gap-x-4 gap-y-2"
+      className="flex min-w-0 flex-wrap items-center justify-between gap-2 sm:justify-end sm:gap-x-4"
     >
       <span role="status" className="text-(length:--text-xs) text-text-secondary tabular-nums">
         共 {total} 条，第 {current} / {last} 页
       </span>
-      <div className="flex min-w-0 flex-wrap items-center justify-end gap-2" aria-busy={busy}>
+      <div
+        className={`flex min-w-0 flex-wrap items-center justify-center gap-1 max-sm:order-last max-sm:w-full sm:justify-end sm:gap-2 ${last === 1 ? 'max-sm:hidden' : ''}`}
+        aria-busy={busy}
+      >
         <Button
           type="button"
           variant="ghost"
@@ -93,7 +96,7 @@ export default function Pagination({
         {items.map((item) => {
           if (typeof item === 'number') {
             const active = item === current;
-            const hideOnNarrowScreen = items.length > 5 && item !== 1 && item !== last && !active;
+            const hideOnNarrowScreen = items.length > 3 && item !== 1 && item !== last && !active;
             return (
               <Button
                 key={item}
@@ -117,7 +120,7 @@ export default function Pagination({
               key={item}
               type="button"
               variant="ghost"
-              className={`${pageButton} group`}
+              className={`${pageButton} group max-sm:hidden!`}
               aria-label={jumpLabel}
               title={jumpLabel}
               aria-disabled={busy || undefined}
@@ -148,12 +151,12 @@ export default function Pagination({
           <ChevronRight size={16} aria-hidden="true" />
         </Button>
       </div>
-      <div className="w-32 shrink-0">
+      <div className="ml-auto w-28 shrink-0 sm:ml-0 sm:w-32">
         <Select
           ref={sizeTrigger}
           label="每页条数"
           hideLabel
-          className="border-border-strong! tabular-nums"
+          className="tabular-nums lg:border-border-strong!"
           value={String(pageSize)}
           options={pageSizes
             .filter((size) => size <= maxPageSize)

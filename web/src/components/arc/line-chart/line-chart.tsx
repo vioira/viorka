@@ -694,6 +694,14 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     cancelPendingMove();
     setActive(pointAt(event.clientX, true));
   };
+  // A touch reading stays visible once the finger lifts. Blur, Escape or a cancelled
+  // gesture releases it; vertical scrolling still belongs to the browser.
+  const onPointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    if (empty || event.pointerType === "mouse") return;
+    cancelPendingMove();
+    setActive(pointAt(event.clientX));
+    event.currentTarget.focus({ preventScroll: true });
+  };
   const onPointerMove = (event: PointerEvent<HTMLDivElement>) => {
     if (empty || (event.pointerType !== "mouse" && !event.buttons)) return;
     pendingClientX.current = event.clientX;
@@ -725,7 +733,7 @@ export function LineChart({ data, series, label, unit = "", height = 220, format
     </div>}
     <div className={styles.chart} data-scrubbing={scrubbing || undefined} data-loading={loading || undefined}>
       <div ref={plot} className={styles.plot} style={{ height }} role="slider" tabIndex={empty ? -1 : 0} aria-label={`${label}, explore by ${categoryLabel.toLowerCase()}`} aria-orientation="horizontal" aria-valuemin={1} aria-valuemax={Math.max(1, data.length)} aria-valuenow={(index ?? last) + 1} aria-valuetext={valueText}
-        onPointerEnter={measurePlotRect} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={event => { if (event.pointerType !== "mouse") { cancelPendingMove(); setActive(null); } }} onPointerCancel={() => { cancelPendingMove(); setActive(null); }} onPointerLeave={event => { if (event.pointerType === "mouse") { cancelPendingMove(); setActive(null); } }} onKeyDown={onKeyDown} onBlur={() => { cancelPendingMove(); setActive(null); }}
+        onPointerEnter={measurePlotRect} onPointerDown={onPointerDown} onPointerMove={onPointerMove} onPointerUp={onPointerUp} onPointerCancel={() => { cancelPendingMove(); setActive(null); }} onPointerLeave={event => { if (event.pointerType === "mouse") { cancelPendingMove(); setActive(null); } }} onKeyDown={onKeyDown} onBlur={() => { cancelPendingMove(); setActive(null); }}
         onFocus={event => { if (event.currentTarget.matches(":focus-visible") && !empty) setActive(current => current ?? last); }}>
         <svg className={styles.svg} width="100%" height={height} aria-hidden="true" focusable="false">
           <defs><clipPath id={`${uid}-draw`} clipPathUnits="userSpaceOnUse"><rect ref={clip} x={realtime ? 0 : -8} y={-16} width={0} height={height + 32} /></clipPath></defs>

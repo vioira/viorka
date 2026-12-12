@@ -3,6 +3,7 @@ import type { MouseEvent } from 'react';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Skeleton } from '@/components/arc/skeleton/skeleton';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { useActiveStrip } from '@/hooks/use-active-strip';
 
 const INTERACTIVE_SELECTOR =
   'a, button, input, select, textarea, label, [role="button"], [role="link"], [role="checkbox"], [role="menuitem"], [role="option"], [data-card-interactive]';
@@ -50,7 +51,7 @@ export function EndpointCopyButton({
       aria-label={ariaLabel ?? `复制${label}`}
       title={ariaLabel ?? `复制${label}`}
       onClick={(event) => void handleCopy(event)}
-      className="inline-flex size-6 shrink-0 items-center justify-center rounded-(--radius-control) text-text-muted transition-colors hover:bg-surface hover:text-foreground"
+      className="inline-flex size-10 shrink-0 sm:size-6 items-center justify-center rounded-(--radius-control) text-text-muted transition-colors hover:bg-surface hover:text-foreground"
     >
       {state === 'copied' ? (
         <Check size={14} strokeWidth={1.75} className="text-success" aria-hidden="true" />
@@ -112,12 +113,14 @@ export function LensStrip<T extends string>({
   label: string;
   loaded: boolean;
 }) {
+  const strip = useActiveStrip(activeKey);
   return (
     <>
       <div
+        ref={strip}
         role="group"
         aria-label={label}
-        className="flex items-center gap-1.5 overflow-x-auto py-0.5 sm:hidden"
+        className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain py-1 sm:hidden"
       >
         {items.map((item) => {
           const active = activeKey === item.key;
@@ -127,10 +130,10 @@ export function LensStrip<T extends string>({
               type="button"
               aria-pressed={active}
               onClick={() => onChange(item.key)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) tabular-nums transition-[background-color,border-color,color] duration-200 ease-out motion-reduce:transition-none ${
+              className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) tabular-nums transition-[background-color,border-color,color] duration-200 ease-out motion-reduce:transition-none ${
                 active
                   ? 'border-(--table-row-selected-border) bg-surface-raised font-medium text-foreground'
-                  : 'border-border bg-surface-muted/60 text-text-muted hover:text-foreground'
+                  : 'border-border bg-surface-muted/60 text-text-secondary hover:text-foreground'
               }`}
             >
               {item.dotClass && (

@@ -4,11 +4,12 @@ import { useSearchParams } from 'react-router';
 import type { StatusNode, StatusPage } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { GB, MB, TB } from '@/utils/byte-units';
 import { bytes, rentalValue, speed, statusFullFresh } from '../format';
 import NodeCard from './NodeCard';
@@ -79,7 +80,7 @@ function Summary({
   return (
     <section aria-label="当前筛选范围汇总" className="space-y-3">
       <div
-        className={`grid gap-2.5 sm:gap-3 ${showBilling ? 'grid-cols-2 lg:grid-cols-4' : 'sm:grid-cols-3'}`}
+        className={`grid gap-2.5 sm:gap-3 ${showBilling ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 max-sm:[&>article:last-child]:col-span-2'}`}
       >
         <article className={summaryCard}>
           <span className="text-(length:--text-xs) font-medium text-text-secondary">在线节点</span>
@@ -104,7 +105,11 @@ function Summary({
           action={
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="ghost" aria-label="分级依据" className="size-7.5! min-h-0! p-0!">
+                <Button
+                  variant="ghost"
+                  aria-label="分级依据"
+                  className="size-10! min-h-0! p-0! sm:size-7.5!"
+                >
                   <Info size={15} />
                 </Button>
               </PopoverTrigger>
@@ -217,10 +222,10 @@ function Stat({
     <article className={summaryCard}>
       <div className="flex items-center justify-between gap-1 text-(length:--text-xs) font-medium text-text-secondary">
         <span>{label}</span>
-        <span className="absolute top-2 right-3">{action}</span>
+        <span className="absolute top-0.5 right-1.5 sm:top-2 sm:right-3">{action}</span>
       </div>
       <strong
-        className={`wrap-anywhere text-(length:--text-2xl) font-medium leading-tight ${label === '实时带宽' && known ? 'text-warning' : ''}`}
+        className={`wrap-anywhere text-(length:--text-2xl) font-medium leading-tight ${label === '实时带宽' && known ? 'text-(--status-warning-text)' : ''}`}
       >
         {known ? formatted.split(' ')[0] : '—'}{' '}
         <small className="text-(length:--text-sm) font-medium text-text-secondary">
@@ -238,7 +243,7 @@ function Stat({
             ))}
           </span>
         )}
-        <strong className="font-medium text-accent">{grade}</strong>
+        <strong className="font-medium text-(--accent-strong)">{grade}</strong>
       </div>
     </article>
   );
@@ -252,6 +257,7 @@ export default function StatusOverview({
   now: number;
   preview?: boolean;
 }) {
+  const mobile = useMobileViewport();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localState, setLocalState] = useState<{
     group: string | null;
@@ -412,6 +418,54 @@ export default function StatusOverview({
     group !== null || country !== null || abnormalOnly || queryInput.trim(),
   );
 
+  const groupControls = showGroups && (
+    <div
+      aria-label="公开分组"
+      role="group"
+      className="flex min-w-0 max-w-full flex-wrap items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:w-fit"
+    >
+      {[null, ...groups].map((g) => (
+        <Button
+          key={g ?? ''}
+          size="sm"
+          aria-pressed={g === group}
+          className="shrink-0 max-sm:min-h-11 sm:min-w-18"
+          title={g ?? '全部'}
+          variant={g === group ? 'secondary' : 'ghost'}
+          onClick={() => updateUrlParams({ group: g, country: null })}
+        >
+          <span className="block max-w-36 truncate max-sm:max-w-[min(13rem,60vw)]">
+            {g ?? '全部'}
+          </span>
+        </Button>
+      ))}
+    </div>
+  );
+  const countryControls = countries.size > 0 && (
+    <div
+      aria-label="地区筛选"
+      role="group"
+      className="flex flex-wrap items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:gap-1.5 sm:px-2 sm:py-1.5"
+    >
+      {[...countries].map(([code, count]) => (
+        <Button
+          key={code}
+          size="sm"
+          className="shrink-0 max-sm:min-h-11"
+          variant={country === code ? 'secondary' : 'ghost'}
+          aria-pressed={country === code}
+          onClick={() => updateUrlParams({ country: country === code ? null : code })}
+        >
+          <CountryFlag code={code} />
+          <span>{code || '未知地区'}</span>
+          <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs) tabular-nums">
+            {count}
+          </small>
+        </Button>
+      ))}
+    </div>
+  );
+
   if (page.nodes.length === 0) {
     return (
       <section className="v-card">
@@ -439,27 +493,7 @@ export default function StatusOverview({
             showGroups ? 'xl:flex-row xl:items-center xl:justify-between' : ''
           }`}
         >
-          {showGroups && (
-            <div
-              aria-label="公开分组"
-              role="group"
-              className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-control) border border-border bg-surface p-1 sm:w-fit sm:flex-wrap"
-            >
-              {[null, ...groups].map((g) => (
-                <Button
-                  key={g ?? ''}
-                  size="sm"
-                  aria-pressed={g === group}
-                  className="shrink-0 sm:min-w-18"
-                  title={g ?? '全部'}
-                  variant={g === group ? 'secondary' : 'ghost'}
-                  onClick={() => updateUrlParams({ group: g, country: null })}
-                >
-                  <span className="block max-w-36 truncate">{g ?? '全部'}</span>
-                </Button>
-              ))}
-            </div>
-          )}
+          {!mobile && groupControls}
 
           <div
             className={`flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center ${
@@ -468,10 +502,11 @@ export default function StatusOverview({
           >
             <div className="flex min-w-0 items-center gap-2 sm:flex-initial">
               <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
-                <SearchField
+                <FilterSearch
                   label="搜索公开节点"
                   hideLabel
                   placeholder="搜索节点别名或地区"
+                  compactPlaceholder="节点别名或地区"
                   value={queryInput}
                   onValueChange={(val) => {
                     setQueryInput(val);
@@ -495,7 +530,9 @@ export default function StatusOverview({
                   size={15}
                   strokeWidth={1.75}
                   className={
-                    abnormalCount > 0 || abnormalOnly ? 'text-warning' : 'text-text-secondary'
+                    abnormalCount > 0 || abnormalOnly
+                      ? 'text-(--status-warning-text)'
+                      : 'text-text-secondary'
                   }
                   aria-hidden="true"
                 />
@@ -505,21 +542,45 @@ export default function StatusOverview({
               </Button>
             </div>
 
-            <div className="flex min-w-0 items-center gap-2 sm:shrink-0">
-              <div className="min-w-0 flex-1 sm:w-40 sm:flex-none">
-                <Select
-                  label="排序"
-                  hideLabel
-                  value={sort}
-                  onValueChange={(next) => updateUrlParams({ sort: next })}
-                  options={[
-                    { value: 'default', label: '默认顺序' },
-                    { value: 'name', label: '按名称' },
-                    { value: 'bandwidth', label: '带宽从高到低' },
-                    { value: 'expiry', label: '到期从近到远' },
-                  ]}
-                />
-              </div>
+            <div className="flex min-w-0 items-center justify-between gap-2 sm:shrink-0">
+              <MobileFilters
+                title="筛选与排序节点"
+                count={
+                  [group !== null, country !== null, sort !== 'default'].filter(Boolean).length
+                }
+                onReset={() => updateUrlParams({ group: null, country: null, sort: 'default' })}
+              >
+                {(inDrawer) => (
+                  <>
+                    <div className="min-w-0 flex-1 sm:w-40 sm:flex-none">
+                      <Select
+                        label="排序"
+                        hideLabel={!inDrawer}
+                        value={sort}
+                        onValueChange={(next) => updateUrlParams({ sort: next })}
+                        options={[
+                          { value: 'default', label: '默认顺序' },
+                          { value: 'name', label: '按名称' },
+                          { value: 'bandwidth', label: '带宽从高到低' },
+                          { value: 'expiry', label: '到期从近到远' },
+                        ]}
+                      />
+                    </div>
+                    {inDrawer && groupControls && (
+                      <div className="grid gap-2">
+                        <h3 className="text-(length:--text-sm) font-medium">公开分组</h3>
+                        {groupControls}
+                      </div>
+                    )}
+                    {inDrawer && countryControls && (
+                      <div className="grid gap-2">
+                        <h3 className="text-(length:--text-sm) font-medium">地区</h3>
+                        {countryControls}
+                      </div>
+                    )}
+                  </>
+                )}
+              </MobileFilters>
               <SegmentedControl
                 className="shrink-0"
                 label="公开状态视图"
@@ -535,30 +596,7 @@ export default function StatusOverview({
             </div>
           </div>
         </div>
-        {countries.size > 0 && (
-          <div
-            aria-label="地区筛选"
-            role="group"
-            className="flex items-center gap-1 overflow-x-auto rounded-(--radius-control) border border-border bg-surface p-1 sm:flex-wrap sm:gap-1.5 sm:px-2 sm:py-1.5"
-          >
-            {[...countries].map(([code, count]) => (
-              <Button
-                key={code}
-                size="sm"
-                className="shrink-0"
-                variant={country === code ? 'secondary' : 'ghost'}
-                aria-pressed={country === code}
-                onClick={() => updateUrlParams({ country: country === code ? null : code })}
-              >
-                <CountryFlag code={code} />
-                <span>{code || '未知地区'}</span>
-                <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs) tabular-nums">
-                  {count}
-                </small>
-              </Button>
-            ))}
-          </div>
-        )}
+        {!mobile && countryControls}
       </div>
       {nodes.length ? (
         view === 'table' ? (

@@ -6,11 +6,11 @@ import { type Account, listUsers } from '@/api/users';
 import { Avatar } from '@/components/arc/avatar/avatar';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { type LensItem, LensStrip } from '@/components/card-kit';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { usePageList } from '@/hooks/use-page-list';
@@ -231,7 +231,7 @@ export default function UsersPage() {
 
       <div className="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div className="w-full min-w-0 sm:max-w-72 sm:flex-1">
-          <SearchField
+          <FilterSearch
             hideLabel
             label="搜索团队成员"
             placeholder="搜索用户名或邮箱"

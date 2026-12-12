@@ -20,10 +20,11 @@ import {
 import { listAllNodes, type NodeListItem } from '@/api/nodes';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import DataTable, { type DataColumn } from '@/components/data-table';
+import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
@@ -564,36 +565,50 @@ export default function CertificatesPage() {
 
       {/* Filter & primary action bar */}
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
-        <div className="flex w-full min-w-0 flex-col items-start gap-3 sm:w-auto sm:flex-auto sm:basis-max sm:flex-row sm:flex-wrap sm:items-center">
+        <div className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:gap-3 sm:w-auto sm:flex-auto sm:basis-max sm:flex-row sm:flex-wrap sm:items-center">
           <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
-            <SearchField
+            <FilterSearch
               hideLabel
               label="搜索证书"
               placeholder="名称、覆盖域名、签发者或子目录"
+              compactPlaceholder="名称或域名"
               value={query}
               onValueChange={setQuery}
             />
           </div>
-          <SegmentedControl
-            label="按来源筛选"
-            value={sourceFilter}
-            onValueChange={(value) => setSourceFilter(value as SourceFilter)}
-            options={[
-              { value: 'all', label: '全部来源' },
-              { value: 'directory', label: '目录导入' },
-              { value: 'manual', label: '手动上传' },
-            ]}
-          />
-          <SegmentedControl
-            label="按状态筛选"
-            value={statusFilter}
-            onValueChange={(value) => setStatusFilter(value as StatusFilter)}
-            options={[
-              { value: 'all', label: '全部状态' },
-              { value: 'issue', label: '待部署或异常' },
-              { value: 'expiring', label: '临近到期' },
-            ]}
-          />
+          <MobileFilters
+            title="筛选证书"
+            count={Number(sourceFilter !== 'all') + Number(statusFilter !== 'all')}
+            onReset={() => urlPage.write(1, urlPage.pageSize, { source: null, status: null })}
+          >
+            {(inDrawer) => {
+              const FilterControl = inDrawer ? Select : SegmentedControl;
+              return (
+                <>
+                  <FilterControl
+                    label="按来源筛选"
+                    value={sourceFilter}
+                    onValueChange={(value) => setSourceFilter(value as SourceFilter)}
+                    options={[
+                      { value: 'all', label: '全部来源' },
+                      { value: 'directory', label: '目录导入' },
+                      { value: 'manual', label: '手动上传' },
+                    ]}
+                  />
+                  <FilterControl
+                    label="按状态筛选"
+                    value={statusFilter}
+                    onValueChange={(value) => setStatusFilter(value as StatusFilter)}
+                    options={[
+                      { value: 'all', label: '全部状态' },
+                      { value: 'issue', label: '待部署或异常' },
+                      { value: 'expiring', label: '临近到期' },
+                    ]}
+                  />
+                </>
+              );
+            }}
+          </MobileFilters>
         </div>
 
         <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">

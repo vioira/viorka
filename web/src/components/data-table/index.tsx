@@ -215,6 +215,7 @@ export default function DataTable<T extends Record<string, unknown>>({
         {loading ? `正在${showSkeleton ? '加载' : '刷新'}${caption}` : ''}
       </span>
       <SortableDataTable
+        mobileMode={columns.some((column) => column.mobileRole) ? 'card' : 'scroll'}
         {...props}
         columns={visibleColumns}
         caption={caption}

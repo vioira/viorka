@@ -5,6 +5,13 @@
 .changeSlot { display: inline-flex; flex: 0 0 auto; }
 .card p { margin: var(--space-4) 0 0; color: var(--text-muted); font-size: var(--text-sm); line-height: var(--leading-body); }
 @media (max-width: 380px) { .card { padding: var(--space-4); } .top { align-items: flex-start; flex-wrap: wrap; margin-bottom: var(--space-6); } }
+@media (width < 40rem) {
+  .card { padding: var(--space-3); gap: var(--space-2); }
+  .top { flex-wrap: wrap; align-items: center; gap: var(--space-1); margin-bottom: 0; }
+  .top small { padding: var(--space-1) var(--space-2); }
+  .top small, .top small span, .card p { font-size: var(--text-xs); }
+  .card p { margin-top: auto; color: var(--text-secondary); font-variant-numeric: tabular-nums; }
+}
 /* Text swaps: the outgoing copy is popped out of flow so the wrapper never holds both widths. */
 .swap, .swapBlock { position: relative; max-width: 100%; }
 .swap { display: inline-flex; overflow-x: clip; white-space: nowrap; vertical-align: top; }

@@ -16,6 +16,7 @@ import {
 import NodeInventory from '@/components/node-inventory';
 import Pagination from '@/components/pagination';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
+import { useActiveStrip } from '@/hooks/use-active-strip';
 import { useSharedClock } from '@/hooks/use-clock';
 import { type ListedNode, useNodes } from '@/hooks/use-nodes';
 import { useUrlPage } from '@/hooks/use-url-page';
@@ -212,21 +213,23 @@ export default function NodesPage() {
 
   const filtersDisabled = !data.loaded || data.nodes.length === 0;
   const allStatesSelected = filters.states.length === 0;
+  const quickFilters = useActiveStrip(data.loaded ? filters.states.join(',') || 'all' : '');
 
   return (
     <div className="min-w-0 space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div
           role="group"
+          ref={quickFilters}
           aria-label="节点状态快捷筛选"
-          className="flex w-full min-w-0 items-center gap-1 overflow-x-auto py-0.5 text-(length:--text-xs) md:w-auto md:max-w-full"
+          className="flex w-full min-w-0 items-center gap-1 overflow-x-auto overscroll-x-contain py-1 text-(length:--text-xs) md:w-auto md:max-w-full"
         >
           <button
             type="button"
             aria-pressed={allStatesSelected}
             disabled={!data.loaded}
             onClick={() => updateFilters({ ...filters, states: [] })}
-            className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1.5 tabular-nums transition-colors duration-(--duration-fast) ease-(--ease-standard) disabled:opacity-50 motion-reduce:transition-none ${
+            className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] max-md:min-h-10 px-2.5 py-1.5 tabular-nums transition-colors duration-(--duration-fast) ease-(--ease-standard) disabled:opacity-50 motion-reduce:transition-none ${
               allStatesSelected
                 ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
                 : 'border-transparent text-text-secondary hover:bg-surface-muted hover:text-foreground'
@@ -251,7 +254,7 @@ export default function NodesPage() {
                       states: singleSelected ? [] : [item.value],
                     })
                   }
-                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1.5 tabular-nums transition-colors duration-(--duration-fast) ease-(--ease-standard) disabled:opacity-50 motion-reduce:transition-none ${
+                  className={`inline-flex shrink-0 items-center gap-1.5 rounded-(--radius-control) border-[1px] max-md:min-h-10 px-2.5 py-1.5 tabular-nums transition-colors duration-(--duration-fast) ease-(--ease-standard) disabled:opacity-50 motion-reduce:transition-none ${
                     pressed
                       ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
                       : 'border-transparent text-text-secondary hover:bg-surface-muted hover:text-foreground'

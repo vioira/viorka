@@ -1,4 +1,4 @@
-import { Pause, Play } from 'lucide-react';
+import { ArrowUp, Pause, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
@@ -14,8 +14,7 @@ import {
   statusObservationRange,
 } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
-import { RefreshButton } from '@/components/refresh-button';
+import { ObservationControls, type ObservationFocus } from '@/components/observation-controls';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import MetricTrend from '@/views/nodes/components/MetricTrend';
 import { stamp, statusRangeLabels } from '../format';
@@ -29,11 +28,11 @@ const rangeOptions = [
   ...statusHistoryRanges.map((value) => ({ value, label: statusRangeLabels[value] })),
 ];
 
-const focusOptions = [
-  { value: 'all', label: '全部' },
-  { value: 'network', label: '网络与线路' },
-  { value: 'system', label: '系统资源' },
-];
+function jumpToSection(id: string) {
+  const section = document.getElementById(id);
+  section?.focus({ preventScroll: true });
+  section?.scrollIntoView({ block: 'start' });
+}
 
 export default function NodeStatusDetail({
   node,
@@ -65,7 +64,7 @@ export default function NodeStatusDetail({
 
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(true);
-  const [focus, setFocus] = useState<'all' | 'network' | 'system'>('all');
+  const [focus, setFocus] = useState<ObservationFocus>('all');
   const [historyCache, setHistoryCache] = useState<{
     nodeId: string;
     byRange: Partial<Record<StatusHistoryRange, StatusHistory>>;
@@ -145,7 +144,7 @@ export default function NodeStatusDetail({
     .filter((chart): chart is NonNullable<typeof chart> => Boolean(chart));
 
   return (
-    <div className="min-w-0 space-y-5">
+    <div className="min-w-0 space-y-3 sm:space-y-5">
       {!node.online && (
         <div
           role="status"
@@ -162,43 +161,46 @@ export default function NodeStatusDetail({
         cpuPoints={(live ? node.metric_trends : activeHistory?.charts)?.cpu?.points}
       />
 
+      <nav
+        aria-label="节点详情快捷导航"
+        className="sticky top-[env(safe-area-inset-top)] z-20 grid grid-cols-3 border-b border-border bg-background before:pointer-events-none before:fixed before:inset-x-0 before:top-0 before:h-[env(safe-area-inset-top)] before:bg-background sm:hidden"
+      >
+        <Button variant="ghost" className="px-1!" onClick={() => jumpToSection('status-overview')}>
+          <ArrowUp size={15} aria-hidden="true" />
+          节点概览
+        </Button>
+        <Button variant="ghost" className="px-1!" onClick={() => jumpToSection('status-traffic')}>
+          流量账期
+        </Button>
+        <Button
+          variant="ghost"
+          className="px-1!"
+          onClick={() => jumpToSection('status-observation')}
+        >
+          数据观测
+        </Button>
+      </nav>
+
       <DetailWorkspace showBilling={showBilling} node={node} rates={rates} now={now} />
 
-      <section aria-label="数据观测" aria-busy={!live && loading} className="space-y-4">
-        <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky md:top-3 md:z-20">
-          <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <h2 className="v-card-title">数据观测</h2>
-            <SegmentedControl
-              label="观测时间范围"
-              value={range}
-              onValueChange={(value) => {
-                if (value !== range) handleRangeChange(value);
-              }}
-              options={rangeOptions}
-            />
-            <span
-              className="text-(length:--text-xs) text-text-secondary tabular-nums"
-              role="status"
-            >
-              {live ? liveWindowText : historyWindowText}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <SegmentedControl
-              label="观测指标分组"
-              value={focus}
-              onValueChange={(value) => setFocus(value as 'all' | 'network' | 'system')}
-              options={focusOptions}
-            />
-            {!live && (
-              <RefreshButton
-                label="刷新历史"
-                loading={loading}
-                onClick={() => setRetry((value) => value + 1)}
-              />
-            )}
-          </div>
+      <section
+        id="status-observation"
+        tabIndex={-1}
+        aria-label="数据观测"
+        aria-busy={!live && loading}
+        className="scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] space-y-4"
+      >
+        <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky max-lg:[@media(height<30rem)]:static md:top-3 md:z-20">
+          <ObservationControls
+            range={range}
+            options={rangeOptions}
+            onRangeChange={handleRangeChange}
+            focus={focus}
+            onFocusChange={setFocus}
+            windowText={live ? liveWindowText : historyWindowText}
+            loading={loading}
+            onRefresh={() => setRetry((value) => value + 1)}
+          />
         </div>
 
         {focus !== 'system' && (
@@ -238,7 +240,7 @@ export default function NodeStatusDetail({
           </div>
 
           <div
-            className={`grid min-w-0 grid-cols-1 gap-4 ${focus === 'all' ? 'lg:grid-cols-2' : ''}`}
+            className={`grid min-w-0 grid-cols-1 gap-4 ${focus === 'all' ? 'md:grid-cols-2' : ''}`}
           >
             {focus !== 'system' && networkChart && (
               <MetricTrend
@@ -259,7 +261,7 @@ export default function NodeStatusDetail({
           </div>
 
           {focus !== 'network' && (
-            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-3">
+            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
               {systemCharts.map((chart) => (
                 <MetricTrend
                   key={chart.key}

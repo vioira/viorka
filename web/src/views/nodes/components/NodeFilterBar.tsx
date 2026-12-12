@@ -11,6 +11,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { CountryFlag } from '@/components/country-flag';
+import { FilterSearch } from '@/components/mobile-filters';
 import {
   type BillingFilter,
   clearNodeFilters,
@@ -245,14 +246,15 @@ export default function NodeFilterBar({
       aria-label="筛选条件"
       className="space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-3 sm:p-4"
     >
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="w-full min-w-0 lg:w-auto lg:min-w-48 lg:flex-1">
-          <SearchField
+      <div className="flex flex-wrap items-center gap-2 max-md:grid max-md:grid-cols-[auto_minmax(0,1fr)]">
+        <div className="w-full min-w-0 max-md:col-span-full lg:w-auto lg:min-w-48 lg:flex-1">
+          <FilterSearch
             ref={searchRef}
             hideLabel
             disabled={disabled}
             label="搜索节点"
-            placeholder="节点名称、ID、IP、地区或分组标签（按 / 聚焦）"
+            placeholder="搜索名称、ID、IP、地区或标签"
+            compactPlaceholder="名称、IP、地区或标签"
             value={localQuery}
             onValueChange={setLocalQuery}
           />
@@ -468,9 +470,18 @@ export default function NodeFilterBar({
         <div className="md:hidden">
           <Drawer open={mobileOpen} onOpenChange={setMobileOpen}>
             <DrawerTrigger asChild>
-              <Button variant="secondary" disabled={disabled}>
+              <Button
+                variant="secondary"
+                aria-label={
+                  mobileCount ? `筛选与排序节点，已选 ${mobileCount} 项` : '筛选与排序节点'
+                }
+                disabled={disabled}
+                className="max-md:px-3!"
+              >
                 <ListFilter size={16} aria-hidden="true" />
-                <span>筛选与排序</span>
+                <span>
+                  筛选<span className="max-[420px]:sr-only">与排序</span>
+                </span>
                 {mobileCount > 0 && (
                   <Badge tone="info" pill>
                     {mobileCount}
@@ -605,8 +616,9 @@ export default function NodeFilterBar({
           </Drawer>
         </div>
 
-        <div className="ml-auto shrink-0">
+        <div className="ml-auto min-w-0 max-md:max-w-full max-md:text-right">
           <SegmentedControl
+            className="max-md:align-middle max-md:[&_button]:min-w-11! max-md:[&_button]:px-2!"
             label="视图模式"
             value={filters.view}
             onValueChange={(value) => onChange({ ...filters, view: value as NodeViewMode })}
@@ -628,7 +640,7 @@ export default function NodeFilterBar({
                   type="button"
                   onClick={chip.onRemove}
                   aria-label={`移除 ${chip.label}`}
-                  className="rounded p-0.5 text-text-muted hover:text-foreground"
+                  className="inline-grid place-items-center rounded p-0.5 text-text-secondary hover:text-foreground max-md:size-8"
                 >
                   <X size={13} aria-hidden="true" />
                 </button>
@@ -661,7 +673,7 @@ function OptionChip({
       type="button"
       aria-pressed={selected}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-2.5 py-1 text-(length:--text-xs) tabular-nums ${
+      className={`inline-flex max-w-full items-center gap-1.5 wrap-anywhere rounded-(--radius-control) border-[1px] px-2.5 py-1 max-md:min-h-10 text-(length:--text-xs) tabular-nums ${
         selected
           ? 'border-(--table-row-selected-border) bg-(--accent-subtle) font-medium text-foreground'
           : 'border-border bg-surface text-text-secondary hover:bg-surface-muted hover:text-foreground'

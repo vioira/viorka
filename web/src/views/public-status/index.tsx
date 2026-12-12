@@ -1,4 +1,4 @@
-import { ArrowLeft, Check, Clock, Copy, LayoutGrid, RefreshCw } from 'lucide-react';
+import { ArrowLeft, Check, Clock, Copy, Gauge, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
@@ -52,9 +52,19 @@ function PanelEntryLink() {
       aria-label="进入控制台"
       className="inline-flex size-(--control-height-md) shrink-0 items-center justify-center gap-2 rounded-(--radius-control) border border-border bg-(--button-secondary-background) text-(length:--text-sm) font-medium text-foreground transition-colors duration-(--duration-fast) ease-(--ease-standard) hover:border-(--border-strong) hover:bg-(--surface-muted) active:border-(--accent) active:bg-(--accent-subtle) motion-reduce:transition-none sm:w-auto sm:px-3.5"
     >
-      <LayoutGrid size={16} strokeWidth={1.75} aria-hidden="true" />
+      <Gauge size={16} strokeWidth={1.75} aria-hidden="true" />
       <span className="sr-only sm:not-sr-only sm:whitespace-nowrap">控制台</span>
     </Link>
+  );
+}
+
+function StatusActions({ loading, refresh }: { loading: boolean; refresh: () => void }) {
+  return (
+    <>
+      <AppearanceSwitch />
+      <RefreshStatusButton loading={loading} onClick={refresh} />
+      <PanelEntryLink />
+    </>
   );
 }
 
@@ -87,28 +97,13 @@ function CopyStatusLinkButton() {
 }
 
 function StreamStatusIndicator({ live, connected }: { live: boolean; connected: boolean }) {
-  const label = live ? (connected ? '实时推送已连接' : '实时推送未连接') : '静态快照';
+  const label = live ? (connected ? '已连接' : '未连接') : '静态快照';
   const active = live && connected;
 
   return (
-    <>
-      <Tooltip content={label} openOnClick>
-        <button
-          type="button"
-          aria-label={label}
-          title={label}
-          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full sm:hidden"
-        >
-          <span
-            aria-hidden="true"
-            className={`size-2 rounded-full ${active ? 'bg-success' : 'bg-text-muted'}`}
-          />
-        </button>
-      </Tooltip>
-      <Badge tone={active ? 'success' : 'neutral'} dot className="hidden! sm:inline-flex!">
-        {label}
-      </Badge>
-    </>
+    <Badge tone={active ? 'success' : 'neutral'} dot>
+      {label}
+    </Badge>
   );
 }
 
@@ -182,6 +177,11 @@ function StatusView({ nodeId }: { nodeId?: string }) {
   const [now, setNow] = useState(() => Date.now());
   const [streamConnected, setStreamConnected] = useState(false);
   const [, error] = useToastFeedback('error', 'status-page');
+
+  function refreshStatus() {
+    error('');
+    setGeneration((value) => value + 1);
+  }
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: The refresh counter restarts the request and cancels its predecessor.
   useEffect(() => {
@@ -308,104 +308,99 @@ function StatusView({ nodeId }: { nodeId?: string }) {
 
   return (
     <main
-      className={`mx-auto min-h-screen ${nodeId ? 'max-w-[88rem]' : 'max-w-[112rem]'} space-y-4 bg-background px-3 py-4 text-foreground sm:space-y-5 sm:px-6 sm:py-6 lg:px-8`}
+      className={`mx-auto min-h-svh ${nodeId ? 'max-w-[88rem]' : 'max-w-[112rem]'} space-y-3 bg-background px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] text-foreground sm:space-y-5 sm:px-6 sm:py-6 lg:px-8`}
     >
-      <header className="space-y-3">
+      <header
+        id="status-overview"
+        tabIndex={-1}
+        className="scroll-mt-[max(1rem,env(safe-area-inset-top))] space-y-2 sm:space-y-3"
+      >
         {nodeId ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
               <Link
                 to={backTo}
                 aria-label="返回全部节点"
-                className="order-1 inline-flex min-h-(--control-height-md) shrink-0 items-center justify-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-foreground max-[399px]:size-(--control-height-md) max-[399px]:px-0"
+                className="order-1 inline-flex min-h-(--control-height-md) shrink-0 items-center justify-center gap-1.5 rounded-(--radius-control) border border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-(--duration-fast) hover:bg-surface-muted hover:text-foreground max-sm:size-(--control-height-md) max-sm:px-0"
               >
                 <ArrowLeft size={15} aria-hidden="true" />
-                <span className="max-[399px]:sr-only">全部节点</span>
+                <span className="max-sm:sr-only">全部节点</span>
               </Link>
 
               {page && selected && (
-                <div className="order-3 w-full min-w-0 sm:order-2 sm:mr-auto sm:w-auto">
+                <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:min-w-60 sm:flex-1">
                   <PublicNodeSwitcher key={selected.id} current={selected} />
                 </div>
               )}
 
-              <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3">
-                {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
+              <div className="order-2 ml-auto flex shrink-0 items-center gap-2 sm:order-3">
                 {selected && <CopyStatusLinkButton />}
-                <AppearanceSwitch />
-                <RefreshStatusButton
-                  loading={loading}
-                  onClick={() => setGeneration((v) => v + 1)}
-                />
-                <PanelEntryLink />
+                <StatusActions loading={loading} refresh={refreshStatus} />
               </div>
             </div>
 
-            <div className="flex flex-wrap items-start justify-between gap-3">
-              <div className="min-w-0 space-y-2">
-                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                  {selected && <CountryFlag code={selected.country} standalone />}
-                  <h1 className="min-w-0 wrap-anywhere font-title text-(length:--text-xl) font-medium tracking-tight sm:text-(length:--text-2xl)">
-                    {selected?.alias ?? '节点详情'}
-                  </h1>
-                  {selected && (
-                    <Badge tone={selected.online ? 'success' : 'danger'} dot>
-                      {selected.online ? '在线' : '离线'}
+            <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-2 gap-y-1 sm:gap-y-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                {selected && (
+                  <CountryFlag code={selected.country} standalone className="max-sm:hidden!" />
+                )}
+                <h1
+                  className={`min-w-0 wrap-anywhere font-title text-(length:--text-xl) font-medium tracking-tight sm:text-(length:--text-2xl) ${selected ? 'max-sm:sr-only' : ''}`}
+                >
+                  {selected?.alias ?? '节点详情'}
+                </h1>
+                {selected && (
+                  <Badge tone={selected.online ? 'success' : 'danger'} dot>
+                    {selected.online ? '在线' : '离线'}
+                  </Badge>
+                )}
+                {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
+              </div>
+              {selected && <SampleFreshnessPopover node={selected} now={now} />}
+
+              {selected && (
+                <div className="col-span-full flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-(length:--text-xs) text-text-secondary">
+                  <span className="min-w-0 wrap-anywhere">{statusRegion(selected)}</span>
+                  {selected.kind && <span>{statusNodeKind(selected.kind)}</span>}
+                  {selected.ipv4 && (
+                    <Badge
+                      tone="success"
+                      outline
+                      size="sm"
+                      title={selected.ip_at ? stamp(selected.ip_at) : undefined}
+                    >
+                      IPv4
                     </Badge>
                   )}
+                  {selected.ipv6 && (
+                    <Badge
+                      tone="success"
+                      outline
+                      size="sm"
+                      title={selected.ip_at ? stamp(selected.ip_at) : undefined}
+                    >
+                      IPv6
+                    </Badge>
+                  )}
+                  <span className="inline-flex min-w-0 items-center gap-1.5 wrap-anywhere">
+                    <NodeOSLabel os={selected.os} />
+                    {selected.arch && <span className="shrink-0">({selected.arch})</span>}
+                  </span>
+                  {selected.group && (
+                    <Badge
+                      className="max-w-full whitespace-normal! leading-normal!"
+                      title={selected.group}
+                    >
+                      {selected.group}
+                    </Badge>
+                  )}
+                  {uniqueTags.map((label) => (
+                    <Badge key={label} outline className="max-w-full" title={label}>
+                      <span className="whitespace-normal wrap-anywhere">{label}</span>
+                    </Badge>
+                  ))}
                 </div>
-
-                {selected && (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Badge tone="neutral" outline>
-                      {statusRegion(selected)}
-                    </Badge>
-                    {selected.kind && (
-                      <Badge tone="neutral" outline>
-                        {statusNodeKind(selected.kind)}
-                      </Badge>
-                    )}
-                    {selected.ipv4 && (
-                      <Badge
-                        tone="success"
-                        outline
-                        size="sm"
-                        title={selected.ip_at ? stamp(selected.ip_at) : undefined}
-                      >
-                        IPv4
-                      </Badge>
-                    )}
-                    {selected.ipv6 && (
-                      <Badge
-                        tone="success"
-                        outline
-                        size="sm"
-                        title={selected.ip_at ? stamp(selected.ip_at) : undefined}
-                      >
-                        IPv6
-                      </Badge>
-                    )}
-                    <Badge tone="neutral" outline>
-                      <span className="inline-flex items-center gap-1.5">
-                        <NodeOSLabel os={selected.os} />
-                        {selected.arch && <span>({selected.arch})</span>}
-                      </span>
-                    </Badge>
-                    {selected.group && (
-                      <Badge className="max-w-full" title={selected.group}>
-                        {selected.group}
-                      </Badge>
-                    )}
-                    {uniqueTags.map((label) => (
-                      <Badge key={label} outline className="max-w-full" title={label}>
-                        <span className="whitespace-normal wrap-anywhere">{label}</span>
-                      </Badge>
-                    ))}
-                  </div>
-                )}
-              </div>
-
-              {selected && <SampleFreshnessPopover node={selected} now={now} />}
+              )}
             </div>
           </>
         ) : (
@@ -425,9 +420,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
 
             <div className="flex shrink-0 items-center gap-2">
               {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
-              <AppearanceSwitch />
-              <RefreshStatusButton loading={loading} onClick={() => setGeneration((v) => v + 1)} />
-              <PanelEntryLink />
+              <StatusActions loading={loading} refresh={refreshStatus} />
             </div>
           </div>
         )}
@@ -483,7 +476,15 @@ function StatusView({ nodeId }: { nodeId?: string }) {
         </section>
       ) : (
         <section className="v-card">
-          <EmptyStates variant="unknown" title="节点状态尚未读取" />
+          <EmptyStates
+            variant="unknown"
+            title="节点状态尚未读取"
+            action={
+              <Button type="button" variant="secondary" onClick={refreshStatus}>
+                重新读取状态
+              </Button>
+            }
+          />
         </section>
       )}
     </main>

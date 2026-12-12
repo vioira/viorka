@@ -1,6 +1,6 @@
 .trigger > span:first-child { display: grid; place-items: center; }
 .badge { position: absolute; top: -6px; right: -6px; display: grid; min-width: 20px; height: 20px; padding: 0 5px; place-items: center; overflow: hidden; border: 2px solid var(--surface); border-radius: var(--radius-pill); background: var(--foreground); color: var(--background); font-size: var(--text-xs); font-weight: 500; line-height: 1; font-variant-numeric: tabular-nums; }
-.panel { z-index: 90; display: flex; flex-direction: column; width: min(424px, calc(100vw - 24px)); max-height: min(590px, calc(100vh - 24px)); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); color: var(--foreground); box-shadow: var(--shadow-floating); font-family: var(--font-body); letter-spacing: var(--tracking-body); transform-origin: var(--radix-popover-content-transform-origin); }
+.panel { z-index: 90; display: flex; flex-direction: column; width: min(424px, calc(100vw - 24px)); max-height: min(590px, calc(100dvh - 24px), var(--radix-popover-content-available-height, 100dvh)); overflow: hidden; border: 1px solid var(--border); border-radius: var(--radius-panel); background: var(--surface-raised); color: var(--foreground); box-shadow: var(--shadow-floating); font-family: var(--font-body); letter-spacing: var(--tracking-body); transform-origin: var(--radix-popover-content-transform-origin); }
 /* The panel grows out of the bell: it starts a few pixels toward the trigger on whichever side Radix placed it, and leaves faster than it arrives. */
 .panel { --panel-x: 0px; --panel-y: -6px; }
 .panel[data-side="top"] { --panel-y: 6px; }
@@ -73,6 +73,16 @@
 @keyframes panel-close { to { opacity: 0; transform: translate(calc(var(--panel-x) / 2), calc(var(--panel-y) / 2)) scale(.98); } }
 @keyframes item-in { from { opacity: 0; transform: translateY(4px); } }
 @media (max-width: 380px) { .header { padding: 20px 16px 16px; } .heading h2 { font-size: var(--text-lg); } .toolbar { align-items: flex-start; padding: 0 12px 12px; } .list { padding: 8px 5px; } .item { padding-inline: 7px; } .itemMain { gap: 7px; } .details { padding-left: 43px; } .itemActions { gap: 5px; } .itemActions button { padding-inline: 7px; } .markAll span { display: none; } .footer { padding-inline: 16px; } }
+@media (width < 64rem), (pointer: coarse) {
+  .close { width: 40px; height: 40px; margin: -6px -6px 0 0; }
+  .viewSwitch button, .markAll, .footer button { min-height: 40px; }
+}
+@media (height < 30rem) {
+  .header { padding: 12px 16px 8px; }
+  .toolbar { padding-bottom: 8px; }
+  .empty { min-height: 0; padding-block: 8px; }
+  .footer { padding-block: 4px; }
+}
 @media (prefers-reduced-motion: reduce) { .panel[data-state], .close, .viewSwitch button, .markAll, .item, .itemActions button, .footer button { animation: none; transition-duration: 0ms; } .close:active, .markAll:active, .itemActions button:active, .footer button:active { transform: none; } }
 
 .panel button:disabled { opacity: 0.5; cursor: wait; }

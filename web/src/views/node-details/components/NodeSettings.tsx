@@ -21,6 +21,7 @@ import type { useCategoryCatalog } from '@/components/node-classification';
 import { RefreshButton } from '@/components/refresh-button';
 import { type TCPProbeRow, tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
+import { useActiveStrip } from '@/hooks/use-active-strip';
 import NodeDangerZone from '@/views/nodes/components/NodeDangerZone';
 import TrafficCalibration from '@/views/nodes/components/TrafficCalibration';
 import TrafficSettingsFields, {
@@ -130,6 +131,7 @@ export default function NodeSettings({
   useEffect(() => {
     setSection(initialSection === 'security' && !admin ? 'general' : initialSection);
   }, [initialSection, admin]);
+  const categories = useActiveStrip(section);
   function selectSection(next: SettingsSectionId) {
     const resolved = next === 'security' && !admin ? 'general' : next;
     setSection(resolved);
@@ -539,6 +541,7 @@ export default function NodeSettings({
     ...(admin ? [{ id: 'security' as const, label: '凭据与安全' }] : []),
   ];
 
+  const revisions = `期望 Rev ${desired?.revision ?? '--'}，运行 Rev ${applied?.revision ?? '--'}`;
   const syncMeta =
     syncState === 'applied'
       ? {
@@ -550,14 +553,14 @@ export default function NodeSettings({
       : syncState === 'pending'
         ? {
             dotClass: 'bg-warning',
-            title: `等待 Agent 确认应用（期望 Rev ${desired?.revision ?? '--'}，运行 Rev ${applied?.revision ?? '--'}）`,
+            title: '等待 Agent 确认应用',
             badgeTone: 'warning' as const,
             badgeText: '同步中',
           }
         : syncState === 'failed'
           ? {
               dotClass: 'bg-danger',
-              title: `Agent 应用配置失败（期望 Rev ${desired?.revision ?? '--'}，运行 Rev ${applied?.revision ?? '--'}）`,
+              title: 'Agent 应用配置失败',
               badgeTone: 'danger' as const,
               badgeText: '应用失败',
             }
@@ -574,10 +577,13 @@ export default function NodeSettings({
       {/* Sub-navigation: Horizontal pills on mobile, Sticky vertical rail on desktop */}
       <aside
         aria-label="设置分类"
-        className="min-w-0 md:sticky md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] lg:top-[4.5rem]"
+        className="min-w-0 md:sticky max-lg:[@media(height<30rem)]:static md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] lg:top-[4.5rem]"
       >
         {/* Mobile Horizontal Pill Bar */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 md:hidden">
+        <div
+          ref={categories}
+          className="flex items-center gap-1.5 overflow-x-auto overscroll-x-contain py-1 md:hidden"
+        >
           {mobileNavItems.map((item) => {
             const selected = section === item.id;
             const dirty = isSectionDirty(item.id);
@@ -587,7 +593,7 @@ export default function NodeSettings({
                 type="button"
                 aria-current={selected ? 'page' : undefined}
                 onClick={() => selectSection(item.id)}
-                className={`inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) font-medium transition-colors ${
+                className={`inline-flex min-h-10 shrink-0 items-center gap-1.5 whitespace-nowrap rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) font-medium transition-colors ${
                   selected
                     ? 'border-accent bg-(--nav-selected) text-foreground'
                     : 'border-border bg-surface text-text-secondary hover:text-foreground'
@@ -674,15 +680,23 @@ export default function NodeSettings({
             aria-label="同步状态与版本"
             className="space-y-2 rounded-(--radius-surface) border-[1px] border-border bg-surface px-4 py-3"
           >
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-                <span className={`size-2 shrink-0 rounded-full ${syncMeta.dotClass}`} />
-                <span className="text-(length:--text-sm) font-medium text-foreground tabular-nums">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex min-w-0 items-start gap-2">
+                <span
+                  aria-hidden="true"
+                  className={`mt-1.5 size-2 shrink-0 rounded-full ${syncMeta.dotClass}`}
+                />
+                <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-(length:--text-sm) font-medium">
                   {syncMeta.title}
-                </span>
-                <Badge tone={syncMeta.badgeTone} size="sm" pill className="tabular-nums">
-                  {syncMeta.badgeText}
-                </Badge>
+                  <Badge tone={syncMeta.badgeTone} size="sm" pill className="tabular-nums">
+                    {syncMeta.badgeText}
+                  </Badge>
+                  {(syncState === 'pending' || syncState === 'failed') && (
+                    <span className="w-full text-(length:--text-xs) font-normal text-text-secondary tabular-nums">
+                      {revisions}
+                    </span>
+                  )}
+                </div>
               </div>
               <RefreshButton
                 label="重新读取监控设置"
@@ -694,7 +708,7 @@ export default function NodeSettings({
               />
             </div>
             {syncState === 'failed' && (
-              <p className="pl-4.5 text-(length:--text-xs) text-danger">
+              <p className="pl-4 text-(length:--text-xs) text-(--status-negative-text)">
                 {status?.result?.error_code === 'persist_failed'
                   ? '请检查节点状态目录权限和磁盘空间。'
                   : '请核对 公网探测目标、网卡名称及 Agent 版本是否支持面板下发目标。'}
@@ -821,8 +835,9 @@ export default function NodeSettings({
                 </div>
 
                 <div className="space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 sm:px-5">
-                  <fieldset disabled={formDisabled} className="max-w-full overflow-x-auto">
+                  <fieldset disabled={formDisabled} className="min-w-0 max-w-full">
                     <SegmentedControl
+                      className="max-sm:[&_button]:min-w-11! max-sm:[&_button]:px-2!"
                       label="节点运行日志等级"
                       options={logLevelOptions}
                       value={values.log_level}
@@ -855,7 +870,7 @@ export default function NodeSettings({
         {active && admin && dirtySections.length > 0 && (
           <aside
             aria-label="未保存设置提示"
-            className="sticky bottom-[calc(var(--mobile-dock-offset,0px)+1rem)] z-10 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating) lg:bottom-4"
+            className="sticky max-lg:[@media(height<30rem)]:static bottom-[calc(var(--mobile-dock-offset,0px)+1rem)] z-10 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating) lg:bottom-4"
           >
             <div className="flex min-w-0 items-center gap-2.5">
               <span className="size-2 shrink-0 rounded-full bg-warning" />

@@ -161,7 +161,7 @@ function SkeletonRows<T>({ columns, mobileRoles, numeric, selectable }: { column
   ));
 }
 
-export function SortableDataTable<T extends Record<string, unknown>>({ rows, columns, rowKey, caption = "Data table", emptyMessage = "No rows to show", emptyContent, busy, showSkeleton, minWidth, stickyFirstColumn, mobileMode = "scroll", defaultSort, onSortChange, selectable = false, onRowClick: onRowClickProp, selectedKeys, defaultSelectedKeys, onSelectionChange, itemName = { one: "row", other: "rows" } }: SortableDataTableProps<T>) {
+export function SortableDataTable<T extends Record<string, unknown>>({ rows, columns, rowKey, caption = "Data table", emptyMessage = "No rows to show", emptyContent, busy, showSkeleton, minWidth, stickyFirstColumn, mobileMode = "scroll", defaultSort, onSortChange, selectable = false, onRowClick: onRowClickProp, selectedKeys, defaultSelectedKeys, onSelectionChange, itemName = { one: "条", other: "条" } }: SortableDataTableProps<T>) {
   const reduced = useReducedMotion() ?? false;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -255,7 +255,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
   }, [reduced, sort?.key, widths]);
 
   const shownCount = selectedCount || keys.length;
-  const noun = selectedCount ? "selected" : keys.length === 1 ? itemName.one : itemName.other;
+  const noun = selectedCount ? "项已选" : keys.length === 1 ? itemName.one : itemName.other;
   const [lastCount, setLastCount] = useState(shownCount);
   const [countDirection, setCountDirection] = useState(1);
   if (shownCount !== lastCount) { setLastCount(shownCount); setCountDirection(shownCount > lastCount ? 1 : -1); }
@@ -271,7 +271,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
     const list = keys.filter(key => next.has(key));
     if (selectedKeys === undefined) setInternalSelection(list);
     onSelectionChange?.(list);
-    setAnnouncement(list.length ? `${list.length} of ${keys.length} selected` : "Selection cleared");
+    setAnnouncement(list.length ? `本页 ${keys.length} 项，已选 ${list.length} 项` : "已取消选择");
   }
 
   function toggleRow(key: string, extend: boolean) {
@@ -349,7 +349,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
           })}
         </colgroup>
         <thead role="rowgroup"><tr role="row">
-          {selectable ? <th scope="col" role="columnheader" className={styles.selectCell}><SelectBox inputRef={selectAllRef} checked={allSelected} mixed={selectedCount > 0 && !allSelected} disabled={!hasRows} label="Select all rows" nav="head" reduced={reduced} onToggle={() => commit(allSelected ? new Set() : new Set(keys))} /></th> : null}
+          {selectable ? <th scope="col" role="columnheader" className={styles.selectCell}><SelectBox inputRef={selectAllRef} checked={allSelected} mixed={selectedCount > 0 && !allSelected} disabled={!hasRows} label="全选本页" nav="head" reduced={reduced} onToggle={() => commit(allSelected ? new Set() : new Set(keys))} /></th> : null}
           {columns.map((column, index) => {
             const active = sort?.key === column.key;
             const sortable = column.sortable !== false;
@@ -364,7 +364,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
           const key = keys[index]!;
           const selected = selectable && selection.has(key);
           return <motion.tr key={key} role="row" layout={animateRows ? "position" : false} layoutDependency={animateRows ? order : undefined} transition={motionTokens.spring.smooth} data-selected={selected || undefined} onClick={event => handleRowClick(event, row, key)} onMouseDown={event => { if (selectable && event.shiftKey && (!onRowClickProp || (event.target as HTMLElement).closest("[data-select-cell]"))) event.preventDefault(); }}>
-            {selectable ? <td role="cell" data-select-cell="" className={styles.selectCell}><SelectBox checked={selected} label={`Select ${String(row[columns[0]?.key as string] ?? key)}`} nav="row" reduced={reduced} onToggle={extend => toggleRow(key, extend)} /></td> : null}
+            {selectable ? <td role="cell" data-select-cell="" className={styles.selectCell}><SelectBox checked={selected} label={`选择 ${String(row[columns[0]?.key as string] ?? key)}`} nav="row" reduced={reduced} onToggle={extend => toggleRow(key, extend)} /></td> : null}
             {columns.map((column, columnIndex) => <td key={column.key} role="cell" data-label={column.label} data-primary={columnIndex === 0 || undefined} data-mobile-role={mobileRoles[columnIndex]} data-sorted={sort?.key === column.key || undefined} data-numeric={numeric.has(column.key) || undefined}>{column.render ? column.render(row[column.key], row) : String(row[column.key] ?? "–")}</td>)}
           </motion.tr>;
         }) : showSkeleton ? <SkeletonRows columns={columns} mobileRoles={mobileRoles} numeric={numeric} selectable={selectable} /> : (
@@ -382,7 +382,7 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
         <Swap className={styles.number} value={String(shownCount)} direction={countDirection} reduced={reduced} />
         <Swap value={noun} direction={selectedCount ? 1 : -1} reduced={reduced} />
       </span>
-      <AnimatePresence initial={false}>{selectedCount ? <motion.button key="clear" type="button" className={styles.clear} data-clear="" onClick={clearSelection} initial={reduced ? { opacity: 0 } : { opacity: 0, scale: .96, filter: blur(motionTokens.blur.soft) }} animate={{ opacity: 1, scale: 1, filter: blur(0) }} exit={reduced ? { opacity: 0, transition: instant } : { opacity: 0, scale: .98, filter: blur(motionTokens.blur.subtle), transition: leave }} transition={reduced ? instant : enter} whileTap={reduced ? undefined : { scale: .97, transition: { duration: motionTokens.duration.instant } }}>Clear selection</motion.button> : null}</AnimatePresence>
+      <AnimatePresence initial={false}>{selectedCount ? <motion.button key="clear" type="button" className={styles.clear} data-clear="" onClick={clearSelection} initial={reduced ? { opacity: 0 } : { opacity: 0, scale: .96, filter: blur(motionTokens.blur.soft) }} animate={{ opacity: 1, scale: 1, filter: blur(0) }} exit={reduced ? { opacity: 0, transition: instant } : { opacity: 0, scale: .98, filter: blur(motionTokens.blur.subtle), transition: leave }} transition={reduced ? instant : enter} whileTap={reduced ? undefined : { scale: .97, transition: { duration: motionTokens.duration.instant } }}>取消选择</motion.button> : null}</AnimatePresence>
     </div> : null}
     <p className={styles.srOnly} role="status">{announcement}</p>
   </div>;

@@ -144,10 +144,10 @@ function MemberPortalView({ token }: { token?: string }) {
     : '';
 
   return (
-    <main className="mx-auto min-h-svh max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">
-      <header className="flex flex-wrap items-start justify-between gap-4">
-        <div className="min-w-0 space-y-1.5">
-          <div className="flex flex-wrap items-center gap-2.5">
+    <main className="mx-auto min-h-svh max-w-5xl space-y-4 px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[calc(1rem+env(safe-area-inset-bottom))] sm:space-y-6 sm:px-6 sm:py-8">
+      <header className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 sm:flex sm:items-start sm:justify-between sm:gap-4">
+        <div className="min-w-0 max-sm:contents sm:space-y-1.5">
+          <div className="flex min-w-0 items-center gap-2">
             <img
               src="/image/viorka.svg"
               alt=""
@@ -155,9 +155,12 @@ function MemberPortalView({ token }: { token?: string }) {
               height={28}
               className="h-7 w-7 shrink-0"
             />
-            <h1 className="font-title text-(length:--text-2xl) font-medium tracking-tight text-foreground">
+            <h1 className="min-w-0 wrap-anywhere font-title text-(length:--text-lg) sm:text-(length:--text-2xl) font-medium tracking-tight text-foreground">
               {data?.subscription?.name || '我的服务'}
             </h1>
+          </div>
+
+          <div className="col-span-full row-start-2 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary empty:hidden">
             {statusSummary && (
               <Badge dot tone={statusSummary.healthBadge.tone}>
                 <span className="text-foreground">{statusSummary.healthBadge.label}</span>
@@ -168,37 +171,36 @@ function MemberPortalView({ token }: { token?: string }) {
                 链接不可用
               </Badge>
             )}
+            {data && (
+              <>
+                <span className="break-all">账号 {data.username}</span>
+                {statusSummary && statusSummary.totalCount > 0 && (
+                  <>
+                    <span className="text-text-muted" aria-hidden="true">
+                      /
+                    </span>
+                    <span>
+                      可用服务 {statusSummary.availableCount} / {statusSummary.totalCount}
+                    </span>
+                  </>
+                )}
+                {lastAccess && (
+                  <>
+                    <span className="text-text-muted" aria-hidden="true">
+                      /
+                    </span>
+                    <span>
+                      最近拉取 {formatPortalTime(lastAccess.at)}
+                      {lastAccessFormat ? ` (${lastAccessFormat})` : ''}
+                    </span>
+                  </>
+                )}
+              </>
+            )}
           </div>
-
-          {data && (
-            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary">
-              <span className="break-all">账号 {data.username}</span>
-              {statusSummary && statusSummary.totalCount > 0 && (
-                <>
-                  <span className="text-text-muted" aria-hidden="true">
-                    /
-                  </span>
-                  <span>
-                    可用服务 {statusSummary.availableCount} / {statusSummary.totalCount}
-                  </span>
-                </>
-              )}
-              {lastAccess && (
-                <>
-                  <span className="text-text-muted" aria-hidden="true">
-                    /
-                  </span>
-                  <span>
-                    最近拉取 {formatPortalTime(lastAccess.at)}
-                    {lastAccessFormat ? ` (${lastAccessFormat})` : ''}
-                  </span>
-                </>
-              )}
-            </div>
-          )}
         </div>
 
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
+        <div className="col-start-2 row-start-1 flex shrink-0 items-center gap-2">
           <AppearanceSwitch />
           {token && <RefreshButton label="刷新状态" loading={loading} onClick={refresh} />}
         </div>
@@ -277,7 +279,7 @@ function MemberPortalView({ token }: { token?: string }) {
             </div>
           )}
 
-          <div className="grid items-stretch gap-6 lg:grid-cols-12">
+          <div className="grid min-w-0 items-stretch gap-4 sm:gap-6 lg:grid-cols-12">
             <SubscriptionImportCard
               data={data}
               availability={availability}

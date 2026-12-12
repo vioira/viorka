@@ -5,11 +5,11 @@ import { type AuditQueryFilters, type AuditRecord, listAuditLogs } from '@/api/a
 import type { Session } from '@/api/auth';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
+import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -89,10 +89,16 @@ export default function AuditLogsPage() {
   const [urlWindow, setUrlWindow] = useQueryChoice<AuditWindow>('window', 'all', AUDIT_WINDOWS, [
     'pageIndex',
   ]);
-  const [searchInput, setSearchInput, urlQ] = useDebouncedSearchParam('q', 200, ['pageIndex']);
-  const [actorInput, setActorInput, urlActor] = useDebouncedSearchParam('actor', 200, [
-    'pageIndex',
-  ]);
+  const [searchInput, setSearchInput, urlQ, discardSearchDraft] = useDebouncedSearchParam(
+    'q',
+    200,
+    ['pageIndex'],
+  );
+  const [actorInput, setActorInput, urlActor, discardActorDraft] = useDebouncedSearchParam(
+    'actor',
+    200,
+    ['pageIndex'],
+  );
   const [windowAnchor, setWindowAnchor] = useState(() => Date.now());
 
   const since = useMemo(
@@ -178,8 +184,8 @@ export default function AuditLogsPage() {
     setUrlWindow(chosen);
   }
   function clearAllFilters() {
-    setSearchInput('');
-    setActorInput('');
+    discardSearchDraft();
+    discardActorDraft();
     setSearchParams(
       (current) =>
         patchQuery(current, {
@@ -272,45 +278,62 @@ export default function AuditLogsPage() {
           </div>
         </div>
         {admin && (
-          <div className="grid gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_180px_170px_170px_144px]">
-            <SearchField
+          <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-2.5 sm:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_180px_170px_170px_144px]">
+            <FilterSearch
               label="搜索审计记录 ID、操作者、动作或对象"
               hideLabel
               placeholder="搜索记录 ID、动作或对象…"
+              compactPlaceholder="ID、动作或对象"
               value={searchInput}
               onValueChange={setSearchInput}
             />
-            <Input
-              label="按操作者筛选"
-              hideLabel
-              placeholder="按操作者或 ID 筛选…"
-              value={actorInput}
-              onChange={(event) => setActorInput(event.target.value)}
-            />
-            <Select
-              label="按动作分类筛选"
-              hideLabel
-              value={urlAction || 'all'}
-              options={[...AUDIT_ACTION_OPTIONS]}
-              onValueChange={(value) => updateSelectParam('action', value)}
-            />
-            <Select
-              label="按对象类型筛选"
-              hideLabel
-              value={urlResource || 'all'}
-              options={[...AUDIT_RESOURCE_OPTIONS]}
-              onValueChange={(value) => updateSelectParam('resource', value)}
-            />
-            <Select
-              label="按时间窗口筛选"
-              hideLabel
-              value={urlWindow}
-              options={AUDIT_WINDOWS.map((value) => ({
-                value,
-                label: AUDIT_WINDOW_LABELS[value],
-              }))}
-              onValueChange={handleWindowChange}
-            />
+            <MobileFilters
+              title="筛选审计记录"
+              count={
+                [actorInput.trim(), urlAction, urlResource, urlWindow !== 'all'].filter(Boolean)
+                  .length
+              }
+              onReset={() => {
+                discardActorDraft();
+                write(1, pageSize, { actor: null, action: null, resource: null, window: null });
+              }}
+            >
+              {(inDrawer) => (
+                <>
+                  <Input
+                    label="按操作者筛选"
+                    hideLabel={!inDrawer}
+                    placeholder="按操作者或 ID 筛选…"
+                    value={actorInput}
+                    onChange={(event) => setActorInput(event.target.value)}
+                  />
+                  <Select
+                    label="按动作分类筛选"
+                    hideLabel={!inDrawer}
+                    value={urlAction || 'all'}
+                    options={[...AUDIT_ACTION_OPTIONS]}
+                    onValueChange={(value) => updateSelectParam('action', value)}
+                  />
+                  <Select
+                    label="按对象类型筛选"
+                    hideLabel={!inDrawer}
+                    value={urlResource || 'all'}
+                    options={[...AUDIT_RESOURCE_OPTIONS]}
+                    onValueChange={(value) => updateSelectParam('resource', value)}
+                  />
+                  <Select
+                    label="按时间窗口筛选"
+                    hideLabel={!inDrawer}
+                    value={urlWindow}
+                    options={AUDIT_WINDOWS.map((value) => ({
+                      value,
+                      label: AUDIT_WINDOW_LABELS[value],
+                    }))}
+                    onValueChange={handleWindowChange}
+                  />
+                </>
+              )}
+            </MobileFilters>
           </div>
         )}
         {loaded && error && (

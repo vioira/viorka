@@ -19,6 +19,7 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { statusNodeKind, statusRegion } from '../format';
 
@@ -99,6 +100,7 @@ export function PublicNodeSwitcherList({
   registerOptionRef,
 }: PublicNodeSwitcherListProps) {
   const hasFilter = Boolean(query.trim()) || onlineOnly;
+  const list = useSwitcherList(resolveInitialPublicNodeIndex(filtered, currentId), activeIndex);
 
   if (directory === null && loading) {
     return (
@@ -153,8 +155,8 @@ export function PublicNodeSwitcherList({
       : `共 ${nodes.length} 个节点`;
 
   return (
-    <div className="flex min-w-0 flex-col">
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-2 pb-1 text-(length:--text-xs) text-text-muted">
+    <div className="flex min-h-0 min-w-0 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2 pb-1 text-(length:--text-xs) text-text-muted">
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate tabular-nums">
           {loading && (
             <Loader2
@@ -173,9 +175,13 @@ export function PublicNodeSwitcherList({
         )}
       </div>
 
-      <div className="max-h-72 overflow-y-auto px-2.5 pt-1 pb-2.5" aria-busy={loading}>
+      <div
+        className="max-h-72 overflow-y-auto overscroll-contain px-2.5 pt-1 pb-2.5"
+        aria-busy={loading}
+      >
         <div
           id={listboxId}
+          ref={list}
           role="listbox"
           aria-label="公开节点列表"
           className="space-y-1"
@@ -214,7 +220,7 @@ export function PublicNodeSwitcherList({
                   />
                   <span className="min-w-0 flex-1 space-y-0.5">
                     <span
-                      className="block truncate text-(length:--text-sm) font-medium text-foreground"
+                      className="block wrap-anywhere text-(length:--text-sm) font-medium text-foreground sm:truncate"
                       title={item.alias}
                     >
                       {item.alias}
@@ -223,7 +229,7 @@ export function PublicNodeSwitcherList({
                       className="flex min-w-0 items-center gap-2 text-(length:--text-xs) text-text-secondary"
                       title={subtitle}
                     >
-                      {item.group && <span className="shrink-0">{item.group}</span>}
+                      {item.group && <span className="max-w-1/2 truncate">{item.group}</span>}
                       <span className="inline-flex min-w-0 items-center">
                         <CountryFlag code={item.country} className="mr-1 shrink-0" />
                         <span className="truncate">{itemRegion}</span>
@@ -304,11 +310,10 @@ export function PublicNodeSwitcherMenu({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [onlineOnly, setOnlineOnly] = useState(false);
-  const [activeIndex, setActiveIndex] = useState(-1);
+  const [activeId, setActiveId] = useState<string | null>(null);
 
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef(new Map<string, HTMLButtonElement>());
-  const userNavigatedRef = useRef(false);
 
   const navigate = useNavigate();
   const { search, state } = useLocation();
@@ -324,16 +329,7 @@ export function PublicNodeSwitcherMenu({
     [nodes, onlineOnly, query],
   );
 
-  useEffect(() => {
-    if (!open) return;
-    setActiveIndex((previous) => {
-      if (!userNavigatedRef.current) {
-        return resolveInitialPublicNodeIndex(filtered, current.id);
-      }
-      if (filtered.length === 0) return -1;
-      return Math.min(Math.max(previous, 0), filtered.length - 1);
-    });
-  }, [current.id, filtered, open]);
+  const activeIndex = resolveInitialPublicNodeIndex(filtered, activeId ?? current.id);
 
   const currentIndex = nodes.findIndex((item) => item.id === current.id);
   const prevNode =
@@ -346,8 +342,7 @@ export function PublicNodeSwitcherMenu({
   function goToNode(id: string) {
     setOpen(false);
     setQuery('');
-    setActiveIndex(-1);
-    userNavigatedRef.current = false;
+    setActiveId(null);
     if (id !== current.id) {
       void navigate(`/status/${encodeURIComponent(id)}${search}`, {
         preventScrollReset: true,
@@ -359,14 +354,12 @@ export function PublicNodeSwitcherMenu({
   function handleOpenChange(nextOpen: boolean) {
     setOpen(nextOpen);
     if (nextOpen) {
-      userNavigatedRef.current = false;
-      setActiveIndex(resolveInitialPublicNodeIndex(filtered, current.id));
+      setActiveId(null);
       onOpen();
       return;
     }
     setQuery('');
-    setActiveIndex(-1);
-    userNavigatedRef.current = false;
+    setActiveId(null);
   }
 
   function registerOptionRef(id: string, element: HTMLButtonElement | null) {
@@ -376,11 +369,10 @@ export function PublicNodeSwitcherMenu({
 
   function moveActive(delta: 1 | -1, focusButton: boolean) {
     if (filtered.length === 0) return;
-    userNavigatedRef.current = true;
     const next = nextPublicNodeActiveIndex(activeIndex, filtered.length, delta);
-    setActiveIndex(next);
     const target = filtered[next];
     if (!target) return;
+    setActiveId(target.id);
     const element = optionRefs.current.get(target.id);
     element?.scrollIntoView?.({ block: 'nearest' });
     if (focusButton) element?.focus();
@@ -411,16 +403,14 @@ export function PublicNodeSwitcherMenu({
       moveActive(-1, true);
     } else if (event.key === 'Home' && filtered.length > 0) {
       event.preventDefault();
-      userNavigatedRef.current = true;
-      setActiveIndex(0);
+      setActiveId(filtered[0].id);
       const element = optionRefs.current.get(filtered[0].id);
       element?.scrollIntoView?.({ block: 'nearest' });
       element?.focus();
     } else if (event.key === 'End' && filtered.length > 0) {
       event.preventDefault();
       const last = filtered.length - 1;
-      userNavigatedRef.current = true;
-      setActiveIndex(last);
+      setActiveId(filtered[last].id);
       const element = optionRefs.current.get(filtered[last].id);
       element?.scrollIntoView?.({ block: 'nearest' });
       element?.focus();
@@ -437,15 +427,23 @@ export function PublicNodeSwitcherMenu({
           <PopoverTrigger asChild>
             <button
               type="button"
-              className="group flex min-h-(--control-height-md) w-full max-w-full cursor-pointer items-center gap-2 rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-3 text-left text-(length:--text-sm) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted sm:w-72"
+              className="group flex min-h-(--control-height-md) w-full max-w-full cursor-pointer items-center gap-2 rounded-(--radius-control) px-1 text-left font-title text-(length:--text-lg) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted sm:w-72 sm:border sm:border-border sm:bg-(--button-secondary-background) sm:px-3 sm:font-ui sm:text-(length:--text-sm)"
               aria-label={`切换公开节点，当前 ${current.alias}，${current.online ? '在线' : '离线'}，${region}`}
             >
               <span
                 aria-hidden="true"
-                className={`size-2 shrink-0 rounded-full ${onlineDotClass(current.online)}`}
+                className={`hidden size-2 shrink-0 rounded-full sm:block ${onlineDotClass(current.online)}`}
+              />
+              <CountryFlag
+                code={current.country}
+                standalone
+                className="shrink-0 max-[359px]:hidden! sm:hidden!"
               />
               <span className="flex min-w-0 flex-1 items-center gap-2">
-                <span className="min-w-0 truncate font-medium" title={current.alias}>
+                <span
+                  className="min-w-0 font-medium max-sm:line-clamp-2 max-sm:wrap-anywhere max-sm:leading-tight sm:truncate"
+                  title={current.alias}
+                >
                   {current.alias}
                 </span>
                 {region && (
@@ -470,21 +468,16 @@ export function PublicNodeSwitcherMenu({
             align="start"
             sideOffset={6}
             aria-label="切换公开节点"
-            className="w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0!"
-            onOpenAutoFocus={(event) => {
-              if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches) {
-                event.preventDefault();
-                searchInputRef.current?.focus();
-              }
-            }}
+            className="flex w-[min(22rem,calc(100vw-2rem))] flex-col scroll-pt-16 p-0!"
+            onOpenAutoFocus={(event) => focusSwitcher(event, searchInputRef.current)}
           >
-            <div className="flex items-center gap-2 border-b border-border-subtle p-2.5">
+            <div className="sticky top-0 z-1 shrink-0 flex items-center gap-2 border-b border-border-subtle bg-surface-raised p-2.5">
               <div className="min-w-0 flex-1">
                 <SearchField
                   ref={searchInputRef}
                   label="搜索公开节点"
                   hideLabel
-                  placeholder="搜索别名、分组或地区"
+                  placeholder="搜索节点"
                   role="combobox"
                   aria-expanded={open}
                   aria-controls={listboxId}
@@ -492,7 +485,7 @@ export function PublicNodeSwitcherMenu({
                   aria-autocomplete="list"
                   value={query}
                   onValueChange={(value) => {
-                    userNavigatedRef.current = false;
+                    setActiveId(null);
                     setQuery(value);
                   }}
                   onKeyDown={handleSearchKeyDown}
@@ -502,7 +495,7 @@ export function PublicNodeSwitcherMenu({
                 type="button"
                 aria-pressed={onlineOnly}
                 onClick={() => {
-                  userNavigatedRef.current = false;
+                  setActiveId(null);
                   setOnlineOnly((value) => !value);
                 }}
                 className={`inline-flex min-h-(--control-height-md) shrink-0 cursor-pointer items-center gap-1.5 rounded-(--radius-control) border px-2.5 text-(length:--text-xs) font-medium transition-colors duration-(--duration-fast) ${
@@ -529,13 +522,12 @@ export function PublicNodeSwitcherMenu({
               loading={loading}
               activeIndex={activeIndex}
               onActiveIndexChange={(index) => {
-                userNavigatedRef.current = true;
-                setActiveIndex(index);
+                setActiveId(filtered[index].id);
               }}
               onSelect={goToNode}
               onRetry={onOpen}
               onClearFilter={() => {
-                userNavigatedRef.current = false;
+                setActiveId(null);
                 setQuery('');
                 setOnlineOnly(false);
                 searchInputRef.current?.focus();

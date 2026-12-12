@@ -21,11 +21,11 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
 import { useDebouncedSearchParam } from '@/hooks/use-query-choice';
 import RuleEditorDrawer from './components/RuleEditorDrawer';
@@ -256,7 +256,7 @@ export default function SubscriptionRulesPage() {
           <div className="min-w-0 flex-1 basis-56">
             <Input
               label="客户端 User-Agent"
-              placeholder="输入或粘贴客户端 User-Agent，例如 Loon/3.3.1 (iOS)"
+              placeholder="例如 Loon/3.3.1 (iOS)"
               value={userAgent}
               maxLength={1024}
               onChange={(event) => setUserAgent(event.target.value)}
@@ -290,10 +290,11 @@ export default function SubscriptionRulesPage() {
       {/* Toolbar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-44 max-w-xs flex-1 basis-56">
-          <SearchField
+          <FilterSearch
             label="搜索分发规则"
             hideLabel
             placeholder="搜索规则名称或客户端关键词"
+            compactPlaceholder="规则名称或客户端"
             value={query}
             onValueChange={setQuery}
           />
@@ -403,7 +404,7 @@ export default function SubscriptionRulesPage() {
                       {template && isAdmin ? (
                         <button
                           type="button"
-                          className="inline-flex cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left font-medium text-(--accent) hover:underline"
+                          className="inline-flex min-h-10 min-w-0 cursor-pointer items-center gap-1 border-0 bg-transparent p-0 text-left font-medium text-(--accent-strong) wrap-anywhere hover:underline sm:min-h-0"
                           onClick={() =>
                             void navigate(`/subscriptions/templates/${template.id}/edit`)
                           }

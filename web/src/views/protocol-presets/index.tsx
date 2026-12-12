@@ -16,11 +16,11 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { useOpenListItem } from '@/hooks/use-list-return';
@@ -193,10 +193,11 @@ export default function ProtocolPresetsPage() {
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <div className="flex w-full min-w-0 flex-col items-start gap-3 sm:w-auto sm:flex-auto sm:basis-max sm:flex-row sm:flex-wrap sm:items-center">
           <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
-            <SearchField
+            <FilterSearch
               hideLabel
               label="搜索本页协议配置"
               placeholder="本页名称、协议、端口或参数"
+              compactPlaceholder="本页名称、协议或端口"
               value={query}
               onValueChange={setQuery}
             />

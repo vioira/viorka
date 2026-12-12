@@ -53,14 +53,18 @@ export function TabsList({ className, borderless = false, ...props }: ComponentP
     const scroll = viewport.current;
     const content = list.current;
     if (!frame || !scroll || !content) return;
-    const observer = new ResizeObserver(update);
+    // Permissions and asynchronously loaded tabs can move the active item after mount.
+    const observer = new ResizeObserver(() => {
+      update();
+      reveal(content.querySelector<HTMLElement>('[role="tab"][data-state="active"]'));
+    });
     observer.observe(frame);
     observer.observe(scroll);
     observer.observe(content);
     scroll.addEventListener("scroll", update, { passive: true });
     update();
     return () => { observer.disconnect(); scroll.removeEventListener("scroll", update); };
-  }, [update]);
+  }, [update, reveal]);
   useLayoutEffect(() => { reveal(list.current?.querySelector<HTMLElement>('[role="tab"][data-state="active"]') ?? null); }, [active, reveal]);
   const scrollTabs = (direction: number) => viewport.current?.scrollBy({ left: direction * (viewport.current?.clientWidth ?? 0) * .75, behavior: reduced ? "instant" : "smooth" });
   return <div ref={shell} className={styles.listShell} style={borderless ? { borderBottom: "none" } : undefined} data-overflow={edges.overflow} data-left={edges.left} data-right={edges.right}>

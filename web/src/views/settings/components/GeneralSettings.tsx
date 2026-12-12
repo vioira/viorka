@@ -8,11 +8,11 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
 import TCPProbeFields, {
   probeAddress,
@@ -545,7 +545,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                               <span className="block text-(length:--text-xs) font-medium tabular-nums">
                                 {preset.label}
                               </span>
-                              <span className="block truncate text-(length:--text-xs) text-text-muted">
+                              <span className="block truncate text-(length:--text-xs) text-text-secondary">
                                 {preset.note}
                               </span>
                             </button>
@@ -842,7 +842,8 @@ function GeneralForm({ context }: { context: PanelContext }) {
                 </div>
 
                 {probeRows.length >= 6 && (
-                  <SearchField
+                  <FilterSearch
+                    compactPlaceholder="目标名称或地址"
                     label="筛选探测目标"
                     hideLabel
                     value={probeQuery}
@@ -902,7 +903,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
             {admin && available && probesDirty && probeRows.length >= 5 && (
               <aside
                 aria-label="探测目标未保存提示"
-                className="sticky bottom-[calc(var(--mobile-dock-offset,0px)+0.75rem)] z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating) lg:bottom-4 xl:hidden"
+                className="sticky max-lg:[@media(height<30rem)]:static bottom-[calc(var(--mobile-dock-offset,0px)+0.75rem)] z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] border-border bg-surface-raised px-4 py-3 shadow-(--shadow-floating) lg:bottom-4 xl:hidden"
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <span className="size-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />

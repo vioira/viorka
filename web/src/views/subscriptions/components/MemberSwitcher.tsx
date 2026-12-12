@@ -9,6 +9,7 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
 import { memberStatusBadge, memberTagPillClass } from './member-tag-meta';
 
 interface CachedMemberSnapshot {
@@ -99,6 +100,10 @@ export function MemberSwitcherList({
   onListKeyDown,
   registerOptionRef,
 }: MemberSwitcherListProps) {
+  const list = useSwitcherList(
+    resolveInitialActiveIndex(members ?? [], currentMemberId),
+    activeIndex,
+  );
   const hasKeyword = Boolean(query.trim());
   const hasDebouncedKeyword = Boolean(debouncedQuery);
 
@@ -159,8 +164,8 @@ export function MemberSwitcherList({
         : `共 ${members.length} 位订阅用户`;
 
   return (
-    <div className="flex min-w-0 flex-col">
-      <div className="flex items-center justify-between gap-2 px-3.5 pt-2 pb-1 text-(length:--text-xs) text-text-muted">
+    <div className="flex min-h-0 min-w-0 flex-col">
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3.5 pt-2 pb-1 text-(length:--text-xs) text-text-muted">
         <span className="inline-flex min-w-0 items-center gap-1.5 truncate tabular-nums">
           {loading && (
             <Loader2
@@ -179,8 +184,12 @@ export function MemberSwitcherList({
         )}
       </div>
 
-      <div className="max-h-72 overflow-y-auto px-2.5 pt-1 pb-2.5" aria-busy={loading}>
+      <div
+        className="max-h-72 overflow-y-auto overscroll-contain px-2.5 pt-1 pb-2.5"
+        aria-busy={loading}
+      >
         <div
+          ref={list}
           id={listboxId}
           role="listbox"
           aria-label="订阅用户列表"
@@ -226,7 +235,7 @@ export function MemberSwitcherList({
                   />
                   <span className="min-w-0 flex-1 space-y-0.5">
                     <span
-                      className="block truncate text-(length:--text-sm) font-medium text-foreground"
+                      className="block wrap-anywhere text-(length:--text-sm) font-medium text-foreground sm:truncate"
                       title={item.username}
                     >
                       {item.username}
@@ -515,12 +524,15 @@ export default function MemberSwitcher({
         <PopoverTrigger asChild>
           <button
             type="button"
-            className="group flex min-h-(--control-height-md) w-full max-w-full cursor-pointer items-center gap-2 rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-3 text-left text-(length:--text-sm) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted lg:w-72"
+            className="group flex max-sm:gap-1 max-sm:px-2 max-[22.5rem]:px-1 min-h-(--control-height-md) w-full max-w-full cursor-pointer items-center gap-2 rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-3 text-left text-(length:--text-sm) text-foreground transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-(--button-secondary-hover) active:bg-surface-muted data-[state=open]:border-border-strong data-[state=open]:bg-surface-muted lg:w-72"
             aria-label={`切换订阅用户，当前 ${label}`}
           >
             <CategoryDot category={member?.category} disabled={member?.disabled} />
             <span className="flex min-w-0 flex-1 items-baseline gap-2">
-              <span className="min-w-0 truncate font-medium" title={label}>
+              <span
+                className="min-w-0 font-medium max-sm:line-clamp-2 max-sm:wrap-anywhere max-sm:leading-tight sm:truncate"
+                title={label}
+              >
                 {label}
               </span>
               {member?.email && (
@@ -535,7 +547,7 @@ export default function MemberSwitcher({
             <ChevronDown
               size={16}
               strokeWidth={1.75}
-              className="shrink-0 text-text-muted transition-transform duration-(--duration-fast) ease-(--ease-standard) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
+              className="shrink-0 text-text-muted max-[22.5rem]:hidden transition-transform duration-(--duration-fast) ease-(--ease-standard) group-data-[state=open]:rotate-180 motion-reduce:transition-none"
               aria-hidden="true"
             />
           </button>
@@ -544,20 +556,15 @@ export default function MemberSwitcher({
           align="start"
           sideOffset={6}
           aria-label="切换订阅用户"
-          className="w-[min(22rem,calc(100vw-2rem))] overflow-hidden p-0!"
-          onOpenAutoFocus={(event) => {
-            if (typeof window !== 'undefined' && window.matchMedia?.('(pointer: fine)').matches) {
-              event.preventDefault();
-              searchInputRef.current?.focus();
-            }
-          }}
+          className="flex w-[min(22rem,calc(100vw-2rem))] flex-col scroll-pt-16 p-0!"
+          onOpenAutoFocus={(event) => focusSwitcher(event, searchInputRef.current)}
         >
-          <div className="border-b border-border-subtle p-2.5">
+          <div className="sticky top-0 z-1 shrink-0 border-b border-border-subtle bg-surface-raised p-2.5">
             <SearchField
               ref={searchInputRef}
               label="快速筛选用户"
               hideLabel
-              placeholder="搜索用户名、邮箱或标签"
+              placeholder="搜索用户、邮箱或标签"
               role="combobox"
               aria-expanded={open}
               aria-controls={listboxId}

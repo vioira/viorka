@@ -99,6 +99,26 @@
     color: var(--foreground);
   }
 }
+@media (width < 64rem) {
+  .shell {
+    position: relative;
+    padding-inline: 0 var(--space-1);
+    gap: 0;
+  }
+  .shell > svg {
+    position: absolute;
+    left: var(--space-3);
+    pointer-events: none;
+  }
+  .input:placeholder-shown { text-overflow: ellipsis; }
+  .input {
+    min-height: calc(var(--control-height-md) - 2px);
+    padding-inline: 2.375rem var(--space-2);
+  }
+  .shell:not([data-filled="true"]) .clearSlot {
+    display: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .shell,
   .shell > svg,

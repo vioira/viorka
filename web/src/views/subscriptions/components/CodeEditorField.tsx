@@ -1,7 +1,8 @@
-import { forwardRef, type KeyboardEvent, useId, useMemo, useRef } from 'react';
+import { forwardRef, type KeyboardEvent, type ReactNode, useId, useMemo, useRef } from 'react';
 
 export interface CodeEditorFieldProps {
   label: string;
+  action?: ReactNode;
   value: string;
   onValueChange: (value: string) => void;
   rows?: number;
@@ -20,6 +21,7 @@ export const CodeEditorField = forwardRef<HTMLTextAreaElement, CodeEditorFieldPr
   function CodeEditorField(
     {
       label,
+      action,
       value,
       onValueChange,
       rows = 22,
@@ -135,7 +137,7 @@ export const CodeEditorField = forwardRef<HTMLTextAreaElement, CodeEditorFieldPr
 
     return (
       <div className="min-w-0 space-y-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           <label
             htmlFor={controlId}
             className="text-(length:--text-sm) font-medium text-(--input-label-foreground,var(--text-muted))"
@@ -143,14 +145,18 @@ export const CodeEditorField = forwardRef<HTMLTextAreaElement, CodeEditorFieldPr
             {label}
           </label>
           <span id={hintId} className="text-(length:--text-xs) text-text-secondary tabular-nums">
-            {lineCount} 行。Tab 缩进，Shift+Tab 反缩进，Esc 后按 Tab 或 Shift+Tab 离开。
+            {lineCount} 行
+            <span className="max-sm:sr-only">
+              。Tab 缩进，Shift+Tab 反缩进，Esc 后按 Tab 或 Shift+Tab 离开。
+            </span>
           </span>
+          {action}
         </div>
         <div
           className={`flex min-w-0 overflow-hidden rounded-(--radius-control) border-[1px] bg-(--input-background,var(--surface)) transition-colors focus-within:border-accent ${
             error ? 'border-danger' : 'border-(--input-border,var(--border))'
           } ${disabled ? 'cursor-not-allowed opacity-50 bg-surface-muted' : ''}`}
-          style={{ maxHeight: `calc(${rows} * 1.5rem + 1.25rem)` }}
+          style={{ maxHeight: `min(calc(${rows} * 1.5rem + 1.25rem), max(9rem, 100dvh - 12rem))` }}
         >
           <div
             ref={gutterRef}

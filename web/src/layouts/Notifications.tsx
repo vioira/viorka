@@ -168,6 +168,8 @@ export default function Notifications({
           <InitialSkeleton label="正在读取通知" lines={3} className="p-6" />
         ) : (
           <EmptyStates
+            compact
+            className="[@media(height<30rem)]:py-1! [@media(height<30rem)]:[&_img]:hidden"
             headingLevel={3}
             variant={!loaded ? 'unknown' : 'empty'}
             title={!loaded ? '通知尚未读取' : view === 'unread' ? '暂无未读通知' : '暂无通知'}

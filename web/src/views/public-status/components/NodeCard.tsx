@@ -91,7 +91,7 @@ function Traffic({
           {up ? '上行' : '下行'}
         </span>
         <strong
-          className={`ml-auto whitespace-nowrap text-(length:--text-xl) font-medium leading-none ${rate == null ? 'text-text-secondary' : rate >= MB ? 'text-warning' : 'text-success'}`}
+          className={`ml-auto whitespace-nowrap text-(length:--text-xl) font-medium leading-none ${rate == null ? 'text-text-secondary' : rate >= MB ? 'text-(--status-warning-text)' : 'text-(--status-positive-text)'}`}
         >
           {value}
           <small className="ml-0.5 text-(length:--text-xs) font-normal text-text-secondary">
@@ -249,12 +249,12 @@ const NodeCard = memo(function NodeCard({
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="min-w-0">
           <h2
-            className={`flex items-start gap-2 text-base font-medium ${n.online ? '' : 'text-danger'}`}
+            className={`relative flex items-start gap-2 text-base font-medium ${n.online ? '' : 'text-(--status-negative-text)'}`}
           >
             <CountryFlag code={n.country} standalone className="mt-1" />
             {link ? (
               <Link
-                className="min-w-0 wrap-anywhere hover:text-accent"
+                className="min-w-0 wrap-anywhere hover:text-accent after:absolute after:-inset-y-2.5 after:inset-x-0"
                 to={`/status/${encodeURIComponent(n.id)}`}
                 state={{ backSearch }}
               >
@@ -267,7 +267,7 @@ const NodeCard = memo(function NodeCard({
           {(n.group || n.ipv4 || n.ipv6 || !n.online) && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {n.group && (
-                <Badge className="max-w-full" title={n.group}>
+                <Badge className="max-w-full whitespace-normal! leading-normal!" title={n.group}>
                   {n.group}
                 </Badge>
               )}
@@ -292,13 +292,13 @@ const NodeCard = memo(function NodeCard({
               variant="ghost"
               aria-label={`节点信息，${n.os || '系统未知'}，采样与账期`}
               title={n.os || '采样与账期'}
-              className="size-[30px]! min-h-0! min-w-0! p-0!"
+              className="size-(--control-height-md)! min-w-0! p-0!"
             >
               <NodeOSIcon os={n.os} />
             </Button>
           </PopoverTrigger>
           <PopoverContent>
-            <p>{n.os || '系统未知'}</p>
+            <p className="wrap-anywhere">{n.os || '系统未知'}</p>
             <dl className="space-y-2 text-(length:--text-sm)">
               {[
                 ['快速采样', f?.sampled_at],
@@ -399,7 +399,9 @@ const NodeCard = memo(function NodeCard({
                 '未知'
               ) : (
                 <>
-                  <strong className="text-base font-medium text-(--info)">{age}</strong>
+                  <strong className="text-base font-medium text-(--status-information-text)">
+                    {age}
+                  </strong>
                   <span className="ml-0.5">{showDays ? '天' : '小时'}</span>
                 </>
               )}

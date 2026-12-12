@@ -36,7 +36,8 @@ export function PageTabsList(props: ComponentProps<typeof TabsList>) {
     <>
       <div ref={tabsAnchor} aria-hidden="true" />
       <div
-        className={`sticky top-[calc(3.5rem+env(safe-area-inset-top,0px)+8px)] isolate z-20 w-fit max-w-full rounded-(--radius-surface) px-1 [--tabs-trigger-height:48px] [--tabs-trigger-padding:8px] sm:[--tabs-trigger-padding:20px] [--tabs-font-size:var(--text-sm)] sm:[--tabs-font-size:var(--text-base)] [--tabs-indicator-inset:auto_calc(50%-12px)_5px] [--tabs-indicator-height:3px] [--tabs-indicator-radius:var(--radius-control)] lg:top-[8px] ${tabsStuck ? 'max-lg:border max-lg:border-border max-lg:bg-background lg:backdrop-blur-2xl lg:shadow-(--shadow-raised)' : 'max-lg:border max-lg:border-transparent'}`}
+        data-page-tabs=""
+        className={`sticky max-lg:[@media(height<30rem)]:static top-[calc(3.5rem+env(safe-area-inset-top,0px)+8px)] isolate z-20 w-fit max-w-full rounded-(--radius-surface) px-1 [--tabs-trigger-height:44px] [--tabs-trigger-padding:4px] sm:[--tabs-trigger-height:48px] sm:[--tabs-trigger-padding:20px] [--tabs-font-size:var(--text-sm)] sm:[--tabs-font-size:var(--text-base)] [--tabs-indicator-inset:auto_calc(50%-12px)_5px] [--tabs-indicator-height:3px] [--tabs-indicator-radius:var(--radius-control)] lg:top-[8px] ${tabsStuck ? 'max-lg:border max-lg:border-border max-lg:bg-background lg:backdrop-blur-2xl lg:shadow-(--shadow-raised)' : 'max-lg:border max-lg:border-transparent'}`}
       >
         {tabsStuck && (
           <span

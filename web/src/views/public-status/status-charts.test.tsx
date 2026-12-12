@@ -357,6 +357,9 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).not.toContain('展开另外 3 项指标');
     expect(html).not.toContain('收起次级曲线');
     expect(html).toContain('上一节点：HK Edge');
+    expect(html).toContain('aria-label="节点详情快捷导航"');
+    expect(html).toContain('id="status-traffic"');
+    expect(html).toContain('id="status-observation"');
     for (const label of [
       'CPU指标',
       '内存指标',

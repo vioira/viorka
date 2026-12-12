@@ -18,7 +18,7 @@ import type { MetricChart } from './metric-chart';
 
 export type MetricRange = HistoryRange | 'live';
 
-const defaultRangeOptions: Segment[] = [
+export const defaultRangeOptions: Segment[] = [
   { value: 'live', label: '实时' },
   { value: '1h', label: '1 小时' },
   { value: '6h', label: '6 小时' },

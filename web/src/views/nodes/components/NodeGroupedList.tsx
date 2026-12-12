@@ -67,7 +67,7 @@ export default function NodeGroupedList({
                 type="button"
                 aria-expanded={!isCollapsed}
                 onClick={() => setCollapsed((prev) => ({ ...prev, [bucket.id]: !prev[bucket.id] }))}
-                className="flex min-w-0 items-center gap-2 text-left text-(length:--text-sm) font-medium text-foreground"
+                className="flex min-w-0 items-center gap-2 max-sm:min-h-11 max-sm:flex-1 max-sm:flex-wrap text-left text-(length:--text-sm) font-medium text-foreground"
               >
                 <ChevronDown
                   size={16}
@@ -76,7 +76,7 @@ export default function NodeGroupedList({
                     isCollapsed ? '-rotate-90' : ''
                   }`}
                 />
-                <span className="truncate">{bucket.name}</span>
+                <span className="min-w-0 wrap-anywhere sm:truncate">{bucket.name}</span>
                 {bucket.shared && (
                   <Badge tone="success" outline icon={<Globe size={12} aria-hidden="true" />}>
                     公开

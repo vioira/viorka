@@ -19,7 +19,7 @@
 .swapText { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* The bar leaves room above and below the track for the limit marker. */
-.bar { position: relative; padding-block: 5px; }
+.bar { position: relative; padding-block: 5px; overflow: clip; overflow-clip-margin: 1px; }
 .track { position: relative; height: 14px; overflow: hidden; border-radius: var(--radius-pill); background: var(--border); isolation: isolate; -webkit-tap-highlight-color: transparent; }
 .segment { position: absolute; inset: 0; transition: opacity var(--duration-fast) var(--ease-standard); }
 .segment[data-index="0"], .swatch[data-index="0"] { background: var(--segment-0); }
@@ -69,5 +69,10 @@
 
 .meter[data-summary] .amount { font-size: var(--text-3xl); line-height: 1; }
 .summaryNumbers { display: grid; gap: var(--space-1); }
+@media (width < 40rem) {
+  .meter[data-summary] .amount { font-size: var(--text-2xl); }
+  .meter[data-summary] .total { min-height: var(--text-2xl); gap: var(--space-1); }
+  .meter[data-summary] { gap: var(--space-2); }
+}
 .allowance { min-height: 16px; margin: 0; color: var(--text-secondary); font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
 .allowance[data-status="over"] { color: var(--danger); }

@@ -46,6 +46,10 @@
   .action:hover { border-color: var(--border-strong); background: var(--surface-muted); }
   .close:hover { background: var(--surface-muted); color: var(--foreground); }
 }
+@media (width < 64rem), (pointer: coarse) {
+  .close { width: 40px; height: 40px; margin: -10px -8px -10px 0; }
+  .action { min-height: 40px; }
+}
 /* Quick press, spring release. */
 .action:active, .close:active { scale: .96; transition-duration: var(--duration-instant); transition-timing-function: var(--ease-standard); }
 /* A narrow toast keeps its copy wide: the action drops under the copy instead of squeezing it. */

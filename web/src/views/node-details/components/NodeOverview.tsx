@@ -128,7 +128,7 @@ export default function NodeOverview({
           <div className="v-card">
             <InitialSkeleton label="正在读取节点概览" lines={3} />
           </div>
-          <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4">
             {['cpu', 'memory', 'disk', 'traffic'].map((slot) => (
               <div
                 key={slot}
@@ -378,7 +378,7 @@ export default function NodeOverview({
                   <button
                     type="button"
                     onClick={() => onSelectTab('settings', { section: 'agent' })}
-                    className="inline-flex min-h-8 cursor-pointer items-center gap-1 rounded-(--radius-control) px-2 text-(length:--text-xs) text-text-secondary transition-colors duration-(--duration-fast) hover:bg-surface-muted hover:text-foreground"
+                    className="inline-flex min-h-10 cursor-pointer items-center gap-1 sm:min-h-8 rounded-(--radius-control) px-2 text-(length:--text-xs) text-text-secondary transition-colors duration-(--duration-fast) hover:bg-surface-muted hover:text-foreground"
                   >
                     <span>版本管理</span>
                     <ArrowRight size={12} aria-hidden="true" />

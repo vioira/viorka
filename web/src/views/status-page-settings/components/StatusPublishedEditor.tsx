@@ -18,9 +18,9 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import { NodeOSIcon } from '@/components/node-os-icon';
 import NodeStatus from '@/components/node-status';
 import {
@@ -490,7 +490,8 @@ export default function StatusPublishedEditor({
       {entries.length >= 6 && (
         <div className="flex flex-wrap items-center gap-3">
           <div className="min-w-0 flex-1 sm:max-w-xs">
-            <SearchField
+            <FilterSearch
+              compactPlaceholder="已选节点或别名"
               hideLabel
               label="在已选节点中搜索"
               placeholder="筛选已选节点或别名"

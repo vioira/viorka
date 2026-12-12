@@ -12,7 +12,7 @@
   --surface-muted: #e8eef5;
   --foreground: #0f172a;
   --text-secondary: #334155;
-  --text-muted: #64748b;
+  --text-muted: color-mix(in oklab, var(--text-secondary) 76%, var(--surface));
   --icon-disabled: #94a3b8;
   --border: rgba(15, 23, 42, 0.09);
   --border-subtle: rgba(15, 23, 42, 0.06);

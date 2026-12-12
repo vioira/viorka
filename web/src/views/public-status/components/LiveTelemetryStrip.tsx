@@ -1,12 +1,11 @@
-import { ArrowDown, ArrowUp, Cpu, HardDrive, MemoryStick, Network } from 'lucide-react';
+import { ArrowDown, ArrowUp, Cpu, HardDrive, Info, MemoryStick, Network } from 'lucide-react';
 import type { MetricTrendPoint } from '@/api/metric-trends';
 import type { StatusNode } from '@/api/public-status';
 import { decimalPercent, filesystemUsagePercent } from '@/api/telemetry';
-import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { Sparkline } from '@/components/arc/sparkline/sparkline';
-import { UsageBar } from '@/components/usage/UsageBar';
+import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
 import { formatByteRate, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
 import { speed, statusFastFresh, statusFullFresh } from '../format';
@@ -132,27 +131,30 @@ export default function LiveTelemetryStrip({
   return (
     <section
       aria-label="实时体征概览"
-      className="grid min-w-0 items-stretch gap-4 sm:grid-cols-2 xl:grid-cols-4"
+      className="grid min-w-0 grid-cols-2 items-stretch gap-2 sm:gap-4 xl:grid-cols-4"
     >
-      <article className="v-card flex flex-col justify-between gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-(length:--text-sm) font-medium text-foreground">
+      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <Cpu
               size={17}
               strokeWidth={1.75}
               aria-hidden="true"
               style={{ color: 'var(--metric-cpu)' }}
             />
-            <span>CPU 与负载</span>
+            <span className="max-sm:sr-only">CPU 与负载</span>
+            <span aria-hidden="true" className="sm:hidden">
+              CPU
+            </span>
           </h2>
           <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
-            {node.cpu_cores ? `${node.cpu_cores} 核` : '等待 Agent 上报核数'}
+            {node.cpu_cores ? `${node.cpu_cores} 核` : '核数未知'}
           </span>
         </div>
 
         <div className="space-y-1">
-          <p className="text-(length:--text-2xl) font-medium text-foreground tabular-nums">
-            {cpu !== undefined ? <AnimatedCounter value={cpu} decimals={1} suffix="%" /> : '未知'}
+          <p className="text-(length:--text-2xl) font-medium leading-tight text-foreground tabular-nums">
+            <UsagePercent value={cpu} />
           </p>
           <p className="min-h-4 text-(length:--text-xs) text-text-secondary tabular-nums">
             {!fast
@@ -167,21 +169,24 @@ export default function LiveTelemetryStrip({
           </p>
         </div>
 
-        <div className="pt-1">
+        <div className="mt-auto sm:pt-1">
           <CpuSparkline points={cpuPoints} value={cpu} />
         </div>
       </article>
 
-      <article className="v-card flex flex-col justify-between gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-(length:--text-sm) font-medium text-foreground">
+      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <MemoryStick
               size={17}
               strokeWidth={1.75}
               aria-hidden="true"
               style={{ color: 'var(--metric-memory)' }}
             />
-            <span>内存与 Swap</span>
+            <span className="max-sm:sr-only">内存与 Swap</span>
+            <span aria-hidden="true" className="sm:hidden">
+              内存
+            </span>
           </h2>
           <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
             {fast?.ram_total ? formatBytes(fast.ram_total) : '总量未知'}
@@ -189,44 +194,53 @@ export default function LiveTelemetryStrip({
         </div>
 
         <div className="space-y-1">
-          <p className="text-(length:--text-2xl) font-medium text-foreground tabular-nums">
-            {ramPercent !== undefined ? (
-              <AnimatedCounter value={ramPercent} decimals={1} suffix="%" />
-            ) : (
-              '未知'
-            )}
+          <p className="text-(length:--text-2xl) font-medium leading-tight text-foreground tabular-nums">
+            <UsagePercent value={ramPercent} />
           </p>
           <p className="min-h-4 text-(length:--text-xs) text-text-secondary tabular-nums">
-            {!fast
-              ? node.fast
-                ? '内存采样已过期'
-                : '等待内存采样'
-              : fast.ram_used != null
-                ? `${formatBytes(fast.ram_used)} 已用${
-                    fast.swap_used != null && fast.swap_total != null && Number(fast.swap_total) > 0
-                      ? `，Swap ${formatBytes(fast.swap_used)} / ${formatBytes(fast.swap_total)}`
-                      : ''
-                  }`
-                : '内存用量未知'}
+            {!fast ? (
+              node.fast ? (
+                '内存采样已过期'
+              ) : (
+                '等待内存采样'
+              )
+            ) : fast.ram_used != null ? (
+              <>
+                {formatBytes(fast.ram_used)} 已用
+                {fast.swap_used != null &&
+                  fast.swap_total != null &&
+                  Number(fast.swap_total) > 0 && (
+                    <span className="max-sm:block">
+                      <span className="max-sm:hidden">，</span>Swap {formatBytes(fast.swap_used)} /{' '}
+                      {formatBytes(fast.swap_total)}
+                    </span>
+                  )}
+              </>
+            ) : (
+              '内存用量未知'
+            )}
           </p>
         </div>
 
-        <div className="space-y-1.5 pt-1">
+        <div className="mt-auto space-y-1.5 sm:pt-1">
           <UsageBar value={ramPercent} label="内存使用率" />
           {swapPercent !== undefined && <UsageBar value={swapPercent} label="Swap 使用率" />}
         </div>
       </article>
 
-      <article className="v-card flex flex-col justify-between gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-(length:--text-sm) font-medium text-foreground">
+      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <Network
               size={17}
               strokeWidth={1.75}
               aria-hidden="true"
               style={{ color: 'var(--accent)' }}
             />
-            <span>实时网络速率</span>
+            <span className="max-sm:sr-only">实时网络速率</span>
+            <span aria-hidden="true" className="sm:hidden">
+              网络
+            </span>
           </h2>
           <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
             {fast?.tcp_inuse != null && fast?.udp_inuse != null
@@ -235,18 +249,18 @@ export default function LiveTelemetryStrip({
           </span>
         </div>
 
-        <div className="grid grid-cols-2 gap-3 tabular-nums">
-          <div className="min-w-0 space-y-0.5">
-            <span className="inline-flex items-center gap-1 text-(length:--text-xs) text-text-secondary">
+        <div className="grid gap-1 tabular-nums sm:grid-cols-2 sm:gap-3">
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 sm:block sm:space-y-0.5">
+            <span className="inline-flex items-center gap-1 text-(length:--text-xs) text-text-secondary max-[22rem]:[&>svg]:hidden">
               <ArrowUp size={12} aria-hidden="true" style={{ color: 'var(--traffic-upload)' }} />
               上行
             </span>
-            <p className="wrap-anywhere text-(length:--text-base) font-medium text-foreground">
+            <p className="wrap-anywhere text-(length:--text-sm) font-medium text-foreground sm:text-(length:--text-base)">
               {fast?.tx != null ? speed(fast.tx) : '未知'}
             </p>
           </div>
-          <div className="min-w-0 space-y-0.5">
-            <span className="inline-flex items-center gap-1 text-(length:--text-xs) text-text-secondary">
+          <div className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-1 sm:block sm:space-y-0.5">
+            <span className="inline-flex items-center gap-1 text-(length:--text-xs) text-text-secondary max-[22rem]:[&>svg]:hidden">
               <ArrowDown
                 size={12}
                 aria-hidden="true"
@@ -254,33 +268,42 @@ export default function LiveTelemetryStrip({
               />
               下行
             </span>
-            <p className="wrap-anywhere text-(length:--text-base) font-medium text-foreground">
+            <p className="wrap-anywhere text-(length:--text-sm) font-medium text-foreground sm:text-(length:--text-base)">
               {fast?.rx != null ? speed(fast.rx) : '未知'}
             </p>
           </div>
         </div>
 
-        <div className="pt-1">
+        <div className="mt-auto sm:pt-1">
           <SpeedPulseStrip speeds={node.speeds} />
         </div>
       </article>
 
-      <article className="v-card flex flex-col justify-between gap-3">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="flex items-center gap-2 text-(length:--text-sm) font-medium text-foreground">
+      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+        <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
+          <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <HardDrive
               size={17}
               strokeWidth={1.75}
               aria-hidden="true"
               style={{ color: 'var(--metric-disk)' }}
             />
-            <span>存储与磁盘 IO</span>
+            <span className="max-sm:sr-only">存储与磁盘 IO</span>
+            <span aria-hidden="true" className="sm:hidden">
+              磁盘 IO
+            </span>
           </h2>
           {ioDetailsAvailable && diskIO ? (
             <Popover>
               <PopoverTrigger asChild>
-                <Button variant="ghost" size="sm" aria-label="查看磁盘 IO 细分指标">
-                  IO 详情
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="查看磁盘 IO 细分指标"
+                  className="max-sm:-my-2 max-sm:-mr-2 max-sm:size-10 max-sm:px-0!"
+                >
+                  <Info size={16} aria-hidden="true" className="sm:hidden" />
+                  <span className="hidden sm:inline">IO 详情</span>
                 </Button>
               </PopoverTrigger>
               <PopoverContent align="end" aria-label="磁盘 IO 细分指标">
@@ -319,12 +342,8 @@ export default function LiveTelemetryStrip({
         </div>
 
         <div className="space-y-1">
-          <p className="text-(length:--text-2xl) font-medium text-foreground tabular-nums">
-            {diskPercent !== undefined ? (
-              <AnimatedCounter value={diskPercent} decimals={1} suffix="%" />
-            ) : (
-              '未知'
-            )}
+          <p className="text-(length:--text-2xl) font-medium leading-tight text-foreground tabular-nums">
+            <UsagePercent value={diskPercent} />
           </p>
           <p className="min-h-4 text-(length:--text-xs) text-text-secondary tabular-nums">
             {!full
@@ -337,9 +356,9 @@ export default function LiveTelemetryStrip({
           </p>
         </div>
 
-        <div className="space-y-1.5 pt-1">
+        <div className="mt-auto space-y-1.5 sm:pt-1">
           <UsageBar value={diskPercent} label="文件系统使用率" />
-          <div className="flex items-center justify-between gap-2 text-(length:--text-xs) text-text-secondary tabular-nums">
+          <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-(length:--text-xs) text-text-secondary tabular-nums">
             <span>{diskIO ? `读 ${formatByteRate(diskIO.read_bytes_per_second)}` : '读未知'}</span>
             <span>{diskIO ? `写 ${formatByteRate(diskIO.write_bytes_per_second)}` : '写未知'}</span>
           </div>

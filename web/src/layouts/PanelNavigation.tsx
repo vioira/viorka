@@ -312,10 +312,7 @@ export function MobileAccountFooter({
   onSignOut: () => Promise<void>;
 }) {
   return (
-    <div
-      className="flex flex-wrap items-center justify-between gap-3 pb-[env(safe-area-inset-bottom,0px)]"
-      aria-busy={pending}
-    >
+    <div className="flex flex-wrap items-center justify-between gap-3" aria-busy={pending}>
       <div className="flex min-w-0 items-center gap-2">
         <Avatar name={username} aria-hidden="true" className="shrink-0" />
         <div className="min-w-0">

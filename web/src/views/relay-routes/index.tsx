@@ -12,7 +12,6 @@ import {
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { Select } from '@/components/arc/select/select';
 import {
   CardGridSkeleton,
@@ -22,6 +21,7 @@ import {
   shouldHandleCardClick,
 } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import {
   endpointText,
@@ -231,10 +231,11 @@ function RelayWorkspace() {
 
       <div className="flex flex-wrap items-center gap-2.5">
         <div className="min-w-44 flex-1 sm:max-w-72">
-          <SearchField
+          <FilterSearch
             hideLabel
             label="搜索中转线路"
             placeholder="线路名、入口节点、公网地址或落地"
+            compactPlaceholder="线路、节点或地址"
             value={query}
             onValueChange={setQuery}
           />

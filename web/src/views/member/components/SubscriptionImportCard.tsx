@@ -8,9 +8,11 @@ import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
+import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import QRCode from '@/components/lazy-qr-code';
 import SubscriptionImportButton from '@/components/subscription-import-button';
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { clientFormatMeta, type PortalFormatKey } from '@/utils/subscription-import';
 import { maskSubscriptionUrl, type subscriptionAvailability } from '../portal-utils';
 
@@ -27,6 +29,7 @@ export default function SubscriptionImportCard({
   recommendedFormat,
   onSelectFormat,
 }: SubscriptionImportCardProps) {
+  const mobile = useMobileViewport();
   const [revealUrl, setRevealUrl] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [guideOpen, setGuideOpen] = useState(false);
@@ -92,7 +95,7 @@ export default function SubscriptionImportCard({
 
   return (
     <section
-      className="v-card flex flex-col justify-between gap-5 lg:col-span-7"
+      className="v-card flex flex-col justify-between gap-3 sm:gap-5 lg:col-span-7"
       aria-labelledby="member-import-title"
     >
       <div className="space-y-4">
@@ -126,51 +129,66 @@ export default function SubscriptionImportCard({
           </p>
         ) : (
           <div className="space-y-3.5">
-            {orderedFormats.length > 0 && (
-              <div className="flex flex-wrap gap-1.5" role="group" aria-label="选择客户端格式">
-                <button
-                  type="button"
-                  aria-pressed={effectiveFormat === 'auto'}
-                  onClick={() => onSelectFormat('auto')}
-                  className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
-                    effectiveFormat === 'auto'
-                      ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
-                      : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
-                  }`}
-                >
-                  <span>自动识别</span>
-                  {!recommendedItem && (
-                    <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
-                      推荐
-                    </span>
-                  )}
-                </button>
-                {orderedFormats.map((fmt) => {
-                  const active = effectiveFormat === fmt.value;
-                  const isRecommended = recommendedItem?.value === fmt.value;
-                  return (
-                    <button
-                      key={fmt.value}
-                      type="button"
-                      aria-pressed={active}
-                      onClick={() => onSelectFormat(fmt.value as SubscriptionFormat)}
-                      className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
-                        active
-                          ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
-                          : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
-                      }`}
-                    >
-                      <span>{fmt.label}</span>
-                      {isRecommended && (
-                        <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
-                          推荐
-                        </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+            {orderedFormats.length > 0 &&
+              (mobile ? (
+                <Select
+                  label="客户端格式"
+                  value={effectiveFormat}
+                  onValueChange={(value) => onSelectFormat(value as PortalFormatKey)}
+                  options={[
+                    { value: 'auto', label: recommendedItem ? '自动识别' : '自动识别（推荐）' },
+                    ...orderedFormats.map((fmt) => ({
+                      value: fmt.value,
+                      label:
+                        recommendedItem?.value === fmt.value ? `${fmt.label}（推荐）` : fmt.label,
+                    })),
+                  ]}
+                />
+              ) : (
+                <div className="flex flex-wrap gap-1.5" role="group" aria-label="选择客户端格式">
+                  <button
+                    type="button"
+                    aria-pressed={effectiveFormat === 'auto'}
+                    onClick={() => onSelectFormat('auto')}
+                    className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
+                      effectiveFormat === 'auto'
+                        ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
+                        : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
+                    }`}
+                  >
+                    <span>自动识别</span>
+                    {!recommendedItem && (
+                      <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
+                        推荐
+                      </span>
+                    )}
+                  </button>
+                  {orderedFormats.map((fmt) => {
+                    const active = effectiveFormat === fmt.value;
+                    const isRecommended = recommendedItem?.value === fmt.value;
+                    return (
+                      <button
+                        key={fmt.value}
+                        type="button"
+                        aria-pressed={active}
+                        onClick={() => onSelectFormat(fmt.value as SubscriptionFormat)}
+                        className={`inline-flex items-center gap-1.5 rounded-(--radius-control) border-[1px] px-3 py-1.5 text-(length:--text-xs) transition-colors ${
+                          active
+                            ? 'border-(--table-row-selected-border) bg-(--table-row-selected) font-medium text-foreground'
+                            : 'border-border bg-surface text-text-secondary hover:bg-(--table-row-hover) hover:text-foreground'
+                        }`}
+                      >
+                        <span>{fmt.label}</span>
+                        {isRecommended && (
+                          <span className="rounded-full bg-(--accent-subtle) px-1.5 text-(length:--text-xs) font-medium text-(--accent-strong)">
+                            推荐
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              ))}
 
             {!disabled && singBoxMinVersion && (
               <p className="rounded-(--radius-control) bg-(--info-muted) px-3 py-2 text-(length:--text-xs) text-(--status-information-text)">
@@ -186,7 +204,7 @@ export default function SubscriptionImportCard({
               </p>
             )}
 
-            <div className="flex items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-background px-3 py-1">
+            <div className="flex items-center gap-1.5 rounded-(--radius-control) border border-border bg-background px-3 py-1 max-lg:border-(--input-border) has-[:focus-visible]:border-accent has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-(--focus-ring)">
               <Link2
                 size={14}
                 strokeWidth={1.75}
@@ -202,7 +220,7 @@ export default function SubscriptionImportCard({
                 onFocus={(e) => {
                   if (revealUrl) e.currentTarget.select();
                 }}
-                className="h-8 min-w-0 flex-1 truncate bg-transparent font-mono text-(length:--text-xs) text-foreground focus:outline-none"
+                className="h-10 min-w-0 flex-1 truncate bg-transparent font-mono text-(length:--text-xs) text-foreground focus:outline-none"
               />
               <Button
                 type="button"
@@ -220,7 +238,7 @@ export default function SubscriptionImportCard({
               </Button>
             </div>
 
-            <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5 max-sm:[&>button]:w-full">
               <Button
                 type="button"
                 variant="primary"
@@ -266,7 +284,7 @@ export default function SubscriptionImportCard({
         <button
           type="button"
           onClick={() => setGuideOpen(true)}
-          className="font-medium text-text-secondary hover:text-foreground hover:underline"
+          className="min-h-10 font-medium text-text-secondary hover:text-foreground hover:underline"
         >
           导入与安全说明
         </button>

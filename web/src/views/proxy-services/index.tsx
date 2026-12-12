@@ -25,7 +25,6 @@ import { landingLabels, listAllRelays, type RelaySummary } from '@/api/relays';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -38,6 +37,7 @@ import {
 } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import EngineConnectionsDialog from '@/components/engine-connections';
+import { FilterSearch } from '@/components/mobile-filters';
 import { NodeStatusLink } from '@/components/node-status';
 import Pagination from '@/components/pagination';
 import { needsRelayPublication, nodeEnginePath } from '@/components/proxy/relay-meta';
@@ -408,10 +408,11 @@ function ServiceWorkspace() {
       <div className="space-y-2">
         <div className="flex flex-wrap items-center gap-2.5">
           <div className="min-w-44 flex-1 sm:max-w-72">
-            <SearchField
+            <FilterSearch
               hideLabel
               label="搜索服务"
               placeholder="服务名、节点、端口或关联中转"
+              compactPlaceholder="服务、节点或端口"
               value={queryInput}
               onValueChange={setQueryInput}
             />

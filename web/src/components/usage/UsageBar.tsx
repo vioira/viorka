@@ -1,8 +1,26 @@
 import { motion, useReducedMotion } from 'motion/react';
 import { memo } from 'react';
+import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
 import { motionTokens } from '@/components/arc/lib/motion-tokens';
-
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { usageColor } from '@/utils/usage-tone';
+
+const percentDigits = new Intl.NumberFormat('en-US', {
+  minimumFractionDigits: 1,
+  maximumFractionDigits: 1,
+});
+
+// Rolling individual digits can briefly show a different measurement between samples.
+export function UsagePercent({ value }: { value?: number }) {
+  const mobile = useMobileViewport();
+  if (value === undefined || !Number.isFinite(value) || value < 0) return '未知';
+  if (!mobile) return <AnimatedCounter value={value} decimals={1} suffix="%" />;
+  return (
+    <span className="inline-flex font-title leading-none tracking-(--tracking-display) tabular-nums max-[23rem]:text-(length:--text-xl)">
+      {percentDigits.format(value)}%
+    </span>
+  );
+}
 
 export const UsageBar = memo(function UsageBar({
   value,
@@ -12,6 +30,7 @@ export const UsageBar = memo(function UsageBar({
   label?: string;
 }) {
   const reduceMotion = useReducedMotion();
+  const mobile = useMobileViewport();
   const percent =
     value !== undefined && Number.isFinite(value) && value >= 0 ? Math.min(value, 100) : undefined;
   return (
@@ -27,11 +46,11 @@ export const UsageBar = memo(function UsageBar({
     >
       {percent !== undefined && (
         <motion.span
-          className="block h-full w-full origin-left rounded-full will-change-transform"
+          className="block h-full w-full origin-left rounded-full sm:will-change-transform"
           style={{ backgroundColor: usageColor(percent) }}
           initial={false}
           animate={{ scaleX: percent / 100 }}
-          transition={reduceMotion ? { duration: 0 } : motionTokens.spring.smooth}
+          transition={mobile || reduceMotion ? { duration: 0 } : motionTokens.spring.smooth}
         />
       )}
     </span>

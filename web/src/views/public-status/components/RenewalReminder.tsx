@@ -34,7 +34,7 @@ export default function RenewalReminder({ nodes, now }: { nodes: StatusNode[]; n
         <Button
           variant="ghost"
           aria-label={`续费提醒（${due.length}）`}
-          className="relative size-7.5! min-h-0! min-w-0! p-0!"
+          className="relative size-10! min-h-0! sm:size-7.5! min-w-0! p-0!"
         >
           <BadgeDollarSign size={15} />
           {due.length > 0 && (

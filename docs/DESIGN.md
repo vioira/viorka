@@ -26,7 +26,7 @@
 5. **单层对齐与同心圆角**：保持单层主容器、4px 基础网格、光学对齐与清晰的内外圆角层级，避免卡片套卡片的视觉拥挤。
 6. **1px 边框与清晰焦点**：容器、控件、表格统一 1px 语义边框；键盘焦点保留 Arc `:focus-visible` 轮廓，指针点击不显示焦点环。
 7. **极简有意义的动效**：禁止装饰性入场、无限循环、发光或 `transition: all`；必要补间使用统一动效令牌并尊重 `prefers-reduced-motion`。
-8. **字号克制与等宽数字**：每页控制 3 至 4 种字号、正文最小 `12px`（`--text-xs`），通过 `--text-*`、400/500 字重与留白建立层级；实时指标、计数、版本与时间统一使用 `tabular-nums`。
+8. **字号克制与等宽数字**：每页控制 3 至 4 种字号、正文最小 `12px`（`--text-xs`），通过 `--text-*`、400/500 字重与留白建立层级；实时指标、计数、版本与时间统一使用 `tabular-nums`。手机端的节点 CPU、内存与文件系统百分比直接显示最新采样，避免逐位滚动造成瞬时误读。
 9. **减少多余选择**：每页唯一 `<h1>`、每区单一主操作；常规可逆操作直接执行，破坏性操作保留明确确认。
 10. **受控品牌质感，拒绝局部装饰**：仅通过全局主题令牌呈现品牌渐变与激活态投影（见第 2.4 节），严禁业务页面或卡片自行叠加装饰渐变、侧彩条、彩色阴影、发光或图标圆角底板。
 11. **减少 Eyebrow / Overline**：不使用全大写 `uppercase` 或装饰性眉标；仅当主标题未表达关键分类维度时保留极简辅标。
@@ -138,7 +138,8 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - `--control-height-sm`：`2.25rem`（36px，紧凑按钮、筛选工具栏）
   - `--control-height-md`：`2.5rem`（40px，默认按钮、输入框、顶栏图标钮；登录页主表单可局部放宽至 `52px`）
   - `--control-height-lg`：`3.125rem`（50px，大型操作按钮）
-  - 移动端主要触控目标（底部 Dock 项、管理抽屉菜单钮、表单单选行）最小点击高度不低于 `44px`（`min-h-11` / `min-h-12`）。
+  - 视口小于 `1024px` 时，`--control-height-md` 调为 `44px`，`--control-height-sm` 调为 `40px`。底部 Dock、主要按钮和表单单选行至少高 `44px`，密集工具栏中的次级操作可用 `40px`。
+  - 小屏及粗指针设备的文字输入控件使用 `--text-base`（16px），保留双指缩放。滚动定位须避开吸顶栏、底部操作和安全区，短视口下弹窗与抽屉应保留可滚动的内容区。
 
 ### 3.3 三层容器与圆角规范
 
@@ -254,21 +255,22 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - 外层锁定视口高度 `lg:h-svh lg:flex-row lg:overflow-hidden lg:bg-(image:--workspace-wash)`，仅 `<main id="panel-content">` 内部垂直滚动。
   - **全局搜索**。顶栏搜索按钮或 `Cmd/Ctrl + K` 打开命令面板。节点、服务、中转等分类可直接浏览相关页面、快捷操作和最近访问。输入关键词后，各分类展示匹配的页面、操作和可见资源，标签数字对应当前结果数。总览、任务中心和系统设置归入「通用」，「成员」仅管理员可见。Tab 切换分类，方向键选择结果，Enter 打开，Esc 关闭。
   - **侧栏**：默认 `92px` 图标窄栏，可展开为 `192px` 文字侧栏，右侧 `1px border-border`。顶部 40×40 Logo（点击跳转 `/overview`）+ `v{version}`；中间分「主要」（总览、节点、代理、订阅）与「管理」（运维、用户与角色、通知与告警 `adminOnly`、系统设置）两组，组间延续行距。收起时使用 `52×52` 圆形按钮与右侧 `Tooltip`，展开时图标与名称左对齐，选中背景覆盖整行。激活态由 `motion/react` 弹簧驱动 `--brand-gradient` 胶囊与反色遮罩；底部放置展开/收起按钮与 `UserMenu`（修改密码 + 退出登录）。
-  - **顶栏**（`#panel-top-header`）：静态居顶，透明底无下边框，左侧展示当前菜单 `<h1>`（`--text-lg font-medium`），右侧固定 `AppearanceSwitch` + `Notifications` 铃铛。
+  - **顶栏**（`#panel-top-header`）：静态居顶，透明底无下边框，左侧展示当前菜单 `<h1>`（`--text-lg font-medium`），右侧依次为搜索、外观切换、通知和「节点状态」入口。入口同时显示图标与文字，点击后在当前标签页打开公开状态页 `/`。
 - **移动端壳层（`< 1024px`）**：
   - 文档流 `window` 滚动，纯 `bg-background` 画布（无 `--workspace-wash`）。
-  - **顶栏**：`sticky top-0 z-30`，高度 `3.5rem + safe-area-top`，滚动超过 `6px` 时呈现 `1px` 底边框与毛玻璃半透明背景；右侧 `AppearanceSwitch` 自动隐藏调色板（移入底部抽屉），仅留明暗切换与通知铃铛。
+  - **顶栏**：`sticky top-0 z-30`，高度 `3.5rem + safe-area-top`，滚动超过 `6px` 时呈现 `1px` 底边框与毛玻璃半透明背景。右侧保留控制台搜索、明暗切换、通知和仅显示图标的「节点状态」入口，主题色移入底部「更多」。
   - **导航**：底部悬浮 `GlassDock`（`z-40`，展示「主要」4 项 +「更多」），点击「更多」拉起底部 `Drawer`（`max-h-[min(82dvh,38rem)]`），内含 2 列「管理」入口、2 列主题色调色板单选组与底部账户区（修改密码/退出登录）。
   - **底部避让契约**：`PanelLayout` 动态维护 `:root` 变量 `--mobile-dock-offset`，主内容区自动避让底部 Dock。全局 `ToastStack` 固定在视口顶部居中，避开顶部安全区，多条通知向下展开。**凡独立子编辑流或页内自带底部悬浮操作栏的页面，必须设置 `hideMobileDock: true` 或消费 `--mobile-dock-offset` 避让，严禁与 `GlassDock` 在 `z-40` 重叠。**
 - **单 `<h1>` 与 `#panel-header` 面包屑插槽**：
   - 顶栏独占页面唯一 `<h1>`，主内容区内严禁重复渲染 `<h1>`（从 `<h2>` 起）。
   - 二级详情/编辑器路由配置 `handle: { headerBreadcrumb: true, backTo, backLabel, hideMobileDock? }`：桌面端显示「可点击父级 `<h1>` / `#panel-header` 插槽」，移动端显示 `ArrowLeft` 返回钮 + `#panel-header` 撑满中间（原 `<h1>` 变为 `sr-only`）。
+  - 节点与订阅用户切换器在窄屏允许名称显示两行。打开时显示当前项，精细指针设备聚焦搜索框，触屏设备点搜索框后再输入。
 - **主内容区宽度与密度**：
   - 容器采用全宽流式布局（不设全局 `max-w-*`），内边距 `p-4 sm:p-6 lg:px-6 lg:pt-2 lg:pb-8`，模块垂直间距 `space-y-6`。
   - 仅在纯阅读或单列设置表单列（如节点设置右栏）施加 `max-w-3xl`（768px）以保障可读性。
 - **二级模块 Tabs 契约**：
-  - 所有页面级二级分区统一使用吸顶 `PageTabsList`（`web/src/components/page-tabs.tsx`），且选中态必须与 URL 同步（子路由，如 `/proxy/*`、`/operations/*`、`/subscriptions/*`；或 Query 参数 `?tab=`，如节点详情与系统设置），确保刷新和深链直达。
-  - 局部 2 至 5 项同源数据视角切换（时间范围、图表/色块模式）使用 `SegmentedControl`，不混用 `Tabs`。
+  - 所有页面级二级分区统一使用吸顶 `PageTabsList`（`web/src/components/page-tabs.tsx`），且选中态必须与 URL 同步（子路由，如 `/proxy/*`、`/operations/*`、`/subscriptions/*`；或 Query 参数 `?tab=`，如节点详情与系统设置），确保刷新和深链直达。窄屏标签可水平滚动，深链直达、方向键切换和视口变化后保持当前项可见。移动端可用高度小于 `30rem` 时，标签栏、观测工具栏和设置页的未保存提示随页面滚动，给输入和阅读留出空间。
+  - 局部 2 至 5 项同源数据视角切换（时间范围、图表/色块模式）使用 `SegmentedControl`，不混用 `Tabs`。节点详情和公开详情共用 `ObservationControls`。六档时间范围在手机上使用 `Select`，指标分组保留分段按钮，历史模式提供刷新操作。
 
 ### 5.2 控制台页面原型矩阵
 
@@ -276,35 +278,41 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 | 原型 | 典型页面 | 标准结构 |
 | --- | --- | --- |
-| **A. 仪表盘总览** | `home/` | 顶部视角 `SegmentedControl` + 主操作 → 4 列 KPI `MetricCard`（`sm:2 xl:4`）→ `1.9fr : 1fr` 主趋势图与关注事项 → 底部核心实体摘要 |
+| **A. 仪表盘总览** | `home/` | 顶部视角 `SegmentedControl` + 主操作 → KPI `MetricCard`（`grid-cols-2 xl:grid-cols-4`）→ `1.9fr : 1fr` 主趋势图与关注事项 → 底部核心实体摘要 |
 | **B1. 卡片网格筛选页** | `nodes/`、`proxy-services/`、`relay-routes/`、`protocol-presets/`、`outbound-configs/`、`subscriptions/templates` | 可选 `LensStrip` 状态聚合条 → 搜索/筛选/操作工具栏 → 响应式卡片网格（常规 `md:2 xl:3`，宽内容如中转用 `lg:2`）→ 共享分页 |
 | **B2. 表格筛选页** | `tasks/`、`audit-logs/`、`users/`、`certificates/` | 可选顶部摘要条 → 筛选工具栏 → `DataTable`（容器 `<= 620px` 自动折卡片）→ 共享 `Pagination` |
 | **C. 主从分栏工作台** | `subscriptions/`（用户工作台、恢复核对）、`status-page-settings/`（`/nodes/public-status` 公开状态页编排） | 顶部状态条 → 桌面左列表右工作区两栏（如 `lg:5/7` 或 `lg:4/8`）；移动端切单视图（带返回钮）或底部切换 `Drawer` |
 | **D. 对象详情多 Tab 页** | `node-details/` | `#panel-header` 挂对象切换器 + 吸顶 `PageTabsList`（`?tab=`）+ 异常状态条（如离线）+ 各子 Tab 按上述原型组合 |
-| **E. 独立全屏编辑器** | `protocol-preset-new/`、`outbound-configs/OutboundEditPage`、`subscriptions/TemplateWorkbenchPage` | 隐藏二级 Tabs 与 `MobileDock`；`#panel-header` 输出二级面包屑；页内动作栏（返回/标题/取消/保存）+ 左主表单右预览/审查栏（`xl:1.45fr/1fr` 或 `xl:7/5`）+ `useBlocker` 脏数据离开确认 |
+| **E. 独立全屏编辑器** | `protocol-preset-new/`、`outbound-configs/OutboundEditPage`、`subscriptions/TemplateWorkbenchPage` | 隐藏二级 Tabs 与 `MobileDock`；`#panel-header` 输出二级面包屑；页内动作栏（手机将取消和保存固定在底部，返回沿用顶栏）+ 左主表单右预览/审查栏（`xl:1.45fr/1fr` 或 `xl:7/5`）+ `useBlocker` 脏数据离开确认 |
 | **F. 分区表单设置页** | `settings/`、`notification-settings/` | 顶部 `PageTabsList` + 纵向堆叠 `.v-card` 设置区块（表单列宽限 `max-w-3xl`） |
+
+- 列表即时搜索在手机上缩短提示并保留完整搜索范围的无障碍描述。触屏用户按键盘搜索键后收起键盘，输入法选词期间保留焦点，表单内的即时筛选不得通过搜索键提交设置。任务中心的完整 ID 查询按需展开，收起时保留输入。
+- 模板编辑器在手机上通过「插入变量」打开浮层，插入时替换选区并将光标移到变量末尾。页面在可视区域缩小时检查聚焦的输入框，必要时滚动避开顶栏和底部操作。弹窗和抽屉独立滚动。
 
 ### 5.3 表面二：成员端门户（`/member`）
 
 - **定位**：成员用个人订阅链接直接打开门户，完成客户端一键导入或扫码配置、查看流量配额周期与消耗分布，以及检视直连和独享中转服务状态。页面使用根路由的独立布局。
 - **标准布局**：
-  - 居中流式 `<main className="mx-auto min-h-svh max-w-5xl space-y-6 px-4 py-6 sm:px-6 sm:py-8">`，纯 `bg-background` 画布（无 `--workspace-wash`）。
-  - 流式 `<header>` 左侧显示 Viorka 标志、`<h1>`（`font-title text-(length:--text-2xl) font-medium`，优先展示订阅名）、整体运行状态 `Badge`，以及账号、可用服务比与最近拉取摘要；右侧显示 `AppearanceSwitch` 与刷新状态。异常或余量预警时于顶栏下方条件呈现语义提示条。
+  - 主容器宽度上限为 `max-w-5xl`，使用 `bg-background`。手机采用 `px-4` 和 `space-y-4`，底部预留安全区，`sm` 起增至 `px-6` 和 `space-y-6`。
+  - 顶栏显示 Viorka 标志、订阅名 `<h1>`、状态与账号摘要，并保留外观切换和刷新。手机将摘要另起一行，长名称可换行。
   - 首屏采用 12 列 Bento 双栏（`lg:grid-cols-12`，移动端单列）：左 7 列为「订阅导入」`.v-card`（客户端格式选择、兼容节点计数、脱敏/完整地址切换、一键深链导入/复制链接与 `Dialog` 扫码弹窗）；右 5 列为「配额驾驶舱」`.v-card`（未分配独享中转时聚焦单配额与主要消耗分布，已分配中转时以 `SegmentedControl` 切换订阅/中转双配额）。
+  - 手机使用单个 `Select` 选择客户端格式，保留已选值及推荐标记。复制、导入、扫码各占一行，链接默认脱敏，禁用和吊销状态沿用原有校验。
   - 下方承接「服务节点」`.v-card`（支持类型 `SegmentedControl`、异常筛选与 `SearchField`），单行呈现国旗、协议、状态、中转 `入口 → 落地` 链路与按需导出操作，点击任意行通过右侧 `Drawer` 检视公网入口与全客户端兼容清单。
 
 ### 5.4 表面三：公开状态页（`/` 与 `/status/:nodeId`）
 
 - **定位**：面向访客的高密度只读监控展示页，无需鉴权即可浏览，顶栏保留后台控制台入口（`/overview`，未登录自动跳转 `/login`），通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。`/status` 重定向至 `/`。
 - **双宽度画布**：
-  - 列表页 `/`：最大宽度 `max-w-[112rem]`（1792px），内边距 `px-3 py-4 sm:px-6 sm:py-6 lg:px-8`，纯 `bg-background`。顶栏左 Viorka Logo + 面板名称 `<h1>`（`--text-2xl`），右 `AppearanceSwitch` + 刷新状态图标钮（`ToolbarIconButton`）+ 控制台入口（`/overview`）；主体为 4 列汇总卡（`grid-cols-2 lg:grid-cols-4`）→ 分组/地区筛选条（无地区数据时隐藏）→ 节点卡片网格（`md:2 lg:3 2xl:4`）。无公开节点时隐藏空汇总与筛选栏，统一以 `.v-card` + `EmptyStates` 展示。离线节点卡片使用 `bg-(--danger-muted) border-danger` 强警示。
-  - 详情页 `/status/:nodeId`：收窄至 `max-w-[88rem]`（1408px）。双行顶栏（第一行返回全部 + 公开节点切换器 + 实时徽章/复制链接/`AppearanceSwitch`/刷新图标钮/控制台入口；第二行国旗 + 节点 `<h1>` + 在线徽章 + 元信息 + 采样新鲜度 Popover）；主体为 4 列实时体征条 → `xl:12`（7:5）流量账期与资产运行环境 → 粘性时间窗控制栏（`md:sticky md:top-3 md:z-20`，同步 `?range=`）→ TCP 线路质量（色块/折线切换）→ 资源趋势图网格。
+  - 列表页 `/` 最大宽度为 `max-w-[112rem]`。顶栏显示 Viorka 标志、面板名称和刷新操作。小于 `640px` 时，外观切换和控制台入口归入「更多操作」。主体依次为两列起的汇总卡、筛选和排序、节点卡片或紧凑表格。无公开节点时隐藏汇总与筛选，使用 `.v-card` + `EmptyStates`。离线节点卡片使用 `bg-(--danger-muted) border-danger`。
+  - 详情页 `/status/:nodeId` 最大宽度为 `max-w-[88rem]`。手机顶行保留返回、节点切换、复制、刷新和更多操作。切换器直接显示节点名，保留页面唯一的 `<h1>` 供读屏器识别。在线状态、数据来源、采样时间和元信息紧随其后。
+  - 体征区使用 `grid-cols-2 xl:grid-cols-4`。手机在体征下方提供「节点概览 / 流量账期 / 数据观测」吸顶导航，定位后焦点随目标移动，保留 `?range=`。其后为流量账期与资产运行环境、线路质量和资源趋势。时间范围控件从 `md` 起吸顶。
+  - 触屏点按趋势图可保留当前读数，纵向滑动仍可滚动页面，移走焦点或按 Esc 可退出读数。首次读取失败时保留未知状态并提供重试。
 
 ### 5.5 表面四：认证与异常页（`/login`、`/accept-invitation`、`/verify-access`、`404`、`RouteFeedback`）
 
 - **认证类表面**（`/login`、`/accept-invitation`、`/verify-access`）：
   - 统一规范为居中视口（`grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 sm:p-8`）+ 卡片容器 + `AppearanceSwitch`。
-  - `/login` 为双栏品牌卡片（`max-w-200`，宽屏左 `--brand-panel` 品牌区 + 右账密/Passkey 登录表单，表单控件局部加高至 `52px`；窄屏折单列）。
+  - `/login` 为双栏品牌卡片（`max-w-200`），宽屏左侧为 `--brand-panel` 品牌区，右侧为账密与 Passkey 登录表单。小于 `768px` 时折成单列，品牌区仅保留标志、名称和版本。表单控件在手机上高 `48px`，`sm` 起高 `52px`。
   - `/accept-invitation` 使用居中卡片、`--workspace-wash` 背景和 `AppearanceSwitch`。邀请 token 从 URL hash 读取后立即通过 `history.replaceState` 抹除。
   - `/verify-access`（Turnstile 首次访问验证门禁）使用与 `RouteFeedback` 一致的语义坐标网格画布与居中浮层卡片（`max-w-md`，`--radius-panel`，`--shadow-floating`）；顶栏提供内联 Viorka 标识、版本与 `AppearanceSwitch`，中部随检查/加载/核验态切换 `--usage-fill` 进度轨与 Arc `Badge` 状态胶囊，以 `size="flexible"` 承载 Cloudflare Turnstile 验证组件并预留 `65px` 稳定高度，底部展示 12 小时同浏览器有效期与站点 Cookie 约束；错误细节统一交由全局 `ToastStack` 反馈。
 - **异常与会话加载页**：
@@ -317,8 +325,8 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 | 断点 | 作用 |
 | --- | --- |
-| `< 640px`（`max-sm`） | 单列布局、次级筛选收入底部 `Drawer`、编辑器隐藏页内重复返回钮（依赖顶栏 `ArrowLeft`） |
-| `<= 620px`（CSS `@container`） | `SortableDataTable` 自动将表格行切换为移动端卡片流与横向排序条 |
+| `< 640px`（`max-sm`） | 主工作区单列，紧凑指标可用两列。次级筛选收入底部 `Drawer`，独立编辑器将取消和保存放在底部 |
+| `<= 620px`（CSS `@container`） | 配置 `mobileRole` 的 `DataTable` 切换为卡片流与横向排序条。无角色配置的通用表格默认在容器内滚动，显式 `mobileMode` 优先 |
 | `640px`（`sm:`）/ `768px`（`md:`） | 内边距从 `16px` 升至 `24px`；卡片网格升为 2 列；部分设置页启用左侧子导航 rail |
 | `1024px`（`lg:`） | **桌面/移动壳层分界线**：隐藏底部 `GlassDock` 与粘性移动顶栏，启用 `92px` 图标侧栏、`--workspace-wash` 与 `<main>` 内部滚动 |
 | `1280px`（`xl:`）/ `1536px`（`2xl:`） | 常规卡片网格升为 3 列、KPI 卡 4 列、编辑器左右分栏、公开状态页网格升为 4 列 |
@@ -338,14 +346,15 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 ### 6.2 列表展示、筛选条与分页选型
 
 - **展示形态**：
-  - 高密度同构记录、日志或强排序对比（任务、审计日志、用户、证书）→ 优先用 `DataTable`（依赖其 `@container <= 620px` 自动折叠，**不得再额外手写一套 `md:hidden` 移动列表**）。
+  - 高密度同构记录、日志或强排序对比（任务、审计日志、用户、证书）→ 优先用 `DataTable`（按列配置 `mobileRole`，在 `@container <= 620px` 自动折叠，**不得再额外手写一套 `md:hidden` 移动列表**）。
   - 复合状态实体（节点、代理服务、中转线路、配置预设/出口/模板）→ 响应式卡片网格（`md:2 xl:3`，中转等宽卡片 `lg:2`）。
   - 强关联主从操作（订阅用户工作台、恢复核对）→ 桌面双栏工作台 + 移动端单视图/底部切换抽屉。
 - **筛选条**：
   - 顶部状态聚合概览优先复用 `card-kit/LensStrip`。
   - 当次级筛选条件 ≥ 2 项时，移动端应将次级筛选收纳至底部 `Drawer`，并在筛选触发按钮上显示当前生效筛选数。
+  - 公开节点、任务、审计和证书列表复用 `MobileFilters`。搜索留在列表，抽屉内修改即时生效，「重置条件」只清除抽屉中管理的条件，「完成」关闭抽屉。控制台节点沿用 `NodeFilterBar` 的筛选与排序抽屉。节点分类和订阅用户标签在手机上使用底部抽屉，编辑过程中旋转设备保留草稿。
 - **分页**：
-  - 分页列表统一使用共享 `Pagination` 展示总条数、页码和每页条数选择。切换每页条数回到首页，选项遵循接口上限。
+  - 分页列表统一使用共享 `Pagination` 展示总条数、页码和每页条数选择。切换每页条数回到首页，选项遵循接口上限。手机上单页隐藏翻页按钮，多页保留前后翻页、首尾和当前页，保留总数与每页条数选择。
 - **候选项选择**：
   - 下拉框、弹窗和抽屉中的长候选列表使用搜索和滚动加载。搜索框保持在列表外，接近列表底部时追加选项，保留滚动位置和已选项。全部加载后隐藏底部提示。
   - 服务端分批读取复用 `useScrollList` 和 `ScrollListEnd`，按稳定标识去重，失败时保留已有选项并允许重试。已取得完整目录的选择器先筛选再分批渲染。仅支持本地筛选的分页接口需继续查找后续批次，读完后才能判定无匹配。
@@ -415,6 +424,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 ### 8.2 多端视觉、状态与无障碍核对
 
 - [ ] **四档视口无横向溢出与重叠**：`390px`（移动）、`768px`（平板）、`1024px`（桌面临界点）、`1440px`（宽屏）
+- [ ] 手机补测 `320px` 和 `440px`、长名称、触屏点选与纵向滑动、横竖屏切换。缩短可用高度时核对输入焦点、抽屉与固定操作栏，区分浏览器仿真和真机测试。
 - [ ] **双模与调色板**：浅色 / 深色模式及至少 2 套调色板（含默认 `emerald-pulse` 与 `nordic-slate`）视觉正常
 - [ ] **对比度**：正文文字 ≥ `4.5:1`，大字、图标与控件边框 ≥ `3:1`
 - [ ] **键盘与焦点**：Tab 路径顺畅、`:focus-visible` 清晰可见、弹层/抽屉 Escape 关闭并正确归还焦点

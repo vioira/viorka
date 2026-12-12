@@ -240,6 +240,16 @@
   --syntax-property: #7dd3fc;
 }
 
+/* Match touch targets across Arc controls, including portals outside the app shell. */
+@media (width < 64rem) {
+  :root {
+    --control-height-md: 2.75rem;
+    --control-height-sm: 2.5rem;
+    --input-label-foreground: var(--text-secondary);
+    --input-border: color-mix(in oklab, var(--text-muted) 85%, var(--surface-raised));
+  }
+}
+
 /* Mobile navigation inherits unified theme neutrals & brand selection tokens. */
 .mobile-navigation {
   background: var(--surface-raised);

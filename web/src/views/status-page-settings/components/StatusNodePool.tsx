@@ -3,11 +3,11 @@ import { useId, useMemo, useState } from 'react';
 import { type NodeRecord, nodeKind, nodeRegion } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import NodeStatus from '@/components/node-status';
 import {
   collectPoolGroups,
@@ -86,7 +86,8 @@ export default function StatusNodePool({
 
   return (
     <div className="min-w-0 space-y-3">
-      <SearchField
+      <FilterSearch
+        compactPlaceholder="名称、地区或分组"
         hideLabel
         label="搜索可选节点"
         placeholder="搜索名称、地区或分组"

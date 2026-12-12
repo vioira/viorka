@@ -1,4 +1,4 @@
-import { Eye, X } from 'lucide-react';
+import { ChevronDown, Eye, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -7,11 +7,11 @@ import { type TaskQueryFilters, taskFilters, taskOperations } from '@/api/tasks'
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
+import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -152,6 +152,11 @@ export default function TasksPage() {
   const selected = params.get('task') ?? '';
   const open = isTaskID(selected);
   const taskInput = useRef<HTMLInputElement>(null);
+  const lookupTrigger = useRef<HTMLButtonElement>(null);
+  const [lookupExpanded, setLookupExpanded] = useState(false);
+  useEffect(() => {
+    if (lookupExpanded) taskInput.current?.focus();
+  }, [lookupExpanded]);
   useEffect(() => {
     if (selected && !open) {
       toast({ id: 'task-id', type: 'error', title: '任务链接无效，请核对任务 ID。' });
@@ -181,9 +186,36 @@ export default function TasksPage() {
               }
             />
           </fieldset>
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 max-sm:w-full">
+            <Button
+              ref={lookupTrigger}
+              type="button"
+              variant="secondary"
+              aria-expanded={lookupExpanded}
+              aria-controls="task-lookup"
+              className="mr-auto px-3! sm:hidden!"
+              onClick={() => setLookupExpanded((shown) => !shown)}
+            >
+              按 ID 打开
+              <ChevronDown
+                size={16}
+                aria-hidden="true"
+                className={lookupExpanded ? 'rotate-180' : undefined}
+              />
+            </Button>
             <form
-              className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:w-76"
+              id="task-lookup"
+              className={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 max-sm:order-last sm:w-76 ${lookupExpanded ? '' : 'max-sm:hidden'}`}
+              onKeyDown={(event) => {
+                if (
+                  event.key !== 'Escape' ||
+                  event.nativeEvent.isComposing ||
+                  !lookupTrigger.current?.offsetWidth
+                )
+                  return;
+                setLookupExpanded(false);
+                lookupTrigger.current.focus();
+              }}
               onSubmit={(event) => {
                 event.preventDefault();
                 const id = taskInput.current?.value.trim() ?? '';
@@ -207,7 +239,8 @@ export default function TasksPage() {
                 onChange={() => dismiss('task-id')}
               />
               <Button type="submit" variant="secondary" className="border-text-muted!">
-                按 ID 打开
+                <span className="sm:hidden">打开任务</span>
+                <span className="max-sm:hidden">按 ID 打开</span>
               </Button>
             </form>
             {session.user.role === 'admin' && (
@@ -232,36 +265,47 @@ export default function TasksPage() {
             />
           </div>
         </div>
-        <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_144px]">
-          <SearchField
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_144px]">
+          <FilterSearch
             label="搜索任务 ID、节点或操作"
             hideLabel
             placeholder="搜索任务 ID、节点或操作…"
+            compactPlaceholder="ID、节点或操作"
             value={searchInput}
             onValueChange={setSearchInput}
           />
-          <Select
-            label="按节点筛选"
-            hideLabel
-            disabled={nodes === null}
-            value={urlNode || 'all'}
-            options={nodeOptions}
-            onValueChange={(value) => updateQueryParam('node', value)}
-          />
-          <Select
-            label="按操作筛选"
-            hideLabel
-            value={urlOp || 'all'}
-            options={operationOptions}
-            onValueChange={(value) => updateQueryParam('op', value)}
-          />
-          <Select
-            label="按时间窗口筛选"
-            hideLabel
-            value={urlWindow}
-            options={windowOptions}
-            onValueChange={handleWindowChange}
-          />
+          <MobileFilters
+            title="筛选任务"
+            count={[urlNode, urlOp, urlWindow !== 'all'].filter(Boolean).length}
+            onReset={() => write(1, pageSize, { node: null, op: null, window: null })}
+          >
+            {(inDrawer) => (
+              <>
+                <Select
+                  label="按节点筛选"
+                  hideLabel={!inDrawer}
+                  disabled={nodes === null}
+                  value={urlNode || 'all'}
+                  options={nodeOptions}
+                  onValueChange={(value) => updateQueryParam('node', value)}
+                />
+                <Select
+                  label="按操作筛选"
+                  hideLabel={!inDrawer}
+                  value={urlOp || 'all'}
+                  options={operationOptions}
+                  onValueChange={(value) => updateQueryParam('op', value)}
+                />
+                <Select
+                  label="按时间窗口筛选"
+                  hideLabel={!inDrawer}
+                  value={urlWindow}
+                  options={windowOptions}
+                  onValueChange={handleWindowChange}
+                />
+              </>
+            )}
+          </MobileFilters>
         </div>
         {!!tasks.page && tasks.stale && (
           <p role="status" className="text-(length:--text-xs) text-text-secondary">

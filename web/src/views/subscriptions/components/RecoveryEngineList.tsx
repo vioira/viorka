@@ -2,8 +2,8 @@ import { ListFilter } from 'lucide-react';
 import type { RecoveryStatus } from '@/api/subscriptions';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { recoveryQueueHint, recoveryStage } from './recovery-meta';
 
@@ -45,7 +45,8 @@ export default function RecoveryEngineList({
   return (
     <div className="flex min-w-0 flex-col">
       <div className={`space-y-2.5 ${inDrawer ? 'pb-3' : 'border-b border-border-subtle p-3.5'}`}>
-        <SearchField
+        <FilterSearch
+          compactPlaceholder="本页节点或引擎"
           hideLabel
           label="搜索本页节点或引擎"
           placeholder="搜索本页节点名或引擎"

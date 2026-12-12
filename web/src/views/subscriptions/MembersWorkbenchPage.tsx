@@ -21,7 +21,6 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import {
   CardGridSkeleton,
@@ -30,6 +29,7 @@ import {
   shouldHandleCardClick,
 } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
@@ -394,7 +394,8 @@ export default function MembersWorkbenchPage() {
       <div className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="min-w-48 flex-1 sm:max-w-72">
-            <SearchField
+            <FilterSearch
+              compactPlaceholder="用户、邮箱或标签"
               label="搜索订阅用户"
               hideLabel
               placeholder="搜索用户名、邮箱或标签"

@@ -11,11 +11,11 @@ import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import GrantConnectionActions from '@/components/engine-connections/GrantConnectionActions';
+import { FilterSearch } from '@/components/mobile-filters';
 import { endpointText } from '@/components/proxy/relay-meta';
 import { formatBytes } from '@/utils/byte-units';
 import { formatIPRegion } from '@/utils/ip-region';
@@ -315,7 +315,8 @@ export default function ServiceDirectoryCard({
           )}
           {showSearch && (
             <div className="w-full sm:w-52">
-              <SearchField
+              <FilterSearch
+                compactPlaceholder="节点、地区或协议"
                 label="搜索服务节点"
                 hideLabel
                 value={query}
@@ -426,7 +427,7 @@ export default function ServiceDirectoryCard({
                   <button
                     type="button"
                     onClick={() => setInspectedKey(entry.key)}
-                    className="flex min-w-[220px] flex-1 items-start gap-3 text-left"
+                    className="flex min-w-0 flex-1 basis-full items-start gap-3 text-left sm:min-w-[220px] sm:basis-0"
                   >
                     <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center">
                       {countryCode ? (
@@ -542,7 +543,7 @@ export default function ServiceDirectoryCard({
                     </div>
                   </button>
 
-                  <div className="flex flex-wrap items-center gap-1.5">
+                  <div className="ml-auto flex flex-wrap items-center gap-1.5">
                     {renderExportActions(entry, true)}
                     <Button
                       type="button"

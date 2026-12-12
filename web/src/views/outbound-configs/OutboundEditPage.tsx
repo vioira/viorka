@@ -630,7 +630,9 @@ export default function OutboundEditPage() {
                   <dt className="text-text-secondary">默认出口</dt>
                   <dd
                     className={`font-medium ${
-                      config.type === 'http' ? 'text-warning' : 'text-success'
+                      config.type === 'http'
+                        ? 'text-(--status-warning-text)'
+                        : 'text-(--status-positive-text)'
                     }`}
                   >
                     {config.type === 'http' ? '不可设为默认出口' : '允许设为默认出口'}

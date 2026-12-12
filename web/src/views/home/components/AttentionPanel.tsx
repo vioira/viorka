@@ -68,7 +68,7 @@ export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: Attent
         {isAdmin && (
           <Link
             to="/notification-settings"
-            className="shrink-0 text-(length:--text-xs) font-medium text-accent hover:underline"
+            className="inline-flex min-h-10 shrink-0 items-center text-(length:--text-xs) font-medium text-(--accent-strong) hover:underline sm:min-h-0"
           >
             告警规则
           </Link>

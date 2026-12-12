@@ -1,9 +1,9 @@
 import { CircleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type AlertNodeStatus, getAlertRuleStatus } from '@/api/alerts';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import DataTable, { type DataColumn } from '@/components/data-table';
+import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { useLocalPage } from '@/hooks/use-local-page';
@@ -46,6 +46,7 @@ function AlertState({ active }: { active: boolean }) {
 const columns: DataColumn<AlertNodeStatus>[] = [
   {
     key: 'name',
+    mobileRole: 'title',
     label: '节点',
     width: '40%',
     sortable: false,
@@ -53,6 +54,7 @@ const columns: DataColumn<AlertNodeStatus>[] = [
   },
   {
     key: 'active',
+    mobileRole: 'status',
     label: '告警状态',
     width: '24%',
     sortable: false,
@@ -60,6 +62,7 @@ const columns: DataColumn<AlertNodeStatus>[] = [
   },
   {
     key: 'state',
+    mobileRole: 'wide',
     label: '当前判定',
     sortable: false,
     render: (_, node) => <CurrentJudgment state={node.state} />,
@@ -138,7 +141,8 @@ export default function RuleStatus({ id }: { id: string }) {
           },
         ]}
       />
-      <SearchField
+      <FilterSearch
+        compactPlaceholder="节点名称或 ID"
         hideLabel
         label="搜索已加载节点的名称或 ID"
         placeholder="搜索已加载节点的名称或 ID"

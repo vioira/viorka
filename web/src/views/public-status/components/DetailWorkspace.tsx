@@ -112,10 +112,12 @@ export default function DetailWorkspace({
 
   return (
     <section
-      className="grid min-w-0 items-stretch gap-4 xl:grid-cols-12"
+      id="status-traffic"
+      tabIndex={-1}
+      className="grid min-w-0 scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] items-stretch gap-3 sm:gap-4 xl:grid-cols-12"
       aria-label="流量账期与节点资产"
     >
-      <article className="v-card flex min-w-0 flex-col justify-between gap-5 xl:col-span-7">
+      <article className="v-card flex min-w-0 flex-col justify-between gap-3 sm:gap-5 xl:col-span-7">
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -192,7 +194,7 @@ export default function DetailWorkspace({
           )}
         </div>
 
-        <div className="grid gap-4 border-t-[1px] border-border pt-4 text-(length:--text-xs) tabular-nums sm:grid-cols-3">
+        <div className="grid grid-cols-2 gap-3 border-t-[1px] border-border pt-3 text-(length:--text-xs) tabular-nums sm:grid-cols-3 sm:gap-4 sm:pt-4">
           <div className="min-w-0 space-y-1.5">
             <span className="block text-text-secondary">今日流量</span>
             {daily ? (
@@ -211,7 +213,7 @@ export default function DetailWorkspace({
             )}
           </div>
 
-          <div className="min-w-0 space-y-1.5 border-t-[1px] border-border-subtle pt-3 sm:border-t-0 sm:border-l-[1px] sm:pt-0 sm:pl-4">
+          <div className="min-w-0 space-y-1.5 border-t-[1px] border-border-subtle pt-3 max-sm:order-last max-sm:col-span-2 sm:border-t-0 sm:border-l-[1px] sm:pt-0 sm:pl-4">
             <span className="block text-text-secondary">账期时间窗</span>
             <p className="font-medium text-foreground wrap-anywhere">
               {fast?.period_start && fast?.period_end
@@ -219,11 +221,11 @@ export default function DetailWorkspace({
                 : '未知'}
             </p>
             {fast?.period_end && (
-              <span className="block text-text-muted">重置 {stamp(fast.period_end)}</span>
+              <span className="block text-text-secondary">重置 {stamp(fast.period_end)}</span>
             )}
           </div>
 
-          <div className="min-w-0 space-y-1.5 border-t-[1px] border-border-subtle pt-3 sm:border-t-0 sm:border-l-[1px] sm:pt-0 sm:pl-4">
+          <div className="min-w-0 space-y-1.5 border-l border-border-subtle pl-3 sm:pl-4">
             <span className="block text-text-secondary">
               账本累计
               {node.lifetime

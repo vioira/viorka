@@ -4,10 +4,10 @@ import { Link } from 'react-router';
 import type { EngineRouting, Outbound, OutboundConfig } from '@/api/outbounds';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import DataTable from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
 
 const protocolNames: Record<OutboundConfig['type'], string> = {
@@ -92,7 +92,8 @@ function OutboundPicker({
 
   return (
     <div className="min-w-0 space-y-3" aria-busy={loading}>
-      <SearchField
+      <FilterSearch
+        compactPlaceholder="名称、协议或服务器"
         ref={searchRef}
         label="搜索出口"
         hideLabel

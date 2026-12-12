@@ -53,7 +53,7 @@ function SessionCard({
         </div>
         <div className="flex flex-wrap gap-2 text-(length:--text-xs)">
           {record.current && (
-            <span className="rounded-(--radius-pill) bg-accent-subtle px-3 py-1 text-accent">
+            <span className="rounded-(--radius-pill) bg-accent-subtle px-3 py-1 text-(--accent-strong)">
               当前会话
             </span>
           )}

@@ -62,6 +62,32 @@
   html {
     @apply font-sans;
   }
+
+  @media (width < 64rem) {
+    html:has(#panel-top-header) {
+      @apply scroll-pt-[calc(4rem+env(safe-area-inset-top))] scroll-pb-[calc(var(--mobile-dock-offset,0px)+1rem)];
+    }
+  }
+  @media (width < 64rem) and (height >= 30rem) {
+    html:has(#panel-content [data-page-tabs]) {
+      @apply scroll-pt-[calc(7.5rem+env(safe-area-inset-top))];
+    }
+  }
+  @media (width < 40rem) {
+    html:has(#panel-content [data-editor-actions]) {
+      @apply scroll-pb-[calc(4.75rem+env(safe-area-inset-bottom))];
+    }
+  }
+}
+
+/* Keep text entry at the native touch size without disabling pinch zoom. */
+@media (width < 64rem), (pointer: coarse) {
+  :root body :is(input:not([type="checkbox"], [type="radio"], [type="hidden"]), textarea, select) {
+    @apply text-(length:--text-base);
+  }
+  :root body :is(input, textarea)::placeholder {
+    @apply text-text-secondary;
+  }
 }
 
 .v-card {

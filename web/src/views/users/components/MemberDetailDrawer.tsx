@@ -19,24 +19,10 @@ import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EngineAccess from '@/components/engine-access';
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { ROLE_DEFINITIONS, ROLE_RADIO_OPTIONS } from '../roles';
 import LocalTimestamp from './LocalTimestamp';
 import SubscriptionOwnership from './SubscriptionOwnership';
-
-function useIsMobileViewport(): boolean {
-  const [mobile, setMobile] = useState(false);
-
-  useEffect(() => {
-    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
-    const query = window.matchMedia('(max-width: 639px)');
-    const sync = () => setMobile(query.matches);
-    sync();
-    query.addEventListener('change', sync);
-    return () => query.removeEventListener('change', sync);
-  }, []);
-
-  return mobile;
-}
 
 export default function MemberDetailDrawer({
   account,
@@ -58,7 +44,7 @@ export default function MemberDetailDrawer({
   const navigate = useNavigate();
   const { toast } = useToastStack();
   const { state: copyState, copy, reset: resetCopy } = useCopyFeedback();
-  const isMobile = useIsMobileViewport();
+  const isMobile = useMobileViewport();
 
   const item = useDrawerItem(account);
   const [draftRole, setDraftRole] = useState<TeamRole>(item?.role ?? 'viewer');

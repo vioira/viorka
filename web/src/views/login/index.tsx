@@ -54,9 +54,9 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground sm:p-8">
-      <div className="grid w-full max-w-200 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-(--surface) md:grid-cols-2">
-        <div className="flex flex-col bg-(image:--brand-panel) p-8 text-(--brand-ink) md:min-h-130 md:p-9">
+    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground max-sm:pt-[max(1rem,env(safe-area-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">
+      <div className="grid w-full min-w-0 max-w-200 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-(--surface) md:grid-cols-2">
+        <div className="flex flex-col bg-(image:--brand-panel) px-5 py-4 text-(--brand-ink) md:min-h-130 md:p-9">
           <div className="flex items-center gap-3 font-title text-(length:--text-xl) font-medium">
             <img src="/image/viorka.svg" alt="" width="40" height="40" />
             Viorka
@@ -64,22 +64,22 @@ export default function LoginPage() {
               v{version}
             </span>
           </div>
-          <p className="mt-8 font-title text-(length:--text-2xl) leading-[1.35] font-medium">
+          <p className="mt-8 hidden font-title md:block text-(length:--text-2xl) leading-[1.35] font-medium">
             统一管理你的
             <br />
             节点与代理服务
           </p>
-          <p className="mt-4 max-w-72 text-(length:--text-sm) leading-[1.8]">
+          <p className="mt-4 hidden max-w-72 md:block text-(length:--text-sm) leading-[1.8]">
             VPS、NAT VPS 与中转链路，一个控制面板。
           </p>
           <p className="mt-auto hidden pt-12 text-(length:--text-xs) md:block">Viorka by Vioira</p>
         </div>
         <section
-          className="flex min-w-0 flex-col justify-center p-8 md:px-10 md:py-11"
+          className="flex min-w-0 flex-col justify-center p-5 sm:p-8 md:px-10 md:py-11"
           aria-labelledby="login-title"
         >
           <div className="w-full">
-            <div className="mb-2 flex items-center justify-between gap-4">
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
               <h1
                 id="login-title"
                 className="m-0 font-title text-(length:--text-xl) leading-(--leading-display) font-medium tracking-(--tracking-display)"
@@ -88,11 +88,11 @@ export default function LoginPage() {
               </h1>
               <AppearanceSwitch />
             </div>
-            <p className="mt-2 mb-6 text-(length:--text-sm) leading-[1.7] wrap-anywhere text-text-secondary">
+            <p className="mt-2 mb-4 text-(length:--text-sm) sm:mb-6 leading-[1.7] wrap-anywhere text-text-secondary">
               登录控制台，管理你的节点与代理服务。
             </p>
             <form
-              className="grid gap-6 [--control-height-md:52px]"
+              className="grid gap-4 [--control-height-md:48px] sm:gap-6 sm:[--control-height-md:52px]"
               onSubmit={(event) => {
                 event.preventDefault();
                 void submit('password');

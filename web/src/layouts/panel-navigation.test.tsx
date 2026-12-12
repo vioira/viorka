@@ -66,7 +66,7 @@ describe('mobile navigation', () => {
     }
   });
 
-  it('resolves overview active menu and links layout logos to /overview', () => {
+  it('links the logos to overview and the labeled status link to the public page', () => {
     expect(getActiveMenu('/overview')?.path).toBe('/overview');
     expect(getActiveMenu('/')).toBeUndefined();
 
@@ -100,10 +100,15 @@ describe('mobile navigation', () => {
           <RouterProvider router={router} />
         </ToastStackProvider>,
       );
-      const logoLinks = (markup.match(/<a\b[^>]*>/g) ?? []).filter(
+      const links = markup.match(/<a\b[^>]*>.*?<\/a>/g) ?? [];
+      const logoLinks = links.filter(
         (tag) => tag.includes('aria-label="Viorka 总览"') && tag.includes('href="/overview"'),
       );
       expect(logoLinks).toHaveLength(2);
+      const statusLinks = links.filter((tag) => tag.includes('aria-label="节点状态"'));
+      expect(statusLinks).toHaveLength(1);
+      expect(statusLinks[0]).toContain('href="/"');
+      expect(statusLinks[0]).toContain('>节点状态</span>');
     } finally {
       router.dispose();
     }

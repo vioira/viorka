@@ -24,12 +24,19 @@ import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
+import {
+  Popover,
+  PopoverClose,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/arc/popover/popover';
 import { Textarea } from '@/components/arc/textarea/textarea';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useReturnToList } from '@/hooks/use-list-return';
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { CodeEditorField } from './components/CodeEditorField';
 import TemplateHistoryDrawer from './components/TemplateHistoryDrawer';
 import TemplateReviewDialog, { templateParams } from './components/TemplateReviewDialog';
@@ -152,6 +159,7 @@ function TemplateWorkbenchForm({
   const [stage, setStage] = useState<PipelineStage>('config');
   const [body, setBody] = useState(source.body);
   const bodyEditor = useRef<HTMLTextAreaElement>(null);
+  const mobile = useMobileViewport();
   const [nodeName, setNodeName] = useState(source.node_name ?? '');
   const [script, setScript] = useState(source.script);
   const [replacements, setReplacements] = useState<EditableReplacement[]>(() =>
@@ -268,6 +276,35 @@ function TemplateWorkbenchForm({
     editor.focus();
   }
 
+  const variableButtons = (
+    <div className="@container flex w-full min-w-0 flex-wrap gap-1.5">
+      {templateVariables.map((item) => {
+        const button = (
+          <Button
+            key={item.token}
+            type="button"
+            size="sm"
+            variant="secondary"
+            className="font-mono"
+            disabled={busy}
+            onClick={() => insertVariable(item.token)}
+          >
+            <span className="max-w-[calc(100cqi-2rem)] wrap-anywhere whitespace-normal py-1">
+              {item.token}
+            </span>
+          </Button>
+        );
+        return mobile ? (
+          <PopoverClose key={item.token} asChild>
+            {button}
+          </PopoverClose>
+        ) : (
+          button
+        );
+      })}
+    </div>
+  );
+
   const dirty =
     name !== initialName ||
     body !== source.body ||
@@ -332,7 +369,7 @@ function TemplateWorkbenchForm({
           </>
         }
         actions={
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 max-sm:w-full max-sm:[&>button]:flex-1">
             {existing && (
               <Button
                 type="button"
@@ -365,7 +402,7 @@ function TemplateWorkbenchForm({
           {/* Left Pane: 3-Stage Processing Pipeline Editor */}
           <form
             id={form}
-            className="min-w-0 rounded-(--radius-panel) border-[1px] border-border bg-surface p-5 xl:col-span-7"
+            className="min-w-0 rounded-(--radius-panel) border-[1px] border-border bg-surface p-3 sm:p-5 xl:col-span-7"
             onSubmit={(event) => {
               event.preventDefault();
               void save(false);
@@ -389,19 +426,21 @@ function TemplateWorkbenchForm({
               <div
                 role="tablist"
                 aria-label="模板处理阶段"
-                className="grid grid-cols-1 gap-2 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted p-1 sm:grid-cols-3"
+                className="grid grid-cols-3 gap-1 rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted p-1 sm:gap-2"
               >
                 {(
                   [
-                    { id: 'config', title: '1. 配置正文', detail: '节点变量注入' },
+                    { id: 'config', title: '1. 配置正文', short: '正文', detail: '节点变量注入' },
                     {
                       id: 'replace',
                       title: `2. 正则替换 (${replacements.length})`,
+                      short: `替换 (${replacements.length})`,
                       detail: 'Go RE2 条件替换',
                     },
                     {
                       id: 'script',
                       title: '3. JavaScript',
+                      short: '脚本',
                       detail: script.trim() ? '已配置脚本' : '可选后处理',
                     },
                   ] as const
@@ -413,15 +452,23 @@ function TemplateWorkbenchForm({
                       type="button"
                       role="tab"
                       aria-selected={active}
-                      className={`cursor-pointer rounded-(--radius-control) border-[1px] px-3 py-2 text-left transition-colors ${
+                      className={`min-h-11 min-w-0 cursor-pointer rounded-(--radius-control) border-[1px] px-1 py-2 transition-colors sm:px-3 sm:text-left ${
                         active
                           ? 'border-border bg-surface text-foreground'
                           : 'border-transparent bg-transparent text-text-secondary hover:text-foreground'
                       }`}
                       onClick={() => setStage(step.id)}
                     >
-                      <div className="text-(length:--text-xs) font-medium">{step.title}</div>
-                      <div className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">
+                      <span
+                        className="sm:hidden text-(length:--text-sm) font-medium"
+                        aria-hidden="true"
+                      >
+                        {step.short}
+                      </span>
+                      <div className="text-(length:--text-xs) font-medium max-sm:sr-only">
+                        {step.title}
+                      </div>
+                      <div className="mt-0.5 hidden sm:block truncate text-(length:--text-xs) text-text-secondary">
                         {step.detail}
                       </div>
                     </button>
@@ -431,25 +478,14 @@ function TemplateWorkbenchForm({
 
               {stage === 'config' && (
                 <div className="space-y-4">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span className="text-(length:--text-xs) text-text-secondary">
-                      在光标处插入变量
-                    </span>
-                    <div className="flex flex-wrap gap-1.5">
-                      {templateVariables.map((item) => (
-                        <Button
-                          key={item.token}
-                          type="button"
-                          size="sm"
-                          variant="secondary"
-                          className="font-mono"
-                          onClick={() => insertVariable(item.token)}
-                        >
-                          {item.token}
-                        </Button>
-                      ))}
+                  {!mobile && (
+                    <div className="space-y-2">
+                      <span className="text-(length:--text-xs) text-text-secondary">
+                        在光标处插入变量
+                      </span>
+                      {variableButtons}
                     </div>
-                  </div>
+                  )}
                   <Input
                     label="节点命名模板"
                     value={nodeName}
@@ -460,6 +496,28 @@ function TemplateWorkbenchForm({
                   />
                   <CodeEditorField
                     ref={bodyEditor}
+                    action={
+                      mobile && (
+                        <Popover>
+                          <PopoverTrigger asChild>
+                            <Button type="button" variant="secondary" size="sm" disabled={busy}>
+                              插入变量
+                            </Button>
+                          </PopoverTrigger>
+                          <PopoverContent
+                            align="end"
+                            aria-label="在光标处插入变量"
+                            className="w-[min(22rem,calc(100vw-2rem))]"
+                            onCloseAutoFocus={(event) => {
+                              if (document.activeElement === bodyEditor.current)
+                                event.preventDefault();
+                            }}
+                          >
+                            {variableButtons}
+                          </PopoverContent>
+                        </Popover>
+                      )
+                    }
                     label={`${format} 配置正文`}
                     rows={22}
                     value={body}
@@ -498,7 +556,7 @@ function TemplateWorkbenchForm({
                     >
                       {templateVariables.map((item) => (
                         <div key={item.token} className="contents">
-                          <dt className="font-mono text-foreground">{item.token}</dt>
+                          <dt className="font-mono text-foreground wrap-anywhere">{item.token}</dt>
                           <dd className="text-text-secondary">{item.desc}</dd>
                         </div>
                       ))}
@@ -702,7 +760,7 @@ function TemplateWorkbenchForm({
                 value={query}
                 maxLength={8192}
                 disabled={busy}
-                placeholder="support-x25519mlkem768=true"
+                placeholder="client_version=1.14.5"
                 onChange={(event) => setQuery(event.target.value)}
               />
             </div>

@@ -9,11 +9,11 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -94,7 +94,7 @@ export default function SubscriptionTemplatesPage() {
             />
           </div>
           <div className="w-full min-w-0 sm:max-w-xs sm:flex-[1_1_12rem]">
-            <SearchField
+            <FilterSearch
               label="搜索配置模板"
               hideLabel
               placeholder="搜索模板名称或格式"

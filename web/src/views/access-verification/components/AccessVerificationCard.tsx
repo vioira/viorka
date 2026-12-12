@@ -156,7 +156,7 @@ function StatusRail({ active, reduce }: { active: boolean; reduce: boolean }) {
 
 export function GateFallback({ label }: { label: string }) {
   return (
-    <main className="grid min-h-svh place-items-center bg-background p-4 font-ui text-foreground sm:p-8">
+    <main className="grid min-h-svh place-items-center bg-background p-4 font-ui text-foreground max-sm:pt-[max(1rem,env(safe-area-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">
       <div className="w-full max-w-sm">
         <InitialSkeleton label={label} lines={3} />
       </div>
@@ -178,7 +178,7 @@ export default function AccessVerificationCard({
   const meta = PHASE_META[phase];
 
   return (
-    <main className="relative isolate grid min-h-svh place-items-center overflow-hidden bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground sm:p-8">
+    <main className="relative isolate grid min-h-svh place-items-center overflow-hidden bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground max-sm:pt-[max(1rem,env(safe-area-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">
       <BackdropGrid />
       <motion.section
         aria-busy={meta.active}

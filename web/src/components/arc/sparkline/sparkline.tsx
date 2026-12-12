@@ -230,8 +230,10 @@ export function Sparkline({ data, label, showLabel = true, value, change, tone =
     role: "slider", tabIndex: 0, "aria-label": `${label}，查看采样值`, "aria-valuemin": 1, "aria-valuemax": last + 1, "aria-valuenow": (index ?? last) + 1, "aria-valuetext": `${when ?? (index === null ? "最新采样" : `采样 ${index + 1} / ${last + 1}`)}: ${point}`,
     onPointerDown: (event: PointerEvent<HTMLDivElement>) => setActive(pointAt(event.clientX)),
     onPointerMove: (event: PointerEvent<HTMLDivElement>) => { if (event.pointerType === "mouse" || event.buttons) setActive(pointAt(event.clientX)); },
-    onPointerUp: (event: PointerEvent<HTMLDivElement>) => { if (event.pointerType !== "mouse") setActive(null); },
-    onPointerLeave: () => setActive(null), onPointerCancel: () => setActive(null), onBlur: () => setActive(null), onKeyDown,
+    // Keep the reading visible after a tap. Touch emits pointerleave immediately on lift.
+    onPointerUp: (event: PointerEvent<HTMLDivElement>) => { if (event.pointerType === "touch") event.currentTarget.focus({ preventScroll: true }); },
+    onPointerLeave: (event: PointerEvent<HTMLDivElement>) => { if (event.pointerType !== "touch") setActive(null); },
+    onPointerCancel: () => setActive(null), onBlur: () => setActive(null), onKeyDown,
   } : {};
   return <figure ref={ref} className={styles.figure} aria-label={description}>
     <figcaption className={styles.caption}>

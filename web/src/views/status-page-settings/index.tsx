@@ -571,7 +571,7 @@ export default function StatusPageSettings() {
       )}
 
       <footer
-        className={`sticky bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] bg-surface-raised px-4 py-3 shadow-(--shadow-raised) sm:px-5 ${
+        className={`sticky max-lg:[@media(height<30rem)]:static bottom-[max(0.75rem,env(safe-area-inset-bottom,0px))] z-20 flex flex-wrap items-center justify-between gap-3 rounded-(--radius-surface) border-[1px] bg-surface-raised px-4 py-3 shadow-(--shadow-raised) sm:px-5 ${
           dirty ? 'border-border-strong' : 'border-border'
         }`}
       >
@@ -672,7 +672,7 @@ export default function StatusPageSettings() {
           aria-describedby={undefined}
           className="max-h-[min(86dvh,42rem)]! lg:hidden!"
           footer={
-            <div className="flex items-center justify-between gap-3 pb-[env(safe-area-inset-bottom,0px)]">
+            <div className="flex items-center justify-between gap-3">
               <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
                 已选 {selectedIds.size} / {nodes.length} 台节点
               </span>

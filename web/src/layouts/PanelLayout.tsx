@@ -1,9 +1,10 @@
-import { ArrowLeft, KeyRound, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
+import { Activity, ArrowLeft, KeyRound, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { type ReactNode, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useMatches, useNavigate } from 'react-router';
 import AppearanceSwitch from '@/components/AppearanceSwitch';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
+import { toolbarIconClassName } from '@/components/arc/toolbar-icon-button/toolbar-icon-button';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { UserMenu } from '@/components/arc/user-menu/user-menu';
 import { DocumentTitleContext } from '@/hooks/use-document-title';
@@ -261,9 +262,9 @@ export default function PanelLayout({
       <div className="flex min-h-0 min-w-0 flex-1 flex-col">
         <header
           id="panel-top-header"
-          className={`sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top,0px))] shrink-0 items-center justify-between gap-2 border-b-[1px] px-4 pt-[env(safe-area-inset-top,0px)] sm:px-6 lg:static lg:z-auto lg:h-auto lg:gap-3 lg:border-b-0 lg:bg-transparent lg:py-3 lg:backdrop-blur-none ${headerScrolled ? 'border-border bg-background supports-backdrop-filter:bg-background/90 supports-backdrop-filter:backdrop-blur-md' : 'border-transparent bg-background'}`}
+          className={`sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top,0px))] shrink-0 items-center justify-between gap-2 border-b-[1px] px-4 max-[390px]:gap-1 max-[390px]:px-3 pt-[env(safe-area-inset-top,0px)] sm:px-6 lg:static lg:z-auto lg:h-auto lg:gap-3 lg:border-b-0 lg:bg-transparent lg:py-3 lg:backdrop-blur-none ${headerScrolled ? 'border-border bg-background supports-backdrop-filter:bg-background/90 supports-backdrop-filter:backdrop-blur-md' : 'border-transparent bg-background'}`}
         >
-          <div className="flex min-w-0 flex-1 items-center gap-2.5 lg:flex-wrap lg:gap-x-3 lg:gap-y-2">
+          <div className="flex min-w-0 flex-1 items-center gap-2.5 max-[390px]:gap-1 lg:flex-wrap lg:gap-x-3 lg:gap-y-2">
             {handle?.headerBreadcrumb ? (
               <>
                 <Link
@@ -293,7 +294,7 @@ export default function PanelLayout({
                 <Link
                   to="/overview"
                   aria-label={`${panelName} 总览`}
-                  className="inline-flex shrink-0 items-center rounded-(--radius-control) lg:hidden"
+                  className="-mx-2 inline-flex size-11 shrink-0 items-center justify-center rounded-(--radius-control) lg:hidden"
                 >
                   <img src="/image/viorka.svg" alt="" width="28" height="28" />
                 </Link>
@@ -302,12 +303,9 @@ export default function PanelLayout({
                 </h1>
               </>
             )}
-            <div
-              id="panel-header"
-              className="min-w-0 max-w-full flex-1 empty:hidden lg:flex-none"
-            />
+            <div id="panel-header" className="min-w-0 max-w-full flex-1 empty:hidden" />
           </div>
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-2 max-[390px]:gap-1">
             <CommandPalette
               key={owner}
               owner={owner}
@@ -319,6 +317,16 @@ export default function PanelLayout({
             />
             <AppearanceSwitch hidePaletteOnMobile />
             <Notifications key={session.user.id} session={session} realtime={realtime} />
+            <Tooltip content="节点状态" side="bottom" contentClassName="lg:hidden">
+              <Link
+                to="/"
+                aria-label="节点状态"
+                className={`${toolbarIconClassName} lg:w-auto lg:grid-flow-col lg:gap-2 lg:px-3.5 lg:font-medium`}
+              >
+                <Activity size={16} strokeWidth={1.75} aria-hidden="true" />
+                <span className="hidden whitespace-nowrap lg:inline">节点状态</span>
+              </Link>
+            </Tooltip>
           </div>
         </header>
         <main
@@ -327,7 +335,7 @@ export default function PanelLayout({
           className="relative min-h-0 min-w-0 flex-1 lg:overflow-y-auto"
         >
           <DocumentTitleContext.Provider value={titleContextValue}>
-            <div className="space-y-6 px-4 pt-4 pb-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+1.5rem)] sm:px-6 sm:pt-6 lg:pt-2 lg:pb-8">
+            <div className="space-y-4 px-4 pt-3 pb-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+1.5rem)] sm:space-y-6 sm:px-6 sm:pt-6 lg:pt-2 lg:pb-8">
               {children}
             </div>
           </DocumentTitleContext.Provider>

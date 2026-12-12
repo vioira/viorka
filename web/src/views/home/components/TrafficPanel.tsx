@@ -87,7 +87,7 @@ export function TrafficPanel({
                 ? `↓ ${formatByteRate(throughput.rx_bytes_per_second)}`
                 : '无实时采样'}
             </p>
-            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted tabular-nums">
+            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary tabular-nums">
               {throughput?.tx_bytes_per_second != null
                 ? `↑ ${formatByteRate(throughput.tx_bytes_per_second)}`
                 : throughput
@@ -107,7 +107,7 @@ export function TrafficPanel({
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
               {formatTraffic(traffic.rx_bytes)}
             </p>
-            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted">下载方向</p>
+            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">下载方向</p>
           </div>
           <div className="min-w-0 rounded-(--radius-control) border border-border-subtle bg-surface-muted px-3 py-2.5">
             <p className="flex items-center gap-1.5 truncate text-(length:--text-xs) text-text-secondary">
@@ -121,14 +121,14 @@ export function TrafficPanel({
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
               {formatTraffic(traffic.tx_bytes)}
             </p>
-            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted">上传方向</p>
+            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">上传方向</p>
           </div>
           <div className="min-w-0 rounded-(--radius-control) border border-border-subtle bg-surface-muted px-3 py-2.5">
             <p className="truncate text-(length:--text-xs) text-text-secondary">单日峰值</p>
             <p className="mt-1 truncate text-(length:--text-sm) font-medium tabular-nums">
               {formatTraffic(peakBytes)}
             </p>
-            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-muted">
+            <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">
               {traffic.partial ? '部分日期不完整' : '全部节点完整上报'}
             </p>
           </div>

@@ -15,6 +15,11 @@
 .plot[data-interactive] { touch-action: pan-y; cursor: default; user-select: none; }
 .plot:focus-visible { --focus-outline-offset: 8px; }
 .chart { display: block; width: 100%; height: auto; overflow: visible; }
+@media (width < 40rem) {
+  .figure { gap: var(--space-1); }
+  .plot[data-interactive] { display: grid; align-items: end; min-height: var(--control-height-md); margin-top: calc(-1 * var(--space-3)); }
+  .caption small { font-size: var(--text-xs); }
+}
 .baseline { stroke: var(--border); stroke-width: 1; }
 /* The area under the line carries a faint wash of the line tone. */
 .area.area { fill: color-mix(in oklab, currentColor 9%, transparent); stroke: none; }

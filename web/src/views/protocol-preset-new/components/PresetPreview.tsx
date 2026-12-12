@@ -95,7 +95,7 @@ export default function PresetPreview({
                 </dt>
                 <dd
                   className={`text-right text-(length:--text-xs) ${
-                    issue ? 'text-text-secondary' : 'font-medium text-success'
+                    issue ? 'text-text-secondary' : 'font-medium text-(--status-positive-text)'
                   }`}
                 >
                   {issue || '可用于节点草稿'}

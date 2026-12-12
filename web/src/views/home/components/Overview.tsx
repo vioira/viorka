@@ -66,7 +66,7 @@ function Stat({
             renderChange={(chip) => (
               <Link
                 to={changeTo}
-                className="relative z-2 inline-flex rounded-(--radius-pill)"
+                className="relative z-2 inline-flex rounded-(--radius-pill) max-sm:after:absolute max-sm:after:-inset-y-2 max-sm:after:inset-x-0"
                 aria-label={changeLabel ?? change}
               >
                 {chip}
@@ -95,8 +95,8 @@ function Stat({
     );
   }
   return (
-    <article className="v-card flex min-h-44 flex-col p-6">
-      <div className="mb-8 flex min-h-7 items-center justify-between gap-3">
+    <article className="v-card flex min-h-32 flex-col max-sm:p-3! sm:min-h-44">
+      <div className="mb-2 flex min-h-7 sm:mb-8 items-center justify-between gap-3">
         <p className="text-(length:--text-sm) text-text-secondary">{label}</p>
       </div>
       <div className="min-h-9">
@@ -106,7 +106,9 @@ function Stat({
           <span className="text-(length:--text-2xl) tabular-nums">—</span>
         )}
       </div>
-      <p className="mt-4 text-(length:--text-sm) text-text-muted">{context}</p>
+      <p className="mt-2 text-(length:--text-xs) text-text-secondary sm:mt-4 sm:text-(length:--text-sm)">
+        {context}
+      </p>
     </article>
   );
 }
@@ -185,7 +187,7 @@ export default function OverviewPage() {
 
   return (
     <>
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
         <SegmentedControl
           label="流量统计范围"
           value={range}
@@ -206,7 +208,7 @@ export default function OverviewPage() {
       </div>
 
       <div
-        className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4"
+        className="grid min-w-0 grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4"
         role="group"
         aria-label="运行指标"
         aria-busy={busy}

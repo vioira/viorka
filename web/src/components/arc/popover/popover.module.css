@@ -5,6 +5,9 @@
   z-index: 80;
   min-width: 12rem;
   max-width: min(22rem, calc(100vw - 20px));
+  max-height: var(--radix-popover-content-available-height);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 1rem;
   border: 1px solid var(--border);
   border-radius: var(--radius-panel);

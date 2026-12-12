@@ -2,31 +2,14 @@ import { useCallback, useMemo, useState } from 'react';
 import type { MonitoringSnapshot } from '@/api/monitoring';
 import { nodeTime } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
-import SegmentedControl, {
-  type Segment,
-} from '@/components/arc/segmented-control/segmented-control';
+import { ObservationControls, type ObservationFocus } from '@/components/observation-controls';
 import { RefreshButton } from '@/components/refresh-button';
 import { useSharedClock } from '@/hooks/use-clock';
 import { type MetricChart, metricCharts } from './metric-chart';
-import NodeMetricHistory, { type MetricRange } from './NodeMetricHistory';
+import NodeMetricHistory, { defaultRangeOptions, type MetricRange } from './NodeMetricHistory';
 import TCPProbeQuality from './TCPProbeQuality';
 import TelemetryMonitoring from './TelemetryMonitoring';
 import { telemetryCharts } from './telemetry-chart';
-
-const MONITORING_RANGE_OPTIONS: Segment[] = [
-  { value: 'live', label: '实时' },
-  { value: '1h', label: '1 小时' },
-  { value: '6h', label: '6 小时' },
-  { value: '24h', label: '24 小时' },
-  { value: '2d', label: '2 天' },
-  { value: '7d', label: '7 天' },
-];
-
-const FOCUS_OPTIONS: Segment[] = [
-  { value: 'all', label: '全部' },
-  { value: 'network', label: '网络与线路' },
-  { value: 'system', label: '系统资源' },
-];
 
 export default function NodeMonitoring({
   id,
@@ -52,7 +35,7 @@ export default function NodeMonitoring({
   onRefresh: () => void;
 }) {
   const now = useSharedClock(5000, active);
-  const [focus, setFocus] = useState<'all' | 'network' | 'system'>('all');
+  const [focus, setFocus] = useState<ObservationFocus>('all');
   const [refreshSignal, setRefreshSignal] = useState(0);
   const telemetry = snapshot?.telemetry;
   const control = snapshot?.telemetry_control;
@@ -96,34 +79,15 @@ export default function NodeMonitoring({
           />
         </div>
       </div>
-      <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] md:z-20 lg:top-[4.5rem]">
-        <div className="flex min-w-0 flex-wrap items-center gap-3">
-          <h2 className="v-card-title">数据观测</h2>
-          <SegmentedControl
-            label="观测时间范围"
-            value={range}
-            onValueChange={(value) => {
-              if (value !== range) onRangeChange(value as MetricRange);
-            }}
-            options={MONITORING_RANGE_OPTIONS}
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <SegmentedControl
-            label="观测指标分组"
-            value={focus}
-            onValueChange={(value) => setFocus(value as 'all' | 'network' | 'system')}
-            options={FOCUS_OPTIONS}
-          />
-          {range !== 'live' && (
-            <RefreshButton
-              label="刷新历史"
-              onClick={() => {
-                setRefreshSignal((value) => value + 1);
-              }}
-            />
-          )}
-        </div>
+      <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky max-lg:[@media(height<30rem)]:static md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] md:z-20 lg:top-[4.5rem]">
+        <ObservationControls
+          range={range}
+          options={defaultRangeOptions}
+          onRangeChange={(value) => onRangeChange(value as MetricRange)}
+          focus={focus}
+          onFocusChange={setFocus}
+          onRefresh={() => setRefreshSignal((value) => value + 1)}
+        />
       </div>
       {focus !== 'system' && (
         <TCPProbeQuality

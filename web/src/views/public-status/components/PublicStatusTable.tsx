@@ -141,12 +141,12 @@ export default function PublicStatusTable({
       render: (_, row) => {
         const n = row.node;
         return (
-          <div className="min-w-40 space-y-1 wrap-anywhere">
-            <div className="flex items-center gap-1.5">
+          <div className="min-w-0 space-y-1 wrap-anywhere md:min-w-40">
+            <div className="relative flex items-center gap-1.5">
               <CountryFlag code={n.country} />
               {link ? (
                 <Link
-                  className="font-medium text-foreground hover:text-accent hover:underline"
+                  className="min-w-0 font-medium text-foreground hover:text-(--accent-strong) hover:underline max-sm:after:absolute max-sm:after:-inset-y-3 max-sm:after:inset-x-0"
                   to={`/status/${encodeURIComponent(n.id)}`}
                   state={{ backSearch }}
                 >
@@ -159,7 +159,11 @@ export default function PublicStatusTable({
             </div>
             <div className="flex flex-wrap items-center gap-1">
               {n.group && (
-                <Badge size="sm" tone="neutral">
+                <Badge
+                  size="sm"
+                  tone="neutral"
+                  className="max-w-full whitespace-normal! leading-normal!"
+                >
                   {n.group}
                 </Badge>
               )}

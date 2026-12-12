@@ -36,6 +36,15 @@ function tone(value: number | undefined, metric: Metric) {
   if (value >= 10) return 'good';
   return 'excellent';
 }
+const readingTone = {
+  excellent: 'text-(--status-positive-text)',
+  good: 'text-(--status-positive-text)',
+  moderate: 'text-(--status-warning-text)',
+  elevated: 'text-(--status-warning-text)',
+  critical: 'text-(--status-negative-text)',
+  unknown: 'text-text-secondary',
+} as const;
+
 export function valueText(probe: Pick<TCPProbe, Metric>, metric: Metric) {
   return metricText(probe[metric], metric);
 }
@@ -88,8 +97,7 @@ export const TCPProbeRow = memo(function TCPProbeRow({
                 <span className="sr-only">{label}</span>
               )}
               <span
-                className="ml-auto shrink-0 text-(length:--text-sm) font-medium tabular-nums"
-                style={{ color: `var(--probe-${color})` }}
+                className={`ml-auto shrink-0 text-(length:--text-sm) font-medium tabular-nums ${readingTone[color]}`}
               >
                 {value === undefined ? '未知' : metricText(value, key)}
                 {value !== undefined && value >= 0 && (
@@ -227,7 +235,7 @@ function Timeline({
       >
         <Button
           variant="ghost"
-          className="w-full min-w-0 bg-transparent! in-[.status-node-card]:h-4! in-[.status-node-card]:min-h-4! in-[.status-node-card]:p-0!"
+          className="w-full min-w-0 bg-transparent! in-[.status-node-card]:h-4! in-[.status-node-card]:min-h-4! max-sm:in-[.status-node-card]:min-h-10! in-[.status-node-card]:p-0!"
           onFocus={(event) => {
             setWidth(event.currentTarget.getBoundingClientRect().width);
             setFocused(event.currentTarget.matches(':focus-visible'));

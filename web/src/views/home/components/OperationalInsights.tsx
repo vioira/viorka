@@ -77,7 +77,7 @@ export function OperationalInsights({
             </div>
             <Link
               to="/proxy"
-              className="shrink-0 text-(length:--text-xs) font-medium text-accent hover:underline"
+              className="inline-flex min-h-10 shrink-0 items-center text-(length:--text-xs) font-medium text-(--accent-strong) hover:underline sm:min-h-0"
             >
               管理代理
             </Link>
@@ -182,7 +182,7 @@ export function OperationalInsights({
             </div>
             <Link
               to="/operations"
-              className="shrink-0 text-(length:--text-xs) font-medium text-accent hover:underline"
+              className="inline-flex min-h-10 shrink-0 items-center text-(length:--text-xs) font-medium text-(--accent-strong) hover:underline sm:min-h-0"
             >
               任务中心
             </Link>
@@ -396,7 +396,7 @@ export function OperationalInsights({
                       <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
                         <div className="flex min-w-0 items-center gap-2">
                           <Link
-                            className="truncate font-medium hover:text-accent hover:underline"
+                            className="truncate font-medium hover:text-(--accent-strong) hover:underline max-sm:-my-1 max-sm:py-3"
                             to={`/subscriptions/members/${encodeURIComponent(member.id)}?tab=quota`}
                           >
                             {member.username}

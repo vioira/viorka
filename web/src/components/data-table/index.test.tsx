@@ -100,7 +100,18 @@ describe('table data availability', () => {
     expect(html).toContain('查看全部节点');
   });
 
-  it('defaults to mobile horizontal sticky-first-column mode and supports opt-in card mode', () => {
+  it('uses structured cards for labelled columns and respects explicit comparison tables', () => {
+    const columns = [
+      { key: 'name', label: '名称', mobileRole: 'title' as const },
+      { key: 'id', label: '标识', mobileRole: 'wide' as const },
+    ];
+    for (const state of [{}, { loading: true }, { rows: [{ id: 'n', name: '节点' }] }]) {
+      expect(render({ ...state, columns })).toContain('data-mobile-mode="card"');
+    }
+    expect(render({ columns, mobileMode: 'scroll' })).toContain('data-mobile-mode="scroll"');
+  });
+
+  it('keeps simple comparison tables scrollable and supports explicit card mode', () => {
     const defaultHtml = render({
       rows: [{ id: 'node-1', name: '东京节点' }],
       columns: [

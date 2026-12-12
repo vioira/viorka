@@ -29,7 +29,7 @@ export default function RolePermissions({
         {isAdmin && (
           <Link
             to="/subscriptions"
-            className="inline-flex shrink-0 items-center gap-1 self-start text-(length:--text-sm) font-medium text-accent hover:underline"
+            className="inline-flex shrink-0 items-center gap-1 self-start text-(length:--text-sm) min-h-10 font-medium text-(--accent-strong) hover:underline sm:min-h-0"
           >
             前往订阅工作台
             <ArrowUpRight size={15} strokeWidth={1.75} aria-hidden="true" />

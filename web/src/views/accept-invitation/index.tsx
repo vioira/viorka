@@ -20,8 +20,8 @@ export default function AcceptInvitationPage() {
     history.replaceState(null, '', location.pathname);
   }, []);
   return (
-    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 text-foreground sm:p-8">
-      <section className="w-full min-w-0 max-w-md space-y-6 rounded-(--radius-panel) border border-border bg-surface p-6 sm:p-8">
+    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 text-foreground max-sm:pt-[max(1rem,env(safe-area-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">
+      <section className="w-full min-w-0 max-w-md space-y-6 rounded-(--radius-panel) border border-border bg-surface p-5 sm:p-8">
         <header className="flex flex-wrap items-center justify-between gap-3">
           <h1 className="font-title text-(length:--text-2xl) font-medium">加入 Viorka</h1>
           <AppearanceSwitch />
@@ -82,7 +82,7 @@ export default function AcceptInvitationPage() {
               value={confirm}
               onChange={(event) => setConfirm(event.target.value)}
             />
-            <Button type="submit" loading={pending}>
+            <Button type="submit" loading={pending} className="w-full sm:w-auto">
               接受邀请
             </Button>
           </form>

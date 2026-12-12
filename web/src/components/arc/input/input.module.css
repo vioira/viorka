@@ -70,7 +70,9 @@
 }
 .word {
   display: inline-block;
-  white-space: pre;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
 }
 /* One column per character of a count. Tabular digits keep columns equal, so only a gained or lost digit changes the width. */
 .column {

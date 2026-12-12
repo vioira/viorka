@@ -70,7 +70,7 @@ export function NodeOSLabel({ os, compact = false }: { os: string; compact?: boo
   const shortName =
     system && system[1] !== linux ? system[2] : reportedName.replace(/\s+v?\d.*$/i, '').trim();
   return (
-    <span className="inline-flex max-w-full items-center gap-1.5 align-middle">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-1.5 align-middle">
       <SystemIcon src={system?.[1]} />
       <span className="min-w-0 wrap-anywhere">
         {(compact ? shortName : reportedName) || '尚未上报'}

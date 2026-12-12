@@ -149,7 +149,7 @@ export default function NodeMonitoringSettings({
                       <div className="mt-0.5 text-(length:--text-xs) text-text-secondary tabular-nums">
                         {preset.collection}s / {preset.http}s / {preset.wss}s
                       </div>
-                      <div className="mt-0.5 text-(length:--text-xs) text-text-muted">
+                      <div className="mt-0.5 text-(length:--text-xs) text-text-secondary">
                         {preset.desc}
                       </div>
                     </button>
@@ -262,7 +262,7 @@ export default function NodeMonitoringSettings({
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-(length:--text-xs)"
                       >
                         <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="text-text-muted tabular-nums">{idx + 1}</span>
+                          <span className="text-text-secondary tabular-nums">{idx + 1}</span>
                           <span className="truncate font-medium text-foreground">
                             {item.name || `目标 ${idx + 1}`}
                           </span>

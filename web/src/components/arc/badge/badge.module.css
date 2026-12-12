@@ -1,7 +1,7 @@
 .badge {
   --badge-tone: var(--text-secondary);
   --badge-tint: 10%;
-  --badge-ink: 84%;
+  --badge-ink: 76%;
   --badge-background: color-mix(in oklab, var(--badge-tone) var(--badge-tint), var(--surface));
   --badge-foreground: color-mix(in oklab, var(--badge-tone) var(--badge-ink), var(--foreground));
   --badge-color: color-mix(in oklab, var(--badge-tone) 88%, var(--foreground));
@@ -41,7 +41,7 @@
 :global(:root[data-theme="dark"]) .outline { --badge-border: color-mix(in oklab, var(--badge-tone) 22%, var(--border)); }
 
 /* Sizes on the four point grid. The leading edge tightens beside a mark so the visual padding matches the trailing edge. */
-.sm { --badge-height: 20px; --badge-radius: 5px; --badge-pad: 8px; --badge-gap: 4px; --badge-icon: 12px; --badge-dot: 5px; font-size: 11px; }
+.sm { --badge-height: 20px; --badge-radius: 5px; --badge-pad: 8px; --badge-gap: 4px; --badge-icon: 12px; --badge-dot: 5px; font-size: var(--text-xs); }
 .md { --badge-height: 24px; --badge-radius: 6px; --badge-pad: 10px; --badge-gap: 5px; --badge-icon: 14px; --badge-dot: 6px; }
 .lg { --badge-height: 28px; --badge-radius: 7px; --badge-pad: 12px; --badge-gap: 6px; --badge-icon: 16px; --badge-dot: 7px; font-size: var(--text-sm); }
 /* Full round ends, the original look. Declared after the sizes so it wins over their radius. */
@@ -50,11 +50,11 @@
 .withDot { padding-inline-start: calc(var(--badge-pad) - 1px); }
 
 /* Flex all the way down: an inline box here would sit on a text baseline and push the label off centre. */
-.body { display: flex; align-items: center; }
-.content { position: relative; display: flex; width: max-content; align-items: center; gap: var(--badge-gap); }
-.label, .glyph { position: relative; display: inline-flex; align-items: center; }
+.body { display: flex; align-items: center; min-width: 0; max-width: 100%; }
+.content { position: relative; display: flex; width: max-content; max-width: 100%; align-items: center; gap: var(--badge-gap); }
+.label, .glyph { position: relative; display: inline-flex; min-width: 0; align-items: center; }
 /* Trim the line box to cap height and baseline, so flex centring puts the letters on the badge's optical centre at every size. */
-.text { display: block; text-box: trim-both cap alphabetic; }
+.text { display: block; text-box: trim-both cap alphabetic; overflow-wrap: anywhere; }
 
 .icon {
   position: relative;
@@ -89,7 +89,7 @@
 .rose { --badge-tone: var(--tone-rose); }
 .amber { --badge-tone: var(--tone-amber); }
 /* Amber is the lightest hue, so light mode deepens its text a little further. */
-.warning, .amber { --badge-ink: 76%; }
+.warning, .amber { --badge-ink: 68%; }
 
 @media (prefers-reduced-motion: reduce) {
   .badge { transition-duration: var(--duration-instant); }

@@ -17,13 +17,12 @@ import {
   telemetryStale,
 } from '@/api/telemetry';
 import { billableTraffic, defaultTrafficSettings } from '@/api/traffic';
-import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Sparkline } from '@/components/arc/sparkline/sparkline';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
-import { UsageBar } from '@/components/usage/UsageBar';
+import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
 
@@ -52,7 +51,7 @@ function Resource({
   return (
     <section
       aria-label={label}
-      className="grid min-w-0 grid-rows-[auto_auto_1fr] gap-4 rounded-(--radius-panel) border-[1px] border-border bg-surface p-5"
+      className="v-card grid grid-rows-[auto_auto_1fr] gap-2 wrap-anywhere max-sm:p-3! sm:gap-4"
     >
       <div className="flex h-6 items-center justify-between gap-2">
         <h2 className="flex items-center gap-2 text-(length:--text-sm) font-medium">
@@ -70,7 +69,7 @@ function Resource({
         </div>
       )}
       <div
-        className={`flex min-w-0 flex-col justify-end ${value === undefined ? 'row-span-2 min-h-32' : 'min-h-16'}`}
+        className={`flex min-w-0 flex-col justify-end ${value === undefined ? 'row-span-2 sm:min-h-32' : 'sm:min-h-16'}`}
       >
         {children}
       </div>
@@ -113,7 +112,7 @@ function ResourceSparkline({
           formatValue={(v) => `${v.toFixed(1)}%`}
         />
       ) : (
-        <p className="pt-4 text-(length:--text-xs) text-text-secondary">等待连续采样</p>
+        <p className="sm:pt-4 text-(length:--text-xs) text-text-secondary">等待连续采样</p>
       )}
     </div>
   );
@@ -294,14 +293,14 @@ export default function OverviewResources({
     .join('，');
   const TrafficIcon = traffic?.quality.length ? CircleAlert : Info;
   return (
-    <div className="grid min-w-0 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+    <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4">
       <Resource
         label="CPU"
         icon={Cpu}
         color="var(--metric-cpu)"
-        value={cpu === undefined ? '未知' : <AnimatedCounter value={cpu} decimals={1} suffix="%" />}
+        value={<UsagePercent value={cpu} />}
         context={
-          <span className="whitespace-nowrap">
+          <span className="sm:whitespace-nowrap">
             负载 <span className="sr-only">（1 / 5 / 15 分钟）</span>
             {[load?.load_1, load?.load_5, load?.load_15]
               .map((value) => (value === undefined ? '未知' : value.toFixed(2)))
@@ -315,7 +314,7 @@ export default function OverviewResources({
         label="内存"
         icon={MemoryStick}
         color="var(--metric-memory)"
-        value={ram === undefined ? '未知' : <AnimatedCounter value={ram} decimals={1} suffix="%" />}
+        value={<UsagePercent value={ram} />}
         context={`${formatBytes(memory?.ram_used)} / ${formatBytes(memory?.ram_total)}`}
       >
         <ResourceSparkline points={memoryPoints} metric="memory" value={ram} />
@@ -324,13 +323,7 @@ export default function OverviewResources({
         label="文件系统"
         icon={HardDrive}
         color="var(--text-secondary)"
-        value={
-          diskPercent === undefined ? (
-            '未知'
-          ) : (
-            <AnimatedCounter value={diskPercent} decimals={1} suffix="%" />
-          )
-        }
+        value={<UsagePercent value={diskPercent} />}
         context={`${formatBytes(disk?.disk_used)} / ${formatBytes(disk?.disk_total)}`}
       >
         <div className="pb-2">
@@ -357,6 +350,7 @@ export default function OverviewResources({
           <Tooltip openOnClick content={trafficDetails}>
             <Button
               variant="ghost"
+              className="max-sm:-mr-2 max-sm:size-11 max-sm:px-0!"
               aria-label={
                 traffic?.quality.length ? '查看流量采集异常与计费信息' : '查看流量计费信息'
               }
