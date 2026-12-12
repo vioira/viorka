@@ -38,7 +38,6 @@ func checkRelayPageDetail(t *testing.T, s *Store, actor string, expected proxy.R
 }
 
 func TestRelayPageSharedEntry(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, first, _ := relayFixture(t)
 	publish := func(r proxy.RelayRoute, count int) proxy.RelayRoute {
@@ -137,7 +136,6 @@ func relayPageForTest(s *Store, t *testing.T, actor, engine, service, entry stri
 }
 
 func TestRelaySummaryPaging(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	edit := r.Draft.RelayEdit

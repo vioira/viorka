@@ -32,7 +32,6 @@ func deletionStore(t *testing.T) *Store {
 }
 
 func TestDeleteNodeCascadesAndPreservesAudit(t *testing.T) {
-	parallelSQLiteFixture(t)
 	s := deletionStore(t)
 	ctx := context.Background()
 	for _, node := range []string{"target", "other"} {
@@ -90,7 +89,6 @@ func TestDeleteNodeCascadesAndPreservesAudit(t *testing.T) {
 }
 
 func TestDeleteNodeRejectsDependencies(t *testing.T) {
-	parallelSQLiteFixture(t)
 	for name, statement := range map[string]string{
 		"engine":        `INSERT INTO engines(id,node_id,name) VALUES('e','target','xray')`,
 		"relay entry":   `INSERT INTO relay_routes(id,engine_id,landing_engine_id,landing_service_id,draft_version,draft_json) VALUES('r','entry','other-engine','svc',1,'{}')`,
@@ -118,7 +116,6 @@ func TestDeleteNodeRejectsDependencies(t *testing.T) {
 }
 
 func TestDeleteNodeRejectsActiveTasks(t *testing.T) {
-	parallelSQLiteFixture(t)
 	for _, state := range []string{"queued", "dispatched", "accepted", "running"} {
 		t.Run(state, func(t *testing.T) {
 			s := deletionStore(t)
@@ -137,7 +134,6 @@ func TestDeleteNodeRejectsActiveTasks(t *testing.T) {
 }
 
 func TestDeleteNodeAuditFailureRollsBack(t *testing.T) {
-	parallelSQLiteFixture(t)
 	s := deletionStore(t)
 	if _, err := s.db.Exec(`CREATE TRIGGER fail_delete_audit BEFORE INSERT ON audit_logs WHEN NEW.action='node.delete' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
 		t.Fatal(err)
@@ -152,7 +148,6 @@ func TestDeleteNodeAuditFailureRollsBack(t *testing.T) {
 }
 
 func TestDeleteNodeConcurrentTaskCreation(t *testing.T) {
-	parallelSQLiteFixture(t)
 	s := deletionStore(t)
 	for i := 0; i < 20; i++ {
 		id := auth.Random()

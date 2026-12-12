@@ -14,7 +14,6 @@ import (
 )
 
 func TestOverviewSubscriptionFetchCounts(t *testing.T) {
-	parallelSQLiteFixture(t)
 	s, edit := publishedSubscriptionFixture(t)
 	ctx := t.Context()
 	item, token, err := createTestSub(ctx, s, "admin", edit)
@@ -111,7 +110,6 @@ func TestOverviewSubscriptionFetchCounts(t *testing.T) {
 }
 
 func TestOverviewSubscriptionFetchWindow(t *testing.T) {
-	parallelSQLiteFixture(t)
 	s := engineFixture(t)
 	ctx := t.Context()
 	clock := time.Date(2026, 11, 25, 12, 0, 0, 0, time.UTC)
@@ -148,7 +146,6 @@ func TestOverviewSubscriptionFetchWindow(t *testing.T) {
 }
 
 func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	path := filepath.Join(t.TempDir(), "db")
 	s, err := openRepositoryTestStore(t, path)

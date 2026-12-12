@@ -18,7 +18,6 @@ import (
 )
 
 func TestPersonalSharedServiceDistribution(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s := engineFixture(t)
 	if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET shared_users_capable=1 WHERE id='node'; UPDATE nodes SET relay_admission_capable=1 WHERE id='other'; UPDATE engines SET node_id='other' WHERE id='realm'`); err != nil {

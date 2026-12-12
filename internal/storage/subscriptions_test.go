@@ -24,7 +24,6 @@ func publishedSubscriptionFixture(t *testing.T) (*Store, subscription.Edit) {
 }
 
 func TestSubscriptionTokenRulesAndBoundedAccess(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	item, token, err := createTestSub(ctx, s, "admin", edit)
@@ -103,7 +102,6 @@ func TestSubscriptionTokenRulesAndBoundedAccess(t *testing.T) {
 }
 
 func TestSubscriptionPermissionsAreRechecked(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	if _, _, err := createTestSub(ctx, s, "operator", edit); !errors.Is(err, subscription.ErrForbidden) {
@@ -131,7 +129,6 @@ func TestSubscriptionPermissionsAreRechecked(t *testing.T) {
 }
 
 func TestSubscriptionSharedRuleRequiresCurrentImpactConfirmation(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	_, firstToken, err := createTestSub(ctx, s, "admin", edit)
@@ -181,7 +178,6 @@ func TestSubscriptionSharedRuleRequiresCurrentImpactConfirmation(t *testing.T) {
 }
 
 func TestSubscriptionRuleSwap(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, edit := publishedSubscriptionFixture(t)
 	// All existing rules have equal priority and use ID order before their first move.
@@ -283,7 +279,6 @@ func TestSubscriptionRuleSwap(t *testing.T) {
 }
 
 func TestSubscriptionRetainsPublishedServicesWhenStopped(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	_, token, err := createTestSub(ctx, s, "admin", edit)
@@ -299,7 +294,6 @@ func TestSubscriptionRetainsPublishedServicesWhenStopped(t *testing.T) {
 }
 
 func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	edit.Services = append(edit.Services, subscription.ServiceRef{NodeID: "node", EngineID: "sing", ServiceID: "two"})
@@ -387,7 +381,6 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 }
 
 func TestSubscriptionNodeDeletionPermanentlyInvalidatesSelections(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	item, token, err := createTestSub(ctx, s, "admin", edit)
@@ -407,7 +400,6 @@ func TestSubscriptionNodeDeletionPermanentlyInvalidatesSelections(t *testing.T) 
 }
 
 func TestSubscriptionCandidateCursor(t *testing.T) {
-	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, _ := publishedSubscriptionFixture(t)
 	candidates, cursor, err := s.SubscriptionCandidates(ctx, "admin", 0, 1, "VLESS")
