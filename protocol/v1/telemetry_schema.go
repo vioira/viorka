@@ -100,7 +100,13 @@ func ValidateTelemetryJSON(data []byte, definition string, http bool) error {
 		return ErrTelemetryPayload
 	}
 	var value any
-	if err := DecodeTelemetry(data, &value, http); err != nil {
+	var err error
+	if definition == "TelemetryBatch" {
+		value, err = readTelemetryJSON(data, http, true)
+	} else {
+		err = DecodeTelemetry(data, &value, http)
+	}
+	if err != nil {
 		return err
 	}
 	if !rule.matches(value) {

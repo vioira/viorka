@@ -13,76 +13,103 @@ import (
 // typed fields, so authorization/identity fields have one unambiguous value.
 // Semantic validation of the selected payload remains mandatory afterwards.
 func DecodeTelemetry(data []byte, v any, http bool) error {
+	if _, err := readTelemetryJSON(data, http, false); err != nil {
+		return err
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	decoder.UseNumber()
+	return decoder.Decode(v)
+}
+
+// Build the validation tree while checking keys for batches. Other callers
+// still decode directly into their strict destination after checking keys.
+func readTelemetryJSON(data []byte, http, build bool) (any, error) {
 	limit := TelemetryMaxFrameBytes
 	if http {
 		limit = TelemetryMaxBodyBytes
 	}
 	if len(data) == 0 || len(data) > limit || !utf8.Valid(data) {
-		return errors.New("invalid telemetry message size")
+		return nil, errors.New("invalid telemetry message size")
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
-	if err := telemetryJSONValue(decoder, 0); err != nil {
-		return err
+	value, err := telemetryJSONValue(decoder, 0, build)
+	if err != nil {
+		return nil, err
 	}
-	if _, err := decoder.Token(); err != io.EOF {
-		return errors.New("trailing telemetry JSON")
+	if _, err = decoder.Token(); err != io.EOF {
+		return nil, errors.New("trailing telemetry JSON")
 	}
-	decoder = json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
-	decoder.UseNumber()
-	if err := decoder.Decode(v); err != nil {
-		return err
-	}
-	return nil
+	return value, nil
 }
-func telemetryJSONValue(d *json.Decoder, depth int) error {
+
+func telemetryJSONValue(d *json.Decoder, depth int, build bool) (any, error) {
 	token, err := d.Token()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	delimiter, container := token.(json.Delim)
+	delim, container := token.(json.Delim)
 	if !container {
-		return nil
+		return token, nil
 	}
 	if depth >= 16 {
-		return errors.New("telemetry JSON too deep")
+		return nil, errors.New("telemetry JSON too deep")
 	}
-	switch delimiter {
+	var value any
+	var close json.Delim
+	switch delim {
 	case '{':
-		seen := map[string]struct{}{}
+		close = '}'
+		obj := make(map[string]any)
 		for d.More() {
 			key, err := d.Token()
 			if err != nil {
-				return err
+				return nil, err
 			}
 			name, ok := key.(string)
 			if !ok {
-				return errors.New("invalid telemetry object")
+				return nil, errors.New("invalid telemetry object")
 			}
-			if _, ok := seen[name]; ok {
-				return errors.New("duplicate telemetry field")
+			if _, ok = obj[name]; ok {
+				return nil, errors.New("duplicate telemetry field")
 			}
-			seen[name] = struct{}{}
-			if err = telemetryJSONValue(d, depth+1); err != nil {
-				return err
+			child, err := telemetryJSONValue(d, depth+1, build)
+			if err != nil {
+				return nil, err
 			}
+			obj[name] = child
+		}
+		if build {
+			value = obj
 		}
 	case '[':
+		close = ']'
+		var items []any
+		if build {
+			items = []any{}
+		}
 		for d.More() {
-			if err = telemetryJSONValue(d, depth+1); err != nil {
-				return err
+			child, err := telemetryJSONValue(d, depth+1, build)
+			if err != nil {
+				return nil, err
+			}
+			if build {
+				items = append(items, child)
 			}
 		}
+		if build {
+			value = items
+		}
 	default:
-		return errors.New("invalid telemetry delimiter")
+		return nil, errors.New("invalid telemetry delimiter")
 	}
-	closing, err := d.Token()
+	end, err := d.Token()
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if (delimiter == '{' && closing != json.Delim('}')) || (delimiter == '[' && closing != json.Delim(']')) {
-		return errors.New("invalid telemetry closing delimiter")
+	if end != close {
+		return nil, errors.New("invalid telemetry closing delimiter")
 	}
-	return nil
+	return value, nil
 }

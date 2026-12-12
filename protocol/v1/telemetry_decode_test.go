@@ -3,6 +3,7 @@ package v1
 import (
 	"bytes"
 	"encoding/json"
+	"reflect"
 	"testing"
 )
 
@@ -49,5 +50,26 @@ func TestTelemetryStrictTransportDecode(t *testing.T) {
 	encoded, err := json.Marshal(b)
 	if err != nil || !bytes.Contains(encoded, []byte("9007199254740993")) {
 		t.Fatal(err, string(encoded))
+	}
+}
+
+func TestTelemetryBatchValidationTree(t *testing.T) {
+	sample, err := json.Marshal(schemaFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, raw := range [][]byte{
+		sample, []byte(`{"items":[],"other":[null,{},true,1e3,9007199254740993,"\u4e2d"]}`),
+		[]byte(`{"name":null,"name":"x"}`), []byte(`[{"name":1,"na\u006de":2}]`),
+		[]byte{'"', 0xff, '"'}, []byte("[] {}"), []byte("[1,]"), []byte("null"),
+		append(bytes.Repeat([]byte("["), 16), bytes.Repeat([]byte("]"), 16)...),
+		append(bytes.Repeat([]byte("["), 17), bytes.Repeat([]byte("]"), 17)...),
+	} {
+		var want any
+		ref := DecodeTelemetry(raw, &want, false)
+		got, e := readTelemetryJSON(raw, false, true)
+		if (ref == nil) != (e == nil) || ref != nil && ref.Error() != e.Error() || !reflect.DeepEqual(got, want) {
+			t.Fatalf("validation tree differs for %q: %v, %v", raw, e, ref)
+		}
 	}
 }
