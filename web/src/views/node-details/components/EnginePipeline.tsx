@@ -40,7 +40,8 @@ export default function EnginePipeline({
   const [retrying, setRetrying] = useState(false);
   const retryLock = useRef(false);
 
-  const unpublished = engineDraftChanges(engine.draft, engine.published_draft).length > 0;
+  const unpublished =
+    engineDraftChanges(engine.id, engine.draft, engine.published_draft).length > 0;
   const isFailed = engine.sync_state === 'failed';
   const isOwnershipConflict = isFailed && engine.sync_error === 'engine_external';
   const confirmed =

@@ -5,7 +5,9 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
+import { RelayImpactReview, type ReviewTarget, useRelayReview } from './RelayImpactReview';
 export default function EngineOperation({
+  reviewTarget,
   title,
   children,
   description,
@@ -24,6 +26,7 @@ export default function EngineOperation({
   confirmVariant = 'primary',
   icon: Icon = Settings2,
 }: {
+  reviewTarget?: ReviewTarget;
   children?: (locked: boolean) => ReactNode;
   returnFocus?: () => void;
   open?: boolean;
@@ -39,7 +42,7 @@ export default function EngineOperation({
   onBusyChange?: (busy: boolean) => void;
   disabled: boolean;
   disabledReason?: string;
-  run: (key: string) => Promise<{ id?: string; local_only?: boolean }>;
+  run: (key: string, snapshot?: string) => Promise<{ id?: string; local_only?: boolean }>;
   onDone: () => Promise<void>;
 }) {
   const { toast } = useToastStack();
@@ -47,6 +50,8 @@ export default function EngineOperation({
   const reasonId = useId();
   const [localOpen, setLocalOpen] = useState(false);
   const open = controlledOpen ?? localOpen;
+  const impacts = useRelayReview(reviewTarget, open);
+  const unverified = !!reviewTarget && !impacts.review;
   function setOpen(value: boolean) {
     if (controlledOpen === undefined) setLocalOpen(value);
     onOpenChange?.(value);
@@ -59,19 +64,19 @@ export default function EngineOperation({
     void execute();
   };
   async function execute() {
-    if (locked.current || disabled || confirmDisabled) return;
+    if (locked.current || disabled || confirmDisabled || unverified) return;
     locked.current = true;
     setBusy(true);
     onBusyChange?.(true);
     key.current ??= crypto.randomUUID();
     try {
-      const result = await run(key.current);
+      const result = await run(key.current, impacts.review?.snapshot);
       key.current = null;
       setOpen(false);
       toast({
         type: 'success',
         title: result.local_only ? '已保存' : '引擎任务已提交',
-        description: result.local_only ? undefined : '等待 Agent 执行，任务成功前不会视为完成。',
+        description: result.local_only ? undefined : '处理中，等待 Agent 执行并验证。',
       });
       await onDone();
     } catch (error) {
@@ -81,6 +86,7 @@ export default function EngineOperation({
         [400, 403, 404, 409, 422].includes(error.status)
       ) {
         key.current = null;
+        if (reviewTarget) impacts.retry();
         onRejected?.();
       }
       toast({
@@ -172,7 +178,7 @@ export default function EngineOperation({
               form={formId}
               variant={confirmVariant}
               loading={busy}
-              disabled={busy || disabled || confirmDisabled}
+              disabled={busy || disabled || confirmDisabled || unverified}
             >
               <Check size={16} aria-hidden="true" />
               确认{title}
@@ -180,6 +186,7 @@ export default function EngineOperation({
           </>
         }
       >
+        {reviewTarget && <RelayImpactReview state={impacts} refresh={onDone} />}
         {children && (
           <form id={formId} onSubmit={submit}>
             {children(busy || key.current !== null)}

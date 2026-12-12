@@ -196,7 +196,7 @@ func rotateRelayFixtureCredential(t *testing.T, s *Store) {
 	t.Helper()
 	ctx := t.Context()
 	landing := engineAt(t, s, "sing")
-	_, err := s.EngineAction(ctx, "admin", landing.ID, proxy.Action{
+	_, err := s.reviewedAction(ctx, "admin", landing.ID, proxy.Action{
 		Operation: "engine.apply", Confirm: true, RotateServiceID: "one",
 		DraftVersion: landing.Draft.Version, IdempotencyKey: "rotate",
 	})
@@ -261,7 +261,7 @@ func TestRelayLegacySharedSS2022CredentialReview(t *testing.T) {
 	apply := func(action proxy.Action) *v1.EngineCommand {
 		t.Helper()
 		action.Confirm = true
-		task, err := s.EngineAction(ctx, "admin", "sing", action)
+		task, err := s.reviewedAction(ctx, "admin", "sing", action)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -654,6 +654,12 @@ func TestRelayCleanupAfterLandingGrantLoss(t *testing.T) {
 	if err != nil || !view.CleanupOnly || view.Published != nil || view.Draft.LandingEngineID != "" {
 		t.Fatal("revoked information exposed", view, err)
 	}
+	if len(view.Landings) > 0 {
+		t.Fatal("revoked landing roles exposed")
+	}
+	if items, total, err := s.RelayRoutes(ctx, "operator", "sing", "one", "", 0, 50); err != nil || total != 0 || len(items) != 0 {
+		t.Fatal("revoked landing count exposed", err)
+	}
 	if _, err = s.WithdrawRelay(ctx, "operator", r.ID, proxy.RelayAction{Version: r.Draft.Version, RequestKey: "cleanup"}); err != nil {
 		t.Fatal(err)
 	}
@@ -1001,7 +1007,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 			apply := proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: d.Version, IdempotencyKey: "apply-landing"}
 			applyLanding := func() {
 				t.Helper()
-				if _, err := s.EngineAction(ctx, "admin", e.ID, apply); err != nil {
+				if _, err := s.reviewedAction(ctx, "admin", e.ID, apply); err != nil {
 					t.Fatal(err)
 				}
 				dispatch, err := s.ClaimEngineCapabilities(ctx, e.NodeID, caps, false)
@@ -1197,7 +1203,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 			if protocol == "socks5" {
 				d.Services[len(d.Services)-1].PublicHost = "127.0.0.1"
 				d = saveEngine(t, s, e.ID, d)
-				_, err := s.EngineAction(ctx, "admin", e.ID, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: d.Version, IdempotencyKey: "local-endpoint"})
+				_, err := s.reviewedAction(ctx, "admin", e.ID, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: d.Version, IdempotencyKey: "local-endpoint"})
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -61,7 +61,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	if d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false); err != nil || d != nil {
 		t.Fatal("enrollment tried to publish a draft", err)
 	}
-	task, err := s.EngineAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "publish-shared", Confirm: true})
+	task, err := s.reviewedAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "publish-shared", Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}

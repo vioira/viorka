@@ -82,7 +82,30 @@ type RelayCredentialReview struct {
 	LandingRevision int64 `json:"landing_revision"`
 }
 
+type RelayLandingRelation struct {
+	EngineID  string   `json:"engine_id"`
+	ServiceID string   `json:"service_id"`
+	Roles     []string `json:"roles"`
+}
+type RelayImpact struct {
+	ID              string   `json:"id"`
+	Name            string   `json:"name"`
+	Roles           []string `json:"roles"`
+	Reasons         []string `json:"reasons"`
+	DraftVersion    int64    `json:"draft_version"`
+	TargetRevision  int64    `json:"target_revision"`
+	ServingRevision int64    `json:"serving_revision"`
+}
+type RelayImpactReview struct {
+	EngineID          string        `json:"engine_id"`
+	DraftVersion      int64         `json:"draft_version"`
+	PublishedRevision int64         `json:"published_revision"`
+	Snapshot          string        `json:"snapshot"`
+	Items             []RelayImpact `json:"items"`
+}
+
 type RelayRoute struct {
+	Landings         []RelayLandingRelation `json:"landings"`
 	CredentialReview *RelayCredentialReview `json:"credential_review,omitempty"`
 	PublicProbe      *RelayPublicProbe      `json:"public_probe,omitempty"`
 	PublishBase      *RelayPublishBase      `json:"publish_base,omitempty"`

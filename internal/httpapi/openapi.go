@@ -148,6 +148,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Parameters = append(op.Parameters, &huma.Param{Name: param.name, In: "query", Description: param.description, Schema: &huma.Schema{Type: "string"}})
 		}
 		errors = append(errors, 400)
+	case "getRelayImpacts":
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "rotate_service_id", In: "query", Schema: &huma.Schema{Type: "string"}}, &huma.Param{Name: "restore_previous", In: "query", Schema: &huma.Schema{Type: "boolean"}})
+		op.Description = "Review all visible affected relays for the saved engine draft. Pass snapshot as impact_snapshot to engine.apply. On 409 reload and confirm again."
+		errors = append(errors, 400, 404, 409, 503)
 	case "listRelays", "listRelayEngines":
 		if id == "listRelays" {
 			for _, key := range []string{"landing_engine", "service", "entry_engine"} {

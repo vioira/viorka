@@ -68,6 +68,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"relay", TestRelayPublicationAndWithdrawal},
+		{"relay_landing_roles_and_review", TestLandingRolesAndReviewFence},
 		{"relay_credential_confirmation", TestRelayCredentialConfirmationPreservesPendingDraft},
 		{"relay_legacy_shared_ss2022", TestRelayLegacySharedSS2022CredentialReview},
 		{"relay_binding_transport", TestRelayBindingTransportConstraint},

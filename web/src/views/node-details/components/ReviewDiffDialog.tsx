@@ -1,17 +1,16 @@
-import { AlertTriangle, ArrowRight, ChevronDown, Send } from 'lucide-react';
+import { ArrowRight, ChevronDown, Send } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { canOperateEngine, type EngineRecord, type EngineService } from '@/api/engines';
-import type { RelayRoute } from '@/api/relays';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import EmptyStates from '@/components/empty-states';
-import { findAffectedRelaysForDraftChanges } from '@/components/proxy/relay-meta';
 import EngineOperation from './EngineOperation';
 import { type DraftChange, engineDraftChanges } from './engine-draft-diff';
+import { RelayImpactReview, useRelayReview } from './RelayImpactReview';
 
 export interface DisplayReviewField {
   label: string;
@@ -129,7 +128,7 @@ export interface ReviewDiffDialogProps {
   onOpenChange: (open: boolean) => void;
   engine: EngineRecord;
   services: EngineService[];
-  relays?: RelayRoute[];
+
   session: Session;
   online: boolean;
   canEdit: boolean;
@@ -138,6 +137,7 @@ export interface ReviewDiffDialogProps {
   onApplyAction: (
     key: string,
     allowUnreachable: boolean,
+    snapshot: string,
   ) => Promise<{ id?: string; local_only?: boolean }>;
 }
 
@@ -146,7 +146,7 @@ export default function ReviewDiffDialog({
   onOpenChange,
   engine,
   services,
-  relays = [],
+
   online,
   canEdit,
   saving,
@@ -163,15 +163,18 @@ export default function ReviewDiffDialog({
       setExpandedOverrides({});
     }
   }, [open]);
-  const changes = engineDraftChanges({ ...engine.draft, services }, engine.published_draft);
+  const changes = engineDraftChanges(
+    engine.id,
+    { ...engine.draft, services },
+    engine.published_draft,
+  );
   const addedCount = changes.filter((change) => change.kind === '新增').length;
   const modifiedCount = changes.filter((change) => change.kind === '修改').length;
   const deletionCount = changes.filter((change) => change.kind === '删除').length;
   const defaultExpanded = changes.length <= 3;
   const isExpanded = (id: string) => expandedOverrides[id] ?? defaultExpanded;
   const allExpanded = changes.length > 0 && changes.every((change) => isExpanded(change.id));
-  const relayImpacts =
-    engine.name === 'realm' ? [] : findAffectedRelaysForDraftChanges(relays, changes);
+  const impacts = useRelayReview({ engine }, open && canEdit && !saving);
   const needsTargetCheck =
     engine.name === 'realm' &&
     services.some((service) => service.enabled && !service.pending_delete);
@@ -186,7 +189,7 @@ export default function ReviewDiffDialog({
       <DialogContent
         title={`审查并发布 ${engine.name}`}
         className="[--dialog-width:600px]"
-        description={`${deletionCount ? `本次将删除 ${deletionCount} 项配置，删除的服务或规则将不再处理流量。` : ''}${relayImpacts.length ? `本次变更将影响 ${relayImpacts.length} 条关联中转线路，相关线路会暂停订阅分发并需重新确认。` : ''}发布 ${engine.name} 已保存草稿，可能重启引擎并影响全部服务。保持停止的引擎不会自动启动。`}
+        description={`${deletionCount ? `本次将删除 ${deletionCount} 项配置，删除的服务或规则将不再处理流量。` : ''}发布 ${engine.name} 已保存草稿，可能重启引擎并影响全部服务。保持停止的引擎不会自动启动。`}
         onOpenAutoFocus={() => {
           returnFocus.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -201,16 +204,29 @@ export default function ReviewDiffDialog({
               取消
             </Button>
             <EngineOperation
-              key={targetCheck}
+              key={targetCheck + (impacts.review?.snapshot ?? '')}
+              onRejected={impacts.retry}
               title="发布配置"
               icon={Send}
               inline
               onBusyChange={setSubmitting}
               confirmVariant={deletionCount > 0 ? 'danger' : 'primary'}
               disabled={
-                !online || !canEdit || saving || !canOperateEngine(engine) || changes.length === 0
+                !impacts.review ||
+                !online ||
+                !canEdit ||
+                saving ||
+                !canOperateEngine(engine) ||
+                changes.length === 0
               }
-              run={(key) => onApplyAction(key, needsTargetCheck && targetCheck === 'allow')}
+              run={(key) => {
+                if (!impacts.review) throw new Error('请重新核实关联线路');
+                return onApplyAction(
+                  key,
+                  needsTargetCheck && targetCheck === 'allow',
+                  impacts.review.snapshot,
+                );
+              }}
               onDone={async () => {
                 onOpenChange(false);
                 await onDone();
@@ -220,28 +236,7 @@ export default function ReviewDiffDialog({
         }
       >
         <div className="grid min-w-0 gap-4">
-          {relayImpacts.length > 0 && (
-            <section
-              aria-label="关联中转线路影响"
-              className="space-y-2.5 rounded-(--radius-control) border border-warning/40 bg-surface-muted p-3.5"
-            >
-              <div className="flex items-center gap-2 text-(length:--text-xs) font-medium text-warning">
-                <AlertTriangle size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>关联中转线路影响（{relayImpacts.length} 条）</span>
-              </div>
-              <ul className="divide-y divide-border-subtle text-(length:--text-xs)">
-                {relayImpacts.map((impact) => (
-                  <li key={impact.route.id} className="space-y-0.5 py-2 first:pt-0 last:pb-0">
-                    <p className="font-medium text-foreground wrap-anywhere">
-                      {impact.route.draft.name}（入口 {impact.route.entry_name}）
-                    </p>
-                    <p className="leading-relaxed text-text-secondary">{impact.reason}</p>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          )}
-
+          <RelayImpactReview state={impacts} refresh={onDone} />
           <section aria-label="发布差异" className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2 text-(length:--text-xs) text-text-secondary">

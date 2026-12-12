@@ -36,6 +36,7 @@ const operations: [string, RegExp, string][] = [
   ['POST', /^\/nodes\/([^/]+)\/engines$/, 'installEngine'],
   ['GET', /^\/engines\/([^/]+)$/, 'getEngine'],
   ['PUT', /^\/engines\/([^/]+)\/draft$/, 'saveEngineDraft'],
+  ['GET', /^\/engines\/([^/]+)\/relay-impacts$/, 'getRelayImpacts'],
   ['POST', /^\/engines\/([^/]+)\/actions$/, 'engineAction'],
   ['GET', /^\/engines\/([^/]+)\/presence$/, 'getEnginePresence'],
   ['POST', /^\/engines\/([^/]+)\/connections$/, 'engineConnections'],

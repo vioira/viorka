@@ -16,6 +16,7 @@ import {
   refreshNodeEngineCatalog,
 } from '@/api/engines';
 import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
+import { landingRole } from '@/api/relays';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
@@ -342,7 +343,7 @@ export default function EngineServices({
                   ? allRelays.filter((r) =>
                       name === 'realm'
                         ? r.draft.engine_id === engine.id
-                        : r.draft.landing_engine_id === engine.id,
+                        : !!landingRole(r, engine.id),
                     )
                   : [];
 

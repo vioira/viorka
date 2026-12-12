@@ -14,7 +14,9 @@ import (
 )
 
 func (s *Store) relayDetailTx(ctx context.Context, tx *sql.Tx, actor, id string, forExport bool) (proxy.RelayRoute, *subscription.ClientNode, error) {
-	return s.resolveRelayTx(ctx, tx, actor, id, forExport, false)
+	r, node, err := s.resolveRelayTx(ctx, tx, actor, id, forExport, false)
+	r.Landings = relayLandings(r)
+	return r, node, err
 }
 
 func (s *Store) resolveRelayTx(ctx context.Context, tx *sql.Tx, actor, id string, forExport, metadataOnly bool) (proxy.RelayRoute, *subscription.ClientNode, error) {
@@ -59,11 +61,20 @@ func (s *Store) resolveRelayTx(ctx context.Context, tx *sql.Tx, actor, id string
 	if landingAccess == nil && pathRaw != "" {
 		landingAccess = engineAccessForLanding(ctx, tx, actor, pub.LandingEngineID)
 	}
+	if landingAccess == nil && !forExport && confirmed > 0 && confirmed < r.TargetRevision && r.TaskState == "failed" {
+		var previous string
+		err = tx.QueryRowContext(ctx, `SELECT json_extract(path_json,'$.landing_engine_id') FROM relay_publications WHERE route_id=? AND revision=?`, id, confirmed).Scan(&previous)
+		if err != nil {
+			return r, nil, err
+		}
+		landingAccess = engineAccessForLanding(ctx, tx, actor, previous)
+	}
 	if landingAccess != nil {
 		if !errors.Is(landingAccess, subscription.ErrForbidden) || forExport || !r.CanManage {
 			return proxy.RelayRoute{}, nil, landingAccess
 		}
-		r.Draft = proxy.RelayPath{RelayEdit: proxy.RelayEdit{Name: draft.Name, Version: draft.Version, EngineID: draft.EngineID, Listen: draft.Listen, Public: draft.Public}}
+		r = proxy.RelayRoute{ID: r.ID, EntryNode: r.EntryNode, EntryName: r.EntryName, CanManage: true, StoppedAt: r.StoppedAt, TaskState: r.TaskState, TaskAt: r.TaskAt, TargetRevision: r.TargetRevision,
+			Draft: proxy.RelayPath{RelayEdit: proxy.RelayEdit{Name: draft.Name, Version: draft.Version, EngineID: draft.EngineID, Listen: draft.Listen, Public: draft.Public}}}
 		r.Reason = "permission_lost"
 		r.CleanupOnly = true
 		r.Affected = []string{}
@@ -84,7 +95,7 @@ func (s *Store) resolveRelayTx(ctx context.Context, tx *sql.Tx, actor, id string
 	}
 	r.Draft = draft.RelayPath
 	r.Affected = []string{}
-	rows, err := tx.QueryContext(ctx, `SELECT json_extract(p.path_json,'$.name') FROM relay_routes o JOIN relay_publications p ON p.route_id=o.id AND p.revision=o.target_revision WHERE o.engine_id=? AND o.id!=? AND o.deleted=0 AND p.operation='publish' ORDER BY o.id LIMIT 32`, draft.EngineID, id)
+	rows, err := tx.QueryContext(ctx, `SELECT json_extract(p.path_json,'$.name')`+relayReadFrom+` WHERE r.engine_id=? AND r.id!=? AND r.deleted=0 AND p.operation='publish' AND `+relayReadLanding+` ORDER BY r.id LIMIT 32`, actor, draft.EngineID, id)
 	if err != nil {
 		return r, nil, err
 	}
@@ -285,11 +296,17 @@ const relayReadFrom = ` FROM relay_routes r
 	JOIN engines e ON e.id=r.engine_id JOIN engines l ON l.id=r.landing_engine_id
 	JOIN users u ON u.id=? AND u.disabled=0
 	LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision
-	LEFT JOIN engine_node_grants entry_grant ON entry_grant.user_id=u.id AND entry_grant.node_id=e.node_id`
+	LEFT JOIN relay_publications prior_path ON prior_path.route_id=r.id AND prior_path.revision=r.confirmed_revision
+        AND r.confirmed_revision>0 AND r.confirmed_revision<r.target_revision
+        AND EXISTS(SELECT 1 FROM tasks failed WHERE failed.id=p.task_id AND failed.state='failed')
+    LEFT JOIN engine_node_grants entry_grant ON entry_grant.user_id=u.id AND entry_grant.node_id=e.node_id`
 
 const relayReadLanding = `(u.role='admin' OR (
 	EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=l.node_id AND g.can_export=1)
-	AND (p.route_id IS NULL OR EXISTS(SELECT 1 FROM engines old_landing JOIN engine_node_grants g
+	AND (prior_path.route_id IS NULL OR EXISTS(SELECT 1 FROM engines prev JOIN engine_node_grants g
+        ON g.node_id=prev.node_id AND g.user_id=u.id AND g.can_export=1
+        WHERE prev.id=json_extract(prior_path.path_json,'$.landing_engine_id')))
+    AND (p.route_id IS NULL OR EXISTS(SELECT 1 FROM engines old_landing JOIN engine_node_grants g
 		ON g.node_id=old_landing.node_id AND g.user_id=u.id AND g.can_export=1
 		WHERE old_landing.id=json_extract(p.path_json,'$.landing_engine_id')))))`
 
@@ -303,33 +320,22 @@ func (s *Store) RelayRoutes(ctx context.Context, actor, landing, service, entry 
 		return nil, 0, err
 	}
 	defer tx.Rollback()
-	from := relayReadFrom + `
-		WHERE r.deleted=0 AND (?='' OR r.engine_id=?)
-		AND (?='' OR r.landing_engine_id=?) AND (?='' OR r.landing_service_id=?)
-		AND ` + relayReadAccess
-	args := []any{actor, entry, entry, landing, landing, service, service}
-	var total int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	rows, err := tx.QueryContext(ctx, "SELECT r.id"+from+" ORDER BY r.id LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	routes, err := s.relayIndex(ctx, tx, actor, entry)
 	if err != nil {
 		return nil, 0, err
 	}
 	var ids []string
-	for rows.Next() {
-		var id string
-		if err = rows.Scan(&id); err != nil {
-			rows.Close()
-			return nil, 0, err
+	for _, route := range routes {
+		if landing == "" && service == "" || route.matches(landing, service) {
+			ids = append(ids, route.id)
 		}
-		ids = append(ids, id)
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
-		return nil, 0, err
+	total := len(ids)
+	if offset < 0 || limit < 1 {
+		return nil, 0, proxy.ErrInvalid
 	}
+	ids = ids[min(offset, total):]
+	ids = ids[:min(limit, len(ids))]
 	items := []proxy.RelayRoute{}
 	for _, id := range ids {
 		r, _, err := s.relayDetailTx(ctx, tx, actor, id, false)

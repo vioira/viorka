@@ -3,9 +3,13 @@ import type { RouteRule } from '@/api/outbounds';
 
 export interface DraftChange {
   id: string;
+  engineId: string;
+  resource: 'service' | 'rule' | 'routing';
+  resourceId: string;
+  protocol?: string;
   name: string;
   kind: '新增' | '删除' | '修改';
-  fields: { label: string; before: string; after: string }[];
+  fields: { key: string; label: string; before: string; after: string }[];
 }
 
 const serviceFields: [keyof EngineService, string][] = [
@@ -52,12 +56,15 @@ function fields<T>(before: T | undefined, after: T | undefined, labels: [keyof T
   return labels.flatMap(([key, label]) => {
     const oldValue = before ? display(before[key]) : '无';
     const newValue = after ? display(after[key]) : '无';
-    return oldValue === newValue ? [] : [{ label, before: oldValue, after: newValue }];
+    return oldValue === newValue
+      ? []
+      : [{ key: String(key), label, before: oldValue, after: newValue }];
   });
 }
 
 // Compare public configuration only. Draft counters and audit metadata are not changes.
 export function engineDraftChanges(
+  engineId: string,
   draft: EngineDraft,
   published: EngineDraft | null,
 ): DraftChange[] {
@@ -72,6 +79,7 @@ export function engineDraftChanges(
     const changed = fields(before, after, serviceFields);
     if (Boolean(before?.shared_users) !== Boolean(after?.shared_users)) {
       changed.push({
+        key: 'shared_users',
         label: '凭据模式',
         before: before ? (before.shared_users ? '个人凭据' : '服务凭据') : '无',
         after: after ? (after.shared_users ? '个人凭据' : '服务凭据') : '无',
@@ -80,6 +88,10 @@ export function engineDraftChanges(
     if (changed.length)
       changes.push({
         id: `service-${id}`,
+        engineId,
+        resource: 'service',
+        resourceId: id,
+        protocol: service.protocol,
         name: service.name,
         kind: !before ? '新增' : !after ? '删除' : '修改',
         fields: changed,
@@ -96,6 +108,7 @@ export function engineDraftChanges(
   const nextRules = nextRouting?.rules ?? [];
   if (oldRules.map((rule) => rule.id).join(',') !== nextRules.map((rule) => rule.id).join(',')) {
     routingFields.push({
+      key: 'rules',
       label: '规则顺序',
       before: oldRules.map((r) => r.name).join(' → ') || '无',
       after: nextRules.map((r) => r.name).join(' → ') || '无',
@@ -104,6 +117,9 @@ export function engineDraftChanges(
   if (routingFields.length)
     changes.push({
       id: 'routing',
+      engineId,
+      resource: 'routing',
+      resourceId: 'routing',
       name: '分流配置',
       kind: !oldRouting ? '新增' : !nextRouting ? '删除' : '修改',
       fields: routingFields,
@@ -115,6 +131,9 @@ export function engineDraftChanges(
     if (changed.length)
       changes.push({
         id: `rule-${id}`,
+        engineId,
+        resource: 'rule',
+        resourceId: id,
         name: `分流规则：${rule.name}`,
         kind: !before ? '新增' : !after ? '删除' : '修改',
         fields: changed,

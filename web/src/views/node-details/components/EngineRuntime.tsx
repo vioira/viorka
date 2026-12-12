@@ -334,7 +334,8 @@ export default function EngineRuntime({
           onOpenChange={(open) => {
             if (!open) setSelected(null);
           }}
-          run={(key) =>
+          reviewTarget={action.operation === 'engine.apply' ? { engine, restore: true } : undefined}
+          run={(key, snapshot) =>
             engineAction(
               engine,
               action.operation,
@@ -342,7 +343,7 @@ export default function EngineRuntime({
               session,
               action.operation === 'engine.uninstall'
                 ? { delete_services: serviceChoice === 'delete' }
-                : action.options,
+                : { ...action.options, impact_snapshot: snapshot },
             )
           }
           onDone={refresh}

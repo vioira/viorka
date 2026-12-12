@@ -41,7 +41,11 @@ func TestSubscriptionHTTPDownloadAndRevocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.store.EngineAction(ctx, "user", install.ResourceID, proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "subscription-apply", Confirm: true}); err != nil {
+	review, err := f.store.RelayImpacts(ctx, "user", install.ResourceID, "", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.store.EngineAction(ctx, "user", install.ResourceID, proxy.Action{Operation: "engine.apply", ImpactSnapshot: review.Snapshot, DraftVersion: draft.Version, IdempotencyKey: "subscription-apply", Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	apply, err := f.store.ClaimEngineCapabilities(ctx, node, []string{v1.EngineCapability}, false)

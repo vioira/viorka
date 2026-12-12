@@ -271,7 +271,7 @@ func TestBatchRegistrationRecoversPublishedEndpointAfterStart(t *testing.T) {
 	draft = engine.Draft
 	draft.Services[0].PublicHost, draft.Services[0].PublicPort = "entry.example.net", 15443
 	draft = saveEngine(t, s, "sing", draft)
-	task, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "endpoint", Confirm: true})
+	task, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "endpoint", Confirm: true})
 	if err != nil || task.ID != "" {
 		t.Fatal("endpoint-only publication", err)
 	}
@@ -329,7 +329,7 @@ func TestFreshPanelRestoresAgentEndpointBackup(t *testing.T) {
 	}
 	publish := func(key string) {
 		t.Helper()
-		task, err := origin.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: key})
+		task, err := origin.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: key})
 		if err != nil || task.ID != "" {
 			t.Fatal("endpoint publication", err)
 		}
@@ -419,7 +419,7 @@ func TestFreshPanelSuggestsDistinctPublicPortInRecoveredDraft(t *testing.T) {
 	if err := fresh.Online(ctx, node, v1.Hello{OS: "linux", Arch: "amd64", Capabilities: []string{v1.EngineCapability}}); err != nil {
 		t.Fatal(err)
 	}
-	task, err := fresh.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: engine.Draft.Version, IdempotencyKey: "confirm-recovered-port"})
+	task, err := fresh.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: engine.Draft.Version, IdempotencyKey: "confirm-recovered-port"})
 	if err != nil || task.ID != "" {
 		t.Fatalf("publishing endpoint-only change: task %q, error %v", task.ID, err)
 	}
@@ -516,7 +516,7 @@ func TestRestoredPlainProxyExportsConfirmedLocalListener(t *testing.T) {
 		{ID: "local", Name: "Local", Protocol: "http", Enabled: true, ListenHost: "::1", ListenPort: 8080},
 		{ID: "external", Name: "External", Protocol: "socks5", Enabled: true, ListenHost: "0.0.0.0", ListenPort: 1080, PublicHost: "external.example", PublicPort: 9000},
 	}})
-	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "publish"}); err != nil {
+	if _, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "publish"}); err != nil {
 		t.Fatal(err)
 	}
 	dispatch, err := s.ClaimEngineCapabilities(ctx, "node", hello.Capabilities, false)

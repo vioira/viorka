@@ -30,12 +30,12 @@ func TestSingboxPublicationAndPersonalCredentialGate(t *testing.T) {
 	}
 	on := true
 	enable := proxy.Action{Operation: "engine.apply", IdempotencyKey: "enable-meter", Confirm: true, SingboxMetering: &on}
-	if _, err := s.EngineAction(ctx, "operator", "sing", enable); !errors.Is(err, proxy.ErrForbidden) {
+	if _, err := s.reviewedAction(ctx, "operator", "sing", enable); !errors.Is(err, proxy.ErrForbidden) {
 		t.Fatalf("operator changed the instance opt-in: %v", err)
 	}
 	apply := func(action proxy.Action) *v1.TaskDispatch {
 		t.Helper()
-		task, err := s.EngineAction(ctx, "admin", "sing", action)
+		task, err := s.reviewedAction(ctx, "admin", "sing", action)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -111,7 +111,7 @@ func TestSingboxPublicationAndPersonalCredentialGate(t *testing.T) {
 	draft.Services[0].Enabled = false
 	draft = saveEngine(t, s, "sing", draft)
 	off := false
-	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version,
+	if _, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version,
 		IdempotencyKey: "disable-meter", Confirm: true, SingboxMetering: &off}); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatalf("disabled metering while a live grant remains: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestStoppedSingboxSharedServiceAcceptsMultipleMembers(t *testing.T) {
 	applyAction := func(action proxy.Action, status string) {
 		t.Helper()
 		action.Confirm = true
-		task, err := s.EngineAction(ctx, "admin", "sing", action)
+		task, err := s.reviewedAction(ctx, "admin", "sing", action)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -1,6 +1,7 @@
 import { isQuicProtocol } from '@/api/protocol-presets';
 import {
   type Endpoint,
+  landingRole,
   type RelayPath,
   type RelayRoute,
   relayTargetsPreviousLanding,
@@ -448,12 +449,22 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
   ];
 }
 
-export function summarizeServiceRelays(routes: RelayRoute[]): RelayServiceSummary {
+export function summarizeServiceRelays(
+  routes: RelayRoute[],
+  engine?: string,
+  service?: string,
+): RelayServiceSummary {
   let available = 0;
   let pending = 0;
   let attention = 0;
   for (const route of routes) {
-    if (route.reason === 'available' && relayTargetsPreviousLanding(route)) pending++;
+    const role = engine ? landingRole(route, engine, service) : undefined;
+    if (
+      role === 'draft' ||
+      (route.reason === 'available' &&
+        (engine ? role !== 'serving' : relayTargetsPreviousLanding(route)))
+    )
+      pending++;
     else if (route.reason === 'available' && route.online && !route.public_stale) available++;
     else if (isRelayAttention(route)) attention++;
     else if (isRelayPending(route)) pending++;
@@ -461,50 +472,59 @@ export function summarizeServiceRelays(routes: RelayRoute[]): RelayServiceSummar
   return { total: routes.length, available, pending, attention };
 }
 
-const connectionSensitiveFields = new Set([
-  '公网地址',
-  '公网端口',
-  '监听地址',
-  '监听端口',
-  '握手目标',
-  '目标端口',
-  'SNI',
-  '状态',
-]);
+function affectsConnection(change: DraftChange, key: string) {
+  switch (key) {
+    case 'enabled':
+    case 'shared_users':
+    case 'protocol':
+    case 'method':
+    case 'preset_id':
+    case 'listen_port':
+    case 'listen_host':
+    case 'public_port':
+    case 'public_host':
+    case 'port_override':
+      return true;
+    case 'certificate_source':
+    case 'certificate_id':
+      return isQuicProtocol(change.protocol as RelayPath['landing_protocol']);
+    case 'sni_override':
+    case 'server_name':
+      return !['http', 'socks5', 'shadowsocks'].includes(change.protocol ?? '');
+    case 'target_host':
+    case 'target_port':
+    case 'target_override':
+      return !change.protocol || change.protocol === 'vless';
+    default:
+      return false;
+  }
+}
 
 export function findAffectedRelaysForDraftChanges(
   routes: RelayRoute[],
   changes: DraftChange[],
 ): AffectedRelayImpact[] {
-  if (!routes.length || !changes.length) return [];
-  const changeById = new Map(changes.map((c) => [c.id, c]));
-  const impacts: AffectedRelayImpact[] = [];
+  const impacts = new Map<string, AffectedRelayImpact>();
   for (const route of routes) {
-    if (route.reason === 'disabled' && route.removed_at) continue;
-    const change = changeById.get(route.draft.landing_service_id);
-    if (!change) continue;
-    if (change.kind === '删除') {
-      impacts.push({
-        route,
-        changeKind: '删除',
-        reason: '落地服务将被删除，关联中转将失效并停止分发',
-      });
-      continue;
-    }
-    if (change.kind === '修改') {
-      const hitFields = change.fields
-        .map((f) => f.label)
-        .filter((label) => connectionSensitiveFields.has(label));
-      if (hitFields.length > 0) {
-        impacts.push({
+    if (route.cleanup_only || route.removed_at) continue;
+    for (const change of changes) {
+      if (change.resource !== 'service' || !landingRole(route, change.engineId, change.resourceId))
+        continue;
+      const fields = change.fields.filter((f) => affectsConnection(change, f.key));
+      if (change.kind === '删除' || (change.kind === '修改' && fields.length)) {
+        impacts.set(route.id, {
           route,
-          changeKind: '修改',
-          reason: `修改了${hitFields.join('、')}，发布后关联中转将暂停分发并需重新确认`,
+          changeKind: change.kind,
+          reason:
+            change.kind === '删除'
+              ? '落地服务将被删除'
+              : `修改了${fields.map((f) => f.label).join('、')}`,
         });
+        break;
       }
     }
   }
-  return impacts;
+  return [...impacts.values()];
 }
 
 export function nodeEnginePath(nodeId: string, engineName: string) {

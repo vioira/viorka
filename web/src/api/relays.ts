@@ -41,6 +41,28 @@ export interface RelayCredentialReview {
   target_revision: number;
   landing_revision: number;
 }
+export type LandingRole = 'serving' | 'target' | 'draft';
+export const landingLabels: Record<LandingRole, string> = {
+  serving: '当前生效',
+  target: '已发布目标',
+  draft: '仅草稿',
+};
+export function relayPaths(r: RelayRoute) {
+  if (r.cleanup_only) return [];
+  return [r.serving_path, r.published, r.draft].filter((p): p is RelayPath => !!p);
+}
+export function landingRole(
+  r: RelayRoute,
+  engine: string,
+  service?: string,
+): LandingRole | undefined {
+  if (r.cleanup_only) return;
+  const matches = (p?: RelayPath) =>
+    p?.landing_engine_id === engine && (service === undefined || p.landing_service_id === service);
+  if (matches(r.serving_path)) return 'serving';
+  if (matches(r.published)) return 'target';
+  if (matches(r.draft)) return 'draft';
+}
 export interface RelayRoute {
   credential_review?: RelayCredentialReview;
   public_probe?: RelayPublicProbe;

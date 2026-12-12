@@ -2,7 +2,7 @@ import { ArrowRight, Eye, ListFilter, Plus, RefreshCw, Send } from 'lucide-react
 import { useMemo, useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
-import type { RelayRoute } from '@/api/relays';
+import { landingLabels, landingRole, type RelayRoute, relayPaths } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
@@ -139,9 +139,9 @@ export default function RelayRoutesPage() {
     const map = new Map<string, string>();
     for (const r of allRoutes) {
       if (r.cleanup_only) continue;
-      const key = `${r.draft.landing_engine_id}/${r.draft.landing_service_id}`;
-      if (r.draft.landing_service_id && !map.has(key)) {
-        map.set(key, r.draft.landing_name || r.draft.landing_service_id);
+      for (const path of relayPaths(r)) {
+        const key = `${path.landing_engine_id}/${path.landing_service_id}`;
+        if (!map.has(key)) map.set(key, path.landing_name || path.landing_service_id);
       }
     }
     return [
@@ -153,14 +153,19 @@ export default function RelayRoutesPage() {
   const search = query.trim().toLocaleLowerCase();
   const visibleRoutes = useMemo(() => {
     const filtered = allRoutes.filter((r) => {
+      const [engine, service] = landingFilter.split('/');
+      const notServing = landingFilter !== 'all' && landingRole(r, engine, service) !== 'serving';
+      if (lens === 'available' && notServing) return false;
       if (lens === 'available' && !(r.reason === 'available' && r.online && !r.public_stale))
         return false;
-      if (lens === 'pending' && !isRelayPending(r)) return false;
+      if (lens === 'pending' && !notServing && !isRelayPending(r)) return false;
       if (lens === 'attention' && !isRelayAttention(r)) return false;
       if (entryFilter !== 'all' && r.entry_node !== entryFilter) return false;
       if (
         landingFilter !== 'all' &&
-        `${r.draft.landing_engine_id}/${r.draft.landing_service_id}` !== landingFilter
+        !relayPaths(r).some(
+          (p) => `${p.landing_engine_id}/${p.landing_service_id}` === landingFilter,
+        )
       ) {
         return false;
       }
@@ -431,10 +436,20 @@ export default function RelayRoutesPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
             {visibleRoutes.slice((pageIndex - 1) * pageSize, pageIndex * pageSize).map((r) => {
-              const path = r.serving_path ?? r.published ?? r.draft;
+              const [engine, service] = landingFilter.split('/');
+              const selectedRole =
+                landingFilter === 'all' ? undefined : landingRole(r, engine, service);
+              const path =
+                relayPaths(r).find(
+                  (p) => p.landing_engine_id === engine && p.landing_service_id === service,
+                ) ??
+                r.serving_path ??
+                r.published ??
+                r.draft;
               const nat = isNatMapped(path);
               const publicAddr = endpointText(path.public);
-              const steps = relayVerificationSteps(r);
+              const notServing = selectedRole !== undefined && selectedRole !== 'serving';
+              const steps = notServing ? [] : relayVerificationSteps(r);
               const draftPending = Boolean(r.published && r.published.version !== r.draft.version);
               const showQuickPublish =
                 canManage &&
@@ -464,6 +479,7 @@ export default function RelayRoutesPage() {
                           className="text-left text-(length:--text-sm) font-medium text-foreground hover:text-accent hover:underline wrap-anywhere"
                         >
                           {r.draft.name}
+                          {selectedRole && `（${landingLabels[selectedRole]}）`}
                         </button>
                         {draftPending && (
                           <Badge size="sm" tone="warning">
@@ -483,7 +499,7 @@ export default function RelayRoutesPage() {
                           />
                           <span>入口 {r.entry_name}</span>
                         </Link>
-                        {r.serving_revision > 0 && (
+                        {!notServing && r.serving_revision > 0 && (
                           <span>
                             生效 r{r.serving_revision}
                             {r.public_stale ? '，公网需重测' : ''}
@@ -491,8 +507,14 @@ export default function RelayRoutesPage() {
                         )}
                       </div>
                     </div>
-                    <Badge size="sm" dot pill tone={relayTone(r)} className="shrink-0">
-                      {relayStatusLabel(r)}
+                    <Badge
+                      size="sm"
+                      dot
+                      pill
+                      tone={notServing ? 'warning' : relayTone(r)}
+                      className="shrink-0"
+                    >
+                      {notServing ? '此落地未生效' : relayStatusLabel(r)}
                     </Badge>
                   </div>
 

@@ -127,7 +127,11 @@ describe('relay-link', () => {
       serving_path: undefined,
     };
 
-    const options = classifyRelayOptions([draftRoute, landingChanged, pendingPublic, baseRoute]);
+    const options = classifyRelayOptions(
+      [draftRoute, landingChanged, pendingPublic, baseRoute],
+      'sb-jp',
+      'svc-1',
+    );
     expect(options.map((o) => [o.route.id, o.selectable, o.verified])).toEqual([
       ['relay-1', true, true],
       ['relay-pending', true, false],

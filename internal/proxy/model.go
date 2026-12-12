@@ -280,6 +280,7 @@ func PortsConflict(a string, ap int, b string, bp int) bool {
 }
 
 type Action struct {
+	ImpactSnapshot   string `json:"impact_snapshot,omitempty" doc:"Required for engine.apply. Confirm the current relay impact review before submitting."`
 	SingboxMetering  *bool  `json:"singbox_metering,omitempty" doc:"仅管理员安装或发布 sing-box 时使用，省略时沿用已观察设置"`
 	IncludeConfig    bool   `json:"include_config,omitempty" doc:"仅 engine.inspect 使用，读取节点原生配置并脱敏。含个人凭据入口的引擎仅支持状态检查。"`
 	RecoveryCheck    bool   `json:"recovery_check,omitempty" doc:"数据库恢复或节点重新注册后的 engine.inspect 使用，核对节点当前受管状态"`

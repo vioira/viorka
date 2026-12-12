@@ -172,6 +172,10 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	if a.Operation == v1.EngineUserOperation || a.Operation == v1.EngineSingboxUserOperation || a.Operation == v1.EngineRecoverOperation || (a.IncludeConfig || a.RecoveryCheck) && a.Operation != "engine.inspect" || a.IncludeConfig && a.RecoveryCheck || a.DeleteServices && a.Operation != "engine.uninstall" || !v1.EngineOperation(a.Operation) || len(a.IdempotencyKey) < 1 || len(a.IdempotencyKey) > 128 || !a.Confirm || a.DraftVersion < 0 {
 		return scheduler.Task{}, proxy.ErrInvalid
 	}
+	// Verification evidence is not a new idempotency intent. A lost response
+	// can be retried after the original commit has advanced the target.
+	snapshot := a.ImpactSnapshot
+	a.ImpactSnapshot = ""
 	requestJSON, _ := json.Marshal(a)
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -345,17 +349,19 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		return scheduler.Task{}, proxy.ErrInvalid
 	}
 	if a.Operation == "engine.apply" {
+		if e.Draft.Version != a.DraftVersion || len(snapshot) != 64 {
+			return scheduler.Task{}, proxy.ErrConflict
+		}
+		review, err := s.relayImpactsTx(ctx, tx, actor, e, a.RotateServiceID, a.RestorePrevious)
+		if err != nil {
+			return scheduler.Task{}, err
+		}
+		if review.Snapshot != snapshot {
+			return scheduler.Task{}, proxy.ErrConflict
+		}
 		if a.RestorePrevious {
-			var history string
-			err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1 OFFSET 1`, id).Scan(&history)
-			if errors.Is(err, sql.ErrNoRows) {
-				return scheduler.Task{}, proxy.ErrConflict
-			}
+			restored, err := previousEngineDraft(ctx, tx, id)
 			if err != nil {
-				return scheduler.Task{}, err
-			}
-			var restored proxy.Draft
-			if err = json.Unmarshal([]byte(history), &restored); err != nil {
 				return scheduler.Task{}, err
 			}
 			// Restore only services still present; deleted or credential-less identities cannot resurrect.
@@ -379,9 +385,6 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		}
 		rotated := a.RotateServiceID == ""
 
-		if e.Draft.Version != a.DraftVersion {
-			return scheduler.Task{}, proxy.ErrConflict
-		}
 		if err = proxy.ValidateDraft(name, e.Draft); err != nil {
 			return scheduler.Task{}, err
 		}

@@ -25,7 +25,7 @@ export function singboxMeteringBlock(engine: EngineRecord, online: boolean, dirt
     return '等节点确认当前配置和任务后再修改。';
   }
   if (engine.sync_state === 'failed') return '先重试当前配置的同步，等节点确认后再修改。';
-  if (dirty || engineDraftChanges(engine.draft, engine.published_draft).length > 0) {
+  if (dirty || engineDraftChanges(engine.id, engine.draft, engine.published_draft).length > 0) {
     return '先保存并发布草稿，或撤销未发布的更改。';
   }
   if (engine.singbox_metering) {
@@ -120,8 +120,12 @@ export default function SingboxMeteringControl({
             if (trigger.current && !trigger.current.disabled) trigger.current.focus();
             else fallbackFocus.current?.focus();
           }}
-          run={(key) =>
-            engineAction(engine, 'engine.apply', key, session, { singbox_metering: next })
+          reviewTarget={{ engine }}
+          run={(key, snapshot) =>
+            engineAction(engine, 'engine.apply', key, session, {
+              impact_snapshot: snapshot,
+              singbox_metering: next,
+            })
           }
           onDone={refresh}
         />

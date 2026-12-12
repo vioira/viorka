@@ -12,8 +12,20 @@ import (
 
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/realtime"
+	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
+
+func (s *Store) reviewedAction(ctx context.Context, actor, id string, a proxy.Action) (scheduler.Task, error) {
+	if a.Operation == "engine.apply" {
+		review, err := s.RelayImpacts(ctx, actor, id, a.RotateServiceID, a.RestorePrevious)
+		if err != nil {
+			return scheduler.Task{}, err
+		}
+		a.ImpactSnapshot = review.Snapshot
+	}
+	return s.EngineAction(ctx, actor, id, a)
+}
 
 func engineFixture(t *testing.T) *Store {
 	t.Helper()
@@ -44,7 +56,7 @@ func saveEngine(t *testing.T, s *Store, id string, d proxy.Draft) proxy.Draft {
 func actionEngine(t *testing.T, s *Store, id, key, op string, version int64) *v1.TaskDispatch {
 	t.Helper()
 	ctx := context.Background()
-	task, err := s.EngineAction(ctx, "admin", id, proxy.Action{Operation: op, DraftVersion: version, IdempotencyKey: key, Confirm: true})
+	task, err := s.reviewedAction(ctx, "admin", id, proxy.Action{Operation: op, DraftVersion: version, IdempotencyKey: key, Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,20 +138,20 @@ func TestEngineAuthorizationAndAtomicSubmission(t *testing.T) {
 	}
 	d := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{sampleService("service", 8443)}})
 	a := proxy.Action{Operation: "engine.apply", DraftVersion: d.Version, IdempotencyKey: "apply", Confirm: true}
-	first, err := s.EngineAction(ctx, "operator", "sing", a)
+	first, err := s.reviewedAction(ctx, "operator", "sing", a)
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.EngineAction(ctx, "operator", "sing", a)
+	again, err := s.reviewedAction(ctx, "operator", "sing", a)
 	if err != nil || again.ID != first.ID {
 		t.Fatal("idempotency", err)
 	}
 	a.AllowUnreachable = true
-	if _, err = s.EngineAction(ctx, "operator", "sing", a); !errors.Is(err, proxy.ErrConflict) {
+	if _, err = s.reviewedAction(ctx, "operator", "sing", a); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatal("changed intent", err)
 	}
 	a.IdempotencyKey = "second"
-	if _, err = s.EngineAction(ctx, "operator", "sing", a); !errors.Is(err, proxy.ErrConflict) {
+	if _, err = s.reviewedAction(ctx, "operator", "sing", a); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatal("mutex", err)
 	}
 	var count int
@@ -215,7 +227,7 @@ func TestEnginePublicationVersions(t *testing.T) {
 					}
 				}
 				assertVersions(0)
-				repeated, err := s.EngineAction(ctx, "admin", id, proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "publish", Confirm: true})
+				repeated, err := s.reviewedAction(ctx, "admin", id, proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "publish", Confirm: true})
 				if err != nil || repeated.ID != dispatch.TaskID {
 					t.Fatalf("repeated submission: %+v %v", repeated, err)
 				}
@@ -342,7 +354,7 @@ func TestEngineCredentialRotationCannotBeUndoneByRestore(t *testing.T) {
 	old := first.Engine.Services[0].PrivateKey
 	replyEngine(t, s, first, "running")
 	e, _ := s.Engine(ctx, "admin", "sing")
-	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "rotate", RotateServiceID: "service", Confirm: true}); err != nil {
+	if _, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "rotate", RotateServiceID: "service", Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	rotation, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
@@ -355,7 +367,7 @@ func TestEngineCredentialRotationCannotBeUndoneByRestore(t *testing.T) {
 	}
 	replyEngine(t, s, rotation, "running")
 	e, _ = s.Engine(ctx, "admin", "sing")
-	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "restore", RestorePrevious: true, Confirm: true}); err != nil {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "restore", RestorePrevious: true, Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	restore, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
@@ -370,7 +382,7 @@ func TestEngineCredentialRotationCannotBeUndoneByRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	e = engineAt(t, s, "sing")
-	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "restore-after-reinstall", RestorePrevious: true, Confirm: true}); !errors.Is(err, proxy.ErrConflict) {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "restore-after-reinstall", RestorePrevious: true, Confirm: true}); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatal("restored across installation generations", err)
 	}
 }
@@ -540,7 +552,7 @@ func TestPublicEndpointApplyDoesNotDispatch(t *testing.T) {
 		draft.Services[0].PublicHost = endpoint.host
 		draft.Services[0].PublicPort = endpoint.port
 		draft = saveEngine(t, s, "sing", draft)
-		result, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", IdempotencyKey: fmt.Sprintf("endpoint-%d", i), DraftVersion: draft.Version, Confirm: true})
+		result, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", IdempotencyKey: fmt.Sprintf("endpoint-%d", i), DraftVersion: draft.Version, Confirm: true})
 		if err != nil || result.ID != "" {
 			t.Fatalf("metadata queued task: %+v %v", result, err)
 		}

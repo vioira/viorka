@@ -74,7 +74,7 @@ func TestEngineHTTPViewerHasNoImplicitNodeAccess(t *testing.T) {
 	for _, tc := range []struct {
 		method, path string
 		body         any
-	}{{"GET", "/api/v1/nodes/other/engines", nil}, {"POST", "/api/v1/nodes/other/engines", InstallEngineRequest{Name: "realm", Confirm: true, IdempotencyKey: "forbidden"}}, {"PUT", "/api/v1/engines/other/draft", EngineDraftRequest{}}} {
+	}{{"GET", "/api/v1/engines/other/relay-impacts", nil}, {"GET", "/api/v1/nodes/other/engines", nil}, {"POST", "/api/v1/nodes/other/engines", InstallEngineRequest{Name: "realm", Confirm: true, IdempotencyKey: "forbidden"}}, {"PUT", "/api/v1/engines/other/draft", EngineDraftRequest{}}} {
 		r := f.request(tc.method, tc.path, tc.body, true)
 		if r.StatusCode != 403 {
 			t.Fatalf("%s %d %s", tc.path, r.StatusCode, read(r))
@@ -166,6 +166,29 @@ func TestLargeEngineDraftHTTPAndBrowserSocket(t *testing.T) {
 	browserSend(t, c, browserMessage{Type: "request", ID: "large-draft", Method: "saveEngineDraft", Params: browserParams{ID: engine.ID, Body: body}})
 	if frame := browserReceive(t, c, "", "large-draft"); frame.Status != 200 {
 		t.Fatalf("save: %+v", frame)
+	}
+	path := "/api/v1/engines/" + engine.ID
+	review := decodeResponse[proxy.RelayImpactReview](t, f.request("GET", path+"/relay-impacts", nil, true), 200)
+	if len(review.Snapshot) != 64 || len(review.Items) != 0 || review.DraftVersion <= saved.Version {
+		t.Fatal("invalid manual routing review")
+	}
+	expectStatus(t, f.request("GET", path+"/relay-impacts?unknown=1", nil, true), 400)
+	browserSend(t, c, browserMessage{Type: "request", ID: "review", Method: "getRelayImpacts", Params: browserParams{ID: engine.ID}})
+	frame := browserReceive(t, c, "", "review")
+	data, _ := json.Marshal(frame.Data)
+	var wsReview proxy.RelayImpactReview
+	if frame.Status != 200 || json.Unmarshal(data, &wsReview) != nil || wsReview.Snapshot != review.Snapshot {
+		t.Fatal("browser review mismatch", frame.Status)
+	}
+	action := proxy.Action{Operation: "engine.apply", Confirm: true, IdempotencyKey: "publish-rules", DraftVersion: review.DraftVersion}
+	expectStatus(t, f.request("POST", path+"/actions", action, true), 409)
+	action.ImpactSnapshot = strings.Repeat("f", 64)
+	expectStatus(t, f.request("POST", path+"/actions", action, true), 409)
+	action.ImpactSnapshot = review.Snapshot
+	body, _ = json.Marshal(action)
+	browserSend(t, c, browserMessage{Type: "request", ID: "publish", Method: "engineAction", Params: browserParams{ID: engine.ID, Body: body}})
+	if accepted := browserReceive(t, c, "", "publish"); accepted.Status != 202 {
+		t.Fatal("browser publish", accepted.Status)
 	}
 	expectStatus(t, f.request("PUT", "/api/v1/engines/"+engine.ID+"/draft", map[string]any{"version": saved.Version, "services": []any{}, "routing": strings.Repeat("x", engineDraftBodyLimit)}, true), 413)
 }

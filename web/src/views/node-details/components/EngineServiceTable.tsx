@@ -46,6 +46,7 @@ export default function EngineServiceTable({
   managedRelay: (id: string) => boolean;
   relayOptions: (s: EngineService) => {
     enabled: boolean;
+    engineId?: string;
     relays: RelayRoute[];
     loaded: boolean;
     onAdd: (trigger: HTMLElement | null) => void;
@@ -161,7 +162,7 @@ export default function EngineServiceTable({
                 return <span className="text-(length:--text-xs) text-text-muted">未读取</span>;
               }
               if (info.relays.length > 0) {
-                const summary = summarizeServiceRelays(info.relays);
+                const summary = summarizeServiceRelays(info.relays, info.engineId, service.id);
                 const tone =
                   summary.attention > 0
                     ? 'danger'

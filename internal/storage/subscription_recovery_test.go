@@ -197,7 +197,7 @@ func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
 	if err != nil || status.State != "matched" || !status.DraftNeedsReview || len(status.Services) == 0 || status.Services[0].ListenPort != 8843 {
 		t.Fatalf("adoption did not preserve review requirement: %+v %v", status, err)
 	}
-	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: 1, IdempotencyKey: "stale", Confirm: true}); !errors.Is(err, proxy.ErrConflict) {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: 1, IdempotencyKey: "stale", Confirm: true}); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatalf("stale restored draft could be applied: %v", err)
 	}
 	checkSingleMemberAvailability(t, s, false)

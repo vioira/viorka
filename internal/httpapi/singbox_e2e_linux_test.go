@@ -133,6 +133,9 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	act := func(action proxy.Action) {
 		t.Helper()
 		action.Confirm = true
+		if action.Operation == "engine.apply" {
+			action.ImpactSnapshot = decodeResponse[proxy.RelayImpactReview](t, f.request("GET", enginePath+"/relay-impacts", nil, true), 200).Snapshot
+		}
 		task := decodeResponse[TaskResponse](t, f.request("POST", enginePath+"/actions", action, true), 202)
 		await(action.Operation, func() bool {
 			view, err := f.store.Task(ctx, task.ID)

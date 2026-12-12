@@ -26,6 +26,7 @@ import {
 
 function ConnectionDetails({
   connection,
+  engineId,
   relays,
   online,
   defaultShowQr,
@@ -33,6 +34,7 @@ function ConnectionDetails({
   actions,
 }: {
   connection: Connection;
+  engineId: string;
   relays: RelayRoute[];
   online: boolean;
   defaultShowQr: boolean;
@@ -44,7 +46,10 @@ function ConnectionDetails({
   const headingId = useId();
   const qrId = useId();
 
-  const relayOptions = useMemo(() => classifyRelayOptions(relays), [relays]);
+  const relayOptions = useMemo(
+    () => classifyRelayOptions(relays, engineId, connection.service_id),
+    [relays, engineId, connection.service_id],
+  );
   const directEndpoint = useMemo(() => extractConnectionEndpoint(connection.url), [connection.url]);
 
   const activeRelayOption = useMemo(
@@ -282,12 +287,14 @@ function ConnectionDetails({
 
 export default function EngineConnectionsDialog({
   connections,
+  engineId,
   relays = [],
   online,
   onClose,
   returnFocus,
   renderActions,
 }: {
+  engineId: string;
   connections: Connection[] | null;
   relays?: RelayRoute[];
   online: boolean;
@@ -325,7 +332,8 @@ export default function EngineConnectionsDialog({
               <ConnectionDetails
                 key={item.service_id}
                 connection={item}
-                relays={relays.filter((r) => r.draft.landing_service_id === item.service_id)}
+                engineId={engineId}
+                relays={relays}
                 online={online}
                 defaultShowQr={Boolean(singleService)}
                 onNavigateAway={onClose}

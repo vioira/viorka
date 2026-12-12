@@ -677,11 +677,12 @@ describe('发布差异', () => {
 
   it('发布审查显示真实凭据模式变更', () => {
     const draft = { ...published, services: [{ ...service, shared_users: true }] };
-    expect(engineDraftChanges(draft, published)[0].fields).toEqual([
-      { label: '凭据模式', before: '服务凭据', after: '个人凭据' },
+    expect(engineDraftChanges('sb-jp', draft, published)[0].fields).toEqual([
+      { key: 'shared_users', label: '凭据模式', before: '服务凭据', after: '个人凭据' },
     ]);
     expect(
       engineDraftChanges(
+        'sb-jp',
         { ...published, services: [{ ...service, shared_users: false }] },
         published,
       ),
@@ -717,37 +718,49 @@ describe('发布差异', () => {
   });
   it('忽略草稿版本和更新时间，比较真实配置', () => {
     expect(
-      engineDraftChanges({ ...published, version: 99, updated_at: 'later' }, published),
+      engineDraftChanges('sb-jp', { ...published, version: 99, updated_at: 'later' }, published),
     ).toEqual([]);
   });
   it('保留待删除服务，展示端口与公网入口的前后值', () => {
     const changes = engineDraftChanges(
+      'sb-jp',
       { ...published, services: [{ ...service, pending_delete: true }] },
       published,
     );
     expect(changes[0]).toMatchObject({ name: '入口', kind: '删除' });
-    expect(changes[0].fields).toContainEqual({ label: '监听端口', before: '443', after: '无' });
+    expect(changes[0].fields).toContainEqual({
+      key: 'listen_port',
+      label: '监听端口',
+      before: '443',
+      after: '无',
+    });
     const edited = engineDraftChanges(
+      'sb-jp',
       { ...published, services: [{ ...service, public_port: 8443 }] },
       published,
     );
-    expect(edited[0].fields).toEqual([{ label: '公网端口', before: '443', after: '8443' }]);
+    expect(edited[0].fields).toEqual([
+      { key: 'public_port', label: '公网端口', before: '443', after: '8443' },
+    ]);
   });
   it('新增服务与规则重排可被审查', () => {
-    expect(engineDraftChanges(published, null)[0].kind).toBe('新增');
+    expect(engineDraftChanges('sb-jp', published, null)[0].kind).toBe('新增');
     const a = { id: 'a', name: '规则 A', enabled: true, outbound: 'direct', match_all: true };
     const b = { ...a, id: 'b', name: '规则 B' };
     const routing = { outbound_ids: [], rules: [a, b], final: 'direct', sniff: true };
     const changes = engineDraftChanges(
+      'sb-jp',
       { ...published, routing: { ...routing, rules: [b, a], final: 'reject' } },
       { ...published, routing },
     );
     expect(changes[0].fields).toContainEqual({
+      key: 'rules',
       label: '规则顺序',
       before: '规则 A → 规则 B',
       after: '规则 B → 规则 A',
     });
     expect(changes[0].fields).toContainEqual({
+      key: 'final',
       label: '默认出口',
       before: 'direct',
       after: 'reject',
@@ -764,6 +777,7 @@ describe('发布差异', () => {
     };
     const routing = { outbound_ids: [], rules: [rule], final: 'direct', sniff: true };
     const changes = engineDraftChanges(
+      'sb-jp',
       {
         ...published,
         routing: { ...routing, rules: [{ ...rule, geoip: ['private'], geosite: ['google'] }] },
@@ -771,8 +785,8 @@ describe('发布差异', () => {
       { ...published, routing },
     );
     expect(changes[0].fields).toEqual([
-      { label: 'GeoIP', before: 'cn', after: 'private' },
-      { label: 'GeoSite', before: '未设置', after: 'google' },
+      { key: 'geoip', label: 'GeoIP', before: 'cn', after: 'private' },
+      { key: 'geosite', label: 'GeoSite', before: '未设置', after: 'google' },
     ]);
   });
   it('节点已确认时仍显示已保存草稿待发布', () => {
@@ -802,6 +816,7 @@ describe('发布差异', () => {
   it('审查字段合并地址端口并折叠长哈希标识', () => {
     const presetHash = '60070f354c0d894204b280e1c5fe94627234cca8bc0ff08c4040c3b8aa124830';
     const [added] = engineDraftChanges(
+      'sb-jp',
       {
         ...published,
         services: [

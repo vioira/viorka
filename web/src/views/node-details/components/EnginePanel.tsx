@@ -13,7 +13,7 @@ import {
   saveDraft,
 } from '@/api/engines';
 import type { EngineRecoveryState } from '@/api/nodes';
-import { hasPublishedRelayLanding, type RelayRoute } from '@/api/relays';
+import { hasPublishedRelayLanding, landingRole, type RelayRoute } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
@@ -268,8 +268,8 @@ export default function EnginePanel({
   const editingService =
     selected !== null && draft.services.some((item) => item.id === selected.id);
   const landingRelaySummary = useMemo(
-    () => (!realm && relaysLoaded ? summarizeServiceRelays(relays) : null),
-    [realm, relaysLoaded, relays],
+    () => (!realm && relaysLoaded ? summarizeServiceRelays(relays, engine.id) : null),
+    [realm, relaysLoaded, relays, engine.id],
   );
   const inspectedRelay = useMemo(
     () => (relayInspectId ? (relays.find((r) => r.id === relayInspectId) ?? null) : null),
@@ -496,10 +496,9 @@ export default function EnginePanel({
               services={realm && relaysLoaded ? manualRealmServices : draft.services}
               managedRelay={(id) => realm && managedRelayIds.has(id)}
               relayOptions={(service) => {
-                const serviceRelays = relays.filter(
-                  (r) => r.draft.landing_service_id === service.id,
-                );
+                const serviceRelays = relays.filter((r) => !!landingRole(r, engine.id, service.id));
                 return {
+                  engineId: engine.id,
                   relays: serviceRelays,
                   loaded: relaysLoaded,
                   enabled: canManage && hasPublishedRelayLanding(engine, service.id),
@@ -562,14 +561,14 @@ export default function EnginePanel({
         onOpenChange={setReviewOpen}
         engine={engine}
         services={draft.services}
-        relays={realm ? [] : relays}
         session={session}
         online={online}
         canEdit={canEdit}
         saving={saving || dirty}
         onDone={refreshAll}
-        onApplyAction={(key, allowUnreachable) =>
+        onApplyAction={(key, allowUnreachable, snapshot) =>
           engineAction(engine, 'engine.apply', key, session, {
+            impact_snapshot: snapshot,
             allow_unreachable: allowUnreachable,
           })
         }
@@ -587,8 +586,12 @@ export default function EnginePanel({
             if (!open) setRotating(null);
           }}
           returnFocus={() => rotationFocus.current?.focus()}
-          run={(key) =>
-            engineAction(engine, 'engine.apply', key, session, { rotate_service_id: rotating.id })
+          reviewTarget={{ engine, rotate: rotating.id }}
+          run={(key, snapshot) =>
+            engineAction(engine, 'engine.apply', key, session, {
+              impact_snapshot: snapshot,
+              rotate_service_id: rotating.id,
+            })
           }
           onDone={() => {
             setConnections(null);
@@ -661,7 +664,7 @@ export default function EnginePanel({
               published={hasPublishedRelayLanding(engine, shownRelayService.id)}
               initialRoutes={
                 relaysLoaded
-                  ? relays.filter((r) => r.draft.landing_service_id === shownRelayService.id)
+                  ? relays.filter((r) => !!landingRole(r, engine.id, shownRelayService.id))
                   : undefined
               }
               onAddRelay={() =>
@@ -733,6 +736,7 @@ export default function EnginePanel({
 
       {/* Revealed Connections Dialog */}
       <EngineConnectionsDialog
+        engineId={engine.id}
         connections={connections}
         relays={realm ? [] : relays}
         online={online}
@@ -752,8 +756,10 @@ export default function EnginePanel({
                 (service) => service.id === item.service_id && !service.pending_delete,
               )
             }
-            run={(key) =>
+            reviewTarget={{ engine, rotate: item.service_id }}
+            run={(key, snapshot) =>
               engineAction(engine, 'engine.apply', key, session, {
+                impact_snapshot: snapshot,
                 rotate_service_id: item.service_id,
               })
             }

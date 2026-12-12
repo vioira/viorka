@@ -47,38 +47,20 @@ func serviceNodes(ctx context.Context, tx *sql.Tx, actor string, result *proxy.S
 
 type serviceRelayRef struct{ id, search string }
 
-func serviceRelayIndex(ctx context.Context, tx *sql.Tx, actor string, nodes map[string]serviceNodeGrant) (map[string][]serviceRelayRef, map[string]bool, error) {
-	// A draft can point at a new landing while its published path still points
-	// elsewhere. Both landings need export access before exposing the relation.
-	rows, err := tx.QueryContext(ctx, `SELECT r.id,r.engine_id,e.node_id,r.landing_engine_id,r.landing_service_id,l.node_id,
-		json_extract(r.draft_json,'$.name'),p.route_id IS NOT NULL,coalesce(old.node_id,'')
-		FROM relay_routes r JOIN engines e ON e.id=r.engine_id JOIN engines l ON l.id=r.landing_engine_id
-		LEFT JOIN relay_publications p ON p.route_id=r.id AND p.revision=r.target_revision
-		LEFT JOIN engines old ON old.id=json_extract(p.path_json,'$.landing_engine_id')
-		JOIN users u ON u.id=? AND u.disabled=0
-		WHERE r.deleted=0 AND (u.role='admin' OR EXISTS (SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=u.id))
-		ORDER BY r.id`, actor)
+func (s *Store) serviceRelayIndex(ctx context.Context, tx *sql.Tx, actor string, nodes map[string]serviceNodeGrant) (map[string][]serviceRelayRef, map[string]bool, error) {
+	routes, err := s.relayIndex(ctx, tx, actor, "")
 	if err != nil {
 		return nil, nil, err
 	}
-	defer rows.Close()
 	byLanding := map[string][]serviceRelayRef{}
 	managed := map[string]bool{}
-	for rows.Next() {
-		var id, entryEngine, entryNode, landingEngine, service, landingNode, name, oldNode string
-		var published bool
-		if err := rows.Scan(&id, &entryEngine, &entryNode, &landingEngine, &service, &landingNode, &name, &published, &oldNode); err != nil {
-			return nil, nil, err
-		}
-		entry := nodes[entryNode]
-		visible := nodes[landingNode].export && (!published || nodes[oldNode].export)
-		managed[entryEngine+"/"+id] = visible || entry.CanManage
-		if visible {
-			key := landingEngine + "/" + service
-			byLanding[key] = append(byLanding[key], serviceRelayRef{id, strings.ToLower(name + " " + entry.Name)})
+	for _, r := range routes {
+		managed[r.engine+"/"+r.id] = true
+		for _, key := range r.landings {
+			byLanding[key] = append(byLanding[key], serviceRelayRef{r.id, strings.ToLower(r.name + " " + nodes[r.node].Name)})
 		}
 	}
-	return byLanding, managed, rows.Err()
+	return byLanding, managed, nil
 }
 
 // Only the fields used by service rows enter this projection. A re-enrollment
@@ -172,7 +154,7 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 	if err != nil {
 		return out, err
 	}
-	relays, managed, err := serviceRelayIndex(ctx, tx, actor, nodes)
+	relays, managed, err := s.serviceRelayIndex(ctx, tx, actor, nodes)
 	if err != nil {
 		return out, err
 	}

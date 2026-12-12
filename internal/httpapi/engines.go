@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/url"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -12,6 +13,7 @@ import (
 )
 
 type engineRepository interface {
+	RelayImpacts(context.Context, string, string, string, bool) (proxy.RelayImpactReview, error)
 	EngineVersionNode(context.Context, string, string) (v1.EnginePlatform, error)
 	EngineConfiguration(context.Context, string, string, string) (proxy.EngineConfigurationResult, error)
 	RetryEngineSync(context.Context, string, string) error
@@ -224,6 +226,30 @@ func (a *api) registerEngines(routes routeRegistry) {
 		}
 		writeJSON(w, 200, d)
 	}))
+	routes.handle("GET /api/v1/engines/{id}/relay-impacts", "getRelayImpacts", "operator", 200, nil, proxy.RelayImpactReview{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		repo, ok := repository(w)
+		if !ok {
+			return
+		}
+		q, err := url.ParseQuery(r.URL.RawQuery)
+		if err != nil {
+			problem(w, proxy.ErrInvalid)
+			return
+		}
+		for key, v := range q {
+			if len(v) != 1 || !(key == "rotate_service_id" && browserID.MatchString(v[0]) || key == "restore_previous" && v[0] == "true") {
+				problem(w, proxy.ErrInvalid)
+				return
+			}
+		}
+		review, err := repo.RelayImpacts(r.Context(), s.User.ID, r.PathValue("id"), q.Get("rotate_service_id"), q.Get("restore_previous") == "true")
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		writeJSON(w, 200, review)
+	}))
 	routes.handle("POST /api/v1/engines/{id}/actions", "engineAction", "operator", 202, proxy.Action{}, TaskResponse{}, a.user("operator", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var v proxy.Action
 		if !decode(w, r, &v) {
@@ -231,6 +257,14 @@ func (a *api) registerEngines(routes routeRegistry) {
 		}
 		repo, ok := repository(w)
 		if !ok {
+			return
+		}
+		if v.Operation == "engine.apply" && len(v.ImpactSnapshot) != 64 {
+			problem(w, proxy.ErrConflict)
+			return
+		}
+		if v.Operation != "engine.apply" && v.ImpactSnapshot != "" {
+			problem(w, proxy.ErrInvalid)
 			return
 		}
 		t, err := repo.EngineAction(r.Context(), s.User.ID, r.PathValue("id"), v)

@@ -208,7 +208,7 @@ func TestOutboundRestoreResolvesCurrentSharedConfig(t *testing.T) {
 	replyEngine(t, s, claimSync(t, s), "running")
 	// The previous success was the same direct routing, but used older shared data.
 	current := engineAt(t, s, "sing")
-	_, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: current.Draft.Version, IdempotencyKey: "restore-egress", Confirm: true, RestorePrevious: true})
+	_, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: current.Draft.Version, IdempotencyKey: "restore-egress", Confirm: true, RestorePrevious: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -347,7 +347,7 @@ func TestShadowsocksCapabilityAndSecretLifecycle(t *testing.T) {
 	o = editTestOutbound(t, s, o, "proxy.example.org")
 	d := saveEngine(t, s, "sing", outboundDraft(o))
 	action := proxy.Action{Operation: "engine.apply", DraftVersion: d.Version, IdempotencyKey: "ss-apply", Confirm: true}
-	if _, err = s.EngineAction(ctx, "admin", "sing", action); !errors.Is(err, proxy.ErrShadowsocksUnavailable) {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", action); !errors.Is(err, proxy.ErrShadowsocksUnavailable) {
 		t.Fatal("legacy publish", err)
 	}
 	connect := func(ss bool) {
@@ -361,7 +361,7 @@ func TestShadowsocksCapabilityAndSecretLifecycle(t *testing.T) {
 		}
 	}
 	connect(true)
-	if _, err = s.EngineAction(ctx, "admin", "sing", action); err != nil {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", action); err != nil {
 		t.Fatal(err)
 	}
 	claim := func(session, want bool) *v1.TaskDispatch {

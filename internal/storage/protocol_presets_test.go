@@ -132,7 +132,7 @@ func TestPresetShortIDsReachAllServicesAndSurviveRotation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "rotate", RotateServiceID: "first", Confirm: true}); err != nil {
+		if _, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: e.Draft.Version, IdempotencyKey: "rotate", RotateServiceID: "first", Confirm: true}); err != nil {
 			t.Fatal(err)
 		}
 		rotated, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
@@ -248,13 +248,13 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 			svc.PresetID = p.ID
 			draft := saveEngine(t, s, engineID, proxy.Draft{Services: []proxy.Service{svc}})
 			action := proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "ss-deploy"}
-			if _, err = s.EngineAction(ctx, "admin", engineID, action); !errors.Is(err, proxy.ErrShadowsocksInboundUnavailable) {
+			if _, err = s.reviewedAction(ctx, "admin", engineID, action); !errors.Is(err, proxy.ErrShadowsocksInboundUnavailable) {
 				t.Fatal("old Agent accepted", err)
 			}
 			if _, err = s.db.Exec("UPDATE nodes SET ss_inbound_capable=1 WHERE id='node'"); err != nil {
 				t.Fatal(err)
 			}
-			task, err := s.EngineAction(ctx, "admin", engineID, action)
+			task, err := s.reviewedAction(ctx, "admin", engineID, action)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -359,13 +359,13 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if _, err = s.SaveEngineDraft(ctx, "admin", tc.engine, draft); !errors.Is(err, proxy.ErrConflict) {
 				t.Fatal("misdirected UDP mapping accepted by draft", err)
 			}
-			if _, err = s.EngineAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "misdirected"}); !errors.Is(err, proxy.ErrConflict) {
+			if _, err = s.reviewedAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "misdirected"}); !errors.Is(err, proxy.ErrConflict) {
 				t.Fatal("conflicting UDP mapping accepted", err)
 			}
 			if _, err = s.db.Exec(`UPDATE port_allocations SET private_port=443 WHERE id='udp'`); err != nil {
 				t.Fatal(err)
 			}
-			task, err := s.EngineAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "apply-quic"})
+			task, err := s.reviewedAction(ctx, "admin", tc.engine, proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "apply-quic"})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -469,11 +469,11 @@ func TestPlainProxyPresetDeployment(t *testing.T) {
 			draft = saveEngine(t, s, engine, draft)
 			apply := proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "first"}
 			connect(caps[:2])
-			if _, err := s.EngineAction(ctx, "admin", engine, apply); !errors.Is(err, proxy.ErrPlainProxyInboundUnavailable) {
+			if _, err := s.reviewedAction(ctx, "admin", engine, apply); !errors.Is(err, proxy.ErrPlainProxyInboundUnavailable) {
 				t.Fatalf("deploy accepted after agent downgrade: %v", err)
 			}
 			connect(caps)
-			if _, err := s.EngineAction(ctx, "admin", engine, apply); err != nil {
+			if _, err := s.reviewedAction(ctx, "admin", engine, apply); err != nil {
 				t.Fatal(err)
 			}
 			if d, err := s.ClaimEngineCapabilities(ctx, "node", caps[:2], false); err != nil || d != nil {
@@ -526,7 +526,7 @@ func TestPlainProxyPresetDeployment(t *testing.T) {
 				t.Fatal(err)
 			}
 			apply.DraftVersion, apply.IdempotencyKey, apply.RotateServiceID = e.Draft.Version, "rotate", socks.ID
-			if _, err := s.EngineAction(ctx, "admin", engine, apply); err != nil {
+			if _, err := s.reviewedAction(ctx, "admin", engine, apply); err != nil {
 				t.Fatal(err)
 			}
 			checkExport(dispatch.Engine.Services)
@@ -555,7 +555,7 @@ func TestPresetUpdateSharedShadowsocks(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{{ID: "ss", Name: "ss", PresetID: p.ID, SharedUsers: true, ListenHost: "127.0.0.1", Enabled: true}}})
-	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "apply-shared-preset"}); err != nil {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", Confirm: true, DraftVersion: draft.Version, IdempotencyKey: "apply-shared-preset"}); err != nil {
 		t.Fatal(err)
 	}
 	d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
@@ -609,7 +609,7 @@ func TestPresetUpdatePinnedCertificateSAN(t *testing.T) {
 		t.Fatal(err)
 	}
 	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{{ID: "quic", Name: "edge", Enabled: true, ListenHost: "::", PresetID: preset.ID, CertificateSource: "panel", CertificateID: cert.Certificate.ID}}})
-	if _, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: "quic-apply"}); err != nil {
+	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: "quic-apply"}); err != nil {
 		t.Fatal(err)
 	}
 	detail, err := s.ProtocolPreset(ctx, "admin", preset.ID)

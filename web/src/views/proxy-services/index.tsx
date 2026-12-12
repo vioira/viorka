@@ -21,7 +21,7 @@ import {
   retryEngineSync,
 } from '@/api/engines';
 import { listProxyServices } from '@/api/proxy-services';
-import type { RelayRoute } from '@/api/relays';
+import { landingLabels, landingRole, type RelayRoute } from '@/api/relays';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
@@ -148,6 +148,7 @@ export default function ProxyServicesPage() {
   const [relayReview, setRelayReview] = useState<RelayRoute | null>(null);
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [connectionNode, setConnectionNode] = useState('');
+  const [connectionEngine, setConnectionEngine] = useState('');
   const [connectionRelays, setConnectionRelays] = useState<RelayRoute[]>([]);
   const [revealing, setRevealing] = useState(false);
   const [retrying, setRetrying] = useState(false);
@@ -249,6 +250,7 @@ export default function ProxyServicesPage() {
       const result = await engineConnections(row.engine.id, session);
       if (request !== connectionRequest.current) return;
       setConnectionNode(row.node.id);
+      setConnectionEngine(row.engine.id);
       setConnectionRelays(row.relays);
       setConnections(result.filter((item) => item.service_id === row.service.id));
     } catch (error) {
@@ -582,7 +584,9 @@ export default function ProxyServicesPage() {
                 row.engine.desired_revision !== row.engine.observed_revision
                   ? `r${row.engine.observed_revision}→r${row.engine.desired_revision}`
                   : `r${row.engine.observed_revision}`;
-              const relaySummary = row.relays.length ? summarizeServiceRelays(row.relays) : null;
+              const relaySummary = row.relays.length
+                ? summarizeServiceRelays(row.relays, row.engine.id, row.service.id)
+                : null;
               const relayTone: BadgeTone = relaySummary
                 ? relaySummary.attention > 0
                   ? 'danger'
@@ -592,13 +596,19 @@ export default function ProxyServicesPage() {
                       ? 'success'
                       : 'neutral'
                 : 'neutral';
-              const relayStatusText = relaySummary
-                ? relaySummary.attention > 0
-                  ? `${relaySummary.attention} 需处理`
-                  : relaySummary.pending > 0
-                    ? `${relaySummary.pending} 待确认`
-                    : `${relaySummary.available} 可用`
-                : '';
+              const role =
+                row.relays.length === 1
+                  ? landingRole(row.relays[0], row.engine.id, row.service.id)
+                  : undefined;
+              const relayStatusText = role
+                ? landingLabels[role]
+                : relaySummary
+                  ? relaySummary.attention > 0
+                    ? `${relaySummary.attention} 需处理`
+                    : relaySummary.pending > 0
+                      ? `${relaySummary.pending} 待确认`
+                      : `${relaySummary.available} 可用`
+                  : '';
 
               return (
                 <article
@@ -846,6 +856,7 @@ export default function ProxyServicesPage() {
       </section>
 
       <EngineConnectionsDialog
+        engineId={connectionEngine}
         connections={connections}
         relays={connectionRelays}
         online={data?.nodes.find((item) => item.id === connectionNode)?.state === 'online'}

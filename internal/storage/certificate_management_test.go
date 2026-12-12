@@ -112,7 +112,7 @@ func TestCertificateManagement(t *testing.T) {
 	}
 	draft.Services[0] = svc
 	draft = saveEngine(t, s, "sing", draft)
-	task, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "certificate-apply", Confirm: true})
+	task, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "certificate-apply", Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -269,7 +269,7 @@ func TestCertificateManagement(t *testing.T) {
 	}
 	draft.Services[0].PendingDelete = true
 	draft = saveEngine(t, s, "sing", draft)
-	_, err = s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "remove-certificate-binding", Confirm: true})
+	_, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "remove-certificate-binding", Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +510,7 @@ func TestCertificateLeaseRecoveryAndQueuedVersion(t *testing.T) {
 	id := created.Certificate.ID
 	svc := proxy.Service{ID: "hy", Name: "hy", Protocol: "hysteria2", ServerName: "edge.example", ListenHost: "0.0.0.0", ListenPort: 8443, Enabled: true, CertificateID: id, CertificateSource: "panel"}
 	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{svc}})
-	task, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "initial", Confirm: true})
+	task, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "initial", Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}

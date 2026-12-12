@@ -2,6 +2,7 @@ import type { Session } from './auth';
 import { apiRequest } from './client';
 import { taskStates } from './node-tasks';
 import type { EngineRouting } from './outbounds';
+import type { LandingRole } from './relays';
 export interface EngineService {
   shared_users?: boolean;
   protocol?: 'socks5' | 'http' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'udp';
@@ -163,6 +164,31 @@ export const installEngine = (
     csrfToken: session.csrf_token,
     json: { name, version, idempotency_key: key, confirm: true, singbox_metering: singboxMetering },
   });
+export interface RelayReview {
+  engine_id: string;
+  draft_version: number;
+  published_revision: number;
+  snapshot: string;
+  items: {
+    id: string;
+    name: string;
+    roles: LandingRole[];
+    reasons: string[];
+    draft_version: number;
+    target_revision: number;
+    serving_revision: number;
+  }[];
+}
+export const getRelayImpacts = (
+  id: string,
+  rotate?: string,
+  restore?: boolean,
+  signal?: AbortSignal,
+) =>
+  apiRequest<RelayReview>(`/engines/${encodeURIComponent(id)}/relay-impacts`, {
+    query: { rotate_service_id: rotate, restore_previous: restore || undefined },
+    signal,
+  });
 export const engineAction = (
   engine: EngineRecord,
   operation: string,
@@ -174,6 +200,7 @@ export const engineAction = (
     allow_unreachable?: boolean;
     restore_previous?: boolean;
     delete_services?: boolean;
+    impact_snapshot?: string;
     rotate_service_id?: string;
     singbox_metering?: boolean;
   } = {},

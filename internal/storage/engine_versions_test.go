@@ -164,7 +164,7 @@ func TestSingboxMeteringDisableCanBeRetriedAtNewRevision(t *testing.T) {
 			queue := func(a proxy.Action) *v1.TaskDispatch {
 				t.Helper()
 				a.Confirm = true
-				task, err := s.EngineAction(ctx, "admin", "sing", a)
+				task, err := s.reviewedAction(ctx, "admin", "sing", a)
 				if err != nil {
 					t.Fatal(err)
 				}

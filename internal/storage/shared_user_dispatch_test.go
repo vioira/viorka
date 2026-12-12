@@ -33,7 +33,7 @@ func publishedSharedDispatch(t *testing.T) sharedDispatchFixture {
 	service := sampleService("shared", 8443)
 	service.SharedUsers = true
 	draft := saveEngine(t, s, "xray", proxy.Draft{Services: []proxy.Service{service}})
-	task, err := s.EngineAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "publish-shared", Confirm: true})
+	task, err := s.reviewedAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "publish-shared", Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -370,7 +370,7 @@ func TestSharedDispatchSupersededBase(t *testing.T) {
 	}
 	f.draft.Services[0].Name = "new service name"
 	updated := saveEngine(t, f.store, "xray", f.draft)
-	task, err := f.store.EngineAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.apply", DraftVersion: updated.Version, IdempotencyKey: "updated-shared-base", Confirm: true})
+	task, err := f.store.reviewedAction(ctx, "admin", "xray", proxy.Action{Operation: "engine.apply", DraftVersion: updated.Version, IdempotencyKey: "updated-shared-base", Confirm: true})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -270,7 +270,7 @@ func TestPresetSyncMultipleNodesAndRestart(t *testing.T) {
 	v := sampleService("remote-service", 8443)
 	v.PresetID = p.ID
 	draft := saveEngine(t, s, "remote", proxy.Draft{Services: []proxy.Service{v}})
-	if _, err := s.EngineAction(ctx, "admin", "remote", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "remote", Confirm: true}); err != nil {
+	if _, err := s.reviewedAction(ctx, "admin", "remote", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, IdempotencyKey: "remote", Confirm: true}); err != nil {
 		t.Fatal(err)
 	}
 	d, err := s.ClaimEngineCapabilities(ctx, "other", []string{v1.EngineCapability}, false)

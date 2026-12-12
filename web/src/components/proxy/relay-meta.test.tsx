@@ -3,7 +3,10 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { RelayPath, RelayRoute } from '@/api/relays';
 import { classifyRelayOptions } from '@/components/engine-connections/relay-link';
-import type { DraftChange } from '@/views/node-details/components/engine-draft-diff';
+import {
+  type DraftChange,
+  engineDraftChanges,
+} from '@/views/node-details/components/engine-draft-diff';
 import RelayChainStrip from './RelayChainStrip';
 import {
   canProbeEntryToLanding,
@@ -157,7 +160,9 @@ describe('relay-meta status & verification model', () => {
       expect(dial.state).toBe('idle');
       expect(dial.detail).toContain('QUIC 版本协商');
       expect(pub.state).toBe('passed');
-      expect(classifyRelayOptions([route])[0].caveat).toContain('QUIC 版本协商');
+      expect(classifyRelayOptions([route], 'sb-jp', 'svc-jp-1')[0].caveat).toContain(
+        'QUIC 版本协商',
+      );
     },
   );
 
@@ -178,7 +183,8 @@ describe('relay-meta status & verification model', () => {
       pending: 1,
       attention: 0,
     });
-    expect(classifyRelayOptions([route])[0]?.selectable).toBe(false);
+    expect(classifyRelayOptions([route], 'sb-jp', 'svc-jp-1')[0]?.selectable).toBe(true);
+    expect(classifyRelayOptions([route], 'another-engine', 'svc-jp-1')[0]?.selectable).toBe(false);
   });
 
   it('identifies relays impacted by landing service draft changes and ignores benign edits', () => {
@@ -193,26 +199,34 @@ describe('relay-meta status & verification model', () => {
       {
         ...baseRoute,
         id: 'relay-other',
+        serving_path: undefined,
+        published: undefined,
         draft: { ...basePath, landing_service_id: 'svc-other' },
       },
     ];
 
     const benignChange: DraftChange[] = [
       {
-        id: 'svc-jp-1',
+        id: 'service-svc-jp-1',
+        engineId: 'sb-jp',
+        resource: 'service',
+        resourceId: 'svc-jp-1',
         name: 'jp-vless-reality',
         kind: '修改',
-        fields: [{ label: '名称', before: 'old', after: 'new' }],
+        fields: [{ key: 'name', label: '名称', before: 'old', after: 'new' }],
       },
     ];
     expect(findAffectedRelaysForDraftChanges(routes, benignChange)).toEqual([]);
 
     const portChange: DraftChange[] = [
       {
-        id: 'svc-jp-1',
+        id: 'service-svc-jp-1',
+        engineId: 'sb-jp',
+        resource: 'service',
+        resourceId: 'svc-jp-1',
         name: 'jp-vless-reality',
         kind: '修改',
-        fields: [{ label: '公网端口', before: '443', after: '8443' }],
+        fields: [{ key: 'public_port', label: '公网端口', before: '443', after: '8443' }],
       },
     ];
     const portImpacts = findAffectedRelaysForDraftChanges(routes, portChange);
@@ -222,10 +236,13 @@ describe('relay-meta status & verification model', () => {
 
     const deleteChange: DraftChange[] = [
       {
-        id: 'svc-jp-1',
+        id: 'service-svc-jp-1',
+        engineId: 'sb-jp',
+        resource: 'service',
+        resourceId: 'svc-jp-1',
         name: 'jp-vless-reality',
         kind: '删除',
-        fields: [{ label: '监听端口', before: '443', after: '无' }],
+        fields: [{ key: 'listen_port', label: '监听端口', before: '443', after: '无' }],
       },
     ];
     const deleteImpacts = findAffectedRelaysForDraftChanges(routes, deleteChange);
@@ -234,6 +251,43 @@ describe('relay-meta status & verification model', () => {
   });
 });
 
+it('matches real service diffs using both IDs, ignores manual rules and deduplicates paths', () => {
+  const service = {
+    id: basePath.landing_service_id,
+    name: 'One',
+    enabled: true,
+    pending_delete: false,
+    listen_host: '::',
+    listen_port: 443,
+    public_host: 'edge.example',
+    public_port: 443,
+    target_host: 'example.org',
+    target_port: 443,
+    server_name: 'example.org',
+  };
+  const saved = { version: 5, updated_at: '', updated_by: '', services: [service] };
+  for (const [patch, count] of [
+    [{ public_port: 8443 }, 1],
+    [{ enabled: false }, 1],
+    [{ pending_delete: true }, 1],
+    [{ server_name: 'new.example.org' }, 1],
+    [{ name: 'Two' }, 0],
+  ] as const) {
+    const next = { ...saved, services: [{ ...service, ...patch }] };
+    const changes = engineDraftChanges(basePath.landing_engine_id, next, saved);
+    const impact = findAffectedRelaysForDraftChanges([baseRoute, baseRoute], changes);
+    expect(impact).toHaveLength(count);
+    expect(
+      findAffectedRelaysForDraftChanges([baseRoute], engineDraftChanges('other', next, saved)),
+    ).toHaveLength(0);
+    expect(
+      findAffectedRelaysForDraftChanges(
+        [baseRoute],
+        changes.map((c) => ({ ...c, resource: 'rule' })),
+      ),
+    ).toHaveLength(0);
+  }
+});
 describe('RelayChainStrip', () => {
   it('renders bidirectional links to entry node realm and landing proxy service with NAT badge', () => {
     const html = renderToStaticMarkup(
