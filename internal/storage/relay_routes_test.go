@@ -100,6 +100,7 @@ func useLegacyRelayDraft(t *testing.T, s *Store, id string) {
 }
 
 func TestRelayPublicationAndWithdrawal(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	// Routes saved before landing_protocol existed are VLESS/TCP. Publishing
@@ -211,6 +212,7 @@ func rotateRelayFixtureCredential(t *testing.T, s *Store) {
 }
 
 func TestRelayCredentialConfirmationPreservesPendingDraft(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
@@ -253,6 +255,7 @@ func TestRelayCredentialConfirmationPreservesPendingDraft(t *testing.T) {
 // Old shared SS2022 publications covered the method but not the server PSK.
 // Recreating a drained service can return to the same method with a new PSK.
 func TestRelayLegacySharedSS2022CredentialReview(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability, v1.ShadowsocksInboundCapability}
@@ -351,6 +354,7 @@ func TestRelayLegacySharedSS2022CredentialReview(t *testing.T) {
 }
 
 func TestRelayConcurrentEditsAndLatePublish(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, r, _ := relayFixture(t)
 	second := r.Draft.RelayEdit
@@ -407,6 +411,7 @@ func assertRelayProbeVersions(t *testing.T, s *Store, published proxy.RelayRoute
 }
 
 func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
+	parallelSQLiteFixture(t)
 	s, r, _ := relayFixture(t)
 	ctx := t.Context()
 	publish, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
@@ -516,6 +521,7 @@ func TestRelayProbeCapabilityRevisionAndTransientFailure(t *testing.T) {
 	}
 }
 func TestRelaySwitchPausesBeforeDispatch(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "first"))
@@ -564,6 +570,7 @@ func TestRelaySwitchPausesBeforeDispatch(t *testing.T) {
 }
 
 func TestRelayKeepsUnpublishedManualRule(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	manual := proxy.Service{ID: "manual", Name: "manual", Enabled: true, ListenHost: "0.0.0.0", ListenPort: 13800, TargetHost: "private.example", TargetPort: 80}
@@ -586,6 +593,7 @@ func TestRelayKeepsUnpublishedManualRule(t *testing.T) {
 }
 
 func TestRelayDraftCreationRequiresEntryManagementAndLandingExport(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, original, _ := relayFixture(t)
 	edit := original.Draft.RelayEdit
@@ -612,6 +620,7 @@ func TestRelayDraftCreationRequiresEntryManagementAndLandingExport(t *testing.T)
 }
 
 func TestRelayCleanupAfterLandingGrantLoss(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	for _, node := range []string{"node", "other"} {
@@ -670,6 +679,7 @@ func TestRelayCleanupAfterLandingGrantLoss(t *testing.T) {
 }
 
 func TestRelayRestoredBackupRetainsHistoryAndIsolatesDistribution(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
@@ -777,6 +787,7 @@ func TestRelayRestoredBackupRetainsHistoryAndIsolatesDistribution(t *testing.T) 
 }
 
 func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
+	parallelSQLiteFixture(t)
 	for _, tc := range []struct {
 		code, status string
 		available    bool
@@ -842,6 +853,7 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 }
 
 func TestRelayPeriodicProbeUsesCurrentGrantAndCooldown(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
@@ -873,6 +885,7 @@ func TestRelayPeriodicProbeUsesCurrentGrantAndCooldown(t *testing.T) {
 }
 
 func TestRelayConcurrentPublicMappingClaims(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, first, _ := relayFixture(t)
 	if _, err := s.db.Exec(`INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('realm2','node','realm','2.9.6','managed','installed')`); err != nil {
@@ -914,6 +927,7 @@ func TestRelayConcurrentPublicMappingClaims(t *testing.T) {
 }
 
 func TestRelayPublishReviewsCurrentInstanceWithoutRewritingRoute(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, route, _ := relayFixture(t)
 	if _, err := s.db.Exec("UPDATE engines SET status='running' WHERE id='realm'"); err != nil {
@@ -948,6 +962,7 @@ func TestRelayPublishReviewsCurrentInstanceWithoutRewritingRoute(t *testing.T) {
 }
 
 func TestRelayLandingSelection(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, _, _ := relayFixture(t)
 	first, cursor, err := s.RelayLandings(ctx, "admin", 0, 1, "")
@@ -976,6 +991,7 @@ func TestRelayLandingSelection(t *testing.T) {
 }
 
 func TestRelayBindingTransportConstraint(t *testing.T) {
+	parallelSQLiteFixture(t)
 	s, r, _ := relayFixture(t)
 	if _, err := s.db.Exec(`INSERT INTO relay_public_bindings(host,port,route_id,transport) VALUES('edge.example',443,?,'tcp')`, r.ID); err != nil {
 		t.Fatal(err)
@@ -989,6 +1005,7 @@ func TestRelayBindingTransportConstraint(t *testing.T) {
 }
 
 func TestRelayLandingProtocols(t *testing.T) {
+	parallelSQLiteFixture(t)
 	for _, protocol := range []string{"shadowsocks", "socks5", "http", "hysteria2", "tuic"} {
 		t.Run(protocol, func(t *testing.T) {
 			ctx := t.Context()
@@ -1240,6 +1257,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 }
 
 func TestRelayProviderMappingAcceptsMatchingWildcard(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	edit := r.Draft.RelayEdit

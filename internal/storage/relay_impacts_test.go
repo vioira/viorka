@@ -9,6 +9,7 @@ import (
 )
 
 func TestLandingRolesAndReviewFence(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "verified"))

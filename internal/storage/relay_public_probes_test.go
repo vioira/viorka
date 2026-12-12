@@ -12,6 +12,7 @@ import (
 )
 
 func TestRelayPublicProbeSubscriptionGate(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
@@ -135,6 +136,7 @@ func TestRelayPublicProbeSubscriptionGate(t *testing.T) {
 }
 
 func TestRelayPublicProbeRevokedMappingAndGrants(t *testing.T) {
+	parallelSQLiteFixture(t)
 	s, r, _ := relayFixture(t)
 	ctx := t.Context()
 	for _, node := range []string{"other", "node"} {
@@ -177,6 +179,7 @@ func TestRelayPublicProbeRevokedMappingAndGrants(t *testing.T) {
 }
 
 func TestRelayReviewedNATPortAndRevokedAssignment(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	for _, actor := range []string{"admin", "operator"} {
 		t.Run(actor, func(t *testing.T) {
@@ -235,6 +238,7 @@ func TestRelayReviewedNATPortAndRevokedAssignment(t *testing.T) {
 }
 
 func TestPeriodicPublicProbeFailureThreshold(t *testing.T) {
+	parallelSQLiteFixture(t)
 	s, r, _ := relayFixture(t)
 	ctx := t.Context()
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))

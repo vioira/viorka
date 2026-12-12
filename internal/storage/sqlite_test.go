@@ -15,6 +15,16 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+// Only opt in at the start of tests with private stores and no shared
+// environment. The PostgreSQL suite calls some of these tests as subtests
+// under t.Setenv and must always stay serial.
+func parallelSQLiteFixture(t *testing.T) {
+	t.Helper()
+	if os.Getenv("VIORKA_TEST_PARALLEL_SQLITE") == "1" && os.Getenv("VIORKA_STORAGE_TEST_DRIVER") == "" {
+		t.Parallel()
+	}
+}
+
 func testStore(t *testing.T) *Store {
 	t.Helper()
 	s, e := openRepositoryTestStore(t, filepath.Join(t.TempDir(), "test.db"))

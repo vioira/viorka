@@ -13,6 +13,7 @@ import (
 )
 
 func TestMemberSubscriptionExclusiveServices(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, edit := publishedSubscriptionFixture(t)
 	if _, err := s.db.Exec(`UPDATE users SET role='member',password_hash=NULL WHERE id='viewer'`); err != nil {
@@ -65,6 +66,7 @@ func TestMemberSubscriptionExclusiveServices(t *testing.T) {
 }
 
 func TestMemberRelayExcludedFromSubscriptions(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, route, edit := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", route.ID, reviewRelay(route, "exclusive"))
@@ -98,6 +100,7 @@ func TestMemberRelayExcludedFromSubscriptions(t *testing.T) {
 }
 
 func TestMemberLandingRelayExport(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := t.Context()
 	s, r, edit := relayFixture(t)
 	input := auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1}}

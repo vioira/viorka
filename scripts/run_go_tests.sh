@@ -7,7 +7,8 @@ suite="$storage/TestPostgresRepositories"
 case "${1:-}" in
   general)
     # Start the two longest packages first; Go deduplicates the ./... expansion.
-    args=(-skip '^TestPostgresRepositories$' ./internal/storage ./internal/httpapi ./...)
+    export VIORKA_TEST_PARALLEL_SQLITE=1
+    args=(-parallel=2 -skip '^TestPostgresRepositories$' ./internal/storage ./internal/httpapi ./...)
     required=(--require "$storage/TestPostgresSnapshotAndSchema"
               --require "$storage/TestPostgresReadPoolDuringWrite"
               --require "$storage/TestPostgresConnectionCancellation"

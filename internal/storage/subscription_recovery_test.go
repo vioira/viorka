@@ -84,6 +84,7 @@ func recoveryReply(d *v1.TaskDispatch, actual *v1.EngineCommand) v1.TaskReply {
 }
 
 func TestSubscriptionRecoveryPageLookahead(t *testing.T) {
+	parallelSQLiteFixture(t)
 	s := engineFixture(t)
 	ctx := context.Background()
 	if _, err := s.db.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id, restored_at, state) VALUES ('sing', ?, 'pending'), ('xray', ?, 'pending')`, now(), now()); err != nil {
@@ -104,6 +105,7 @@ func TestSubscriptionRecoveryPageLookahead(t *testing.T) {
 }
 
 func TestSubscriptionRecoveryMatchAndEndpointConfirmation(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, _, token, actual := restoredSubscriptionFixture(t)
 	d := recoveryDispatch(t, s)
@@ -168,6 +170,7 @@ func TestSubscriptionRecoveryMatchAndEndpointConfirmation(t *testing.T) {
 }
 
 func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, _, token, actual := restoredSubscriptionFixture(t)
 	d := recoveryDispatch(t, s)
@@ -231,6 +234,7 @@ func TestSubscriptionRecoveryMismatchRequiresExplicitAdoption(t *testing.T) {
 }
 
 func TestSubscriptionRecoveryShowsServicesPublishedAfterRestore(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, _, _, actual := restoredSubscriptionFixture(t)
 	d := recoveryDispatch(t, s)
@@ -280,6 +284,7 @@ func TestSubscriptionRecoveryShowsServicesPublishedAfterRestore(t *testing.T) {
 }
 
 func TestSubscriptionRecoveryCanAdoptAnEmptyManagedEngine(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, _, token, actual := restoredSubscriptionFixture(t)
 	d := recoveryDispatch(t, s)
@@ -308,6 +313,7 @@ func TestSubscriptionRecoveryCanAdoptAnEmptyManagedEngine(t *testing.T) {
 }
 
 func TestSubscriptionRecoveryAbsentThenPublish(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, item, token, actual := restoredSubscriptionFixture(t)
 	d := recoveryDispatch(t, s)
@@ -354,6 +360,7 @@ func TestSubscriptionRecoveryAbsentThenPublish(t *testing.T) {
 }
 
 func TestSubscriptionRecoveryRoutingPreview(t *testing.T) {
+	parallelSQLiteFixture(t)
 	ctx := context.Background()
 	s, _, _, actual := restoredSubscriptionFixture(t)
 	actual.Outbounds = []*v1.EngineOutbound{{ID: "exit", Name: "出口", Type: "socks", Server: "proxy.example.net", ServerPort: 1080, Username: "private-user", Password: "private-password"}}
