@@ -3,7 +3,6 @@ package storage
 import (
 	"context"
 	"database/sql"
-
 	"errors"
 	"sort"
 	"strings"
@@ -17,7 +16,15 @@ type subscriptionEngine struct {
 	ID, NodeID, Name, Version, NodeName string
 }
 
+type subscriptionEngineKey struct{ node, engine string }
+
 func subscriptionExportAccessTx(ctx context.Context, tx *sql.Tx, actor, node string) error {
+	// The download preflight checks every selected node before credentials
+	// are read. Reuse only successful checks for that same owner and snapshot.
+	cache := cachedExportReads(ctx, tx)
+	if cache != nil && cache.owner == actor && cache.exportable[node] {
+		return nil
+	}
 	if err := engineAccess(ctx, tx, actor, node, false); err != nil {
 		if errors.Is(err, proxy.ErrForbidden) {
 			return subscription.ErrForbidden
@@ -31,13 +38,51 @@ func subscriptionExportAccessTx(ctx context.Context, tx *sql.Tx, actor, node str
 	if !allowed {
 		return subscription.ErrForbidden
 	}
+	if cache != nil && cache.owner == actor {
+		cache.exportable[node] = true
+	}
 	return nil
 }
 
 func subscriptionEngineTx(ctx context.Context, tx *sql.Tx, ref subscription.ServiceRef) (subscriptionEngine, error) {
+	cache := cachedExportReads(ctx, tx)
+	key := subscriptionEngineKey{ref.NodeID, ref.EngineID}
+	if cache != nil {
+		if e, ok := cache.engines[key]; ok {
+			if e == nil {
+				return subscriptionEngine{}, sql.ErrNoRows
+			}
+			return *e, nil
+		}
+	}
 	var e subscriptionEngine
 	err := tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=? AND e.node_id=?`, ref.EngineID, ref.NodeID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName)
+	if cache != nil {
+		if err == nil {
+			cache.engines[key] = &e
+		} else if errors.Is(err, sql.ErrNoRows) {
+			cache.engines[key] = nil
+		}
+	}
 	return e, err
+}
+
+func subscriptionRecoveryStateTx(ctx context.Context, tx *sql.Tx, engine string) (sql.NullString, error) {
+	cache := cachedExportReads(ctx, tx)
+	if cache != nil {
+		if state, ok := cache.recovery[engine]; ok {
+			return state, nil
+		}
+	}
+	var state sql.NullString
+	err := tx.QueryRowContext(ctx, `SELECT state FROM subscription_restore_engines WHERE engine_id=?`, engine).Scan(&state)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return state, err
+	}
+	if cache != nil {
+		cache.recovery[engine] = state
+	}
+	return state, nil
 }
 
 func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscription.ServiceView, subscription.ClientNode, error) {
@@ -177,12 +222,11 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, su
 	if shared != nil {
 		return s.personalSharedNode(ctx, tx, subscriptionID, shared)
 	}
-	var recovery string
-	err = tx.QueryRowContext(ctx, `SELECT state FROM subscription_restore_engines WHERE engine_id=?`, e.ID).Scan(&recovery)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+	recovery, err := subscriptionRecoveryStateTx(ctx, tx, e.ID)
+	if err != nil {
 		return view, nil, err
 	}
-	if err == nil && recovery != "matched" {
+	if recovery.Valid && recovery.String != "matched" {
 		view.Status, view.Reason = "pending", "restore_verification_required"
 		return view, nil, nil
 	}
@@ -203,7 +247,7 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, su
 			return view, &node, nil
 		}
 	}
-	if recovery != "" {
+	if recovery.Valid {
 		view.Status, view.Reason = "pending", "restore_endpoint_confirmation_required"
 	} else {
 		view.Reason = "service_unavailable"

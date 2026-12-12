@@ -87,6 +87,9 @@ type exportReadCache struct {
 	owner       string
 	targets     map[string]engineTarget
 	connections map[string][]EngineConnection
+	exportable  map[string]bool
+	engines     map[subscriptionEngineKey]*subscriptionEngine
+	recovery    map[string]sql.NullString
 }
 
 func withExportReads(ctx context.Context, tx *sql.Tx, owner string) context.Context {
@@ -94,6 +97,9 @@ func withExportReads(ctx context.Context, tx *sql.Tx, owner string) context.Cont
 		tx: tx, owner: owner,
 		targets:     make(map[string]engineTarget),
 		connections: make(map[string][]EngineConnection),
+		exportable:  make(map[string]bool),
+		engines:     make(map[subscriptionEngineKey]*subscriptionEngine),
+		recovery:    make(map[string]sql.NullString),
 	})
 }
 

@@ -97,6 +97,17 @@ func TestSingboxPublicationAndPersonalCredentialGate(t *testing.T) {
 	if err != nil || node.Password != wire.Password+":"+changes[0].Password {
 		t.Fatal("confirmed authorized client did not receive the paired key")
 	}
+	// The previous download warmed the render cache. A meter for a different
+	// credential generation must not release the old response or its ETag.
+	if _, err := s.db.ExecContext(ctx, `UPDATE singbox_grant_meters SET credential_version=credential_version+1,intent_version=intent_version+1 WHERE grant_id=?`, changes[0].GrantID); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := s.FetchSubscription(ctx, token, "", subscription.Generic); !errors.Is(err, subscription.ErrNoServices) || len(stale.Body) != 0 || stale.ETag != "" {
+		t.Fatal("mismatched meter generation did not block cached export", err)
+	}
+	if _, err := s.db.ExecContext(ctx, `UPDATE singbox_grant_meters SET credential_version=credential_version-1,intent_version=intent_version-1 WHERE grant_id=?`, changes[0].GrantID); err != nil {
+		t.Fatal(err)
+	}
 	engine, err := s.Engine(ctx, "admin", "sing")
 	if err != nil || engine.SingboxMeteringDrained || engine.SharedGrants[svc.ID].Confirmed != 1 {
 		t.Fatalf("confirmed authorizations were not visible in engine details: %v", err)
