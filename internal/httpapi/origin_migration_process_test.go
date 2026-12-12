@@ -10,7 +10,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -20,10 +19,7 @@ import (
 // Exercise the same persisted identity through live cutover, offline recovery,
 // an unavailable new endpoint and a cold start after retiring the old address.
 func TestExistingAgentOriginMigration(t *testing.T) {
-	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
-	if binary == "" {
-		t.Skip("set VIORKA_TEST_AGENT_BINARY to a locally built Agent CLI")
-	}
+	binary, probeOnly := agentProcessCLI(t)
 	f := setup(t, "admin")
 	enableSettings(t, f)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
@@ -54,7 +50,7 @@ func TestExistingAgentOriginMigration(t *testing.T) {
 		}
 		check(os.WriteFile(caFile, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.server.Certificate().Raw}), 0600))
 		cfg := filepath.Join(dir, "config.json")
-		raw, err := json.Marshal(map[string]any{"probe_only": runtime.GOOS != "linux", "panel_url": f.server.URL, "state_dir": filepath.Join(dir, "state"), "node_name": name, "ca_file": caFile})
+		raw, err := json.Marshal(map[string]any{"probe_only": probeOnly, "panel_url": f.server.URL, "state_dir": filepath.Join(dir, "state"), "node_name": name, "ca_file": caFile})
 		check(err)
 		check(os.WriteFile(cfg, raw, 0600))
 		enrollment, err := f.agents.CreateEnrollment(ctx, "user", name, "nat")

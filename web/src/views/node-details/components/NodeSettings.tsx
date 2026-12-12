@@ -815,9 +815,7 @@ export default function NodeSettings({
 
           {section === 'agent' && (
             <div className="space-y-6">
-              {node && active && (
-                <AgentUpdates key={id} id={id} name={node.name || id} session={session} />
-              )}
+              {node && active && <AgentUpdates key={id} node={node} session={session} />}
 
               <section aria-labelledby="node-log-level-heading" className="space-y-3">
                 <div className="flex flex-wrap items-baseline justify-between gap-2">

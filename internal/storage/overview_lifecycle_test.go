@@ -168,4 +168,16 @@ func TestOverviewAgentReleaseFreshness(t *testing.T) {
 	if got := read(deadline).Agents; got != unknown {
 		t.Fatalf("expired release marked current: %+v", got)
 	}
+	if _, err := s.db.Exec(`UPDATE nodes SET os='freebsd' WHERE id='node'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := read(moment).Agents; got.Total != 2 || got.Updatable != 0 || got.UpToDate != 1 {
+		t.Fatalf("mixed-platform release counts: %+v", got)
+	}
+	if _, err := s.db.Exec(`UPDATE nodes SET os='windows' WHERE id='other'`); err != nil {
+		t.Fatal(err)
+	}
+	if out := read(moment); out.Agents != unknown || !out.NextChange.IsZero() {
+		t.Fatalf("native probes counted against Linux release: %+v", out.Agents)
+	}
 }

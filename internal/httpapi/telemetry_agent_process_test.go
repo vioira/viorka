@@ -63,13 +63,8 @@ func TestTelemetryAgentProcessICMPProbes(t *testing.T) {
 type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile, probeOnly bool }
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
-	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
-	if binary == "" {
-		t.Skip("set VIORKA_TEST_AGENT_BINARY to a locally built Agent CLI")
-	}
-	if !filepath.IsAbs(binary) {
-		t.Fatal("Agent binary must be absolute")
-	}
+	binary, probeOnly := agentProcessCLI(t)
+	fault.probeOnly = fault.probeOnly || probeOnly
 	ctx, cancel := context.WithTimeout(context.Background(), soak+8*time.Minute)
 	defer cancel()
 	type acceptedFrame struct {
@@ -259,9 +254,6 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	cfg := filepath.Join(dir, "agent.json")
 	bootstrap := map[string]any{"panel_url": f.server.URL, "node_name": "process-fixture", "state_dir": filepath.Join(dir, "state"), "ca_file": ca, "telemetry_v3": true}
-	if runtime.GOOS != "linux" {
-		fault.probeOnly = true
-	}
 	if fault.singleWebSocket && !fault.probeOnly {
 		bootstrap["engine"] = "realm"
 	}

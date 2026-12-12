@@ -16,6 +16,10 @@ import (
 
 const agentReleaseMaxAge = 2 * time.Hour
 
+// agent_release_assets only contains signed Linux binaries. Keep the node
+// when its OS does not match, but never expose the other platform's digest.
+const agentReleaseMatch = `n.os='linux' AND a.arch=n.arch`
+
 func (s *Store) SaveAgentReleases(ctx context.Context, assets map[string]v1.AgentUpdate) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
@@ -39,7 +43,8 @@ type updateQuery interface {
 func agentStatus(ctx context.Context, q updateQuery, node string) (agentupdate.AgentUpdateStatus, error) {
 	var s agentupdate.AgentUpdateStatus
 	var u v1.AgentUpdate
-	err := q.QueryRowContext(ctx, `SELECT n.agent_update_proxy,n.agent_update_delivery,n.agent_auto_update,n.agent_update_capable,n.agent_management_connected,coalesce(n.agent_version,''),coalesce(a.version,''),coalesce(a.sha256,''),coalesce(a.checked_at,''),coalesce((SELECT id FROM tasks WHERE node_id=n.id AND task_type='agent.update' AND state IN ('queued','dispatched','accepted','running')),'') FROM nodes n LEFT JOIN agent_release_assets a ON a.arch=n.arch WHERE n.id=?`, node).Scan(&s.Proxy, &s.DeliveryCapable, &s.Auto, &s.Capable, &s.Online, &s.Current, &u.Version, &u.SHA256, &s.CheckedAt, &s.ActiveTask)
+	err := q.QueryRowContext(ctx, `SELECT n.agent_update_proxy,n.agent_update_delivery,n.agent_auto_update,n.agent_update_capable,n.agent_management_connected,coalesce(n.agent_version,''),coalesce(a.version,''),coalesce(a.sha256,''),coalesce(a.checked_at,''),coalesce((SELECT id FROM tasks WHERE node_id=n.id AND task_type='agent.update' AND state IN ('queued','dispatched','accepted','running')),'')
+ FROM nodes n LEFT JOIN agent_release_assets a ON `+agentReleaseMatch+` WHERE n.id=?`, node).Scan(&s.Proxy, &s.DeliveryCapable, &s.Auto, &s.Capable, &s.Online, &s.Current, &u.Version, &u.SHA256, &s.CheckedAt, &s.ActiveTask)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
@@ -204,7 +209,8 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 }
 func (s *Store) ScheduleAgentUpdate(ctx context.Context, after string) (string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT n.id FROM nodes n JOIN agent_release_assets a ON a.arch=n.arch WHERE n.id>? AND n.agent_management_connected=1 AND (n.agent_update_proxy='' OR n.agent_update_delivery=1) AND n.agent_auto_update=1 AND n.agent_update_capable=1 AND n.state='online' AND a.version!='' AND a.version!=n.agent_update_last_target AND a.version!=n.agent_version AND a.version!=('v'||n.agent_version) ORDER BY n.id LIMIT 1`, after).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT n.id FROM nodes n JOIN agent_release_assets a ON `+agentReleaseMatch+`
+ WHERE n.id>? AND n.agent_management_connected=1 AND (n.agent_update_proxy='' OR n.agent_update_delivery=1) AND n.agent_auto_update=1 AND n.agent_update_capable=1 AND n.state='online' AND a.version!='' AND a.version!=n.agent_update_last_target AND a.version!=n.agent_version AND a.version!=('v'||n.agent_version) ORDER BY n.id LIMIT 1`, after).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

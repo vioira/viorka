@@ -72,6 +72,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"tcp_display", TestTCPProbeDisplaySelection},
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
+		{"native_probe_releases", TestNativeProbesExcludeLinuxReleases},
 		{"relay", TestRelayPublicationAndWithdrawal},
 		{"relay_landing_roles_and_review", TestLandingRolesAndReviewFence},
 		{"relay_page_shared_entry", TestRelayPageSharedEntry},

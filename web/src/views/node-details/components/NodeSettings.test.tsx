@@ -92,15 +92,15 @@ const mockCatalogState: ReturnType<typeof useCategoryCatalog> = {
   setCatalog: vi.fn(),
 };
 
-function renderSection(session: Session, section: SettingsSectionId) {
+function renderSection(session: Session, section: SettingsSectionId, node = mockNode) {
   currentSession = session;
   return renderToStaticMarkup(
     <ToastStackProvider>
       <MemoryRouter>
         <NodeSettings
-          id={mockNode.id}
+          id={node.id}
           active={true}
-          node={mockNode}
+          node={node}
           session={session}
           negotiated={true}
           applied={{
@@ -184,6 +184,22 @@ describe('NodeSettings view', () => {
     expect(html).toContain('自动更新 Agent');
     expect(html).toContain('节点运行日志等级');
     expect(html).toContain('WARN (推荐)');
+  });
+
+  it.each([
+    ['freebsd', 'FreeBSD', 'sh install.sh install'],
+    ['darwin', 'macOS', 'sh install.sh install'],
+    ['windows', 'Windows', '.\\install.ps1 install'],
+  ])('shows the local upgrade command for %s probes even offline', (os, label, command) => {
+    const html = renderSection(adminSession, 'agent', { ...mockNode, os, state: 'offline' });
+    expect(html).toContain('v0.14.2');
+    expect(html).toContain(`${label} 探针仅支持本地升级`);
+    expect(html).toContain(command);
+    expect(html).not.toContain('最新稳定版');
+    expect(html).not.toContain('上次检查');
+    expect(html).not.toContain('自动更新 Agent');
+    expect(html).not.toContain('立即更新');
+    expect(html).not.toContain('保存下载方式');
   });
 
   it('renders danger zone in isolated security section for admin', () => {

@@ -67,6 +67,8 @@
 - **结果核验**：回报 `succeeded` 时要求上报的 `agent_version` 与目标版本一致；失败错误码限定为 `update_failed`、`update_rolled_back`、`update_rollback_failed`、`deadline_exceeded`。
 
 
-节点详情的「Agent 版本与更新」提供直连 GitHub、注册页同款内置代理和自定义公网 HTTPS 前缀。手动和自动更新均在创建任务时固定下载方式。签名和二进制通过同一路径下载，仍以官方版本摘要与内置 Ed25519 公钥验证。配置代理需要执行更新的监管程序支持 `agent.update.delivery.v1`。旧节点可先用官方安装器带 `--github-proxy` 参数原地升级一次。
+节点详情、总览统计和自动调度均按操作系统与架构匹配发行包。FreeBSD、macOS 和 Windows 探针不返回 Linux 目标版本、摘要或检查时间。节点详情显示当前版本和本地升级命令。请下载并核验官方安装脚本，FreeBSD 和 macOS 在 root 终端运行 `sh install.sh install`，Windows 在管理员权限的 64 位 PowerShell 中运行 `.\install.ps1 install`。升级复用已有身份，无需注册令牌。
+
+Linux 节点详情的「Agent 版本与更新」提供直连 GitHub、注册页同款内置代理和自定义公网 HTTPS 前缀。手动和自动更新均在创建任务时固定下载方式。签名和二进制通过同一路径下载，仍以官方版本摘要与内置 Ed25519 公钥验证。配置代理需要执行更新的监管程序支持 `agent.update.delivery.v1`。旧节点可先用官方安装器带 `--github-proxy` 参数原地升级一次。
 
 支持该能力的 Agent 会持久化失败阶段、原因码及可选的 HTTP 状态码，并通过管理连接回报。重连时面板请求尚待确认的任务收据，按原任务、执行次数和目标版本核对结果。已标为结果未知的任务也可据此补全终态。任务详情和节点更新记录显示原因；已开启实时推送的控制台收到在线结果提醒。旧节点仍可回报原有的通用错误码。

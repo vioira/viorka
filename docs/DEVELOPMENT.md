@@ -93,11 +93,12 @@ UI 变更须额外对照 Arc 规范与视觉规则在浏览器检查浅/深主�
 agent_binary_dir=$(mktemp -d)
 (cd ../viorka-agent && go build -o "$agent_binary_dir/viorka-agent" ./cmd/viorka-agent) &&
   VIORKA_TEST_AGENT_BINARY="$agent_binary_dir/viorka-agent" \
-  go test -race ./internal/httpapi -run '^(TestRegistrationAgentProcess|TestExistingAgentOriginMigration|TestTelemetryAgentProcess)$' -count=1 -v
+  go test -race ./internal/httpapi -run '^(TestRegistrationAgentProcess|TestExistingAgentOriginMigration|TestSingboxMeteringCheckAgentProcess|TestTelemetryAgentProcess(ProbeOnly|SingleWebSocket)?)$' -count=1 -v
 ```
 
 - 将 `-run` 的表达式改为 `'^TestTelemetryAgentProcess'` 可运行管理连接中断、HTTP 响应丢失与 WSS 收据丢失等故障场景。
 - `VIORKA_TEST_AGENT_BINARY` 必须是二进制的绝对路径。未设置时 Go 会跳过这些进程测试。
+- Linux 联调通过该二进制的 `version --engine-mode` 识别运行环境。支持托管时测试 REALITY 往返和 Realm 配置，纯探针环境验证 REALITY 不可用、引擎管理关闭和管理连接重连。Linux 资源检查仍按系统执行。FreeBSD、macOS 和 Windows 使用纯探针配置。
 - 长稳测试还需显式设置 `VIORKA_TEST_SOAK_DURATION` 与 `VIORKA_TEST_SOAK_OUTPUT`。
 
 ## CI 与发布流水线

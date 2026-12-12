@@ -392,7 +392,7 @@ func (s *Store) overviewCertificates(ctx context.Context, actor string, isAdmin 
 func (s *Store) overviewAgentsAndBilling(ctx context.Context, nowTime time.Time, out *inventory.Overview) error {
 	rows, err := s.reader().QueryContext(ctx, `SELECT n.id, n.name, n.state, coalesce(n.agent_version,''), coalesce(n.rental_expires_at,''),
  coalesce(a.version,''), coalesce(a.sha256,''), coalesce(a.checked_at,'')
- FROM nodes n LEFT JOIN agent_release_assets a ON a.arch=n.arch
+ FROM nodes n LEFT JOIN agent_release_assets a ON `+agentReleaseMatch+`
  WHERE n.state!='disabled' ORDER BY n.id`)
 	if err != nil {
 		return err

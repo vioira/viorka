@@ -184,10 +184,43 @@ func TestProbePlatformsDoNotOfferManagedOperations(t *testing.T) {
 			if err != nil || !status.Online || status.Capable || status.DeliveryCapable || status.Available {
 				t.Fatal(status, err)
 			}
+			if arch == "amd64" || arch == "arm64" {
+				if status.Target == nil || *status.Target != target || status.CheckedAt == "" {
+					t.Fatal("missing matching Linux release", status)
+				}
+			} else if status.Target != nil || status.CheckedAt != "" {
+				t.Fatal("unexpected release for architecture", status)
+			}
 			yes := true
 			if err = s.SetAgentUpdatePolicy(ctx, "admin", "node", &yes, nil); !errors.Is(err, auth.ErrConflict) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+func TestNativeProbesExcludeLinuxReleases(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	target := v1.AgentUpdate{Version: "v10.0.0", SHA256: strings.Repeat("a", 64)}
+	if err := s.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{"amd64": target, "arm64": target}); err != nil {
+		t.Fatal(err)
+	}
+	for _, osName := range []string{"freebsd", "darwin", "windows"} {
+		for _, arch := range []string{"amd64", "arm64"} {
+			t.Run(osName+"/"+arch, func(t *testing.T) {
+				h := v1.Hello{OS: osName, Arch: arch, AgentVersion: "1.0.0", Capabilities: []string{v1.AgentUpdateCapability, v1.UpdateDeliveryCapability}}
+				if err := s.Online(ctx, "node", h); err != nil {
+					t.Fatal(err)
+				}
+				status, err := s.AgentUpdateStatus(ctx, "node")
+				if err != nil || !status.Online || status.Current != h.AgentVersion || status.Target != nil || status.CheckedAt != "" || status.Available || status.Capable || status.DeliveryCapable {
+					t.Fatal(status, err)
+				}
+				if _, err := s.QueueAgentUpdate(ctx, "admin", "node", target); !errors.Is(err, auth.ErrConflict) {
+					t.Fatal("Linux update on native probe", err)
+				}
+			})
+		}
 	}
 }

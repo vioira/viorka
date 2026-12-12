@@ -172,13 +172,7 @@ func TestSingboxMeteringCheckPreservesActiveTask(t *testing.T) {
 
 // Run an unchanged Agent CLI to exercise its ordinary WSS reconnect and handshake.
 func TestSingboxMeteringCheckAgentProcess(t *testing.T) {
-	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
-	if binary == "" {
-		t.Skip("set VIORKA_TEST_AGENT_BINARY to a locally built Agent CLI")
-	}
-	if !filepath.IsAbs(binary) {
-		t.Fatal("Agent binary must be absolute")
-	}
+	binary, probeOnly := agentProcessCLI(t)
 	var sockets atomic.Int32
 	f := setupConfiguredMiddleware(t, "admin", true, func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -200,8 +194,9 @@ func TestSingboxMeteringCheckAgentProcess(t *testing.T) {
 		t.Fatal(err)
 	}
 	config := filepath.Join(dir, "agent.json")
-	raw, err := json.Marshal(map[string]string{
-		"panel_url": f.server.URL, "node_name": "metering-check", "state_dir": filepath.Join(dir, "state"), "ca_file": ca,
+	raw, err := json.Marshal(map[string]any{
+		"probe_only": probeOnly,
+		"panel_url":  f.server.URL, "node_name": "metering-check", "state_dir": filepath.Join(dir, "state"), "ca_file": ca,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -224,17 +219,17 @@ func TestSingboxMeteringCheckAgentProcess(t *testing.T) {
 		cancel()
 		<-done
 	})
-	waitForSingboxMeteringCheck(t, ctx, "real Agent connection", func() bool { return f.gate.ProbeOnline(enrollment.ID) })
+	waitForSingboxMeteringCheck(t, ctx, "real Agent connection", func() bool { return agentProcessReady(t, f, enrollment.ID, probeOnly) })
 	before, err := f.store.Node(ctx, enrollment.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	initialSockets := sockets.Load()
 	reply := decodeResponse[singboxMeteringCheckResult](t, postSingboxMeteringCheck(t, f, enrollment.ID), http.StatusOK)
-	if reply.Capable == nil || *reply.Capable != before.SingboxUsersCapable {
+	if reply.Capable == nil || *reply.Capable != before.SingboxUsersCapable || probeOnly && *reply.Capable {
 		t.Fatalf("reconnect changed the unchanged Agent's capability: %+v", reply)
 	}
-	if sockets.Load() <= initialSockets || !f.gate.ProbeOnline(enrollment.ID) {
+	if sockets.Load() <= initialSockets || f.gate.ProbeOnline(enrollment.ID) != !probeOnly {
 		t.Fatal("the same Agent process did not establish a new management connection")
 	}
 }
