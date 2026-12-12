@@ -209,7 +209,16 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	settings.CollectionSeconds = 2
 	settings.HttpReportSeconds = 30
 	settings.WssReportSeconds = 1
+	loopback := "lo"
+	if runtime.GOOS == "darwin" || runtime.GOOS == "freebsd" {
+		loopback = "lo0"
+	}
 	if fault.steadyBatch {
+		// A local include adds to the defaults. Select exactly one interface
+		// so a large host NIC inventory cannot split this batch by byte size.
+		traffic := settings.TrafficSettings()
+		traffic.Interfaces = loopback
+		settings.Traffic = &traffic
 		settings.HttpReportSeconds = 60
 	}
 	if soak > 0 {
@@ -250,14 +259,14 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	cfg := filepath.Join(dir, "agent.json")
 	bootstrap := map[string]any{"panel_url": f.server.URL, "node_name": "process-fixture", "state_dir": filepath.Join(dir, "state"), "ca_file": ca, "telemetry_v3": true}
-	if fault.singleWebSocket {
+	if runtime.GOOS != "linux" {
+		fault.probeOnly = true
+	}
+	if fault.singleWebSocket && !fault.probeOnly {
 		bootstrap["engine"] = "realm"
 	}
 	if fault.probeOnly {
 		bootstrap["probe_only"] = true
-	}
-	if fault.steadyBatch {
-		bootstrap["network_filter"] = map[string][]string{"include": {"lo"}}
 	}
 	raw, _ := json.Marshal(bootstrap)
 	if err = os.WriteFile(cfg, raw, 0600); err != nil {
@@ -431,17 +440,14 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		case <-ctx.Done():
 			t.Fatal("missing accepted steady batch")
 		}
-		want := 30
-		if runtime.GOOS == "linux" {
-			want++ // A cold-start reading between the regular samples at 0s and 2s.
-		}
+		want := 31 // Includes a cold-start reading at 1s.
 		if len(first.batch.Fast) != want {
 			t.Fatalf("C2/R60 first batch: got %d points, want %d", len(first.batch.Fast), want)
 		}
-		if runtime.GOOS == "linux" {
+		{
 			var measured bool
 			for _, iface := range first.batch.Fast[1].Interfaces {
-				if iface.Name == "lo" && iface.RXBytesPerSecond != nil && iface.TXBytesPerSecond != nil {
+				if iface.Name == loopback && iface.RXBytesPerSecond != nil && iface.TXBytesPerSecond != nil {
 					measured = true
 				}
 			}
@@ -456,7 +462,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 				previous := first.batch.Fast[i-1]
 				gap := sample.SampledAt.Sub(previous.SampledAt)
 				interval := 2 * time.Second
-				if want == 31 && i <= 2 {
+				if i <= 2 {
 					interval = time.Second
 				}
 				if sample.Sequence <= previous.Sequence || gap < interval-500*time.Millisecond || gap > interval+500*time.Millisecond {
@@ -542,8 +548,16 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if realtime.Telemetry.RunID != run {
 		t.Fatal("mode switch reset run")
 	}
-	// Linux process acceptance uses actual procfs across both sampling rates.
-	if runtime.GOOS == "linux" && ordinarySnapshot.Telemetry.Fast.UptimeSeconds == nil {
+	if runtime.GOOS != "linux" {
+		await("native host and traffic counters", func(v monitoring.LiveSnapshot) bool {
+			if v.Telemetry == nil || v.Telemetry.Fast == nil || v.Telemetry.Full == nil {
+				return false
+			}
+			fast, full := v.Telemetry.Fast, v.Telemetry.Full
+			return fast.RamTotal != nil && fast.CPUPercent != nil && fast.Traffic != nil && len(fast.Interfaces) > 0 && fast.Interfaces[0].RXBytesPerSecond != nil && full.OSID == runtime.GOOS && full.DiskTotal != nil && full.Processes != nil
+		})
+	}
+	if ordinarySnapshot.Telemetry.Fast.UptimeSeconds == nil {
 		await("persisted host uptime after mode switch", func(v monitoring.LiveSnapshot) bool {
 			asset, err := f.store.Node(ctx, enrollment.ID)
 			if err != nil {
@@ -551,7 +565,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			}
 			return asset.UptimeSeconds != nil && *asset.UptimeSeconds > 0 && asset.UptimeSampledAt != nil
 		})
-		t.Log("read Linux host uptime after realtime starts")
+		t.Log("read host uptime after realtime starts")
 	}
 	if fault.loseWSSReceipt {
 		receiptProxy.armed.Store(true)

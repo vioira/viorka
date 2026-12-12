@@ -1,3 +1,10 @@
+export const installPlatforms = [
+  { value: 'linux', label: 'Linux' },
+  { value: 'freebsd', label: 'FreeBSD' },
+  { value: 'darwin', label: 'macOS' },
+  { value: 'windows', label: 'Windows' },
+];
+
 const installerURL = 'https://raw.githubusercontent.com/vioira/viorka-agent/main/install.sh';
 
 // Match the HTTPS prefix accepted by install.sh.
@@ -14,6 +21,7 @@ export function buildInstallScript(
   registration = false,
   githubProxy?: string,
   probeOnly = false,
+  platform = 'linux',
 ): string {
   const url = new URL(origin);
   if (
@@ -35,7 +43,23 @@ export function buildInstallScript(
   const source = proxy ? `${proxy}/${installerURL}` : installerURL;
   const download = `curl -fsSL --proto '=https' --proto-redir '=https' '${source}'`;
   if (registration && (!token || reenrollNode)) throw new Error('批量注册需要有效的批量令牌。');
-  const install = `install --url='${origin}'${proxy ? ` --github-proxy='${proxy}'` : ''}${probeOnly ? ' --probe-only' : ''}`;
+  if (!installPlatforms.some(({ value }) => platform === value))
+    throw new Error('不支持该操作系统。');
+  if (platform === 'windows') {
+    const ps = source.replace(/install\.sh$/, 'install.ps1');
+    const args = [
+      `-Url '${origin}'`,
+      proxy && `-GitHubProxy '${proxy}'`,
+      registration && '-Registration',
+      reenrollNode && `-ReenrollNode '${reenrollNode}'`,
+      token && '-TokenStdin',
+    ]
+      .filter(Boolean)
+      .join(' ');
+    const pipe = token ? `'${token}' | ` : '';
+    return `& { $f = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) ([guid]::NewGuid().ToString() + '.ps1'); try { & (Join-Path ([Environment]::SystemDirectory) 'curl.exe') -q -fsSL --proto '=https' --proto-redir '=https' --tlsv1.2 --max-time 90 -o $f '${ps}'; if ($LASTEXITCODE) { throw 'Download failed' }; ${pipe}& $f ${args} } finally { if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f } } }`;
+  }
+  const install = `install --url='${origin}'${proxy ? ` --github-proxy='${proxy}'` : ''}${probeOnly || platform !== 'linux' ? ' --probe-only' : ''}`;
   if (token === undefined) return `${download} | sh -s -- ${install}`;
 
   let args = install;

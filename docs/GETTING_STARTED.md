@@ -107,13 +107,15 @@ VIORKA_DATABASE=data/viorka.db
 
 ### 仅运行探针
 
-新装时可在安装命令中开启「仅运行探针」，脚本会附加 `--probe-only`。使用 procd 的 OpenWrt 系列路由器（含 NWRT）后台新装会自动启用。Linux ARMv6、ARMv7、MIPS 32/64 位大端和小端，以及群晖 DSM 只运行探针，前台与后台安装均自动开启。该选项需要配套版本的安装器和 Agent。已有配置需在节点本地设置 `"probe_only": true` 并移除 `engine` 和 `engine_session_limits`，更新后继续使用已有身份。
+在安装弹层选择 Linux、FreeBSD、macOS 或 Windows。后面三个平台仅支持 amd64 和 arm64 纯探针，分别使用 rc.d、launchd 和 Windows 服务。FreeBSD 和 macOS 在 root 终端执行 `install.sh` 命令，Windows 在管理员权限的 64 位 PowerShell 中执行 `install.ps1` 命令。安装命令含令牌，请勿共享。
+
+Linux 新装时可在安装命令中开启「仅运行探针」，脚本会附加 `--probe-only`。使用 procd 的 OpenWrt 系列路由器（含 NWRT）后台新装会自动启用。Linux ARMv6、ARMv7、MIPS 32/64 位大端和小端，以及群晖 DSM 只运行探针，前台与后台安装均自动开启。该选项需要配套版本的安装器和 Agent。已有配置需在节点本地设置 `"probe_only": true` 并移除 `engine` 和 `engine_session_limits`，更新后继续使用已有身份。
 
 Panel 依据管理连接握手结果展示引擎管理能力。在线且已握手的节点返回布尔字段 `engine_capable`，离线或尚未协商时省略。能力不可用时保留引擎历史，禁止部署。主机监控和网络探测沿用原有设置。
 
 在路由器上建议在流量设置中精确选择出口网卡，避免把同一笔流量在物理口、网桥和拨号口上重复计入。纯探针常规写盘合并至约每 5 分钟一次，日流量对账可能稍迟显示。设备断电且网卡计数器清零时，最后一次保存后的流量可能缺失。
 
-ARM32、MIPS、DSM 和 procd 节点使用安装器原地更新，保留原身份。设备要求、支持的 CPU 和服务管理命令见 [Agent 安装说明](https://github.com/vioira/viorka-agent/blob/main/packaging/README.md)。
+FreeBSD、macOS、Windows、ARM32、MIPS、DSM 和 procd 节点使用安装器原地更新，保留原身份。设备要求、支持的 CPU 和服务管理命令见 [Agent 安装说明](https://github.com/vioira/viorka-agent/blob/main/packaging/README.md)。
 
 ### 批量自动注册
 

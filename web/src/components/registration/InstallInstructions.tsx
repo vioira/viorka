@@ -3,21 +3,27 @@ import { useEffect, useId, useState } from 'react';
 import { getSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
+import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { GitHubProxyFields } from './GitHubProxyFields';
-import { buildInstallScript, normalizeGitHubProxy } from './install-script';
+import { buildInstallScript, installPlatforms, normalizeGitHubProxy } from './install-script';
 
 export function InstallInstructions({
   token,
   reenrollNode,
   registration = false,
+  os,
 }: {
   token?: string;
   reenrollNode?: string;
   registration?: boolean;
+  os?: string;
 }) {
   const [origin, setOrigin] = useState('');
+  const [platform, setPlatform] = useState(
+    installPlatforms.find((item) => item.value === os)?.value ?? 'linux',
+  );
   const [probeOnly, setProbeOnly] = useState(false);
   const probeDescription = useId();
   const [proxyChoice, setProxyChoice] = useState('direct');
@@ -56,6 +62,7 @@ export function InstallInstructions({
           registration,
           githubProxy === 'direct' ? undefined : githubProxy,
           probeOnly,
+          platform,
         )
       : '';
   let unavailableReason = '安装命令不可用，请检查面板当前公开地址是否为 HTTPS。';
@@ -66,26 +73,41 @@ export function InstallInstructions({
     <section aria-label="安装并注册节点" className="min-w-0 space-y-3" aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">安装并注册节点</h3>
-        <CopyButton disabled={!script || loading} value={script} label="复制安装命令" />
+        <CopyButton
+          className="overflow-clip"
+          disabled={!script || loading}
+          value={script}
+          label="复制安装命令"
+        />
       </div>
       <p className="text-(length:--text-xs) text-text-secondary">
-        {registration
-          ? '在每台目标 Linux 服务器执行即可注册。命令含批量令牌，请勿分享，执行后可能保存在终端历史中。'
-          : token
-            ? '在目标 Linux 节点执行以下命令，即可安装、注册并启动 Agent，无需再次输入令牌。'
-            : '在目标 Linux 节点的交互终端执行以下命令，并按提示粘贴该节点的有效注册令牌。令牌输入时不会显示。'}
+        {token
+          ? `命令含${registration ? '批量' : '一次性'}注册令牌，可能保存在终端历史中，请勿分享。`
+          : '请在目标节点的交互终端执行命令，按提示粘贴注册令牌。'}
       </p>
-      <div className="space-y-1">
-        <Switch
-          label="仅运行探针"
-          checked={probeOnly}
-          onCheckedChange={setProbeOnly}
-          aria-describedby={probeDescription}
-        />
-        <p id={probeDescription} className="text-(length:--text-xs) text-text-secondary">
-          采集节点指标并探测网络，不安装或管理代理引擎。使用 procd 新装后台服务时自动启用。
+      <Select
+        label="节点操作系统"
+        options={installPlatforms}
+        value={platform}
+        onValueChange={setPlatform}
+      />
+      {platform === 'linux' ? (
+        <div className="space-y-1">
+          <Switch
+            label="仅运行探针"
+            checked={probeOnly}
+            onCheckedChange={setProbeOnly}
+            aria-describedby={probeDescription}
+          />
+          <p id={probeDescription} className="text-(length:--text-xs) text-text-secondary">
+            采集指标并探测网络，不管理代理引擎。ARM32、MIPS、群晖 DSM 和 procd 后台新装自动启用。
+          </p>
+        </div>
+      ) : (
+        <p className="text-(length:--text-xs) text-text-secondary">
+          仅支持 amd64 和 arm64 纯探针。使用安装脚本升级，不支持引擎管理或远程更新。
         </p>
-      </div>
+      )}
       <div className="space-y-2">
         <GitHubProxyFields
           choice={proxyChoice}
@@ -119,9 +141,13 @@ export function InstallInstructions({
         </Button>
       )}
       <p className="text-(length:--text-xs) text-text-secondary">
-        支持 Linux amd64/arm64，需要 curl 和
-        sha256sum。安装后返回节点详情确认连接状态；前台模式需保持终端运行。私有 CA 可通过
-        --ca-file=/绝对路径/ca.pem 指定。
+        {platform === 'windows'
+          ? '在管理员 64 位 PowerShell 中执行，需要系统 curl.exe。安装后检查 ViorkaAgent 服务和应用程序事件日志。'
+          : platform === 'darwin'
+            ? '在 root 终端执行，需要 curl、shasum 和 Perl。安装后通过 launchd 管理服务。'
+            : platform === 'freebsd'
+              ? '在 root 终端执行，需要 curl、sha256 和 timeout。安装后运行 service viorka_agent status 检查服务。'
+              : '在 root 终端执行，需要 curl 和 sha256sum。私有 CA 可通过 --ca-file=/绝对路径/ca.pem 指定。'}
       </p>
     </section>
   );

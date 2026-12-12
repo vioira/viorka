@@ -133,3 +133,60 @@ it('rejects invalid batch registration inputs', () => {
   expect(() => buildInstallScript(origin, undefined, undefined, true)).toThrow();
   expect(() => buildInstallScript(origin, token, 'node-1', true)).toThrow();
 });
+
+it.each(['darwin', 'freebsd'])('selects the POSIX probe installer for %s', (platform) => {
+  const command = buildInstallScript(
+    'https://panel.test',
+    token,
+    undefined,
+    false,
+    undefined,
+    false,
+    platform,
+  );
+  execFileSync('sh', ['-n'], { input: command });
+  expect(command).toContain("install.sh'");
+  expect(command).toContain('--probe-only --token-stdin');
+  expect(command).not.toContain('--engine');
+});
+it('generates elevated PowerShell input for single, batch and replacement registrations', () => {
+  for (const [node, batch] of [
+    [undefined, false],
+    [undefined, true],
+    ['node_4', false],
+  ]) {
+    const command = buildInstallScript(
+      'https://panel.test',
+      token,
+      node,
+      batch,
+      'https://proxy.example',
+      false,
+      'windows',
+    );
+    expect(command).toContain(
+      'https://proxy.example/https://raw.githubusercontent.com/vioira/viorka-agent/main/install.ps1',
+    );
+    expect(command).toContain(`'${token}' | & $f -Url 'https://panel.test'`);
+    expect(command).toContain('-TokenStdin');
+    expect(command.includes('-Registration')).toBe(batch);
+    expect(command.includes("-ReenrollNode 'node_4'")).toBe(Boolean(node));
+    expect(command).not.toContain('powershell.exe');
+    expect(command).not.toContain('install.sh');
+    expect(command.split(token)).toHaveLength(2);
+  }
+  expect(
+    buildInstallScript(
+      'https://panel.test',
+      undefined,
+      undefined,
+      false,
+      undefined,
+      false,
+      'windows',
+    ),
+  ).not.toContain('-TokenStdin');
+  expect(() =>
+    buildInstallScript('https://panel.test', token, undefined, false, undefined, false, 'unknown'),
+  ).toThrow();
+});

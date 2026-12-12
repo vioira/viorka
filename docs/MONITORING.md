@@ -2,6 +2,8 @@
 
 Viorka 监控系统仅运行 **Telemetry v3**（能力 `node.telemetry.v3`），已完全移除历史 v1/v2 协议。完整线协议与字段 Schema 见 [`api/agent/v1/TELEMETRY_V3.md`](../api/agent/v1/TELEMETRY_V3.md)。
 
+FreeBSD、macOS 和 Windows 纯探针沿用同一套主机遥测、TCP/ICMP 探测和网卡流量账本。FreeBSD 和 macOS 报告根文件系统容量，Windows 报告系统卷容量，Windows 网卡使用 `if` 加接口索引（如 `if12`）。这些平台不提供 Linux cgroup 资源和整盘 I/O，Windows 也不提供 Unix 负载均值。缺失指标按不可用显示，不计为零。
+
 ## 采集与传输架构
 
 实现位于 `internal/monitoring/` 与 `internal/gateway/telemetry*.go`。

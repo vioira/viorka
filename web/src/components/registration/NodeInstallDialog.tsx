@@ -116,7 +116,12 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
           {result ? (
             <>
               <EnrollmentToken enrollment={result} />
-              <InstallInstructions key={result.token} token={result.token} reenrollNode={node.id} />
+              <InstallInstructions
+                key={result.token}
+                token={result.token}
+                reenrollNode={node.id}
+                os={node.os}
+              />
             </>
           ) : (
             <p role="status" className="text-text-secondary">

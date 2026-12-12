@@ -33,6 +33,7 @@ const systems: [RegExp, string, string][] = [
   [/\bred\s*hat|\brhel\b/i, icon('redhat.svg'), 'Red Hat Enterprise Linux'],
   [/\brocky/i, icon('rockylinux.svg'), 'Rocky Linux'],
   [/\barch(?:linux|\b)/i, icon('archlinux.svg'), 'Arch Linux'],
+  [/\bfreebsd\b/i, '', 'FreeBSD'],
   [/\bwindows/i, icon('windows11.svg'), 'Windows'],
   [/\bmac\s*os|\bos x\b|\bdarwin\b/i, apple, 'macOS'],
   [/\balma\s*linux/i, icon('almalinux.svg'), 'AlmaLinux'],
@@ -66,7 +67,8 @@ export function NodeOSIcon({ os }: { os: string }) {
 
 export function NodeOSLabel({ os, compact = false }: { os: string; compact?: boolean }) {
   const system = systems.find(([pattern]) => pattern.test(os));
-  const reportedName = os.trim();
+  const reportedName =
+    /^(windows|darwin|freebsd)$/i.test(os.trim()) && system ? system[2] : os.trim();
   const shortName =
     system && system[1] !== linux ? system[2] : reportedName.replace(/\s+v?\d.*$/i, '').trim();
   return (

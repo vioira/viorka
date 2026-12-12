@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -46,7 +47,7 @@ func TestRegistrationAgentProcess(t *testing.T) {
 		if err = os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: f.server.Certificate().Raw}), 0600); err != nil {
 			t.Fatal(err)
 		}
-		raw, err := json.Marshal(map[string]any{"panel_url": f.server.URL, "node_name": name, "state_dir": filepath.Join(dir, "state"), "ca_file": ca})
+		raw, err := json.Marshal(map[string]any{"probe_only": runtime.GOOS != "linux", "panel_url": f.server.URL, "node_name": name, "state_dir": filepath.Join(dir, "state"), "ca_file": ca})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -95,7 +96,7 @@ func TestRegistrationAgentProcess(t *testing.T) {
 					t.Error(err)
 					break loop
 				}
-				if n.State == "online" && f.gate.ProbeOnline(id) {
+				if n.State == "online" && f.gate.ProbeOnline(id) == (runtime.GOOS == "linux") {
 					online = true
 					break loop
 				}
@@ -103,7 +104,7 @@ func TestRegistrationAgentProcess(t *testing.T) {
 		}
 		deadline.Stop()
 		ticker.Stop()
-		if online && name == "single" {
+		if online && name == "single" && runtime.GOOS == "linux" {
 			// Exercise the negotiated round trip without contacting a public host.
 			q := RealityCheck{NodeID: id, Probe: v1.RealityProbeRequest{Target: "test.localhost:443"}}
 			result := decodeResponse[v1.RealityProbeResult](t, f.request("POST", "/api/v1/reality-probe", q, true), 200)
