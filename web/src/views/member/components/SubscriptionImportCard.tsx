@@ -111,8 +111,8 @@ export default function SubscriptionImportCard({
                     : formatMeta.hint}
             </p>
           </div>
-          <Badge size="sm" tone={statusBadge.tone} className="shrink-0 tabular-nums">
-            {statusBadge.label}
+          <Badge dot tone={statusBadge.tone} className="shrink-0 tabular-nums">
+            <span className="text-foreground">{statusBadge.label}</span>
           </Badge>
         </div>
 

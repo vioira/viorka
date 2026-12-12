@@ -158,8 +158,8 @@ function MemberPortalView({ token }: { token?: string }) {
               {data?.subscription?.name || '我的服务'}
             </h1>
             {statusSummary && (
-              <Badge size="sm" tone={statusSummary.healthBadge.tone}>
-                {statusSummary.healthBadge.label}
+              <Badge dot tone={statusSummary.healthBadge.tone}>
+                <span className="text-foreground">{statusSummary.healthBadge.label}</span>
               </Badge>
             )}
             {invalidLink && !loading && (
