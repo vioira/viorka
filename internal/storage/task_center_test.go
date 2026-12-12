@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -165,4 +166,32 @@ func TestTaskPageFiltered(t *testing.T) {
 	}); !errors.Is(err, auth.ErrInvalid) {
 		t.Fatalf("expected ErrInvalid for reversed time window, got %v", err)
 	}
+
+	// An inclusive upper bound matches every task via the filtered join.
+	// Compare across a tied timestamp, an empty page and a cascading delete.
+	checkPages := func(ids ...string) {
+		t.Helper()
+		for offset := 0; offset <= len(ids); offset++ {
+			page, err := s.TaskPage(ctx, 1, offset, "all")
+			if err != nil || page.Total != len(ids) || page.Items == nil {
+				t.Fatalf("offset %d: %+v %v", offset, page, err)
+			}
+			if offset == len(ids) {
+				if len(page.Items) != 0 {
+					t.Fatalf("expected empty page at %d", offset)
+				}
+			} else if len(page.Items) != 1 || page.Items[0].ID != ids[offset] {
+				t.Fatalf("expected %s at %d, got %+v", ids[offset], offset, page)
+			}
+			filtered, err := s.TaskPageFiltered(ctx, 1, offset, "all", scheduler.TaskFilter{Until: recent})
+			if err != nil || !reflect.DeepEqual(page, filtered) {
+				t.Fatalf("filtered page mismatch at %d: %+v %v", offset, filtered, err)
+			}
+		}
+	}
+	checkPages("t2", "t1", "t3")
+	if _, err = s.db.Exec(`DELETE FROM nodes WHERE id='n1'`); err != nil {
+		t.Fatal(err)
+	}
+	checkPages("t3")
 }

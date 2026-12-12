@@ -438,16 +438,32 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state s
 		query += " AND t.created_at<=?"
 		args = append(args, clean.Until)
 	}
+	var countSQL, pageSQL string
+	if state == "all" && clean == (scheduler.TaskFilter{}) {
+		// The unscoped list has no node predicate and every task references a
+		// node (ON DELETE CASCADE). Skip joins while counting and paging IDs.
+		countSQL = "SELECT count(*) FROM tasks"
+		join := " CROSS JOIN " // Keep the tasks_created_id page outermost on SQLite.
+		if s.postgres {
+			join = " JOIN "
+		}
+		pageSQL = "SELECT " + taskColumns + `
+			FROM (SELECT id FROM tasks ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?) p` +
+			join + "tasks t ON t.id=p.id" + join + "nodes n ON n.id=t.node_id ORDER BY t.created_at DESC,t.id DESC"
+	} else {
+		countSQL = "SELECT count(*)" + query
+		pageSQL = "SELECT " + taskColumns + query + " ORDER BY t.created_at DESC,t.id DESC LIMIT ? OFFSET ?"
+	}
 	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return scheduler.Page{}, err
 	}
 	defer tx.Rollback()
 	var total int
-	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, args...).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
 		return scheduler.Page{}, err
 	}
-	rows, err := tx.QueryContext(ctx, "SELECT "+taskColumns+query+" ORDER BY t.created_at DESC,t.id DESC LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	rows, err := tx.QueryContext(ctx, pageSQL, append(args, limit, offset)...)
 	if err != nil {
 		return scheduler.Page{}, err
 	}
