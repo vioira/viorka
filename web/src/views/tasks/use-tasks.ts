@@ -11,6 +11,11 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 const validID = /^[A-Za-z0-9_-]{1,128}$/;
 
+// Match the WS resource ID grammar and exclude the reserved /tasks/summary route.
+export function isTaskID(id: string) {
+  return validID.test(id) && id !== 'summary';
+}
+
 export function taskFilterError(filters: TaskQueryFilters) {
   const query = filters.q ?? '';
   if (new TextEncoder().encode(query).length > 128 || /\p{Cc}/u.test(query)) {

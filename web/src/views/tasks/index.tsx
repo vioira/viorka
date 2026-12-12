@@ -6,6 +6,7 @@ import { listAllNodes, type NodeListItem } from '@/api/nodes';
 import { type TaskQueryFilters, taskFilters, taskOperations } from '@/api/tasks';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
+import { Input } from '@/components/arc/input/input';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
@@ -17,7 +18,7 @@ import { useUrlPage } from '@/hooks/use-url-page';
 import TaskDetails from './components/TaskDetails';
 import TaskMetrics from './components/TaskMetrics';
 import TaskTable from './components/TaskTable';
-import { useTasks } from './use-tasks';
+import { isTaskID, useTasks } from './use-tasks';
 
 const VALID_STATES = new Set(taskFilters.map((f) => f.value));
 const VALID_OPERATIONS = new Set<string>(taskOperations.map((item) => item.value));
@@ -148,7 +149,13 @@ export default function TasksPage() {
     write(1, pageSize, { state: null, node: null, op: null, window: null, q: null });
   }
   const selected = params.get('task') ?? '';
-  const open = !!selected;
+  const open = isTaskID(selected);
+  const taskInput = useRef<HTMLInputElement>(null);
+  useEffect(() => {
+    if (selected && !open) {
+      toast({ id: 'task-id', type: 'error', title: '任务链接无效，请核对任务 ID。' });
+    } else dismiss('task-id');
+  }, [selected, open, toast, dismiss]);
   function setSelected(id: string) {
     write(pageIndex, pageSize, { task: id || null });
   }
@@ -173,7 +180,35 @@ export default function TasksPage() {
               }
             />
           </fieldset>
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2">
+            <form
+              className="grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 sm:w-76"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const id = taskInput.current?.value.trim() ?? '';
+                if (!isTaskID(id)) {
+                  toast({ id: 'task-id', type: 'error', title: '请输入有效的完整任务 ID。' });
+                  taskInput.current?.focus();
+                  return;
+                }
+                trigger.current = taskInput.current;
+                setSelected(id);
+              }}
+            >
+              <Input
+                ref={taskInput}
+                className="border-text-muted! placeholder:text-text-secondary! focus:border-accent-strong!"
+                label="完整任务 ID"
+                hideLabel
+                placeholder="完整任务 ID"
+                autoComplete="off"
+                spellCheck={false}
+                onChange={() => dismiss('task-id')}
+              />
+              <Button type="submit" variant="secondary" className="border-text-muted!">
+                按 ID 打开
+              </Button>
+            </form>
             {session.user.role === 'admin' && (
               <HistoryCleanupSettings scope="tasks" session={session} />
             )}

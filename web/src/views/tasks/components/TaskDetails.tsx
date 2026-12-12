@@ -10,7 +10,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { useServerEvent } from '@/hooks/realtime';
+import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { taskDuration, taskFinished, taskNote } from '../task-display';
 import { useUpdateEligibility } from '../use-update-eligibility';
@@ -26,6 +26,7 @@ export default function TaskDetails({
   session: Session;
   onCreated: (id: string) => void;
 }) {
+  const { connected, generation } = useRealtimeConnection();
   const liveVersion = useRef(0);
   const [task, setTask] = useState<TaskRecord | null>(null);
   const [loading, setLoading] = useState(true);
@@ -43,11 +44,6 @@ export default function TaskDetails({
       if (event.type === 'disconnected') {
         setFresh(false);
         setConfirmation(null);
-        return;
-      }
-      if (event.type === 'ready') {
-        setFresh(false);
-        setRetry((n) => n + 1);
         return;
       }
       if (
@@ -71,6 +67,10 @@ export default function TaskDetails({
     [{ kind: 'tasks', task_id: id }],
   );
   useEffect(() => {
+    // The socket flushes queued RPCs before emitting ready. Read once per connection
+    // instead of queueing a detail request and sending another on the first ready.
+    void generation;
+    if (!connected) return;
     const version = liveVersion.current;
     const controller = new AbortController();
     void retry;
@@ -84,22 +84,36 @@ export default function TaskDetails({
       } catch (cause) {
         if (controller.signal.aborted || version !== liveVersion.current) return;
         setFresh(false);
+        const status = cause instanceof ApiError ? cause.status : undefined;
+        if (status === 401 || status === 403 || status === 404) setTask(null);
         toast({
           id: toastId,
           type: 'error',
-          title: '任务详情读取失败',
-          description: cause instanceof Error ? cause.message : '请刷新详情重试。',
+          title:
+            status === 404
+              ? '未找到任务，请核对任务 ID。'
+              : status === 403
+                ? '无权查看此任务，请联系管理员。'
+                : '任务详情读取失败',
+          description:
+            status === 404 || status === 403
+              ? undefined
+              : cause instanceof Error
+                ? cause.message
+                : '请刷新详情重试。',
         });
       } finally {
         if (!controller.signal.aborted) setLoading(false);
       }
     }
     setLoading(true);
-    void load();
-    return () => {
-      controller.abort();
-    };
-  }, [id, retry, toastId, toast, dismiss]);
+    // Let the queued change subscription reach the socket before the initial read.
+    queueMicrotask(() => {
+      if (!controller.signal.aborted) void load();
+    });
+    return () => controller.abort();
+  }, [connected, generation, id, retry, toastId, toast, dismiss]);
+  useEffect(() => () => dismiss(toastId), [dismiss, toastId]);
   async function copyKey() {
     if (!task) return;
     const copied = await copy(task.idempotency_key);
@@ -226,7 +240,7 @@ export default function TaskDetails({
         <Button
           loading={loading}
           variant="secondary"
-          disabled={loading || busy}
+          disabled={!connected || loading || busy}
           onClick={() => setRetry((n) => n + 1)}
         >
           <RefreshCw size={16} aria-hidden="true" />
@@ -234,7 +248,13 @@ export default function TaskDetails({
         </Button>
       </div>
       <p role="status" className="text-(length:--text-xs) text-text-secondary">
-        {loading ? '正在读取任务详情…' : !fresh ? '详情尚未同步' : '详情已同步'}
+        {!connected
+          ? '连接中断，等待重连'
+          : loading
+            ? '正在读取任务详情…'
+            : !fresh
+              ? '详情尚未同步'
+              : '详情已同步'}
       </p>
       <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-3">
         <dt className="text-text-secondary">任务 ID</dt>
