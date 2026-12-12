@@ -28,6 +28,9 @@ func (g *Gateway) ConfigureTelemetry(ingress *monitoring.TelemetryIngress) {
 }
 
 type telemetrySession struct {
+	reportingPaused                  bool
+	rejectionWindow                  time.Time
+	rejectionCount                   int
 	authorizedHash                   string
 	authorizedUntil                  time.Time
 	authorizedGeneration             uint64
@@ -170,7 +173,7 @@ func (t *telemetrySession) authenticate(ctx context.Context, a *auth.Agents, has
 }
 
 func (t *telemetrySession) receive(ctx context.Context, a *auth.Agents, e v1.Envelope, send func(v1.Envelope) error) error {
-	if !t.applied || e.Revision != nil || e.CorrelationID != "" {
+	if !t.applied || e.Type != "node.metrics.v3" || e.NodeID != t.node || !v1.ValidTelemetryID(e.MessageID) || e.Revision != nil || e.CorrelationID != "" {
 		return v1.ErrTelemetryPayload
 	}
 	hash := auth.Hash(t.token)
@@ -179,12 +182,21 @@ func (t *telemetrySession) receive(ctx context.Context, a *auth.Agents, e v1.Env
 		return err
 	}
 	realtime := t.demand.mode == "realtime" && t.demandError(now) == ""
-	receipt, err := t.ingress.ReceiveWebSocket(ctx, t.node, hash, t.generation, e.Payload, realtime, now)
+	receipt, err := t.ingress.ReceiveWebSocket(ctx, t.node, hash, t.generation, e.MessageID, e.Payload, realtime, now)
 	if err != nil {
 		if receipt.BatchID == "" {
 			return err
 		}
-		receipt.ErrorCode = "invalid_batch"
+		// Bound reply amplification independently of admission credits. Even
+		// a sender ignoring backoff cannot monopolize the control writer.
+		if now.Sub(t.rejectionWindow) >= time.Minute {
+			t.rejectionWindow, t.rejectionCount = now, 0
+		}
+		if t.rejectionCount >= 120 {
+			return nil
+		}
+		t.rejectionCount++
+		receipt = v1.TelemetryReceipt{BatchID: e.MessageID, State: "rejected", ErrorCode: "invalid_batch"}
 		switch {
 		case errors.Is(err, monitoring.ErrTelemetryRun), errors.Is(err, monitoring.ErrTelemetrySession):
 			receipt.ErrorCode = "stale_session"
@@ -193,6 +205,11 @@ func (t *telemetrySession) receive(ctx context.Context, a *auth.Agents, e v1.Env
 		case errors.Is(err, monitoring.ErrTelemetryRate):
 			receipt.ErrorCode = "rate_limited"
 		}
+		if receipt.ErrorCode == "overloaded" || receipt.ErrorCode == "rate_limited" {
+			t.reportingPaused = true
+		}
+	} else {
+		t.reportingPaused = false
 	}
 	reply := v1.Message("node.metrics.receipt", t.node, auth.Random(), receipt)
 	reply.CorrelationID = e.MessageID

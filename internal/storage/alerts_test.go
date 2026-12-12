@@ -182,7 +182,7 @@ func TestWindowAdmissionIsAtomicOnRetry(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		return ingress.ReceiveWebSocket(ctx, "node-demo", key, "generation", b, false, at)
+		return ingress.ReceiveWebSocket(ctx, "node-demo", key, "generation", batch.BatchID, b, false, at)
 	}
 	for _, i := range []int{1, 2} {
 		if _, e := send(i); e != nil {

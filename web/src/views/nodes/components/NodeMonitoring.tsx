@@ -78,6 +78,14 @@ export default function NodeMonitoring({
       <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] md:z-20 lg:top-[4.5rem]">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           <h2 className="v-card-title">数据观测</h2>
+          {control?.reporting_paused && (
+            <span role="status" className="text-(length:--text-sm) text-text-secondary">
+              上报暂缓，
+              {telemetry?.fast
+                ? `最后采样 ${new Date(telemetry.fast.sampled_at).toLocaleString()}`
+                : '尚无采样'}
+            </span>
+          )}
           <SegmentedControl
             label="观测时间范围"
             value={range}

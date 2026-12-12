@@ -123,6 +123,8 @@ export type TelemetrySnapshot = {
   points: TelemetryPoint[];
 };
 export type TelemetryControl = {
+  reporting_paused?: boolean;
+  pending_revision?: number;
   mode: 'http' | 'pending' | 'realtime' | 'degraded';
   references: number;
   lease_remaining_seconds: number;
@@ -389,6 +391,8 @@ export function isTelemetryControl(v: unknown): v is TelemetryControl {
   return (
     record(v) &&
     ['http', 'pending', 'realtime', 'degraded'].includes(String(v.mode)) &&
+    (v.reporting_paused === undefined || typeof v.reporting_paused === 'boolean') &&
+    (v.pending_revision === undefined || bounded(v.pending_revision, 1, Number.MAX_SAFE_INTEGER)) &&
     bounded(v.references, 0, 128) &&
     bounded(v.lease_remaining_seconds, 0, 90)
   );

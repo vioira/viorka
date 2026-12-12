@@ -312,10 +312,10 @@ func TestTelemetryIngressLiveAdmissionAndNotification(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, false, now); err != nil {
+	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", batch.BatchID, raw, false, now); err != nil {
 		t.Fatal(err)
 	}
-	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, true, now.Add(time.Second)); err != nil {
+	if _, err = ingress.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", batch.BatchID, raw, true, now.Add(time.Second)); err != nil {
 		t.Fatal(err)
 	}
 	live, err := ingress.Live(batch.NodeID, now.Add(time.Second), Cursor{}, false, false)
@@ -351,7 +351,7 @@ func TestTelemetryIngressKeepsHistoryWhenLiveSnapshotCannotFit(t *testing.T) {
 	// Simulate an exhausted snapshot budget after all disposable points have
 	// already been reclaimed.
 	ingress.live.bytes = telemetryLiveBudget
-	reply, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", raw, true, now)
+	reply, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", batch.BatchID, raw, true, now)
 	if err != nil || reply.AcceptedCount != 2 || len(ingress.live.entries) != 0 || ingress.live.bytes != telemetryLiveBudget {
 		t.Fatalf("history receipt or live budget changed under pressure: %+v %v", reply, err)
 	}
@@ -364,7 +364,7 @@ func TestTelemetryIngressKeepsHistoryWhenLiveSnapshotCannotFit(t *testing.T) {
 	// Retrying after room is available may restore the latest snapshot without
 	// adding discarded points or counting persisted history twice.
 	ingress.live.bytes = 0
-	reply, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", raw, true, now.Add(time.Second))
+	reply, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", batch.BatchID, raw, true, now.Add(time.Second))
 	if err != nil || reply.AcceptedCount != 0 || reply.DuplicateCount != 2 {
 		t.Fatalf("pressure changed durable deduplication: %+v %v", reply, err)
 	}
@@ -403,7 +403,7 @@ func TestUserTrafficPagesAdvanceReceiptWithoutReplacingHost(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		receipt, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, true, now)
+		receipt, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", batch.BatchID, raw, true, now)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -479,7 +479,7 @@ func TestTelemetryLiveRestoredWatermarksDoNotReplay(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err = s.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", raw, false, now); err != nil {
+		if _, err = s.ReceiveWebSocket(ctx, batch.NodeID, session, "generation", batch.BatchID, raw, false, now); err != nil {
 			t.Fatal(err)
 		}
 	}

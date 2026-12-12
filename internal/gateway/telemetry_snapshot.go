@@ -10,15 +10,20 @@ import (
 )
 
 type telemetryStatus struct {
-	mode    string
-	expires time.Time
+	paused          bool
+	pendingRevision uint64
+	mode            string
+	expires         time.Time
 }
 
 func (g *Gateway) publishTelemetryStatus(node string, t *telemetrySession) {
 	if !t.applied {
 		return
 	}
-	status := telemetryStatus{mode: t.demand.mode}
+	status := telemetryStatus{mode: t.demand.mode, paused: t.reportingPaused}
+	if t.demand.pending != "" {
+		status.pendingRevision = t.demand.revision
+	}
 	if status.mode == "" {
 		status.mode = "http"
 	}
@@ -162,7 +167,7 @@ func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, projection 
 		return out, nil
 	}
 	scope := g.demands.State(node)
-	control := &monitoring.TelemetryControlStatus{Mode: mode, References: scope.References}
+	control := &monitoring.TelemetryControlStatus{Mode: mode, ReportingPaused: status.paused, PendingRevision: status.pendingRevision, References: scope.References}
 	if status.expires.After(now) {
 		control.LeaseRemainingSeconds = uint64(status.expires.Sub(now).Seconds())
 	}

@@ -77,7 +77,7 @@ func TestTelemetryWSSTimestampAdmissionAndAtomicity(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, now)
+			receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", batch.BatchID, raw, false, now)
 			if (err == nil) != tc.valid || receipt.AcceptedCount != tc.accepted {
 				t.Fatalf("accepted=%d want=%d error=%v", receipt.AcceptedCount, tc.accepted, err)
 			}

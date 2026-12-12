@@ -57,7 +57,7 @@ func TestWebSocketAlertWindowsUseSamplingCadence(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if receipt, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", body, tt.realtime, now); err != nil || receipt.AcceptedCount != 1 {
+				if receipt, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "generation", batch.BatchID, body, tt.realtime, now); err != nil || receipt.AcceptedCount != 1 {
 					t.Fatalf("WSS sample was rejected: %v %+v", err, receipt)
 				}
 			}

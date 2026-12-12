@@ -61,7 +61,7 @@ func TestTelemetryCachedWSSFeedsRESTAndBrowserSocket(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, time.Now())
+		receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", batch.BatchID, raw, false, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -220,7 +220,7 @@ func TestNodeListTCPProbesAcrossAgentRestart(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if receipt, err := ingress.ReceiveWebSocket(ctx, node, session, session, raw, true, at); err != nil || receipt.AcceptedCount != 1 {
+		if receipt, err := ingress.ReceiveWebSocket(ctx, node, session, session, batch.BatchID, raw, true, at); err != nil || receipt.AcceptedCount != 1 {
 			t.Fatal(receipt, err)
 		}
 	}

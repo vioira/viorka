@@ -72,7 +72,7 @@ func TestTelemetryWSSOrdinaryThenRealtimeDedup(t *testing.T) {
 	result := v1.Message("node.settings.v3_result", node, auth.Random(), v1.TelemetrySettingsResult{Revision: settings.Settings.Revision, AppliedRevision: settings.Settings.Revision, State: "applied"})
 	result.CorrelationID = ready.MessageID
 	send(tWriter{t, c}, result)
-	message := v1.Message("node.metrics.v3", node, auth.Random(), batch)
+	message := v1.Message("node.metrics.v3", node, batch.BatchID, batch)
 	send(tWriter{t, c}, message)
 	response := receive(t, c)
 	var receipt v1.TelemetryReceipt

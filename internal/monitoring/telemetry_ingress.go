@@ -141,7 +141,7 @@ func (s *TelemetryIngress) Forget(node string) {
 
 // ReceiveWebSocket admits an authenticated management frame. Both cadences use
 // the same frame limit, session generation, and admission budget.
-func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, generation string, raw []byte, realtime bool, now time.Time) (v1.TelemetryReceipt, error) {
+func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, generation, requestID string, raw []byte, realtime bool, now time.Time) (v1.TelemetryReceipt, error) {
 	reason := ""
 	defer func() {
 		if reason == "" {
@@ -163,7 +163,7 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	if err := ctx.Err(); err != nil {
 		return empty, err
 	}
-	if len(raw) > v1.TelemetryMaxFrameBytes {
+	if !v1.ValidTelemetryID(requestID) || len(raw) == 0 || len(raw) > v1.TelemetryMaxFrameBytes {
 		return empty, v1.ErrTelemetryPayload
 	}
 	s.live.mu.Lock()
@@ -172,6 +172,7 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		s.live.mu.Unlock()
 		return empty, ErrTelemetrySession
 	}
+	reply := v1.TelemetryReceipt{BatchID: requestID, State: "rejected"}
 	elapsed := now.Sub(b.creditAt).Seconds()
 	if elapsed > 0 {
 		b.requests = min(32, b.requests+elapsed*16)
@@ -180,7 +181,8 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	}
 	if b.requests < 1 || b.bytes < float64(len(raw)) {
 		s.live.mu.Unlock()
-		return empty, ErrTelemetryRate
+		reply.ErrorCode = "rate_limited"
+		return reply, ErrTelemetryRate
 	}
 	b.requests--
 	b.bytes -= float64(len(raw))
@@ -191,7 +193,8 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 	select {
 	case s.parsing <- struct{}{}:
 	default:
-		return empty, ErrTelemetryOverloaded
+		reply.ErrorCode = "overloaded"
+		return reply, ErrTelemetryOverloaded
 	}
 	batch, err := v1.DecodeTelemetryBatch(raw, node, now, settings.HttpReportSeconds, false, slowUptime)
 	<-s.parsing
@@ -203,7 +206,11 @@ func (s *TelemetryIngress) ReceiveWebSocket(ctx context.Context, node, session, 
 		}
 		return empty, err
 	}
-	reply := v1.TelemetryReceipt{BatchID: batch.BatchID, State: "rejected", ErrorCode: "stale_session"}
+	if batch.BatchID != requestID {
+		reply.ErrorCode = "invalid_batch"
+		return reply, v1.ErrTelemetryPayload
+	}
+	reply.ErrorCode = "stale_session"
 	var notify func(string)
 	// A second upload for a busy node retries without queuing another batch.
 	unlock := s.nodeLocks.acquire(node, false)

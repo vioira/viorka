@@ -52,12 +52,12 @@ func TestDailyTrafficIngressAndAPI(t *testing.T) {
 		}
 	}
 	activate(false)
-	if _, err = ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, now); err == nil {
+	if _, err = ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", b.BatchID, raw, false, now); err == nil {
 		t.Fatal("unnegotiated extension accepted")
 	}
 	activate(true)
 	for _, http := range []bool{true, false} {
-		receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, http, now)
+		receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", b.BatchID, raw, http, now)
 		if err != nil || len(receipt.DailyTrafficAcks) != 1 || receipt.DailyTrafficAcks[0].Revision != 1 {
 			t.Fatal(receipt, err)
 		}
@@ -95,7 +95,7 @@ func TestDailyTrafficIngressAndAPI(t *testing.T) {
 	// A conflicting snapshot cannot obtain a durable acknowledgement or change the row.
 	b.DailyTraffic[0].RXBytes = "9999"
 	raw, _ = json.Marshal(b)
-	receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, now)
+	receipt, err := ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", b.BatchID, raw, false, now)
 	if err == nil || len(receipt.DailyTrafficAcks) > 0 {
 		t.Fatal("conflict acknowledged", receipt, err)
 	}
@@ -120,7 +120,7 @@ func TestDailyTrafficIngressAndAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err = ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", raw, false, now.Add(time.Second))
+	receipt, err = ingress.ReceiveWebSocket(ctx, node, auth.Hash(token), "generation", b.BatchID, raw, false, now.Add(time.Second))
 	if err != nil || receipt.State != "accepted" || receipt.AcceptedCount != 1 || len(receipt.DailyTrafficAcks) != 2 {
 		t.Fatal(receipt, err)
 	}

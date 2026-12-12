@@ -435,6 +435,8 @@ func (r *TelemetryRecorder) watermarks(node, run string) ([3]uint64, int64) {
 // Control status reports acknowledgment separately from viewer demand and data
 // freshness. A viewer reference is never evidence that realtime is applied.
 type TelemetryControlStatus struct {
+	ReportingPaused       bool   `json:"reporting_paused,omitempty"`
+	PendingRevision       uint64 `json:"pending_revision,omitempty"`
 	Mode                  string `json:"mode" enum:"http,pending,realtime,degraded"`
 	References            int    `json:"references"`
 	LeaseRemainingSeconds uint64 `json:"lease_remaining_seconds"`

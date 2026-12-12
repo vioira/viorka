@@ -34,7 +34,7 @@ func TestPrivateServiceActivityNegotiationHistoryAndExpiry(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		_, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, http, now)
+		_, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", batch.BatchID, raw, http, now)
 		return err
 	}
 	activate(false)
@@ -113,13 +113,13 @@ func TestUserTrafficRequiresNegotiationAndStaysPrivate(t *testing.T) {
 		}
 		if !capable {
 			for _, http := range []bool{false, true} {
-				if _, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, http, now); !errors.Is(err, v1.ErrTelemetryPayload) {
+				if _, err := ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", batch.BatchID, raw, http, now); !errors.Is(err, v1.ErrTelemetryPayload) {
 					t.Fatalf("unnegotiated upload over http=%t: %v", http, err)
 				}
 			}
 			continue
 		}
-		if _, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", raw, true, now); err != nil {
+		if _, err = ingress.ReceiveWebSocket(t.Context(), batch.NodeID, session, "gen", batch.BatchID, raw, true, now); err != nil {
 			t.Fatal(err)
 		}
 	}

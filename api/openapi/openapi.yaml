@@ -8797,9 +8797,15 @@ components:
             - realtime
             - degraded
           type: string
+        pending_revision:
+          format: int64
+          minimum: 0
+          type: integer
         references:
           format: int64
           type: integer
+        reporting_paused:
+          type: boolean
       required:
         - mode
         - references

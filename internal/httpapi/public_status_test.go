@@ -295,7 +295,7 @@ func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 	cores := uint64(4)
 	send(tWriter{t, ws}, v1.Message("node.heartbeat", id, auth.Random(), v1.Heartbeat{CPUCores: &cores}))
 	send(tWriter{t, ws}, applied)
-	message := v1.Message("node.metrics.v3", id, auth.Random(), batch)
+	message := v1.Message("node.metrics.v3", id, batch.BatchID, batch)
 	send(tWriter{t, ws}, message)
 	resp := receive(t, ws)
 	var receipt v1.TelemetryReceipt
@@ -445,7 +445,7 @@ func TestPublicVisitorsShareDemandAndReceiveWSSDelta(t *testing.T) {
 	second.Sequence++
 	second.SampledAt = second.SampledAt.Add(time.Second)
 	sample.Payload.Fast = append(sample.Payload.Fast, &second)
-	send(tWriter{t, conn}, v1.Message("node.metrics.v3", id, auth.Random(), sample.Payload))
+	send(tWriter{t, conn}, v1.Message("node.metrics.v3", id, sample.Payload.BatchID, sample.Payload))
 	reply := receive(t, conn)
 	var receipt v1.TelemetryReceipt
 	if reply.Type != "node.metrics.receipt" || json.Unmarshal(reply.Payload, &receipt) != nil || receipt.State == "rejected" {

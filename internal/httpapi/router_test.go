@@ -49,6 +49,9 @@ func setupConfigured(t *testing.T, role string, telemetryEnabled bool) *fixture 
 	return setupConfiguredMiddleware(t, role, telemetryEnabled, nil)
 }
 func setupConfiguredMiddleware(t *testing.T, role string, telemetryEnabled bool, wrap func(http.Handler) http.Handler) *fixture {
+	return setupWithTelemetryStore(t, role, telemetryEnabled, wrap, nil)
+}
+func setupWithTelemetryStore(t *testing.T, role string, telemetryEnabled bool, wrap func(http.Handler) http.Handler, observe *telemetryLoadStore) *fixture {
 	t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	dbPath := filepath.Join(t.TempDir(), "db")
@@ -74,7 +77,12 @@ func setupConfiguredMiddleware(t *testing.T, role string, telemetryEnabled bool,
 	var ingress *monitoring.TelemetryIngress
 	var recorder *monitoring.TelemetryRecorder
 	if telemetryEnabled {
-		recorder, err = monitoring.NewTelemetryRecorder(ctx, s, time.Now())
+		var repo monitoring.TelemetryRepository = s
+		if observe != nil {
+			observe.TelemetryRepository = s
+			repo = observe
+		}
+		recorder, err = monitoring.NewTelemetryRecorder(ctx, repo, time.Now())
 		if err != nil {
 			t.Fatal(err)
 		}

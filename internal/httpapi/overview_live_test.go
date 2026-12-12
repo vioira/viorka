@@ -50,7 +50,7 @@ func receiveOverviewFast(t *testing.T, ingress *monitoring.TelemetryIngress, nod
 	if err != nil {
 		t.Fatal(err)
 	}
-	receipt, err := ingress.ReceiveWebSocket(t.Context(), node, session, "overview", raw, false, now)
+	receipt, err := ingress.ReceiveWebSocket(t.Context(), node, session, "overview", batch.BatchID, raw, false, now)
 	if err != nil || receipt.AcceptedCount != 1 {
 		t.Fatalf("fast ingress receipt: %+v, %v", receipt, err)
 	}

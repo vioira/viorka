@@ -58,7 +58,7 @@ func TestTelemetryHistoryReplayDurableAndSeparateFromLive(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return ingress.ReceiveWebSocket(ctx, "n", secret, "generation-1", raw, false, now)
+		return ingress.ReceiveWebSocket(ctx, "n", secret, "generation-1", batch.BatchID, raw, false, now)
 	}
 
 	first := ingress()

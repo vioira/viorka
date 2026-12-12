@@ -41,6 +41,17 @@ Settings persist in `node-telemetry-settings.json`; retired settings files are n
 
 Every group has sequence and sampled_at. A run_id is a fresh UUID v4 per Agent
 process. `(authenticated node, run_id, group, sequence)` is the deduplication key;
+Each WSS submission (including a retry) uses one fresh ID matching
+`^[A-Za-z0-9][A-Za-z0-9_.:-]{0,127}$` as both `message_id` and `payload.batch_id`.
+After checking the envelope, size, authentication, activation and generation, the
+Panel may reject without decoding the batch when rate credits or parser slots
+are exhausted. It returns a fresh receipt message ID, with both `correlation_id`
+and `payload.batch_id` set to the request ID, state rejected, both counts zero,
+no daily acknowledgments and code `rate_limited` or `overloaded`. No sample or
+watermark advances. Management stays connected. Decoded IDs must match before
+any business write. The Agent checks both references against its current flight,
+requeues unconfirmed samples and backs off without renewing the connection.
+
 batch_id identifies only the submission. Sequence increases strictly within each
 batch group; repeated or lower watermarks across batches count as duplicates.
 Neither cached observations nor channel changes get a new sequence/timestamp.

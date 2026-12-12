@@ -22,6 +22,29 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+// SQL stores aggregate values, not FastCount and FullCount. Keep the exact
+// counts of each successfully written bucket and match them to rows read back.
+// This also detects missing buckets, duplicate samples and missing commits.
+type telemetryLoadStore struct {
+	monitoring.TelemetryRepository
+	counts map[string]map[int64][2]uint64
+}
+
+func (s *telemetryLoadStore) SaveTelemetryHistory(ctx context.Context, nodes []monitoring.NodeHistory, now time.Time) error {
+	if err := s.TelemetryRepository.SaveTelemetryHistory(ctx, nodes, now); err != nil {
+		return err
+	}
+	for _, node := range nodes {
+		if s.counts[node.Node] == nil {
+			s.counts[node.Node] = make(map[int64][2]uint64)
+		}
+		for _, b := range node.Buckets {
+			s.counts[node.Node][b.Start] = [2]uint64{b.FastCount, b.FullCount}
+		}
+	}
+	return nil
+}
+
 type telemetryLoadWire struct{ read, written, connections atomic.Uint64 }
 type telemetryLoadConn struct {
 	net.Conn
@@ -67,8 +90,8 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 	encoder := json.NewEncoder(file)
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
-	f := setupConfigured(t, "admin", true)
-	// Preserve the fixture's actual HTTP/gateway ingress instance.
+	saved := &telemetryLoadStore{counts: make(map[string]map[int64][2]uint64)}
+	f := setupWithTelemetryStore(t, "admin", true, nil, saved)
 	var wire telemetryLoadWire
 	transport := f.server.Client().Transport.(*http.Transport).Clone()
 	transport.MaxIdleConns = 100
@@ -301,7 +324,7 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 							return
 						}
 					}
-					message := v1.Message("node.metrics.v3", p.node, auth.Random(), batch)
+					message := v1.Message("node.metrics.v3", p.node, batch.BatchID, batch)
 					raw, err := json.Marshal(message)
 					if err != nil {
 						results <- outcome{err: err}
@@ -330,7 +353,7 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 							continue
 						}
 						var receipt v1.TelemetryReceipt
-						if reply.Type != "node.metrics.receipt" || reply.CorrelationID != message.MessageID || v1.DecodeTelemetry(reply.Payload, &receipt, false) != nil || receipt.AcceptedCount != uint64(len(batch.Fast)+len(batch.Full)) || receipt.DuplicateCount != 0 {
+						if reply.Type != "node.metrics.receipt" || reply.CorrelationID != message.MessageID || v1.DecodeTelemetry(reply.Payload, &receipt, false) != nil || receipt.BatchID != message.MessageID || receipt.AcceptedCount != uint64(len(batch.Fast)+len(batch.Full)) || receipt.DuplicateCount != 0 {
 							results <- outcome{err: fmt.Errorf("WSS receipt rejected: %s", receipt.ErrorCode)}
 							return
 						}
@@ -381,8 +404,12 @@ func testTelemetryFiftyNodes(t *testing.T, realtime bool) {
 		}
 		var fast, full uint64
 		for _, row := range rows {
-			fast += row.FastCount
-			full += row.FullCount
+			counts, ok := saved.counts[p.node][row.Start]
+			if !ok || row.CPU.Sum == nil {
+				t.Fatal("missing persisted load sample")
+			}
+			fast += counts[0]
+			full += counts[1]
 		}
 		if fast != expectedFast || full != 3 {
 			t.Fatalf("node counts fast=%d full=%d", fast, full)

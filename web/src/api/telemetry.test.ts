@@ -124,9 +124,19 @@ describe('telemetry REST and WebSocket contract', () => {
     expect(combined.n.telemetry?.points.map((p) => p.sequence)).toEqual([2]);
     expect(mergeMetricFrame(combined, frame(snapshot(next)))).toEqual(combined);
     const control = snapshot({ ...next, points: [] });
-    control.telemetry_control = { mode: 'pending', references: 1, lease_remaining_seconds: 90 };
+    control.telemetry_control = {
+      reporting_paused: true,
+      pending_revision: 12,
+      mode: 'pending',
+      references: 1,
+      lease_remaining_seconds: 90,
+    };
     expect(mergeMetricFrame(combined, frame(control)).n.telemetry?.points).toHaveLength(0);
     expect(mergeMetricFrame(combined, frame(control)).n.telemetry_control?.mode).toBe('pending');
+    expect(mergeMetricFrame(combined, frame(control)).n.telemetry_control).toMatchObject({
+      reporting_paused: true,
+      pending_revision: 12,
+    });
     const restarted = telemetry();
     restarted.run_id = '00000000-0000-4000-8000-000000000002';
     expect(mergeMetricFrame(combined, frame(snapshot(restarted))).n.telemetry?.points).toHaveLength(
