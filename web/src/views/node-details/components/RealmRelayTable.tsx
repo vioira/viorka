@@ -1,6 +1,6 @@
 import { ArrowRight, Eye, Pencil, Plus, Send } from 'lucide-react';
 import { Link } from 'react-router';
-import type { RelayRoute } from '@/api/relays';
+import type { RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import DataTable, { type DataColumn } from '@/components/data-table';
@@ -16,7 +16,7 @@ import {
 type RealmRelayRow = {
   id: string;
   name: string;
-  route: RelayRoute;
+  route: RelaySummary;
 };
 
 export default function RealmRelayTable({
@@ -30,15 +30,15 @@ export default function RealmRelayTable({
   onEdit,
   onPublish,
 }: {
-  routes: RelayRoute[];
+  routes: RelaySummary[];
   loaded: boolean;
   loading: boolean;
   canManage: boolean;
   disabled: boolean;
   onCreate: (trigger: HTMLElement | null) => void;
-  onInspect: (route: RelayRoute, trigger: HTMLElement | null) => void;
-  onEdit: (route: RelayRoute, trigger: HTMLElement | null) => void;
-  onPublish: (route: RelayRoute, trigger: HTMLElement | null) => void;
+  onInspect: (route: RelaySummary, trigger: HTMLElement | null) => void;
+  onEdit: (route: RelaySummary, trigger: HTMLElement | null) => void;
+  onPublish: (route: RelaySummary, trigger: HTMLElement | null) => void;
 }) {
   const rows: RealmRelayRow[] = routes.map((route) => ({
     id: route.id,
@@ -146,7 +146,7 @@ export default function RealmRelayTable({
           !r.cleanup_only &&
           r.reason !== 'landing_changed' &&
           needsRelayPublication(r) &&
-          Boolean(r.publish_base);
+          r.can_publish;
         return (
           <div className="flex flex-wrap items-center gap-1.5">
             {canPublish && (

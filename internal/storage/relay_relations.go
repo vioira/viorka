@@ -86,10 +86,10 @@ func (s *Store) relayIndex(ctx context.Context, tx *sql.Tx, actor, entry string)
 	if err = rows.Err(); err != nil {
 		return nil, err
 	}
-	err = s.visitRelayPageTx(ctx, tx, actor, rollback, func(detail proxy.RelayRoute) {
+	err = s.visitRelayIDs(ctx, tx, actor, rollback, func(detail proxy.RelaySummary) {
 		r := &out[positions[detail.ID]]
-		for _, v := range detail.Landings {
-			key := v.EngineID + "/" + v.ServiceID
+		if v := detail.ServingPath; v != nil {
+			key := v.LandingEngineID + "/" + v.LandingServiceID
 			if !slices.Contains(r.landings, key) {
 				r.landings = append(r.landings, key)
 			}

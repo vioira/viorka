@@ -4,6 +4,7 @@ import {
   landingRole,
   type RelayPath,
   type RelayRoute,
+  type RelaySummary,
   relayTargetsPreviousLanding,
 } from '@/api/relays';
 import type { BadgeTone } from '@/components/arc/badge/badge';
@@ -121,18 +122,26 @@ export function publicProbeDetailText(detail?: string) {
   return publicProbeDetailLabels[detail] ?? '请检查探测点与入口公网端口配置。';
 }
 
-export function relayStatusLabel(route: RelayRoute) {
-  if (route.credential_review) return '落地凭据待确认';
+export function relayStatusLabel(route: RelaySummary | RelayRoute) {
+  if (
+    ('credential_pending' in route && route.credential_pending) ||
+    ('credential_review' in route && route.credential_review)
+  )
+    return '落地凭据待确认';
   if (route.reason === 'awaiting_apply' && route.task_state === 'failed') return '发布失败';
   if (route.reason === 'awaiting_apply' && route.task_state === 'cancelled') return '发布已取消';
   if (route.stopped_at && !route.removed_at)
     return ['failed', 'cancelled'].includes(route.task_state) ? '撤除未完成' : '等待撤除';
-  if (route.reason === 'awaiting_public' && route.public_probe?.state === 'checking')
+  if (
+    route.reason === 'awaiting_public' &&
+    (('public_state' in route && route.public_state === 'checking') ||
+      ('public_probe' in route && route.public_probe?.state === 'checking'))
+  )
     return '公网检测中';
   return reasonLabel(route.reason);
 }
 
-export function needsRelayPublication(route: RelayRoute) {
+export function needsRelayPublication(route: RelaySummary) {
   return (
     route.published?.version !== route.draft.version ||
     Boolean(route.stopped_at) ||
@@ -173,7 +182,7 @@ export function canDeleteRelay(route: RelayRoute) {
   return !route.target_revision || Boolean(route.removed_at);
 }
 
-export function isRelayPending(route: RelayRoute) {
+export function isRelayPending(route: RelaySummary) {
   if (
     route.stopped_at &&
     !route.removed_at &&
@@ -189,7 +198,7 @@ export function isRelayPending(route: RelayRoute) {
   );
 }
 
-export function isRelayAttention(route: RelayRoute) {
+export function isRelayAttention(route: RelaySummary) {
   if (route.reason === 'disabled' && route.removed_at) return false;
   if (route.stopped_at && !route.removed_at && ['failed', 'cancelled'].includes(route.task_state)) {
     return true;
@@ -212,7 +221,7 @@ export function isRelayAttention(route: RelayRoute) {
   ].includes(route.reason);
 }
 
-export function relayTone(route: RelayRoute): BadgeTone {
+export function relayTone(route: RelaySummary): BadgeTone {
   if (route.reason === 'available') {
     return route.online && !route.public_stale ? 'success' : 'warning';
   }
@@ -307,7 +316,11 @@ export function relayNextHint(route: RelayRoute): string {
   return '';
 }
 
-export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
+export function relayVerificationSteps(route: RelaySummary | RelayRoute): RelayCheckStep[] {
+  const detail = 'affected' in route ? route : undefined;
+  const summary: RelaySummary = route;
+  const listen = detail?.probe?.listen ?? summary.listen_state;
+  const dial = detail?.probe?.dial ?? summary.dial_state;
   const path = route.published ?? route.draft;
   const udp = isQuicProtocol(path.landing_protocol);
 
@@ -328,21 +341,21 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     applyStatus = '草稿未发布';
     applyDetail = `草稿 v${route.draft.version}，尚未下发至 ${route.entry_name}`;
   } else if (route.applied_running) {
-    const listenFailed = !udp && route.probe?.listen && route.probe.listen !== 'passed';
+    const listenFailed = !udp && listen && listen !== 'passed';
     applyState = listenFailed ? 'failed' : 'passed';
     applyStatus = listenFailed
-      ? `监听${probeStageLabel(route.probe?.listen)}`
+      ? `监听${probeStageLabel(listen)}`
       : `已运行 r${route.observed_revision}`;
     applyDetail = udp
       ? `UDP 规则已应用，配置监听 ${endpointText(path.listen)}`
-      : route.probe?.listen
-        ? `本地监听 ${endpointText(path.listen)}，核对于 ${localTime(route.probe.at)}`
-        : `本地监听 ${endpointText(path.listen)}，确认于 ${localTime(route.task_at || route.observed_at)}`;
+      : listen
+        ? `本地监听 ${endpointText(path.listen)}，核对于 ${localTime(detail?.probe?.at)}`
+        : `本地监听 ${endpointText(path.listen)}，确认于 ${localTime(detail?.task_at || detail?.observed_at)}`;
   } else if (['failed', 'cancelled'].includes(route.task_state)) {
     applyState = 'failed';
     applyStatus = route.task_state === 'cancelled' ? '发布取消' : '应用失败';
-    applyDetail = route.error_code
-      ? `错误码 ${route.error_code}`
+    applyDetail = detail?.error_code
+      ? `错误码 ${detail?.error_code}`
       : `目标 r${route.target_revision} 未生效`;
   } else {
     applyState = 'pending';
@@ -358,10 +371,17 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     dialState = 'failed';
     dialStatus = '权限失效';
     dialDetail = '已失去落地服务的导出授权';
-  } else if (route.reason === 'landing_changed' && !route.credential_review) {
+  } else if (
+    route.reason === 'landing_changed' &&
+    !detail?.credential_review &&
+    !summary.credential_pending
+  ) {
     dialState = 'failed';
     dialStatus = '落地已变更';
-    dialDetail = `引用落地 r${path.landing_revision} 已过期，需重新确认`;
+    dialDetail =
+      'landing_revision' in path
+        ? `引用落地 r${path.landing_revision} 已过期，需重新确认`
+        : '落地连接已变化，请重新确认';
   } else if (route.reason === 'landing_unavailable') {
     dialState = 'failed';
     dialStatus = '落地不可用';
@@ -369,11 +389,11 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
   } else if (udp) {
     dialStatus = '随公网检测';
     dialDetail = '通过公网入口的 QUIC 版本协商响应核对转发链路。';
-  } else if (route.probe?.dial) {
-    const ok = route.probe.dial === 'passed';
+  } else if (dial) {
+    const ok = dial === 'passed';
     dialState = ok ? 'passed' : 'failed';
-    dialStatus = ok ? '拨号通过' : probeStageLabel(route.probe.dial);
-    dialDetail = `拨号 ${endpointText(path.dial)}，测于 ${localTime(route.probe.at)}`;
+    dialStatus = ok ? '拨号通过' : probeStageLabel(dial);
+    dialDetail = `拨号 ${endpointText(path.dial)}，测于 ${localTime(detail?.probe?.at)}`;
   } else if (route.applied_running && route.published) {
     dialState = 'passed';
     dialStatus = 'Agent 已通过';
@@ -384,7 +404,8 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
   }
 
   // Step 3: Public probe & subscription eligibility
-  const q = route.public_probe;
+  const q = detail?.public_probe;
+  const state = q?.state ?? summary.public_state;
   let publicState: RelayStepState = 'idle';
   let publicStatus = '待检测';
   let publicDetail = `公网入口 ${endpointText(path.public)}`;
@@ -400,23 +421,25 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
     publicDetail = [
       `生效 r${route.serving_revision}`,
       sourceText,
-      route.verified_at ? localTime(route.verified_at) : '',
+      detail?.verified_at ? localTime(detail?.verified_at) : '',
     ]
       .filter(Boolean)
       .join('，');
-  } else if (q) {
-    if (q.state === 'queued' || q.state === 'checking') {
+  } else if (state) {
+    if (state === 'queued' || state === 'checking') {
       publicState = 'pending';
-      publicStatus = q.state === 'checking' ? '检测中' : '等待检测';
-      publicDetail = `${endpointText(q.endpoint)}，目标 r${q.revision}`;
-    } else if (q.state === 'failed' || q.state === 'unavailable') {
+      publicStatus = state === 'checking' ? '检测中' : '等待检测';
+      publicDetail = `${endpointText(q?.endpoint ?? path.public)}，目标 r${q?.revision ?? route.target_revision}`;
+    } else if (state === 'failed' || state === 'unavailable') {
       publicState = 'failed';
-      publicStatus = q.state === 'unavailable' ? '探测点不可用' : '检测失败';
-      publicDetail = publicProbeDetailText(q.detail) || `${endpointText(q.endpoint)} 探测未通过`;
-    } else if (q.state === 'passed') {
+      publicStatus = state === 'unavailable' ? '探测点不可用' : '检测失败';
+      publicDetail =
+        publicProbeDetailText(q?.detail) ||
+        `${endpointText(q?.endpoint ?? path.public)} 探测未通过`;
+    } else if (state === 'passed') {
       publicState = route.reason === 'public_mapping_changed' ? 'failed' : 'passed';
       publicStatus = route.reason === 'public_mapping_changed' ? '映射授权变化' : '上次通过';
-      publicDetail = `${endpointText(q.endpoint)}，${localTime(q.at)}`;
+      publicDetail = `${endpointText(q?.endpoint ?? path.public)}${q ? `，${localTime(q.at)}` : ''}`;
     }
   } else if (route.reason === 'awaiting_public') {
     publicState = 'pending';
@@ -450,7 +473,7 @@ export function relayVerificationSteps(route: RelayRoute): RelayCheckStep[] {
 }
 
 export function summarizeServiceRelays(
-  routes: RelayRoute[],
+  routes: RelaySummary[],
   engine?: string,
   service?: string,
 ): RelayServiceSummary {

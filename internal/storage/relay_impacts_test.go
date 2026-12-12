@@ -31,14 +31,14 @@ func TestLandingRolesAndReviewFence(t *testing.T) {
 		t.Fatal(r.Landings)
 	}
 	for _, id := range []string{"one", "two", ""} {
-		routes, total, err := s.RelayRoutes(ctx, "admin", "sing", id, "", 0, 1)
+		routes, total, err := relayPageForTest(s, t, "admin", "sing", id, "", 0, 1)
 		if err != nil || total != 1 || len(routes) != 1 || routes[0].ID != r.ID {
 			t.Fatal("landing", id, total, err)
 		}
 	}
 	for i := 0; i < 2; i++ {
 		page, err := s.ProxyServices(ctx, "admin", proxy.ServiceListQuery{Access: "relayed", Offset: i, Limit: 1})
-		if err != nil || page.Total != 2 || len(page.Items) != 1 || len(page.Items[0].Relays) != 1 || page.Items[0].Relays[0].ID != r.ID {
+		if err != nil || page.Total != 2 || len(page.Items) != 1 || page.Items[0].RelaySummary.Total != 1 || page.Items[0].RelaySummary.Role != []string{"serving", "draft"}[i] {
 			t.Fatal("service page", i, page.Total, err)
 		}
 	}

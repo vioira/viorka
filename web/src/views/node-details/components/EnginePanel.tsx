@@ -13,7 +13,7 @@ import {
   saveDraft,
 } from '@/api/engines';
 import type { EngineRecoveryState } from '@/api/nodes';
-import { hasPublishedRelayLanding, landingRole, type RelayRoute } from '@/api/relays';
+import { hasPublishedRelayLanding, landingRole, type RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
@@ -28,6 +28,7 @@ import RelayDiagnostics from '@/views/relay-routes/components/RelayDiagnostics';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
 import ServiceRelays from '@/views/relay-routes/components/ServiceRelays';
+import { useRelayDetail } from '@/views/relay-routes/components/use-relays';
 import DraftLeaveGuard from './DraftLeaveGuard';
 import { draftPortConflict } from './draft-port-conflict';
 import EngineConfiguration from './EngineConfiguration';
@@ -84,7 +85,7 @@ export default function EnginePanel({
   session: Session;
   online: boolean;
   recoveryState: EngineRecoveryState;
-  relays: RelayRoute[];
+  relays: RelaySummary[];
   relaysLoaded: boolean;
   relaysLoading: boolean;
   refresh: () => Promise<void>;
@@ -114,9 +115,9 @@ export default function EnginePanel({
     entryId: string;
     landingEngineId: string;
     landingServiceId: string;
-    route?: RelayRoute;
+    route?: RelaySummary;
   } | null>(null);
-  const [relayReview, setRelayReview] = useState<RelayRoute | null>(null);
+  const [relayReview, setRelayReview] = useState<RelaySummary | null>(null);
   const [relayInspectId, setRelayInspectId] = useState<string | null>(null);
   const relayFocus = useRef<HTMLElement | null>(null);
 
@@ -271,9 +272,8 @@ export default function EnginePanel({
     () => (!realm && relaysLoaded ? summarizeServiceRelays(relays, engine.id) : null),
     [realm, relaysLoaded, relays, engine.id],
   );
-  const inspectedRelay = useMemo(
-    () => (relayInspectId ? (relays.find((r) => r.id === relayInspectId) ?? null) : null),
-    [relays, relayInspectId],
+  const { data: inspectedRelay, reload: reloadInspected } = useRelayDetail(
+    active && realm ? relayInspectId : null,
   );
   const relayDrawerService = useMemo(
     () =>
@@ -683,9 +683,12 @@ export default function EnginePanel({
       {/* Realm Managed Relay Diagnostics Drawer */}
       {realm && (
         <RelayDiagnostics
+          key={inspectedRelay?.id ?? 'closed'}
           route={relayDraftContext ? null : inspectedRelay}
           onClose={() => setRelayInspectId(null)}
-          onChange={refreshAll}
+          onChange={async () => {
+            await Promise.all([refreshAll(), reloadInspected()]);
+          }}
           onEdit={(target) => {
             setRelayDraftContext({
               entryId: target.draft.engine_id,

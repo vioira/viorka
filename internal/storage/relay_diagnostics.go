@@ -107,7 +107,7 @@ func (read *relayReader) resolve(ctx context.Context, d *relayDiagnostic, forExp
 		return r, nil, nil
 	}
 	entry := read.entry(draft.EngineID)
-	if r.CanManage && !forExport {
+	if r.CanManage && !forExport && read.entries == nil {
 		if !entry.reviewed {
 			engine, err := relayEngine(ctx, tx, draft.EngineID)
 			if err != nil {
@@ -118,9 +118,11 @@ func (read *relayReader) resolve(ctx context.Context, d *relayDiagnostic, forExp
 		r.PublishBase = entry.base
 	}
 	r.Draft = draft.RelayPath
-	r.Affected, err = read.affected(ctx, entry, draft.EngineID, id)
-	if err != nil {
-		return r, nil, err
+	if read.entries == nil {
+		r.Affected, err = read.affected(ctx, entry, draft.EngineID, id)
+		if err != nil {
+			return r, nil, err
+		}
 	}
 	if d.pathRaw == "" {
 		r.Reason = "draft"
@@ -329,38 +331,6 @@ const relayReadLanding = `(u.role='admin' OR (
 // Entry managers can retain access to clean up a route after losing landing access.
 const relayReadAccess = `(u.role='admin' OR (entry_grant.user_id IS NOT NULL
 	AND ((u.role='operator' AND entry_grant.can_manage=1) OR ` + relayReadLanding + `)))`
-
-func (s *Store) RelayRoutes(ctx context.Context, actor, landing, service, entry string, offset, limit int) ([]proxy.RelayRoute, int, error) {
-	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
-	if err != nil {
-		return nil, 0, err
-	}
-	defer tx.Rollback()
-	routes, err := s.relayIndex(ctx, tx, actor, entry)
-	if err != nil {
-		return nil, 0, err
-	}
-	var ids []string
-	for _, route := range routes {
-		if landing == "" && service == "" || route.matches(landing, service) {
-			ids = append(ids, route.id)
-		}
-	}
-	total := len(ids)
-	if offset < 0 || limit < 1 {
-		return nil, 0, proxy.ErrInvalid
-	}
-	ids = ids[min(offset, total):]
-	ids = ids[:min(limit, len(ids))]
-	items := make([]proxy.RelayRoute, 0, len(ids))
-	err = s.visitRelayPageTx(ctx, tx, actor, ids, func(route proxy.RelayRoute) {
-		items = append(items, route)
-	})
-	if err != nil {
-		return nil, 0, err
-	}
-	return items, total, tx.Commit()
-}
 
 // A failed preflight changes no active configuration. A start failure is only
 // reported after the Agent restored the prior files, process and listeners.

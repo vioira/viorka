@@ -661,7 +661,7 @@ func TestRelayCleanupAfterLandingGrantLoss(t *testing.T) {
 		t.Fatal("revoked landing roles exposed")
 	}
 	checkRelayPageDetail(t, s, "operator", view)
-	if items, total, err := s.RelayRoutes(ctx, "operator", "sing", "one", "", 0, 50); err != nil || total != 0 || len(items) != 0 {
+	if items, total, err := relayPageForTest(s, t, "operator", "sing", "one", "", 0, 50); err != nil || total != 0 || len(items) != 0 {
 		t.Fatal("revoked landing count exposed", err)
 	}
 	if _, err = s.WithdrawRelay(ctx, "operator", r.ID, proxy.RelayAction{Version: r.Draft.Version, RequestKey: "cleanup"}); err != nil {

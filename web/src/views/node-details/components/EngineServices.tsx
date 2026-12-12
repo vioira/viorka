@@ -21,7 +21,7 @@ import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import { useBrowserSocket, useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
-import { useRelays } from '@/views/relay-routes/components/use-relays';
+import { useNodeRelays } from '@/views/relay-routes/components/use-relays';
 import EnginePanel from './EnginePanel';
 import EngineRecovery from './EngineRecovery';
 import EngineSidebar from './EngineSidebar';
@@ -60,7 +60,7 @@ export default function EngineServices({
     data: relayList,
     busy: relaysLoading,
     reload: reloadRelays,
-  } = useRelays(undefined, undefined, visible);
+  } = useNodeRelays(engines, visible);
 
   const connection = useRealtimeConnection();
   const socket = useBrowserSocket();
@@ -278,7 +278,7 @@ export default function EngineServices({
     );
   };
 
-  const allRelays = relayList?.items ?? null;
+  const allRelays = relayList;
 
   return (
     <section className="space-y-4" aria-label="引擎与服务" aria-busy={loading}>
@@ -348,7 +348,10 @@ export default function EngineServices({
                   : [];
 
               return engine ? (
-                <div key={engine.id} hidden={active !== name}>
+                <div
+                  key={`${session.user.id}/${session.user.role}/${engine.id}`}
+                  hidden={active !== name}
+                >
                   <EnginePanel
                     active={visible && active === name}
                     engine={engine}

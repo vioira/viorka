@@ -1,8 +1,10 @@
 import { ArrowRight, ArrowUpRight, Plus, RefreshCw, Send } from 'lucide-react';
+import { useState } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { landingLabels, landingRole, type RelayRoute } from '@/api/relays';
+import { landingLabels, landingRole, type RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
+import Pagination from '@/components/pagination';
 import {
   createRelayForLandingPath,
   endpointText,
@@ -27,11 +29,16 @@ export default function ServiceRelays({
   service: string;
   published: boolean;
   canManage: boolean;
-  initialRoutes?: RelayRoute[];
+  initialRoutes?: RelaySummary[];
   onAddRelay?: () => void;
-  onPublishRelay?: (route: RelayRoute) => void;
+  onPublishRelay?: (route: RelaySummary) => void;
 }) {
-  const { data, busy, reload } = useRelays(engine, service, initialRoutes === undefined);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const { data, busy, reload } = useRelays(
+    { landing_engine: engine, service, pageIndex: page, pageSize },
+    initialRoutes === undefined,
+  );
   const navigate = useNavigate();
   const routes = initialRoutes ?? data?.items ?? null;
 
@@ -42,7 +49,7 @@ export default function ServiceRelays({
           <h3 className="text-(length:--text-xs) font-medium text-text-secondary">关联中转线路</h3>
           {routes && (
             <Badge size="sm" tone="neutral">
-              {routes.length} 条
+              {initialRoutes?.length ?? data?.total} 条
             </Badge>
           )}
         </div>
@@ -77,7 +84,7 @@ export default function ServiceRelays({
                 r.can_manage &&
                 !r.cleanup_only &&
                 needsRelayPublication(r) &&
-                r.publish_base &&
+                r.can_publish &&
                 onPublishRelay,
             );
             return (
@@ -146,6 +153,21 @@ export default function ServiceRelays({
             </Button>
           )}
         </div>
+      )}
+      {data && (page > 1 || data.total > 10) && (
+        <Pagination
+          label="关联线路分页"
+          page={page}
+          pageSize={pageSize}
+          onPageSizeChange={(size) => {
+            setPageSize(size);
+            setPage(1);
+          }}
+          maxPageSize={50}
+          total={data.total}
+          busy={busy}
+          onPageChange={setPage}
+        />
       )}
     </section>
   );

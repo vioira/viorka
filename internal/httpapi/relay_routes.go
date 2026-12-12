@@ -14,7 +14,7 @@ type relayRepository interface {
 	ConfirmRelayCredentials(context.Context, string, string, proxy.RelayCredentialReview) (proxy.RelayRoute, error)
 	RetestRelayPublic(context.Context, string, string, proxy.RelayRetest) (proxy.RelayPublicProbe, error)
 	ProbeRelay(context.Context, string, string, proxy.RelayAction) (scheduler.Task, error)
-	RelayRoutes(context.Context, string, string, string, string, int, int) ([]proxy.RelayRoute, int, error)
+	RelayRoutes(context.Context, string, proxy.RelayListQuery) (proxy.RelayList, error)
 	RelayRoute(context.Context, string, string) (proxy.RelayRoute, error)
 	RelayEntries(context.Context, string, int, int) ([]proxy.RelayEntry, int, error)
 	RelayLanding(context.Context, string, string, string) (proxy.RelayPath, error)
@@ -23,10 +23,6 @@ type relayRepository interface {
 	PublishRelay(context.Context, string, string, proxy.RelayPublishRequest) (scheduler.Task, error)
 	WithdrawRelay(context.Context, string, string, proxy.RelayAction) (scheduler.Task, error)
 	DeleteRelay(context.Context, string, string, int64) error
-}
-type RelayListResponse struct {
-	Items []proxy.RelayRoute `json:"items"`
-	Total int                `json:"total"`
 }
 type RelayEntriesResponse struct {
 	Items []proxy.RelayEntry `json:"items"`
@@ -46,25 +42,28 @@ func (a *api) registerRelays(routes routeRegistry) {
 			h(w, r, s.User.ID, repo)
 		}))
 	}
-	handle("GET /api/v1/relays", "listRelays", "viewer", 200, nil, RelayListResponse{}, func(w http.ResponseWriter, r *http.Request, actor string, repo relayRepository) {
+	handle("GET /api/v1/relays", "listRelays", "viewer", 200, nil, proxy.RelayList{}, func(w http.ResponseWriter, r *http.Request, actor string, repo relayRepository) {
 		q := r.URL.Query()
-		limit, offset, err := listPage(r, 50, 50, "landing_engine", "service", "entry_engine")
+		limit, offset, err := listPage(r, 50, 50, "landing_engine", "service", "entry_engine", "entry_node", "landing", "q", "status", "sort")
 		if err != nil {
 			problem(w, err)
 			return
 		}
-		for _, key := range []string{"landing_engine", "service", "entry_engine"} {
+		for _, key := range []string{"landing_engine", "service", "entry_engine", "entry_node"} {
 			if q.Has(key) && !proxy.ValidID(q.Get(key)) {
 				problem(w, proxy.ErrInvalid)
 				return
 			}
 		}
-		items, total, err := repo.RelayRoutes(r.Context(), actor, q.Get("landing_engine"), q.Get("service"), q.Get("entry_engine"), offset, limit)
+		resp, err := repo.RelayRoutes(r.Context(), actor, proxy.RelayListQuery{
+			LandingEngine: q.Get("landing_engine"), Service: q.Get("service"), EntryEngine: q.Get("entry_engine"), EntryNode: q.Get("entry_node"),
+			Landing: q.Get("landing"), Search: q.Get("q"), Status: q.Get("status"), Sort: q.Get("sort"), Offset: offset, Limit: limit,
+		})
 		if err != nil {
 			subscriptionProblem(w, err)
 			return
 		}
-		resp := RelayListResponse{Items: items, Total: total}
+
 		writeJSON(w, 200, resp)
 	})
 	handle("GET /api/v1/relays/{id}", "getRelay", "viewer", 200, nil, proxy.RelayRoute{}, func(w http.ResponseWriter, r *http.Request, actor string, repo relayRepository) {

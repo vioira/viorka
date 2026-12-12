@@ -147,7 +147,7 @@ function NodePage({ id }: { id: string }) {
         <TabsContent value="engines" forceMount hidden={tab !== 'engines'}>
           {node && visited.has('engines') && (
             <EngineServices
-              key={id}
+              key={`${session.user.id}/${session.user.role}/${id}`}
               visible={tab === 'engines'}
               nodeId={id}
               nodeName={node.name}

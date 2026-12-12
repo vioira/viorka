@@ -35,7 +35,7 @@ import {
   updateMemberProfile,
   updateMemberSubscription,
 } from '@/api/members';
-import { listAllRelays, type RelayRoute } from '@/api/relays';
+import { listAllRelays, type RelaySummary } from '@/api/relays';
 import {
   type SubscriptionFormat,
   type SubscriptionRule,
@@ -147,7 +147,7 @@ export default function MemberWorkspace({
 
   // Relay assignment modal
   const [relayDialogOpen, setRelayDialogOpen] = useState(false);
-  const [availableRelays, setAvailableRelays] = useState<RelayRoute[] | null>(null);
+  const [availableRelays, setAvailableRelays] = useState<RelaySummary[] | null>(null);
   const [loadingRelays, setLoadingRelays] = useState(false);
 
   // Subscription link & security state

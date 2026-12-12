@@ -1,7 +1,7 @@
 import { apiRequest } from './client';
 import type { EngineRecord, EngineService } from './engines';
 import type { NodeRecord } from './nodes';
-import type { RelayRoute } from './relays';
+import type { LandingRole } from './relays';
 
 export type ServiceNode = Pick<NodeRecord, 'id' | 'name' | 'state' | 'last_seen_at'> & {
   can_manage: boolean;
@@ -29,7 +29,13 @@ export type ServiceItem = {
   configuration: 'pending_delete' | 'draft' | 'failed' | 'pending' | 'synced' | 'unpublished';
   draft_changed: boolean;
   relay_eligible: boolean;
-  relays: RelayRoute[];
+  relay_summary: {
+    total: number;
+    available: number;
+    attention: number;
+    pending: number;
+    role?: LandingRole;
+  };
   shared_users_capable: boolean;
   shared_users_unsupported_reason?: string;
   authorized_user_count: number;

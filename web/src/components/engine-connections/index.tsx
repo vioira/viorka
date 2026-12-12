@@ -2,7 +2,7 @@ import { ArrowUpRight, Check, Globe, QrCode, Waypoints } from 'lucide-react';
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { Link } from 'react-router';
 import { type Connection, engineStatus } from '@/api/engines';
-import type { RelayRoute } from '@/api/relays';
+import type { RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
@@ -35,7 +35,7 @@ function ConnectionDetails({
 }: {
   connection: Connection;
   engineId: string;
-  relays: RelayRoute[];
+  relays: RelaySummary[];
   online: boolean;
   defaultShowQr: boolean;
   onNavigateAway: () => void;
@@ -296,7 +296,7 @@ export default function EngineConnectionsDialog({
 }: {
   engineId: string;
   connections: Connection[] | null;
-  relays?: RelayRoute[];
+  relays?: RelaySummary[];
   online: boolean;
   onClose: () => void;
   returnFocus: HTMLElement | null;

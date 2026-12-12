@@ -290,7 +290,7 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 			return out, err
 		}
 	}
-	// Only hydrate diagnostics for the returned page and a deep-linked service.
+	// Only aggregate relay states for the returned page and a deep-linked service.
 	items := make(map[string]*proxy.ServiceListItem, len(out.Items)+1)
 	for i := range out.Items {
 		items[out.Items[i].ID] = &out.Items[i]
@@ -299,17 +299,17 @@ func (s *Store) ProxyServices(ctx context.Context, actor string, q proxy.Service
 		items[out.Selected.ID] = out.Selected
 	}
 	// One route can serve, target and draft different services on this page.
-	// Resolve once, then attach to each index match in route ID order.
+	// Resolve once, then count each index match in route ID order.
 	byRoute := map[string][]*proxy.ServiceListItem{}
 	for key, item := range items {
 		for _, ref := range relays[key] {
 			byRoute[ref.id] = append(byRoute[ref.id], item)
 		}
 	}
-	err = s.visitRelayPageTx(ctx, tx, actor, slices.Sorted(maps.Keys(byRoute)), func(route proxy.RelayRoute) {
+	err = s.visitRelayIDs(ctx, tx, actor, slices.Sorted(maps.Keys(byRoute)), func(route proxy.RelaySummary) {
 		if !route.CleanupOnly {
 			for _, item := range byRoute[route.ID] {
-				item.Relays = append(item.Relays, route)
+				item.RelaySummary.Add(route, item.Engine.ID, item.Service.ID)
 			}
 		}
 	})

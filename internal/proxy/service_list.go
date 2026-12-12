@@ -35,23 +35,23 @@ type ServiceEngine struct {
 }
 
 type ServiceListItem struct {
-	ID                           string        `json:"id"`
-	Node                         ServiceNode   `json:"node"`
-	Engine                       ServiceEngine `json:"engine"`
-	Service                      Service       `json:"service"`
-	PublishedEndpoint            *Endpoint     `json:"published_endpoint,omitempty" doc:"最近发布的公网入口目标"`
-	Protocol                     string        `json:"protocol"`
-	PresetName                   string        `json:"preset_name"`
-	Runtime                      string        `json:"runtime" enum:"unknown,running,degraded,stopped,unpublished"`
-	Configuration                string        `json:"configuration" enum:"pending_delete,draft,failed,pending,synced,unpublished"`
-	DraftChanged                 bool          `json:"draft_changed"`
-	RelayEligible                bool          `json:"relay_eligible"`
-	Relays                       []RelayRoute  `json:"relays"`
-	SharedUsersCapable           bool          `json:"shared_users_capable"`
-	SharedUsersUnsupportedReason string        `json:"shared_users_unsupported_reason,omitempty"`
-	AuthorizedUserCount          int           `json:"authorized_user_count"`
-	ConfirmedUserCount           int           `json:"confirmed_user_count"`
-	PendingUserCount             int           `json:"pending_user_count"`
+	ID                           string              `json:"id"`
+	Node                         ServiceNode         `json:"node"`
+	Engine                       ServiceEngine       `json:"engine"`
+	Service                      Service             `json:"service"`
+	PublishedEndpoint            *Endpoint           `json:"published_endpoint,omitempty" doc:"最近发布的公网入口目标"`
+	Protocol                     string              `json:"protocol"`
+	PresetName                   string              `json:"preset_name"`
+	Runtime                      string              `json:"runtime" enum:"unknown,running,degraded,stopped,unpublished"`
+	Configuration                string              `json:"configuration" enum:"pending_delete,draft,failed,pending,synced,unpublished"`
+	DraftChanged                 bool                `json:"draft_changed"`
+	RelayEligible                bool                `json:"relay_eligible"`
+	RelaySummary                 ServiceRelaySummary `json:"relay_summary"`
+	SharedUsersCapable           bool                `json:"shared_users_capable"`
+	SharedUsersUnsupportedReason string              `json:"shared_users_unsupported_reason,omitempty"`
+	AuthorizedUserCount          int                 `json:"authorized_user_count"`
+	ConfirmedUserCount           int                 `json:"confirmed_user_count"`
+	PendingUserCount             int                 `json:"pending_user_count"`
 }
 
 type ServiceGrantUser struct {
@@ -108,7 +108,7 @@ func DescribeService(node ServiceNode, e Engine, svc Service, published *Service
 			SyncState: e.SyncState, SyncError: e.SyncError, SyncErrorMessage: e.SyncErrorMessage,
 			DraftVersion: e.Draft.Version, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision,
 		},
-		Runtime: "unknown", Relays: []RelayRoute{},
+		Runtime: "unknown",
 	}
 	if published != nil {
 		r.PublishedEndpoint = &Endpoint{Host: published.PublicHost, Port: published.PublicPort}

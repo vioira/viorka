@@ -1,8 +1,8 @@
 import { isQuicProtocol } from '@/api/protocol-presets';
-import { type Endpoint, landingRole, type RelayRoute } from '@/api/relays';
+import { type Endpoint, landingRole, type RelaySummary } from '@/api/relays';
 
 export interface SelectableRelayOption {
-  route: RelayRoute;
+  route: RelaySummary;
   endpoint: Endpoint | null;
   selectable: boolean;
   verified: boolean;
@@ -31,7 +31,7 @@ export function extractConnectionEndpoint(rawUrl: string): string {
   return atIndex >= 0 ? authority.slice(atIndex + 1) : authority;
 }
 
-export function relayFragmentName(route: RelayRoute, routeName: string): string {
+export function relayFragmentName(route: RelaySummary, routeName: string): string {
   const trimmedName = routeName.trim();
   const entry = route.entry_name.trim();
   if (!entry) return trimmedName;
@@ -70,7 +70,7 @@ export function buildRelayConnectionUrl(
 }
 
 export function classifyRelayOptions(
-  routes: RelayRoute[],
+  routes: RelaySummary[],
   engine: string,
   service: string,
 ): SelectableRelayOption[] {
@@ -111,7 +111,10 @@ export function classifyRelayOptions(
           endpoint: route.published?.public ?? route.draft.public,
           selectable: false,
           verified: false,
-          caveat: route.credential_review ? '落地凭据待确认' : '落地连接已变化，需重新编辑发布',
+          caveat:
+            route.credential_pending || ('credential_review' in route && route.credential_review)
+              ? '落地凭据待确认'
+              : '落地连接已变化，需重新编辑发布',
         };
       }
       if (

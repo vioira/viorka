@@ -5,7 +5,7 @@ import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { getNode } from '@/api/nodes';
 import { isQuicProtocol } from '@/api/protocol-presets';
-import { type RelayRoute, saveRelay } from '@/api/relays';
+import { type RelayRoute, type RelaySummary, saveRelay } from '@/api/relays';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
@@ -30,7 +30,7 @@ export default function RelayDraftDrawer({
   initialEntry: string;
   engine: string;
   service: string;
-  route?: RelayRoute;
+  route?: RelaySummary;
   onClose: () => void;
   returnFocus: () => void;
   onSaved: (route: RelayRoute, review: boolean) => void;

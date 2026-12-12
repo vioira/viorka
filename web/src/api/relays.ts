@@ -47,17 +47,17 @@ export const landingLabels: Record<LandingRole, string> = {
   target: '已发布目标',
   draft: '仅草稿',
 };
-export function relayPaths(r: RelayRoute) {
+export function relayPaths(r: RelaySummary) {
   if (r.cleanup_only) return [];
-  return [r.serving_path, r.published, r.draft].filter((p): p is RelayPath => !!p);
+  return [r.serving_path, r.published, r.draft].filter((p): p is RelayPathSummary => !!p);
 }
 export function landingRole(
-  r: RelayRoute,
+  r: RelaySummary,
   engine: string,
   service?: string,
 ): LandingRole | undefined {
   if (r.cleanup_only) return;
-  const matches = (p?: RelayPath) =>
+  const matches = (p?: RelayPathSummary) =>
     p?.landing_engine_id === engine && (service === undefined || p.landing_service_id === service);
   if (matches(r.serving_path)) return 'serving';
   if (matches(r.published)) return 'target';
@@ -109,21 +109,62 @@ export interface RelayEntry {
   name: string;
   public_host: string;
 }
+export type RelayPathSummary = Omit<
+  RelayPath,
+  'billing_owner' | 'landing_listen' | 'landing_revision'
+>;
+export type RelaySummary = Pick<
+  RelayRoute,
+  | 'id'
+  | 'entry_node'
+  | 'entry_name'
+  | 'serving_revision'
+  | 'target_revision'
+  | 'observed_revision'
+  | 'online'
+  | 'public_stale'
+  | 'applied_running'
+  | 'task_state'
+  | 'stopped_at'
+  | 'removed_at'
+  | 'reason'
+  | 'can_manage'
+  | 'cleanup_only'
+> & {
+  draft: RelayPathSummary;
+  published?: RelayPathSummary;
+  serving_path?: RelayPathSummary;
+  can_publish?: boolean;
+  credential_pending?: boolean;
+  listen_state?: string;
+  dial_state?: string;
+  public_state?: RelayPublicProbe['state'];
+};
+type RelayOption = { value: string; label: string };
 export interface RelayList {
-  items: RelayRoute[];
+  items: RelaySummary[];
   total: number;
+  counts: { all: number; available: number; pending: number; attention: number };
+  entries: RelayOption[];
+  landings: RelayOption[];
 }
-export const listRelays = (
-  engine: string | undefined,
-  service: string | undefined,
-  pageIndex: number,
-  signal: AbortSignal,
-  entry?: string,
-) =>
-  apiRequest<RelayList>('/relays', {
-    query: { landing_engine: engine, entry_engine: entry, service, pageIndex, pageSize: 50 },
-    signal,
-  });
+export type RelayQuery = {
+  landing_engine?: string;
+  service?: string;
+  entry_engine?: string;
+  entry_node?: string;
+  landing?: string;
+  status?: 'available' | 'pending' | 'attention';
+  sort?: 'name' | 'attention';
+  q?: string;
+  pageIndex: number;
+  pageSize: number;
+};
+export const listRelays = (query: RelayQuery, signal: AbortSignal) =>
+  apiRequest<RelayList>('/relays', { query, signal });
+
+// Used only for explicit selectors or engine-scoped operations requiring
+// every managed ID. Cards and service inspectors read one page at a time.
 export function listAllRelays(
   engine: string | undefined,
   service: string | undefined,
@@ -132,7 +173,11 @@ export function listAllRelays(
 ) {
   return readAllPages(
     50,
-    (index) => listRelays(engine, service, index, signal, entry),
+    (pageIndex, pageSize) =>
+      listRelays(
+        { landing_engine: engine, service, entry_engine: entry, pageIndex, pageSize },
+        signal,
+      ),
     (route) => route.id,
   );
 }
@@ -222,7 +267,7 @@ export function hasPublishedRelayLanding(engine: EngineRecord, serviceId: string
   );
 }
 
-export function relayTargetsPreviousLanding(route: RelayRoute) {
+export function relayTargetsPreviousLanding(route: RelaySummary) {
   const path = route.serving_path ?? route.published;
   return Boolean(
     path &&

@@ -139,7 +139,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Description += "Checks one public TLS endpoint. Catalog mode tests one built-in domain on port 443 three times. A node probe requires management access and an active negotiated session."
 		errors = append(errors, 429)
 	case "listProxyServices":
-		op.Description += "Lists authorized managed services with relay routes grouped by draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links."
+		op.Description += "Lists authorized managed services with fixed-size relay counts by serving, target and draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links."
 		for _, param := range []struct{ name, description string }{
 			{"selected", "Deep-linked engine_id/service_id"},
 			{"node", "Node ID"}, {"engine", "sing-box, xray, or realm"}, {"status", "running, pending, or attention"},
@@ -154,8 +154,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 404, 409, 503)
 	case "listRelays", "listRelayEngines":
 		if id == "listRelays" {
-			for _, key := range []string{"landing_engine", "service", "entry_engine"} {
-				op.Parameters = append(op.Parameters, &huma.Param{Name: key, In: "query", Schema: &huma.Schema{Type: "string"}})
+			op.Description += "Returns authorized relay summaries. Engine and service scopes apply to global counts and options. Filters and sorting precede pagination. Fetch getRelay for diagnostics and getRelayImpacts for review."
+			for _, key := range []string{"landing_engine", "service", "entry_engine", "entry_node", "landing", "status", "sort", "q"} {
+				desc := map[string]string{"entry_node": "Entry node filter", "landing": "Landing engine_id/service_id filter. Only serving paths qualify as available.", "status": "available, pending or attention", "sort": "attention (default) or name, then ID", "q": "Search up to 256 bytes"}[key]
+				op.Parameters = append(op.Parameters, &huma.Param{Name: key, Description: desc, In: "query", Schema: &huma.Schema{Type: "string"}})
 			}
 		}
 		errors = append(errors, 400)

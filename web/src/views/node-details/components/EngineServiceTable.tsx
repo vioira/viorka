@@ -3,7 +3,7 @@ import { useId } from 'react';
 import { Link } from 'react-router';
 import type { EngineRecord, EngineService } from '@/api/engines';
 import { isPlainProxy, isQuicProtocol, protocolLabel } from '@/api/protocol-presets';
-import type { RelayRoute } from '@/api/relays';
+import type { RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
@@ -47,7 +47,7 @@ export default function EngineServiceTable({
   relayOptions: (s: EngineService) => {
     enabled: boolean;
     engineId?: string;
-    relays: RelayRoute[];
+    relays: RelaySummary[];
     loaded: boolean;
     onAdd: (trigger: HTMLElement | null) => void;
     onInspect: (trigger: HTMLElement | null) => void;

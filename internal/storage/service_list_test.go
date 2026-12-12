@@ -50,15 +50,15 @@ func TestProxyServices(t *testing.T) {
 		return page
 	}
 	first := list("admin", proxy.ServiceListQuery{Limit: 1, Selected: "sing/one"})
-	if len(first.Items) != 1 || first.Items[0].ID != "realm/manual" || first.Total < 2 || first.Selected == nil || first.Selected.ID != "sing/one" || len(first.Selected.Relays) != 2 || first.ManagedRelayCount != 1 || first.Counts.All != 4 || first.Counts.Running != 2 {
+	if len(first.Items) != 1 || first.Items[0].ID != "realm/manual" || first.Total < 2 || first.Selected == nil || first.Selected.ID != "sing/one" || first.Selected.RelaySummary.Total != 2 || first.ManagedRelayCount != 1 || first.Counts.All != 4 || first.Counts.Running != 2 {
 		t.Fatalf("unexpected first page: %+v", first)
 	}
 	next := list("admin", proxy.ServiceListQuery{Limit: 1, Offset: 0, Search: "备用入口", Access: "relayed"})
-	if len(next.Items) != 1 || next.Items[0].ID != "sing/one" || len(next.Items[0].Relays) != 2 || next.Total != 1 || next.Counts != first.Counts {
+	if len(next.Items) != 1 || next.Items[0].ID != "sing/one" || next.Items[0].RelaySummary.Total != 2 || next.Total != 1 || next.Counts != first.Counts {
 		t.Fatal(next)
 	}
 	direct := list("admin", proxy.ServiceListQuery{Limit: 50, Access: "direct", Engine: "xray", Status: "pending", Search: "备用预设"})
-	if len(direct.Items) != 1 || direct.Items[0].ID != "xray/one" || len(direct.Items[0].Relays) != 0 || !direct.Items[0].DraftChanged || direct.Items[0].PresetName != preset.Config.Name || direct.Items[0].Service.ListenPort != 7443 {
+	if len(direct.Items) != 1 || direct.Items[0].ID != "xray/one" || direct.Items[0].RelaySummary.Total != 0 || !direct.Items[0].DraftChanged || direct.Items[0].PresetName != preset.Config.Name || direct.Items[0].Service.ListenPort != 7443 {
 		t.Fatal(direct)
 	}
 	blocked := list("viewer", proxy.ServiceListQuery{Limit: 1, Selected: "sing/one"})
@@ -85,7 +85,7 @@ func TestProxyServices(t *testing.T) {
 		}
 	}
 	limited := list("operator", proxy.ServiceListQuery{Limit: 50, Access: "relayed", Selected: "sing/one"})
-	if len(limited.Items) != 0 || limited.Selected == nil || len(limited.Selected.Relays) != 0 || limited.Selected.RelayEligible || limited.ManagedRelayCount != 1 {
+	if len(limited.Items) != 0 || limited.Selected == nil || limited.Selected.RelaySummary.Total != 0 || limited.Selected.RelayEligible || limited.ManagedRelayCount != 1 {
 		t.Fatal(limited)
 	}
 	raw, err := json.Marshal(first)

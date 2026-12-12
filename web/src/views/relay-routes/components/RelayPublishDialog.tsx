@@ -1,16 +1,37 @@
 import { AlertTriangle, Send } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { isQuicProtocol } from '@/api/protocol-presets';
-import { getRelay, type RelayRoute, submitRelay } from '@/api/relays';
+import { getRelay, type RelayRoute, type RelaySummary, submitRelay } from '@/api/relays';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RelayChainStrip from '@/components/proxy/RelayChainStrip';
 
-export default function RelayPublishDialog({
+import { useRelayDetail } from './use-relays';
+
+type PublishProps = {
+  route: RelaySummary | RelayRoute;
+  onClose: () => void;
+  onSubmitted: () => void;
+  returnFocus: () => void;
+};
+export default function RelayPublishDialog(props: PublishProps) {
+  const { route } = props;
+  const { data, busy } = useRelayDetail('affected' in route ? null : route.id);
+  const latest = 'affected' in route ? route : data;
+  const permitted = latest?.can_manage && !latest.cleanup_only;
+  const requested = useRef(false);
+  useEffect(() => {
+    if (busy) requested.current = true;
+    else if (!permitted && (requested.current || latest)) props.onClose();
+  }, [busy, permitted, latest, props.onClose]);
+  if (!latest || !permitted) return null;
+  return <PublishReview {...props} route={latest} />;
+}
+function PublishReview({
   route,
   onClose,
   onSubmitted,

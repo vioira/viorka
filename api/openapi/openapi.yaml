@@ -6284,6 +6284,27 @@ components:
         - version
         - request_key
       type: object
+    RelayCounts:
+      additionalProperties: false
+      properties:
+        all:
+          format: int64
+          type: integer
+        attention:
+          format: int64
+          type: integer
+        available:
+          format: int64
+          type: integer
+        pending:
+          format: int64
+          type: integer
+      required:
+        - all
+        - available
+        - pending
+        - attention
+      type: object
     RelayCredentialReview:
       additionalProperties: false
       properties:
@@ -6452,12 +6473,26 @@ components:
         - service_id
         - roles
       type: object
-    RelayListResponse:
+    RelayList:
       additionalProperties: false
       properties:
+        counts:
+          $ref: "#/components/schemas/RelayCounts"
+        entries:
+          items:
+            $ref: "#/components/schemas/RelayOption"
+          type:
+            - array
+            - "null"
         items:
           items:
-            $ref: "#/components/schemas/RelayRoute"
+            $ref: "#/components/schemas/RelaySummary"
+          type:
+            - array
+            - "null"
+        landings:
+          items:
+            $ref: "#/components/schemas/RelayOption"
           type:
             - array
             - "null"
@@ -6467,6 +6502,20 @@ components:
       required:
         - items
         - total
+        - counts
+        - entries
+        - landings
+      type: object
+    RelayOption:
+      additionalProperties: false
+      properties:
+        label:
+          type: string
+        value:
+          type: string
+      required:
+        - value
+        - label
       type: object
     RelayPath:
       additionalProperties: false
@@ -6511,6 +6560,41 @@ components:
         - landing_revision
         - public
         - listen
+      type: object
+    RelayPathSummary:
+      additionalProperties: false
+      properties:
+        dial:
+          $ref: "#/components/schemas/Endpoint"
+        engine_id:
+          type: string
+        landing_engine_id:
+          type: string
+        landing_name:
+          type: string
+        landing_protocol:
+          type: string
+        landing_service_id:
+          type: string
+        listen:
+          $ref: "#/components/schemas/Endpoint"
+        name:
+          type: string
+        public:
+          $ref: "#/components/schemas/Endpoint"
+        version:
+          format: int64
+          type: integer
+      required:
+        - engine_id
+        - name
+        - version
+        - public
+        - listen
+        - dial
+        - landing_engine_id
+        - landing_service_id
+        - landing_name
       type: object
     RelayProbe:
       additionalProperties: false
@@ -6726,6 +6810,78 @@ components:
         - reason
         - can_manage
         - affected
+      type: object
+    RelaySummary:
+      additionalProperties: false
+      properties:
+        applied_running:
+          type: boolean
+        can_manage:
+          type: boolean
+        can_publish:
+          type: boolean
+        cleanup_only:
+          type: boolean
+        credential_pending:
+          type: boolean
+        dial_state:
+          type: string
+        draft:
+          $ref: "#/components/schemas/RelayPathSummary"
+        entry_name:
+          type: string
+        entry_node:
+          type: string
+        id:
+          type: string
+        listen_state:
+          type: string
+        observed_revision:
+          format: int64
+          type: integer
+        online:
+          type: boolean
+        public_stale:
+          type: boolean
+        public_state:
+          type: string
+        published:
+          $ref: "#/components/schemas/RelayPathSummary"
+        reason:
+          type: string
+        removed_at:
+          type: string
+        serving_path:
+          $ref: "#/components/schemas/RelayPathSummary"
+        serving_revision:
+          format: int64
+          type: integer
+        stopped_at:
+          type: string
+        target_revision:
+          format: int64
+          type: integer
+        task_state:
+          type: string
+      required:
+        - id
+        - entry_node
+        - entry_name
+        - draft
+        - serving_revision
+        - target_revision
+        - observed_revision
+        - online
+        - public_stale
+        - applied_running
+        - task_state
+        - stopped_at
+        - removed_at
+        - reason
+        - can_manage
+        - cleanup_only
+        - can_publish
+        - credential_pending
       type: object
     RelyingPartyEntity:
       additionalProperties: false
@@ -7511,12 +7667,8 @@ components:
           description: 最近发布的公网入口目标
         relay_eligible:
           type: boolean
-        relays:
-          items:
-            $ref: "#/components/schemas/RelayRoute"
-          type:
-            - array
-            - "null"
+        relay_summary:
+          $ref: "#/components/schemas/ServiceRelaySummary"
         runtime:
           enum:
             - unknown
@@ -7542,7 +7694,7 @@ components:
         - configuration
         - draft_changed
         - relay_eligible
-        - relays
+        - relay_summary
         - shared_users_capable
         - authorized_user_count
         - confirmed_user_count
@@ -7612,6 +7764,33 @@ components:
         - node_id
         - engine_id
         - service_id
+      type: object
+    ServiceRelaySummary:
+      additionalProperties: false
+      properties:
+        attention:
+          format: int64
+          type: integer
+        available:
+          format: int64
+          type: integer
+        pending:
+          format: int64
+          type: integer
+        role:
+          enum:
+            - serving
+            - target
+            - draft
+          type: string
+        total:
+          format: int64
+          type: integer
+      required:
+        - total
+        - available
+        - pending
+        - attention
       type: object
     ServiceView:
       additionalProperties: false
@@ -20131,7 +20310,7 @@ paths:
         - cookieAuth: []
   /api/v1/proxy/services:
     get:
-      description: "Minimum role: viewer. Lists authorized managed services with relay routes grouped by draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      description: "Minimum role: viewer. Lists authorized managed services with fixed-size relay counts by serving, target and draft landing. Counts cover all visible services. Selected returns a visible off-page service for deep links. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listProxyServices
       parameters:
         - description: Deep-linked engine_id/service_id
@@ -20493,7 +20672,7 @@ paths:
         - cookieAuth: []
   /api/v1/relays:
     get:
-      description: "Minimum role: viewer.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      description: "Minimum role: viewer. Returns authorized relay summaries. Engine and service scopes apply to global counts and options. Filters and sorting precede pagination. Fetch getRelay for diagnostics and getRelayImpacts for review. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRelays
       parameters:
         - in: query
@@ -20506,6 +20685,31 @@ paths:
             type: string
         - in: query
           name: entry_engine
+          schema:
+            type: string
+        - description: Entry node filter
+          in: query
+          name: entry_node
+          schema:
+            type: string
+        - description: Landing engine_id/service_id filter. Only serving paths qualify as available.
+          in: query
+          name: landing
+          schema:
+            type: string
+        - description: available, pending or attention
+          in: query
+          name: status
+          schema:
+            type: string
+        - description: attention (default) or name, then ID
+          in: query
+          name: sort
+          schema:
+            type: string
+        - description: Search up to 256 bytes
+          in: query
+          name: q
           schema:
             type: string
         - in: query
@@ -20526,7 +20730,7 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/RelayListResponse"
+                $ref: "#/components/schemas/RelayList"
           description: OK
         "400":
           content:

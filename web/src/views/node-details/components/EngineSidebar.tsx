@@ -1,6 +1,6 @@
 import type { EngineSummary } from '@/api/engines';
 import { engineNames, engineRuntimeStatus } from '@/api/engines';
-import type { RelayRoute } from '@/api/relays';
+import type { RelaySummary } from '@/api/relays';
 import { landingRole } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { isRelayAttention } from '@/components/proxy/relay-meta';
@@ -8,7 +8,7 @@ import { formatSoftwareVersion } from '@/utils/software-version';
 
 export interface EngineSidebarProps {
   engines: EngineSummary[] | null;
-  relays?: RelayRoute[] | null;
+  relays?: RelaySummary[] | null;
   active: string;
   onSelect: (name: string) => void;
   loading: boolean;

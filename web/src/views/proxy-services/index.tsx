@@ -21,7 +21,7 @@ import {
   retryEngineSync,
 } from '@/api/engines';
 import { listProxyServices } from '@/api/proxy-services';
-import { landingLabels, landingRole, type RelayRoute } from '@/api/relays';
+import { landingLabels, listAllRelays, type RelaySummary } from '@/api/relays';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
@@ -40,11 +40,7 @@ import EmptyStates from '@/components/empty-states';
 import EngineConnectionsDialog from '@/components/engine-connections';
 import { NodeStatusLink } from '@/components/node-status';
 import Pagination from '@/components/pagination';
-import {
-  needsRelayPublication,
-  nodeEnginePath,
-  summarizeServiceRelays,
-} from '@/components/proxy/relay-meta';
+import { needsRelayPublication, nodeEnginePath } from '@/components/proxy/relay-meta';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
@@ -67,6 +63,10 @@ function runtimeBadgeTone(runtime: string): BadgeTone {
 }
 
 export default function ProxyServicesPage() {
+  const { user } = useOutletContext<Session>();
+  return <ServiceWorkspace key={`${user.id}/${user.role}`} />;
+}
+function ServiceWorkspace() {
   const navigate = useNavigate();
   const [params, setParams] = useSearchParams();
   const session = useOutletContext<Session>();
@@ -145,21 +145,24 @@ export default function ProxyServicesPage() {
   const awaitingInitialReady = useRef(!connected);
   const [adding, setAdding] = useState(false);
   const [relayDraftTarget, setRelayDraftTarget] = useState<ServiceRow | null>(null);
-  const [relayReview, setRelayReview] = useState<RelayRoute | null>(null);
+  const [relayReview, setRelayReview] = useState<RelaySummary | null>(null);
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [connectionNode, setConnectionNode] = useState('');
   const [connectionEngine, setConnectionEngine] = useState('');
-  const [connectionRelays, setConnectionRelays] = useState<RelayRoute[]>([]);
+  const [connectionRelays, setConnectionRelays] = useState<RelaySummary[]>([]);
   const [revealing, setRevealing] = useState(false);
   const [retrying, setRetrying] = useState(false);
 
   const focusRef = useRef<HTMLElement | null>(null);
   const connectionFocus = useRef<HTMLElement | null>(null);
   const connectionRequest = useRef(0);
+  const listRequest = useRef<AbortController | null>(null);
+  const linkRequest = useRef<AbortController | null>(null);
 
   useEffect(
     () => () => {
       connectionRequest.current++;
+      linkRequest.current?.abort();
     },
     [],
   );
@@ -167,6 +170,7 @@ export default function ProxyServicesPage() {
   useEffect(() => {
     void reload;
     const controller = new AbortController();
+    listRequest.current = controller;
     setLoading(true);
     report('');
     listProxyServices(
@@ -211,6 +215,7 @@ export default function ProxyServicesPage() {
 
   useServerEvent(
     (event) => {
+      if (event.type === 'disconnected') awaitingInitialReady.current = false;
       // BrowserSocket sends queued reads after the initial subscription is ready.
       if (event.type === 'ready' && awaitingInitialReady.current) {
         awaitingInitialReady.current = false;
@@ -218,9 +223,23 @@ export default function ProxyServicesPage() {
       }
       if (
         event.type === 'ready' ||
+        event.type === 'disconnected' ||
         (event.type === 'change' && ['engines', 'recovery'].includes(event.change.kind))
       ) {
+        if (event.type !== 'change') {
+          listRequest.current?.abort();
+          linkRequest.current?.abort();
+          connectionRequest.current++;
+          setRevealing(false);
+          setConnectionRelays([]);
+          setConnections(null);
+          setRelayReview(null);
+          setRelayDraftTarget(null);
+          setData(null);
+          setLoading(event.type !== 'disconnected');
+        }
         if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
+        if (event.type === 'disconnected') return;
         reloadTimerRef.current = setTimeout(() => {
           reloadTimerRef.current = null;
           setReload((v) => v + 1);
@@ -237,6 +256,9 @@ export default function ProxyServicesPage() {
 
   async function reveal(row: ServiceRow) {
     const request = ++connectionRequest.current;
+    linkRequest.current?.abort();
+    const controller = new AbortController();
+    linkRequest.current = controller;
     if (row.service.shared_users) {
       setRevealing(false);
       openInspector(row, 'grants');
@@ -247,11 +269,16 @@ export default function ProxyServicesPage() {
     setRevealing(true);
     report('');
     try {
-      const result = await engineConnections(row.engine.id, session);
+      const [result, routes] = await Promise.all([
+        engineConnections(row.engine.id, session),
+        row.relay_summary.total
+          ? listAllRelays(row.engine.id, row.service.id, controller.signal)
+          : [],
+      ]);
       if (request !== connectionRequest.current) return;
       setConnectionNode(row.node.id);
       setConnectionEngine(row.engine.id);
-      setConnectionRelays(row.relays);
+      setConnectionRelays(routes);
       setConnections(result.filter((item) => item.service_id === row.service.id));
     } catch (error) {
       if (request === connectionRequest.current)
@@ -584,9 +611,7 @@ export default function ProxyServicesPage() {
                 row.engine.desired_revision !== row.engine.observed_revision
                   ? `r${row.engine.observed_revision}→r${row.engine.desired_revision}`
                   : `r${row.engine.observed_revision}`;
-              const relaySummary = row.relays.length
-                ? summarizeServiceRelays(row.relays, row.engine.id, row.service.id)
-                : null;
+              const relaySummary = row.relay_summary.total ? row.relay_summary : null;
               const relayTone: BadgeTone = relaySummary
                 ? relaySummary.attention > 0
                   ? 'danger'
@@ -596,10 +621,7 @@ export default function ProxyServicesPage() {
                       ? 'success'
                       : 'neutral'
                 : 'neutral';
-              const role =
-                row.relays.length === 1
-                  ? landingRole(row.relays[0], row.engine.id, row.service.id)
-                  : undefined;
+              const role = relaySummary?.role;
               const relayStatusText = role
                 ? landingLabels[role]
                 : relaySummary

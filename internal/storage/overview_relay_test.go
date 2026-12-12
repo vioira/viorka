@@ -26,11 +26,11 @@ func TestOverviewRelayGrantScope(t *testing.T) {
 	}
 	assertScope := func(actor string, count int, cleanupOnly, readProbe bool) {
 		t.Helper()
-		routes, _, err := s.RelayRoutes(ctx, actor, "", "", "", 0, 50)
+		routes, _, err := relayPageForTest(s, t, actor, "", "", "", 0, 50)
 		if err != nil || len(routes) != count {
 			t.Fatalf("%s relay list: %+v, %v", actor, routes, err)
 		}
-		if count != 0 && (routes[0].CleanupOnly != cleanupOnly || (routes[0].PublicProbe != nil) != readProbe) {
+		if count != 0 && (routes[0].CleanupOnly != cleanupOnly || (routes[0].PublicState != "") != readProbe) {
 			t.Fatalf("%s relay detail does not match access: %+v", actor, routes[0])
 		}
 		out, err := s.Overview(ctx, actor)

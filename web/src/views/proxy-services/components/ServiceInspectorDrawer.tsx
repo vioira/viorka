@@ -3,7 +3,7 @@ import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import { engineSyncError } from '@/api/engines';
 import { isPlainProxy, isQuicProtocol } from '@/api/protocol-presets';
-import type { RelayRoute } from '@/api/relays';
+import type { RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
@@ -62,7 +62,7 @@ export default function ServiceInspectorDrawer({
   onRetrySync: (row: ServiceRow) => void;
   onManageNodeEngine: (row: ServiceRow) => void;
   onAddRelay: (row: ServiceRow) => void;
-  onPublishRelay: (route: RelayRoute) => void;
+  onPublishRelay: (route: RelaySummary) => void;
   onGrantsChanged: () => void;
   returnFocus: () => void;
 }) {
@@ -112,7 +112,7 @@ export default function ServiceInspectorDrawer({
         footer={
           row ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              {row.engine.name !== 'realm' && row.relays.length > 0 ? (
+              {row.engine.name !== 'realm' && row.relay_summary.total > 0 ? (
                 <Link
                   to={`/proxy/relays?filterLanding=${encodeURIComponent(row.id)}`}
                   className="inline-flex items-center gap-1 text-(length:--text-xs) font-medium text-accent hover:underline"
@@ -215,7 +215,6 @@ export default function ServiceInspectorDrawer({
                     service={row.service.id}
                     canManage={canManage}
                     published={row.relay_eligible}
-                    initialRoutes={row.relays}
                     onAddRelay={() => onAddRelay(row)}
                     onPublishRelay={onPublishRelay}
                   />

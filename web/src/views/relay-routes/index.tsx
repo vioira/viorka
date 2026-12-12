@@ -1,8 +1,14 @@
 import { ArrowRight, Eye, ListFilter, Plus, RefreshCw, Send } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
-import { landingLabels, landingRole, type RelayRoute, relayPaths } from '@/api/relays';
+import {
+  landingLabels,
+  landingRole,
+  type RelayRoute,
+  type RelaySummary,
+  relayPaths,
+} from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
@@ -20,8 +26,6 @@ import Pagination from '@/components/pagination';
 import {
   endpointText,
   isNatMapped,
-  isRelayAttention,
-  isRelayPending,
   needsRelayPublication,
   nodeEnginePath,
   proxyServicePath,
@@ -36,7 +40,7 @@ import { useUrlPage } from '@/hooks/use-url-page';
 import RelayDiagnostics from './components/RelayDiagnostics';
 import RelayDraftDrawer from './components/RelayDraftDrawer';
 import RelayPublishDialog from './components/RelayPublishDialog';
-import { useRelays } from './components/use-relays';
+import { useRelayDetail, useRelays } from './components/use-relays';
 
 type RelaySort = 'attention' | 'name';
 
@@ -53,19 +57,16 @@ const stepShortLabel: Record<'apply' | 'dial' | 'public', string> = {
   public: '公网',
 };
 
-function relayPriority(route: RelayRoute): number {
-  if (isRelayAttention(route)) return 0;
-  if (isRelayPending(route)) return 1;
-  if (route.reason === 'available' && route.online && !route.public_stale) return 2;
-  return 3;
+export default function RelayRoutesPage() {
+  const { user } = useOutletContext<Session>();
+  return <RelayWorkspace key={`${user.id}/${user.role}`} />;
 }
 
-export default function RelayRoutesPage() {
+function RelayWorkspace() {
   const session = useOutletContext<Session>();
   const canManage = session.user.role !== 'viewer';
   const [params, setParams] = useSearchParams();
   const { pageIndex, pageSize, write } = useUrlPage(50, 50);
-  const { data, busy, reload } = useRelays();
 
   const lens = queryChoice(params.get('status'), 'all', ['available', 'pending', 'attention']);
   const query = params.get('q') ?? '';
@@ -89,7 +90,7 @@ export default function RelayRoutesPage() {
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
   const [editRoute, setEditRoute] = useState<RelayRoute | null>(null);
-  const [reviewRoute, setReviewRoute] = useState<RelayRoute | null>(null);
+  const [reviewRoute, setReviewRoute] = useState<RelaySummary | null>(null);
 
   const createTrigger = useRef<HTMLButtonElement | null>(null);
   const focusRef = useRef<HTMLElement | null>(null);
@@ -110,98 +111,34 @@ export default function RelayRoutesPage() {
     canManage &&
     (params.get('create') === '1' || Boolean(preselectLandingEngine && preselectLandingService));
 
-  const allRoutes = data?.items ?? [];
-
-  const counts = useMemo(
-    () => ({
-      all: allRoutes.length,
-      available: allRoutes.filter((r) => r.reason === 'available' && r.online && !r.public_stale)
-        .length,
-      pending: allRoutes.filter(isRelayPending).length,
-      attention: allRoutes.filter(isRelayAttention).length,
-    }),
-    [allRoutes],
+  const {
+    data,
+    busy,
+    reload: reloadList,
+  } = useRelays(
+    {
+      pageIndex,
+      pageSize,
+      sort,
+      q: query.trim() || undefined,
+      status: lens === 'all' ? undefined : lens,
+      entry_node: entryFilter === 'all' ? undefined : entryFilter,
+      landing: landingFilter === 'all' ? undefined : landingFilter,
+    },
+    true,
+    () => {
+      setReviewRoute(null);
+      setEditRoute(null);
+    },
   );
-
-  const entryOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of allRoutes) {
-      if (r.entry_node && !map.has(r.entry_node))
-        map.set(r.entry_node, r.entry_name || r.entry_node);
-    }
-    return [
-      { value: 'all', label: '全部入口节点' },
-      ...Array.from(map.entries()).map(([value, label]) => ({ value, label })),
-    ];
-  }, [allRoutes]);
-
-  const landingOptions = useMemo(() => {
-    const map = new Map<string, string>();
-    for (const r of allRoutes) {
-      if (r.cleanup_only) continue;
-      for (const path of relayPaths(r)) {
-        const key = `${path.landing_engine_id}/${path.landing_service_id}`;
-        if (!map.has(key)) map.set(key, path.landing_name || path.landing_service_id);
-      }
-    }
-    return [
-      { value: 'all', label: '全部落地服务' },
-      ...Array.from(map.entries()).map(([value, label]) => ({ value, label })),
-    ];
-  }, [allRoutes]);
-
-  const search = query.trim().toLocaleLowerCase();
-  const visibleRoutes = useMemo(() => {
-    const filtered = allRoutes.filter((r) => {
-      const [engine, service] = landingFilter.split('/');
-      const notServing = landingFilter !== 'all' && landingRole(r, engine, service) !== 'serving';
-      if (lens === 'available' && notServing) return false;
-      if (lens === 'available' && !(r.reason === 'available' && r.online && !r.public_stale))
-        return false;
-      if (lens === 'pending' && !notServing && !isRelayPending(r)) return false;
-      if (lens === 'attention' && !isRelayAttention(r)) return false;
-      if (entryFilter !== 'all' && r.entry_node !== entryFilter) return false;
-      if (
-        landingFilter !== 'all' &&
-        !relayPaths(r).some(
-          (p) => `${p.landing_engine_id}/${p.landing_service_id}` === landingFilter,
-        )
-      ) {
-        return false;
-      }
-      if (
-        search &&
-        ![
-          r.draft.name,
-          r.entry_name,
-          r.draft.landing_name,
-          endpointText(r.draft.public),
-          endpointText(r.draft.dial),
-          r.id,
-        ]
-          .join(' ')
-          .toLocaleLowerCase()
-          .includes(search)
-      ) {
-        return false;
-      }
-      return true;
-    });
-
-    return [...filtered].sort((a, b) => {
-      if (sort === 'attention') {
-        const diff = relayPriority(a) - relayPriority(b);
-        if (diff !== 0) return diff;
-      }
-      return a.draft.name.localeCompare(b.draft.name, 'zh-CN');
-    });
-  }, [allRoutes, lens, entryFilter, landingFilter, search, sort]);
-
-  const selectedRoute = useMemo(
-    () => (selectedRouteId ? (allRoutes.find((r) => r.id === selectedRouteId) ?? null) : null),
-    [allRoutes, selectedRouteId],
-  );
-
+  const { data: selectedRoute, reload: reloadDetail } = useRelayDetail(selectedRouteId);
+  async function reload() {
+    await Promise.all([reloadList(), reloadDetail()]);
+  }
+  const visibleRoutes = data?.items ?? [];
+  const counts = data?.counts ?? { all: 0, available: 0, pending: 0, attention: 0 };
+  const entryOptions = [{ value: 'all', label: '全部入口节点' }, ...(data?.entries ?? [])];
+  const landingOptions = [{ value: 'all', label: '全部落地服务' }, ...(data?.landings ?? [])];
   const hasActiveFilter =
     lens !== 'all' || Boolean(query) || entryFilter !== 'all' || landingFilter !== 'all';
   const mobileFilterCount =
@@ -412,9 +349,9 @@ export default function RelayRoutesPage() {
               headingLevel={3}
               compact
               variant={hasActiveFilter ? 'no-results' : 'unconfigured'}
-              title={allRoutes.length > 0 ? '没有匹配的中转线路' : '暂无中转线路'}
+              title={counts.all > 0 ? '没有匹配的中转线路' : '暂无中转线路'}
               description={
-                !hasActiveFilter && allRoutes.length === 0
+                !hasActiveFilter && counts.all === 0
                   ? '将入口 Realm 节点与已运行的落地代理服务绑定，经过公网验证后即可供订阅选择。'
                   : undefined
               }
@@ -435,7 +372,7 @@ export default function RelayRoutesPage() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {visibleRoutes.slice((pageIndex - 1) * pageSize, pageIndex * pageSize).map((r) => {
+            {visibleRoutes.map((r) => {
               const [engine, service] = landingFilter.split('/');
               const selectedRole =
                 landingFilter === 'all' ? undefined : landingRole(r, engine, service);
@@ -457,7 +394,7 @@ export default function RelayRoutesPage() {
                 !r.cleanup_only &&
                 r.reason !== 'landing_changed' &&
                 needsRelayPublication(r) &&
-                Boolean(r.publish_base);
+                r.can_publish;
 
               return (
                 <article
@@ -643,7 +580,7 @@ export default function RelayRoutesPage() {
           label="中转线路分页"
           page={pageIndex}
           pageSize={pageSize}
-          total={visibleRoutes.length}
+          total={data.total}
           busy={busy}
           maxPageSize={50}
           onPageChange={(index) => write(index)}
@@ -652,6 +589,7 @@ export default function RelayRoutesPage() {
       )}
 
       <RelayDiagnostics
+        key={selectedRoute?.id ?? 'closed'}
         route={editRoute ? null : selectedRoute}
         onClose={closeRoute}
         onChange={reload}
@@ -681,7 +619,7 @@ export default function RelayRoutesPage() {
             setEditRoute(null);
             if (shouldReview && needsRelayPublication(saved)) setReviewRoute(saved);
             openRoute(saved.id, true);
-            void reload();
+            void reloadList();
           }}
           onClose={() => {
             setEditRoute(null);
@@ -697,7 +635,7 @@ export default function RelayRoutesPage() {
           onClose={() => setReviewRoute(null)}
           onSubmitted={() => {
             setReviewRoute(null);
-            void reload();
+            void reloadList();
           }}
         />
       )}

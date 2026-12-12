@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"slices"
+	"strings"
 
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
@@ -43,7 +44,7 @@ func (d *relayDiagnostic) dest() []any {
 }
 
 // A reader belongs to one actor and one transaction. Only list readers
-// populate the maps, bounded by a chunk of visible route IDs. Single-route
+// cache entry and landing evidence, with probes bounded to each chunk. Single-route
 // operations and subscription exports still perform their own grant checks.
 type relayReader struct {
 	store    *Store
@@ -149,12 +150,11 @@ func (read *relayReader) loadProbes(ctx context.Context, args []any) error {
    FROM relay_probe_tasks p JOIN tasks t ON t.id=p.task_id
    WHERE p.route_id=x.route_id AND p.revision=x.revision AND `+relayProbeEvidence+`
    ORDER BY t.created_at DESC,t.id DESC LIMIT 1),''),
- coalesce(last_task.id,''),coalesce(last_task.state,''),coalesce(last_task.updated_at,''),
+ last_task.id IS NOT NULL,
  coalesce(json_extract(last_task.result_json,'$.engine.relay_probe.listen'),''),
  coalesce(json_extract(last_task.result_json,'$.engine.relay_probe.dial'),''),
- coalesce(json_extract(last_task.result_json,'$.error_code'),last_task.last_error,''),
- coalesce(q.check_id,''),coalesce(q.revision,0),coalesce(q.host,''),coalesce(q.port,0),coalesce(q.state,''),
- coalesce(q.source,''),coalesce(q.detail,''),coalesce(q.checked_at,''),coalesce(q.address,'')
+ coalesce(q.revision,0),coalesce(q.host,''),coalesce(q.port,0),coalesce(q.state,''),
+ coalesce(q.checked_at,''),coalesce(q.address,'')
  FROM relay_routes r JOIN relay_publications x ON x.route_id=r.id AND x.revision IN (r.target_revision,r.confirmed_revision)
  LEFT JOIN relay_public_probes q ON q.route_id=x.route_id AND q.revision=x.revision AND q.epoch=r.verify_after
  LEFT JOIN tasks last_task ON last_task.id=(
@@ -170,12 +170,13 @@ func (read *relayReader) loadProbes(ctx context.Context, args []any) error {
 		var v relayProbeRead
 		var p proxy.RelayProbeSummary
 		var q proxy.RelayPublicProbe
-		if err = rows.Scan(&key.id, &key.revision, &v.lastCode, &p.TaskID, &p.State, &p.At, &p.Listen,
-			&p.Dial, &p.ErrorCode, &q.ID, &q.Revision, &q.Endpoint.Host, &q.Endpoint.Port, &q.State,
-			&q.Source, &q.Detail, &q.At, &q.Address); err != nil {
+		var hasProbe bool
+		if err = rows.Scan(&key.id, &key.revision, &v.lastCode, &hasProbe, &p.Listen,
+			&p.Dial, &q.Revision, &q.Endpoint.Host, &q.Endpoint.Port, &q.State,
+			&q.At, &q.Address); err != nil {
 			return err
 		}
-		if p.TaskID != "" {
+		if hasProbe {
 			v.summary = &p
 		}
 		if q.Revision != 0 {
@@ -188,72 +189,153 @@ func (read *relayReader) loadProbes(ctx context.Context, args []any) error {
 
 const relayReadBatchSize = 64
 
-// Visit unique routes in index order. Stream results to avoid retaining a
-// second list of full diagnostics on highly connected services.
-func (s *Store) visitRelayPageTx(ctx context.Context, tx *sql.Tx, actor string, ids []string, visit func(proxy.RelayRoute)) error {
-	for batch := range slices.Chunk(ids, relayReadBatchSize) {
-		read := relayReader{store: s, tx: tx, actor: actor,
-			entries: map[string]*relayEntryRead{}, landings: map[relayLandingKey]relayPath{}, probes: map[relayRevision]relayProbeRead{}}
-		records, err := read.loadRoutes(ctx, batch)
+// Summary reads share the distribution verdict with diagnostics but never
+// hydrate the Realm draft, publish review, sibling names or probe details.
+// Read the minimum task and publication evidence needed to verify serving.
+// The landing predicate is a prefilter: a prior target may have rolled back,
+// so its membership must still be checked against the resolved path.
+func (read *relayReader) summaries(ctx context.Context, where string, args []any, visit func(proxy.RelaySummary)) (int, string, error) {
+	rows, err := read.tx.QueryContext(ctx, `SELECT r.id,n.id,n.name,n.state='online',r.draft_json,r.target_revision,e.observed_revision,r.stopped_at,
+ coalesce(p.operation,''),coalesce(t.state,''),coalesce(t.updated_at,''),
+ coalesce(p.path_json,''),coalesce(p.landing_confirmation,''),e.status,coalesce(et.sync_error,''),
+ coalesce(json_extract(t.result_json,'$.engine.status'),''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),
+ r.confirmed_revision,e.last_absent_revision,r.quota_apply_revision,r.quota_drain_user_id IS NOT NULL,
+ ((r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND n.relay_admission_capable=0),
+ EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id),
+ EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched'),
+ (u.role='admin' OR (u.role='operator' AND entry_grant.can_manage=1)),
+ NOT EXISTS(SELECT 1 FROM engine_operations a WHERE a.engine_id=e.id AND a.active=1)
+ AND (coalesce(et.revision,0)<=e.observed_revision OR coalesce(et.sync_error,'')!=''),
+ (p.route_id IS NULL OR EXISTS(SELECT 1 FROM engines pub WHERE pub.id=json_extract(p.path_json,'$.landing_engine_id')))
+ AND (r.confirmed_revision=0 OR r.confirmed_revision>=r.target_revision OR coalesce(t.state,'')!='failed'
+ OR EXISTS(SELECT 1 FROM engines prev WHERE prev.id=json_extract(prior_path.path_json,'$.landing_engine_id'))),
+ `+relayReadLanding+relayReadFrom+relayDiagnosticJoins+`
+ WHERE r.deleted=0 AND u.role!='member' AND `+relayReadAccess+where+` ORDER BY r.id LIMIT ?`, append(append([]any{read.actor}, args...), relayReadBatchSize)...)
+	if err != nil {
+		return 0, "", err
+	}
+	defer rows.Close()
+	type record struct {
+		relayDiagnostic
+		publishable bool
+	}
+	var records []record
+	var published []any
+	last := ""
+	for rows.Next() {
+		var d record
+		r := &d.route
+		var present bool
+		if err = rows.Scan(&r.ID, &r.EntryNode, &r.EntryName, &r.Online, &d.draftRaw, &r.TargetRevision, &r.ObservedRevision, &r.StoppedAt,
+			&d.operation, &r.TaskState, &r.TaskAt, &d.pathRaw, &d.confirmation, &d.status, &d.syncError, &d.reportedStatus, &r.ErrorCode,
+			&d.confirmed, &d.absent, &d.quotaRevision, &d.detached, &d.admissionUnavailable, &d.savedBlock, &d.isolated,
+			&r.CanManage, &d.publishable, &present, &d.landingAllowed); err != nil {
+			return 0, "", err
+		}
+		if d.landingAllowed && !present {
+			return 0, "", sql.ErrNoRows
+		}
+		if d.landingAllowed && d.pathRaw != "" {
+			published = append(published, r.ID)
+		}
+		records = append(records, d)
+		last = r.ID
+	}
+	if err = rows.Err(); err != nil {
+		return 0, "", err
+	}
+	read.probes = map[relayRevision]relayProbeRead{}
+	if err = read.loadProbes(ctx, published); err != nil {
+		return 0, "", err
+	}
+	for i := range records {
+		d := &records[i]
+		r, _, err := read.resolve(ctx, &d.relayDiagnostic, false, false)
+		if err != nil {
+			return 0, "", err
+		}
+		visit(relayCard(r, d.publishable))
+	}
+	return len(records), last, nil
+}
+
+func relayCard(r proxy.RelayRoute, publishable bool) proxy.RelaySummary {
+	path := func(p *proxy.RelayPath) *proxy.RelayPathSummary {
+		if p == nil {
+			return nil
+		}
+		return &proxy.RelayPathSummary{EngineID: p.EngineID, Name: p.Name, Version: p.Version, Public: p.Public, Listen: p.Listen, Dial: p.Dial,
+			LandingEngineID: p.LandingEngineID, LandingServiceID: p.LandingServiceID, LandingName: p.LandingName, LandingProtocol: p.LandingProtocol}
+	}
+	out := proxy.RelaySummary{ID: r.ID, EntryNode: r.EntryNode, EntryName: r.EntryName, Draft: *path(&r.Draft), Published: path(r.Published), ServingPath: path(r.ServingPath),
+		ServingRevision: r.ServingRevision, TargetRevision: r.TargetRevision, ObservedRevision: r.ObservedRevision, Online: r.Online,
+		PublicStale: r.PublicStale, AppliedRunning: r.AppliedRunning, TaskState: r.TaskState, StoppedAt: r.StoppedAt, RemovedAt: r.RemovedAt,
+		Reason: r.Reason, CanManage: r.CanManage, CleanupOnly: r.CleanupOnly, CanPublish: r.CanManage && !r.CleanupOnly && publishable, CredentialPending: r.CredentialReview != nil}
+	if r.PublicProbe != nil {
+		out.PublicState = r.PublicProbe.State
+	}
+	if r.Probe != nil {
+		out.ListenState = r.Probe.Listen
+		out.DialState = r.Probe.Dial
+	}
+	return out
+}
+
+func (s *Store) summaryReader(tx *sql.Tx, actor string) *relayReader {
+	return &relayReader{store: s, tx: tx, actor: actor, entries: map[string]*relayEntryRead{}, landings: map[relayLandingKey]relayPath{}}
+}
+
+func (s *Store) visitRelayIDs(ctx context.Context, tx *sql.Tx, actor string, ids []string, visit func(proxy.RelaySummary)) error {
+	read := s.summaryReader(tx, actor)
+	for chunk := range slices.Chunk(ids, relayReadBatchSize) {
+		args := make([]any, len(chunk))
+		for i, id := range chunk {
+			args[i] = id
+		}
+		n, _, err := read.summaries(ctx, " AND r.id IN ("+placeholders(len(args))+")", args, visit)
 		if err != nil {
 			return err
 		}
-		var published []any
-		for i := range records {
-			d := &records[i]
-			if d.landingAllowed && d.pathRaw != "" {
-				published = append(published, d.route.ID)
-			}
-		}
-		if err = read.loadProbes(ctx, published); err != nil {
-			return err
-		}
-		for i := range records {
-			route, _, err := read.resolve(ctx, &records[i], false, false)
-			if err != nil {
-				return err
-			}
-			route.Landings = relayLandings(route)
-			visit(route)
+		if n != len(chunk) {
+			return proxy.ErrForbidden
 		}
 	}
 	return nil
 }
 
-func (read *relayReader) loadRoutes(ctx context.Context, ids []string) ([]relayDiagnostic, error) {
-	args := []any{read.actor}
-	for _, id := range ids {
-		args = append(args, id)
+func (read *relayReader) visitScope(ctx context.Context, q proxy.RelayListQuery, visit func(proxy.RelaySummary)) error {
+	where := ""
+	var args []any
+	if q.EntryEngine != "" {
+		where += " AND r.engine_id=?"
+		args = append(args, q.EntryEngine)
 	}
-	rows, err := read.tx.QueryContext(ctx, `SELECT `+relayDiagnosticColumns+`,
- (u.role='admin' OR (u.role='operator' AND entry_grant.can_manage=1)),
- (p.route_id IS NULL OR EXISTS(SELECT 1 FROM engines pub WHERE pub.id=json_extract(p.path_json,'$.landing_engine_id')))
- AND (r.confirmed_revision=0 OR r.confirmed_revision>=r.target_revision OR coalesce(t.state,'')!='failed'
- OR EXISTS(SELECT 1 FROM engines prev WHERE prev.id=json_extract(prior_path.path_json,'$.landing_engine_id'))),
- `+relayReadLanding+
-		relayReadFrom+relayDiagnosticJoins+`
- WHERE r.deleted=0 AND u.role!='member' AND r.id IN (`+placeholders(len(ids))+`) AND `+relayReadAccess+` ORDER BY r.id`, args...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	records := make([]relayDiagnostic, 0, len(ids))
-	for rows.Next() {
-		var d relayDiagnostic
-		var landingsPresent bool
-		if err = rows.Scan(append(d.dest(), &d.route.CanManage, &landingsPresent, &d.landingAllowed)...); err != nil {
-			return nil, err
+	if q.LandingEngine != "" || q.Service != "" {
+		var paths []string
+		for _, alias := range []string{"r", "p", "prior_path"} {
+			var cond []string
+			for i, value := range []string{q.LandingEngine, q.Service} {
+				if value == "" {
+					continue
+				}
+				key := []string{"landing_engine_id", "landing_service_id"}[i]
+				field := "r." + key
+				if alias != "r" {
+					field = "json_extract(" + alias + ".path_json,'$." + key + "')"
+				}
+				cond = append(cond, field+"=?")
+				args = append(args, value)
+			}
+			paths = append(paths, "("+strings.Join(cond, " AND ")+")")
 		}
-		if d.landingAllowed && !landingsPresent {
-			return nil, sql.ErrNoRows
+		where += " AND (" + strings.Join(paths, " OR ") + ") AND " + relayReadLanding
+	}
+	last := ""
+	for {
+		n, next, err := read.summaries(ctx, where+" AND r.id>?", append(args, last), visit)
+		if err != nil || n < relayReadBatchSize {
+			return err
 		}
-		records = append(records, d)
+		last = next
 	}
-	if err = rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(records) != len(ids) {
-		return nil, proxy.ErrForbidden
-	}
-	return records, nil
 }
