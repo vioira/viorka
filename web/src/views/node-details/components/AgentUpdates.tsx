@@ -1,4 +1,4 @@
-import { ArrowUpRight, Download, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, Download } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
@@ -15,6 +15,7 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Switch } from '@/components/arc/switch/switch';
+import { RefreshButton } from '@/components/refresh-button';
 import { builtInGitHubProxy, GitHubProxyFields } from '@/components/registration/GitHubProxyFields';
 import { normalizeGitHubProxy } from '@/components/registration/install-script';
 import { useServerEvent } from '@/hooks/realtime';
@@ -158,10 +159,7 @@ export function AgentUpdates({
         >
           Agent 版本与更新
         </h2>
-        <Button type="button" variant="ghost" size="sm" onClick={() => void reload()}>
-          <RefreshCw size={14} aria-hidden="true" />
-          刷新状态
-        </Button>
+        <RefreshButton label="刷新状态" variant="ghost" size="sm" onClick={() => void reload()} />
       </div>
 
       <div className="divide-y-[1px] divide-border rounded-(--radius-surface) border-[1px] border-border bg-surface">

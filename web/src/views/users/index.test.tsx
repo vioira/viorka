@@ -115,7 +115,8 @@ describe('UsersPage', () => {
     expect(html).toContain('全部成员');
     expect(html).toContain('待接受邀请');
     expect(html).toContain('搜索用户名或邮箱');
-    expect(html).toContain('刷新列表');
+    expect(html).toContain('aria-label="刷新列表"');
+    expect(html).not.toContain('>刷新列表<');
     expect(html).toContain('邀请用户');
     expect(html).toContain('成员');
     expect(html).toContain('角色');

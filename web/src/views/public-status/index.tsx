@@ -66,6 +66,7 @@ function CopyStatusLinkButton() {
     <Button
       variant="secondary"
       aria-label={state === 'copied' ? '已复制节点链接' : '复制当前节点链接'}
+      className="size-(--control-height-md)! px-0! sm:w-auto! sm:px-3.5!"
       onClick={async () => {
         const ok = await copy(window.location.href);
         toast({
@@ -82,6 +83,32 @@ function CopyStatusLinkButton() {
       )}
       <span className="sr-only sm:not-sr-only">{state === 'copied' ? '已复制' : '复制链接'}</span>
     </Button>
+  );
+}
+
+function StreamStatusIndicator({ live, connected }: { live: boolean; connected: boolean }) {
+  const label = live ? (connected ? '实时推送已连接' : '实时推送未连接') : '静态快照';
+  const active = live && connected;
+
+  return (
+    <>
+      <Tooltip content={label} openOnClick>
+        <button
+          type="button"
+          aria-label={label}
+          title={label}
+          className="inline-flex size-6 shrink-0 items-center justify-center rounded-full sm:hidden"
+        >
+          <span
+            aria-hidden="true"
+            className={`size-2 rounded-full ${active ? 'bg-success' : 'bg-text-muted'}`}
+          />
+        </button>
+      </Tooltip>
+      <Badge tone={active ? 'success' : 'neutral'} dot className="hidden! sm:inline-flex!">
+        {label}
+      </Badge>
+    </>
   );
 }
 
@@ -281,126 +308,30 @@ function StatusView({ nodeId }: { nodeId?: string }) {
 
   return (
     <main
-      className={`mx-auto min-h-screen ${nodeId ? 'max-w-[88rem]' : 'max-w-[112rem]'} space-y-5 bg-background px-3 py-4 text-foreground sm:px-6 sm:py-6 lg:px-8`}
+      className={`mx-auto min-h-screen ${nodeId ? 'max-w-[88rem]' : 'max-w-[112rem]'} space-y-4 bg-background px-3 py-4 text-foreground sm:space-y-5 sm:px-6 sm:py-6 lg:px-8`}
     >
       <header className="space-y-3">
-        {nodeId && (
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+        {nodeId ? (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
               <Link
                 to={backTo}
-                className="inline-flex min-h-(--control-height-md) items-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-foreground"
+                aria-label="返回全部节点"
+                className="order-1 inline-flex min-h-(--control-height-md) shrink-0 items-center justify-center gap-1.5 rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-150 hover:bg-surface-muted hover:text-foreground max-[399px]:size-(--control-height-md) max-[399px]:px-0"
               >
                 <ArrowLeft size={15} aria-hidden="true" />
-                <span>全部节点</span>
+                <span className="max-[399px]:sr-only">全部节点</span>
               </Link>
-              {page && selected && <PublicNodeSwitcher key={selected.id} current={selected} />}
-            </div>
 
-            <div className="flex flex-wrap items-center gap-2">
-              {page && (
-                <Badge tone={page.live && streamConnected ? 'success' : 'neutral'} dot>
-                  {page.live ? (streamConnected ? '实时推送已连接' : '实时推送未连接') : '静态快照'}
-                </Badge>
+              {page && selected && (
+                <div className="order-3 w-full min-w-0 sm:order-2 sm:mr-auto sm:w-auto">
+                  <PublicNodeSwitcher key={selected.id} current={selected} />
+                </div>
               )}
-              {selected && <CopyStatusLinkButton />}
-              <AppearanceSwitch />
-              <RefreshStatusButton loading={loading} onClick={() => setGeneration((v) => v + 1)} />
-              <PanelEntryLink />
-            </div>
-          </div>
-        )}
 
-        <div
-          className={`flex flex-wrap justify-between gap-3 ${nodeId ? 'items-start' : 'items-center'}`}
-        >
-          <div className="min-w-0 space-y-2">
-            <div className="flex min-w-0 flex-wrap items-center gap-2.5">
-              {nodeId ? (
-                selected && <CountryFlag code={selected.country} standalone />
-              ) : (
-                <img
-                  src="/image/viorka.svg"
-                  alt=""
-                  width={28}
-                  height={28}
-                  className="size-7 shrink-0"
-                />
-              )}
-              <h1 className="min-w-0 wrap-anywhere font-title text-(length:--text-2xl) font-medium tracking-tight">
-                {nodeId ? (selected?.alias ?? '节点详情') : pageTitle}
-              </h1>
-              {selected && (
-                <Badge tone={selected.online ? 'success' : 'danger'} dot>
-                  {selected.online ? '在线' : '离线'}
-                </Badge>
-              )}
-            </div>
-
-            {selected && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                <Badge tone="neutral" outline>
-                  {statusRegion(selected)}
-                </Badge>
-                {selected.kind && (
-                  <Badge tone="neutral" outline>
-                    {statusNodeKind(selected.kind)}
-                  </Badge>
-                )}
-                {selected.ipv4 && (
-                  <Badge
-                    tone="success"
-                    outline
-                    size="sm"
-                    title={selected.ip_at ? stamp(selected.ip_at) : undefined}
-                  >
-                    IPv4
-                  </Badge>
-                )}
-                {selected.ipv6 && (
-                  <Badge
-                    tone="success"
-                    outline
-                    size="sm"
-                    title={selected.ip_at ? stamp(selected.ip_at) : undefined}
-                  >
-                    IPv6
-                  </Badge>
-                )}
-                <Badge tone="neutral" outline>
-                  <span className="inline-flex items-center gap-1.5">
-                    <NodeOSLabel os={selected.os} />
-                    {selected.arch && <span>({selected.arch})</span>}
-                  </span>
-                </Badge>
-                {selected.group && (
-                  <Badge className="max-w-full" title={selected.group}>
-                    {selected.group}
-                  </Badge>
-                )}
-                {uniqueTags.map((label) => (
-                  <Badge key={label} outline className="max-w-full" title={label}>
-                    <span className="whitespace-normal wrap-anywhere">{label}</span>
-                  </Badge>
-                ))}
-              </div>
-            )}
-          </div>
-
-          {selected ? (
-            <SampleFreshnessPopover node={selected} now={now} />
-          ) : (
-            !nodeId && (
-              <div className="flex flex-wrap items-center gap-2">
-                {page && (
-                  <Badge tone={page.live && streamConnected ? 'success' : 'neutral'} dot>
-                    {page.live
-                      ? streamConnected
-                        ? '实时推送已连接'
-                        : '实时推送未连接'
-                      : '静态快照'}
-                  </Badge>
-                )}
+              <div className="order-2 flex shrink-0 items-center gap-2 sm:order-3">
+                {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
+                {selected && <CopyStatusLinkButton />}
                 <AppearanceSwitch />
                 <RefreshStatusButton
                   loading={loading}
@@ -408,9 +339,98 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                 />
                 <PanelEntryLink />
               </div>
-            )
-          )}
-        </div>
+            </div>
+
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 space-y-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+                  {selected && <CountryFlag code={selected.country} standalone />}
+                  <h1 className="min-w-0 wrap-anywhere font-title text-(length:--text-xl) font-medium tracking-tight sm:text-(length:--text-2xl)">
+                    {selected?.alias ?? '节点详情'}
+                  </h1>
+                  {selected && (
+                    <Badge tone={selected.online ? 'success' : 'danger'} dot>
+                      {selected.online ? '在线' : '离线'}
+                    </Badge>
+                  )}
+                </div>
+
+                {selected && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge tone="neutral" outline>
+                      {statusRegion(selected)}
+                    </Badge>
+                    {selected.kind && (
+                      <Badge tone="neutral" outline>
+                        {statusNodeKind(selected.kind)}
+                      </Badge>
+                    )}
+                    {selected.ipv4 && (
+                      <Badge
+                        tone="success"
+                        outline
+                        size="sm"
+                        title={selected.ip_at ? stamp(selected.ip_at) : undefined}
+                      >
+                        IPv4
+                      </Badge>
+                    )}
+                    {selected.ipv6 && (
+                      <Badge
+                        tone="success"
+                        outline
+                        size="sm"
+                        title={selected.ip_at ? stamp(selected.ip_at) : undefined}
+                      >
+                        IPv6
+                      </Badge>
+                    )}
+                    <Badge tone="neutral" outline>
+                      <span className="inline-flex items-center gap-1.5">
+                        <NodeOSLabel os={selected.os} />
+                        {selected.arch && <span>({selected.arch})</span>}
+                      </span>
+                    </Badge>
+                    {selected.group && (
+                      <Badge className="max-w-full" title={selected.group}>
+                        {selected.group}
+                      </Badge>
+                    )}
+                    {uniqueTags.map((label) => (
+                      <Badge key={label} outline className="max-w-full" title={label}>
+                        <span className="whitespace-normal wrap-anywhere">{label}</span>
+                      </Badge>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              {selected && <SampleFreshnessPopover node={selected} now={now} />}
+            </div>
+          </>
+        ) : (
+          <div className="flex items-center justify-between gap-2 sm:gap-3">
+            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+              <img
+                src="/image/viorka.svg"
+                alt=""
+                width={28}
+                height={28}
+                className="size-7 shrink-0"
+              />
+              <h1 className="min-w-0 truncate font-title text-(length:--text-xl) font-medium leading-tight tracking-tight sm:wrap-anywhere sm:whitespace-normal sm:text-(length:--text-2xl)">
+                {pageTitle}
+              </h1>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-2">
+              {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
+              <AppearanceSwitch />
+              <RefreshStatusButton loading={loading} onClick={() => setGeneration((v) => v + 1)} />
+              <PanelEntryLink />
+            </div>
+          </div>
+        )}
       </header>
 
       {page ? (

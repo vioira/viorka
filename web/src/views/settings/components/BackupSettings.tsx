@@ -1,4 +1,4 @@
-import { Archive, ArchiveRestore, Ban, RefreshCw } from 'lucide-react';
+import { Archive, ArchiveRestore, Ban } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -17,6 +17,7 @@ import { PasswordField } from '@/components/arc/password-field/password-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatBytes } from '@/utils/byte-units';
@@ -103,15 +104,12 @@ export default function BackupSettings() {
         description="保存面板配置与账户信息的加密快照。恢复计划将在下次重启 Panel 时执行。"
       >
         <div className="flex flex-wrap gap-3">
-          <Button
+          <RefreshButton
+            label="刷新备份"
             loading={refreshing}
-            variant="secondary"
             disabled={!admin || pending}
             onClick={reload}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新备份
-          </Button>
+          />
           <Button
             variant="secondary"
             disabled={!admin || pending}

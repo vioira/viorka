@@ -1,4 +1,4 @@
-import { Pause, Play, RefreshCw } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import { ApiError } from '@/api/client';
@@ -15,6 +15,7 @@ import {
 } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { RefreshButton } from '@/components/refresh-button';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import MetricTrend from '@/views/nodes/components/MetricTrend';
 import { stamp, statusRangeLabels } from '../format';
@@ -191,14 +192,11 @@ export default function NodeStatusDetail({
               options={focusOptions}
             />
             {!live && (
-              <Button
+              <RefreshButton
+                label="刷新历史"
                 loading={loading}
-                variant="secondary"
                 onClick={() => setRetry((value) => value + 1)}
-              >
-                <RefreshCw size={16} aria-hidden="true" />
-                刷新历史
-              </Button>
+              />
             )}
           </div>
         </div>

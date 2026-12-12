@@ -1,4 +1,4 @@
-import { Check, Clock, Copy, Cpu, Folder, Globe, RefreshCw, Timer } from 'lucide-react';
+import { Check, Clock, Copy, Cpu, Folder, Globe, Timer } from 'lucide-react';
 import {
   type NodeRecord,
   nodeKind,
@@ -9,13 +9,13 @@ import {
 } from '@/api/nodes';
 import { telemetryStale } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
-import { Button } from '@/components/arc/button/button';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { CountryFlag } from '@/components/country-flag';
 import { NodeOSLabel } from '@/components/node-os-icon';
+import { RefreshButton } from '@/components/refresh-button';
 import { nodeUptimeParts } from '@/utils/node-assets';
 
 const timeFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -178,16 +178,7 @@ export default function OverviewIdentity({
             </PopoverContent>
           </Popover>
 
-          <Button
-            variant="secondary"
-            size="sm"
-            aria-label="刷新概览"
-            loading={refreshing}
-            onClick={onRefresh}
-          >
-            <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-            <span className="hidden sm:inline">刷新</span>
-          </Button>
+          <RefreshButton label="刷新概览" size="sm" loading={refreshing} onClick={onRefresh} />
         </div>
       </div>
 

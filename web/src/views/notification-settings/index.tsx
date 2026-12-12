@@ -1,4 +1,4 @@
-import { Activity, BellOff, FileText, Plus, RefreshCw, Send } from 'lucide-react';
+import { Activity, BellOff, FileText, Plus, Send } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Navigate, useOutletContext } from 'react-router';
 import {
@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { PageTabsList } from '@/components/page-tabs';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { useQueryChoice } from '@/hooks/use-query-choice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
@@ -249,15 +250,12 @@ function NotificationWorkspace({ token }: { token: string }) {
           })}
         </PageTabsList>
         <div className="flex flex-wrap items-center justify-end gap-2 border-b border-border py-2">
-          <Button
-            variant="secondary"
+          <RefreshButton
+            label="刷新设置"
             loading={loading && !!data}
             disabled={pending || loading}
             onClick={() => void refresh()}
-          >
-            <RefreshCw aria-hidden="true" size={16} strokeWidth={1.75} />
-            刷新设置
-          </Button>
+          />
           <Button disabled={disabled} onClick={create}>
             <Plus size={16} aria-hidden="true" />
             添加{objects[area]}

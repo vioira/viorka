@@ -1,16 +1,16 @@
-import { useCallback, useState } from 'react';
+import { useState } from 'react';
 import type { Session } from '@/api/auth';
-import { addMemberGrant, listMemberServiceCandidates, type MemberDetail } from '@/api/members';
+import { addMemberGrant, type MemberDetail } from '@/api/members';
 import type { SubscriptionService } from '@/api/subscriptions';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
-import Pagination from '@/components/pagination';
+import ScrollListEnd from '@/components/scroll-list-end';
+import { PickerSearch } from '@/components/scroll-picker';
 import { serviceRefKey, unavailableReasonLabel } from './service-meta';
-import { useSubscriptionPages } from './useSubscriptionPages';
+import { useServiceCandidates } from './useServiceCandidates';
 
 interface Props {
   open: boolean;
@@ -31,15 +31,14 @@ export default function MemberServicePickerDialog({
   const [query, setQuery] = useState('');
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
-  const search = query.trim();
-  const request = useCallback(
-    (index: number, signal: AbortSignal, size: number) =>
-      listMemberServiceCandidates(index, search, signal, size),
-    [search],
-  );
-  const page = useSubscriptionPages(request, 'member-add-service', '未能读取可选服务');
-  const candidates = open ? (page.items ?? []) : [];
+  const list = useServiceCandidates(open, query);
   const existingKeys = new Set((member.subscription?.services ?? []).map(serviceRefKey));
+
+  function close() {
+    if (busyKey) return;
+    setQuery('');
+    onClose();
+  }
 
   async function addService(svc: SubscriptionService) {
     const key = serviceRefKey(svc);
@@ -74,7 +73,7 @@ export default function MemberServicePickerDialog({
     <Dialog
       open={open}
       onOpenChange={(next) => {
-        if (!next && !busyKey) onClose();
+        if (!next) close();
       }}
     >
       <DialogContent
@@ -82,29 +81,37 @@ export default function MemberServicePickerDialog({
         description="选择 sing-box 共享入口时，应用授权会断开该实例的现有连接。"
         className="max-w-xl"
         footer={
-          <Button type="button" variant="secondary" disabled={Boolean(busyKey)} onClick={onClose}>
+          <Button type="button" variant="secondary" disabled={Boolean(busyKey)} onClick={close}>
             完成
           </Button>
         }
       >
         <div className="space-y-3">
-          <SearchField
+          <PickerSearch
             label="搜索服务"
-            hideLabel
             placeholder="搜索服务名、节点或引擎"
             value={query}
             onValueChange={setQuery}
           />
 
-          {page.items === null && page.loading ? (
+          {list.items === null && list.loading ? (
             <InitialSkeleton label="正在读取可选服务" lines={4} />
-          ) : candidates.length === 0 ? (
+          ) : !list.items ? (
+            <ScrollListEnd list={list} />
+          ) : list.items.length === 0 ? (
             <p className="py-8 text-center text-(length:--text-sm) text-text-secondary">
-              没有可选服务。请先在节点或代理服务页发布至少一个入口。
+              {query.trim()
+                ? '没有匹配的服务'
+                : '没有可选服务。请先在节点或代理服务页发布至少一个入口。'}
             </p>
           ) : (
-            <ul className="max-h-80 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border">
-              {candidates.map((svc) => {
+            <ul
+              aria-label="可选服务"
+              aria-busy={list.loading}
+              tabIndex={list.hasMore ? 0 : undefined}
+              className="overscroll-contain max-h-80 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border"
+            >
+              {list.items.map((svc) => {
                 const key = serviceRefKey(svc);
                 const already = existingKeys.has(key);
                 const pending = busyKey === key;
@@ -142,17 +149,8 @@ export default function MemberServicePickerDialog({
                   </li>
                 );
               })}
+              <ScrollListEnd as="li" list={list} />
             </ul>
-          )}
-
-          {page.items && (
-            <Pagination
-              label="候选服务分页"
-              {...page.paging}
-              total={page.total}
-              busy={page.loading}
-              maxPageSize={20}
-            />
           )}
         </div>
       </DialogContent>

@@ -1,4 +1,4 @@
-import { ArrowRight, ExternalLink, Plus, RefreshCw, Unlink } from 'lucide-react';
+import { ArrowRight, ExternalLink, Plus, Unlink } from 'lucide-react';
 import { type RefObject, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { EngineRouting, Outbound, OutboundConfig } from '@/api/outbounds';
@@ -8,6 +8,7 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import DataTable from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 
 const protocolNames: Record<OutboundConfig['type'], string> = {
   vless: 'VLESS',
@@ -74,11 +75,7 @@ function OutboundPicker({
         title="共享出口尚未读取"
         variant="unknown"
         headingLevel={3}
-        action={
-          <Button variant="secondary" onClick={onRefresh}>
-            刷新出口列表
-          </Button>
-        }
+        action={<RefreshButton label="刷新出口列表" onClick={onRefresh} />}
       />
     );
   }
@@ -191,16 +188,13 @@ export default function EngineOutbounds({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
           <OutboundConfigLink />
-          <Button
+          <RefreshButton
+            label="刷新出口列表"
             variant="ghost"
-            aria-label="刷新出口列表"
             loading={loading}
             disabled={loading}
             onClick={onRefresh}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新
-          </Button>
+          />
         </div>
         <Dialog open={open} onOpenChange={setOpen}>
           <DialogTrigger asChild>

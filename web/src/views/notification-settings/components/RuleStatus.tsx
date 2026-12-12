@@ -1,11 +1,11 @@
-import { CircleAlert, RefreshCw } from 'lucide-react';
+import { CircleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { type AlertNodeStatus, getAlertRuleStatus } from '@/api/alerts';
-import { Button } from '@/components/arc/button/button';
 import { SearchField } from '@/components/arc/search-field/search-field';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
@@ -118,10 +118,12 @@ export default function RuleStatus({ id }: { id: string }) {
         <h3 id="rule-status-nodes" className="font-medium text-foreground">
           节点状态
         </h3>
-        <Button variant="secondary" disabled={busy} onClick={() => setRevision((n) => n + 1)}>
-          <RefreshCw size={16} aria-hidden="true" />
-          刷新状态
-        </Button>
+        <RefreshButton
+          label="刷新状态"
+          loading={busy}
+          disabled={busy}
+          onClick={() => setRevision((n) => n + 1)}
+        />
       </div>
       <SegmentedControl
         label="按告警状态筛选已加载节点"

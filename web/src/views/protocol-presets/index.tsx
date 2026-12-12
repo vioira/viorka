@@ -1,4 +1,4 @@
-import { Copy, Eye, ListFilter, Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Copy, Eye, ListFilter, Pencil, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -22,6 +22,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -212,15 +213,12 @@ export default function ProtocolPresetsPage() {
           />
         </div>
         <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
-          <Button
+          <RefreshButton
+            label="刷新列表"
             loading={loading}
-            variant="secondary"
             disabled={loading}
             onClick={() => void load()}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新列表
-          </Button>
+          />
           <Button disabled={!canManage} onClick={() => openItem('/proxy/protocol-presets/new')}>
             <Plus size={16} strokeWidth={1.75} aria-hidden="true" />
             新建协议配置

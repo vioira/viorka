@@ -1,4 +1,4 @@
-import { Check, Loader2, RefreshCw, ShieldAlert, UserX } from 'lucide-react';
+import { Check, Loader2, ShieldAlert, UserX } from 'lucide-react';
 import { useCallback, useEffect, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
@@ -13,6 +13,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { EndpointCopyButton } from '@/components/card-kit';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { useDialogFocus } from './useDialogFocus';
 
 export interface RecoveryOrphansProps {
@@ -159,17 +160,13 @@ export default function RecoveryOrphans({
           </div>
         </div>
 
-        <Button
-          type="button"
+        <RefreshButton
+          label="刷新授权"
           size="sm"
-          variant="secondary"
           loading={loadingList}
           disabled={saving || scanning || loadingList}
           onClick={() => void handleRefresh()}
-        >
-          <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-          刷新授权
-        </Button>
+        />
       </div>
 
       <div className="mt-4">

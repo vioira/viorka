@@ -1,10 +1,11 @@
-import { KeyRound, Plus, RefreshCw, UserPlus, X } from 'lucide-react';
+import { KeyRound, Plus, UserPlus, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   addMemberGrant,
   getMemberGrantLink,
+  listMembers,
   type MemberSummary,
   removeMemberGrant,
   rotateMemberGrant,
@@ -17,12 +18,13 @@ import {
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import GrantConnectionActions from '@/components/engine-connections/GrantConnectionActions';
 import InitialSkeleton from '@/components/initial-skeleton';
-import Pagination from '@/components/pagination';
-import { useMemberList } from '@/hooks/use-member-list';
+import { RefreshButton } from '@/components/refresh-button';
+import ScrollListEnd from '@/components/scroll-list-end';
+import { PickerSearch } from '@/components/scroll-picker';
+import { optionId, useScrollList } from '@/hooks/use-scroll-list';
 import { formatBytes } from '@/utils/byte-units';
 import {
   grantStatusBadge,
@@ -51,7 +53,19 @@ export default function ServiceGrantsPanel({
 
   const [addOpen, setAddOpen] = useState(false);
   const [memberQuery, setMemberQuery] = useState('');
-  const memberList = useMemberList(addOpen, memberQuery, 'all');
+  const search = memberQuery.trim();
+  const fetchMembers = useCallback(
+    (index: number, signal: AbortSignal, size: number) =>
+      listMembers(search, 'all', index, size, signal),
+    [search],
+  );
+  const memberList = useScrollList({
+    enabled: addOpen,
+    fetchPage: fetchMembers,
+    keyOf: optionId,
+    debounceMs: 200,
+    errorTitle: '未能读取订阅用户',
+  });
   const batched = row.engine.name === 'sing-box';
   const restartImpact = '认证名单变更会合批应用并重启，同一 sing-box 实例上的现有连接会断开。';
 
@@ -182,17 +196,13 @@ export default function ServiceGrantsPanel({
             : '下方列出当前引用此服务的普通用户。'}
         </p>
         <div className="flex items-center gap-2">
-          <Button
-            type="button"
+          <RefreshButton
+            label="刷新服务授权"
             size="sm"
-            variant="secondary"
             loading={loading}
             disabled={loading}
             onClick={() => void loadGrants()}
-          >
-            <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-            刷新
-          </Button>
+          />
           {data?.shared_users_capable && (
             <Button type="button" size="sm" onClick={openAddDialog}>
               <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -347,27 +357,26 @@ export default function ServiceGrantsPanel({
           }
         >
           <div className="space-y-3">
-            <SearchField
+            <PickerSearch
               label="搜索订阅用户"
-              hideLabel
               placeholder="搜索用户名或邮箱"
               value={memberQuery}
               onValueChange={setMemberQuery}
             />
-            {!memberList.loaded && memberList.loading ? (
+            {!memberList.items && memberList.loading ? (
               <InitialSkeleton label="正在读取订阅用户" lines={3} />
-            ) : !memberList.loaded ? (
-              <p className="py-6 text-center text-(length:--text-sm) text-text-secondary">
-                订阅用户尚未读取
-              </p>
+            ) : !memberList.items ? (
+              <ScrollListEnd list={memberList} />
             ) : memberList.items.length === 0 ? (
               <p className="py-6 text-center text-(length:--text-sm) text-text-secondary">
-                {memberQuery.trim() ? '没有匹配的订阅用户' : '此页暂无订阅用户'}
+                {memberQuery.trim() ? '没有匹配的订阅用户' : '暂无订阅用户'}
               </p>
             ) : (
               <ul
+                aria-label="可授权用户"
                 aria-busy={memberList.loading}
-                className="max-h-72 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border"
+                tabIndex={memberList.hasMore ? 0 : undefined}
+                className="max-h-72 overscroll-contain divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border"
               >
                 {memberList.items.map((m) => {
                   const already = existingIds.has(m.id);
@@ -390,7 +399,7 @@ export default function ServiceGrantsPanel({
                         type="button"
                         size="sm"
                         variant={already || m.disabled ? 'secondary' : 'primary'}
-                        disabled={already || m.disabled || busy || memberList.loading}
+                        disabled={already || m.disabled || busy}
                         loading={busy}
                         onClick={() => void grantToMember(m)}
                       >
@@ -400,18 +409,8 @@ export default function ServiceGrantsPanel({
                     </li>
                   );
                 })}
+                <ScrollListEnd as="li" list={memberList} />
               </ul>
-            )}
-            {memberList.loaded && (
-              <Pagination
-                label="可授权用户分页"
-                page={memberList.page}
-                total={memberList.total}
-                pageSize={memberList.pageSize}
-                onPageSizeChange={memberList.changePageSize}
-                busy={memberList.loading || busy}
-                onPageChange={memberList.goToPage}
-              />
             )}
           </div>
         </DialogContent>

@@ -18,6 +18,7 @@ import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { Teleport } from '@/components/teleport';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import StatusOverview from '@/views/public-status/components/StatusOverview';
@@ -504,17 +505,13 @@ export default function StatusPageSettings() {
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="secondary"
+              <RefreshButton
+                label="刷新预览"
                 size="sm"
                 loading={previewLoading}
                 disabled={busy || previewLoading || draftNodes.length === 0 || hasErrors}
                 onClick={() => void loadPreview(draftNodes, draftSignature, showBilling)}
-              >
-                <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-                <span>刷新预览</span>
-              </Button>
+              />
               <Button
                 type="button"
                 variant="secondary"

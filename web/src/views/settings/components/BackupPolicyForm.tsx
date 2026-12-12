@@ -1,4 +1,4 @@
-import { RefreshCw, Save } from 'lucide-react';
+import { Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -7,6 +7,7 @@ import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import { Switch } from '@/components/arc/switch/switch';
+import { RefreshButton } from '@/components/refresh-button';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import SettingsSection from './SettingsSection';
 
@@ -201,16 +202,12 @@ export default function BackupPolicyForm() {
           )}
         </fieldset>
         <div className="flex flex-wrap gap-3 justify-end">
-          <Button
+          <RefreshButton
+            label="重新读取备份配置"
             loading={pending}
-            variant="secondary"
-            type="button"
             disabled={!admin || pending}
             onClick={reload}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            重新读取配置
-          </Button>
+          />
           <Button type="submit" disabled={!policy || !admin || pending} loading={pending}>
             <Save size={16} aria-hidden="true" />
             保存备份配置

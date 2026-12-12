@@ -41,6 +41,7 @@ import EngineConnectionsDialog from '@/components/engine-connections';
 import { NodeStatusLink } from '@/components/node-status';
 import Pagination from '@/components/pagination';
 import { needsRelayPublication, nodeEnginePath } from '@/components/proxy/relay-meta';
+import { RefreshButton } from '@/components/refresh-button';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
@@ -521,15 +522,12 @@ function ServiceWorkspace() {
           </div>
 
           <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-            <Button
+            <RefreshButton
+              label="刷新服务"
               loading={loading}
-              variant="secondary"
               disabled={loading}
               onClick={() => setReload((value) => value + 1)}
-            >
-              <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-              刷新服务
-            </Button>
+            />
             <Button
               disabled={!manageableNodes.length || !canManage}
               onClick={() => {

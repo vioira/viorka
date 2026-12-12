@@ -1,4 +1,4 @@
-import { ArrowRight, Eye, ListFilter, Plus, RefreshCw, Send } from 'lucide-react';
+import { ArrowRight, Eye, ListFilter, Plus, Send } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -35,6 +35,7 @@ import {
   relayTone,
   relayVerificationSteps,
 } from '@/components/proxy/relay-meta';
+import { RefreshButton } from '@/components/refresh-button';
 import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
 import { useUrlPage } from '@/hooks/use-url-page';
 import RelayDiagnostics from './components/RelayDiagnostics';
@@ -323,10 +324,12 @@ function RelayWorkspace() {
         </div>
 
         <div className="ml-auto flex shrink-0 flex-wrap items-center justify-end gap-2">
-          <Button loading={busy} variant="secondary" disabled={busy} onClick={() => void reload()}>
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新线路
-          </Button>
+          <RefreshButton
+            label="刷新线路"
+            loading={busy}
+            disabled={busy}
+            onClick={() => void reload()}
+          />
           {canManage && (
             <Button ref={createTrigger} onClick={openCreate}>
               <Plus size={16} strokeWidth={1.75} aria-hidden="true" />

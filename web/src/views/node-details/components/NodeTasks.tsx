@@ -1,11 +1,10 @@
-import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { listNodeTasks, type NodeTask } from '@/api/node-tasks';
-import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import DataTable from '@/components/data-table';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
@@ -84,15 +83,12 @@ export default function NodeTasks({ id, session }: { id: string; session: Sessio
   return (
     <section aria-label="节点任务" className="min-w-0 space-y-6">
       <div className="flex justify-end">
-        <Button
+        <RefreshButton
+          label="刷新任务"
           loading={loading}
-          variant="secondary"
           disabled={loading}
           onClick={() => void load()}
-        >
-          <RefreshCw size={16} aria-hidden="true" />
-          刷新任务
-        </Button>
+        />
       </div>
       <div className="min-w-0 sm:rounded-(--radius-surface) sm:border-[1px] sm:border-border sm:bg-surface sm:p-5">
         <DataTable

@@ -1,4 +1,4 @@
-import { Link2, RefreshCw } from 'lucide-react';
+import { Link2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -24,6 +24,7 @@ import { ClientFingerprintSelect } from '@/components/ClientFingerprintSelect';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
+import { RefreshButton } from '@/components/refresh-button';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useReturnToList } from '@/hooks/use-list-return';
 import OutboundImpactDialog from './components/OutboundImpactDialog';
@@ -226,16 +227,12 @@ export default function OutboundEditPage() {
       onClose={() => void returnToList()}
       actions={
         outboundId ? (
-          <Button
-            type="button"
-            variant="secondary"
+          <RefreshButton
+            label="重新读取出口配置"
             loading={loading}
             disabled={busy || loading}
             onClick={() => void loadOutbound()}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            重新读取
-          </Button>
+          />
         ) : undefined
       }
     >
@@ -261,7 +258,7 @@ export default function OutboundEditPage() {
                   <InitialSkeleton label="正在读取出口配置" lines={5} />
                 ) : (
                   <p className="text-(length:--text-sm) text-text-secondary">
-                    出口配置尚未读取，请使用上方「重新读取」。
+                    出口配置尚未读取，请点击上方的刷新图标。
                   </p>
                 )}
               </div>

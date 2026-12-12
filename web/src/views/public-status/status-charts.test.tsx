@@ -497,6 +497,41 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(emptyHtml).not.toContain('aria-label="地区筛选"');
   });
 
+  it('无命名分组时隐藏冗余的公开分组条，有分组时展示全部与分组项', () => {
+    const ungroupedHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <StatusOverview
+          page={{
+            at: new Date(now).toISOString(),
+            live: true,
+            rates,
+            nodes: [{ ...node, id: 'u1', group: '', online: false }],
+          }}
+          now={now}
+        />
+      </MemoryRouter>,
+    );
+    expect(ungroupedHtml).not.toContain('aria-label="公开分组"');
+    expect(ungroupedHtml).toContain('aria-label="仅看离线/异常 (1)"');
+
+    const groupedHtml = renderToStaticMarkup(
+      <MemoryRouter>
+        <StatusOverview
+          page={{
+            at: new Date(now).toISOString(),
+            live: true,
+            rates,
+            nodes: [{ ...node, id: 'g1', group: '香港专线' }],
+          }}
+          now={now}
+        />
+      </MemoryRouter>,
+    );
+    expect(groupedHtml).toContain('aria-label="公开分组"');
+    expect(groupedHtml).toContain('>全部<');
+    expect(groupedHtml).toContain('>香港专线<');
+  });
+
   it('列表页顶栏渲染 Logo、面板标题、图标刷新按钮与控制台入口', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter initialEntries={['/']}>

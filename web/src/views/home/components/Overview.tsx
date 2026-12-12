@@ -1,12 +1,11 @@
-import { RefreshCw } from 'lucide-react';
 import { Link, useLocation, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { nodeState } from '@/api/nodes';
 import type { TrafficRange } from '@/api/overview';
-import { Button } from '@/components/arc/button/button';
 import { MetricCard, type MetricCardProps } from '@/components/arc/metric-card/metric-card';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
 import { useQueryChoice } from '@/hooks/use-query-choice';
 import { byteAmount } from '@/utils/byte-units';
@@ -194,10 +193,7 @@ export default function OverviewPage() {
           options={ranges}
         />
         <div className="ml-auto flex flex-wrap justify-end gap-2">
-          <Button loading={busy} variant="secondary" disabled={busy} onClick={() => refresh()}>
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新总览
-          </Button>
+          <RefreshButton label="刷新总览" loading={busy} disabled={busy} onClick={refresh} />
           <GenerateEnrollment
             session={session}
             disabled={!isAdmin}

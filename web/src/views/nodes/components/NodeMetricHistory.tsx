@@ -1,4 +1,4 @@
-import { Pause, Play, RefreshCw } from 'lucide-react';
+import { Pause, Play } from 'lucide-react';
 import { memo, type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { HistoryRange } from '@/api/metric-history';
 import {
@@ -11,6 +11,7 @@ import { Button } from '@/components/arc/button/button';
 import SegmentedControl, {
   type Segment,
 } from '@/components/arc/segmented-control/segmented-control';
+import { RefreshButton } from '@/components/refresh-button';
 import { useBrowserView } from '@/hooks/use-browser-view';
 import MetricTrend from './MetricTrend';
 import type { MetricChart } from './metric-chart';
@@ -212,16 +213,13 @@ function NodeMetricHistory({
             {frozen ? '恢复实时' : '暂停显示'}
           </Button>
         ) : hideRangeControl ? undefined : (
-          <Button
+          <RefreshButton
+            label="刷新历史"
             loading={loading}
-            variant="secondary"
             onClick={() => {
               setRetry((n) => n + 1);
             }}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新历史
-          </Button>
+          />
         )
       }
     />

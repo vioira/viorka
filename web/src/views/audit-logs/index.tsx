@@ -1,4 +1,4 @@
-import { Download, Eye, RefreshCw, X } from 'lucide-react';
+import { Download, Eye, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
 import { type AuditQueryFilters, type AuditRecord, listAuditLogs } from '@/api/audit';
@@ -11,6 +11,7 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import { useUrlPage } from '@/hooks/use-url-page';
 import AuditTable from './components/AuditTable';
@@ -254,15 +255,12 @@ export default function AuditLogsPage() {
                 清除筛选
               </Button>
             )}
-            <Button
+            <RefreshButton
+              label="刷新日志"
               loading={loading}
-              variant="secondary"
               disabled={!admin || loading}
               onClick={refresh}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新日志
-            </Button>
+            />
             <Button
               variant="secondary"
               onClick={exportCsv}

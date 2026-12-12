@@ -30,6 +30,7 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import { Switch } from '@/components/arc/switch/switch';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/arc/tabs/tabs';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import {
   catalogChanged,
@@ -309,6 +310,7 @@ function CatalogWorkspace({
           description: cause.message,
           action: {
             label: '刷新目录',
+            icon: RefreshCw,
             onClick: () => void reloadCatalog(true),
           },
         });
@@ -371,17 +373,14 @@ function CatalogWorkspace({
             </TabsTrigger>
           </TabsList>
 
-          <Button
+          <RefreshButton
+            label="刷新分类目录"
             variant="ghost"
             size="sm"
             loading={loading}
             disabled={loading || saving}
-            aria-label="刷新分类目录"
             onClick={() => void reloadCatalog(dirty)}
-          >
-            <RefreshCw size={15} aria-hidden="true" />
-            刷新
-          </Button>
+          />
         </div>
 
         <TabsContent value={tab} className="mt-4 space-y-4">

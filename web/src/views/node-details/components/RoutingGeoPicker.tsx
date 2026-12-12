@@ -9,13 +9,13 @@ import {
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
-import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import Pagination from '@/components/pagination';
+import ScrollListEnd from '@/components/scroll-list-end';
+import { PickerSearch } from '@/components/scroll-picker';
 
 const labels = { geosite: 'GeoSite', geoip: 'GeoIP' };
 const categories = { geosite: '站点分类', geoip: 'IP 分类' };
-const pageSizes = [10, 20, 50, 100];
+const batchSize = 100;
 
 export function useRoutingGeoCatalog(hasSavedCodes: boolean) {
   const [request, setRequest] = useState(hasSavedCodes ? 1 : 0);
@@ -75,10 +75,8 @@ function GeoSelection({
 }) {
   const [selected, setSelected] = useState(values);
   const [query, setQuery] = useState('');
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(100);
+  const [limit, setLimit] = useState(batchSize);
   const search = useRef<HTMLInputElement>(null);
-  const list = useRef<HTMLDivElement>(null);
   const source = state.catalog?.[kind];
   const valid = source && selected.every((code) => catalogHas(source, code));
   const needle = query.trim().toLowerCase();
@@ -87,12 +85,6 @@ function GeoSelection({
       code.includes(needle) ||
       (kind === 'geoip' && code === 'private' && '非公网 ip'.includes(needle)),
   );
-  const pages = Math.max(1, Math.ceil(matches.length / pageSize));
-  const current = Math.min(page, pages);
-  function changePage(next: number) {
-    setPage(next);
-    list.current?.scrollTo(0, 0);
-  }
   return (
     <DialogContent
       title={`选择 ${labels[kind]}`}
@@ -119,15 +111,14 @@ function GeoSelection({
       }
     >
       <div className="min-w-0 space-y-3">
-        <Input
+        <PickerSearch
           ref={search}
           label={`搜索${categories[kind]}`}
-          hideLabel
           placeholder={`搜索${categories[kind]}`}
           value={query}
-          onChange={(e) => {
-            setQuery(e.target.value);
-            changePage(1);
+          onValueChange={(value) => {
+            setQuery(value);
+            setLimit(batchSize);
           }}
         />
         <div className="grid min-w-0 grid-cols-[minmax(0,3fr)_minmax(0,2fr)] border-y-[1px] border-border">
@@ -137,14 +128,15 @@ function GeoSelection({
               {source && <span className="text-text-secondary tabular-nums">{matches.length}</span>}
             </div>
             <div
-              ref={list}
+              key={needle}
+              tabIndex={matches.length > limit ? 0 : undefined}
               role="group"
               aria-label="分类列表"
               aria-busy={state.status === 'loading'}
               className="h-[min(46dvh,25rem)] overflow-y-auto overscroll-contain"
             >
               <div className="grid min-w-0 items-start gap-x-3 md:grid-cols-2">
-                {matches.slice((current - 1) * pageSize, current * pageSize).map((code) => {
+                {matches.slice(0, limit).map((code) => {
                   const checked = selected.includes(code);
                   return (
                     <div key={code} className="min-w-0 wrap-anywhere">
@@ -167,6 +159,9 @@ function GeoSelection({
                   );
                 })}
               </div>
+              {matches.length > limit && (
+                <ScrollListEnd list={{ loadMore: () => setLimit(limit + batchSize) }} />
+              )}
               {!matches.length && (
                 <p role="status" className="py-2 text-text-secondary">
                   {source
@@ -232,20 +227,6 @@ function GeoSelection({
             </ul>
           </section>
         </div>
-        {source && (
-          <Pagination
-            label="分类分页"
-            page={current}
-            total={matches.length}
-            busy={state.status === 'loading'}
-            onPageChange={changePage}
-            pageSize={pageSize}
-            onPageSizeChange={(size) => {
-              setPageSize(size);
-              changePage(1);
-            }}
-          />
-        )}
       </div>
     </DialogContent>
   );

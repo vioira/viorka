@@ -10,6 +10,7 @@ import DataTable from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { usePageList } from '@/hooks/use-page-list';
 
 function recordStateTone(state: string): BadgeTone {
@@ -144,15 +145,12 @@ export default function RegistrationRecords({ id, name }: { id: string; name: st
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <Button
+            <RefreshButton
+              label="刷新记录"
               loading={list.loading}
-              variant="secondary"
               disabled={list.loading}
               onClick={() => void list.refresh()}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新记录
-            </Button>
+            />
             {list.loaded && (
               <Pagination
                 label="注册节点分页"

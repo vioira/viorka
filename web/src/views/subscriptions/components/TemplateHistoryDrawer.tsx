@@ -1,4 +1,4 @@
-import { RefreshCw, RotateCcw } from 'lucide-react';
+import { RotateCcw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
@@ -13,6 +13,7 @@ import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import TemplateReviewDialog from './TemplateReviewDialog';
 
 export default function TemplateHistoryDrawer({
@@ -171,16 +172,13 @@ export default function TemplateHistoryDrawer({
                 <span className="text-(length:--text-xs) font-medium text-text-secondary">
                   归档版本列表
                 </span>
-                <Button
+                <RefreshButton
+                  label="刷新历史版本"
                   size="sm"
-                  variant="secondary"
                   loading={loadingList}
                   disabled={loadingList}
                   onClick={() => void loadList(shown.id)}
-                >
-                  <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                  刷新
-                </Button>
+                />
               </div>
 
               {items === null && loadingList && (

@@ -1,4 +1,4 @@
-import { Check, Circle, Copy, RefreshCw, ScanSearch } from 'lucide-react';
+import { Check, Circle, Copy, ScanSearch } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -10,6 +10,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import { taskDuration, taskFinished, taskNote } from '../task-display';
@@ -237,15 +238,12 @@ export default function TaskDetails({
         ) : (
           <p className="text-text-secondary">任务尚未读取</p>
         )}
-        <Button
+        <RefreshButton
+          label="刷新详情"
           loading={loading}
-          variant="secondary"
           disabled={!connected || loading || busy}
           onClick={() => setRetry((n) => n + 1)}
-        >
-          <RefreshCw size={16} aria-hidden="true" />
-          刷新详情
-        </Button>
+        />
       </div>
       <p role="status" className="text-(length:--text-xs) text-text-secondary">
         {!connected

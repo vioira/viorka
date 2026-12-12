@@ -1,4 +1,4 @@
-import { Pencil, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Pencil, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -16,6 +16,7 @@ import { Input } from '@/components/arc/input/input';
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import SettingsSection from './SettingsSection';
 
@@ -79,15 +80,12 @@ export default function PasskeySettings() {
           {items === null ? '密钥数量未知' : `已添加 ${items.length} / 20 个`}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button
+          <RefreshButton
+            label="刷新密钥"
             loading={refreshing}
-            variant="secondary"
             disabled={pending}
             onClick={() => refresh()}
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新密钥
-          </Button>
+          />
           <Dialog
             open={open}
             onOpenChange={(value) => {

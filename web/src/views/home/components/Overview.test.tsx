@@ -191,6 +191,24 @@ describe('OverviewPage redesign', () => {
     vi.resetAllMocks();
   });
 
+  it.each([false, true])('keeps refresh icon-only while loading is %s', (loading) => {
+    vi.mocked(useOverview).mockReturnValue({
+      overview: sampleOverview,
+      traffic: sampleTraffic,
+      loading,
+      trafficLoading: false,
+      refresh: vi.fn(),
+    });
+
+    const html = renderOverview(adminSession);
+    const button = html.match(/<button[^>]*aria-label="刷新总览"[^>]*>.*?<\/button>/s)?.[0];
+    expect(button).toContain('type="button"');
+    expect(button).toContain('lucide-refresh-cw');
+    expect(button?.replace(/<[^>]+>/g, '')).toBe('');
+    expect(button?.includes('aria-busy="true"')).toBe(loading);
+    expect(html).toContain('添加节点');
+  });
+
   it('renders executive insights for admin without the legacy node list', () => {
     vi.mocked(useOverview).mockReturnValue({
       overview: sampleOverview,

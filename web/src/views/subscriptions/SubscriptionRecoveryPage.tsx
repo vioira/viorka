@@ -31,6 +31,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { type LensItem, LensStrip } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -402,20 +403,16 @@ export default function SubscriptionRecoveryPage() {
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
-          <Button
-            type="button"
+          <RefreshButton
+            label="刷新状态"
             size="sm"
-            variant="secondary"
             loading={loading}
             disabled={loading}
             onClick={() => {
               void load();
               void reloadRecoverySummary();
             }}
-          >
-            <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-            刷新状态
-          </Button>
+          />
           {isAdmin && (
             <Button
               type="button"

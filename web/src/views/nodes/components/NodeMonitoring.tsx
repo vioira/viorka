@@ -1,4 +1,3 @@
-import { RefreshCw } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import type { MonitoringSnapshot } from '@/api/monitoring';
 import { nodeTime } from '@/api/nodes';
@@ -6,6 +5,7 @@ import { Button } from '@/components/arc/button/button';
 import SegmentedControl, {
   type Segment,
 } from '@/components/arc/segmented-control/segmented-control';
+import { RefreshButton } from '@/components/refresh-button';
 import { useSharedClock } from '@/hooks/use-clock';
 import { type MetricChart, metricCharts } from './metric-chart';
 import NodeMetricHistory, { type MetricRange } from './NodeMetricHistory';
@@ -87,16 +87,13 @@ export default function NodeMonitoring({
               重新订阅实时指标
             </Button>
           )}
-          <Button
-            variant="secondary"
+          <RefreshButton
+            label="重新同步监控"
             onClick={onRefresh}
             loading={syncing}
             disabled={syncing}
-            title="读取面板最近收到的监控快照"
-          >
-            <RefreshCw size={16} aria-hidden="true" />
-            重新同步监控
-          </Button>
+            tooltip="读取面板最近收到的监控快照"
+          />
         </div>
       </div>
       <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky md:top-[calc(env(safe-area-inset-top,0px)+8.25rem)] md:z-20 lg:top-[4.5rem]">
@@ -119,15 +116,12 @@ export default function NodeMonitoring({
             options={FOCUS_OPTIONS}
           />
           {range !== 'live' && (
-            <Button
-              variant="secondary"
+            <RefreshButton
+              label="刷新历史"
               onClick={() => {
                 setRefreshSignal((value) => value + 1);
               }}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新历史
-            </Button>
+            />
           )}
         </div>
       </div>

@@ -1,4 +1,4 @@
-import { AlertTriangle, Lock, RefreshCw, Save, Undo2 } from 'lucide-react';
+import { AlertTriangle, Lock, Save, Undo2 } from 'lucide-react';
 import { useId, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { ApiError } from '@/api/client';
@@ -13,6 +13,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import TCPProbeFields, {
   probeAddress,
   probePortMeta,
@@ -677,17 +678,14 @@ function GeneralForm({ context }: { context: PanelContext }) {
                       ? `当前配置版本 Rev ${current.revision}`
                       : '配置状态尚未读取'}
                   </span>
-                  <Button
-                    type="button"
+                  <RefreshButton
+                    label="重新读取系统设置"
                     variant="ghost"
                     size="sm"
                     loading={reloading}
                     disabled={Boolean(pending) || reloading}
                     onClick={() => void handleReload()}
-                  >
-                    <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                    重新读取
-                  </Button>
+                  />
                 </div>
               </div>
             </section>

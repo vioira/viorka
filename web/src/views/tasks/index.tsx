@@ -1,4 +1,4 @@
-import { Eye, RefreshCw, X } from 'lucide-react';
+import { Eye, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -13,6 +13,7 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import { useUrlPage } from '@/hooks/use-url-page';
 import TaskDetails from './components/TaskDetails';
@@ -223,15 +224,12 @@ export default function TasksPage() {
                 清除筛选
               </Button>
             )}
-            <Button
+            <RefreshButton
+              label="刷新任务"
               loading={tasks.loading}
-              variant="secondary"
               disabled={tasks.loading}
               onClick={handleRefresh}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新任务
-            </Button>
+            />
           </div>
         </div>
         <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_144px]">

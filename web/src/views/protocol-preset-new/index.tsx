@@ -1,4 +1,3 @@
-import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useOutletContext, useParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -15,6 +14,7 @@ import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
+import { RefreshButton } from '@/components/refresh-button';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useReturnToList } from '@/hooks/use-list-return';
 import PresetFields from './components/PresetFields';
@@ -289,16 +289,12 @@ export default function NewProtocolPresetPage() {
       onClose={() => void returnToList()}
       actions={
         presetId ? (
-          <Button
-            type="button"
-            variant="secondary"
+          <RefreshButton
+            label="重新读取协议配置"
             loading={loading}
             disabled={saving || loading}
             onClick={() => void load()}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            重新读取
-          </Button>
+          />
         ) : undefined
       }
     >
@@ -354,7 +350,7 @@ export default function NewProtocolPresetPage() {
                   <InitialSkeleton label="正在读取协议参数" lines={5} />
                 ) : (
                   <p className="text-(length:--text-sm) text-text-secondary">
-                    协议参数尚未读取，请使用上方「重新读取」。
+                    协议参数尚未读取，请点击上方的刷新图标。
                   </p>
                 )}
               </div>

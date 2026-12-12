@@ -1,13 +1,13 @@
-import { Check, RefreshCw } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useCallback, useState } from 'react';
 import { isQuicProtocol, protocolLabel } from '@/api/protocol-presets';
 import { listRelayLandings } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
-import { Button } from '@/components/arc/button/button';
-import { SearchField } from '@/components/arc/search-field/search-field';
-import Pagination from '@/components/pagination';
 import { endpointText } from '@/components/proxy/relay-meta';
-import { useSubscriptionPages } from '@/views/subscriptions/components/useSubscriptionPages';
+import ScrollListEnd from '@/components/scroll-list-end';
+import { PickerSearch } from '@/components/scroll-picker';
+import { useScrollList } from '@/hooks/use-scroll-list';
+import { serviceRefKey } from '@/views/subscriptions/components/service-meta';
 
 export default function RelayLandingPicker({
   engine,
@@ -23,47 +23,49 @@ export default function RelayLandingPicker({
   onChange: (engine: string, service: string) => void;
 }) {
   const [query, setQuery] = useState('');
-  const request = useCallback(
+  const search = query.trim();
+  const fetchPage = useCallback(
     (index: number, signal: AbortSignal, size: number) =>
-      listRelayLandings(index, query, signal, size),
-    [query],
+      listRelayLandings(index, search, signal, size),
+    [search],
   );
-  const page = useSubscriptionPages(request, 'relay-landing-list', '未能读取可用落地服务');
-  const items = page.items ?? [];
+  const list = useScrollList({
+    fetchPage,
+    keyOf: serviceRefKey,
+    debounceMs: 180,
+    errorTitle: '未能读取可用落地服务',
+  });
+  const items = list.items ?? [];
   const selectedKey = engine && service ? `${engine}/${service}` : '';
   const selectedInList = items.some((s) => `${s.engine_id}/${s.service_id}` === selectedKey);
 
   return (
     <div className="space-y-3">
-      <SearchField
-        hideLabel
+      <PickerSearch
         label="搜索落地服务"
         placeholder="按节点或服务名称搜索落地服务"
         value={query}
         onValueChange={setQuery}
       />
 
-      {!page.items && !page.loading ? (
-        <div className="flex items-center justify-between gap-3 rounded-(--radius-control) border-[1px] border-border bg-background px-3.5 py-3 text-(length:--text-xs) text-text-secondary">
-          <span>落地服务列表尚未读取</span>
-          <Button type="button" variant="secondary" size="sm" onClick={() => void page.load()}>
-            <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-            重试读取
-          </Button>
-        </div>
+      {!list.items && list.failed ? (
+        <ScrollListEnd list={list} />
       ) : items.length === 0 && !selectedKey ? (
         <div className="rounded-(--radius-control) border-[1px] border-border bg-background px-4 py-5 text-center text-(length:--text-xs) text-text-secondary">
-          {page.loading
+          {list.loading
             ? '正在读取可用落地服务…'
-            : query
+            : search
               ? '没有匹配的落地服务'
               : '暂无可选落地服务。请确认代理服务已发布并运行、已配置公网入口，且你有该节点的导出权限。'}
         </div>
       ) : (
         <div
+          key={search}
           role="radiogroup"
+          aria-busy={list.loading}
+          tabIndex={list.hasMore ? 0 : undefined}
           aria-label="选择落地代理服务"
-          className="max-h-56 divide-y-[1px] divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border bg-surface"
+          className="max-h-56 overscroll-contain divide-y-[1px] divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border bg-surface"
         >
           {selectedKey && !selectedInList && (
             <button
@@ -138,17 +140,8 @@ export default function RelayLandingPicker({
               </button>
             );
           })}
+          <ScrollListEnd list={list} />
         </div>
-      )}
-
-      {page.items && (
-        <Pagination
-          label="候选服务分页"
-          {...page.paging}
-          total={page.total}
-          busy={page.loading}
-          maxPageSize={20}
-        />
       )}
     </div>
   );

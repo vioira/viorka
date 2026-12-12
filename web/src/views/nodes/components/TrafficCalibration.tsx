@@ -1,4 +1,4 @@
-import { ClipboardPaste, RefreshCw, SlidersHorizontal } from 'lucide-react';
+import { ClipboardPaste, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -9,6 +9,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { bytesToGbInput, formatBytes } from '@/utils/byte-units';
 
@@ -293,16 +294,12 @@ export default function TrafficCalibration({
                 </p>
                 <p className="wrap-anywhere text-text-secondary">任务 {task.id}</p>
               </div>
-              <Button
+              <RefreshButton
+                label="刷新校准状态"
                 loading={refreshing}
-                type="button"
-                variant="secondary"
                 disabled={busy}
                 onClick={() => void refresh()}
-              >
-                <RefreshCw size={16} aria-hidden="true" />
-                刷新校准状态
-              </Button>
+              />
             </div>
           )}
         </form>

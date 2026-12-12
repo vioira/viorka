@@ -1,4 +1,4 @@
-import { ListFilter, RefreshCw } from 'lucide-react';
+import { ListFilter } from 'lucide-react';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -12,6 +12,7 @@ import { type LensItem, LensStrip } from '@/components/card-kit';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import { useUrlPage } from '@/hooks/use-url-page';
@@ -239,16 +240,12 @@ export default function UsersPage() {
           />
         </div>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 sm:justify-end">
-          <Button
-            type="button"
-            variant="secondary"
+          <RefreshButton
+            label="刷新列表"
             loading={accounts.loading}
             disabled={accounts.loading}
             onClick={() => void handleManualRefresh()}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新列表
-          </Button>
+          />
           <InviteUser session={session} onCreated={handleCreatedRefresh} />
         </div>
       </div>

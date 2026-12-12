@@ -1,9 +1,10 @@
-import { ExternalLink, EyeOff, Globe, RefreshCw } from 'lucide-react';
+import { ExternalLink, EyeOff, Globe } from 'lucide-react';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Switch } from '@/components/arc/switch/switch';
+import { RefreshButton } from '@/components/refresh-button';
 
 export type StatusViewMode = 'edit' | 'preview';
 
@@ -75,19 +76,13 @@ export default function StatusPublicationHeader({
           />
 
           <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
-            <Button
-              type="button"
-              variant="secondary"
+            <RefreshButton
+              label="重新读取配置"
               loading={loading}
               disabled={busy}
-              aria-label="重新读取配置"
-              title="重新读取服务器配置"
-              className="max-sm:w-10! max-sm:px-0!"
+              tooltip="重新读取服务器配置"
               onClick={onReload}
-            >
-              <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-              <span className="max-sm:sr-only">重新读取</span>
-            </Button>
+            />
 
             {enabled && (
               <Button

@@ -8,6 +8,7 @@ import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import type { PortalFormatKey } from '@/utils/subscription-import';
 import QuotaCockpitCard from './components/QuotaCockpitCard';
 import ServiceDirectoryCard, {
@@ -199,12 +200,7 @@ function MemberPortalView({ token }: { token?: string }) {
 
         <div className="flex shrink-0 flex-wrap items-center gap-2">
           <AppearanceSwitch />
-          {token && (
-            <Button type="button" variant="secondary" loading={loading} onClick={refresh}>
-              <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-              刷新状态
-            </Button>
-          )}
+          {token && <RefreshButton label="刷新状态" loading={loading} onClick={refresh} />}
         </div>
       </header>
 

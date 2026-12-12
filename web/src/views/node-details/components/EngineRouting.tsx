@@ -1,4 +1,4 @@
-import { Check, ListOrdered, Plus, RefreshCw } from 'lucide-react';
+import { Check, ListOrdered, Plus } from 'lucide-react';
 import { useId, useRef, useState } from 'react';
 import type { EngineService } from '@/api/engines';
 import type { Outbound, RouteRule, EngineRouting as Routing } from '@/api/outbounds';
@@ -8,6 +8,7 @@ import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 import RuleEditor, { type RouteOutletOption } from './RoutingRuleEditor';
 import RoutingRuleRow from './RoutingRuleRow';
 
@@ -292,10 +293,7 @@ export default function EngineRouting({
                 />
               </div>
               {needsCatalog && !loading && (
-                <Button variant="ghost" onClick={onRefresh}>
-                  <RefreshCw size={16} aria-hidden="true" />
-                  刷新出口列表
-                </Button>
+                <RefreshButton label="刷新出口列表" variant="ghost" onClick={onRefresh} />
               )}
             </dd>
           </div>

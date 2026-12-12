@@ -1,4 +1,4 @@
-import { Eye, FolderSync, ListFilter, RefreshCw, Settings2, Upload } from 'lucide-react';
+import { Eye, FolderSync, ListFilter, Settings2, Upload } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -25,6 +25,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
@@ -596,16 +597,12 @@ export default function CertificatesPage() {
         </div>
 
         <div className="flex max-w-full flex-wrap items-center gap-2 sm:ml-auto">
-          <Button
-            type="button"
-            variant="secondary"
+          <RefreshButton
+            label="刷新列表"
             loading={loading}
             disabled={loading}
             onClick={() => void loadAll()}
-          >
-            <RefreshCw size={15} strokeWidth={1.75} aria-hidden="true" />
-            刷新列表
-          </Button>
+          />
           <Button
             type="button"
             disabled={!isAdmin}

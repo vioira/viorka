@@ -16,6 +16,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/arc/tabs/tabs';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 
 export default function EngineConfigurationViewer({
@@ -256,17 +257,14 @@ export default function EngineConfigurationViewer({
                 <Download size={16} aria-hidden="true" />
                 下载当前配置
               </Button>
-              <Button
-                variant="secondary"
+              <RefreshButton
+                label="刷新读取结果"
                 loading={refreshing}
                 disabled={submitting || !task.current}
                 onClick={() =>
                   void (completed.current === task.current ? refresh() : syncStatus(task.current))
                 }
-              >
-                <RefreshCw size={16} aria-hidden="true" />
-                刷新读取结果
-              </Button>
+              />
               <Button
                 variant="secondary"
                 disabled={!canRead || submitting || !!active}

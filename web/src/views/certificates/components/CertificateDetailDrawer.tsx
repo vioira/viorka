@@ -27,6 +27,7 @@ import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 
 export default function CertificateDetailDrawer({
@@ -433,17 +434,14 @@ export default function CertificateDetailDrawer({
                   <h3 className="text-(length:--text-xs) font-medium text-text-secondary">
                     证书元数据
                   </h3>
-                  <Button
-                    type="button"
+                  <RefreshButton
+                    label="刷新证书详情"
                     size="sm"
                     variant="ghost"
                     loading={loading}
                     disabled={loading}
                     onClick={() => void loadDetail(active.certificate.id)}
-                  >
-                    <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                    刷新
-                  </Button>
+                  />
                 </div>
                 <dl className="divide-y-[1px] divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background text-(length:--text-xs)">
                   <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">

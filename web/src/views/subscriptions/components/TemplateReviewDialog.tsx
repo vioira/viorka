@@ -2,7 +2,6 @@ import { diffLines } from 'diff';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
-  type AffectedSubscription,
   compareTemplate,
   listTemplateImpact,
   type TemplateComparison,
@@ -10,10 +9,10 @@ import {
 import type { SubscriptionTemplate, SubscriptionTemplateEdit } from '@/api/subscriptions';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
-import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import Pagination from '@/components/pagination';
-import { useLocalPage } from '@/hooks/use-local-page';
+import ScrollListEnd from '@/components/scroll-list-end';
+import ScrollPicker from '@/components/scroll-picker';
+import { optionId, useScrollList } from '@/hooks/use-scroll-list';
 import { useDialogFocus } from './useDialogFocus';
 
 export function templateParams(query: string): Record<string, string> {
@@ -117,48 +116,21 @@ export default function TemplateReviewDialog({
 }) {
   const { toast } = useToastStack();
   const focus = useDialogFocus();
-  const [items, setItems] = useState<AffectedSubscription[] | null>(null);
-  const [total, setTotal] = useState(0);
-  const paging = useLocalPage(20);
-  const { page: index, pageSize } = paging;
-  const [selected, setSelected] = useState('');
-  const [loading, setLoading] = useState(true);
+  const fetchPage = useCallback(
+    (index: number, signal: AbortSignal, size: number) =>
+      listTemplateImpact(source.id, index, signal, size),
+    [source.id],
+  );
+  const list = useScrollList({ fetchPage, keyOf: optionId, errorTitle: '未能读取关联订阅' });
+  const { items, loading } = list;
+  const [choice, setChoice] = useState('');
+  const selected = choice || items?.[0]?.id || '';
   const [checking, setChecking] = useState(false);
   const [comparison, setComparison] = useState<TemplateComparison | null>(null);
-  const listAbort = useRef<AbortController | null>(null);
   const compareAbort = useRef<AbortController | null>(null);
-  const load = useCallback(async () => {
-    listAbort.current?.abort();
-    const controller = new AbortController();
-    listAbort.current = controller;
-    setLoading(true);
-    try {
-      const page = await listTemplateImpact(source.id, index, controller.signal, pageSize);
-      if (controller.signal.aborted) return;
-      setItems(page.items);
-      setSelected(page.items[0]?.id ?? '');
-      setComparison(null);
-      setChecking(false);
-      setTotal(page.total);
-    } catch (error) {
-      if (!controller.signal.aborted)
-        toast({
-          id: 'template-impact-load',
-          type: 'error',
-          title: '未能读取关联订阅',
-          description: error instanceof Error ? error.message : '请重试读取。',
-        });
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-    }
-  }, [source.id, toast, index, pageSize]);
   useEffect(() => {
-    void load();
-    return () => {
-      listAbort.current?.abort();
-      compareAbort.current?.abort();
-    };
-  }, [load]);
+    return () => compareAbort.current?.abort();
+  }, []);
   async function compare() {
     if (!selected || checking) return;
     const controller = new AbortController();
@@ -212,33 +184,38 @@ export default function TemplateReviewDialog({
         }
       >
         <div className="min-w-0 space-y-4">
+          {list.total !== undefined && list.total > 0 && (
+            <p className="text-(length:--text-sm) text-text-secondary tabular-nums">
+              共影响 {list.total} 个订阅
+            </p>
+          )}
           {items === null ? (
             <div className="flex items-center gap-3">
               <span className="text-sm text-(--text-secondary)">
                 {loading ? '正在读取关联订阅' : '关联订阅尚未读取'}
               </span>
-              {!loading && (
-                <Button variant="secondary" onClick={() => void load()}>
-                  重新读取
-                </Button>
-              )}
+              {list.failed && <ScrollListEnd list={list} />}
             </div>
           ) : items.length === 0 ? (
             <p className="text-sm">当前没有订阅选用此模板的已启用规则。</p>
           ) : (
             <>
-              <Select
+              <ScrollPicker
                 label="受影响的订阅"
+                searchLabel="搜索订阅名称或用户"
+                placeholder="选择受影响的订阅"
+                list={list}
                 value={selected}
                 options={items.map((item) => ({
                   value: item.id,
                   label: `${item.name}（${item.owner_name}）`,
                 }))}
                 onValueChange={(id) => {
+                  if (id === selected) return;
                   compareAbort.current?.abort();
                   setChecking(false);
                   setComparison(null);
-                  setSelected(id);
+                  setChoice(id);
                 }}
               />
               <p className="text-xs text-(--text-secondary)">
@@ -255,15 +232,6 @@ export default function TemplateReviewDialog({
                 </Button>
               </div>
             </>
-          )}
-          {items && (
-            <Pagination
-              label="受影响订阅分页"
-              {...paging}
-              total={total}
-              busy={loading || busy}
-              maxPageSize={50}
-            />
           )}
           {comparison && <Comparison value={comparison} />}
         </div>

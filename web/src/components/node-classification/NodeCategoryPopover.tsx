@@ -1,4 +1,4 @@
-import { Check, Folder, Globe, Pencil, Plus } from 'lucide-react';
+import { Check, Folder, Globe, Pencil, Plus, RefreshCw } from 'lucide-react';
 import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
@@ -256,6 +256,7 @@ function NodeCategoryEditor({
           description: cause instanceof Error ? cause.message : '请重新读取最新目录后再试。',
           action: {
             label: '刷新目录',
+            icon: RefreshCw,
             onClick: () => setReloadEpoch((v) => v + 1),
           },
         });

@@ -4,6 +4,7 @@ import type { RelaySummary } from '@/api/relays';
 import { landingRole } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { isRelayAttention } from '@/components/proxy/relay-meta';
+import { RefreshButton } from '@/components/refresh-button';
 import { formatSoftwareVersion } from '@/utils/software-version';
 
 export interface EngineSidebarProps {
@@ -11,6 +12,7 @@ export interface EngineSidebarProps {
   relays?: RelaySummary[] | null;
   active: string;
   onSelect: (name: string) => void;
+  onRefresh: () => void;
   loading: boolean;
   online?: boolean;
 }
@@ -20,6 +22,7 @@ export default function EngineSidebar({
   relays = null,
   active,
   onSelect,
+  onRefresh,
   loading,
   online = true,
 }: EngineSidebarProps) {
@@ -29,6 +32,14 @@ export default function EngineSidebar({
         <span className="text-(length:--text-xs) font-medium text-text-secondary">
           节点引擎（{engineNames.length}）
         </span>
+        <RefreshButton
+          label="刷新引擎状态"
+          size="sm"
+          variant="ghost"
+          loading={loading}
+          disabled={loading}
+          onClick={onRefresh}
+        />
       </div>
 
       <div className="space-y-2" role="tablist" aria-orientation="vertical">

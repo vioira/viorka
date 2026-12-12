@@ -14,6 +14,7 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { usePortAllocations } from './use-port-allocations';
 
 const initial: PortMapping = {
@@ -80,9 +81,13 @@ export default function NodePorts({ node, csrfToken }: { node: string; csrfToken
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="v-card-title">端口池</h2>
         <div className="flex gap-2">
-          <Button variant="ghost" disabled={loading} onClick={() => load()}>
-            刷新端口
-          </Button>
+          <RefreshButton
+            label="刷新端口"
+            variant="ghost"
+            loading={loading}
+            disabled={loading}
+            onClick={() => load()}
+          />
           <Button variant="secondary" disabled={!page || loading} onClick={() => edit()}>
             登记端口
           </Button>

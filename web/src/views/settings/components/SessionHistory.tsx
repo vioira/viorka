@@ -1,4 +1,4 @@
-import { Ban, Eye, Laptop, ListFilter, LogOut, RefreshCw, Smartphone } from 'lucide-react';
+import { Ban, Eye, Laptop, ListFilter, LogOut, Smartphone } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -18,6 +18,7 @@ import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { sessionCountryCode, sessionRegion } from '@/utils/ip-region';
@@ -297,10 +298,7 @@ export default function SessionHistory() {
           />
         </div>
         <div className="ml-auto flex shrink-0 justify-end">
-          <Button variant="secondary" loading={pending} onClick={() => refresh()}>
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新会话
-          </Button>
+          <RefreshButton label="刷新会话" loading={pending} onClick={() => refresh()} />
         </div>
       </div>
 

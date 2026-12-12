@@ -1,26 +1,21 @@
 import { Plus } from 'lucide-react';
-import { useCallback, useId, useState } from 'react';
+import { useId, useState } from 'react';
 import type { Session } from '@/api/auth';
-import {
-  listMemberServiceCandidates,
-  type MemberOnboardResponse,
-  type MemberTag,
-  onboardMember,
-} from '@/api/members';
+import { type MemberOnboardResponse, type MemberTag, onboardMember } from '@/api/members';
 import type { SubscriptionRule, SubscriptionService } from '@/api/subscriptions';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import QuotaFields, { quotaDraft, quotaPolicy } from '@/components/member-quota-fields';
-import Pagination from '@/components/pagination';
+import ScrollListEnd from '@/components/scroll-list-end';
+import { PickerSearch } from '@/components/scroll-picker';
 import { memberTagPillClass } from './member-tag-meta';
 import { serviceRefKey, unavailableReasonLabel } from './service-meta';
-import { useSubscriptionPages } from './useSubscriptionPages';
+import { useServiceCandidates } from './useServiceCandidates';
 
 interface Props {
   session: Session;
@@ -86,14 +81,8 @@ function OnboardContent({
   const [selected, setSelected] = useState<SubscriptionService[]>([]);
   const [query, setQuery] = useState('');
 
-  const search = query.trim();
-  const request = useCallback(
-    (index: number, signal: AbortSignal, size: number) =>
-      listMemberServiceCandidates(index, search, signal, size),
-    [search],
-  );
-  const page = useSubscriptionPages(request, 'onboard-service-candidates', '未能读取可选服务');
-  const candidates = page.items ?? [];
+  const list = useServiceCandidates(activateNow, query);
+  const selectedKeys = new Set(selected.map(serviceRefKey));
 
   function toggleService(svc: SubscriptionService, checked: boolean) {
     const key = serviceRefKey(svc);
@@ -263,7 +252,7 @@ function OnboardContent({
             {activateNow && (
               <div className="space-y-3 rounded-(--radius-control) border-[1px] border-border bg-background p-3.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-(length:--text-xs) font-medium text-foreground">
+                  <span className="text-(length:--text-xs) font-medium text-foreground tabular-nums">
                     选择初始服务（已选 {selected.length}）
                   </span>
                   <span className="text-(length:--text-xs) text-text-secondary">
@@ -271,25 +260,34 @@ function OnboardContent({
                   </span>
                 </div>
 
-                <SearchField
+                <PickerSearch
                   label="搜索可选服务"
-                  hideLabel
                   placeholder="搜索服务名或节点"
                   value={query}
                   onValueChange={setQuery}
                 />
 
-                {page.items === null && page.loading ? (
+                {list.items === null && list.loading ? (
                   <InitialSkeleton label="正在读取可选服务" lines={3} />
-                ) : candidates.length === 0 ? (
+                ) : !list.items ? (
+                  <ScrollListEnd list={list} />
+                ) : list.items.length === 0 ? (
                   <p className="py-4 text-center text-(length:--text-xs) text-text-secondary">
-                    暂无可选的已发布服务，可先开通空订阅稍后添加。
+                    {query.trim()
+                      ? '没有匹配的服务'
+                      : '暂无可选的已发布服务，可先开通空订阅稍后添加。'}
                   </p>
                 ) : (
-                  <div className="max-h-60 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border bg-surface">
-                    {candidates.map((svc) => {
+                  <div
+                    role="region"
+                    aria-label="可选服务"
+                    aria-busy={list.loading}
+                    tabIndex={list.hasMore ? 0 : undefined}
+                    className="overscroll-contain max-h-60 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border bg-surface"
+                  >
+                    {list.items.map((svc) => {
                       const key = serviceRefKey(svc);
-                      const checked = selected.some((item) => serviceRefKey(item) === key);
+                      const checked = selectedKeys.has(key);
                       return (
                         <div
                           key={key}
@@ -320,17 +318,8 @@ function OnboardContent({
                         </div>
                       );
                     })}
+                    <ScrollListEnd list={list} />
                   </div>
-                )}
-
-                {page.items && (
-                  <Pagination
-                    label="候选服务分页"
-                    {...page.paging}
-                    total={page.total}
-                    busy={page.loading}
-                    maxPageSize={20}
-                  />
                 )}
               </div>
             )}

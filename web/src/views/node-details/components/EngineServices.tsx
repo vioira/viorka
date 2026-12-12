@@ -295,19 +295,10 @@ export default function EngineServices({
               relays={allRelays}
               active={active}
               onSelect={handleSelectEngine}
-              loading={loading}
+              onRefresh={() => void Promise.all([refresh(), reloadRelays()])}
+              loading={loading || relaysLoading}
               online={online}
             />
-            <Button
-              loading={loading || relaysLoading}
-              variant="secondary"
-              className="w-full min-h-9 text-(length:--text-xs)"
-              disabled={loading}
-              onClick={() => void Promise.all([refresh(), reloadRelays()])}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新引擎状态
-            </Button>
             {admin && (
               <div className="space-y-1">
                 <Button

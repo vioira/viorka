@@ -4,7 +4,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, usePresence, useReducedMotion, useTransform } from "motion/react";
 import type { HTMLMotionProps, MotionProps, TargetAndTransition, Transition } from "motion/react";
-import { CircleCheck, CircleX, Info, TriangleAlert, X } from "lucide-react";
+import { CircleCheck, CircleX, Info, type LucideIcon, TriangleAlert, X } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./toast-stack.module.css";
 
@@ -12,6 +12,8 @@ export type ToastType = "success" | "info" | "warning" | "error" | "loading";
 
 export interface ToastAction {
   label: string;
+  /** Display just this icon and keep the label as the button's accessible name. */
+  icon?: LucideIcon;
   /** Runs the action. The toast closes afterwards unless the handler updates it, so an Undo can morph the toast into its result. */
   onClick: (id: string) => void;
 }
@@ -206,6 +208,7 @@ interface ToastItemProps {
 
 function ToastItem({ toast, target, stackDirection, expanded, front, hidden, paused, reduce, store, onMeasure, onDragChange, onTap, onHandOff }: ToastItemProps) {
   const { id } = toast;
+  const ActionIcon = toast.action?.icon;
   const [isPresent, safeToRemove] = usePresence();
   const itemRef = useRef<HTMLLIElement>(null);
   const cardRef = useRef<HTMLDivElement>(null);
@@ -381,7 +384,15 @@ function ToastItem({ toast, target, stackDirection, expanded, front, hidden, pau
         {/* The action folds its width away when an update removes it, so the copy widens instead of snapping. */}
         <AnimatePresence initial={false}>
           {toast.action ? <motion.div key="action" ref={actionRef} className={styles.actionSlot} initial={reduce ? { opacity: 0 } : { width: 0, opacity: 0 }} animate={{ width: "auto", opacity: 1 }} exit={reduce ? { opacity: 0 } : { width: 0, opacity: 0 }} transition={reduce ? reducedFade : { width: motionTokens.spring.smooth, opacity: fade }} onAnimationStart={() => markMoving(true)} onAnimationComplete={() => markMoving(false)}>
-            <button type="button" className={styles.action} onClick={runAction}>{toast.action.label}</button>
+            <button
+              type="button"
+              className={ActionIcon ? `${styles.action} grid aspect-square place-items-center border-text-muted/85! px-0!` : styles.action}
+              onClick={runAction}
+              aria-label={ActionIcon ? toast.action.label : undefined}
+              title={ActionIcon ? toast.action.label : undefined}
+            >
+              {ActionIcon ? <ActionIcon size={16} strokeWidth={1.75} aria-hidden="true" /> : toast.action.label}
+            </button>
           </motion.div> : null}
         </AnimatePresence>
         <button ref={closeRef} type="button" className={styles.close} aria-label="关闭通知" onClick={() => store.dismiss(id)}>

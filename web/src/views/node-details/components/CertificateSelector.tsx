@@ -1,4 +1,4 @@
-import { ExternalLink, RefreshCw } from 'lucide-react';
+import { ExternalLink } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import {
@@ -8,11 +8,11 @@ import {
   listCertificates,
 } from '@/api/certificates';
 import { readAllPages } from '@/api/pagination';
-import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 
 export function useCertificateCandidates(
@@ -234,16 +234,12 @@ export default function CertificateSelector({
                 }
               />
             </div>
-            <Button
-              type="button"
-              variant="secondary"
+            <RefreshButton
+              label="刷新候选证书"
               loading={loading}
               disabled={disabled || loading || !trimmedSni}
               onClick={() => void loadCandidates()}
-            >
-              <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-              刷新
-            </Button>
+            />
           </div>
           {error && (
             <p

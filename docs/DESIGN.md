@@ -222,6 +222,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 | `page-tabs.tsx` | 吸顶二级导航 `PageTabsList`，自动监听 `#panel-content` 与页面滚动切换吸顶视觉 |
 | `card-kit/` | 卡片列表交互辅助：`shouldHandleCardClick`、`EndpointCopyButton`、`CardGridSkeleton`、`LensStrip`（状态聚合条） |
 | `initial-skeleton.tsx` | 延迟 200ms 渲染骨架屏，消除快速响应时的首屏闪烁 |
+| `refresh-button.tsx` | 手动刷新在所有屏宽只显示刷新图标，使用 `label` 指明刷新对象，供读屏和悬停、聚焦提示使用。失败重试和提交任务保留动作文案。 |
 | `AppearanceSwitch.tsx` | 调色板 Popover + 主题切换按钮组合（支持 `hidePaletteOnMobile`） |
 | `glass-dock/` | 移动端底部毛玻璃悬浮导航（支持触摸滑动与 `prefers-reduced-motion` 降级） |
 | `teleport/` | React Portal 封装，用于向 `#panel-header` 挂载动态顶栏内容 |
@@ -345,6 +346,9 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
   - 当次级筛选条件 ≥ 2 项时，移动端应将次级筛选收纳至底部 `Drawer`，并在筛选触发按钮上显示当前生效筛选数。
 - **分页**：
   - 分页列表统一使用共享 `Pagination` 展示总条数、页码和每页条数选择。切换每页条数回到首页，选项遵循接口上限。
+- **候选项选择**：
+  - 下拉框、弹窗和抽屉中的长候选列表使用搜索和滚动加载。搜索框保持在列表外，接近列表底部时追加选项，保留滚动位置和已选项。全部加载后隐藏底部提示。
+  - 服务端分批读取复用 `useScrollList` 和 `ScrollListEnd`，按稳定标识去重，失败时保留已有选项并允许重试。已取得完整目录的选择器先筛选再分批渲染。仅支持本地筛选的分页接口需继续查找后续批次，读完后才能判定无匹配。
 
 ### 6.3 表单、反馈、剪贴板与敏感凭据
 

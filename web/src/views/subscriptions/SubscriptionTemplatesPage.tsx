@@ -1,4 +1,4 @@
-import { Code2, Copy, History, ListFilter, Plus, RefreshCw, Trash2 } from 'lucide-react';
+import { Code2, Copy, History, ListFilter, Plus, Trash2 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import {
   deleteSubscriptionTemplate,
@@ -14,6 +14,7 @@ import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CardGridSkeleton, shouldHandleCardClick } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
+import { RefreshButton } from '@/components/refresh-button';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
 import TemplateHistoryDrawer from './components/TemplateHistoryDrawer';
@@ -115,18 +116,15 @@ export default function SubscriptionTemplatesPage() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button
+          <RefreshButton
+            label="刷新配置模板"
             loading={templatesLoading}
-            variant="secondary"
             disabled={templatesLoading}
             onClick={() => {
               void reloadTemplates();
               void reloadRules();
             }}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新
-          </Button>
+          />
           {isAdmin &&
             (templates ? (
               <DropdownMenu

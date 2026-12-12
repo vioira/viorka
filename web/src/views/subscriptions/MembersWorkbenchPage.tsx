@@ -6,7 +6,6 @@ import {
   Copy,
   Plus,
   QrCode,
-  RefreshCw,
   Tags,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -32,6 +31,7 @@ import {
 } from '@/components/card-kit';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { useMemberList } from '@/hooks/use-member-list';
@@ -427,9 +427,8 @@ export default function MembersWorkbenchPage() {
               onFilterByTag={(tagId) => updateTagParams([tagId], false)}
             />
 
-            <Button
-              type="button"
-              variant="secondary"
+            <RefreshButton
+              label="刷新订阅用户"
               loading={list.loading}
               disabled={list.loading}
               onClick={() => {
@@ -438,10 +437,7 @@ export default function MembersWorkbenchPage() {
                 void reloadTemplates();
                 void reloadRecoverySummary();
               }}
-            >
-              <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-              刷新
-            </Button>
+            />
 
             <MemberOnboardDrawer
               session={session}

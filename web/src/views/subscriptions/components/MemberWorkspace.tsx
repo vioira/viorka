@@ -1,15 +1,4 @@
-import {
-  Ban,
-  Copy,
-  KeyRound,
-  Plus,
-  QrCode,
-  RefreshCw,
-  ShieldAlert,
-  Tag,
-  Trash2,
-  X,
-} from 'lucide-react';
+import { Ban, Copy, KeyRound, Plus, QrCode, ShieldAlert, Tag, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
@@ -58,6 +47,7 @@ import QuotaFields, {
 } from '@/components/member-quota-fields';
 import MemberQuotaMeter from '@/components/member-quota-meter';
 import { endpointText } from '@/components/proxy/relay-meta';
+import { RefreshButton } from '@/components/refresh-button';
 import SubscriptionImportButton from '@/components/subscription-import-button';
 import { clientFormatMeta } from '@/utils/subscription-import';
 import { resultLabel } from './access-result';
@@ -1486,17 +1476,13 @@ export default function MemberWorkspace({
                     仅保留最近 20 条有效链接拉取记录，不记录客户端 IP。拉取配置不消耗流量额度。
                   </p>
                   <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
+                    <RefreshButton
+                      label="刷新拉取记录"
                       size="sm"
-                      variant="secondary"
                       loading={loadingAccess}
                       disabled={loadingAccess}
                       onClick={() => void loadAccess()}
-                    >
-                      <RefreshCw size={14} strokeWidth={1.75} aria-hidden="true" />
-                      刷新
-                    </Button>
+                    />
                     <Button
                       type="button"
                       size="sm"

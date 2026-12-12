@@ -13,6 +13,7 @@ import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 
 type Props = {
   session: Session;
@@ -112,9 +113,12 @@ export default function EngineAccess({ session, id, scope, role }: Props) {
     <section className="space-y-4 border-t border-border pt-5" aria-label="节点引擎授权">
       <div className="flex items-center justify-between gap-2">
         <h3 className="font-medium">节点引擎授权</h3>
-        <Button variant="ghost" disabled={pending} onClick={() => void load()}>
-          刷新授权
-        </Button>
+        <RefreshButton
+          label="刷新授权"
+          variant="ghost"
+          disabled={pending}
+          onClick={() => void load()}
+        />
       </div>
       {rows?.length ? (
         <ul className="divide-y divide-border">

@@ -1,4 +1,4 @@
-import { ArrowRight, RefreshCw } from 'lucide-react';
+import { ArrowRight } from 'lucide-react';
 import { memo, useMemo, useState } from 'react';
 import {
   latestTCPProbe,
@@ -15,6 +15,7 @@ import { LineChart } from '@/components/arc/line-chart/line-chart';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import {
   dateTimeFormat,
   metrics,
@@ -126,7 +127,8 @@ export default function TCPProbeQuality({
                 { value: 'line', label: '折线图' },
               ]}
             />
-            <Button
+            <RefreshButton
+              label="刷新历史"
               loading={loading}
               variant="ghost"
               disabled={loading}
@@ -134,10 +136,7 @@ export default function TCPProbeQuality({
                 reload();
                 refresh();
               }}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新历史
-            </Button>
+            />
           </div>
         </div>
       )}

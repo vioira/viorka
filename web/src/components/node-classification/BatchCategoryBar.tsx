@@ -1,4 +1,4 @@
-import { Folder, Globe, Tag, Trash2, X } from 'lucide-react';
+import { Folder, Globe, RefreshCw, Tag, Trash2, X } from 'lucide-react';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
@@ -133,6 +133,7 @@ export function BatchCategoryBar({
           description: cause.message,
           action: {
             label: '刷新目录',
+            icon: RefreshCw,
             onClick: () => {
               void readCatalog()
                 .then(onCatalogChange)
@@ -641,6 +642,7 @@ function BatchTagsEditor({
           description: cause instanceof Error ? cause.message : '请重新读取最新目录后再试。',
           action: {
             label: '刷新目录',
+            icon: RefreshCw,
             onClick: () => {
               void readCatalog()
                 .then(onCatalogChange)

@@ -2,11 +2,12 @@
 
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { AnimatePresence, animate, motion, useIsPresent, useMotionValue, useReducedMotion, type AnimationPlaybackControls, type HTMLMotionProps, type TargetAndTransition, type Transition, type Variants } from "motion/react";
-import { Bell, Check, CheckCheck, CircleCheck, CircleDot, MessageCircle, TriangleAlert, X } from "lucide-react";
+import { Bell, Check, CheckCheck, CircleCheck, CircleDot, MessageCircle, RefreshCw, TriangleAlert, X } from "lucide-react";
 import * as PopoverPrimitive from "@radix-ui/react-popover";
 import { Avatar } from "../avatar/avatar";
 import { motionTokens } from "../lib/motion-tokens";
 import { ToolbarIconButton } from '../toolbar-icon-button/toolbar-icon-button';
+import { Tooltip } from "../tooltip/tooltip";
 import styles from "./notification-center.module.css";
 
 export interface NotificationItem {
@@ -255,7 +256,17 @@ export function NotificationCenter({ notifications: initial, label = "通知中�
         </div>
 
         <AnimatePresence initial={false}>{(readCount > 0 || onRefresh) && <motion.div key="footer" className={styles.footerFrame} initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? fadeOut : { height: 0, opacity: 0, transition: { height: motionTokens.spring.smooth, opacity: exitFast } }} transition={height}>
-          <div className={styles.footer}><span><RollingCount value={readCount} reduce={reduce} /> 条已读</span>{onDismiss && <button type="button" onClick={clearRead}>清除已读</button>}{onRefresh && <button type="button" disabled={disabled} onClick={onRefresh}>刷新通知</button>}</div>
+          <div className={styles.footer}>
+            <span><RollingCount value={readCount} reduce={reduce} /> 条已读</span>
+            {onDismiss && <button type="button" onClick={clearRead}>清除已读</button>}
+            {onRefresh && (
+              <Tooltip content="刷新通知">
+                <button type="button" className="inline-grid size-(--control-height-sm) place-items-center" aria-label="刷新通知" aria-busy={busy || undefined} disabled={disabled} onClick={onRefresh}>
+                  <RefreshCw size={16} strokeWidth={1.75} className={busy ? "motion-safe:animate-spin" : undefined} aria-hidden="true" />
+                </button>
+              </Tooltip>
+            )}
+          </div>
         </motion.div>}</AnimatePresence>
       </PopoverPrimitive.Content>
     </PopoverPrimitive.Portal>

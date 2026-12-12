@@ -402,6 +402,12 @@ export default function StatusOverview({
     return { countries: nextCountries, nodes: nextNodes };
   }, [page.nodes, group, country, abnormalOnly, effectiveQuery, sort, now]);
 
+  const groups = useMemo(
+    () => Array.from(new Set(page.nodes.map((n) => n.group).filter(Boolean))),
+    [page.nodes],
+  );
+  const showGroups = groups.length > 0 || group !== null;
+
   const hasFilters = Boolean(
     group !== null || country !== null || abnormalOnly || queryInput.trim(),
   );
@@ -420,104 +426,133 @@ export default function StatusOverview({
     );
   }
   return (
-    <div className="space-y-2.5 sm:space-y-4">
+    <div className="space-y-3 sm:space-y-4">
       <Summary
         showBilling={page.show_billing !== false}
         nodes={nodes}
         now={now}
         rates={page.rates}
       />
-      <div className="space-y-2.5 sm:space-y-3">
-        <div className="flex flex-wrap items-center justify-between gap-2.5">
-          <div
-            aria-label="公开分组"
-            role="group"
-            className="flex min-w-0 max-w-full overflow-x-auto sm:flex-wrap gap-1 rounded-(--radius-control) border border-border bg-surface p-1"
-          >
-            {[null, ...new Set(page.nodes.map((n) => n.group).filter(Boolean))].map((g) => (
-              <Button
-                key={g ?? ''}
-                aria-pressed={g === group}
-                className="shrink-0 sm:min-w-20"
-                title={g ?? '全部'}
-                variant={g === group ? 'secondary' : 'ghost'}
-                onClick={() => updateUrlParams({ group: g, country: null })}
-              >
-                <span className="block max-w-36 truncate">{g ?? '全部'}</span>
-              </Button>
-            ))}
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="w-48 sm:w-56">
-              <SearchField
-                label="搜索公开节点"
-                hideLabel
-                placeholder="搜索节点别名或地区"
-                value={queryInput}
-                onValueChange={(val) => {
-                  setQueryInput(val);
-                  if (preview || val === '') updateUrlParams({ query: val });
-                }}
-              />
-            </div>
-            <Button
-              type="button"
-              size="sm"
-              variant={abnormalOnly ? 'secondary' : 'ghost'}
-              aria-pressed={abnormalOnly}
-              onClick={() => updateUrlParams({ abnormal: !abnormalOnly })}
+      <div className="space-y-2 sm:space-y-3">
+        <div
+          className={`flex flex-col gap-2 sm:gap-2.5 ${
+            showGroups ? 'xl:flex-row xl:items-center xl:justify-between' : ''
+          }`}
+        >
+          {showGroups && (
+            <div
+              aria-label="公开分组"
+              role="group"
+              className="flex min-w-0 max-w-full items-center gap-1 overflow-x-auto rounded-(--radius-control) border border-border bg-surface p-1 sm:w-fit sm:flex-wrap"
             >
-              <AlertTriangle
-                size={14}
-                strokeWidth={1.75}
-                className={abnormalCount > 0 ? 'text-warning' : undefined}
-                aria-hidden="true"
-              />
-              <span>仅看离线/异常{abnormalCount > 0 ? ` (${abnormalCount})` : ''}</span>
-            </Button>
-            <div className="w-36 sm:w-40">
-              <Select
-                label="排序"
-                hideLabel
-                value={sort}
-                onValueChange={(next) => updateUrlParams({ sort: next })}
+              {[null, ...groups].map((g) => (
+                <Button
+                  key={g ?? ''}
+                  size="sm"
+                  aria-pressed={g === group}
+                  className="shrink-0 sm:min-w-18"
+                  title={g ?? '全部'}
+                  variant={g === group ? 'secondary' : 'ghost'}
+                  onClick={() => updateUrlParams({ group: g, country: null })}
+                >
+                  <span className="block max-w-36 truncate">{g ?? '全部'}</span>
+                </Button>
+              ))}
+            </div>
+          )}
+
+          <div
+            className={`flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center ${
+              showGroups ? 'sm:justify-between xl:justify-end' : 'sm:justify-between'
+            }`}
+          >
+            <div className="flex min-w-0 items-center gap-2 sm:flex-initial">
+              <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
+                <SearchField
+                  label="搜索公开节点"
+                  hideLabel
+                  placeholder="搜索节点别名或地区"
+                  value={queryInput}
+                  onValueChange={(val) => {
+                    setQueryInput(val);
+                    if (preview || val === '') updateUrlParams({ query: val });
+                  }}
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                aria-pressed={abnormalOnly}
+                aria-label={`仅看离线/异常${abnormalCount > 0 ? ` (${abnormalCount})` : ''}`}
+                className={`shrink-0 px-3! sm:px-3.5! ${
+                  abnormalOnly
+                    ? 'border-warning! bg-(--warning-muted)! text-(--status-warning-text)!'
+                    : ''
+                }`}
+                onClick={() => updateUrlParams({ abnormal: !abnormalOnly })}
+              >
+                <AlertTriangle
+                  size={15}
+                  strokeWidth={1.75}
+                  className={
+                    abnormalCount > 0 || abnormalOnly ? 'text-warning' : 'text-text-secondary'
+                  }
+                  aria-hidden="true"
+                />
+                <span className="sm:hidden">异常</span>
+                <span className="hidden sm:inline">仅看离线/异常</span>
+                {abnormalCount > 0 && <span className="tabular-nums">({abnormalCount})</span>}
+              </Button>
+            </div>
+
+            <div className="flex min-w-0 items-center gap-2 sm:shrink-0">
+              <div className="min-w-0 flex-1 sm:w-40 sm:flex-none">
+                <Select
+                  label="排序"
+                  hideLabel
+                  value={sort}
+                  onValueChange={(next) => updateUrlParams({ sort: next })}
+                  options={[
+                    { value: 'default', label: '默认顺序' },
+                    { value: 'name', label: '按名称' },
+                    { value: 'bandwidth', label: '带宽从高到低' },
+                    { value: 'expiry', label: '到期从近到远' },
+                  ]}
+                />
+              </div>
+              <SegmentedControl
+                className="shrink-0"
+                label="公开状态视图"
+                value={view}
+                onValueChange={(next) =>
+                  updateUrlParams({ view: next === 'table' ? 'table' : 'cards' })
+                }
                 options={[
-                  { value: 'default', label: '默认顺序' },
-                  { value: 'name', label: '按名称' },
-                  { value: 'bandwidth', label: '带宽从高到低' },
-                  { value: 'expiry', label: '到期从近到远' },
+                  { value: 'cards', label: '卡片' },
+                  { value: 'table', label: '紧凑表格' },
                 ]}
               />
             </div>
-            <SegmentedControl
-              label="公开状态视图"
-              value={view}
-              onValueChange={(next) =>
-                updateUrlParams({ view: next === 'table' ? 'table' : 'cards' })
-              }
-              options={[
-                { value: 'cards', label: '卡片' },
-                { value: 'table', label: '紧凑表格' },
-              ]}
-            />
           </div>
         </div>
         {countries.size > 0 && (
           <div
             aria-label="地区筛选"
             role="group"
-            className="flex overflow-x-auto items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:flex-wrap sm:gap-2 sm:px-3 sm:py-2"
+            className="flex items-center gap-1 overflow-x-auto rounded-(--radius-control) border border-border bg-surface p-1 sm:flex-wrap sm:gap-1.5 sm:px-2 sm:py-1.5"
           >
             {[...countries].map(([code, count]) => (
               <Button
                 key={code}
+                size="sm"
                 className="shrink-0"
                 variant={country === code ? 'secondary' : 'ghost'}
                 aria-pressed={country === code}
                 onClick={() => updateUrlParams({ country: country === code ? null : code })}
               >
-                <CountryFlag code={code} /> {code || '未知地区'}{' '}
-                <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs)">
+                <CountryFlag code={code} />
+                <span>{code || '未知地区'}</span>
+                <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs) tabular-nums">
                   {count}
                 </small>
               </Button>

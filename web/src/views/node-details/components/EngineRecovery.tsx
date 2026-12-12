@@ -13,6 +13,7 @@ import {
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
 
@@ -175,14 +176,12 @@ export default function EngineRecovery({
               </Button>
             </DialogClose>
             {task.current && !ready && (
-              <Button
-                variant="secondary"
+              <RefreshButton
+                label="刷新核对结果"
                 loading={reading}
                 disabled={busy || reading}
                 onClick={() => void load()}
-              >
-                刷新核对结果
-              </Button>
+              />
             )}
             {ready ? (
               <Button loading={busy} disabled={busy || blocked} onClick={() => void confirm()}>

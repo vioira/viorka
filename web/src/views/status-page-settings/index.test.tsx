@@ -227,11 +227,11 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('https://local.vioira.com:8143/');
     expect(html).toContain('复制');
     expect(html).toContain('在新标签页打开公开状态页');
-    expect(html).toContain('重新读取');
+    expect(html).toContain('aria-label="重新读取配置"');
+    expect(html).not.toContain('>重新读取<');
     expect(html).toContain('关闭公开页');
     expect(html).toContain('公开节点价格、租期与到期日');
     expect(html).toContain('max-lg:flex-row-reverse');
-    expect(html).toContain('max-sm:sr-only');
   });
 
   it('renders StatusPublicationHeader disabled state without public url bar or close action', () => {

@@ -1,9 +1,10 @@
 import { Check, ChevronDown, ExternalLink, RefreshCw } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { Link } from 'react-router';
+import { ApiError } from '@/api/client';
 import type { EngineRecord } from '@/api/engines';
-import { readAllPages } from '@/api/pagination';
 import {
+  getProtocolPreset,
   isPlainProxy,
   listProtocolPresets,
   type ProtocolPreset,
@@ -12,11 +13,11 @@ import {
 } from '@/api/protocol-presets';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
-import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
-import Pagination from '@/components/pagination';
-import { useLocalPage } from '@/hooks/use-local-page';
+import { observeListEnd } from '@/components/scroll-list-end';
+import { PickerSearch } from '@/components/scroll-picker';
+import { appendScrollPage, optionId } from '@/hooks/use-scroll-list';
 
 export type InboundCapabilities = Pick<
   EngineRecord,
@@ -57,6 +58,68 @@ function securityLabel(security: string) {
   return security;
 }
 
+const batchSize = 50;
+
+type PresetOptions = {
+  items: ProtocolPreset[];
+  total: number;
+  nextPage: number | null;
+  reference?: ProtocolPreset;
+};
+
+export async function loadPresetOptions(
+  previous: PresetOptions | null,
+  value: string,
+  signal: AbortSignal,
+): Promise<PresetOptions> {
+  if (previous && !previous.nextPage) return previous;
+  const index = previous?.nextPage ?? 1;
+  const page = await listProtocolPresets(index, signal, batchSize);
+  // 只在新一批内分组，避免把新选项插到当前滚动位置上方。
+  const groups = new Map<string, ProtocolPreset[]>();
+  for (const preset of page.items) {
+    const protocol = preset.config.protocol;
+    const group = groups.get(protocol);
+    if (group) group.push(preset);
+    else groups.set(protocol, [preset]);
+  }
+  const batch = appendScrollPage(
+    previous,
+    { ...page, items: Array.from(groups.values()).flat() },
+    batchSize,
+    optionId,
+  );
+  let reference = previous?.reference;
+  if (!previous && batch.nextPage && value && !batch.items.some((item) => item.id === value)) {
+    try {
+      reference = await getProtocolPreset(value, signal);
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    }
+  }
+  return { ...batch, reference };
+}
+
+export function filterPresetGroups(items: ProtocolPreset[], search: string) {
+  const groups: { protocol: string; presets: ProtocolPreset[] }[] = [];
+  for (const preset of items) {
+    const config = preset.config;
+    const protocol = protocolLabel(config.protocol);
+    if (
+      search &&
+      ![config.name, protocol, transportLabel(config), config.method, config.security, config.port]
+        .join(' ')
+        .toLowerCase()
+        .includes(search)
+    )
+      continue;
+    const last = groups.at(-1);
+    if (last?.protocol === protocol) last.presets.push(preset);
+    else groups.push({ protocol, presets: [preset] });
+  }
+  return groups;
+}
+
 export default function PresetPicker({
   engine,
   capabilities,
@@ -72,45 +135,53 @@ export default function PresetPicker({
   onResolve: (preset: ProtocolPreset | null) => void;
   selectionIssue?: (preset: ProtocolPreset) => string;
 }) {
-  const { toast } = useToastStack();
-  const [items, setItems] = useState<ProtocolPreset[] | null>(null);
+  const { toast, dismiss } = useToastStack();
+  const [options, setOptions] = useState<PresetOptions | null>(null);
+  const [request, setRequest] = useState({ previous: options, value });
+  const items = options?.items ?? null;
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const search = query.trim().toLowerCase();
-  const paging = useLocalPage(50);
-  const [loading, setLoading] = useState(true);
-  const abort = useRef<AbortController | null>(null);
+  const [loadState, setLoadState] = useState<'loading' | 'ready' | 'failed'>('loading');
+  const loading = loadState === 'loading';
+  const failed = loadState === 'failed';
 
-  const load = useCallback(async () => {
-    abort.current?.abort();
+  useEffect(() => {
     const controller = new AbortController();
-    abort.current = controller;
-    setLoading(true);
-    try {
-      const result = await readAllPages(
-        100,
-        (index, size) => listProtocolPresets(index, controller.signal, size),
-        (preset) => preset.id,
-      );
-      if (controller.signal.aborted) return;
-      setItems(result);
-    } catch (error) {
-      if (!controller.signal.aborted)
+    setLoadState('loading');
+    loadPresetOptions(request.previous, request.value, controller.signal)
+      .then((result) => {
+        if (controller.signal.aborted) return;
+        setOptions(result);
+        setLoadState('ready');
+      })
+      .catch((error) => {
+        if (controller.signal.aborted) return;
+        setLoadState('failed');
         toast({
           id: 'preset-picker',
           type: 'error',
           title: '未能读取协议配置',
           description: error instanceof Error ? error.message : '请刷新协议配置后重试。',
+          action: { label: '重新加载', onClick: () => setRequest({ ...request }) },
         });
-    } finally {
-      if (!controller.signal.aborted) setLoading(false);
-    }
-  }, [toast]);
-  useEffect(() => {
-    void load();
-    return () => abort.current?.abort();
-  }, [load]);
-  const selected = items?.find((preset) => preset.id === value) ?? null;
+      });
+    return () => {
+      controller.abort();
+      dismiss('preset-picker');
+    };
+  }, [request, toast, dismiss]);
+
+  // 接口不支持搜索。筛选后列表不足一屏时，末尾仍可见，会继续读取直到填满或读完。
+  const observeEnd = useCallback(
+    (end: HTMLDivElement | null) => {
+      if (end) return observeListEnd(end, () => setRequest({ previous: options, value }));
+    },
+    [options, value],
+  );
+  const selected =
+    items?.find((preset) => preset.id === value) ??
+    (options?.reference?.id === value ? options.reference : null);
   useEffect(() => {
     onResolve(selected);
   }, [selected, onResolve]);
@@ -118,11 +189,11 @@ export default function PresetPicker({
     presetIssue(preset, engine, capabilities) || selectionIssue?.(preset) || '';
   const status = selected
     ? issue(selected)
-    : value
-      ? items === null || loading
+    : !value || (items === null && failed)
+      ? ''
+      : items === null
         ? '正在查找引用的配置，请稍后或刷新。'
-        : '引用的配置已不可用，请重新选择。'
-      : '';
+        : '引用的配置已不可用，请重新选择。';
   const summary = selected
     ? [
         protocolLabel(selected.config.protocol),
@@ -133,29 +204,7 @@ export default function PresetPicker({
         .filter(Boolean)
         .join(' / ')
     : '';
-  const groups = new Map<string, ProtocolPreset[]>();
-  let total = 0;
-  for (const preset of items ?? []) {
-    const config = preset.config;
-    const protocol = protocolLabel(config.protocol);
-    const searchable = [
-      config.name,
-      protocol,
-      transportLabel(config),
-      config.method,
-      config.security,
-      config.port,
-    ]
-      .join(' ')
-      .toLowerCase();
-    if (!searchable.includes(search)) continue;
-    total++;
-    if (total <= (paging.page - 1) * paging.pageSize || total > paging.page * paging.pageSize)
-      continue;
-    const group = groups.get(protocol);
-    if (group) group.push(preset);
-    else groups.set(protocol, [preset]);
-  }
+  const groups = filterPresetGroups(items ?? [], search);
   const triggerLabel =
     selected?.config.name ??
     (items === null
@@ -213,27 +262,27 @@ export default function PresetPicker({
             <PopoverContent
               align="start"
               aria-label="选择协议配置"
-              className="w-(--radix-popover-trigger-width)! min-w-[min(18rem,calc(100vw-20px))]! max-w-[calc(100vw-20px)]! overflow-hidden p-0!"
+              className="flex max-h-(--radix-popover-content-available-height) w-(--radix-popover-trigger-width)! min-w-[min(18rem,calc(100vw-20px))]! max-w-[calc(100vw-20px)]! flex-col overflow-hidden p-0!"
             >
               <div className="border-b border-border-subtle p-2.5">
-                <SearchField
+                <PickerSearch
                   label="搜索协议配置"
-                  hideLabel
                   placeholder="搜索名称、协议或端口"
                   value={query}
-                  onValueChange={(value) => {
-                    setQuery(value);
-                    paging.onPageChange(1);
-                  }}
-                  onKeyDown={(event) => {
-                    if (event.key === 'Enter') event.preventDefault();
-                  }}
+                  onValueChange={setQuery}
                 />
               </div>
-              <div className="max-h-[min(20rem,var(--radix-popover-content-available-height))] space-y-2.5 overflow-y-auto overscroll-contain p-2">
-                {Array.from(groups, ([protocol, presets]) => (
-                  <fieldset key={protocol} className="min-w-0 space-y-1">
-                    <legend className="px-2.5 pt-1 pb-0.5 text-(length:--text-xs) font-medium text-text-muted">
+              <div
+                key={search}
+                role="region"
+                aria-label="协议配置列表"
+                tabIndex={options?.nextPage ? 0 : undefined}
+                aria-busy={loading}
+                className="min-h-0 max-h-80 space-y-2.5 overflow-y-auto overscroll-contain p-2"
+              >
+                {groups.map(({ protocol, presets }) => (
+                  <fieldset key={presets[0].id} className="min-w-0 space-y-1">
+                    <legend className="px-2.5 pt-1 pb-0.5 text-(length:--text-xs) font-medium text-text-secondary">
                       {protocol}
                     </legend>
                     {presets.map((preset) => {
@@ -281,7 +330,7 @@ export default function PresetPicker({
                           </span>
                           <span className="flex shrink-0 items-center gap-2.5">
                             {!reason && (
-                              <span className="font-mono text-(length:--text-xs) text-text-muted tabular-nums">
+                              <span className="font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
                                 :{preset.config.port}
                               </span>
                             )}
@@ -294,22 +343,26 @@ export default function PresetPicker({
                     })}
                   </fieldset>
                 ))}
-                {groups.size === 0 && (
+                {open && options?.nextPage && loadState === 'ready' && (
+                  <div ref={observeEnd} aria-hidden="true" />
+                )}
+                {failed && options?.nextPage && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    className="w-full"
+                    onClick={() => setRequest({ ...request })}
+                  >
+                    重新加载
+                  </Button>
+                )}
+                {(loading || (!groups.length && !failed)) && (
                   <p
                     role="status"
-                    className="px-3 py-6 text-center text-(length:--text-sm) text-text-secondary"
+                    className="px-3 py-2 text-center text-(length:--text-sm) text-text-secondary"
                   >
-                    {loading ? '正在搜索配置…' : '没有匹配的协议配置。'}
+                    {loading || options?.nextPage ? '正在加载协议配置…' : '没有匹配的协议配置。'}
                   </p>
-                )}
-                {items && (
-                  <Pagination
-                    label="协议配置分页"
-                    {...paging}
-                    total={total}
-                    busy={loading}
-                    maxPageSize={100}
-                  />
                 )}
               </div>
             </PopoverContent>
@@ -324,7 +377,7 @@ export default function PresetPicker({
             loading={loading}
             onClick={() => {
               if (loading) return;
-              return load();
+              setRequest({ previous: null, value });
             }}
           >
             <RefreshCw size={16} aria-hidden="true" />

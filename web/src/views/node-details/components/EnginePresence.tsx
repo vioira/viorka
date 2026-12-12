@@ -1,4 +1,3 @@
-import { RefreshCw } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import {
@@ -12,6 +11,7 @@ import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import DataTable, { type DataColumn } from '@/components/data-table';
+import { RefreshButton } from '@/components/refresh-button';
 
 const serviceColumns: DataColumn<ServicePresence>[] = [
   {
@@ -169,12 +169,7 @@ export default function EnginePresence({
             : '每个服务最多保留近 24 小时出现的 16 个来源 IP，面板重启后重新记录。'
         }
         className="[--drawer-size:min(48rem,calc(100vw-var(--space-4)))]"
-        footer={
-          <Button variant="secondary" loading={loading} onClick={refresh}>
-            <RefreshCw size={16} aria-hidden="true" />
-            刷新在线情况
-          </Button>
-        }
+        footer={<RefreshButton label="刷新在线情况" loading={loading} onClick={refresh} />}
       >
         <SegmentedControl
           className="mb-4"

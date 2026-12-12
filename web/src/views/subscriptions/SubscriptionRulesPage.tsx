@@ -5,7 +5,6 @@ import {
   FlaskConical,
   Pencil,
   Plus,
-  RefreshCw,
   Trash2,
   X,
 } from 'lucide-react';
@@ -27,6 +26,7 @@ import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { RefreshButton } from '@/components/refresh-button';
 import { useDebouncedSearchParam } from '@/hooks/use-query-choice';
 import RuleEditorDrawer from './components/RuleEditorDrawer';
 import { useDialogFocus } from './components/useDialogFocus';
@@ -299,18 +299,15 @@ export default function SubscriptionRulesPage() {
           />
         </div>
         <div className="flex flex-wrap items-center gap-2.5">
-          <Button
+          <RefreshButton
+            label="刷新分发规则"
             loading={rulesLoading}
-            variant="secondary"
             disabled={rulesLoading}
             onClick={() => {
               void reloadRules();
               void reloadTemplates();
             }}
-          >
-            <RefreshCw size={16} strokeWidth={1.75} aria-hidden="true" />
-            刷新
-          </Button>
+          />
           {isAdmin && (
             <Button
               disabled={rules === null || !templates?.length}

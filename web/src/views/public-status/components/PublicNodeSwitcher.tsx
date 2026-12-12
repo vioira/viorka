@@ -432,7 +432,7 @@ export function PublicNodeSwitcherMenu({
 
   return (
     <div className="flex min-w-0 max-w-full items-center gap-1.5">
-      <div className="min-w-0 max-w-full sm:max-w-96">
+      <div className="min-w-0 max-w-full flex-1 sm:flex-initial sm:max-w-96">
         <Popover open={open} onOpenChange={handleOpenChange}>
           <PopoverTrigger asChild>
             <button

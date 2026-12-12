@@ -15,6 +15,7 @@ import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/di
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
+import { RefreshButton } from '@/components/refresh-button';
 import { usePageList } from '@/hooks/use-page-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import CreateRegistrationToken from './CreateRegistrationToken';
@@ -82,16 +83,13 @@ export default function RegistrationTokens({
       <DialogContent title="批量注册令牌" className="[--dialog-width:min(760px,calc(100vw-2rem))]">
         <div className="space-y-4">
           <div className="flex flex-wrap justify-end gap-2">
-            <Button
+            <RefreshButton
+              label="刷新列表"
               loading={list.loading}
               ref={refreshButton}
-              variant="secondary"
               disabled={list.loading}
               onClick={() => void list.refresh()}
-            >
-              <RefreshCw size={16} aria-hidden="true" />
-              刷新列表
-            </Button>
+            />
             <CreateRegistrationToken session={session} onCreated={() => void list.refresh(true)} />
           </div>
 

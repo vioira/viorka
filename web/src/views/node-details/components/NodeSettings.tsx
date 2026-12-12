@@ -1,4 +1,4 @@
-import { Activity, Cpu, Gauge, RefreshCw, Save, Server, Shield, Undo2 } from 'lucide-react';
+import { Activity, Cpu, Gauge, Save, Server, Shield, Undo2 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
@@ -18,6 +18,7 @@ import SegmentedControl from '@/components/arc/segmented-control/segmented-contr
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EngineAccess from '@/components/engine-access';
 import type { useCategoryCatalog } from '@/components/node-classification';
+import { RefreshButton } from '@/components/refresh-button';
 import { type TCPProbeRow, tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import NodeDangerZone from '@/views/nodes/components/NodeDangerZone';
@@ -683,16 +684,14 @@ export default function NodeSettings({
                   {syncMeta.badgeText}
                 </Badge>
               </div>
-              <Button
-                type="button"
+              <RefreshButton
+                label="重新读取监控设置"
                 variant="ghost"
                 size="sm"
+                loading={loading}
                 disabled={loading || saving}
                 onClick={() => void reloadSettings()}
-              >
-                <RefreshCw size={14} aria-hidden="true" />
-                重新读取
-              </Button>
+              />
             </div>
             {syncState === 'failed' && (
               <p className="pl-4.5 text-(length:--text-xs) text-danger">
