@@ -13,6 +13,7 @@ export function buildInstallScript(
   reenrollNode?: string,
   registration = false,
   githubProxy?: string,
+  probeOnly = false,
 ): string {
   const url = new URL(origin);
   if (
@@ -34,7 +35,7 @@ export function buildInstallScript(
   const source = proxy ? `${proxy}/${installerURL}` : installerURL;
   const download = `curl -fsSL --proto '=https' --proto-redir '=https' '${source}'`;
   if (registration && (!token || reenrollNode)) throw new Error('批量注册需要有效的批量令牌。');
-  const install = `install --url='${origin}'${proxy ? ` --github-proxy='${proxy}'` : ''}`;
+  const install = `install --url='${origin}'${proxy ? ` --github-proxy='${proxy}'` : ''}${probeOnly ? ' --probe-only' : ''}`;
   if (token === undefined) return `${download} | sh -s -- ${install}`;
 
   let args = install;

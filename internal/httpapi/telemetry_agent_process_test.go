@@ -31,6 +31,9 @@ import (
 // path. No module replacement or test-only Agent implementation is used.
 func TestTelemetryAgentProcess(t *testing.T)                 { testTelemetryAgentProcess(t, false, 0) }
 func TestTelemetryAgentProcessManagementOutage(t *testing.T) { testTelemetryAgentProcess(t, true, 0) }
+func TestTelemetryAgentProcessProbeOnly(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{probeOnly: true})
+}
 func TestTelemetryAgentProcessSingleWebSocket(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{singleWebSocket: true})
 }
@@ -57,7 +60,7 @@ func TestTelemetryAgentProcessICMPProbes(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{icmpProbes: true})
 }
 
-type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile bool }
+type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile, probeOnly bool }
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
 	binary := os.Getenv("VIORKA_TEST_AGENT_BINARY")
@@ -250,6 +253,9 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if fault.singleWebSocket {
 		bootstrap["engine"] = "realm"
 	}
+	if fault.probeOnly {
+		bootstrap["probe_only"] = true
+	}
 	if fault.steadyBatch {
 		bootstrap["network_filter"] = map[string][]string{"include": {"lo"}}
 	}
@@ -343,6 +349,16 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	run := ordinarySnapshot.Telemetry.RunID
 	if run == "" || ordinarySnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
+	}
+	if fault.probeOnly {
+		node, err := f.store.Node(ctx, enrollment.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if node.State != "online" || node.EngineCapable == nil || *node.EngineCapable ||
+			node.CertificateCapable || node.SingboxUsersCapable || node.RecoveryState != "unsupported" || f.gate.ProbeOnline(enrollment.ID) {
+			t.Fatal("probe-only Agent must be online without engine, recovery, certificate, user metering or REALITY capabilities")
+		}
 	}
 	if fault.dailyReconcile {
 		demand, err := f.gate.SubscribeTelemetry([]string{enrollment.ID})
@@ -685,6 +701,9 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 				t.Fatal(err)
 			}
 			if n.State == "offline" {
+				if fault.probeOnly && n.EngineCapable != nil {
+					t.Fatal("offline node retained live engine capability")
+				}
 				break
 			}
 			if time.Now().After(stopDeadline) {

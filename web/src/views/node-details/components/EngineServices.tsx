@@ -33,6 +33,7 @@ export default function EngineServices({
   nodeName,
   showPortPool,
   online,
+  engineCapable,
   recoveryState,
   singboxUsersCapable,
   refreshNode,
@@ -43,6 +44,7 @@ export default function EngineServices({
   nodeName: string;
   showPortPool: boolean;
   online: boolean;
+  engineCapable?: boolean;
   recoveryState: EngineRecoveryState;
   singboxUsersCapable: boolean;
   refreshNode: () => Promise<void>;
@@ -65,6 +67,8 @@ export default function EngineServices({
   const connection = useRealtimeConnection();
   const socket = useBrowserSocket();
   const admin = session.user.role === 'admin';
+  const canDeploy = online && engineCapable === true;
+  const readOnly = online && !canDeploy;
   const [catalog, setCatalog] = useState<NodeEngineCatalog>();
   const [readingCatalog, setReadingCatalog] = useState(false);
   const catalogRequest = useRef<AbortController | null>(null);
@@ -172,7 +176,7 @@ export default function EngineServices({
   const { initialized, enabled, generation } = connection;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
-    if (visible && admin && initialized && online) {
+    if (visible && admin && initialized && canDeploy) {
       if (!enabled || generation > 0) void loadCatalog(false);
       else timer = setTimeout(() => void loadCatalog(false), 3000);
     }
@@ -180,7 +184,7 @@ export default function EngineServices({
       clearTimeout(timer);
       catalogRequest.current?.abort();
     };
-  }, [visible, admin, initialized, enabled, generation, online, loadCatalog]);
+  }, [visible, admin, initialized, enabled, generation, canDeploy, loadCatalog]);
   useEffect(() => {
     if (!visible || !initialized) return;
     if (!enabled || generation > 0) {
@@ -282,6 +286,12 @@ export default function EngineServices({
 
   return (
     <section className="space-y-4" aria-label="引擎与服务" aria-busy={loading}>
+      {readOnly && (
+        <p className="text-(length:--text-sm) text-text-secondary">
+          {engineCapable === false ? '当前 Agent 不支持引擎管理。' : '尚未确认引擎管理能力。'}
+          仅显示历史记录，无法部署或核实运行状态。
+        </p>
+      )}
       {engines === null ? (
         <div className="flex min-h-36 items-center justify-center rounded-(--radius-panel) border-[1px] border-border bg-surface p-8 text-center text-text-secondary">
           {loading ? '正在读取引擎…' : '引擎状态尚未读取'}
@@ -297,9 +307,10 @@ export default function EngineServices({
               onSelect={handleSelectEngine}
               onRefresh={() => void Promise.all([refresh(), reloadRelays()])}
               loading={loading || relaysLoading}
-              online={online}
+              online={canDeploy}
+              readOnly={readOnly}
             />
-            {admin && (
+            {admin && canDeploy && (
               <div className="space-y-1">
                 <Button
                   type="button"
@@ -346,12 +357,13 @@ export default function EngineServices({
                   <EnginePanel
                     active={visible && active === name}
                     engine={engine}
-                    catalog={catalog}
+                    catalog={canDeploy ? catalog : undefined}
                     publicHost={publicHost}
                     nodeName={nodeName}
                     showPortPool={showPortPool}
                     session={session}
-                    online={online}
+                    online={canDeploy}
+                    readOnly={readOnly}
                     recoveryState={recoveryState}
                     relays={engineRelays}
                     relaysLoaded={allRelays !== null}
@@ -365,6 +377,14 @@ export default function EngineServices({
                 <p key={summary.id} hidden={active !== name} className="text-text-secondary">
                   正在读取引擎配置…
                 </p>
+              ) : readOnly ? (
+                <div key={name} hidden={active !== name} className="v-card">
+                  <EmptyStates
+                    headingLevel={3}
+                    variant="unconfigured"
+                    title={`暂无 ${name} 历史记录`}
+                  />
+                </div>
               ) : (
                 <div
                   key={name}
@@ -407,7 +427,7 @@ export default function EngineServices({
                           title={`安装 ${name}`}
                           variant="primary"
                           catalog={catalog}
-                          disabled={!online || session.user.role !== 'admin'}
+                          disabled={!canDeploy || session.user.role !== 'admin'}
                           capable={singboxUsersCapable}
                           run={(key, version, metering) =>
                             installEngine(nodeId, name, key, session, version, metering)

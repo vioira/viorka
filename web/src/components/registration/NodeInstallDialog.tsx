@@ -105,8 +105,8 @@ export function NodeInstallDialog({ node, trigger }: { node: NodeRecord; trigger
           {step === 'confirm' ? (
             <p className="text-text-secondary">
               确认重新注册后，原 Agent 凭证立即失效，节点转为待注册。节点
-              ID、历史记录和服务草稿均保留。请在目标服务器执行新命令。Agent
-              上线后自动核对托管引擎，核对期间暂停配置下发和相关服务的订阅导出。
+              ID、历史记录和服务草稿均保留。请在目标节点执行新命令。已有托管引擎需由支持引擎管理的
+              Agent 上线核对，核对完成前暂停配置下发和相关服务的订阅导出。
             </p>
           ) : !result ? (
             <p className="text-text-secondary">

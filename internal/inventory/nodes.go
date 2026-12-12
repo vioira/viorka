@@ -25,6 +25,7 @@ type Node struct {
 }
 
 type NodeMetadata struct {
+	EngineCapable       *bool             `json:"engine_capable,omitempty" doc:"当前管理连接是否支持引擎管理。尚未握手或管理连接断开时省略。"`
 	RecoveryState       string            `json:"engine_recovery_state" enum:"unsupported,disconnected,ready" doc:"节点执行托管引擎恢复的可用状态"`
 	CertificateCapable  bool              `json:"certificate_capable"`
 	SingboxUsersCapable bool              `json:"singbox_users_capable"`

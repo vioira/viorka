@@ -66,6 +66,7 @@ const sampleNode: NodeRecord = {
   domain: 'tyo.example.com',
   kind: 'vps',
   state: 'online',
+  engine_capable: true,
   last_seen_at: '2026-12-04T07:59:55Z',
   os: 'Debian 12',
   arch: 'x86_64',
@@ -185,6 +186,7 @@ describe('NodeOverview view', () => {
 
     // Identity strip + one-tap copyable endpoints + categories
     expect(html).toContain('管理连接在线');
+    expect(html).toContain('可管理引擎');
     expect(html).toContain('公网 VPS');
     expect(html).toContain('203.0.113.10');
     expect(html).toContain('2001:db8::10');
@@ -245,12 +247,26 @@ describe('NodeOverview view', () => {
     expect(html).toContain('data-has-details="true"');
   });
 
+  it('keeps engine history and live monitoring without claiming running services on probe nodes', () => {
+    const html = renderOverview({ node: { ...sampleNode, engine_capable: false } });
+    expect(html).toContain('无引擎管理');
+    expect(html).toContain('管理连接在线');
+    expect(html).toContain('11.9 MB/s');
+    expect(html).toContain('查看 sing-box 历史记录');
+    expect(html).toContain('v1.14.5');
+    expect(html).not.toContain('节点离线');
+    expect(html).not.toContain('4 运行服务');
+    expect(html).not.toContain('管理引擎');
+    expect(html).not.toContain('未安装');
+  });
+
   it('does not fabricate live throughput or confirmed service counts when offline', () => {
     const html = renderOverview({
       node: { ...sampleNode, state: 'offline' },
     });
 
     expect(html).toContain('管理连接离线');
+    expect(html).not.toContain('可管理引擎');
     expect(html).not.toContain('11.9 MB/s');
     expect(html).toContain('节点离线，状态待确认');
   });

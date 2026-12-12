@@ -68,6 +68,7 @@ export default function EnginePanel({
   active,
   session,
   online,
+  readOnly,
   recoveryState,
   relays,
   relaysLoaded,
@@ -84,6 +85,7 @@ export default function EnginePanel({
   active: boolean;
   session: Session;
   online: boolean;
+  readOnly: boolean;
   recoveryState: EngineRecoveryState;
   relays: RelaySummary[];
   relaysLoaded: boolean;
@@ -121,7 +123,7 @@ export default function EnginePanel({
   const [relayInspectId, setRelayInspectId] = useState<string | null>(null);
   const relayFocus = useRef<HTMLElement | null>(null);
 
-  const canManage = session.user.role !== 'viewer';
+  const canManage = !readOnly && session.user.role !== 'viewer';
   const canEdit =
     !engine.reenrollment_check &&
     canManage &&
@@ -301,6 +303,7 @@ export default function EnginePanel({
           catalog={catalog}
           session={session}
           online={online}
+          readOnly={readOnly}
           recoveryState={recoveryState}
           dirty={dirty || saving}
           canEdit={canEdit}
@@ -725,7 +728,7 @@ export default function EnginePanel({
       )}
 
       {/* In-place Relay Publish Dialog */}
-      {relayReview && (
+      {canManage && relayReview && (
         <RelayPublishDialog
           route={relayReview}
           returnFocus={() => relayFocus.current?.focus()}

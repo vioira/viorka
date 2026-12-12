@@ -21,6 +21,7 @@ type EngineRowModel = {
 function buildEngineRows(
   engines: EngineSummary[],
   online: boolean,
+  readOnly: boolean,
 ): { rows: EngineRowModel[]; confirmedTotal: number | null } {
   let hasConfirmed = false;
   let total = 0;
@@ -68,7 +69,7 @@ function buildEngineRows(
       name,
       installed,
       version: installed && engine?.version ? formatSoftwareVersion(engine.version) : '',
-      statusText: engine ? engineRuntimeStatus(engine, online) : '未安装',
+      statusText: readOnly ? '历史记录' : engine ? engineRuntimeStatus(engine, online) : '未安装',
       count,
       dotClass: isDanger
         ? 'bg-danger'
@@ -88,7 +89,10 @@ function buildEngineRows(
     };
   });
 
-  return { rows, confirmedTotal: hasConfirmed ? total : null };
+  return {
+    rows: readOnly ? rows.filter((row) => row.ownership) : rows,
+    confirmedTotal: hasConfirmed ? total : null,
+  };
 }
 
 export default function OverviewEngines({
@@ -109,7 +113,8 @@ export default function OverviewEngines({
   onSelectEngine: (engineName: (typeof engineNames)[number]) => void;
 }) {
   const online = node?.state === 'online';
-  const summary = engines ? buildEngineRows(engines, online) : null;
+  const readOnly = online && node.engine_capable !== true;
+  const summary = engines ? buildEngineRows(engines, online && !readOnly, readOnly) : null;
 
   return (
     <section className="v-card min-w-0 space-y-3" aria-label="引擎与服务">
@@ -123,13 +128,15 @@ export default function OverviewEngines({
           )}
         </div>
         <Button variant="ghost" size="sm" disabled={!node || forbidden} onClick={onSelectEngines}>
-          管理引擎
+          {readOnly ? '查看历史记录' : '管理引擎'}
           <ArrowRight size={14} aria-hidden="true" />
         </Button>
       </div>
 
       {loading && !engines && !forbidden ? (
         <InitialSkeleton label="正在读取引擎状态" lines={3} />
+      ) : summary?.rows.length === 0 ? (
+        <p className="text-(length:--text-sm) text-text-secondary">暂无引擎历史记录。</p>
       ) : summary ? (
         <ul className="space-y-2">
           {summary.rows.map((row) => (
@@ -138,11 +145,15 @@ export default function OverviewEngines({
                 type="button"
                 disabled={!node || forbidden}
                 onClick={() => onSelectEngine(row.name)}
-                aria-label={`进入 ${row.name} 管理，当前状态：${row.statusText}${
-                  row.installed
-                    ? `，${row.count === null ? '运行服务数未知' : `${row.count} 个运行服务`}`
-                    : ''
-                }`}
+                aria-label={
+                  readOnly
+                    ? `查看 ${row.name} 历史记录`
+                    : `进入 ${row.name} 管理，当前状态：${row.statusText}${
+                        row.installed
+                          ? `，${row.count === null ? '运行服务数未知' : `${row.count} 个运行服务`}`
+                          : ''
+                      }`
+                }
                 className="group flex min-h-14 w-full cursor-pointer items-center justify-between gap-3 rounded-(--radius-control) border border-border-subtle bg-surface-muted/35 px-3 py-2.5 text-left transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-surface-muted active:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-60"
               >
                 <div className="min-w-0 flex-1 space-y-1">

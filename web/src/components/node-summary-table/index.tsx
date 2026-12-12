@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Folder, Globe } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { nodeTime } from '@/api/nodes';
+import { nodeEngineLabel, nodeTime } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
 import type { TCPProbe, TCPProbeSummary } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
@@ -32,6 +32,7 @@ export type SummaryNode = {
   os: string;
   arch?: string;
   agentVersion?: string;
+  engine_capable?: boolean;
   publicHost?: string;
   ipv4?: string;
   ipv6?: string;
@@ -323,6 +324,9 @@ const NodeCard = memo(function NodeCard({
   ].filter(Boolean);
   const showAddressRow = Boolean(node.publicHost || node.agentVersion);
 
+  const capability = nodeEngineLabel(node);
+  const historical = node.state === 'online' && node.engine_capable === false;
+  const engineTitle = historical ? '引擎历史' : '引擎';
   const engineItems: SummaryNodeEngine[] | undefined =
     node.engineItems ??
     node.engines?.map((label) => ({
@@ -338,7 +342,9 @@ const NodeCard = memo(function NodeCard({
         )
         .join('，')
     : engineItems
-      ? '未安装'
+      ? historical
+        ? '无记录'
+        : '未安装'
       : '尚未读取';
   const hasEngineVerificationPending = Boolean(
     engineItems?.some((item) => item.verificationPending),
@@ -461,6 +467,7 @@ const NodeCard = memo(function NodeCard({
             <span>{node.kind}</span>
             <NodeOSLabel os={node.os} compact />
             {node.arch && <span className="text-text-muted">{node.arch}</span>}
+            {capability && <span>{capability}</span>}
           </div>
 
           {/* Host address & Agent version */}
@@ -655,9 +662,9 @@ const NodeCard = memo(function NodeCard({
         <dl className="grid grid-cols-2 gap-x-3 gap-y-2 text-(length:--text-xs) sm:grid-cols-[minmax(0,1fr)_auto] sm:gap-x-4 sm:gap-y-1.5">
           <div
             className="flex min-w-0 flex-col gap-0.5 sm:flex-row sm:items-baseline sm:gap-1.5"
-            title={`引擎：${engineFullText}`}
+            title={`${engineTitle}：${engineFullText}`}
           >
-            <dt className="shrink-0 text-text-muted">引擎</dt>
+            <dt className="shrink-0 text-text-muted">{engineTitle}</dt>
             <dd
               className={`min-w-0 truncate ${
                 engineItems?.length

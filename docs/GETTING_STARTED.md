@@ -105,6 +105,12 @@ VIORKA_DATABASE=data/viorka.db
 
 管理员在控制台「节点 → 添加节点」创建预建节点，Panel 生成有效期 15 分钟的单节点一次性注册令牌（64 字符十六进制）。在目标主机通过标准输入向 `viorka-agent` 安装脚本或 `viorka-agent register --token-stdin` 传入令牌，调用 `POST /api/v1/agents/register`（兼容 `POST /api/v1/agents/enroll`）绑定节点与 Ed25519 公钥。
 
+### 仅运行探针
+
+新装时可在安装命令中开启「仅运行探针」，脚本会附加 `--probe-only`。使用 procd 的 OpenWrt 系列路由器后台新装会自动启用。该选项需要配套版本的安装器和 Agent。已有配置需在节点本地设置 `"probe_only": true` 并移除 `engine` 和 `engine_session_limits`，更新后继续使用已有身份。
+
+Panel 依据管理连接握手结果展示引擎管理能力。在线且已握手的节点返回布尔字段 `engine_capable`，离线或尚未协商时省略。能力不可用时保留引擎历史，禁止部署。主机监控和网络探测沿用原有设置。
+
 ### 批量自动注册
 
 管理员可在「节点 → 批量注册」通过 `/api/v1/node-registration-tokens` 创建共享批量令牌：

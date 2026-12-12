@@ -66,6 +66,7 @@ export type EngineRecoveryState = (typeof engineRecoveryStates)[number];
 
 export type NodeRecord = {
   cpu_cores?: number;
+  engine_capable?: boolean;
   certificate_capable?: boolean;
   singbox_users_capable?: boolean;
   engine_recovery_state?: EngineRecoveryState;
@@ -88,6 +89,11 @@ export type NodeRecord = {
   arch: string;
   agent_version: string;
 };
+
+export function nodeEngineLabel(node: Pick<NodeRecord, 'state' | 'engine_capable'>) {
+  if (node.state !== 'online' || node.engine_capable === undefined) return;
+  return node.engine_capable ? '可管理引擎' : '无引擎管理';
+}
 
 export function defaultPublicHost(node: Pick<NodeRecord, 'domain' | 'inventory'>): string {
   return node.domain || node.inventory?.public_ipv4 || node.inventory?.public_ipv6 || '';
@@ -143,6 +149,7 @@ export function parseNode(value: unknown): NodeRecord {
       (!Number.isSafeInteger(item.cpu_cores) ||
         (item.cpu_cores as number) < 1 ||
         (item.cpu_cores as number) > 65536)) ||
+    (item.engine_capable !== undefined && typeof item.engine_capable !== 'boolean') ||
     (item.certificate_capable !== undefined && typeof item.certificate_capable !== 'boolean') ||
     (item.singbox_users_capable !== undefined && typeof item.singbox_users_capable !== 'boolean') ||
     (item.engine_recovery_state !== undefined &&

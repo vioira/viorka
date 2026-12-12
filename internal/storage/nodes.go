@@ -20,6 +20,7 @@ const nodeSelect = `SELECT id,name,domain,kind,state,coalesce(last_seen_at,''),c
   coalesce(arch,''),coalesce(agent_version,''),coalesce(inventory_json,''),
   geo_country_code,geo_subdivision,geo_city,origin_migration,uptime_seconds,uptime_sampled_at,
   billing_revision,price_minor,coalesce(currency,''),period_months,rental_expires_at,observed_cpu_cores,certificate_capable,singbox_users_capable,
+  CASE WHEN state='online' AND agent_management_connected=1 THEN engine_capable END,
   CASE WHEN coalesce(os,'')!='linux' OR engine_capable=0 OR engine_recovery_capable=0 THEN 'unsupported'
     WHEN state!='online' OR agent_management_connected=0 THEN 'disconnected' ELSE 'ready' END FROM nodes`
 
@@ -29,7 +30,7 @@ func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	var minor *int64
 	err := row.Scan(&n.ID, &n.Name, &n.Domain, &n.Kind, &n.State, &n.LastSeenAt, &n.OS, &n.Arch, &n.AgentVersion, &raw,
 		&n.Location.CountryCode, &n.Location.Subdivision, &n.Location.City, &n.OriginMigration,
-		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable, &n.SingboxUsersCapable, &n.RecoveryState)
+		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable, &n.SingboxUsersCapable, &n.EngineCapable, &n.RecoveryState)
 	if err == nil {
 		n.Billing.SetMinorUnits(minor)
 		if raw != "" {

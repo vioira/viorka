@@ -154,6 +154,7 @@ function NodePage({ id }: { id: string }) {
               showPortPool={node.kind === 'nat'}
               publicHost={defaultPublicHost(node)}
               online={node.state === 'online'}
+              engineCapable={node.engine_capable}
               recoveryState={node.engine_recovery_state ?? 'unsupported'}
               singboxUsersCapable={node.singbox_users_capable === true}
               refreshNode={() => refresh(true)}

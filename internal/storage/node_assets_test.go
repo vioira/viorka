@@ -9,7 +9,43 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
+
+func TestNodeEngineCapabilityFollowsManagementConnection(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if _, err := s.db.Exec(`INSERT INTO nodes (id,name,kind,state,created_at) VALUES ('n','node','nat','offline',?)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	check := func(want *bool) {
+		t.Helper()
+		node, err := s.Node(ctx, "n")
+		if err != nil || !reflect.DeepEqual(node.EngineCapable, want) {
+			t.Fatalf("detail engine capability: got %v, want %v, error %v", node.EngineCapable, want, err)
+		}
+		nodes, _, err := s.Nodes(ctx, 10, 0)
+		if err != nil || len(nodes) != 1 || !reflect.DeepEqual(nodes[0].EngineCapable, want) {
+			t.Fatalf("list engine capability: got %v, want %v, error %v", nodes, want, err)
+		}
+	}
+	check(nil)
+	full, probe := true, false
+	hello := v1.Hello{OS: "linux", Arch: "arm64", Capabilities: []string{v1.EngineCapability}}
+	if err := s.Online(ctx, "n", hello); err != nil {
+		t.Fatal(err)
+	}
+	check(&full)
+	if err := s.ManagementDisconnected(ctx, "n"); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	hello.Capabilities = []string{v1.TelemetryCapability, v1.TelemetryWebSocketCapability}
+	if err := s.Online(ctx, "n", hello); err != nil {
+		t.Fatal(err)
+	}
+	check(&probe)
+}
 
 func TestNodeAssetsPersistAndRestore(t *testing.T) {
 	s := testStore(t)

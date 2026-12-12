@@ -1,8 +1,9 @@
 import { RefreshCw } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { getSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
+import { Switch } from '@/components/arc/switch/switch';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { GitHubProxyFields } from './GitHubProxyFields';
 import { buildInstallScript, normalizeGitHubProxy } from './install-script';
@@ -17,6 +18,8 @@ export function InstallInstructions({
   registration?: boolean;
 }) {
   const [origin, setOrigin] = useState('');
+  const [probeOnly, setProbeOnly] = useState(false);
+  const probeDescription = useId();
   const [proxyChoice, setProxyChoice] = useState('direct');
   const [customProxy, setCustomProxy] = useState('');
   const [loading, setLoading] = useState(true);
@@ -52,6 +55,7 @@ export function InstallInstructions({
           reenrollNode,
           registration,
           githubProxy === 'direct' ? undefined : githubProxy,
+          probeOnly,
         )
       : '';
   let unavailableReason = '安装命令不可用，请检查面板当前公开地址是否为 HTTPS。';
@@ -71,6 +75,17 @@ export function InstallInstructions({
             ? '在目标 Linux 节点执行以下命令，即可安装、注册并启动 Agent，无需再次输入令牌。'
             : '在目标 Linux 节点的交互终端执行以下命令，并按提示粘贴该节点的有效注册令牌。令牌输入时不会显示。'}
       </p>
+      <div className="space-y-1">
+        <Switch
+          label="仅运行探针"
+          checked={probeOnly}
+          onCheckedChange={setProbeOnly}
+          aria-describedby={probeDescription}
+        />
+        <p id={probeDescription} className="text-(length:--text-xs) text-text-secondary">
+          采集节点指标并探测网络，不安装或管理代理引擎。使用 procd 新装后台服务时自动启用。
+        </p>
+      </div>
       <div className="space-y-2">
         <GitHubProxyFields
           choice={proxyChoice}

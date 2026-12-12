@@ -29,6 +29,7 @@ export default function EngineRuntime({
   catalog,
   session,
   online,
+  readOnly = false,
   recoveryState,
   dirty,
   canEdit,
@@ -39,6 +40,7 @@ export default function EngineRuntime({
   catalog?: NodeEngineCatalog;
   session: Session;
   online: boolean;
+  readOnly?: boolean;
   recoveryState: EngineRecoveryState;
   dirty: boolean;
   canEdit: boolean;
@@ -65,10 +67,12 @@ export default function EngineRuntime({
     engine.last_error === 'engine_external' ||
     (!canOperateEngine(engine) && engine.status !== 'not_installed');
   const hasMeteringSettings =
+    !readOnly &&
     engine.name === 'sing-box' &&
     engine.ownership === 'managed' &&
     engine.status !== 'not_installed';
   const canViewPresence =
+    !readOnly &&
     active &&
     session.user.role === 'admin' &&
     engine.ownership === 'managed' &&
@@ -131,7 +135,9 @@ export default function EngineRuntime({
                       : 'bg-text-muted'
               }`}
             />
-            <span aria-live="polite">{engineRuntimeStatus(engine, online)}</span>
+            <span aria-live="polite">
+              {readOnly ? '历史记录' : engineRuntimeStatus(engine, online)}
+            </span>
           </span>
 
           <span className="px-1.5 py-0.5 rounded bg-surface-raised font-mono text-(length:--text-xs) text-text-secondary border-[1px] border-border tabular-nums">
@@ -240,6 +246,7 @@ export default function EngineRuntime({
               />
             )}
           {session.user.role === 'admin' &&
+            !readOnly &&
             recoveryState !== 'unsupported' &&
             engine.recovery_slot_available && (
               <EngineRecovery

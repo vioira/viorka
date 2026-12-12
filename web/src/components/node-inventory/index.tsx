@@ -71,6 +71,7 @@ export function useSummaryNodes(nodes: ListedNode[]): SummaryNode[] {
           os: node.inventory?.os_name || node.os,
           arch: node.arch || undefined,
           agentVersion: node.agent_version || undefined,
+          engine_capable: node.engine_capable,
           publicHost,
           ipv4,
           ipv6,

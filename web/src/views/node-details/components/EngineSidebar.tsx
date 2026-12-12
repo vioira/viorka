@@ -15,6 +15,7 @@ export interface EngineSidebarProps {
   onRefresh: () => void;
   loading: boolean;
   online?: boolean;
+  readOnly?: boolean;
 }
 
 export default function EngineSidebar({
@@ -25,6 +26,7 @@ export default function EngineSidebar({
   onRefresh,
   loading,
   online = true,
+  readOnly = false,
 }: EngineSidebarProps) {
   return (
     <aside className="space-y-2.5" aria-label="引擎列表" aria-busy={loading}>
@@ -123,7 +125,9 @@ export default function EngineSidebar({
                   {engine
                     ? formatSoftwareVersion(engine.version) ||
                       (engine.status === 'not_installed' ? '未安装' : '安装待确认')
-                    : '未安装'}
+                    : readOnly
+                      ? '无记录'
+                      : '未安装'}
                 </span>
                 <span
                   className={
@@ -138,7 +142,7 @@ export default function EngineSidebar({
                             : 'text-text-muted'
                   }
                 >
-                  {engine ? engineRuntimeStatus(engine, online) : ''}
+                  {engine ? (readOnly ? '历史记录' : engineRuntimeStatus(engine, online)) : ''}
                 </span>
               </div>
 

@@ -251,6 +251,7 @@ describe('nodes refactored views', () => {
       os: 'debian',
       arch: 'amd64',
       agent_version: 'v0.4.2',
+      engine_capable: false,
     };
     const html = renderToStaticMarkup(
       <ToastStackProvider>
@@ -268,6 +269,7 @@ describe('nodes refactored views', () => {
       'a',
     ]);
     expect(html).toContain('>v0.4.2<');
+    expect(html).toContain('无引擎管理');
     expect(html).not.toContain('data-has-sortable=');
   });
 
@@ -282,6 +284,8 @@ describe('nodes refactored views', () => {
         os: 'debian',
         arch: 'amd64',
         agent_version: '0.4.2',
+        engine_capable: false,
+        engines: [],
         categories: [groupA, tag1],
       },
       {
@@ -316,6 +320,8 @@ describe('nodes refactored views', () => {
     expect(html).toContain('日本生产');
     expect(html).toContain('公开');
     expect(html).toContain('在线 1 / 1');
+    expect(html).toContain('无引擎管理');
+    expect(html).toContain('引擎历史：无记录');
     expect(html).toContain('未分组');
     expect(html).toContain('在线 0 / 1');
   });

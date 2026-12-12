@@ -10,6 +10,7 @@ describe('installation command', () => {
     execFileSync('sh', ['-n'], { input: command });
     expect(command).toContain("| sh -s -- install --url='https://panel.example.com'");
     expect(command).not.toContain('--token');
+    expect(command).not.toContain('--probe-only');
     expect(() => buildInstallScript('http://panel.example.com')).toThrow();
   });
   it.each([
@@ -57,11 +58,14 @@ it.each([
   ['single node', undefined, false, []],
   ['re-registration', 'node-1', false, ['--reenroll-node=node-1']],
   ['batch', undefined, true, ['--registration']],
-])('passes the %s token via stdin', (_, node, batch, flags) => {
+  ['probe', undefined, false, ['--probe-only'], true],
+  ['probe re-registration', 'node-1', false, ['--probe-only', '--reenroll-node=node-1'], true],
+  ['probe batch', undefined, true, ['--probe-only', '--registration'], true],
+])('passes the %s token via stdin', (_, node, batch, flags, probeOnly) => {
   const origin = 'https://panel.example.com';
   const proxy = 'https://proxy.example.com:8443/github';
   const source = `${proxy}/https://raw.githubusercontent.com/vioira/viorka-agent/main/install.sh`;
-  const command = buildInstallScript(origin, token, node, batch, `${proxy}///`);
+  const command = buildInstallScript(origin, token, node, batch, `${proxy}///`, probeOnly);
   const installer = ['set -eu', 'IFS= read -r secret', 'printf "%s\\n" "$@" "$secret"'].join('\n');
   const output = execFileSync('sh', ['-s'], {
     input: `curl() { for last do :; done; [ "$last" = '${source}' ] || return 1; cat <<'INSTALLER'\n${installer}\nINSTALLER\n}\n${command}`,
@@ -75,6 +79,20 @@ it.each([
     '--token-stdin',
     token,
   ]);
+});
+
+it('allows interactive probe-only installation without a token in the command', () => {
+  const command = buildInstallScript(
+    'https://panel.example.com',
+    undefined,
+    undefined,
+    false,
+    undefined,
+    true,
+  );
+  execFileSync('sh', ['-n'], { input: command });
+  expect(command).toContain("install --url='https://panel.example.com' --probe-only");
+  expect(command).not.toContain('--token');
 });
 
 it.each([

@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp } from 'lucide-react';
 import { type ReactNode, type RefCallback, useCallback, useMemo } from 'react';
 import { Link } from 'react-router';
+import { nodeEngineLabel } from '@/api/nodes';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { CountryFlag } from '@/components/country-flag';
 import DataTable, { type DataColumn } from '@/components/data-table';
@@ -272,6 +273,9 @@ export default function NodeInventoryTable({
           <div className="font-mono text-foreground tabular-nums">
             {row.agentVersion ? formatSoftwareVersion(row.agentVersion) : '待注册'}
           </div>
+          {row.state === 'online' && row.raw.engine_capable !== undefined && (
+            <div className="text-text-secondary">{nodeEngineLabel(row.raw)}</div>
+          )}
           {row.summary.engineItems && row.summary.engineItems.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {row.summary.engineItems.map((engine) => (

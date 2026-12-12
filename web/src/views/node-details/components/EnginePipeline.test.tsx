@@ -503,6 +503,27 @@ describe('引擎状态与操作边界', () => {
     expect(buttons.length).toBe(1);
     expect(buttons.every((button) => button.includes('disabled'))).toBe(true);
   });
+  it('保留无引擎管理能力节点的历史记录，不提供运行操作', () => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EngineRuntime
+          engine={baseEngine}
+          session={session}
+          online={false}
+          readOnly
+          recoveryState="unsupported"
+          dirty={false}
+          canEdit={false}
+          refresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('历史记录');
+    expect(html).toContain('v1.10.7');
+    expect(html).not.toContain('节点离线');
+    expect(html).not.toContain('查看在线用户');
+    expect(html).toMatch(/<button[^>]*disabled[^>]*>.*?停止引擎/s);
+  });
   it('离线时不显示当前正在运行', () => {
     const html = renderToStaticMarkup(
       <ToastStackProvider>

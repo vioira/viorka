@@ -4240,6 +4240,9 @@ components:
         domain:
           maxLength: 253
           type: string
+        engine_capable:
+          description: 当前管理连接是否支持引擎管理。尚未握手或管理连接断开时省略。
+          type: boolean
         engine_recovery_state:
           description: 节点执行托管引擎恢复的可用状态
           enum:
@@ -4421,6 +4424,9 @@ components:
         domain:
           maxLength: 253
           type: string
+        engine_capable:
+          description: 当前管理连接是否支持引擎管理。尚未握手或管理连接断开时省略。
+          type: boolean
         engine_recovery_state:
           description: 节点执行托管引擎恢复的可用状态
           enum:

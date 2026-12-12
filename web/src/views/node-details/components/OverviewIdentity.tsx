@@ -1,6 +1,7 @@
 import { Check, Clock, Copy, Cpu, Folder, Globe, Timer } from 'lucide-react';
 import {
   type NodeRecord,
+  nodeEngineLabel,
   nodeKind,
   nodeRegion,
   nodeState,
@@ -56,6 +57,7 @@ export default function OverviewIdentity({
     node.state !== 'online' || !telemetry || telemetryStale(telemetry, 'full', now, control);
 
   const region = nodeRegion(node.location);
+  const engineCapability = nodeEngineLabel(node);
   const uptime = nodeUptimeParts(node, now);
   const group = node.categories?.find((c) => c.kind === 'group');
   const tags = node.categories?.filter((c) => c.kind === 'tag') ?? [];
@@ -110,6 +112,7 @@ export default function OverviewIdentity({
             管理连接{nodeState(node.state)}
           </Badge>
           <Badge tone="neutral">{nodeKind(node.kind)}</Badge>
+          {engineCapability && <Badge tone="neutral">{engineCapability}</Badge>}
           {node.origin_migration && (
             <Badge tone={node.origin_migration === 'confirmed' ? 'success' : 'warning'} pill>
               {originMigrationLabels[node.origin_migration]}

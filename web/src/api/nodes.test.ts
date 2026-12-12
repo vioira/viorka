@@ -9,6 +9,7 @@ import {
   listAllNodes,
   listNodes,
   MAX_BATCH_DELETE_NODES,
+  nodeEngineLabel,
   nodeRegion,
   nodeState,
   recheckSingboxMetering,
@@ -45,11 +46,19 @@ it.each([
   { items: null },
   { items: [{ ...node, id: '' }], total: 1 },
   { items: [{ ...node, cpu_cores: 0 }], total: 1 },
+  { items: [{ ...node, engine_capable: 'false' }], total: 1 },
   { items: [{ ...node, last_seen_at: 'invalid' }], total: 1 },
   { items: [{ ...node, metrics: { received_at: 'invalid' } }], total: 1 },
 ])('rejects malformed responses rather than reporting an empty inventory', async (body) => {
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listNodes()).rejects.toMatchObject({ kind: 'invalid-response' });
+});
+it('shows engine management only when the current connection has reported its capability', () => {
+  expect(nodeEngineLabel(node)).toBeUndefined();
+  expect(nodeEngineLabel({ state: 'offline', engine_capable: false })).toBeUndefined();
+  expect(nodeEngineLabel({ state: 'online' })).toBeUndefined();
+  expect(nodeEngineLabel({ state: 'online', engine_capable: false })).toBe('无引擎管理');
+  expect(nodeEngineLabel({ state: 'online', engine_capable: true })).toBe('可管理引擎');
 });
 it('can read inventory without requesting monitoring data on any page', async () => {
   const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: String(i) }));
