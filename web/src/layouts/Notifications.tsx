@@ -191,7 +191,7 @@ export default function Notifications({
         description: `${item.message}\n${notificationDateTimeFormat.format(new Date(item.created_at))}`,
         action: item.node_id ? (
           <Link
-            className="text-sm font-medium text-accent"
+            className="me-1.5 inline-flex min-w-0 items-center wrap-anywhere text-(length:--text-xs) font-medium text-(--accent-strong) hover:underline"
             to={`/nodes/${encodeURIComponent(item.node_id)}`}
             onClick={() => setOpen(false)}
           >

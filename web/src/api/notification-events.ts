@@ -1,14 +1,26 @@
-import type { Notification } from './settings';
+import { ApiError } from './client';
+import { type Notification, notificationEventKinds } from './settings';
 
 export interface NotificationDelta {
   items: Notification[];
   removed_ids: string[];
 }
 
+function invalidNotification(): never {
+  throw new ApiError('通知响应无效，请刷新通知重试。', 'invalid-response');
+}
+
 export function parseNotificationEvent(data: unknown, snapshot: boolean): NotificationDelta {
-  const value = typeof data === 'string' ? JSON.parse(data) : data;
+  let value: unknown;
+  try {
+    value = typeof data === 'string' ? JSON.parse(data) : data;
+  } catch {
+    invalidNotification();
+  }
   if (
     !value ||
+    typeof value !== 'object' ||
+    !('items' in value) ||
     !Array.isArray(value.items) ||
     value.items.length > 100 ||
     !value.items.every(
@@ -26,17 +38,22 @@ export function parseNotificationEvent(data: unknown, snapshot: boolean): Notifi
         typeof item.message === 'string' &&
         (!('title' in item) || typeof item.title === 'string') &&
         (!('event_kind' in item) ||
-          ['trigger', 'repeat', 'recovery'].includes(String(item.event_kind))) &&
+          notificationEventKinds.some((kind) => kind === item.event_kind)) &&
         'read' in item &&
         typeof item.read === 'boolean',
-    ) ||
-    (!snapshot &&
-      (!Array.isArray(value.removed_ids) ||
-        !value.removed_ids.every((id: unknown) => typeof id === 'string')))
+    )
   ) {
-    throw new Error('Invalid notification event');
+    invalidNotification();
   }
-  return { items: value.items, removed_ids: snapshot ? [] : value.removed_ids };
+  if (snapshot) return { items: value.items, removed_ids: [] };
+  if (
+    !('removed_ids' in value) ||
+    !Array.isArray(value.removed_ids) ||
+    !value.removed_ids.every((id: unknown) => typeof id === 'string')
+  ) {
+    invalidNotification();
+  }
+  return { items: value.items, removed_ids: value.removed_ids };
 }
 
 export function applyNotificationDelta(

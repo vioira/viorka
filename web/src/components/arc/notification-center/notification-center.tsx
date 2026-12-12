@@ -234,9 +234,9 @@ export function NotificationCenter({ notifications: initial, label = "通知中�
                   <time className={styles.time}>{item.time}</time>
                 </div>
                 <AnimatePresence initial={false}>
-                  {expandedId === item.id && <motion.div className={styles.details} initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? fadeOut : { height: 0, opacity: 0, transition: { height: motionTokens.spring.smooth, opacity: exitFast } }} transition={height}>
+                  {expandedId === item.id && <motion.div className={`${styles.details} -me-1 pe-1`} initial={reduce ? { opacity: 0 } : { height: 0, opacity: 0 }} animate={{ height: "auto", opacity: 1 }} exit={reduce ? fadeOut : { height: 0, opacity: 0, transition: { height: motionTokens.spring.smooth, opacity: exitFast } }} transition={height}>
                     <p>{item.description ?? (item.actor ? `${item.actor.name} 发来一条通知。` : "暂无更多详情。")}</p>
-                    <div className={styles.itemActions}>
+                    <div className={`${styles.itemActions} justify-end`}>
                       {item.action}
                       <button type="button" disabled={disabled} onClick={() => void toggleRead(item)}><MorphWidth reduce={reduce} morphKey={item.read ? "read" : "unread"}>
                         <span className={styles.actionIcon}><AnimatePresence mode="popLayout" initial={false}><Swap key={item.read ? "unread" : "read"} className={styles.actionGlyph} initial={reduce ? { opacity: 0 } : iconIn} animate={shown} exit={reduce ? fadeOut : { ...iconIn, transition: exitFast }} transition={reduce ? instant : motionTokens.spring.snappy}>{item.read ? <CircleDot size={14} strokeWidth={1.75} aria-hidden="true" /> : <Check size={14} strokeWidth={1.75} aria-hidden="true" />}</Swap></AnimatePresence></span>

@@ -34,18 +34,21 @@ export interface BackupList {
   total: number;
   retention_days: number;
 }
+export const notificationEventKinds = [
+  'trigger',
+  'repeat',
+  'recovery',
+  'engine',
+  'backup',
+  'quota',
+  'security',
+  'rental',
+] as const;
+
 export interface Notification {
   node_name?: string;
   title?: string;
-  event_kind?:
-    | 'trigger'
-    | 'repeat'
-    | 'recovery'
-    | 'engine'
-    | 'backup'
-    | 'quota'
-    | 'security'
-    | 'rental';
+  event_kind?: (typeof notificationEventKinds)[number];
   read: boolean;
   id: string;
   node_id: string;
