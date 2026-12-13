@@ -57,7 +57,10 @@ type TelemetryFormValues = {
 
 const valuesOf = (s: Settings): TelemetryFormValues => ({
   probe_method:
-    s.probe_method ?? (s.tcp_probe?.targets.some((t) => t.startsWith('icmp:')) ? 'icmp' : 'tcp'),
+    s.probe_method ??
+    (s.tcp_probe?.targets.length && s.tcp_probe.targets.every((t) => !t.startsWith('icmp:'))
+      ? 'tcp'
+      : 'icmp'),
   tcp_global: s.tcp_probe?.use_global ?? true,
   tcp_targets: tcpProbeRows(
     (s.probe_source ?? s.tcp_probe)?.targets,
@@ -150,7 +153,7 @@ export default function NodeSettings({
   const [desired, setDesired] = useState<Settings>();
   const [status, setStatus] = useState<TelemetrySettingsStatus>();
   const [values, setValues] = useState<TelemetryFormValues>({
-    probe_method: 'tcp',
+    probe_method: 'icmp',
     tcp_global: true,
     tcp_targets: tcpProbeRows(),
     collection_seconds: '',

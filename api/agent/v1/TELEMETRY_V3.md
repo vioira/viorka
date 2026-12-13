@@ -352,6 +352,8 @@ Envelope 与 Telemetry v3 保持不变。Agent 额外声明 `node.tcp_probe.v2`�
 
 支持 `node.tcp_probe.settings.v2` 的 Agent 接受 `TelemetrySettings.tcp_probe`（`targets`、`use_global` 与可选 `names`）。Panel 解析全局继承后下发实际目标，`use_global` 只表达配置来源。全局预置电信、联通和移动三项目标，节点默认继承。节点独立设置空列表可关闭探测。全局目标变化在同一事务中仅递增继承节点的监控版本、清除旧回执并发布设置变更。恢复继承使用保存时的最新全局目标，旧版本写入返回冲突。
 
+Panel 按节点将继承或独立的目标转换为所选方式，默认使用 ICMP。支持托管探测但未声明 `node.icmp_probe.v1` 的 Agent 只接收 TCP 目标。若所有目标都是 ICMP，下发空列表。只要过滤了目标，即使 Agent 确认已应用该子集，Panel 仍将该版本记录为 `failed`，错误码为 `invalid_settings`。正常遥测继续运行。
+
 扩展上限通过 `node.tcp_probe.expanded.v1` 协商。配置超过 3 项时，旧版支持托管探测的 Agent 继续接收前 3 项，Panel 将该修订记录为未完整应用。升级 Agent 后重新下发完整目标。
 
 节点设置与全局设置均仅允许管理员写入，最多 30 个 `host:port` 或 `icmp:host`。两端共用目标校验，允许域名及单播 IP（含回环、内网等受限地址），仅过滤未指定地址（`0.0.0.0`、`::`）与多播地址；Agent 在 DNS 解析后按同一规则跳过未指定与多播地址并对首个可用地址执行探测。目标变化经现有持久化、版本与应用回执生效，无需重启；周期固定为 20 秒、窗口固定为 120 秒，本地超时配置继续生效（默认 1000 毫秒）。只改变其它监控设置不会清空 TCP 窗口。

@@ -162,7 +162,7 @@ describe('NodeSettings view', () => {
     expect(html).not.toContain('提交校准');
   });
 
-  it('renders monitoring presets and collapsed global TCP probe state', () => {
+  it('defaults to ICMP while the global probe settings are loading', () => {
     const html = renderSection(adminSession, 'monitoring');
 
     expect(html).toContain('同步状态与版本');
@@ -171,8 +171,8 @@ describe('NodeSettings view', () => {
     expect(html).toContain('实时高频');
     expect(html).toContain('轻量节流');
     expect(html).toContain('线路延迟探测');
-    expect(html).toContain('data-value="tcp" aria-pressed="true"');
-    expect(html).toContain('data-value="icmp" aria-pressed="false"');
+    expect(html).toContain('data-value="icmp" aria-pressed="true"');
+    expect(html).toContain('data-value="tcp" aria-pressed="false"');
     expect(html).toContain('使用全局配置');
     expect(html).toContain('节点独立配置');
     expect(html).not.toContain('TCP 1 名称');
@@ -263,6 +263,8 @@ it('sets the probe method once for all node targets, including inherited targets
     );
     expect(html.match(/data-value="tcp"/g)).toHaveLength(1);
     expect(html.match(/data-value="icmp"/g)).toHaveLength(1);
+    expect(html).toContain('data-value="tcp" aria-pressed="true"');
+    expect(html).toContain('data-value="icmp" aria-pressed="false"');
     expect(html).toContain('普通模式 17');
     expect(html).toContain('低资源模式 4');
     expect(html).toContain('系统设置 / 通用');

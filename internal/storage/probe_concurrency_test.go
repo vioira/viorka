@@ -165,7 +165,7 @@ func TestProbeConcurrencySnapshot(t *testing.T) {
 	if _, err := db.ExecContext(ctx, `ALTER TABLE system_settings DROP COLUMN tcp_probe_concurrency;
 		ALTER TABLE system_settings DROP COLUMN tcp_probe_low_resource_concurrency;
 		ALTER TABLE node_telemetry_settings DROP COLUMN probe_concurrency_delivered;
-		DELETE FROM schema_migrations WHERE version='0032_probe_concurrency.up.sql'`); err != nil {
+		DELETE FROM schema_migrations WHERE version='0031_probe_concurrency.up.sql'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := ValidateBackupSnapshot(ctx, path); err != nil {

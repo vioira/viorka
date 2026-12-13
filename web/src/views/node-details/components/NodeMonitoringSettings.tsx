@@ -211,8 +211,8 @@ export default function NodeMonitoringSettings({
             <SegmentedControl
               label="节点探测方式"
               options={[
-                { value: 'tcp', label: 'TCP' },
                 { value: 'icmp', label: 'ICMP' },
+                { value: 'tcp', label: 'TCP' },
               ]}
               value={values.probe_method}
               onValueChange={(method) => {

@@ -67,13 +67,13 @@ func readTelemetrySettings(ctx context.Context, q interface {
 	return scanTelemetrySettings(row, &node)
 }
 
-const telemetrySettingsColumns = `COALESCE(t.probe_method,'tcp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,
+const telemetrySettingsColumns = `COALESCE(t.probe_method,'icmp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,
 	t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,
 	COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]'),
 	(SELECT tcp_probe_concurrency FROM system_settings WHERE id=1),(SELECT tcp_probe_low_resource_concurrency FROM system_settings WHERE id=1)`
 
 func scanTelemetrySettings(row interface{ Scan(...any) error }, node *string) (inventory.NodeTelemetrySettings, error) {
-	v := inventory.NodeTelemetrySettings{TelemetrySettings: v1.DefaultTelemetrySettings()}
+	v := inventory.NodeTelemetrySettings{TelemetrySettings: v1.DefaultTelemetrySettings(), ProbeMethod: "icmp"}
 	var revision, c, r, w, concurrency, lowResourceConcurrency sql.NullInt64
 	var mode, level, traffic, probe sql.NullString
 	var global, globalNames string

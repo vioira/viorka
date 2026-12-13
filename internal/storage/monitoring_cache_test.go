@@ -77,7 +77,7 @@ func TestProbeSettingsCacheFollowsCommits(t *testing.T) {
 	defer stop()
 	got, err := s.ProbeSettingsForNodes(short, ids)
 	if err != nil || got["local"] == nil || got["global"] == nil || !slices.Equal(got["local"].Targets, local.TcpProbe.Targets) ||
-		!slices.Equal(got["global"].Targets, cfg.TCPProbeTargets) || !slices.Equal(got["global"].Names, cfg.TCPProbeNames) {
+		!slices.Equal(got["global"].Targets, []string{"icmp:global.test"}) || !slices.Equal(got["global"].Names, cfg.TCPProbeNames) {
 		t.Fatal(got, err)
 	}
 	if selected, err := s.TCPProbeDisplayTargets(short); err != nil || !slices.Equal(selected, cfg.TCPProbeTargets) {
