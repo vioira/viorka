@@ -397,6 +397,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
         />
       </MemoryRouter>,
     );
+    expect(unregisteredHtml).toContain('价格未登记');
     expect(unregisteredHtml).toContain('未登记周期资费与到期时间');
     expect(unregisteredHtml).toContain('未设到期');
   });

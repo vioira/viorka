@@ -226,6 +226,7 @@ describe('NodeOverview view', () => {
 
     // Billing with urgency badge (5 days remaining) and admin edit button
     expect(html).toContain('费用与续期');
+    expect(html).toContain('$12.00');
     expect(html).toContain('剩余 5 天');
     expect(html).toContain('编辑账期');
 
@@ -237,6 +238,20 @@ describe('NodeOverview view', () => {
     expect(html).toContain('x86_64 / 4 核');
     expect(html).toContain('v0.15.0');
     expect(html).toContain('版本管理');
+  });
+
+  it.each([
+    [{ price: '0.00', currency: 'USD', period_months: 12 }, '免费'],
+    [{}, '价格未登记'],
+  ] as const)('shows %o as %s without estimates and preserves expiry', (fee, label) => {
+    const billing = { revision: 2, expires_at: sampleNode.billing?.expires_at, ...fee };
+    const html = renderOverview({ node: { ...sampleNode, billing } });
+
+    expect(html).toContain(label);
+    expect(html).not.toContain('$0.00');
+    expect(html).not.toContain('/ 一年');
+    expect(html).not.toContain('个月结算一次');
+    expect(html).toContain('剩余 5 天');
   });
 
   it('hides admin-only edit and configure shortcuts for non-admin users', () => {

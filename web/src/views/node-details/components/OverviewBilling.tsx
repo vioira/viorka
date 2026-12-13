@@ -2,7 +2,7 @@ import { ArrowRight } from 'lucide-react';
 import { billingPeriods, type NodeBilling } from '@/api/node-billing';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
-import { nodeExpiry, nodeExpiryCompact } from '@/utils/node-assets';
+import { nodeCost, nodeExpiry, nodeExpiryCompact } from '@/utils/node-assets';
 
 const symbols = { CNY: '¥', USD: '$', EUR: '€', JPY: 'JP¥' };
 const DAY_MS = 86_400_000;
@@ -14,6 +14,7 @@ function feeAmounts(billing: NodeBilling) {
   const digits = currency === 'JPY' ? 0 : 2;
   const [whole, fraction = ''] = price.split('.');
   const minor = BigInt(whole + fraction.padEnd(digits, '0'));
+  if (minor === 0n) return;
   // Divide the original price for each estimate, rounding only the final minor unit.
   function amount(divisor: number) {
     const rounded = (minor + BigInt(Math.floor(divisor / 2))) / BigInt(divisor);
@@ -64,7 +65,7 @@ export default function OverviewBilling({
   onEdit?: () => void;
 }) {
   const fee = billing && feeAmounts(billing);
-  const empty = billing ? '免费' : '尚未读取';
+  const empty = fee ? undefined : nodeCost(billing);
   const expiry = expiryMeta(billing, now);
 
   return (

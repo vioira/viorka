@@ -289,7 +289,7 @@ export default function DetailWorkspace({
                 <span className="text-(length:--text-xs) text-text-secondary">周期资费</span>
                 <p className="text-(length:--text-xl) font-medium text-foreground wrap-anywhere">
                   {node.price == null
-                    ? '未登记'
+                    ? '价格未登记'
                     : Number(node.price) === 0
                       ? '免费'
                       : showCNY && periodTotalCNY !== null

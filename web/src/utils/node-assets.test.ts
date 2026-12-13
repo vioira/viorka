@@ -20,10 +20,21 @@ describe('node rental and host observations', () => {
     expect(nodeUptime({ ...host, uptime_seconds: undefined }, now)).toBe('暂无数据');
     expect(nodeUptime({ ...host, uptime_seconds: 0 }, now)).toBe('0 秒');
   });
-  it('preserves zero price, independent expiry and its expiry status', () => {
-    expect(nodeCost({ revision: 1 })).toBe('免费');
-    expect(nodeCost({ revision: 1, price: '0', currency: 'JPY', period_months: 60 })).toBe(
-      '0 JPY / 五年',
+  it('distinguishes unread billing from an unregistered price', () => {
+    expect(nodeCost()).toBe('尚未读取');
+    expect(nodeCost({ revision: 1 })).toBe('价格未登记');
+    expect(nodeCost({ revision: 1, expires_at: time })).toBe('价格未登记');
+  });
+  it('shows zero prices as free regardless of currency or billing period', () => {
+    expect(nodeCost({ revision: 1, price: '0', currency: 'USD', period_months: 1 })).toBe('免费');
+    expect(nodeCost({ revision: 1, price: '0.00', currency: 'CNY', period_months: 12 })).toBe(
+      '免费',
+    );
+    expect(nodeCost({ revision: 1, price: '0', currency: 'JPY', period_months: 60 })).toBe('免费');
+  });
+  it('keeps the original price and period for paid nodes', () => {
+    expect(nodeCost({ revision: 1, price: '0.01', currency: 'EUR', period_months: 3 })).toBe(
+      '0.01 EUR / 季',
     );
     expect(nodeCost({ revision: 2, price: '120', currency: 'CNY', period_months: 12 })).toBe(
       '120 CNY / 一年',
@@ -31,6 +42,8 @@ describe('node rental and host observations', () => {
     expect(nodeCost({ revision: 2, price: '240', currency: 'CNY', period_months: 24 })).toBe(
       '240 CNY / 两年',
     );
+  });
+  it('shows expiry and last seen independently of price', () => {
     expect(nodeExpiry(undefined, now)).toBe('尚未读取');
     expect(nodeExpiry({ revision: 1 }, now)).toBe('永不过期');
     expect(nodeExpiry({ revision: 1, expires_at: time }, now)).toContain('已到期');

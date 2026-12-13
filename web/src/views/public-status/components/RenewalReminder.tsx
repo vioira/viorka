@@ -5,7 +5,7 @@ import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 
 function priceLabel(node: StatusNode) {
-  if (node.price == null) return '价格未设置';
+  if (node.price == null) return '价格未登记';
   if (Number(node.price) === 0) return '免费';
   const price = `${node.price} ${node.currency}`;
   if (!node.months) return price;

@@ -3,7 +3,8 @@ import type { NodeRecord } from '@/api/nodes';
 
 export function nodeCost(billing?: NodeBilling) {
   if (!billing) return '尚未读取';
-  if (!billing.period_months) return '免费';
+  if (billing.price && Number(billing.price) === 0) return '免费';
+  if (!billing.price || !billing.currency || !billing.period_months) return '价格未登记';
   return `${billing.price} ${billing.currency} / ${billingPeriods[billing.period_months]}`;
 }
 
