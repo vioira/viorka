@@ -115,30 +115,36 @@ func statusLines(config *v1.TelemetryTCPProbeSettings, history monitoring.TCPHis
 	}
 	for i, target := range config.Targets {
 		name := fmt.Sprintf("线路 %d", i+1)
-		if i < len(config.Names) && config.Names[i] != "" && config.Names[i] != target {
+		if i < len(config.Names) && config.Names[i] != "" && !v1.SameProbeTarget(config.Names[i], target) {
 			name = config.Names[i]
 		}
-		line := StatusLine{Slot: i + 1, Name: name, History: []StatusProbePoint{}}
-		point := func(batch *v1.TelemetryTCPProbeBatch) *StatusProbePoint {
-			if batch != nil {
-				for _, p := range batch.Targets {
-					if p != nil && p.Target == target {
-						return &StatusProbePoint{At: batch.SampledAt, Ping: p.Ping, Loss: p.Loss}
-					}
-				}
+		lines = append(lines, StatusLine{Slot: i + 1, Name: name, History: []StatusProbePoint{}})
+	}
+	index := monitoring.IndexProbeTargets(config.Targets)
+	record := func(batch *v1.TelemetryTCPProbeBatch, historical bool) {
+		for _, probe := range batch.Targets {
+			if probe == nil {
+				continue
 			}
-			return nil
-		}
-		for _, bucket := range history.Points {
-			if p := point(&bucket.TelemetryTCPProbeBatch); p != nil {
-				line.History = append(line.History, *p)
-				line.Latest = p
+			i := index.Index(probe.Target)
+			if i < 0 {
+				continue
+			}
+			line := &lines[i]
+			p := StatusProbePoint{At: batch.SampledAt, Ping: probe.Ping, Loss: probe.Loss}
+			if historical {
+				line.History = append(line.History, p)
+			}
+			if line.Latest == nil || !p.At.Before(line.Latest.At) {
+				line.Latest = &p
 			}
 		}
-		if p := point(live); p != nil && (line.Latest == nil || !p.At.Before(line.Latest.At)) {
-			line.Latest = p
-		}
-		lines = append(lines, line)
+	}
+	for i := range history.Points {
+		record(&history.Points[i].TelemetryTCPProbeBatch, true)
+	}
+	if live != nil {
+		record(live, false)
 	}
 	return lines
 }

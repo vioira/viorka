@@ -47,6 +47,8 @@ it('reads and saves the independent v3 configuration with CSRF and optimistic re
   expect(await requests[1].json()).toEqual(settings);
 });
 it.each([
+  { ...settings, tcp_probe: { use_global: true, targets: [], concurrency: 0 } },
+  { ...settings, tcp_probe: { use_global: false, targets: [], low_resource_concurrency: 31 } },
   { ...settings, collection_seconds: 0 },
   { ...settings, collection_seconds: 61 },
   { ...settings, http_report_seconds: 29 },
@@ -73,6 +75,30 @@ it('keeps a settings conflict as an error and does not retry writes', async () =
   });
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.each([false, true])(
+  'keeps node writes free of panel-managed limits (use_global=%s)',
+  async (use_global) => {
+    const probe = { use_global, targets: ['Host.EXAMPLE.:443'], names: ['线路'] };
+    const next = {
+      ...settings,
+      tcp_probe: { ...probe, concurrency: 16, low_resource_concurrency: 3 },
+    };
+    const requests: unknown[] = [];
+    vi.stubGlobal('fetch', async (request: Request) => {
+      requests.push(await request.json());
+      return Response.json(request.method === 'PATCH' ? { telemetry: next } : next);
+    });
+    expect(await saveTelemetrySettings(session, 'n', next)).toEqual(next);
+    await saveTelemetrySettings(session, 'n', {
+      ...next,
+      probe_method: 'tcp',
+      probe_source: next.tcp_probe,
+    });
+    const telemetry = { ...settings, tcp_probe: probe };
+    expect(requests).toEqual([telemetry, { probe_method: 'tcp', telemetry }]);
+  },
+);
 it('reads pending, successful and failed Agent confirmation independently', async () => {
   for (const status of [
     { state: 'pending' },

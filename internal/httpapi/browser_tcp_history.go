@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -25,6 +26,40 @@ type browserTCPHistoryFrame struct {
 	Range   string   `json:"range"`
 	Reset   bool     `json:"reset"`
 	Targets []string `json:"targets"`
+}
+
+type probeHistoryKey struct {
+	node, targets string
+	period        int
+	duration      time.Duration
+	end           time.Time
+}
+
+// Only the immutable baseline is shared. A subscription keeps its own
+// generation, pending changes and delta state. Fixed ranges (including bucket
+// repairs) must never alias rolling windows of the same duration.
+func (a *api) sharedTCPHistory(ctx context.Context, node string, targets []string, start, end, now time.Time, period int, rolling bool) (monitoring.TCPHistory, error) {
+	if a.Events == nil {
+		return a.TCPHistory.TCPProbeHistory(ctx, node, targets, start, end, now, period)
+	}
+	// Validated IP and DNS targets cannot contain NUL.
+	key := probeHistoryKey{node: node, targets: strings.Join(targets, "\x00"), period: period, duration: end.Sub(start)}
+	if !rolling {
+		key.end = end.UTC()
+	}
+	return a.probeHistories.read(ctx, key, a.Events.TCPHistoryVersion(node), now, func() (monitoring.TCPHistory, time.Time, error) {
+		data, err := a.TCPHistory.TCPProbeHistory(ctx, node, targets, start, end, now, period)
+		var expiry time.Time
+		if rolling && len(data.Points) > 0 {
+			// A coarse bucket's extrema can change before its latest point expires.
+			first := data.Points[0]
+			expiry = first.FirstSample.Add(key.duration)
+			if first.FirstSample.IsZero() {
+				expiry = first.SampledAt.Add(key.duration)
+			}
+		}
+		return data, expiry, err
+	})
 }
 
 // A single selected history shares the layout's socket. Only committed changes
@@ -169,10 +204,12 @@ func (h *browserTCPHistory) send(ctx context.Context, send func(browserFrame) bo
 		if h.a.TCPHistory == nil {
 			return fail("history_unavailable", 503, "TCP 历史存储不可用，请稍后重试")
 		}
-		data, err := h.a.TCPHistory.TCPProbeHistory(queryCtx, h.subscription.Node, configured, start, now, now, h.period)
+		data, err := h.a.sharedTCPHistory(queryCtx, h.subscription.Node, configured, start, now, now, h.period, true)
 		if err != nil {
 			return fail("history_unavailable", 503, "TCP 历史读取失败，请刷新重试")
 		}
+		// Keep the actual read boundary so later pending minutes are not lost.
+		start, now = data.Start, data.End
 		h.points = map[tcpHistoryKey]monitoring.TCPHistoryPoint{}
 		for _, p := range data.Points {
 			h.points[p.BucketStart] = p
@@ -205,7 +242,7 @@ func (h *browserTCPHistory) send(ctx context.Context, send func(browserFrame) bo
 			if now.Before(until) {
 				until = now
 			}
-			data, err := h.a.TCPHistory.TCPProbeHistory(queryCtx, h.subscription.Node, configured, from, until, now, h.period)
+			data, err := h.a.sharedTCPHistory(queryCtx, h.subscription.Node, configured, from, until, now, h.period, false)
 			if err != nil {
 				return fail("history_unavailable", 503, "TCP 历史读取失败，请刷新重试")
 			}
@@ -238,10 +275,11 @@ func (h *browserTCPHistory) send(ctx context.Context, send func(browserFrame) bo
 			frame.Points = append(frame.Points, p)
 		}
 	}
-	for target := range targets {
-		frame.Targets = append(frame.Targets, target)
+	for _, target := range configured {
+		if targets[target] {
+			frame.Targets = append(frame.Targets, target)
+		}
 	}
-	sort.Strings(frame.Targets)
 	sort.Slice(frame.Points, func(i, j int) bool { return frame.Points[i].BucketStart < frame.Points[j].BucketStart })
 	changed := h.reset || len(frame.Points) > 0 || len(h.points) != len(h.previous)
 	if changed && !send(browserFrame{Type: "event", Event: "tcp_history", Generation: h.subscription.Generation, Data: frame}) {

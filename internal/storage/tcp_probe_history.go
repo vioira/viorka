@@ -72,7 +72,7 @@ func (s *Store) TCPProbeHistories(ctx context.Context, targets map[string][]stri
 		return nil, err
 	}
 	out := make(map[string]monitoring.TCPHistory, len(targets))
-	allowed := make(map[string]map[string]bool, len(targets))
+	allowed := make(map[string]monitoring.ProbeTargetIndex, len(targets))
 	var ids []any
 	for id, list := range targets {
 		out[id] = monitoring.TCPHistory{Start: start.UTC(), End: end.UTC(), PeriodSeconds: period, Points: []monitoring.TCPHistoryPoint{}}
@@ -80,11 +80,7 @@ func (s *Store) TCPProbeHistories(ctx context.Context, targets map[string][]stri
 			continue
 		}
 		ids = append(ids, id)
-		keep := make(map[string]bool, len(list))
-		for _, target := range list {
-			keep[target] = true
-		}
-		allowed[id] = keep
+		allowed[id] = monitoring.IndexProbeTargets(list)
 	}
 	if len(ids) == 0 {
 		return out, nil
@@ -112,12 +108,7 @@ func (s *Store) TCPProbeHistories(ctx context.Context, targets map[string][]stri
 		if err != nil {
 			return out, err
 		}
-		filtered := probes[:0]
-		for _, probe := range probes {
-			if allowed[id][probe.Target] {
-				filtered = append(filtered, probe)
-			}
-		}
+		filtered := allowed[id].Match(probes)
 		if len(filtered) == 0 {
 			continue
 		}

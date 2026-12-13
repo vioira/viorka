@@ -31,7 +31,10 @@ func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	var v settings.Config
 	var targets, names string
 	var display sql.NullString
-	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,realtime_updates,offline_alert_minutes,subscription_portal_header,auto_backup,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.RealtimeUpdates, &v.OfflineAlertMinutes, &v.SubscriptionPortalHeader, &v.AutoBackup, &targets, &names, &display)
+	e := s.db.QueryRowContext(ctx, `SELECT revision,panel_name,public_origin,heartbeat_timeout_seconds,realtime_updates,offline_alert_minutes,
+		subscription_portal_header,auto_backup,tcp_probe_targets,tcp_probe_names,tcp_probe_display_targets,tcp_probe_concurrency,tcp_probe_low_resource_concurrency
+		FROM system_settings WHERE id=1`).Scan(&v.Revision, &v.PanelName, &v.PublicOrigin, &v.HeartbeatTimeoutSeconds, &v.RealtimeUpdates, &v.OfflineAlertMinutes,
+		&v.SubscriptionPortalHeader, &v.AutoBackup, &targets, &names, &display, &v.TCPProbeConcurrency, &v.TCPProbeLowResourceConcurrency)
 	if e == nil {
 		e = json.Unmarshal([]byte(targets), &v.TCPProbeTargets)
 	}
@@ -44,7 +47,7 @@ func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	return v, e
 }
 func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Config) error {
-	if !v.ValidTCPProbes() {
+	if !v.ValidProbeConcurrency() || !v.ValidTCPProbes() {
 		return auth.ErrInvalid
 	}
 	tx, e := s.db.BeginTx(ctx, nil)
@@ -53,8 +56,9 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 	}
 	defer tx.Rollback()
 	var oldRaw, oldNames, oldOrigin string
-	var oldDelay int
-	if e = tx.QueryRowContext(ctx, "SELECT tcp_probe_targets,tcp_probe_names,public_origin,offline_alert_minutes FROM system_settings WHERE id=1").Scan(&oldRaw, &oldNames, &oldOrigin, &oldDelay); e != nil {
+	var oldDelay, oldConcurrency, oldLowResourceConcurrency int
+	if e = tx.QueryRowContext(ctx, `SELECT tcp_probe_targets,tcp_probe_names,public_origin,offline_alert_minutes,tcp_probe_concurrency,tcp_probe_low_resource_concurrency
+		FROM system_settings WHERE id=1`).Scan(&oldRaw, &oldNames, &oldOrigin, &oldDelay, &oldConcurrency, &oldLowResourceConcurrency); e != nil {
 		return e
 	}
 	var oldTargets []string
@@ -86,7 +90,11 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 		display = string(rawDisplay)
 	}
 	changes := []realtime.Change{{Kind: "settings"}}
-	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,realtime_updates=?,offline_alert_minutes=?,subscription_portal_header=?,auto_backup=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=? WHERE id=1 AND revision=?`, v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.RealtimeUpdates, v.OfflineAlertMinutes, v.SubscriptionPortalHeader, v.AutoBackup, string(raw), string(rawNames), display, v.Revision)
+	r, e := tx.ExecContext(ctx, `UPDATE system_settings SET revision=revision+1,panel_name=?,public_origin=?,heartbeat_timeout_seconds=?,realtime_updates=?,
+		offline_alert_minutes=?,subscription_portal_header=?,auto_backup=?,tcp_probe_targets=?,tcp_probe_names=?,tcp_probe_display_targets=?,
+		tcp_probe_concurrency=?,tcp_probe_low_resource_concurrency=? WHERE id=1 AND revision=?`,
+		v.PanelName, v.PublicOrigin, v.HeartbeatTimeoutSeconds, v.RealtimeUpdates, v.OfflineAlertMinutes, v.SubscriptionPortalHeader, v.AutoBackup,
+		string(raw), string(rawNames), display, v.TCPProbeConcurrency, v.TCPProbeLowResourceConcurrency, v.Revision)
 	if e != nil {
 		return e
 	}
@@ -116,14 +124,15 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 			return e
 		}
 	}
-	if !slices.Equal(oldTargets, targets) || oldNames != string(rawNames) {
-		// Update only inheriting nodes, preserving every independent node setting.
-		if _, e = tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode)
-   SELECT id,2,30,60,2,'auto_http_wss' FROM nodes WHERE true
-   ON CONFLICT(node_id) DO UPDATE SET revision=node_telemetry_settings.revision+1,result_json=NULL,probe_delivery=NULL WHERE node_telemetry_settings.tcp_probe_json IS NULL`); e != nil {
-			return e
-		}
-		rows, err := tx.QueryContext(ctx, "SELECT node_id,revision FROM node_telemetry_settings WHERE tcp_probe_json IS NULL")
+	concurrencyChanged := oldConcurrency != v.TCPProbeConcurrency || oldLowResourceConcurrency != v.TCPProbeLowResourceConcurrency
+	if concurrencyChanged || !slices.Equal(oldTargets, targets) || oldNames != string(rawNames) {
+		// Independent targets still use global concurrency. A single upsert also
+		// advances inheriting nodes only once when both settings change together.
+		rows, err := tx.QueryContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode)
+			SELECT id,2,30,60,2,'auto_http_wss' FROM nodes WHERE true
+			ON CONFLICT(node_id) DO UPDATE SET revision=node_telemetry_settings.revision+1,result_json=NULL,probe_delivery=NULL,probe_concurrency_delivered=0
+			WHERE ?=1 OR node_telemetry_settings.tcp_probe_json IS NULL
+			RETURNING node_id,revision`, concurrencyChanged)
 		if err != nil {
 			return err
 		}

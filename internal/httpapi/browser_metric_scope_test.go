@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"testing"
@@ -103,5 +104,68 @@ func TestSharedMetricSummariesReuseSameNodeSet(t *testing.T) {
 	a.Events.Publish(realtime.Change{Kind: "metrics", NodeID: first})
 	if _, err := a.sharedMetricSummaries(t.Context(), []string{first, second}); err != nil || len(daily.reads) != 2 {
 		t.Fatal("stale scope", err)
+	}
+}
+
+func TestRESTAndSocketShareVisibleMetricReads(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	daily := &countedDailyReads{DailyTrafficRepository: f.store}
+	ingress := monitoring.NewTelemetryIngress(nil)
+	ingress.ConfigureDailyTraffic(daily)
+	f.gate.ConfigureTelemetry(ingress)
+	a := &api{Dependencies: Dependencies{Nodes: f.store, Gateway: f.gate, Auth: f.users, Events: f.store.Events()}}
+	mux := http.NewServeMux()
+	registerRoutes(a, mux, newOpenAPI())
+	get := func(path string, authenticated bool) *http.Response {
+		t.Helper()
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, path, nil)
+		if authenticated {
+			req.AddCookie(f.cookie)
+		}
+		mux.ServeHTTP(rec, req)
+		return rec.Result()
+	}
+	demand, err := f.gate.SubscribeTelemetry(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer demand.Close(time.Now())
+	m := browserMetrics{a: a, demand: demand}
+	ctx := t.Context()
+	list := decodeResponse[NodesResponse](t, get("/api/v1/nodes", true), 200)
+	if len(list.Items) != 1 || list.Items[0].Metrics != nil {
+		t.Fatal("unavailable REST metrics", list)
+	}
+	var summary MetricSummaryFrame
+	if !m.set(ctx, "id="+node, 1, true) || !m.send(ctx, func(f browserFrame) bool {
+		summary = f.Data.(MetricSummaryFrame)
+		return true
+	}) {
+		t.Fatal("summary subscription")
+	}
+	if item, ok := summary.Items[node]; !ok || item.TCPProbes != nil || item.CPU != nil || len(daily.reads) != 1 {
+		t.Fatal("list baseline was not shared", summary, daily.reads)
+	}
+	path := "/api/v1/nodes/" + node + "/metrics"
+	expectStatus(t, get(path, true), 200)
+	expectStatus(t, get(path, false), 401)
+	if !m.set(ctx, "node="+node+"&view=history", 2, true) || !m.send(ctx, func(f browserFrame) bool {
+		return f.Data.(MetricFrame).Items[node].Telemetry == nil
+	}) || len(daily.reads) != 2 {
+		t.Fatal("detail baseline was not shared", daily.reads)
+	}
+	a.Events.Publish(realtime.Change{Kind: "access", UserID: f.session.User.ID})
+	expectStatus(t, get(path, true), 200)
+	if len(daily.reads) != 3 {
+		t.Fatal("stale detail after access change", daily.reads)
+	}
+	if err := f.store.DeleteNode(ctx, f.session.User.ID, node); err != nil {
+		t.Fatal(err)
+	}
+	expectStatus(t, get(path, true), 404)
+	if len(daily.reads) != 3 {
+		t.Fatal("read metrics before checking membership", daily.reads)
 	}
 }

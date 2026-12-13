@@ -3,6 +3,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -111,7 +112,8 @@ func (s *Store) metricAlertInputs(ctx context.Context, node string) (*cachedAler
 // before releasing it. Writers invalidate before COMMIT, so the
 // next cold load observes either the committed edit or the previous row on rollback.
 type monitoringCache struct {
-	realtime    atomic.Pointer[bool]
+	realtime    atomic.Pointer[realtimeSettings]
+	probes      nodeProbeCache
 	publication atomic.Pointer[publicationVersion]
 	alerts      atomic.Pointer[cachedAlertPolicy]
 }
@@ -131,25 +133,46 @@ func (s *Store) cachedAlertConfig(ctx context.Context, tx *sql.Tx) (*cachedAlert
 	return cached, nil
 }
 
-func (s *Store) RealtimeUpdates(ctx context.Context) (bool, error) {
+type realtimeSettings struct {
+	enabled bool
+	display []string
+}
+
+func (s *Store) cachedRealtimeSettings(ctx context.Context) (realtimeSettings, error) {
 	if err := ctx.Err(); err != nil {
-		return false, err
+		return realtimeSettings{}, err
 	}
 	if v := s.monitoringCache.realtime.Load(); v != nil {
 		return *v, nil
 	}
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
-		return false, err
+		return realtimeSettings{}, err
 	}
 	defer tx.Rollback()
 	if v := s.monitoringCache.realtime.Load(); v != nil {
 		return *v, nil
 	}
-	var enabled bool
-	if err = tx.QueryRowContext(ctx, "SELECT realtime_updates FROM system_settings WHERE id=1").Scan(&enabled); err != nil {
-		return false, err
+	var settings realtimeSettings
+	var display sql.NullString
+	if err = tx.QueryRowContext(ctx, "SELECT realtime_updates,tcp_probe_display_targets FROM system_settings WHERE id=1").Scan(&settings.enabled, &display); err != nil {
+		return realtimeSettings{}, err
 	}
-	s.monitoringCache.realtime.Store(&enabled)
-	return enabled, nil
+	if display.Valid {
+		if err := json.Unmarshal([]byte(display.String), &settings.display); err != nil {
+			return realtimeSettings{}, err
+		}
+	}
+	s.monitoringCache.realtime.Store(&settings)
+	return settings, nil
+}
+
+func (s *Store) RealtimeUpdates(ctx context.Context) (bool, error) {
+	settings, err := s.cachedRealtimeSettings(ctx)
+	return settings.enabled, err
+}
+
+func (s *Store) TCPProbeDisplayTargets(ctx context.Context) ([]string, error) {
+	settings, err := s.cachedRealtimeSettings(ctx)
+	return slices.Clone(settings.display), err
 }

@@ -120,6 +120,66 @@ it('replaces whole target groups and never assigns a new target old history', ()
   ).toBe(40);
 });
 
+it.each([
+  ['Edge.EXAMPLE.:00443', 'edge.example:443', 'Edge.Example:443'],
+  ['[::ffff:192.0.2.1]:00443', '192.0.2.1:443', '[::ffff:c000:201]:443'],
+  ['icmp:2001:db8::1', 'icmp:2001:0DB8:0:0:0:0:0:1', 'icmp:2001:DB8::1'],
+])(
+  'matches %s in slots, latest, summaries, extrema, and WS updates without changing sample labels',
+  (target, stored, alias) => {
+    const extrema = { min_ping: 1, max_ping: 70, max_loss: 90 };
+    const sample = { target: stored, ping: 42, loss: 20 };
+    const point = {
+      sampled_at: new Date(start + 10000).toISOString(),
+      targets: [sample],
+      bucket_start: start / 1000,
+      extrema: { [alias]: extrema },
+    };
+    const frame = {
+      node_id: 'n',
+      range: '1h',
+      reset: true,
+      targets: [target],
+      start: new Date(start).toISOString(),
+      end: new Date(start + 3600000).toISOString(),
+      period_seconds: 60,
+      points: [point],
+    };
+    const initial = mergeTCPHistory(undefined, frame, 'n', '1h');
+    const updated = mergeTCPHistory(
+      initial,
+      { ...frame, targets: [alias], reset: false, points: [] },
+      'n',
+      '1h',
+    );
+    expect(updated.points).toEqual([point]);
+    expect(latestTCPProbe(updated.points, target)).toEqual(sample);
+    expect(tcpHistorySummary(updated, target)).toEqual({ ...sample, target });
+    expect(tcpHistorySlots(updated.points, target, start, start + 60000, 60)[0]).toMatchObject({
+      point: sample,
+      extrema,
+    });
+    expect(tcpHistoryBlocks(updated, target, '1h', start + 3600000)[0]).toMatchObject({
+      point: { ...sample, target },
+      extrema,
+    });
+    expect(() =>
+      mergeTCPHistory(undefined, { ...frame, targets: [alias, target] }, 'n', '1h'),
+    ).toThrow();
+    expect(
+      parseTCPHistory({
+        ...frame,
+        points: [{ ...point, extrema: { [target]: extrema, [stored]: extrema } }],
+      }),
+    ).toBeUndefined();
+    for (const other of ['edge.example:80', 'icmp:edge.example']) {
+      expect(latestTCPProbe(updated.points, other)).toBeUndefined();
+      expect(tcpHistorySummary(updated, other)).toBeUndefined();
+      expect(() => mergeTCPHistory(undefined, { ...frame, targets: [other] }, 'n', '1h')).toThrow();
+    }
+  },
+);
+
 it('keeps interval summaries stable across refreshes and all ranges', () => {
   for (const range of Object.keys(tcpRanges) as (keyof typeof tcpRanges)[]) {
     const { period, seconds } = tcpRanges[range];

@@ -411,7 +411,7 @@ func (s *TelemetryIngress) liveWithDaily(node string, now time.Time, cursor Curs
 	}
 	if !tcpProbe {
 		out.TCPProbes = nil
-		if summary && out.Full != nil {
+		if out.Full != nil {
 			out.Full.TcpProbes = nil
 		}
 	}

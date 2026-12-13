@@ -57,6 +57,7 @@ describe('GeneralSettings', () => {
     const html = renderGeneral({ panelSettings: null, settingsError: '' });
     expect(html).toContain('正在加载面板基础设置');
     expect(html).toContain('正在加载同步行为设置');
+    expect(html).toContain('正在加载探测并发设置');
     expect(html).toContain('正在加载全局探测目标');
   });
 
@@ -69,6 +70,30 @@ describe('GeneralSettings', () => {
     expect(html).toContain('配置状态尚未读取');
     expect(html).toContain('重新读取');
     expect(html).toContain('disabled=""');
+    expect(html).toMatch(/name="tcp_probe_concurrency"[^>]*value=""/);
+  });
+
+  it('shows default and saved concurrency limits for both target sources', () => {
+    const legacy = renderGeneral();
+    expect(legacy).toContain('普通模式并发数');
+    expect(legacy).toContain('低资源模式并发数');
+    expect(legacy).toContain('全局目标和节点独立目标');
+    expect(legacy).toContain('保存探测并发');
+    expect(legacy).toMatch(/name="tcp_probe_concurrency"[^>]*value="8"/);
+    expect(legacy).toMatch(/name="tcp_probe_low_resource_concurrency"[^>]*value="2"/);
+    const custom = renderGeneral({
+      panelSettings: {
+        ...sampleResponse,
+        settings: {
+          ...sampleResponse.settings,
+          tcp_probe_concurrency: 30,
+          tcp_probe_low_resource_concurrency: 1,
+        },
+      },
+    });
+    expect(custom).toMatch(/name="tcp_probe_concurrency"[^>]*value="30"/);
+    expect(custom).toMatch(/name="tcp_probe_low_resource_concurrency"[^>]*value="1"/);
+    expect(custom.match(/min="1" max="30" step="1"/g)).toHaveLength(2);
   });
 
   it('renders sections in priority order with presets, revision, and preview for admin', () => {
@@ -103,6 +128,7 @@ describe('GeneralSettings', () => {
     expect(html).toContain('当前账号为只读权限，仅管理员可修改系统设置。');
     expect(html).not.toContain('保存面板设置');
     expect(html).not.toContain('保存全局目标');
+    expect(html).not.toContain('保存探测并发');
     expect(html).not.toContain('离线心跳超时快捷预设');
   });
 

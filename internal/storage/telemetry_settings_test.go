@@ -285,7 +285,7 @@ func TestReserveProbeDelivery(t *testing.T) {
 	}
 	check := func(expected uint64, mode string, want uint64, applied bool) {
 		t.Helper()
-		revision, err := s.ReserveProbeDelivery(ctx, node.ID, expected, mode)
+		revision, err := s.ReserveProbeDelivery(ctx, node.ID, expected, mode, false)
 		if err != nil || revision != want {
 			t.Fatalf("reserved %d, want %d: %v", revision, want, err)
 		}
@@ -300,7 +300,7 @@ func TestReserveProbeDelivery(t *testing.T) {
 	}
 	check(1, "full", 1, true)
 	check(1, "omitted", 2, false)
-	if _, err = s.ReserveProbeDelivery(ctx, node.ID, 1, "full"); !errors.Is(err, auth.ErrConflict) {
+	if _, err = s.ReserveProbeDelivery(ctx, node.ID, 1, "full", false); !errors.Is(err, auth.ErrConflict) {
 		t.Fatalf("stale delivery accepted: %v", err)
 	}
 	global, err := s.Settings(ctx)
@@ -312,7 +312,7 @@ func TestReserveProbeDelivery(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(3, "full", 3, false)
-	if _, err = s.ReserveProbeDelivery(ctx, "missing", 1, "full"); !errors.Is(err, auth.ErrNotFound) {
+	if _, err = s.ReserveProbeDelivery(ctx, "missing", 1, "full", false); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatalf("missing node: %v", err)
 	}
 }
@@ -354,7 +354,7 @@ func TestProbeDeliveryMigration(t *testing.T) {
 		{"partial", 5, 6}, {"applied", 5, 5}, {"conflict", 5, 6},
 	} {
 		for _, expected := range []uint64{tc.old, tc.want} {
-			got, err := s.ReserveProbeDelivery(ctx, tc.node, expected, "full")
+			got, err := s.ReserveProbeDelivery(ctx, tc.node, expected, "full", false)
 			if err != nil || got != tc.want {
 				t.Fatalf("%s: reserved %d, want %d: %v", tc.node, got, tc.want, err)
 			}

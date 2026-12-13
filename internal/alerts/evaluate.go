@@ -220,6 +220,7 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 			}
 		}
 	}
+	var allowedProbes map[string]bool
 	for _, f := range b.Full {
 		if f.Sequence <= floor[1] {
 			continue
@@ -234,16 +235,25 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 		}
 		observe("disk", f.SampledAt, v, c.HttpReportSeconds, "")
 		if probes := f.TcpProbes; probes != nil && (len(byMetric["probe_latency"]) > 0 || len(byMetric["probe_loss"]) > 0) {
+			if c.TcpProbe != nil && allowedProbes == nil {
+				allowedProbes = make(map[string]bool, len(c.TcpProbe.Targets))
+				for _, target := range c.TcpProbe.Targets {
+					if key, err := v1.ProbeTargetKey(target); err == nil {
+						allowedProbes[key] = true
+					}
+				}
+			}
 			latency, loss := math.NaN(), math.NaN()
 			var targets []string
 			for _, p := range probes.Targets {
 				if p == nil {
 					continue
 				}
-				if c.TcpProbe != nil && !slices.Contains(c.TcpProbe.Targets, p.Target) {
+				key, err := v1.ProbeTargetKey(p.Target)
+				if err != nil || (allowedProbes != nil && !allowedProbes[key]) {
 					continue
 				}
-				targets = append(targets, p.Target)
+				targets = append(targets, key)
 				if math.IsNaN(loss) || float64(p.Loss) > loss {
 					loss = float64(p.Loss)
 				}

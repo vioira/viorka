@@ -246,5 +246,6 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	s.monitoringCache.alerts.Store(nil)
 	s.monitoringCache.publication.Store(nil)
 	s.monitoringCache.realtime.Store(nil)
+	s.monitoringCache.probes.forget("")
 	return dest.Commit()
 }

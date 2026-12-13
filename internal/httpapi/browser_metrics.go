@@ -15,11 +15,58 @@ import (
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type metricSnapshotKey struct {
-	node   string
-	cursor monitoring.Cursor
+	node    string
+	cursor  monitoring.Cursor
+	summary bool
+}
+
+func metricExpiry(value monitoring.LiveSnapshot) time.Time {
+	if value.Telemetry == nil {
+		return time.Time{}
+	}
+	return value.Telemetry.CacheExpiry(value.TelemetryControl != nil && value.TelemetryControl.Mode == "realtime")
+}
+
+// Share each cursor read before applying per-connection views and deltas.
+// The desired targets may have changed since the last Agent ACK.
+func (a *api) sharedMetricDetail(ctx context.Context, node string, cursor monitoring.Cursor, summary bool) (monitoring.LiveSnapshot, error) {
+	key := metricSnapshotKey{node: node, cursor: cursor, summary: summary}
+	value, err := a.metricDetails.read(ctx, key, a.Events.MetricsVersion(node), time.Now(), func() (monitoring.LiveSnapshot, time.Time, error) {
+		value, err := a.Gateway.ReadMetrics(node, cursor, summary)
+		if err != nil {
+			return value, time.Time{}, err
+		}
+		if t := value.Telemetry; t != nil && (t.TCPProbes != nil || t.Full != nil && t.Full.TcpProbes != nil) {
+			queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			config, err := a.currentProbeSettings(queryCtx, node)
+			if err != nil {
+				return monitoring.LiveSnapshot{}, time.Time{}, err
+			}
+			targets := configuredTCPProbeTargets(config)
+			filtered := *t
+			filtered.TCPProbes = currentTCPProbeSummary(t.TCPProbes, config, targets)
+			if t.Full != nil {
+				full := *t.Full
+				full.TcpProbes = currentTCPProbes(full.TcpProbes, targets)
+				filtered.Full = &full
+			}
+			value.Telemetry = &filtered
+		}
+		return value, metricExpiry(value), nil
+	})
+	// Connecting or disconnecting a viewer changes demand independently of
+	// samples. Never publish this reader's value into the shared snapshot.
+	if value.TelemetryControl != nil {
+		control := *value.TelemetryControl
+		control.References = a.Gateway.TelemetryDemand(node).References
+		value.TelemetryControl = &control
+	}
+	return value, err
 }
 
 func (a *api) sharedMetricSummaries(ctx context.Context, ids []string) (map[string]monitoring.MetricSummary, error) {
@@ -30,19 +77,41 @@ func (a *api) sharedMetricSummaries(ctx context.Context, ids []string) (map[stri
 		return nil, err
 	}
 	return a.metricSummaries.read(ctx, string(key), a.Events.MetricsVersion(ids...), time.Now(), func() (map[string]monitoring.MetricSummary, time.Time, error) {
-		selected, err := a.listProbeSelection(ctx)
-		if err != nil {
-			return nil, time.Time{}, err
-		}
 		values, err := a.Gateway.ReadMetricSummaries(ctx, ids)
 		if err != nil {
 			return nil, time.Time{}, err
 		}
-		items := make(map[string]monitoring.MetricSummary, len(values))
+		var probes, selected []string
 		for id, value := range values {
-			items[id] = listMetricSummary(value.Snapshot, selected)
+			if t := value.Telemetry; t != nil && t.TCPProbes != nil {
+				probes = append(probes, id)
+			}
 		}
-		return items, time.Time{}, nil
+		var configs map[string]*v1.TelemetryTCPProbeSettings
+		if len(probes) > 0 {
+			queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			defer cancel()
+			selected, err = a.listProbeSelection(queryCtx)
+			if err != nil {
+				return nil, time.Time{}, err
+			}
+			configs, err = a.Nodes.ProbeSettingsForNodes(queryCtx, probes)
+			if err != nil {
+				return nil, time.Time{}, err
+			}
+		}
+		items := make(map[string]monitoring.MetricSummary, len(values))
+		var expiry time.Time
+		for id, value := range values {
+			if value.Telemetry == nil {
+				continue
+			}
+			items[id] = listMetricSummary(value.Snapshot, configs[id], selected)
+			if at := metricExpiry(value); !at.IsZero() && (expiry.IsZero() || at.Before(expiry)) {
+				expiry = at
+			}
+		}
+		return items, expiry, nil
 	})
 }
 
@@ -197,6 +266,16 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 			if err != nil {
 				return false
 			}
+			// REST omits metrics when unavailable. A socket must explicitly
+			// clear the old summary without inventing observations.
+			if len(items) != len(ids) {
+				items = maps.Clone(items)
+				for _, id := range ids {
+					if _, ok := items[id]; !ok {
+						items[id] = monitoring.MetricSummary{}
+					}
+				}
+			}
 		}
 		data = MetricSummaryFrame{Reset: m.reset, Items: items, RemovedIDs: removed}
 	} else {
@@ -205,10 +284,7 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 		if m.reset {
 			after = monitoring.Cursor{}
 		}
-		value, err := m.a.metricDetails.read(ctx, metricSnapshotKey{id, after}, m.a.Events.MetricsVersion(id), time.Now(), func() (monitoring.LiveSnapshot, time.Time, error) {
-			value, err := m.a.Gateway.ReadMetrics(id, after, false)
-			return value, time.Time{}, err
-		})
+		value, err := m.a.sharedMetricDetail(ctx, id, after, false)
 		if err != nil {
 			return false
 		}
@@ -224,17 +300,6 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 			}
 		}
 		value = projectMetricView(value, m.q.view)
-		if t := value.Telemetry; t != nil && t.Full != nil && t.Full.TcpProbes != nil {
-			queryCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
-			targets, err := m.a.currentTCPProbeTargets(queryCtx, id)
-			cancel()
-			if err != nil {
-				return false
-			}
-			full := *t.Full
-			full.TcpProbes = currentTCPProbes(full.TcpProbes, targets)
-			t.Full = &full
-		}
 		data = MetricFrame{Reset: m.reset, Items: map[string]monitoring.LiveSnapshot{id: metricDelta(value, m.previous)}, RemovedIDs: removed}
 		m.previous = value
 		m.previous.MetricTrends = nil

@@ -8006,6 +8006,13 @@ components:
           type: integer
         subscription_portal_header:
           type: boolean
+        tcp_probe_concurrency:
+          default: 8
+          description: Maximum parallel probes per node. Omit to keep the current setting.
+          format: int64
+          maximum: 30
+          minimum: 1
+          type: integer
         tcp_probe_display_targets:
           description: Null follows the first three targets. An array selects global target addresses for node lists.
           items:
@@ -8014,6 +8021,13 @@ components:
           type:
             - array
             - "null"
+        tcp_probe_low_resource_concurrency:
+          default: 2
+          description: Maximum parallel probes per node in low-resource mode. Omit to keep the current setting.
+          format: int64
+          maximum: 30
+          minimum: 1
+          type: integer
         tcp_probe_names:
           items:
             type: string
@@ -9616,6 +9630,18 @@ components:
     TelemetryTCPProbeSettings:
       additionalProperties: false
       properties:
+        concurrency:
+          description: Global normal-mode probe limit with node.tcp_probe.concurrency.v1. Node settings may omit or echo the current value.
+          format: int64
+          maximum: 30
+          minimum: 1
+          type: integer
+        low_resource_concurrency:
+          description: Global low-resource probe limit with node.tcp_probe.concurrency.v1. Node settings may omit or echo the current value.
+          format: int64
+          maximum: 30
+          minimum: 1
+          type: integer
         names:
           items:
             type: string

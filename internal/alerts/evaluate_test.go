@@ -159,7 +159,7 @@ func TestBinaryTrafficThresholdsAndLegacyBoundaries(t *testing.T) {
 func TestProbeRulesRespectMembershipLossAndFreshness(t *testing.T) {
 	cfg := v1.DefaultTelemetrySettings()
 	cfg.HttpReportSeconds = 15
-	cfg.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"probe"}}
+	cfg.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"probe.test:443"}}
 	rule := Rule{ID: "loss", Enabled: true, Metric: "probe_loss", Threshold: 50, Mode: "all", WindowMinutes: 1, Categories: []string{"edge"}}
 	lat := rule
 	lat.Metric = "probe_latency"
@@ -168,7 +168,11 @@ func TestProbeRulesRespectMembershipLossAndFreshness(t *testing.T) {
 	var w Windows
 	for i := 0; i <= 2; i++ {
 		at := start.Add(time.Duration(i) * time.Minute)
-		sample := v1.TelemetryBatch{RunID: "run", NodeID: "n", Full: []*v1.TelemetryFull{{Sequence: uint64(i + 1), SampledAt: at, TcpProbes: &v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: "probe", Loss: 100, Ping: 0}}}}}}
+		target := "probe.test:443"
+		if i == 2 {
+			target = "PROBE.TEST.:0443"
+		}
+		sample := v1.TelemetryBatch{RunID: "run", NodeID: "n", Full: []*v1.TelemetryFull{{Sequence: uint64(i + 1), SampledAt: at, TcpProbes: &v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: target, Loss: 100, Ping: -1}, {Target: "probe.test:8443", Ping: 20}}}}}}
 		scope := "other"
 		if i > 0 {
 			scope = "edge"

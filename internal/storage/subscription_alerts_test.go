@@ -183,12 +183,12 @@ func TestCategoryAlertsAndSilences(t *testing.T) {
 		t.Fatal("recurrence or rule boundary incorrect")
 	}
 	cfg := v1.DefaultTelemetrySettings()
-	cfg.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"probe"}}
+	cfg.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"probe.test:443"}}
 	windows := map[string]*alerts.Windows{"node": {}, "other": {}}
 	sample := func(at time.Time, seq uint64) {
 		t.Helper()
 		for id, w := range windows {
-			probe := v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: "probe", Ping: 140}}}
+			probe := v1.TelemetryTCPProbeBatch{SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: "PROBE.TEST.:443", Ping: 140}}}
 			data := v1.TelemetryBatch{NodeID: id, RunID: "run", Full: []*v1.TelemetryFull{{Sequence: seq, SampledAt: at, TcpProbes: &probe}}}
 			if err := s.EvaluateAlerts(ctx, data, cfg, true, [3]uint64{}, at, w); err != nil {
 				t.Fatal(err)

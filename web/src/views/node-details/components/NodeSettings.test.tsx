@@ -235,6 +235,19 @@ it('sets the probe method once for all node targets, including inherited targets
   for (const tcp_global of [true, false]) {
     const html = renderToStaticMarkup(
       <NodeMonitoringSettings
+        desired={{
+          revision: 3,
+          collection_seconds: 30,
+          http_report_seconds: 60,
+          wss_report_seconds: 2,
+          connection_mode: 'auto_http_wss',
+          tcp_probe: {
+            targets: [],
+            use_global: tcp_global,
+            concurrency: 17,
+            low_resource_concurrency: 4,
+          },
+        }}
         values={{
           probe_method: 'tcp',
           tcp_global,
@@ -250,5 +263,9 @@ it('sets the probe method once for all node targets, including inherited targets
     );
     expect(html.match(/data-value="tcp"/g)).toHaveLength(1);
     expect(html.match(/data-value="icmp"/g)).toHaveLength(1);
+    expect(html).toContain('普通模式 17');
+    expect(html).toContain('低资源模式 4');
+    expect(html).toContain('系统设置 / 通用');
+    expect(html).not.toContain('保存探测并发');
   }
 });

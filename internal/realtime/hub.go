@@ -38,6 +38,8 @@ type Hub struct {
 	metricSequence  uint64 // serialized by mu
 	allMetrics      atomic.Uint64
 	metricNodes     [256]atomic.Uint64
+	allTCPHistory   atomic.Uint64
+	tcpHistoryNodes [256]atomic.Uint64
 }
 
 type Subscription struct {
@@ -89,6 +91,19 @@ func (h *Hub) metricNodeVersion(node string) *atomic.Uint64 {
 	return &h.metricNodes[maphash.String(metricVersionSeed, node)%uint64(len(h.metricNodes))]
 }
 
+func (h *Hub) tcpHistoryNodeVersion(node string) *atomic.Uint64 {
+	return &h.tcpHistoryNodes[maphash.String(metricVersionSeed, node)%uint64(len(h.tcpHistoryNodes))]
+}
+
+// Ordinary live metrics do not change committed probe history. As with the
+// live projection, collisions in this fixed-size table only force a refresh.
+func (h *Hub) TCPHistoryVersion(node string) uint64 {
+	if h == nil {
+		return 0
+	}
+	return h.allTCPHistory.Load() + h.tcpHistoryNodeVersion(node).Load()
+}
+
 func (h *Hub) MetricsVersion(nodes ...string) uint64 {
 	if h == nil {
 		return 0
@@ -126,6 +141,16 @@ func (h *Hub) Publish(c Change) {
 	}
 	if c.DailyTraffic || c.Kind == "nodes" || c.Kind == "node" {
 		h.trafficVersion.Add(1)
+	}
+	switch c.Kind {
+	case "access", "settings":
+		h.allTCPHistory.Add(1)
+	case "tcp_history", "telemetry_settings", "nodes":
+		if c.NodeID == "" {
+			h.allTCPHistory.Add(1)
+		} else {
+			h.tcpHistoryNodeVersion(c.NodeID).Add(1)
+		}
 	}
 	if c.Kind == "metrics" || c.Kind == "node" || c.Kind == "nodes" || c.Kind == "settings" || c.Kind == "telemetry_settings" || c.Kind == "telemetry_settings_result" || c.Kind == "access" || c.DailyTraffic {
 		h.metricSequence++

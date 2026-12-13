@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -109,6 +110,71 @@ func (r *countedTCPHistory) TCPProbeHistory(ctx context.Context, node string, ta
 	r.reads++
 	return r.TCPHistoryRepository.TCPProbeHistory(ctx, node, targets, start, end, now, period)
 }
+
+func TestSharedTCPHistoryResetAndExpiry(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	ctx := t.Context()
+	target := "example.com:443"
+	setTCPHistoryTargets(t, f, node, target)
+	now := time.Now().UTC().Truncate(5 * time.Minute)
+	start := now.Add(-6 * time.Hour)
+	minute := func(at time.Time, ping float64) monitoring.TCPHistoryPoint {
+		return monitoring.TCPHistoryPoint{BucketStart: at.Truncate(time.Minute).Unix(), TelemetryTCPProbeBatch: v1.TelemetryTCPProbeBatch{
+			SampledAt: at, Targets: []*v1.TelemetryTCPProbe{{Target: target, Ping: ping}},
+		}}
+	}
+	save := func(points ...monitoring.TCPHistoryPoint) {
+		t.Helper()
+		if err := f.store.SaveTelemetryHistory(ctx, []monitoring.NodeHistory{{Node: node, TCPProbes: points}}, now); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save(minute(start.Add(500*time.Millisecond), 80), minute(start.Add(time.Minute), 25))
+	repo := &countedTCPHistory{TCPHistoryRepository: f.store}
+	a := &api{Dependencies: Dependencies{Nodes: f.store, TCPHistory: repo, Events: f.store.Events()}}
+	read := func(at time.Time, targets []string, rolling bool) monitoring.TCPHistory {
+		t.Helper()
+		result, err := a.sharedTCPHistory(ctx, node, targets, at.Add(-6*time.Hour), at, at, 300, rolling)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	baseline := read(now, []string{target}, true)
+	if len(baseline.Points) != 1 || *baseline.Points[0].Extrema[target].MaxPing != 80 {
+		t.Fatal(baseline)
+	}
+	a.Events.Publish(realtime.Change{Kind: "metrics", NodeID: node})
+	for _, generation := range []uint64{1, 2} {
+		h := browserTCPHistory{a: a}
+		h.set(&browserTCPHistorySubscription{Node: node, Range: "6h", Generation: generation})
+		var frame browserTCPHistoryFrame
+		h.send(ctx, func(f browserFrame) bool {
+			frame = f.Data.(browserTCPHistoryFrame)
+			return f.Generation == generation
+		}, now.Add(100*time.Millisecond))
+		if !frame.Reset || len(frame.Points) != 1 || repo.reads != 1 || !frame.Start.Equal(baseline.Start) {
+			t.Fatal("socket did not reuse baseline", frame, repo.reads)
+		}
+	}
+	after := now.Add(600 * time.Millisecond)
+	data := read(after, []string{target}, true)
+	if repo.reads != 2 || len(data.Points) != 1 || *data.Points[0].Extrema[target].MaxPing != 25 {
+		t.Fatal("expired first minute retained in extrema", data, repo.reads)
+	}
+	if got := read(now, []string{target}, false); repo.reads != 3 || *got.Points[0].Extrema[target].MaxPing != 80 {
+		t.Fatal("fixed and rolling windows shared a key", got, repo.reads)
+	}
+	if got := read(after, nil, true); repo.reads != 4 || len(got.Points) != 0 || got.Points == nil {
+		t.Fatal("empty target scope received samples", got, repo.reads)
+	}
+	save(minute(start.Add(2*time.Minute), 40))
+	if got := read(after, []string{target}, true); repo.reads != 5 || *got.Points[0].Extrema[target].MaxPing != 40 {
+		t.Fatal("committed replacement did not invalidate baseline", got, repo.reads)
+	}
+}
+
 func TestBrowserTCPHistoryIncremental(t *testing.T) {
 	f := setup(t, "admin")
 	node, _ := f.enroll()
@@ -302,6 +368,26 @@ func TestBrowserMetricsFiltersCachedTCPProbes(t *testing.T) {
 	if receipt, err := ingress.ReceiveWebSocket(ctx, node, session, "g", b.BatchID, raw, false, now); err != nil || receipt.State != "accepted" {
 		t.Fatal(receipt, err)
 	}
+	verifyREST := func(enabled bool) {
+		t.Helper()
+		path := "/api/v1/nodes/" + node
+		value := decodeResponse[monitoring.Snapshot](t, f.request("GET", path+"/metrics", nil, true), 200)
+		detail := decodeResponse[inventory.Node](t, f.request("GET", path, nil, true), 200)
+		list := decodeResponse[NodesResponse](t, f.request("GET", "/api/v1/nodes", nil, true), 200)
+		for _, snapshot := range []*monitoring.Snapshot{&value, detail.Monitoring} {
+			batch := snapshot.Telemetry.Full.TcpProbes
+			if (batch != nil) != enabled || batch != nil && (len(batch.Targets) != 1 || batch.Targets[0].Target != "example.com:8443") {
+				t.Fatal("REST full group returned retired targets", batch)
+			}
+		}
+		for _, summary := range []*monitoring.TCPProbeSummary{detail.Monitoring.Telemetry.TCPProbes, list.Items[0].Metrics.TCPProbes} {
+			if (summary != nil) != enabled || summary != nil && (len(summary.Targets) != 1 || summary.Targets[0].Target != "example.com:8443") {
+				t.Fatal("REST summary returned retired targets", summary)
+			}
+		}
+		expectStatus(t, f.request("GET", path+"/metrics", nil, false), 401)
+	}
+	verifyREST(true)
 	c := browserTestSocket(t, f)
 	read := func(generation uint64) *v1.TelemetryTCPProbeBatch {
 		t.Helper()
@@ -325,7 +411,15 @@ func TestBrowserMetricsFiltersCachedTCPProbes(t *testing.T) {
 		t.Fatal("retired live probe present or current sample lost", got)
 	}
 	setTCPHistoryTargets(t, f, node)
+	verifyREST(false)
 	if got := read(2); got != nil {
 		t.Fatal("empty config returned cached probes", got)
 	}
+	// Projection filters must not erase observations from the gateway cache.
+	unfiltered, err := f.gate.ReadMetrics(node, monitoring.Cursor{}, false)
+	if err != nil || unfiltered.Telemetry.Full.TcpProbes == nil || len(unfiltered.Telemetry.Full.TcpProbes.Targets) != len(probes.Targets) {
+		t.Fatal("a filtered response mutated the source observation", unfiltered, err)
+	}
+	setTCPHistoryTargets(t, f, node, "example.com:8443")
+	verifyREST(true)
 }

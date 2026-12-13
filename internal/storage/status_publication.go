@@ -186,25 +186,14 @@ func (s *Store) StatusNodeData(ctx context.Context, entries []inventory.Publishe
 	if err != nil {
 		return nil, err
 	}
-	for _, n := range nodes {
-		out[n.ID] = inventory.StatusNodeData{Node: n, Lifetime: lifetime[n.ID]}
-	}
-	settings, err := s.db.QueryContext(ctx, "SELECT n.id,"+telemetrySettingsColumns+" FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id"+in, ids...)
+	probes, err := s.ProbeSettingsForNodes(ctx, nodeIDs)
 	if err != nil {
 		return nil, err
 	}
-	defer settings.Close()
-	for settings.Next() {
-		var id string
-		cfg, err := scanTelemetrySettings(settings, &id)
-		if err != nil {
-			return nil, err
-		}
-		v := out[id]
-		v.Probes = cfg.TcpProbe
-		out[id] = v
+	for _, n := range nodes {
+		out[n.ID] = inventory.StatusNodeData{Node: n, Lifetime: lifetime[n.ID], Probes: probes[n.ID]}
 	}
-	return out, settings.Err()
+	return out, nil
 }
 
 // Check publication membership while reading the effective probe configuration

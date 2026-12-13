@@ -278,6 +278,20 @@ func TestListTCPProbeSnapshotHasIndependentFreshness(t *testing.T) {
 	if expired.FullStale || expired.TCPProbes != nil {
 		t.Fatal("full observation extended the probe expiry", expired)
 	}
+	// Detail and list projections share the probe deadline independently of
+	// full freshness. At the exact boundary no old detail survives.
+	for _, summary := range []bool{true, false} {
+		entry := cache.entries[batch.NodeID]
+		until := first.TCPProbes.ExpiresAt
+		before, err := entry.project(until.Add(-time.Millisecond), Cursor{}, false, summary, false)
+		if err != nil || before.Full.TcpProbes == nil || !before.CacheExpiry(false).Equal(until) {
+			t.Fatal("missing original expiry", before, err)
+		}
+		after, err := entry.project(until, Cursor{}, false, summary, false)
+		if err != nil || after.FullStale || after.Full.TcpProbes != nil {
+			t.Fatal("cached detail outlived probe", after, err)
+		}
+	}
 	settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"example.com:8443"}}
 	full.Sequence++
 	full.TcpProbes = nil

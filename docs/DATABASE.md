@@ -75,6 +75,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0029_turnstile_access.up.sql` | 将原登录策略迁移为独立开关。首次访问默认关闭，登录沿用旧开关的实际效果，保留已保存密钥 | `turnstile_settings` |
 | `0030_default_tcp_probe.up.sql` | 默认探测方式改为 TCP，递增未指定方式且有探测目标的节点配置版本，清除旧回执 | `node_telemetry_settings` |
 | `0031_probe_delivery.up.sql` | 记录当前版本实际下发的探测范围，Agent 能力变化导致下发内容改变时递增版本 | `node_telemetry_settings` |
+| `0032_probe_concurrency.up.sql` | 保存两档全局探测并发上限，记录当前版本是否下发自定义并发，保留旧版本及回执 | `system_settings`、`node_telemetry_settings` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -87,6 +88,11 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - `shared_recovery_scans` 保存恢复清单的引擎修订和分页游标。`shared_recovery_orphans` 记录节点上仍然有效或等待修复、且快照中没有的授权。`shared_recovery_jobs` 将逐项撤销和只读清单任务绑定到核对批次、版本及引擎修订。恢复备份时会丢弃上次核对的结果。
 - Xray 的 `shared_grant_quota_cursors` 按授权、意图版本和计数代次记录上下行累计值、用户及采样时间。游标和账户用量同时提交。`quota_subscription_services` 视图仅包含采用端口计量的独享服务，避免对同一共享流量重复扣量。
 - sing-box 的 `singbox_user_jobs` 保存加密批次及核对游标。`singbox_grant_meters` 保存各凭据的计数代次、累计值、已计费增量及尾量结算状态。代次丢失会记录缺测，尾量和额度在同一事务提交。`singbox_meter_collection` 维护尾量轮询时间。
+
+## 线路探测设置与下发
+
+- `system_settings` 的 `tcp_probe_concurrency` 和 `tcp_probe_low_resource_concurrency` 分别默认为 8 和 2，均允许 1 至 30 的整数。所有节点共用这两项设置，包括使用独立目标的节点。任一上限变动时，事务内为每个节点递增一次监控配置版本，清空回执和下发记录。仅修改全局目标或名称时，只更新继承全局目标的节点。
+- `node_telemetry_settings.probe_delivery` 记录下发的目标范围，`probe_concurrency_delivered` 记录是否实际发送了自定义并发。默认值按字段省略。相同版本重连时，只有实际下发内容改变才递增版本。
 
 ## 监控历史分区与保留
 

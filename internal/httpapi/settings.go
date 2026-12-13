@@ -1,9 +1,9 @@
 package httpapi
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
-
 	"strings"
 	"time"
 
@@ -118,13 +118,38 @@ func (a *api) registerSettings(routes routeRegistry) {
 		writeJSON(w, 200, SettingsResponse{SettingsRequest(v), origin})
 	}))
 	routes.handle("PUT /api/v1/settings", "saveSettings", "admin", 200, SettingsRequest{}, SettingsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		var v SettingsRequest
-		if !decodeLimit(w, r, &v, 64<<10) {
+		// Older clients omit both limits. Distinguish omission from an
+		// explicit null or zero so a normal settings save cannot reset them.
+		var body struct {
+			SettingsRequest
+			Concurrency json.RawMessage `json:"tcp_probe_concurrency"`
+			LowResource json.RawMessage `json:"tcp_probe_low_resource_concurrency"`
+		}
+		if !decodeLimit(w, r, &body, 64<<10) {
 			return
 		}
 		if a.Settings == nil {
 			problem(w, auth.ErrNotFound)
 			return
+		}
+		v := body.SettingsRequest
+		if body.Concurrency != nil && json.Unmarshal(body.Concurrency, &v.TCPProbeConcurrency) != nil ||
+			body.LowResource != nil && json.Unmarshal(body.LowResource, &v.TCPProbeLowResourceConcurrency) != nil {
+			problem(w, auth.ErrInvalid)
+			return
+		}
+		if body.Concurrency == nil || body.LowResource == nil {
+			current, err := a.Settings.Get(r.Context())
+			if err != nil {
+				problem(w, err)
+				return
+			}
+			if body.Concurrency == nil {
+				v.TCPProbeConcurrency = current.TCPProbeConcurrency
+			}
+			if body.LowResource == nil {
+				v.TCPProbeLowResourceConcurrency = current.TCPProbeLowResourceConcurrency
+			}
 		}
 		// Serialize the HTTPS check, revisioned commit and activation so concurrent
 		// saves cannot publish an older revision over a newer one.

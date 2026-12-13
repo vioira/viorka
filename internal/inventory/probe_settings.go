@@ -2,8 +2,6 @@ package inventory
 
 import (
 	"net"
-	"net/netip"
-	"strconv"
 	"strings"
 
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -18,38 +16,33 @@ type NodeTelemetrySettings struct {
 }
 
 func ProbeTarget(target, method string) string {
-	host, port, err := net.SplitHostPort(target)
-	if strings.HasPrefix(target, v1.ICMPPrefix) {
-		host, port = strings.TrimPrefix(target, v1.ICMPPrefix), "443"
-	} else if err != nil {
+	host, icmp := strings.CutPrefix(target, v1.ICMPPrefix)
+	if icmp == (method == "icmp") {
+		return target
+	}
+	if icmp {
+		return net.JoinHostPort(host, "443")
+	}
+	host, _, err := net.SplitHostPort(target)
+	if err != nil {
 		return ""
 	}
-	if method == "icmp" {
-		return v1.ICMPPrefix + host
-	}
-	return net.JoinHostPort(host, port)
+	return v1.ICMPPrefix + host
 }
 
+// EffectiveProbes projects validated addresses in source order. Multiple TCP
+// ports can become one ICMP target, which keeps the first spelling and name.
 func EffectiveProbes(source *v1.TelemetryTCPProbeSettings, method string) *v1.TelemetryTCPProbeSettings {
 	if source == nil {
 		return nil
 	}
-	out := &v1.TelemetryTCPProbeSettings{UseGlobal: source.UseGlobal, Targets: []string{}}
+	out := *source
+	out.Targets, out.Names = []string{}, nil
 	seen := map[string]bool{}
 	for i, address := range source.Targets {
 		target := ProbeTarget(address, method)
-		host, port := strings.TrimPrefix(target, v1.ICMPPrefix), ""
-		if method == "tcp" {
-			host, port, _ = net.SplitHostPort(target)
-			n, _ := strconv.Atoi(port)
-			port = strconv.Itoa(n)
-		}
-		host = strings.ToLower(strings.TrimSuffix(host, "."))
-		if ip, err := netip.ParseAddr(host); err == nil {
-			host = ip.Unmap().String()
-		}
-		key := net.JoinHostPort(host, port)
-		if seen[key] {
+		key, err := v1.ProbeTargetKey(target)
+		if err == nil && seen[key] {
 			continue
 		}
 		seen[key] = true
@@ -58,5 +51,5 @@ func EffectiveProbes(source *v1.TelemetryTCPProbeSettings, method string) *v1.Te
 			out.Names = append(out.Names, source.Names[i])
 		}
 	}
-	return out
+	return &out
 }

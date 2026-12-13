@@ -12,17 +12,19 @@ import (
 )
 
 type Config struct {
-	TCPProbeDisplayTargets   []string `json:"tcp_probe_display_targets" required:"false" maxItems:"8" doc:"Null follows the first three targets. An array selects global target addresses for node lists."`
-	TCPProbeNames            []string `json:"tcp_probe_names,omitempty" maxItems:"30"`
-	TCPProbeTargets          []string `json:"tcp_probe_targets,omitempty" maxItems:"30"`
-	Revision                 int      `json:"revision"`
-	PanelName                string   `json:"panel_name"`
-	PublicOrigin             string   `json:"public_origin"`
-	HeartbeatTimeoutSeconds  int      `json:"heartbeat_timeout_seconds" minimum:"60" maximum:"3600" default:"60"`
-	RealtimeUpdates          bool     `json:"realtime_updates"`
-	OfflineAlertMinutes      int      `json:"offline_alert_minutes" enum:"0,5,6,7,8,9,10,15,20,25,30,60"`
-	SubscriptionPortalHeader bool     `json:"subscription_portal_header" required:"false"`
-	AutoBackup               bool     `json:"auto_backup"`
+	TCPProbeConcurrency            int      `json:"tcp_probe_concurrency" required:"false" minimum:"1" maximum:"30" default:"8" doc:"Maximum parallel probes per node. Omit to keep the current setting."`
+	TCPProbeLowResourceConcurrency int      `json:"tcp_probe_low_resource_concurrency" required:"false" minimum:"1" maximum:"30" default:"2" doc:"Maximum parallel probes per node in low-resource mode. Omit to keep the current setting."`
+	TCPProbeDisplayTargets         []string `json:"tcp_probe_display_targets" required:"false" maxItems:"8" doc:"Null follows the first three targets. An array selects global target addresses for node lists."`
+	TCPProbeNames                  []string `json:"tcp_probe_names,omitempty" maxItems:"30"`
+	TCPProbeTargets                []string `json:"tcp_probe_targets,omitempty" maxItems:"30"`
+	Revision                       int      `json:"revision"`
+	PanelName                      string   `json:"panel_name"`
+	PublicOrigin                   string   `json:"public_origin"`
+	HeartbeatTimeoutSeconds        int      `json:"heartbeat_timeout_seconds" minimum:"60" maximum:"3600" default:"60"`
+	RealtimeUpdates                bool     `json:"realtime_updates"`
+	OfflineAlertMinutes            int      `json:"offline_alert_minutes" enum:"0,5,6,7,8,9,10,15,20,25,30,60"`
+	SubscriptionPortalHeader       bool     `json:"subscription_portal_header" required:"false"`
+	AutoBackup                     bool     `json:"auto_backup"`
 }
 type Notification struct {
 	NodeName  string `json:"node_name"`
@@ -38,6 +40,7 @@ type Repository interface {
 	Turnstile(context.Context) (TurnstileConfig, error)
 	SaveTurnstile(context.Context, string, TurnstileConfig, string) (TurnstileConfig, error)
 	RealtimeUpdates(context.Context) (bool, error)
+	TCPProbeDisplayTargets(context.Context) ([]string, error)
 	InitSettings(context.Context, string) error
 	Settings(context.Context) (Config, error)
 	SaveSettings(context.Context, string, Config) error
@@ -51,6 +54,9 @@ func New(repo Repository) *Service                         { return &Service{rep
 func (s *Service) Get(ctx context.Context) (Config, error) { return s.repo.Settings(ctx) }
 func (s *Service) RealtimeUpdates(ctx context.Context) (bool, error) {
 	return s.repo.RealtimeUpdates(ctx)
+}
+func (s *Service) TCPProbeDisplayTargets(ctx context.Context) ([]string, error) {
+	return s.repo.TCPProbeDisplayTargets(ctx)
 }
 func (s *Service) Notifications(ctx context.Context, user string) ([]Notification, error) {
 	return s.repo.Notifications(ctx, user)
@@ -67,7 +73,7 @@ func ValidOrigin(origin string) bool {
 	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
 }
 func (s *Service) Save(ctx context.Context, actor string, v Config) (Config, error) {
-	if !v.ValidTCPProbes() {
+	if !v.ValidProbeConcurrency() || !v.ValidTCPProbes() {
 		return Config{}, auth.ErrInvalid
 	}
 	switch v.OfflineAlertMinutes {
@@ -84,6 +90,11 @@ func (s *Service) Save(ctx context.Context, actor string, v Config) (Config, err
 	}
 	v.Revision++
 	return v, nil
+}
+
+func (v Config) ValidProbeConcurrency() bool {
+	return v.TCPProbeConcurrency >= 1 && v.TCPProbeConcurrency <= v1.MaxTCPProbeConcurrency &&
+		v.TCPProbeLowResourceConcurrency >= 1 && v.TCPProbeLowResourceConcurrency <= v1.MaxTCPProbeConcurrency
 }
 
 func (s *Service) SetNotificationRead(ctx context.Context, user, id string, read bool) error {
@@ -113,7 +124,7 @@ func (v Config) ValidTCPProbes() bool {
 		return false
 	}
 	for _, target := range v.TCPProbeDisplayTargets {
-		if !slices.Contains(v.TCPProbeTargets, target) {
+		if !slices.ContainsFunc(v.TCPProbeTargets, func(address string) bool { return v1.SameProbeTarget(address, target) }) {
 			return false
 		}
 	}

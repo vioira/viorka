@@ -55,6 +55,7 @@ type NodeState struct {
 type Repository interface {
 	OverviewLiveNodes(context.Context, int, string) ([]OverviewLiveNode, error)
 	MetricNodeStates(context.Context, []string) ([]NodeState, error)
+	ProbeSettingsForNodes(context.Context, []string) (map[string]*v1.TelemetryTCPProbeSettings, error)
 	SaveNodeBilling(context.Context, string, string, BillingUpdate) (Billing, error)
 	RenameNode(context.Context, string, string, string, string) error
 	Nodes(context.Context, int, int) ([]Node, int, error)

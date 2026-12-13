@@ -65,13 +65,19 @@ export async function saveTelemetrySettings(
 ) {
   settings(next);
   const { probe_method, probe_source, ...wire } = next;
+  // Concurrency is managed by the panel, including for independent node targets.
+  const probe = probe_method ? (probe_source ?? wire.tcp_probe) : wire.tcp_probe;
+  if (probe) {
+    const { use_global, targets, names } = probe;
+    wire.tcp_probe = { use_global, targets, names };
+  }
   if (probe_method) {
     const result = await saveNodeSettings(
       session,
       id,
       {
         probe_method,
-        telemetry: { ...wire, tcp_probe: probe_source ?? wire.tcp_probe },
+        telemetry: wire,
       },
       signal,
     );

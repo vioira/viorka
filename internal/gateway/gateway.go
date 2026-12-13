@@ -373,6 +373,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			dailyTrafficReconcile:     g.telemetry.DailyTrafficEnabled() && slices.Contains(h.Capabilities, v1.DailyTrafficCapability) && slices.Contains(h.Capabilities, v1.DailyTrafficReconcileCapability),
 			icmpProbes:                slices.Contains(h.Capabilities, v1.ICMPProbeCapability),
 			expandedTCPProbes:         slices.Contains(h.Capabilities, v1.ExpandedTCPProbeCapability),
+			tcpProbeConcurrency:       slices.Contains(h.Capabilities, v1.TCPProbeConcurrencyCapability),
 			tcpProbeSettingsSupported: slices.Contains(h.Capabilities, v1.TCPProbeSettingsCapability),
 			tcpProbeSupported:         slices.Contains(h.Capabilities, v1.TCPProbeCapability),
 			trafficSupported:          slices.Contains(h.Capabilities, v1.TrafficCapability),

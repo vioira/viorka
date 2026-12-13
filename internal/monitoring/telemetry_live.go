@@ -28,15 +28,44 @@ type TelemetryLivePoint struct {
 	regularInterval time.Duration
 }
 type TelemetryLiveSnapshot struct {
-	DailyTraffic *v1.TelemetryDailyTraffic `json:"daily_traffic"`
-	Settings     *v1.TelemetrySettings     `json:"settings,omitempty"`
-	TCPProbes    *TCPProbeSummary          `json:"tcp_probes,omitempty"`
+	probeExpiresAt time.Time
+	DailyTraffic   *v1.TelemetryDailyTraffic `json:"daily_traffic"`
+	Settings       *v1.TelemetrySettings     `json:"settings,omitempty"`
+	TCPProbes      *TCPProbeSummary          `json:"tcp_probes,omitempty"`
 	TelemetrySnapshot
 	Generation uint64               `json:"-"`
 	Sequence   uint64               `json:"sequence"`
 	Reset      bool                 `json:"reset"`
 	Points     []TelemetryLivePoint `json:"points"`
 }
+
+// CacheExpiry is the first boundary at which a shared projection may change
+// even without a new observation. Do not extend a probe's original lifetime.
+func (s TelemetryLiveSnapshot) CacheExpiry(realtime bool) time.Time {
+	until := s.probeExpiresAt
+	include := func(at time.Time) {
+		if !at.IsZero() && (until.IsZero() || at.Before(until)) {
+			until = at
+		}
+	}
+	if s.Fast != nil && !s.FastStale && s.Settings != nil {
+		include(sampleExpiry(s.Fast.SampledAt, s.FastReceivedAt, fastTTL(*s.Settings, realtime)))
+	}
+	if !s.FullStale {
+		include(s.FullExpiresAt)
+	}
+	if s.PublicIP != nil && !s.PublicIPStale {
+		include(sampleExpiry(s.PublicIP.SampledAt, s.PublicIPReceivedAt, publicIPTTL))
+	}
+	if s.DailyTraffic != nil {
+		include(s.DailyTraffic.DayEnd)
+	}
+	for _, p := range s.Points {
+		include(p.At.Add(LiveWindow))
+	}
+	return until
+}
+
 type telemetryLiveEntry struct {
 	run                  string
 	groupSequence        [3]uint64
@@ -334,10 +363,18 @@ func (entry telemetryLiveEntry) project(now time.Time, cursor Cursor, realtime, 
 	out.Generation = entry.generation
 	out.Sequence = entry.sequence
 	out.Reset = summary || cursor.Generation != entry.generation || cursor.Sequence == 0 || cursor.Sequence > entry.sequence || cursor.Sequence < entry.discardedThrough || (len(entry.points) > 0 && cursor.Sequence < entry.points[0].Sequence-1)
-	if summary {
-		if entry.tcpProbes != nil && now.Before(entry.tcpProbesExpireAt) {
+	if entry.tcpProbes != nil && now.Before(entry.tcpProbesExpireAt) {
+		out.probeExpiresAt = entry.tcpProbesExpireAt
+		if summary {
 			out.TCPProbes = summarizeTCPProbes(entry.tcpProbes, entry.tcpProbesExpireAt, applied.TcpProbe)
 		}
+	}
+	// A later full group may repeat an old round or omit probes entirely.
+	// Keep the full group's provenance separate from the retained list sample.
+	if out.Full != nil && out.Full.TcpProbes != nil && (out.probeExpiresAt.IsZero() || !out.Full.TcpProbes.SampledAt.Equal(entry.tcpProbes.SampledAt)) {
+		out.Full.TcpProbes = nil
+	}
+	if summary {
 		if out.Fast != nil {
 			out.Fast.Interfaces = []*TelemetryInterfaceView{}
 		}

@@ -1,7 +1,14 @@
 import type { LivePoint } from './realtime';
+import { probeTargetKey, uniqueProbeKeys } from './tcp-probe-target';
 import { isTrafficSettings, type TrafficSettings } from './traffic';
 
-type ProbeTargets = { targets: string[]; names?: string[]; use_global: boolean };
+type ProbeTargets = {
+  targets: string[];
+  names?: string[];
+  use_global: boolean;
+  concurrency?: number;
+  low_resource_concurrency?: number;
+};
 export type ProbeMethod = 'icmp' | 'tcp';
 export type TelemetrySettings = {
   probe_method?: ProbeMethod;
@@ -157,13 +164,21 @@ const observation = (v: unknown): v is Record<string, unknown> =>
 const revision = (v: unknown) => typeof v === 'string' && /^[a-f0-9]{64}$/.test(v);
 const bounded = (v: unknown, min: number, max: number) => integer(v) && v >= min && v <= max;
 export const MAX_TCP_PROBE_TARGETS = 30;
+export const MAX_PROBE_CONCURRENCY = 30;
+export const DEFAULT_PROBE_CONCURRENCY = 8;
+export const DEFAULT_LOW_RESOURCE_PROBE_CONCURRENCY = 2;
+
+export function isProbeConcurrency(value: unknown): value is number {
+  return bounded(value, 1, MAX_PROBE_CONCURRENCY);
+}
 
 function validProbeTargets(p: unknown) {
   return (
     p === undefined ||
     (record(p) &&
       typeof p.use_global === 'boolean' &&
-      array(p.targets, MAX_TCP_PROBE_TARGETS, (target) => text(target, 259)) &&
+      optional(p, ['concurrency', 'low_resource_concurrency'], isProbeConcurrency) &&
+      !!uniqueProbeKeys(p.targets, MAX_TCP_PROBE_TARGETS) &&
       (p.names === undefined ||
         (Array.isArray(p.names) &&
           Array.isArray(p.targets) &&
@@ -257,7 +272,7 @@ function disk(v: unknown) {
 export function isTCPProbe(v: unknown): v is TCPProbe {
   return (
     record(v) &&
-    text(v.target, 259) &&
+    !!probeTargetKey(v.target) &&
     bounded(v.loss, 0, 100) &&
     typeof v.ping === 'number' &&
     Number.isFinite(v.ping) &&
@@ -273,7 +288,7 @@ export function isTCPProbeBatch(v: unknown): v is TCPProbeBatch {
     v.targets.length <= MAX_TCP_PROBE_TARGETS &&
     v.targets.every(isTCPProbe) &&
     v.targets.length > 0 &&
-    new Set(v.targets.map((p) => p.target)).size === v.targets.length
+    new Set(v.targets.map((p) => probeTargetKey(p.target))).size === v.targets.length
   );
 }
 export function isTCPProbeSummary(v: unknown): v is TCPProbeSummary {

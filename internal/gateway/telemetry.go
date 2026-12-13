@@ -13,7 +13,7 @@ import (
 
 type telemetryRepository interface {
 	TelemetrySettings(context.Context, string) (v1.TelemetrySettings, error)
-	ReserveProbeDelivery(context.Context, string, uint64, string) (uint64, error)
+	ReserveProbeDelivery(context.Context, string, uint64, string, bool) (uint64, error)
 	RecordTelemetrySettingsResult(context.Context, string, v1.TelemetrySettingsResult) error
 }
 
@@ -37,6 +37,7 @@ type telemetrySession struct {
 	activationAck                    bool
 	icmpProbes                       bool
 	expandedTCPProbes                bool
+	tcpProbeConcurrency              bool
 	tcpProbeSettingsSupported        bool
 	tcpProbeSettingsUnsupported      bool
 	tcpProbeSupported                bool
@@ -72,6 +73,7 @@ func (t *telemetrySession) prepareSettings(ctx context.Context) (v1.TelemetrySet
 		return settings, errors.New("agent does not support traffic settings")
 	}
 	delivery := "full"
+	concurrencyDelivered := false
 	t.tcpProbeSettingsUnsupported = !t.tcpProbeSettingsSupported && (t.tcpProbeSupported || settings.TcpProbe != nil)
 	if t.tcpProbeSettingsSupported {
 		if settings.TcpProbe == nil {
@@ -99,6 +101,16 @@ func (t *telemetrySession) prepareSettings(ctx context.Context) (v1.TelemetrySet
 			settings.TcpProbe = &legacy
 			t.tcpProbeSettingsUnsupported = true
 		}
+		if settings.TcpProbe.Concurrency != 0 || settings.TcpProbe.LowResourceConcurrency != 0 {
+			if t.tcpProbeConcurrency {
+				concurrencyDelivered = true
+			} else {
+				legacy := *settings.TcpProbe
+				legacy.Concurrency, legacy.LowResourceConcurrency = 0, 0
+				settings.TcpProbe = &legacy
+				t.tcpProbeSettingsUnsupported = true
+			}
+		}
 	} else {
 		delivery = "omitted"
 		settings.TcpProbe = nil
@@ -106,7 +118,7 @@ func (t *telemetrySession) prepareSettings(ctx context.Context) (v1.TelemetrySet
 	// Capabilities are fixed for the session. Reserve once per revision,
 	// before sending, even when the previous receipt was lost.
 	if settings.Revision != t.settings.Revision {
-		settings.Revision, err = t.repo.ReserveProbeDelivery(ctx, t.node, settings.Revision, delivery)
+		settings.Revision, err = t.repo.ReserveProbeDelivery(ctx, t.node, settings.Revision, delivery, concurrencyDelivered)
 	}
 	return settings, err
 }

@@ -46,8 +46,8 @@ func (s *browserSnapshots[K, V]) read(ctx context.Context, key K, version uint64
 		if s.items == nil {
 			s.items = make(map[K]*browserSnapshot[V])
 		}
-		// Busy builders belong to at most the bounded number of open sockets.
-		// Evict completed entries first, including projections no longer viewed.
+		// Evict completed entries first. If all slots are busy, serve this
+		// request directly without growing the shared cache.
 		if s.items[key] == nil && len(s.items) >= 32 {
 			var oldestKey K
 			var oldest *browserSnapshot[V]

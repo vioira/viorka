@@ -346,21 +346,34 @@ uses `traffic_period_start`. It retains only bucket-level `last_sample_at`.
 
 Envelope 与 Telemetry v3 保持不变。Agent 额外声明 `node.tcp_probe.v2`，Panel 只对声明该能力的 Agent 在 `node.telemetry.ready` 中发送可选 `tcp_probe: true`。缺省为不支持；旧 Agent 不收到新字段，新 Agent 对未确认的 Panel 不探测、不发送扩展。重连时重新协商，发送端剥离缓存中未协商的扩展；HTTP/WSS 共用的接收绑定拒绝未协商探测数据。
 
-`TelemetryFull.tcp_probes` 为可选批次对象 `{sampled_at, targets:[{target, loss, ping}]}`，最多 30 个目标。每 20 秒独立探测一轮（最多 4 路并发），每目标连接一次，不重试；各目标保留最近 120 秒、最多 6 个样本。ping 为成功连接耗时中位数（ms，偶数样本取中间两项平均），loss 为失败数 × 100 / 总数的整数商。DNS 失败或仅返回未指定（`0.0.0.0`、`::`）/多播地址时计失败；解析到回环、内网、CGNAT 等单播受限地址时正常探测并上报实测延迟与丢包率；DNS 不计入 RTT。全失败为 ping=-1、loss=100，无样本不上报，取消不计失败。整轮完成后原子发布共用 UTC sampled_at，重复上报不改变此时间；复用 full 序号、去重和发送链路。Panel 按节点和 UTC 分钟保存最新整轮快照，两张周表每行包含最多 30 个目标。目标地址变化重建对应历史，改名和重排保留；窗口满 120 秒过期。仅协商 v2 时启用，不将旧 v1 数组解释为新结构。
+`TelemetryFull.tcp_probes` 为可选批次对象 `{sampled_at, targets:[{target, loss, ping}]}`，最多 30 个目标。每 20 秒独立探测一轮，每个目标每轮最多探测一次，不重试。各目标保留最近 120 秒、最多 6 个样本。ping 为成功连接耗时中位数（ms，偶数样本取中间两项平均），loss 为失败数 × 100 / 总数的整数商。DNS 失败或仅返回未指定（`0.0.0.0`、`::`）/多播地址时计失败。解析到回环、内网、CGNAT 等单播受限地址时正常探测并上报实测延迟与丢包率。DNS 不计入 RTT。全失败为 ping=-1、loss=100，无样本不上报，取消不计失败。每轮结束时仅发布本轮取得有效样本的目标，共用 UTC sampled_at。重复上报不改变此时间，复用 full 序号、去重和发送链路。Panel 按节点和 UTC 分钟保存最新一轮快照，每行包含最多 30 个目标。目标地址变化重建对应历史，改名和重排保留。窗口满 120 秒过期。仅协商 v2 时启用，不将旧 v1 数组解释为新结构。
 
 ### 全局与节点目标设置（2026-11-12）
 
-支持 `node.tcp_probe.settings.v2` 的 Agent 接受 `TelemetrySettings.tcp_probe`（`targets`、`use_global` 与可选 `names`）。Panel 解析全局继承后下发实际目标；`use_global` 只表达配置来源。全局默认空列表，节点默认继承；独立空列表表示本节点关闭。全局目标变化在同一事务中仅递增继承节点的监控版本、清除旧回执并发布设置变更。恢复继承使用保存时的最新全局目标，旧版本写入返回冲突。
+支持 `node.tcp_probe.settings.v2` 的 Agent 接受 `TelemetrySettings.tcp_probe`（`targets`、`use_global` 与可选 `names`）。Panel 解析全局继承后下发实际目标，`use_global` 只表达配置来源。全局预置电信、联通和移动三项目标，节点默认继承。节点独立设置空列表可关闭探测。全局目标变化在同一事务中仅递增继承节点的监控版本、清除旧回执并发布设置变更。恢复继承使用保存时的最新全局目标，旧版本写入返回冲突。
 
 扩展上限通过 `node.tcp_probe.expanded.v1` 协商。配置超过 3 项时，旧版支持托管探测的 Agent 继续接收前 3 项，Panel 将该修订记录为未完整应用。升级 Agent 后重新下发完整目标。
 
 节点设置与全局设置均仅允许管理员写入，最多 30 个 `host:port` 或 `icmp:host`。两端共用目标校验，允许域名及单播 IP（含回环、内网等受限地址），仅过滤未指定地址（`0.0.0.0`、`::`）与多播地址；Agent 在 DNS 解析后按同一规则跳过未指定与多播地址并对首个可用地址执行探测。目标变化经现有持久化、版本与应用回执生效，无需重启；周期固定为 20 秒、窗口固定为 120 秒，本地超时配置继续生效（默认 1000 毫秒）。只改变其它监控设置不会清空 TCP 窗口。
 
-旧 Agent 不收到新字段；若存在非空面板目标，Panel 将配置状态记为失败而保留原监控链路，升级 Agent 后重新协商即可应用。旧 Panel 未下发字段时，新 Agent 继续使用本地 bootstrap 目标。新 Panel 显式下发空继承列表时关闭本地目标。新建节点自动继承全局设置。
+旧 Agent 不收到新字段。若存在非空面板目标，Panel 将配置状态记为失败而保留原监控链路，升级 Agent 后重新协商即可应用。旧 Panel 未下发字段时，新 Agent 继续使用本地 bootstrap 目标。新 Panel 显式下发空继承列表时关闭本地目标。指定单引擎的 Agent 在继承模式下继续使用本地目标。新建节点自动继承全局设置。
 
 名称与目标在界面中分列填写，`names` 按 `targets` 顺序对应，每项最多 64 字符；省略或空名称时显示地址。全局名称保存于 `system_settings.tcp_probe_names`，节点独立名称随 `tcp_probe_json` 保存；名称变化与目标变化使用相同的版本及继承规则。Panel 与 Agent 需配套使用 `node.tcp_probe.settings.v2`，旧能力不会收到新配置。名称仅用于展示，改名不改变 Agent 的探测时间参数和窗口。
 
-探测原始窗口保存在 Agent 内存，Agent 重启后重新积累；Panel 保存最新 full 内存快照，并将每节点、UTC 分钟内最新的完整 TCP 批次写入独立 SQLite 周表。历史查询支持最近 7 天，Panel 重启和浏览器刷新后可读取已提交历史。探测与上报周期独立，HTTP 上报间隔改变不影响每 20 秒一轮的探测；上报复用最新完成的批次及原始时间。
+Agent 在内存中保存探测原始窗口，重启后重新积累。Panel 保存最新 full 内存快照，并将每节点、UTC 分钟内最新的探测批次写入独立周表。历史查询支持最近 7 天，Panel 重启和浏览器刷新后可读取已提交历史。探测与上报周期独立，HTTP 上报间隔改变不影响每 20 秒一轮的探测。上报复用最新完成的批次及原始时间。
+
+### 探测并发上限
+
+Agent 在 `system.hello` 中同时声明 `node.tcp_probe.settings.v2` 和 `node.tcp_probe.concurrency.v1` 后，Panel 可在 `node.telemetry.ready` 的 `settings.tcp_probe` 和后续 `node.settings.v3` 的 `tcp_probe` 中下发以下字段。
+
+| 字段 | 适用模式 | 省略时的上限 |
+| --- | --- | --- |
+| `concurrency` | 普通模式 | 8 |
+| `low_resource_concurrency` | 仅探测或指定单引擎的低资源模式 | 2 |
+
+两项分别接受 1 至 30 的整数，TCP 和 ICMP 共用每个节点的上限。Panel 对每项单独省略默认值，显式发送 0 无效。并发上限由全局配置决定，独立设置目标的节点也会收到更新。仅修改并发时，Agent 保留已有目标的探测窗口。
+
+未声明并发能力的 Agent 继续按自身行为探测。Panel 省略两个字段，若存在自定义上限则将该修订记为未完整应用，保留正常遥测。每次连接重新协商。Panel 在发送前记录目标子集及是否下发自定义并发，升级或降级导致同一修订的下发内容变化时先递增修订并清除旧回执。下发内容不变的重连沿用原修订。
 
 ## 日流量扩展 node.traffic.daily.v1
 

@@ -194,6 +194,9 @@ func TestProbeMethodBelongsToNode(t *testing.T) {
 		t.Fatal("lost custom addresses, ports or names", custom)
 	}
 	custom.LogLevel = "info"
+	// Older clients may normalize effective ICMP hosts while editing unrelated
+	// settings. The original ports must still be available for a switch to TCP.
+	custom.TcpProbe.Targets[0] = "icmp:PORT.EXAMPLE.COM."
 	expectStatus(t, f.request("PUT", "/api/v1/nodes/"+node+"/telemetry-settings", custom.TelemetrySettings, true), 200)
 	custom = get(node)
 	custom.TcpProbe = custom.ProbeSource

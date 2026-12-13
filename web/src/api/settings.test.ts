@@ -9,7 +9,17 @@ const session = {
 };
 beforeEach(() => vi.stubGlobal('location', { origin: 'http://localhost' }));
 afterEach(() => vi.unstubAllGlobals());
-it('sends revision and CSRF and preserves concurrent update failures', async () => {
+const panelSettings = {
+  revision: 7,
+  panel_name: 'Test',
+  public_origin: 'https://panel.example.com',
+  heartbeat_timeout_seconds: 60,
+  realtime_updates: true,
+  offline_alert_minutes: 5,
+  auto_backup: true,
+};
+
+it('sends revision, CSRF and existing probe limits and preserves concurrent update failures', async () => {
   let captured: Request | undefined;
   vi.stubGlobal('fetch', async (request: Request) => {
     captured = request.clone();
@@ -19,17 +29,34 @@ it('sends revision and CSRF and preserves concurrent update failures', async () 
     );
   });
   const settings = {
-    revision: 7,
-    panel_name: 'Test',
-    public_origin: 'https://panel.example.com',
-    heartbeat_timeout_seconds: 60,
-    realtime_updates: true,
-    offline_alert_minutes: 5,
-    auto_backup: true,
+    ...panelSettings,
+    tcp_probe_concurrency: 1,
+    tcp_probe_low_resource_concurrency: 30,
   };
   await expect(saveSettings(session, settings)).rejects.toMatchObject({ status: 409 });
   expect(captured?.headers.get('X-CSRF-Token')).toBe('test-csrf');
   expect(await captured?.json()).toEqual(settings);
+});
+it('sends both probe limits when updating legacy panel settings', async () => {
+  let body: unknown;
+  vi.stubGlobal('fetch', async (request: Request) => {
+    body = await request.json();
+    return Response.json({ settings: body, active_origin: panelSettings.public_origin });
+  });
+  await saveSettings(session, panelSettings);
+  expect(body).toEqual({
+    ...panelSettings,
+    tcp_probe_concurrency: 8,
+    tcp_probe_low_resource_concurrency: 2,
+  });
+});
+it.each([0, -1, 31, 1.5, Number.NaN])('blocks invalid probe concurrency %s', async (value) => {
+  const fetch = vi.fn();
+  vi.stubGlobal('fetch', fetch);
+  for (const key of ['tcp_probe_concurrency', 'tcp_probe_low_resource_concurrency']) {
+    await expect(saveSettings(session, { ...panelSettings, [key]: value })).rejects.toThrow('整数');
+  }
+  expect(fetch).not.toHaveBeenCalled();
 });
 it('submits passwords only in the authenticated body and accepts 204', async () => {
   let captured: Request | undefined;

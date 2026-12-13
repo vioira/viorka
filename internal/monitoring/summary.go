@@ -49,13 +49,16 @@ type TCPProbeTargetView struct {
 
 func summarizeTCPProbes(batch *v1.TelemetryTCPProbeBatch, expiresAt time.Time, settings *v1.TelemetryTCPProbeSettings) *TCPProbeSummary {
 	out := TCPProbeSummary{SampledAt: batch.SampledAt, ExpiresAt: expiresAt}
-	for _, probe := range batch.Targets {
+	probes := batch.Targets
+	var targets ProbeTargetIndex
+	if settings != nil {
+		targets = IndexProbeTargets(settings.Targets)
+		probes = targets.Match(probes)
+	}
+	for _, probe := range probes {
 		name := probe.Target
 		if settings != nil {
-			index := slices.Index(settings.Targets, probe.Target)
-			if index < 0 {
-				continue
-			}
+			index := targets.Index(probe.Target)
 			if index < len(settings.Names) {
 				if configuredName := strings.TrimSpace(settings.Names[index]); configuredName != "" {
 					name = configuredName

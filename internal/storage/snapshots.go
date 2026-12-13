@@ -337,15 +337,28 @@ func validateSnapshotPresets(ctx context.Context, db *sql.DB) error {
 }
 func validateSnapshotTCPProbes(ctx context.Context, db *sql.DB) error {
 	var targets, names, display string
-	err := db.QueryRowContext(ctx, `SELECT tcp_probe_targets,tcp_probe_names,COALESCE(tcp_probe_display_targets,'null') FROM system_settings WHERE id=1`).Scan(&targets, &names, &display)
+	var cfg settings.Config
+	err := db.QueryRowContext(ctx, `SELECT tcp_probe_targets,tcp_probe_names,COALESCE(tcp_probe_display_targets,'null'),
+		tcp_probe_concurrency,tcp_probe_low_resource_concurrency FROM system_settings WHERE id=1`).
+		Scan(&targets, &names, &display, &cfg.TCPProbeConcurrency, &cfg.TCPProbeLowResourceConcurrency)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("read snapshot TCP settings: %w", err)
 	}
 	if err == nil {
-		var cfg settings.Config
-		if json.Unmarshal([]byte(targets), &cfg.TCPProbeTargets) != nil || json.Unmarshal([]byte(names), &cfg.TCPProbeNames) != nil || json.Unmarshal([]byte(display), &cfg.TCPProbeDisplayTargets) != nil || !cfg.ValidTCPProbes() {
+		if json.Unmarshal([]byte(targets), &cfg.TCPProbeTargets) != nil || json.Unmarshal([]byte(names), &cfg.TCPProbeNames) != nil || json.Unmarshal([]byte(display), &cfg.TCPProbeDisplayTargets) != nil || !cfg.ValidTCPProbes() || !cfg.ValidProbeConcurrency() {
 			return errors.New("invalid snapshot TCP settings")
 		}
+	}
+	var invalidDelivery bool
+	err = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM node_telemetry_settings
+		WHERE probe_concurrency_delivered NOT IN (0,1)
+		OR (probe_concurrency_delivered=1 AND (probe_delivery IS NULL OR probe_delivery IN ('omitted','legacy')))
+		OR json_type(tcp_probe_json,'$.concurrency') IS NOT NULL OR json_type(tcp_probe_json,'$.low_resource_concurrency') IS NOT NULL)`).Scan(&invalidDelivery)
+	if err != nil {
+		return fmt.Errorf("validate snapshot probe delivery: %w", err)
+	}
+	if invalidDelivery {
+		return errors.New("invalid snapshot probe concurrency")
 	}
 	rows, err := db.QueryContext(ctx, `SELECT targets_json FROM tcp_probe_history
  UNION ALL SELECT targets_json FROM tcp_probe_history_old`)

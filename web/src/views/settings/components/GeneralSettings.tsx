@@ -16,12 +16,19 @@ import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
 import TCPProbeFields, {
   probeAddress,
-  probePortMeta,
   type TCPProbeRow,
   tcpProbeConfig,
   tcpProbeRows,
 } from '@/components/tcp-probe-fields';
 import type { PanelContext } from '@/layouts/PanelContext';
+import ProbeConcurrencySettings from './ProbeConcurrencySettings';
+
+type SettingsAction =
+  | 'panel'
+  | 'tcp_probe_targets'
+  | 'tcp_probe_concurrency'
+  | 'realtime_updates'
+  | 'subscription_portal_header';
 
 type PanelDraft = {
   name: string;
@@ -108,9 +115,14 @@ export default function GeneralSettings() {
               <InitialSkeleton label="正在加载同步行为设置" lines={2} />
             </section>
           </div>
-          <section className="v-card">
-            <InitialSkeleton label="正在加载全局探测目标" lines={6} />
-          </section>
+          <div className="min-w-0 space-y-6">
+            <section className="v-card">
+              <InitialSkeleton label="正在加载探测并发设置" lines={2} />
+            </section>
+            <section className="v-card">
+              <InitialSkeleton label="正在加载全局探测目标" lines={6} />
+            </section>
+          </div>
         </div>
       </div>
     );
@@ -134,9 +146,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
   const [panelDraft, setPanelDraft] = useState<PanelDraft | null>(null);
   const [probeDraft, setProbeDraft] = useState<ProbeDraft | null>(null);
   const [probeQuery, setProbeQuery] = useState('');
-  const [pending, setPending] = useState<
-    'panel' | 'tcp_probe_targets' | 'realtime_updates' | 'subscription_portal_header' | null
-  >(null);
+  const [pending, setPending] = useState<SettingsAction | null>(null);
   const [reloading, setReloading] = useState(false);
   const [confirmOrigin, setConfirmOrigin] = useState(false);
   const busy = useRef(false);
@@ -234,11 +244,11 @@ function GeneralForm({ context }: { context: PanelContext }) {
 
   async function persist(
     next: PanelSettings,
-    action: 'panel' | 'tcp_probe_targets' | 'realtime_updates' | 'subscription_portal_header',
+    action: SettingsAction,
     successTitle: string,
     successDescription?: string,
   ) {
-    if (busy.current || !available) return;
+    if (busy.current || !available) return false;
     busy.current = true;
     setPending(action);
     dismiss('general-settings-error');
@@ -259,6 +269,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
         title: successTitle,
         description: successDescription,
       });
+      return true;
     } catch (error) {
       const conflict = error instanceof ApiError && error.status === 409;
       toast({
@@ -272,6 +283,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
             : '保存未完成，请重试。',
         action: conflict ? { label: '重新读取', onClick: () => void handleReload() } : undefined,
       });
+      return false;
     } finally {
       busy.current = false;
       setPending(null);
@@ -324,18 +336,6 @@ function GeneralForm({ context }: { context: PanelContext }) {
 
   function submitProbeSettings() {
     if (!current || !admin || !available || busy.current) return;
-    const invalidRow = probeRows.find(
-      (row) => row.target.trim() && probePortMeta(row.target).kind === 'invalid',
-    );
-    if (invalidRow) {
-      toast({
-        id: 'general-settings-error',
-        type: 'error',
-        title: '探测目标端口无效',
-        description: `目标「${invalidRow.name || invalidRow.target}」的端口须为 1 至 65535 的整数。`,
-      });
-      return;
-    }
     let config: ReturnType<typeof tcpProbeConfig>;
     try {
       config = tcpProbeConfig(probeRows);
@@ -691,8 +691,14 @@ function GeneralForm({ context }: { context: PanelContext }) {
             </section>
           </div>
 
-          {/* Right Column (Desktop) / Third Card (Mobile): Global Delay Probe Targets */}
-          <div className="min-w-0 space-y-4">
+          <div className="min-w-0 space-y-6">
+            <ProbeConcurrencySettings
+              current={current}
+              admin={admin}
+              disabled={writeDisabled}
+              saving={pending === 'tcp_probe_concurrency'}
+              onSave={(next) => persist(next, 'tcp_probe_concurrency', '探测并发设置已保存')}
+            />
             <section aria-labelledby={probeHeadingId} className="v-card">
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0">

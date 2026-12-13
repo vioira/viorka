@@ -196,6 +196,21 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		go func() { defer close(flushDone); f.recorder.Run(flushCtx) }()
 		defer func() { stopFlush(); <-flushDone }()
 	}
+	if fault.expandedProbes {
+		// Include non-default limits in a full-size round. Delivery requires
+		// the real Agent to negotiate and acknowledge the new capability.
+		if err := f.store.InitSettings(ctx, f.server.URL); err != nil {
+			t.Fatal(err)
+		}
+		global, err := f.store.Settings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		global.TCPProbeConcurrency, global.TCPProbeLowResourceConcurrency = 7, 3
+		if err := f.store.SaveSettings(ctx, "user", global); err != nil {
+			t.Fatal(err)
+		}
+	}
 	enrollment, err := f.agents.CreateEnrollment(ctx, "user", "process-fixture", "nat")
 	if err != nil {
 		t.Fatal(err)
@@ -350,6 +365,12 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	run := ordinarySnapshot.Telemetry.RunID
 	if run == "" || ordinarySnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
+	}
+	if fault.expandedProbes {
+		p := ordinarySnapshot.Telemetry.Settings.TcpProbe
+		if p == nil || p.Concurrency != 7 || p.LowResourceConcurrency != 3 {
+			t.Fatalf("unexpected negotiated probe limits: %+v", p)
+		}
 	}
 	if fault.probeOnly {
 		node, err := f.store.Node(ctx, enrollment.ID)

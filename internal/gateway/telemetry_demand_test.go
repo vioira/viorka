@@ -104,7 +104,7 @@ type tcpProbeSettingsRepo struct{}
 func (tcpProbeSettingsRepo) TelemetrySettings(context.Context, string) (v1.TelemetrySettings, error) {
 	return v1.DefaultTelemetrySettings(), nil
 }
-func (tcpProbeSettingsRepo) ReserveProbeDelivery(_ context.Context, _ string, revision uint64, _ string) (uint64, error) {
+func (tcpProbeSettingsRepo) ReserveProbeDelivery(_ context.Context, _ string, revision uint64, _ string, _ bool) (uint64, error) {
 	return revision, nil
 }
 func (tcpProbeSettingsRepo) RecordTelemetrySettingsResult(context.Context, string, v1.TelemetrySettingsResult) error {

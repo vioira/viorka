@@ -17,7 +17,6 @@ import (
 
 type telemetrySettingsRepository interface {
 	NodeTelemetrySettings(context.Context, string) (inventory.NodeTelemetrySettings, error)
-	TelemetrySettings(context.Context, string) (v1.TelemetrySettings, error)
 	SaveTelemetrySettings(context.Context, string, string, v1.TelemetrySettings) (v1.TelemetrySettings, error)
 	TelemetrySettingsResult(context.Context, string) (*v1.TelemetrySettingsResult, error)
 }

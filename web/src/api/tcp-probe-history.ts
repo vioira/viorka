@@ -1,5 +1,11 @@
 import { ApiError, apiRequest } from './client';
-import { isTCPProbeBatch, type TCPProbe, type TCPProbeBatch } from './telemetry';
+import { probeTargetKey, uniqueProbeKeys } from './tcp-probe-target';
+import {
+  isTCPProbeBatch,
+  MAX_TCP_PROBE_TARGETS,
+  type TCPProbe,
+  type TCPProbeBatch,
+} from './telemetry';
 
 export const tcpRanges = {
   '1h': { label: '1 小时', seconds: 3600, period: 60 },
@@ -12,6 +18,29 @@ export type TCPRange = keyof typeof tcpRanges;
 export type ProbeExtrema = { min_ping?: number; max_ping?: number; max_loss: number };
 type HistoricalProbeBatch = TCPProbeBatch & { extrema?: Record<string, ProbeExtrema> };
 export type TCPHistoryPoint = HistoricalProbeBatch & { bucket_start: number };
+
+// Chart rows repeatedly read the same immutable batches. Index each batch
+// once and let the index expire together with its samples.
+type BatchIndex = { probes: Map<string, TCPProbe>; extrema: Map<string, ProbeExtrema> };
+const indexes = new WeakMap<HistoricalProbeBatch, BatchIndex>();
+
+function indexBatch(batch: HistoricalProbeBatch) {
+  const prior = indexes.get(batch);
+  if (prior) return prior;
+  const probes = new Map<string, TCPProbe>();
+  const extrema = new Map<string, ProbeExtrema>();
+  for (const probe of batch.targets) {
+    const key = probeTargetKey(probe.target);
+    if (key) probes.set(key, probe);
+  }
+  for (const [target, value] of Object.entries(batch.extrema ?? {})) {
+    const key = probeTargetKey(target);
+    if (key) extrema.set(key, value);
+  }
+  const index = { probes, extrema };
+  indexes.set(batch, index);
+  return index;
+}
 
 function validExtrema(value: ProbeExtrema) {
   return (
@@ -76,7 +105,7 @@ export function parseTCPHistory(v: unknown): TCPHistory | undefined {
         (!p.extrema ||
           typeof p.extrema !== 'object' ||
           Array.isArray(p.extrema) ||
-          Object.keys(p.extrema).length > 30 ||
+          !uniqueProbeKeys(Object.keys(p.extrema), MAX_TCP_PROBE_TARGETS) ||
           Object.values(p.extrema).some((v) => !validExtrema(v)))) ||
       !Number.isSafeInteger(p.bucket_start) ||
       p.bucket_start % period !== 0
@@ -114,31 +143,26 @@ export function mergeTCPHistory(
 ): TCPHistory {
   const data = parseTCPHistory(raw);
   const frame = raw as { node_id?: unknown; range?: unknown; reset?: unknown; targets?: unknown };
+  const targets = uniqueProbeKeys(frame?.targets, 720);
+  const included = (probe: TCPProbe) => targets?.has(probeTargetKey(probe.target) ?? '');
   if (
     !data ||
     frame.node_id !== node ||
     frame.range !== range ||
     typeof frame.reset !== 'boolean' ||
     data.period_seconds !== tcpRanges[range].period ||
-    !Array.isArray(frame.targets) ||
-    frame.targets.length > 720 ||
-    frame.targets.some((target) => typeof target !== 'string' || !target || target.length > 259) ||
-    new Set(frame.targets).size !== frame.targets.length ||
-    data.points.some((point) =>
-      point.targets.some((probe) => !(frame.targets as string[]).includes(probe.target)),
-    ) ||
+    !targets ||
+    data.points.some((point) => !point.targets.every(included)) ||
     (!frame.reset && (!previous || previous.period_seconds !== data.period_seconds))
   ) {
     throw new ApiError('探测历史增量格式无效，请刷新历史。', 'invalid-response');
   }
-  const targets = frame.targets;
   const points = new Map<string, TCPHistoryPoint>();
   const start = Date.parse(data.start),
     end = Date.parse(data.end);
   for (const point of [...(frame.reset ? [] : (previous?.points ?? [])), ...data.points]) {
     const at = Date.parse(point.sampled_at);
-    if (at < start || at >= end || !point.targets.some((probe) => targets.includes(probe.target)))
-      continue;
+    if (at < start || at >= end || !point.targets.some(included)) continue;
     const key = `${point.bucket_start}`;
     const old = points.get(key);
     if (!old || Date.parse(old.sampled_at) < at) points.set(key, point);
@@ -158,6 +182,7 @@ export function tcpHistorySlots(
   period: number,
 ) {
   const buckets = new Map<number, TCPProbe & { sampled_at: string }>();
+  const key = probeTargetKey(target) ?? '';
   const extrema = new Map<number, ProbeExtrema>();
   for (const point of [...points].sort(
     (a, b) => Date.parse(a.sampled_at) - Date.parse(b.sampled_at),
@@ -165,11 +190,12 @@ export function tcpHistorySlots(
     const at = Date.parse(point.sampled_at);
     if (at < start || at >= end) continue;
     const bucket = Math.floor(at / (period * 1000)) * period;
-    const range = point.extrema?.[target];
+    const index = indexBatch(point);
+    const range = index.extrema.get(key);
     if (range) extrema.set(bucket, mergeExtrema(extrema.get(bucket), range));
     const old = buckets.get(bucket);
     if (!old || Date.parse(old.sampled_at) < at) {
-      const probe = point.targets.find((p) => p.target === target);
+      const probe = index.probes.get(key);
       if (probe) buckets.set(bucket, { ...probe, sampled_at: point.sampled_at });
       else buckets.delete(bucket);
     }
@@ -187,11 +213,13 @@ export function tcpHistorySlots(
 
 export function latestTCPProbe(points: TCPProbeBatch[], target: string) {
   let latest: TCPProbe | undefined;
+  const key = probeTargetKey(target);
+  if (!key) return;
   let latestAt = -Infinity;
   for (const batch of points) {
     const at = Date.parse(batch.sampled_at);
     if (at <= latestAt) continue;
-    const probe = batch.targets.find((entry) => entry.target === target);
+    const probe = indexBatch(batch).probes.get(key);
     if (probe) {
       latest = probe;
       latestAt = at;
@@ -205,9 +233,13 @@ export function tcpHistorySummary(
   history: TCPHistory | undefined,
   target: string,
 ): TCPProbe | undefined {
-  const probes = (history?.points ?? []).flatMap((point) =>
-    point.targets.filter((probe) => probe.target === target),
-  );
+  const key = probeTargetKey(target);
+  if (!key) return;
+  const probes: TCPProbe[] = [];
+  for (const point of history?.points ?? []) {
+    const probe = indexBatch(point).probes.get(key);
+    if (probe) probes.push(probe);
+  }
   if (!probes.length) return;
   const pings = probes
     .map((probe) => probe.ping)
@@ -234,6 +266,7 @@ export function tcpHistoryBlocks(
   now: number,
 ) {
   if (!history) return [];
+  const key = probeTargetKey(target) ?? '';
   const { seconds, period } = tcpRanges[range];
   const width = Math.ceil(seconds / period / 20) * period;
   const end = Math.floor(Math.min(now, Date.parse(history.end)) / (width * 1000)) * width;
@@ -250,7 +283,7 @@ export function tcpHistoryBlocks(
       end: at + width,
       point: tcpHistorySummary({ ...history, points }, target),
       extrema: points.reduce<ProbeExtrema | undefined>((acc, point) => {
-        const value = point.extrema?.[target];
+        const value = indexBatch(point).extrema.get(key);
         return value ? mergeExtrema(acc, value) : acc;
       }, undefined),
     });

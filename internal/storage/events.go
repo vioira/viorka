@@ -26,7 +26,11 @@ func (s *Store) commitChanges(tx *sql.Tx, changes ...realtime.Change) error {
 		case "settings":
 			s.monitoringCache.alerts.Store(nil)
 			s.monitoringCache.realtime.Store(nil)
+			s.monitoringCache.probes.forget("")
+		case "telemetry_settings":
+			s.monitoringCache.probes.forget(change.NodeID)
 		case "nodes":
+			s.monitoringCache.probes.forget(change.NodeID)
 			s.monitoringCache.alerts.Store(nil)
 			s.monitoringCache.publication.Store(nil)
 		case "public_status":

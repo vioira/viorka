@@ -75,6 +75,7 @@ type api struct {
 	taskSummaries        browserSnapshots[struct{}, scheduler.Summary]
 	metricSummaries      browserSnapshots[string, map[string]monitoring.MetricSummary]
 	metricDetails        browserSnapshots[metricSnapshotKey, monitoring.LiveSnapshot]
+	probeHistories       browserSnapshots[probeHistoryKey, monitoring.TCPHistory]
 	Dependencies
 	originMu           sync.RWMutex
 	limitMu            sync.Mutex
@@ -233,7 +234,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 			problem(w, err)
 			return
 		}
-		value, err := a.Gateway.ReadMetrics(n.ID, monitoring.Cursor{}, false)
+		value, err := a.sharedMetricDetail(r.Context(), n.ID, monitoring.Cursor{}, false)
 		if err != nil {
 			problem(w, err)
 			return
@@ -486,24 +487,17 @@ func (a *api) nodes(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		rows[i].NodeMetadata = node.NodeMetadata
 	}
 	if metrics != "false" && len(rows) > 0 {
-		selected, err := a.listProbeSelection(r.Context())
-		if err != nil {
-			problem(w, err)
-			return
-		}
 		ids := make([]string, len(rows))
 		for i := range rows {
 			ids[i] = rows[i].ID
 		}
-		values, err := a.Gateway.ReadMetricSummaries(r.Context(), ids)
+		values, err := a.sharedMetricSummaries(r.Context(), ids)
 		if err != nil {
 			problem(w, err)
 			return
 		}
 		for i := range rows {
-			value := values[rows[i].ID]
-			if value.Telemetry != nil {
-				summary := listMetricSummary(value.Snapshot, selected)
+			if summary, ok := values[rows[i].ID]; ok {
 				rows[i].Metrics = &summary
 			}
 		}

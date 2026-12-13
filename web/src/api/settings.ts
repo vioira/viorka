@@ -1,6 +1,14 @@
 import type { Session } from './auth';
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
+import {
+  DEFAULT_LOW_RESOURCE_PROBE_CONCURRENCY,
+  DEFAULT_PROBE_CONCURRENCY,
+  isProbeConcurrency,
+} from './telemetry';
+
 export interface PanelSettings {
+  tcp_probe_concurrency?: number;
+  tcp_probe_low_resource_concurrency?: number;
   tcp_probe_targets?: string[];
   tcp_probe_names?: string[];
   tcp_probe_display_targets?: string[] | null;
@@ -57,12 +65,23 @@ export interface Notification {
 }
 export const getSettings = (signal?: AbortSignal) =>
   apiRequest<SettingsResponse>('/settings', { signal });
-export const saveSettings = (session: Session, settings: PanelSettings) =>
-  apiRequest<SettingsResponse>('/settings', {
+export function probeConcurrency({
+  tcp_probe_concurrency = DEFAULT_PROBE_CONCURRENCY,
+  tcp_probe_low_resource_concurrency = DEFAULT_LOW_RESOURCE_PROBE_CONCURRENCY,
+}: PanelSettings) {
+  return { tcp_probe_concurrency, tcp_probe_low_resource_concurrency };
+}
+export async function saveSettings(session: Session, settings: PanelSettings) {
+  const concurrency = probeConcurrency(settings);
+  if (!Object.values(concurrency).every(isProbeConcurrency)) {
+    throw new ApiError('探测并发数须为 1 至 30 的整数。', 'invalid-response');
+  }
+  return apiRequest<SettingsResponse>('/settings', {
     method: 'PUT',
     csrfToken: session.csrf_token,
-    json: settings,
+    json: { ...settings, ...concurrency },
   });
+}
 export const changePassword = (session: Session, current_password: string, new_password: string) =>
   apiRequest('/auth/password', {
     method: 'POST',

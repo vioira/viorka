@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -21,17 +19,20 @@ func listProbeTargets(configured, selected []string) []string {
 	if selected == nil {
 		return configured[:min(len(configured), 3)]
 	}
+	// A global selection names source addresses. Project each to the node's
+	// possible methods before matching the effective targets.
+	keys := make(map[string]bool, 2*len(selected))
+	for _, address := range selected {
+		for _, method := range []string{"tcp", "icmp"} {
+			if key, err := v1.ProbeTargetKey(inventory.ProbeTarget(address, method)); err == nil {
+				keys[key] = true
+			}
+		}
+	}
 	targets := make([]string, 0, len(selected))
 	for _, target := range configured {
-		for _, address := range selected {
-			method := "tcp"
-			if strings.HasPrefix(target, v1.ICMPPrefix) {
-				method = "icmp"
-			}
-			if inventory.ProbeTarget(address, method) == target {
-				targets = append(targets, target)
-				break
-			}
+		if key, err := v1.ProbeTargetKey(target); err == nil && keys[key] {
+			targets = append(targets, target)
 		}
 	}
 	return targets
@@ -41,37 +42,45 @@ func (a *api) listProbeSelection(ctx context.Context) ([]string, error) {
 	if a.Settings == nil {
 		return nil, nil
 	}
-	v, err := a.Settings.Get(ctx)
-	return v.TCPProbeDisplayTargets, err
+	return a.Settings.TCPProbeDisplayTargets(ctx)
 }
 
-func listMetricSummary(snapshot monitoring.Snapshot, selected []string) monitoring.MetricSummary {
+func listMetricSummary(snapshot monitoring.Snapshot, config *v1.TelemetryTCPProbeSettings, selected []string) monitoring.MetricSummary {
 	metrics := monitoring.Summarize(snapshot)
-	if metrics.TCPProbes == nil {
-		return metrics
+	metrics.TCPProbes = currentTCPProbeSummary(metrics.TCPProbes, config, selected)
+	return metrics
+}
+
+func currentTCPProbeSummary(summary *monitoring.TCPProbeSummary, config *v1.TelemetryTCPProbeSettings, selected []string) *monitoring.TCPProbeSummary {
+	if summary == nil || config == nil {
+		return nil
 	}
-	summary := *metrics.TCPProbes
-	configured := make([]string, 0, len(summary.Targets))
+	configured := config.Targets
+	index := monitoring.IndexProbeTargets(configured)
 	byTarget := make(map[string]monitoring.TCPProbeTargetView, len(summary.Targets))
 	for _, probe := range summary.Targets {
+		i := index.Index(probe.Target)
+		if i < 0 {
+			continue
+		}
+		probe.Target = configured[i]
+		probe.Name = probe.Target
+		if i < len(config.Names) && config.Names[i] != "" {
+			probe.Name = config.Names[i]
+		}
 		byTarget[probe.Target] = probe
-		configured = append(configured, probe.Target)
 	}
-	if settings := snapshot.Telemetry.Settings; settings != nil && settings.TcpProbe != nil {
-		configured = settings.TcpProbe.Targets
-	}
-	visible := listProbeTargets(configured, selected)
-	summary.Targets = nil
-	for _, target := range visible {
+	out := *summary
+	out.Targets = nil
+	for _, target := range listProbeTargets(configured, selected) {
 		if probe, ok := byTarget[target]; ok {
-			summary.Targets = append(summary.Targets, probe)
+			out.Targets = append(out.Targets, probe)
 		}
 	}
-	metrics.TCPProbes = nil
-	if len(summary.Targets) > 0 {
-		metrics.TCPProbes = &summary
+	if len(out.Targets) == 0 {
+		return nil
 	}
-	return metrics
+	return &out
 }
 
 func configuredTCPProbeTargets(config *v1.TelemetryTCPProbeSettings) []string {
@@ -81,28 +90,31 @@ func configuredTCPProbeTargets(config *v1.TelemetryTCPProbeSettings) []string {
 	return config.Targets
 }
 
-func (a *api) currentTCPProbeTargets(ctx context.Context, node string) ([]string, error) {
-	reader, ok := a.Nodes.(telemetrySettingsRepository)
-	if !ok {
+func (a *api) currentProbeSettings(ctx context.Context, node string) (*v1.TelemetryTCPProbeSettings, error) {
+	if a.Nodes == nil {
 		return nil, errors.New("telemetry settings unavailable")
 	}
-	settings, err := reader.TelemetrySettings(ctx, node)
+	settings, err := a.Nodes.ProbeSettingsForNodes(ctx, []string{node})
 	if err != nil {
 		return nil, err
 	}
-	return configuredTCPProbeTargets(settings.TcpProbe), nil
+	config, ok := settings[node]
+	if !ok {
+		return nil, auth.ErrNotFound
+	}
+	return config, nil
+}
+
+func (a *api) currentTCPProbeTargets(ctx context.Context, node string) ([]string, error) {
+	config, err := a.currentProbeSettings(ctx, node)
+	return configuredTCPProbeTargets(config), err
 }
 
 func currentTCPProbes(batch *v1.TelemetryTCPProbeBatch, targets []string) *v1.TelemetryTCPProbeBatch {
 	if batch == nil {
 		return nil
 	}
-	filtered := &v1.TelemetryTCPProbeBatch{SampledAt: batch.SampledAt}
-	for _, probe := range batch.Targets {
-		if slices.Contains(targets, probe.Target) {
-			filtered.Targets = append(filtered.Targets, probe)
-		}
-	}
+	filtered := &v1.TelemetryTCPProbeBatch{SampledAt: batch.SampledAt, Targets: monitoring.IndexProbeTargets(targets).Match(batch.Targets)}
 	if len(filtered.Targets) == 0 {
 		return nil
 	}
@@ -205,13 +217,13 @@ func (a *api) registerTCPProbeHistory(routes routeRegistry) {
 			return
 		}
 		if target != "" {
-			if slices.Contains(targets, target) {
-				targets = []string{target}
+			if i := monitoring.IndexProbeTargets(targets).Index(target); i >= 0 {
+				targets = []string{targets[i]}
 			} else {
 				targets = nil
 			}
 		}
-		result, err := a.TCPHistory.TCPProbeHistory(ctx, r.PathValue("id"), targets, start, end, now, period)
+		result, err := a.sharedTCPHistory(ctx, r.PathValue("id"), targets, start, end, now, period, !q.Has("start"))
 		if errors.Is(err, monitoring.ErrTCPHistoryRange) {
 			invalid()
 			return

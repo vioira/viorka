@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowUp, GripVertical, Plus, X } from 'lucide-react';
 import { Reorder, useDragControls, useReducedMotion } from 'motion/react';
 import { useEffect, useRef } from 'react';
+import { parseProbeTarget, probeTargetKey } from '@/api/tcp-probe-target';
 import { MAX_TCP_PROBE_TARGETS } from '@/api/telemetry';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -22,15 +23,11 @@ export type ProbePortMeta = {
 export function probePortMeta(target: string): ProbePortMeta {
   const trimmed = target.trim();
   if (!trimmed) return { kind: 'empty', label: '待填写' };
-  const explicitPort = /^(?:\[[^\]]+\]|[^:]+):([^:]*)$/.exec(trimmed);
-  if (explicitPort) {
-    const rawPort = explicitPort[1];
-    const port = Number(rawPort);
-    if (!/^\d+$/.test(rawPort) || !Number.isInteger(port) || port < 1 || port > 65535) {
-      return { kind: 'invalid', label: '端口无效' };
-    }
-    return { kind: 'port', label: `端口 :${port}` };
+  const parsed = parseProbeTarget(probeAddress({ target: trimmed }));
+  if ('error' in parsed) {
+    return { kind: 'invalid', label: parsed.error === 'port' ? '端口无效' : '地址无效' };
   }
+  if (parsed.port) return { kind: 'port', label: `端口 :${parsed.port}` };
   return { kind: 'default', label: '默认端口' };
 }
 
@@ -39,27 +36,51 @@ export function tcpProbeRows(
   names: string[] = [],
   display?: string[] | null,
 ): TCPProbeRow[] {
+  const selected = display && new Set(display.map(probeTargetKey).filter(Boolean));
   return targets.map((target, index) => ({
     id: index,
     name: names[index] ?? '',
     target: target.replace(/^icmp:/, ''),
-    selected: display?.includes(target) ?? index < 3,
+    selected: selected?.has(probeTargetKey(target)) ?? index < 3,
   }));
 }
 
-export function probeAddress(row: TCPProbeRow) {
+export function probeAddress(row: Pick<TCPProbeRow, 'target'>) {
   const address = row.target.trim();
   // A port is optional endpoint data. The node determines how to probe it.
-  return /^(?:\[[^\]]+\]|[^:]+):[^:]*$/.test(address) ? address : `icmp:${address}`;
+  return address.startsWith('icmp:') || /^(?:\[[^\]]+\]|[^:]+):[^:]*$/.test(address)
+    ? address
+    : `icmp:${address}`;
 }
 
 export function tcpProbeConfig(rows: TCPProbeRow[]) {
-  const filled = rows
-    .map((row) => ({ ...row, name: row.name.trim(), target: row.target.trim() }))
-    .filter((row) => row.name || row.target);
-  if (filled.some((row) => !row.target)) throw new Error('请填写名称对应的探测目标地址。');
-  if (filled.length > MAX_TCP_PROBE_TARGETS) throw new Error('最多填写 30 个延迟探测目标。');
-  return { targets: filled.map(probeAddress), names: filled.map((row) => row.name) };
+  const targets: string[] = [];
+  const names: string[] = [];
+  const seen = new Map<string, number>();
+  for (const [index, row] of rows.entries()) {
+    const name = row.name.trim();
+    if (!name && !row.target.trim()) continue;
+    if (!row.target.trim()) throw new Error(`请填写目标 ${index + 1} 的探测地址。`);
+    if ([...name].length > 64) throw new Error(`目标 ${index + 1} 的名称不能超过 64 个字符。`);
+    const address = probeAddress(row);
+    const parsed = parseProbeTarget(address);
+    if ('error' in parsed) {
+      throw new Error(
+        parsed.error === 'port'
+          ? `目标 ${index + 1} 的端口须为 1 至 65535 的整数。`
+          : `目标 ${index + 1} 地址无效。请填写域名或单播 IP，IPv6 带端口时请使用方括号。`,
+      );
+    }
+    if (seen.has(parsed.key))
+      throw new Error(
+        `目标 ${index + 1} 与目标 ${seen.get(parsed.key)} 重复，请修改或移除一个目标。`,
+      );
+    seen.set(parsed.key, index + 1);
+    targets.push(address);
+    names.push(name);
+  }
+  if (targets.length > MAX_TCP_PROBE_TARGETS) throw new Error('最多填写 30 个延迟探测目标。');
+  return { targets, names };
 }
 
 type EditorProps = {

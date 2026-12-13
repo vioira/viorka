@@ -2,10 +2,53 @@ package v1
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"testing"
 	"time"
 )
+
+func TestTCPProbeConcurrencyContract(t *testing.T) {
+	settings := DefaultTelemetrySettings()
+	settings.TcpProbe = &TelemetryTCPProbeSettings{Targets: []string{"example.com:443"}}
+	for _, tc := range []struct {
+		normal, low uint64
+		valid       bool
+	}{
+		{0, 0, true}, {1, 0, true}, {0, 30, true}, {30, 1, true},
+		{31, 0, false}, {0, 31, false},
+	} {
+		settings.TcpProbe.Concurrency = tc.normal
+		settings.TcpProbe.LowResourceConcurrency = tc.low
+		raw, err := json.Marshal(settings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if (settings.Validate() == nil) != tc.valid || (ValidateTelemetryJSON(raw, "TelemetrySettings", false) == nil) != tc.valid {
+			t.Errorf("unexpected concurrency validation: %s", raw)
+		}
+	}
+	for _, field := range []string{"concurrency", "low_resource_concurrency"} {
+		for _, value := range []string{"0", "-1", "1.5", "31", "null", `"8"`} {
+			raw := fmt.Sprintf(`{"targets":[],"use_global":true,"%s":%s}`, field, value)
+			if ValidateTelemetryJSON([]byte(raw), "TelemetryTCPProbeSettings", false) == nil {
+				t.Errorf("invalid wire value accepted: %s", raw)
+			}
+		}
+	}
+}
+
+func TestTCPOnlyPreservesConcurrency(t *testing.T) {
+	probe := TelemetryTCPProbeSettings{
+		Targets: []string{"icmp:a.example", "b.example:80"}, Names: []string{"A", "B"},
+		UseGlobal: true, Concurrency: 17, LowResourceConcurrency: 3,
+	}
+	got := probe.TCPOnly()
+	if !got.UseGlobal || got.Concurrency != 17 || got.LowResourceConcurrency != 3 ||
+		len(got.Targets) != 1 || got.Targets[0] != "b.example:80" || len(got.Names) != 1 || got.Names[0] != "B" {
+		t.Fatalf("unexpected TCP projection: %+v", got)
+	}
+}
 
 func TestTCPProbeContract(t *testing.T) {
 	raw, err := os.ReadFile("../../api/agent/v1/examples/node.metrics.v3.tcp_probe.json")

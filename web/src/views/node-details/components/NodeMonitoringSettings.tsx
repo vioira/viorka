@@ -1,5 +1,9 @@
 import { Check } from 'lucide-react';
-import type { TelemetrySettings as Settings } from '@/api/telemetry';
+import {
+  DEFAULT_LOW_RESOURCE_PROBE_CONCURRENCY,
+  DEFAULT_PROBE_CONCURRENCY,
+  type TelemetrySettings as Settings,
+} from '@/api/telemetry';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import TCPProbeFields, { type TCPProbeRow } from '@/components/tcp-probe-fields';
@@ -199,7 +203,9 @@ export default function NodeMonitoringSettings({
             <div>
               <span className="font-medium">探测方式</span>
               <p className="text-(length:--text-xs) text-text-secondary">
-                适用于本节点的全部目标。TCP 使用目标端口，未指定时使用 443。
+                {values.probe_method === 'tcp'
+                  ? 'TCP 未指定端口时使用 443，相同地址和端口只探测一次。'
+                  : 'ICMP 忽略端口，同一主机只探测一次，沿用第一个目标的名称。'}
               </p>
             </div>
             <SegmentedControl
@@ -215,6 +221,19 @@ export default function NodeMonitoringSettings({
               }}
             />
           </fieldset>
+          {desired?.tcp_probe && (
+            <div className="space-y-1 p-4 sm:px-5">
+              <div className="font-medium tabular-nums">
+                探测并发上限为普通模式 {desired.tcp_probe.concurrency ?? DEFAULT_PROBE_CONCURRENCY}
+                ， 低资源模式{' '}
+                {desired.tcp_probe.low_resource_concurrency ??
+                  DEFAULT_LOW_RESOURCE_PROBE_CONCURRENCY}
+              </div>
+              <p className="text-(length:--text-xs) text-text-secondary">
+                在「系统设置 / 通用」中统一调整，节点独立目标也使用此上限。
+              </p>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5">
             <div className="min-w-0 space-y-0.5">
               <div className="text-(length:--text-sm) font-medium text-foreground">

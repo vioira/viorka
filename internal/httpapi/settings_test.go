@@ -47,6 +47,51 @@ func expectStatus(t *testing.T, res *http.Response, want int) {
 	}
 	res.Body.Close()
 }
+
+func TestProbeConcurrencySettingsAPI(t *testing.T) {
+	f := setup(t, "admin")
+	enableSettings(t, f)
+	const path = "/api/v1/settings"
+	get := func() map[string]any {
+		t.Helper()
+		return decodeResponse[struct {
+			Settings map[string]any `json:"settings"`
+		}](t, f.request("GET", path, nil, true), 200).Settings
+	}
+	const normal, low = "tcp_probe_concurrency", "tcp_probe_low_resource_concurrency"
+	body := get()
+	if body[normal] != float64(8) || body[low] != float64(2) {
+		t.Fatalf("unexpected defaults: %v", body)
+	}
+	for _, field := range []string{normal, low} {
+		for _, invalid := range []any{nil, 0, -1, 31, 1.5, "3"} {
+			body[field] = invalid
+			expectStatus(t, f.request("PUT", path, body, true), 400)
+		}
+		body[field] = 1
+	}
+	body[normal] = 30
+	expectStatus(t, f.request("PUT", path, body, true), 200)
+	body = get()
+	if body[normal] != float64(30) || body[low] != float64(1) {
+		t.Fatalf("limits did not persist: %v", body)
+	}
+	delete(body, normal)
+	delete(body, low)
+	body["panel_name"] = "Older client"
+	saved := decodeResponse[SettingsResponse](t, f.request("PUT", path, body, true), 200)
+	if saved.Settings.TCPProbeConcurrency != 30 || saved.Settings.TCPProbeLowResourceConcurrency != 1 {
+		t.Fatalf("legacy client reset limits: %+v", saved.Settings)
+	}
+	body = get()
+	delete(body, normal)
+	body[low] = 3
+	saved = decodeResponse[SettingsResponse](t, f.request("PUT", path, body, true), 200)
+	if saved.Settings.TCPProbeConcurrency != 30 || saved.Settings.TCPProbeLowResourceConcurrency != 3 {
+		t.Fatalf("partial update reset limits: %+v", saved.Settings)
+	}
+}
+
 func TestSettingsPersistConflictAndPermissions(t *testing.T) {
 	f := setup(t, "admin")
 	enableSettings(t, f)

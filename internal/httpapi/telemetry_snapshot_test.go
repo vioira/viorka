@@ -198,7 +198,10 @@ func TestNodeListTCPProbesAcrossAgentRestart(t *testing.T) {
 	firstAt := time.Now().UTC()
 	settings := v1.DefaultTelemetrySettings()
 	settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"example.com:443"}, Names: []string{"线路 A"}}
-	setTCPHistoryTargets(t, f, node, "example.com:443")
+	settings, err := f.store.SaveTelemetrySettings(ctx, f.session.User.ID, node, settings)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ingress := monitoring.NewTelemetryIngress(f.recorder)
 	f.gate.ConfigureTelemetry(ingress)
 	activate := func(session string, at time.Time) {
@@ -283,6 +286,14 @@ func TestNodeListTCPProbesAcrossAgentRestart(t *testing.T) {
 			break
 		}
 	}
+	// Clearing a name takes effect before the Agent acknowledges the edit,
+	// including for a retained observation that still names the old line.
+	setTCPHistoryTargets(t, f, node, "example.com:443")
+	list = decodeResponse[NodesResponse](t, f.request("GET", "/api/v1/nodes", nil, true), 200)
+	current := list.Items[0].Metrics.TCPProbes
+	if current == nil || len(current.Targets) != 1 || current.Targets[0].Name != "example.com:443" || current.Targets[0].Ping != 64 {
+		t.Fatal("cleared name still displayed", current)
+	}
 }
 
 func hasLiveDiskPoint(trend monitoring.MetricTrendDelta) bool {
@@ -307,7 +318,7 @@ func TestListAndPublicProbeSelectionFollowNodeOrder(t *testing.T) {
 			probes.Targets = append(probes.Targets, monitoring.TCPProbeTargetView{TelemetryTCPProbe: v1.TelemetryTCPProbe{Target: targets[i]}})
 		}
 		live := monitoring.TelemetryLiveSnapshot{TCPProbes: probes, Settings: &cfg}
-		metrics := listMetricSummary(monitoring.Snapshot{Telemetry: &live}, tc.selection)
+		metrics := listMetricSummary(monitoring.Snapshot{Telemetry: &live}, cfg.TcpProbe, tc.selection)
 		var got []string
 		if metrics.TCPProbes != nil {
 			for _, p := range metrics.TCPProbes.Targets {

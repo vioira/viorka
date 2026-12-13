@@ -67,14 +67,17 @@ func readTelemetrySettings(ctx context.Context, q interface {
 	return scanTelemetrySettings(row, &node)
 }
 
-const telemetrySettingsColumns = `COALESCE(t.probe_method,'tcp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]')`
+const telemetrySettingsColumns = `COALESCE(t.probe_method,'tcp'),t.revision,t.collection_seconds,t.http_report_seconds,t.wss_report_seconds,
+	t.connection_mode,t.log_level,t.traffic_json,t.tcp_probe_json,
+	COALESCE((SELECT tcp_probe_targets FROM system_settings WHERE id=1),'[]'),COALESCE((SELECT tcp_probe_names FROM system_settings WHERE id=1),'[]'),
+	(SELECT tcp_probe_concurrency FROM system_settings WHERE id=1),(SELECT tcp_probe_low_resource_concurrency FROM system_settings WHERE id=1)`
 
 func scanTelemetrySettings(row interface{ Scan(...any) error }, node *string) (inventory.NodeTelemetrySettings, error) {
 	v := inventory.NodeTelemetrySettings{TelemetrySettings: v1.DefaultTelemetrySettings()}
-	var revision, c, r, w sql.NullInt64
+	var revision, c, r, w, concurrency, lowResourceConcurrency sql.NullInt64
 	var mode, level, traffic, probe sql.NullString
 	var global, globalNames string
-	err := row.Scan(node, &v.ProbeMethod, &revision, &c, &r, &w, &mode, &level, &traffic, &probe, &global, &globalNames)
+	err := row.Scan(node, &v.ProbeMethod, &revision, &c, &r, &w, &mode, &level, &traffic, &probe, &global, &globalNames, &concurrency, &lowResourceConcurrency)
 	if errors.Is(err, sql.ErrNoRows) {
 		return v, auth.ErrNotFound
 	}
@@ -111,6 +114,19 @@ func scanTelemetrySettings(row interface{ Scan(...any) error }, node *string) (i
 	}
 	v.ProbeSource = v.TcpProbe
 	v.TcpProbe = inventory.EffectiveProbes(v.ProbeSource, v.ProbeMethod)
+	// Project global limits independently of the editable target source.
+	// Omit each Agent default to preserve the existing wire settings.
+	custom := concurrency.Valid && concurrency.Int64 != v1.DefaultTCPProbeConcurrency
+	customLow := lowResourceConcurrency.Valid && lowResourceConcurrency.Int64 != v1.DefaultLowResourceTCPProbeConcurrency
+	if v.TcpProbe == nil && (custom || customLow) {
+		v.TcpProbe = &v1.TelemetryTCPProbeSettings{UseGlobal: true, Targets: []string{}}
+	}
+	if custom {
+		v.TcpProbe.Concurrency = uint64(concurrency.Int64)
+	}
+	if customLow {
+		v.TcpProbe.LowResourceConcurrency = uint64(lowResourceConcurrency.Int64)
+	}
 	return v, v.Validate()
 }
 func (s *Store) SaveTelemetrySettings(ctx context.Context, actor, node string, v v1.TelemetrySettings) (v1.TelemetrySettings, error) {
@@ -139,13 +155,26 @@ func saveTelemetrySettingsTx(ctx context.Context, tx *sql.Tx, actor, node string
 	if current.Revision != v.Revision {
 		return empty, auth.ErrConflict
 	}
+	if p := v.TcpProbe; p != nil && (p.Concurrency != 0 || p.LowResourceConcurrency != 0) {
+		// A client can round-trip effective settings, but may not override or
+		// persist global limits in a node's editable probe source.
+		effective := current.TcpProbe
+		if effective == nil || (p.Concurrency != 0 && p.Concurrency != effective.Concurrency) ||
+			(p.LowResourceConcurrency != 0 && p.LowResourceConcurrency != effective.LowResourceConcurrency) {
+			return empty, auth.ErrInvalid
+		}
+		source := *p
+		source.Concurrency, source.LowResourceConcurrency = 0, 0
+		v.TcpProbe = &source
+	}
 	var probe any
 	if v.TcpProbe != nil && !v.TcpProbe.UseGlobal {
 		if method == "" {
 			// A legacy client can send effective targets back when changing timing.
 			// Retain the original ports and names on an unchanged probe configuration.
 			effective := current.TcpProbe
-			if effective != nil && !effective.UseGlobal && slices.Equal(effective.Targets, v.TcpProbe.Targets) && slices.Equal(effective.Names, v.TcpProbe.Names) {
+			if effective != nil && !effective.UseGlobal && !slices.Equal(effective.Targets, current.ProbeSource.Targets) &&
+				slices.EqualFunc(effective.Targets, v.TcpProbe.Targets, v1.SameProbeTarget) && slices.Equal(effective.Names, v.TcpProbe.Names) {
 				v.TcpProbe = current.ProbeSource
 				method = current.ProbeMethod
 			} else if len(v.TcpProbe.Targets) > 0 {
@@ -168,7 +197,7 @@ func saveTelemetrySettingsTx(ctx context.Context, tx *sql.Tx, actor, node string
 	if err != nil {
 		return empty, err
 	}
-	updated, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,log_level,traffic_json,tcp_probe_json,probe_method) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,collection_seconds=excluded.collection_seconds,http_report_seconds=excluded.http_report_seconds,wss_report_seconds=excluded.wss_report_seconds,connection_mode=excluded.connection_mode,log_level=excluded.log_level,traffic_json=excluded.traffic_json,tcp_probe_json=excluded.tcp_probe_json,probe_method=COALESCE(excluded.probe_method,node_telemetry_settings.probe_method),result_json=NULL,probe_delivery=NULL WHERE node_telemetry_settings.revision=?`, node, v.Revision+1, v.CollectionSeconds, v.HttpReportSeconds, v.WssReportSeconds, v.ConnectionMode, v.LogLevel, string(rawTraffic), probe, method, v.Revision)
+	updated, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,log_level,traffic_json,tcp_probe_json,probe_method) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,collection_seconds=excluded.collection_seconds,http_report_seconds=excluded.http_report_seconds,wss_report_seconds=excluded.wss_report_seconds,connection_mode=excluded.connection_mode,log_level=excluded.log_level,traffic_json=excluded.traffic_json,tcp_probe_json=excluded.tcp_probe_json,probe_method=COALESCE(excluded.probe_method,node_telemetry_settings.probe_method),result_json=NULL,probe_delivery=NULL,probe_concurrency_delivered=0 WHERE node_telemetry_settings.revision=?`, node, v.Revision+1, v.CollectionSeconds, v.HttpReportSeconds, v.WssReportSeconds, v.ConnectionMode, v.LogLevel, string(rawTraffic), probe, method, v.Revision)
 	if err != nil {
 		return empty, err
 	}
@@ -235,16 +264,17 @@ func (s *Store) TelemetrySettingsResult(ctx context.Context, node string) (*v1.T
 // ReserveProbeDelivery binds a revision to the negotiated probe subset before
 // the socket write. A user edit has already advanced the revision and cleared
 // probe_delivery. Ordinary reconnects must preserve the revision and receipt.
-func (s *Store) ReserveProbeDelivery(ctx context.Context, node string, expected uint64, delivery string) (uint64, error) {
+func (s *Store) ReserveProbeDelivery(ctx context.Context, node string, expected uint64, delivery string, concurrencyDelivered bool) (uint64, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, err
 	}
 	defer tx.Rollback()
 	var previous sql.NullString
+	var previousConcurrency bool
 	var revision uint64
-	err = tx.QueryRowContext(ctx, `SELECT COALESCE(t.revision,1),t.probe_delivery FROM nodes n
-		LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&revision, &previous)
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(t.revision,1),t.probe_delivery,COALESCE(t.probe_concurrency_delivered,0) FROM nodes n
+		LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&revision, &previous, &previousConcurrency)
 	if errors.Is(err, sql.ErrNoRows) {
 		return 0, auth.ErrNotFound
 	}
@@ -254,7 +284,7 @@ func (s *Store) ReserveProbeDelivery(ctx context.Context, node string, expected 
 	if revision != expected {
 		return 0, auth.ErrConflict
 	}
-	if previous.Valid && previous.String == delivery {
+	if previous.Valid && previous.String == delivery && previousConcurrency == concurrencyDelivered {
 		return revision, nil
 	}
 	if previous.Valid {
@@ -264,9 +294,10 @@ func (s *Store) ReserveProbeDelivery(ctx context.Context, node string, expected 
 		revision++
 	}
 	d := v1.DefaultTelemetrySettings()
-	changed, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,probe_delivery)
-		VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,probe_delivery=excluded.probe_delivery,result_json=NULL
-		WHERE node_telemetry_settings.revision=?`, node, revision, d.CollectionSeconds, d.HttpReportSeconds, d.WssReportSeconds, d.ConnectionMode, delivery, expected)
+	changed, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,probe_delivery,probe_concurrency_delivered)
+		VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,probe_delivery=excluded.probe_delivery,
+			probe_concurrency_delivered=excluded.probe_concurrency_delivered,result_json=NULL
+		WHERE node_telemetry_settings.revision=?`, node, revision, d.CollectionSeconds, d.HttpReportSeconds, d.WssReportSeconds, d.ConnectionMode, delivery, concurrencyDelivered, expected)
 	if err != nil {
 		return 0, err
 	}
