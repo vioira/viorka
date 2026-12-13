@@ -60,7 +60,7 @@ vi.mock('react', () => ({
   },
 }));
 const snapshots = new NodeSnapshots();
-vi.mock('@/hooks/node-snapshots-context', () => ({ useNodeSnapshots: () => snapshots }));
+vi.mock('@/hooks/session-snapshots-context', () => ({ useNodeSnapshots: () => snapshots }));
 vi.mock('@/api/nodes', () => ({ listAllNodes: h.list }));
 vi.mock('@/hooks/realtime', () => ({
   useRealtimeConnection: () => h.connection,

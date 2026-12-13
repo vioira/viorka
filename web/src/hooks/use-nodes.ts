@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import type { MetricSummary } from '@/api/metric-summary';
 import { listAllNodes, listNodes, type NodeListItem, type NodeRecord } from '@/api/nodes';
-import { useNodeSnapshots } from '@/hooks/node-snapshots-context';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
+import { useNodeSnapshots } from '@/hooks/session-snapshots-context';
 import { useListMetrics } from '@/hooks/use-live-metrics';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 

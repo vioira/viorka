@@ -1,5 +1,6 @@
 import { isPlainProxy } from '@/api/protocol-presets';
 import type { ServiceItem } from '@/api/proxy-services';
+import type { serviceCards } from '@/hooks/snapshot-models';
 import { validHost } from '@/utils/endpoint-host';
 
 export const endpoint = (host: string, port: number) =>
@@ -21,20 +22,22 @@ const configLabels = {
   unpublished: '未发布',
 };
 
-export function serviceRow(item: ServiceItem) {
-  const { service } = item;
+type Card = ReturnType<typeof serviceCards>['items'][number];
+export function serviceRow<T extends ServiceItem | Card>(item: T) {
+  const { runtime, configuration, ...rest } = item;
+  const { service } = rest;
   const directEndpoint =
     !service.public_host && isPlainProxy(service.protocol) && validHost(service.listen_host)
       ? endpoint(service.listen_host, service.listen_port)
       : endpoint(service.public_host, service.public_port);
   return {
-    ...item,
+    ...rest,
     name: service.name,
     endpoint: item.published_endpoint?.host
       ? endpoint(item.published_endpoint.host, item.published_endpoint.port)
       : directEndpoint,
-    runtime: runtimeLabels[item.runtime],
-    configuration: configLabels[item.configuration],
+    runtime: runtimeLabels[runtime],
+    configuration: configLabels[configuration],
   };
 }
-export type ServiceRow = ReturnType<typeof serviceRow>;
+export type ServiceRow = ReturnType<typeof serviceRow<ServiceItem>>;

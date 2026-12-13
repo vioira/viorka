@@ -1,8 +1,11 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
+import { BrowserSocket } from '@/api/browser-socket';
 import type { MemberSummary } from '@/api/members';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import { SocketContext } from '@/hooks/realtime-context';
+import { SessionSnapshotsProvider } from '@/hooks/session-snapshots-context';
 import MemberSwitcher, {
   MemberSwitcherList,
   nextActiveIndex,
@@ -197,7 +200,11 @@ describe('MemberSwitcher rendering', () => {
     const html = renderToStaticMarkup(
       <MemoryRouter>
         <ToastStackProvider>
-          <MemberSwitcher member={null} missing={false} />
+          <SocketContext.Provider value={new BrowserSocket('test')}>
+            <SessionSnapshotsProvider>
+              <MemberSwitcher member={null} missing={false} />
+            </SessionSnapshotsProvider>
+          </SocketContext.Provider>
         </ToastStackProvider>
       </MemoryRouter>,
     );

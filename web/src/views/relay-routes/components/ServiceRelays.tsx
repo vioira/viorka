@@ -35,7 +35,7 @@ export default function ServiceRelays({
 }) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(50);
-  const { data, busy, reload } = useRelays(
+  const { data, busy, reload, verified } = useRelays(
     { landing_engine: engine, service, pageIndex: page, pageSize },
     initialRoutes === undefined,
   );
@@ -80,7 +80,8 @@ export default function ServiceRelays({
               : ((role === 'serving' ? r.serving_path : r.published) ?? r.draft);
             const nat = isNatMapped(path);
             const showPublish = Boolean(
-              canManage &&
+              (initialRoutes !== undefined || verified) &&
+                canManage &&
                 r.can_manage &&
                 !r.cleanup_only &&
                 needsRelayPublication(r) &&

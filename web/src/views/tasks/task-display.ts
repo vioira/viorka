@@ -2,10 +2,10 @@ import { engineSyncError } from '@/api/engines';
 import { engineStages, updateFailureNote } from '@/api/task-diagnostics';
 import type { TaskRecord } from '@/api/tasks';
 
-export function taskFinished(task: TaskRecord) {
+export function taskFinished(task: Pick<TaskRecord, 'state'>) {
   return ['succeeded', 'failed', 'cancelled', 'rolled_back'].includes(task.state);
 }
-export function taskDuration(task: TaskRecord) {
+export function taskDuration(task: Pick<TaskRecord, 'state' | 'created_at' | 'updated_at'>) {
   if (!taskFinished(task)) return '尚未结束';
   const seconds = Math.max(0, (Date.parse(task.updated_at) - Date.parse(task.created_at)) / 1000);
   if (seconds < 60) return `${seconds.toFixed(1)} 秒`;

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import type { BrowserViewName, BrowserViewParams } from '@/api/browser-socket';
 import { useBrowserSocket } from './realtime';
 import { useToastFeedback } from './use-toast-feedback';
@@ -7,20 +7,21 @@ import { useToastFeedback } from './use-toast-feedback';
 export function useBrowserView<T>(
   name: BrowserViewName,
   params: BrowserViewParams | null,
-  revision: number,
+  revision: number | string,
   parse: (value: unknown, previous?: T) => T,
   onData: (value: T) => void,
   pauseHidden = false,
 ) {
   const socket = useBrowserSocket();
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(!!params);
   const [failed, setFailed] = useState(false);
   const [, report] = useToastFeedback('error');
   const callback = useRef(onData);
   callback.current = onData;
   const key = params && JSON.stringify(params);
-  useEffect(() => {
+  useLayoutEffect(() => {
     void revision;
+    setFailed(false);
     if (!key) {
       setLoading(false);
       return;

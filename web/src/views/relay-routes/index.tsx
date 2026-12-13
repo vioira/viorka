@@ -116,6 +116,7 @@ function RelayWorkspace() {
     data,
     busy,
     reload: reloadList,
+    verified,
   } = useRelays(
     {
       pageIndex,
@@ -393,6 +394,7 @@ function RelayWorkspace() {
               const steps = notServing ? [] : relayVerificationSteps(r);
               const draftPending = Boolean(r.published && r.published.version !== r.draft.version);
               const showQuickPublish =
+                verified &&
                 canManage &&
                 r.can_manage &&
                 !r.cleanup_only &&
@@ -464,7 +466,7 @@ function RelayWorkspace() {
                     <div className="min-w-0 space-y-1">
                       <div className="flex items-center justify-between gap-1">
                         <span className="text-text-secondary">公网入口</span>
-                        {publicAddr !== '未填写' && (
+                        {verified && publicAddr !== '未填写' && (
                           <EndpointCopyButton
                             value={publicAddr}
                             label="公网入口地址"

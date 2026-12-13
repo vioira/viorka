@@ -117,7 +117,7 @@ export default function OverviewPage() {
   const session = useOutletContext<Session>();
   const isAdmin = session.user.role === 'admin';
   const [range, setRange] = useQueryChoice('range', 'week', ['day', 'week', 'month']);
-  const { overview, traffic, loading, trafficLoading, refresh } = useOverview(range);
+  const { overview, preview, traffic, loading, trafficLoading, refresh } = useOverview(range);
 
   const location = useLocation();
   const trafficParams = new URLSearchParams(location.search);
@@ -303,6 +303,7 @@ export default function OverviewPage() {
           awaitingTraffic={awaitingTraffic}
         />
         <AttentionPanel
+          preview={preview}
           items={overview?.attention}
           loaded={Boolean(overview)}
           awaitingStats={awaitingStats}

@@ -25,7 +25,17 @@ export function memberTagPillClass(tone: MemberTagTone, active = false): string 
     : base;
 }
 
-export function memberStatusBadge(item: MemberSummary): { label: string; tone: BadgeTone } {
+export function memberStatusBadge(
+  item: Pick<
+    MemberSummary,
+    | 'disabled'
+    | 'has_subscription'
+    | 'subscription_revoked'
+    | 'subscription_quota'
+    | 'service_pending'
+    | 'service_attention'
+  >,
+): { label: string; tone: BadgeTone } {
   if (item.disabled) return { label: '账号禁用', tone: 'danger' };
   if (!item.has_subscription) return { label: '未开通订阅', tone: 'neutral' };
   if (item.subscription_revoked) return { label: '链接已吊销', tone: 'warning' };

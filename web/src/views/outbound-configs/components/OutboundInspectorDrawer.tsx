@@ -3,20 +3,23 @@ import type { Outbound, OutboundConfig } from '@/api/outbounds';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 
-export function outboundProtocolLabel(config: OutboundConfig) {
+export function outboundProtocolLabel(config: Pick<OutboundConfig, 'type' | 'tls'>) {
   if (config.type === 'shadowsocks') return 'Shadowsocks';
   if (config.type === 'socks') return 'SOCKS5';
   if (config.type === 'http') return config.tls ? 'HTTP CONNECT (TLS)' : 'HTTP CONNECT (明文)';
   return config.tls ? 'VLESS TCP + REALITY' : 'VLESS TCP (无 TLS)';
 }
 
-export function outboundCredentialStatus(outbound: Outbound) {
+export function outboundCredentialStatus(
+  outbound: Pick<Outbound, 'has_password' | 'has_uuid'> & { config: Pick<OutboundConfig, 'type'> },
+  hasUsername: boolean,
+) {
   if (outbound.config.type === 'vless') {
     return outbound.has_uuid ? '已加密保存 UUID' : '未设置 UUID';
   }
   if (outbound.config.type === 'shadowsocks')
     return outbound.has_password ? '已加密保存凭证' : '未设置凭证';
-  if (!outbound.config.username) return '无认证';
+  if (!hasUsername) return '无认证';
   return outbound.has_password ? '已加密保存认证' : '仅用户名';
 }
 
@@ -92,7 +95,7 @@ export default function OutboundInspectorDrawer({
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">凭证状态</dt>
                   <dd className="text-(length:--text-xs) text-foreground">
-                    {outboundCredentialStatus(item)}
+                    {outboundCredentialStatus(item, Boolean(config.username))}
                   </dd>
                 </div>
                 {config.type === 'shadowsocks' && (

@@ -1,6 +1,6 @@
 import { Link2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { useLocation, useOutletContext, useParams } from 'react-router';
+import { useOutletContext, useParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   allOutbounds,
@@ -50,28 +50,18 @@ function normalizeConfig(config: OutboundConfig): OutboundDraft {
 
 export default function OutboundEditPage() {
   const { outboundId } = useParams();
-  const location = useLocation();
   const returnToList = useReturnToList('/proxy/outbounds');
   const formId = useId();
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const initialFromState = (location.state as { initialOutbound?: Outbound } | null)
-    ?.initialOutbound;
-  const matchedInitial =
-    outboundId && initialFromState?.id === outboundId ? initialFromState : null;
-
-  const [outbound, setOutbound] = useState<Outbound | null>(matchedInitial);
-  const [loading, setLoading] = useState(Boolean(outboundId && !matchedInitial));
+  const [outbound, setOutbound] = useState<Outbound | null>(null);
+  const [loading, setLoading] = useState(Boolean(outboundId));
   const [notFound, setNotFound] = useState(false);
 
-  const [config, setConfig] = useState<OutboundDraft>(() =>
-    normalizeConfig(matchedInitial?.config ?? newOutbound()),
-  );
-  const [baseline, setBaseline] = useState(() =>
-    JSON.stringify(normalizeConfig(matchedInitial?.config ?? newOutbound())),
-  );
+  const [config, setConfig] = useState<OutboundDraft>(() => normalizeConfig(newOutbound()));
+  const [baseline, setBaseline] = useState(() => JSON.stringify(normalizeConfig(newOutbound())));
   const [validationIssue, setValidationIssue] = useState<{
     field: keyof OutboundDraft;
     message: string;
@@ -121,9 +111,9 @@ export default function OutboundEditPage() {
   }, [outboundId, toast]);
 
   useEffect(() => {
-    if (outboundId && !matchedInitial) void loadOutbound();
+    if (outboundId) void loadOutbound();
     return () => controller.current?.abort();
-  }, [outboundId, matchedInitial, loadOutbound]);
+  }, [outboundId, loadOutbound]);
 
   function patch(changes: Partial<OutboundDraft>) {
     if (validationIssue && (validationIssue.field in changes || 'tls' in changes)) {

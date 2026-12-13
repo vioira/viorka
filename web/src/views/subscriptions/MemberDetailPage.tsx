@@ -93,13 +93,8 @@ function MemberPage({ memberId }: { memberId: string }) {
   const { session, isAdmin, rules } = useSubscriptionsContext();
   const { toast } = useToastStack();
 
-  const initialMember =
-    (state as { initialMember?: MemberDetail } | null)?.initialMember?.id === memberId
-      ? ((state as { initialMember?: MemberDetail }).initialMember ?? null)
-      : null;
-
-  const [member, setMember] = useState<MemberDetail | null>(initialMember);
-  const [loading, setLoading] = useState(!initialMember);
+  const [member, setMember] = useState<MemberDetail | null>(null);
+  const [loading, setLoading] = useState(true);
   const [missing, setMissing] = useState(false);
   const reads = useRef<ReturnType<typeof memberDetailReads> | null>(null);
 
@@ -123,7 +118,11 @@ function MemberPage({ memberId }: { memberId: string }) {
     selectedTabRef.current = next as MemberWorkspaceTab;
     const params = new URLSearchParams(searchParams);
     params.set('tab', next);
-    void setSearchParams(params, { replace: true, preventScrollReset: true, state });
+    void setSearchParams(params, {
+      replace: true,
+      preventScrollReset: true,
+      state: { listReturn: state?.listReturn },
+    });
   }
 
   useServerEvent(

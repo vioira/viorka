@@ -22,7 +22,7 @@ export type BrowserViewParams = {
   until?: string;
 };
 
-export type SocketEvent = { event: string; data?: unknown; generation?: number };
+export type SocketEvent = { event: string; data?: unknown; generation?: number; status?: number };
 type Pending = {
   resolve: (value: unknown) => void;
   reject: (error: unknown) => void;
@@ -141,6 +141,11 @@ export class BrowserSocket {
           (!this.overview || frame.generation !== this.overview.traffic_generation)
         )
           return;
+        if (frame.event.startsWith('task_page') || frame.event.startsWith('task_summary')) {
+          const name = frame.event.startsWith('task_page') ? 'task_page' : 'task_summary';
+          if (!this.views.has(name) || this.views.get(name)?.generation !== frame.generation)
+            return;
+        }
         this.emit(frame);
       } catch {
         this.emit({ event: 'invalid' });

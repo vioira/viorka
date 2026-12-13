@@ -7,6 +7,8 @@ import { taskDuration, taskNote } from '../task-display';
 import TaskStatus from './TaskStatus';
 import TaskTime from './TaskTime';
 
+type TaskRow = Omit<TaskRecord, 'idempotency_key' | 'result' | 'deadline_at' | 'operation'>;
+
 export default function TaskTable({
   items,
   loading,
@@ -16,7 +18,7 @@ export default function TaskTable({
   onOpen,
   onClearFilter,
 }: {
-  items: TaskRecord[];
+  items: TaskRow[];
   loading: boolean;
   loaded: boolean;
   state: string;
@@ -25,7 +27,7 @@ export default function TaskTable({
   onOpen: (id: string, trigger: HTMLElement | null) => void;
 }) {
   const filtered = hasFilter ?? state !== 'all';
-  const columns: DataColumn<TaskRecord>[] = [
+  const columns: DataColumn<TaskRow>[] = [
     {
       key: 'id',
       width: 190,

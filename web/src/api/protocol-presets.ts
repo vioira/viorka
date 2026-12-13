@@ -49,7 +49,10 @@ export const protocolLabel = (protocol: PresetConfig['protocol'] | 'udp') =>
     tuic: 'TUIC v5',
     udp: 'UDP 转发',
   })[protocol];
-export const transportLabel = ({ protocol, transport }: PresetConfig) =>
+export const transportLabel = ({
+  protocol,
+  transport,
+}: Pick<PresetConfig, 'protocol' | 'transport'>) =>
   protocol === 'shadowsocks' || isPlainProxy(protocol)
     ? 'TCP'
     : ({ quic: 'QUIC (UDP)', tcp: 'TCP (RAW + Vision)', xhttp: 'XHTTP', ws: 'WebSocket' }[

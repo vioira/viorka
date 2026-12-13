@@ -14,7 +14,7 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { PageTabsList } from '@/components/page-tabs';
-import { useServerEvent } from '@/hooks/realtime';
+import { useRecoveryChanges } from '@/hooks/use-list-changes';
 import IssuedDialog from './components/IssuedDialog';
 import { isRecoveryPending, type SubscriptionsContextValue } from './context';
 
@@ -124,27 +124,23 @@ export default function SubscriptionsLayout() {
     };
   }, [reloadRules, reloadTemplates, reloadRecoverySummary]);
 
-  useServerEvent(
-    (event) => {
-      if (!canManage) return;
-      if (event.type === 'ready') {
-        void reloadRecoverySummary();
-        return;
-      }
-      if (event.type !== 'change' || event.change.kind !== 'recovery') return;
-      const row = event.change.recovery;
-      if (!row) {
-        void reloadRecoverySummary();
-        return;
-      }
-      setRecoveryMap((previous) => {
-        const next = new Map(previous ?? []);
-        next.set(row.engine_id, row);
-        return next;
-      });
-    },
-    canManage ? [{ kind: 'recovery', all: true }] : [],
-  );
+  useRecoveryChanges(canManage, reloadRecoverySummary, (event) => {
+    if (event.type === 'ready') {
+      void reloadRecoverySummary();
+      return;
+    }
+    if (event.type !== 'change' || event.change.kind !== 'recovery') return;
+    const row = event.change.recovery;
+    if (!row) {
+      void reloadRecoverySummary();
+      return;
+    }
+    setRecoveryMap((previous) => {
+      const next = new Map(previous ?? []);
+      next.set(row.engine_id, row);
+      return next;
+    });
+  });
 
   const pendingRecoveryCount = useMemo(() => {
     if (!recoveryMap) return 0;

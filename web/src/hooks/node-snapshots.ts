@@ -1,18 +1,12 @@
 import type { MetricSummary } from '@/api/metric-summary';
 import type { NodeListItem, NodeRecord } from '@/api/nodes';
-import { SnapshotCache } from './snapshot-cache';
+import { pick, SnapshotCache } from './snapshot-cache';
 
 const detailTTL = 30_000;
 const inventoryLimit = 2048;
 
 // Project the read models explicitly. API decoders can accept extra fields.
 // Neither monitoring history nor enrollment responses belong in a snapshot.
-function pick<T, K extends keyof T>(source: T, ...fields: K[]): Pick<T, K> {
-  const result = {} as Pick<T, K>;
-  for (const key of fields) if (source[key] !== undefined) result[key] = source[key];
-  return result;
-}
-
 function basicNode(node: NodeRecord): NodeRecord {
   const { inventory, billing, categories, engines, location } = node;
   return {

@@ -193,6 +193,7 @@ describe('OverviewPage redesign', () => {
 
   it.each([false, true])('keeps refresh icon-only while loading is %s', (loading) => {
     vi.mocked(useOverview).mockReturnValue({
+      preview: false,
       overview: sampleOverview,
       traffic: sampleTraffic,
       loading,
@@ -209,8 +210,23 @@ describe('OverviewPage redesign', () => {
     expect(html).toContain('添加节点');
   });
 
+  it('keeps cached attention labels visible without guessing a destination', () => {
+    vi.mocked(useOverview).mockReturnValue({
+      preview: true,
+      overview: sampleOverview,
+      traffic: sampleTraffic,
+      loading: true,
+      trafficLoading: true,
+      refresh: vi.fn(),
+    });
+    const html = renderOverview(adminSession);
+    expect(html).toContain('SH-NAT 公网探测失败');
+    expect(html).not.toContain('前往处理');
+  });
+
   it('renders executive insights for admin without the legacy node list', () => {
     vi.mocked(useOverview).mockReturnValue({
+      preview: false,
       overview: sampleOverview,
       traffic: sampleTraffic,
       loading: false,
@@ -238,6 +254,7 @@ describe('OverviewPage redesign', () => {
 
   it('hides admin-only member widgets for viewer role and shows task metrics', () => {
     vi.mocked(useOverview).mockReturnValue({
+      preview: false,
       overview: { ...sampleOverview, members: undefined, recent_audit: undefined },
       traffic: sampleTraffic,
       loading: false,
@@ -256,6 +273,7 @@ describe('OverviewPage redesign', () => {
   it('shows unknown versions, valid certificates under a day, and incomplete fetch counts', () => {
     const { members, certificates } = sampleOverview;
     vi.mocked(useOverview).mockReturnValue({
+      preview: false,
       overview: {
         ...sampleOverview,
         agents: { total: 12, up_to_date: 0, updatable: 0 },
@@ -277,6 +295,7 @@ describe('OverviewPage redesign', () => {
 
   it('links the offline count badge to /nodes?state=offline without nesting anchors', () => {
     vi.mocked(useOverview).mockReturnValue({
+      preview: false,
       overview: sampleOverview,
       traffic: sampleTraffic,
       loading: false,
@@ -293,6 +312,7 @@ describe('OverviewPage redesign', () => {
     expect(html).not.toMatch(/<a\b[^>]*>(?:(?!<\/a>)[\s\S])*<a\b/);
 
     vi.mocked(useOverview).mockReturnValue({
+      preview: false,
       overview: { ...sampleOverview, online: 12, offline: 0 },
       traffic: sampleTraffic,
       loading: false,
@@ -315,6 +335,7 @@ describe('OverviewPage redesign', () => {
     'matches the node filters for %i online, %i offline, %i pending and %i disabled',
     (online, offline, pending, disabled, state, text) => {
       vi.mocked(useOverview).mockReturnValue({
+        preview: false,
         overview: {
           ...sampleOverview,
           nodes: online + offline + pending + disabled,

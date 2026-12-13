@@ -1,5 +1,5 @@
 import { Copy, Eye, ListFilter, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
@@ -23,27 +23,15 @@ import EmptyStates from '@/components/empty-states';
 import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
+import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
 import { useOpenListItem } from '@/hooks/use-list-return';
-import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useSnapshotPage } from '@/hooks/use-snapshot';
 import { useUrlPage } from '@/hooks/use-url-page';
 
 import PresetInspectorDrawer from './components/PresetInspectorDrawer';
 
 type CompatibilityFilter = 'all' | 'referenceable' | 'archived';
-
-type PresetRow = {
-  id: string;
-  preset: ProtocolPreset;
-  name: string;
-  subtitle: string;
-  port: number;
-  transport: string;
-  security: string;
-  fingerprint: string;
-  extraMeta: string;
-  supportedEngines: string[];
-};
 
 export default function ProtocolPresetsPage() {
   const session = useOutletContext<Session>();
@@ -67,20 +55,15 @@ export default function ProtocolPresetsPage() {
   const focusRef = useRef<HTMLElement | null>(null);
   const urlPage = useUrlPage(50);
 
-  const fetchPage = useCallback(
-    async (pageIndex: number, signal: AbortSignal, limit: number) =>
-      listProtocolPresets(pageIndex, signal, limit),
-    [],
-  );
-  const list = usePageList({
-    enabled: true,
-    defaultPageSize: 50,
-    fetchPage,
-    errorMessage: '请刷新列表重试。',
-    urlPage,
-  });
-  const { loading, refresh: load } = list;
-  const items = list.loaded ? list.items : null;
+  const list = useSnapshotPage(useSessionSnapshots().presets, '', urlPage, listProtocolPresets);
+  const { loading, refresh: load, current } = list;
+  const items = list.data?.items ?? null;
+  useEffect(() => {
+    if (!current) {
+      setInspecting(null);
+      setAction(null);
+    }
+  }, [current]);
   useEffect(() => {
     if (list.error)
       toast({
@@ -88,14 +71,14 @@ export default function ProtocolPresetsPage() {
         type: 'error',
         title: '未能读取协议配置',
         description: list.error,
-        action: { label: '重新加载', onClick: list.retry },
+        action: { label: '重新加载', onClick: load },
       });
     else dismiss('presets-load');
-  }, [list.error, list.retry, toast, dismiss]);
+  }, [list.error, load, toast, dismiss]);
 
-  const allRows = useMemo<PresetRow[]>(
+  const allRows = useMemo(
     () =>
-      (items ?? []).map((preset) => {
+      (items ?? []).map((preset, index) => {
         const c = preset.config;
         const subtitle = isPlainProxy(c.protocol)
           ? '明文代理'
@@ -108,11 +91,9 @@ export default function ProtocolPresetsPage() {
               : c.cdn_host
                 ? `CDN ${c.cdn_host}`
                 : `SNI ${c.server_name || '跟随节点'}`;
-        const supportedEngines = ['sing-box', 'xray'].filter(
-          (engine) => preset.reference_issues?.[engine] === '',
-        );
         return {
           id: preset.id,
+          detail: current?.items[index],
           preset,
           name: c.name,
           subtitle,
@@ -126,14 +107,14 @@ export default function ProtocolPresetsPage() {
               : c.protocol !== 'vless'
                 ? ''
                 : c.security === 'reality'
-                  ? `${c.short_ids.length} 组 Short ID`
+                  ? `${preset.shortIdCount} 组 Short ID`
                   : c.certificate === 'self_signed'
                     ? '自签名证书'
                     : 'Let’s Encrypt 证书',
-          supportedEngines,
+          supportedEngines: preset.supportedEngines,
         };
       }),
-    [items],
+    [items, current],
   );
 
   const search = query.trim().toLocaleLowerCase();
@@ -170,7 +151,7 @@ export default function ProtocolPresetsPage() {
         title: action.kind === 'copy' ? '已复制预设' : '已删除预设',
       });
       setAction(null);
-      await load(true);
+      urlPage.write(1);
     } catch (err) {
       toast({
         id: 'preset-action-failed',
@@ -182,7 +163,8 @@ export default function ProtocolPresetsPage() {
     }
   }
 
-  function openPresetInspector(preset: ProtocolPreset) {
+  function openPresetInspector(preset?: ProtocolPreset) {
+    if (!preset) return;
     focusRef.current =
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setInspecting(preset);
@@ -266,7 +248,7 @@ export default function ProtocolPresetsPage() {
                 key={row.id}
                 data-card="preset"
                 onClick={(event) => {
-                  if (shouldHandleCardClick(event)) openPresetInspector(row.preset);
+                  if (shouldHandleCardClick(event)) openPresetInspector(row.detail);
                 }}
                 className="flex min-w-0 cursor-pointer flex-col justify-between space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 transition-colors hover:border-border-strong hover:bg-surface-muted/30"
               >
@@ -275,7 +257,8 @@ export default function ProtocolPresetsPage() {
                     <button
                       type="button"
                       data-card-interactive="1"
-                      onClick={() => openPresetInspector(row.preset)}
+                      disabled={!row.detail}
+                      onClick={() => openPresetInspector(row.detail)}
                       className="text-left text-(length:--text-sm) font-medium text-foreground hover:text-accent hover:underline wrap-anywhere"
                     >
                       {row.name}
@@ -329,7 +312,7 @@ export default function ProtocolPresetsPage() {
                     size="sm"
                     variant="secondary"
                     data-card-interactive="1"
-                    disabled={!canManage}
+                    disabled={!canManage || !row.detail}
                     onClick={() =>
                       openItem(`/proxy/protocol-presets/${encodeURIComponent(row.id)}/edit`)
                     }
@@ -341,9 +324,10 @@ export default function ProtocolPresetsPage() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={!row.detail}
                       onClick={(event) => {
                         focusRef.current = event.currentTarget;
-                        setInspecting(row.preset);
+                        if (row.detail) setInspecting(row.detail);
                       }}
                     >
                       <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -355,10 +339,11 @@ export default function ProtocolPresetsPage() {
                         {
                           label: '复制配置',
                           icon: <Copy size={16} strokeWidth={1.75} aria-hidden="true" />,
-                          disabled: !canManage,
+                          disabled: !row.detail || !canManage,
                           onSelect: () => {
+                            if (!row.detail) return;
                             setCopyName(`${row.name.slice(0, 110)} 副本`);
-                            setAction({ kind: 'copy', preset: row.preset });
+                            setAction({ kind: 'copy', preset: row.detail });
                           },
                         },
                         {
@@ -366,8 +351,10 @@ export default function ProtocolPresetsPage() {
                           icon: <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />,
                           destructive: true,
                           separatorBefore: true,
-                          disabled: !canManage,
-                          onSelect: () => setAction({ kind: 'delete', preset: row.preset }),
+                          disabled: !row.detail || !canManage,
+                          onSelect: () => {
+                            if (row.detail) setAction({ kind: 'delete', preset: row.detail });
+                          },
                         },
                       ]}
                     />

@@ -9,10 +9,9 @@ import {
   RefreshCw,
   Waypoints,
 } from 'lucide-react';
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
-import { ApiError } from '@/api/client';
 import {
   type Connection,
   engineConnections,
@@ -42,8 +41,11 @@ import { NodeStatusLink } from '@/components/node-status';
 import Pagination from '@/components/pagination';
 import { needsRelayPublication, nodeEnginePath } from '@/components/proxy/relay-meta';
 import { RefreshButton } from '@/components/refresh-button';
-import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
-import { patchQuery, queryChoice } from '@/hooks/use-query-choice';
+import { useRealtimeConnection } from '@/hooks/realtime';
+import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
+import { useListChanges } from '@/hooks/use-list-changes';
+import { patchQuery, queryChoice, useDebouncedSearchParam } from '@/hooks/use-query-choice';
+import { useSnapshotRead } from '@/hooks/use-snapshot';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { useUrlPage } from '@/hooks/use-url-page';
 import { formatSoftwareVersion } from '@/utils/software-version';
@@ -74,15 +76,14 @@ function ServiceWorkspace() {
   const { toast } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [data, setData] = useState<Awaited<ReturnType<typeof listProxyServices>> | null>(null);
   const location = useLocation();
   const { pageIndex, pageSize, write } = useUrlPage(50, 50);
-  const [loading, setLoading] = useState(true);
-  const [reload, setReload] = useState(0);
   const [, report] = useToastFeedback('error');
 
   const lens = queryChoice(params.get('status'), 'all', ['running', 'pending', 'attention']);
-  const query = params.get('q') ?? '';
+  const [queryInput, setQueryInput, query, discardSearch] = useDebouncedSearchParam('q', 200, [
+    'pageIndex',
+  ]);
   const rawNode = params.get('node') ?? '';
   const node = /^[A-Za-z0-9_-]{1,64}$/.test(rawNode) ? rawNode : 'all';
   const engine = queryChoice(params.get('engine'), 'all', engineNames);
@@ -99,51 +100,46 @@ function ServiceWorkspace() {
   const setRelayFilter = (value: RelayFilter) => updateFilter('access', value);
   const [mobileFilterOpen, setMobileFilterOpen] = useState(false);
 
-  const [queryInput, setQueryInput] = useState(query);
-  const [search, setSearch] = useState(query.trim());
-  const paramsRef = useRef(params);
-  paramsRef.current = params;
-
-  useEffect(() => {
-    setQueryInput(query);
-    setSearch(query.trim());
-  }, [query]);
-
-  useEffect(() => {
-    const trimmed = queryInput.trim();
-    if (queryInput === query && trimmed === search) return;
-    const timer = setTimeout(() => {
-      setSearch(trimmed);
-      if (queryInput !== (paramsRef.current.get('q') ?? '')) {
-        void setParams(patchQuery(paramsRef.current, { q: queryInput || null, pageIndex: null }), {
-          replace: true,
-          preventScrollReset: true,
-        });
-      }
-    }, 200);
-    return () => clearTimeout(timer);
-  }, [queryInput, query, search, setParams]);
-
   const selectedId = params.get('service');
-  const rows = useMemo(() => data?.items.map(serviceRow) ?? [], [data]);
-  const selected =
-    rows.find((row) => row.id === selectedId) ??
-    (data?.selected && data.selected.id === selectedId ? serviceRow(data.selected) : null);
-  const previousId = useRef(selectedId);
-  const loadMissingSelection = useEffectEvent(() => {
-    if (selectedId && !selected) setReload((value) => value + 1);
-  });
-  useEffect(() => {
-    if (previousId.current !== selectedId) loadMissingSelection();
-    previousId.current = selectedId;
-  }, [selectedId]);
   const requestedSelection = useEffectEvent(() =>
     selectedId && /^[A-Za-z0-9_-]{1,64}\/[A-Za-z0-9_-]{1,64}$/.test(selectedId)
       ? selectedId
       : undefined,
   );
+  // The optional selected service is only used by the live inspector.
+  const key = JSON.stringify({
+    pageIndex,
+    pageSize,
+    q: query.trim() || undefined,
+    status: lens === 'all' ? undefined : lens,
+    node: node === 'all' ? undefined : node,
+    engine: engine === 'all' ? undefined : engine,
+    access: relayFilter === 'all' ? undefined : relayFilter,
+  });
+  const read = useCallback(
+    (signal: AbortSignal) =>
+      listProxyServices({ ...JSON.parse(key), selected: requestedSelection() }, signal),
+    [key],
+  );
+  const list = useSnapshotRead(useSessionSnapshots().services, key, read);
+  const { loading, refresh, error, access } = list;
+  useListChanges(refresh, !list.revoked);
   const { connected } = useRealtimeConnection();
-  const awaitingInitialReady = useRef(!connected);
+  const current = connected ? list.current : undefined;
+  const data = list.data ?? null;
+  const rows = useMemo(() => data?.items.map((item) => serviceRow(item)) ?? [], [data]);
+  const selectedItem =
+    current?.items.find((item) => item.id === selectedId) ??
+    (current?.selected?.id === selectedId ? current.selected : undefined);
+  const selected = selectedItem ? serviceRow(selectedItem) : null;
+  const previousId = useRef(selectedId);
+  useEffect(() => {
+    if (previousId.current !== selectedId && selectedId && !selected) refresh();
+    previousId.current = selectedId;
+  }, [selectedId, selected, refresh]);
+  useEffect(() => {
+    report(error);
+  }, [error, report]);
   const [adding, setAdding] = useState(false);
   const [relayDraftTarget, setRelayDraftTarget] = useState<ServiceRow | null>(null);
   const [relayReview, setRelayReview] = useState<RelaySummary | null>(null);
@@ -157,7 +153,6 @@ function ServiceWorkspace() {
   const focusRef = useRef<HTMLElement | null>(null);
   const connectionFocus = useRef<HTMLElement | null>(null);
   const connectionRequest = useRef(0);
-  const listRequest = useRef<AbortController | null>(null);
   const linkRequest = useRef<AbortController | null>(null);
 
   useEffect(
@@ -169,89 +164,17 @@ function ServiceWorkspace() {
   );
 
   useEffect(() => {
-    void reload;
-    const controller = new AbortController();
-    listRequest.current = controller;
-    setLoading(true);
-    report('');
-    listProxyServices(
-      {
-        pageIndex,
-        pageSize,
-        selected: requestedSelection(),
-        q: search || undefined,
-        status: lens === 'all' ? undefined : lens,
-        node: node === 'all' ? undefined : node,
-        engine: engine === 'all' ? undefined : engine,
-        access: relayFilter === 'all' ? undefined : relayFilter,
-      },
-      controller.signal,
-    )
-      .then((result) => {
-        if (!controller.signal.aborted) {
-          setData(result);
-        }
-      })
-      .catch((error: unknown) => {
-        if (!controller.signal.aborted) {
-          if (error instanceof ApiError && (error.status === 401 || error.status === 403))
-            setData(null);
-          awaitingInitialReady.current = false;
-          report(error instanceof Error ? error.message : '无法读取代理服务，请刷新重试');
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [reload, report, pageIndex, pageSize, search, lens, node, engine, relayFilter]);
-
-  const reloadTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
-    },
-    [],
-  );
-
-  useServerEvent(
-    (event) => {
-      if (event.type === 'disconnected') awaitingInitialReady.current = false;
-      // BrowserSocket sends queued reads after the initial subscription is ready.
-      if (event.type === 'ready' && awaitingInitialReady.current) {
-        awaitingInitialReady.current = false;
-        return;
-      }
-      if (
-        event.type === 'ready' ||
-        event.type === 'disconnected' ||
-        (event.type === 'change' && ['engines', 'recovery'].includes(event.change.kind))
-      ) {
-        if (event.type !== 'change') {
-          listRequest.current?.abort();
-          linkRequest.current?.abort();
-          connectionRequest.current++;
-          setRevealing(false);
-          setConnectionRelays([]);
-          setConnections(null);
-          setRelayReview(null);
-          setRelayDraftTarget(null);
-          setData(null);
-          setLoading(event.type !== 'disconnected');
-        }
-        if (reloadTimerRef.current) clearTimeout(reloadTimerRef.current);
-        if (event.type === 'disconnected') return;
-        reloadTimerRef.current = setTimeout(() => {
-          reloadTimerRef.current = null;
-          setReload((v) => v + 1);
-        }, 150);
-      }
-    },
-    [
-      { kind: 'engines', all: true },
-      { kind: 'recovery', all: true },
-    ],
-  );
+    void access;
+    void connected;
+    linkRequest.current?.abort();
+    connectionRequest.current++;
+    setRevealing(false);
+    setConnectionRelays([]);
+    setConnections(null);
+    setRelayReview(null);
+    setRelayDraftTarget(null);
+    setAdding(false);
+  }, [access, connected]);
 
   const counts = data?.counts ?? { all: 0, running: 0, pending: 0, attention: 0 };
 
@@ -300,7 +223,7 @@ function ServiceWorkspace() {
         title: '已提交重试同步请求',
         description: `节点 ${row.node.name} 的 ${row.engine.name} 将重新应用目标配置。`,
       });
-      setReload((value) => value + 1);
+      refresh();
     } catch (error) {
       toast({
         id: `engine-sync-${row.engine.id}`,
@@ -350,7 +273,7 @@ function ServiceWorkspace() {
       }),
       { replace: true, preventScrollReset: true },
     );
-    setSearch('');
+    discardSearch();
   }
 
   const hasActiveFilter =
@@ -376,8 +299,8 @@ function ServiceWorkspace() {
   ];
 
   const manageableNodes = useMemo(
-    () => data?.nodes.filter((item) => item.can_manage) ?? [],
-    [data],
+    () => current?.nodes.filter((item) => item.can_manage) ?? [],
+    [current],
   );
   const nodeOptions = [
     { value: 'all', label: '全部节点' },
@@ -527,7 +450,7 @@ function ServiceWorkspace() {
               label="刷新服务"
               loading={loading}
               disabled={loading}
-              onClick={() => setReload((value) => value + 1)}
+              onClick={() => refresh()}
             />
             <Button
               disabled={!manageableNodes.length || !canManage}
@@ -585,16 +508,18 @@ function ServiceWorkspace() {
           </div>
         ) : (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4">
-            {rows.map((row) => {
+            {rows.map((row, index) => {
+              const item = current?.items[index];
+              const live = item && serviceRow(item);
               const syncFailed = row.engine.sync_state === 'failed';
-              const syncErrorText = row.engine.sync_error_message
-                ? row.engine.sync_error_message
+              const syncErrorText = live?.engine.sync_error_message
+                ? live?.engine.sync_error_message
                 : row.engine.sync_error
                   ? engineSyncError(row.engine.sync_error)
                   : '';
               const canRetry = Boolean(
                 canManage &&
-                  row.node.can_manage &&
+                  live?.node.can_manage &&
                   row.node.state === 'online' &&
                   syncFailed &&
                   !['unknown', 'degraded'].includes(row.engine.status),
@@ -636,7 +561,7 @@ function ServiceWorkspace() {
                   key={row.id}
                   data-card="service"
                   onClick={(event) => {
-                    if (shouldHandleCardClick(event)) openInspector(row);
+                    if (shouldHandleCardClick(event)) live && openInspector(live);
                   }}
                   className="flex min-w-0 cursor-pointer flex-col justify-between rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 transition-colors hover:border-border-strong hover:bg-surface-muted/30"
                 >
@@ -647,7 +572,8 @@ function ServiceWorkspace() {
                         <button
                           type="button"
                           data-card-interactive="1"
-                          onClick={() => openInspector(row)}
+                          disabled={!live}
+                          onClick={() => live && openInspector(live)}
                           className="text-left text-(length:--text-sm) font-medium text-foreground hover:text-accent hover:underline wrap-anywhere"
                         >
                           {row.name}
@@ -659,7 +585,7 @@ function ServiceWorkspace() {
                               {row.preset_name ? `预设 ${row.preset_name}` : '预设'}
                             </Badge>
                           )}
-                          {(row.service.port_override || row.service.sni_override) && (
+                          {(row.service.port_override || row.hasSniOverride) && (
                             <Badge size="sm" tone="info">
                               覆盖
                             </Badge>
@@ -727,7 +653,7 @@ function ServiceWorkspace() {
                           >
                             {row.endpoint}
                           </span>
-                          {row.endpoint !== '未配置' && (
+                          {live && row.endpoint !== '未配置' && (
                             <EndpointCopyButton
                               value={row.endpoint}
                               label="直连接入地址"
@@ -745,7 +671,8 @@ function ServiceWorkspace() {
                           <button
                             type="button"
                             data-card-interactive="1"
-                            onClick={() => openInspector(row)}
+                            disabled={!live}
+                            onClick={() => live && openInspector(live)}
                             className="inline-flex items-center gap-1.5"
                           >
                             {row.authorized_user_count === 0 ? (
@@ -765,7 +692,7 @@ function ServiceWorkspace() {
                         ) : (
                           <span
                             className="truncate text-text-secondary"
-                            title={row.shared_users_unsupported_reason}
+                            title={live?.shared_users_unsupported_reason}
                           >
                             服务级凭据
                           </span>
@@ -780,18 +707,19 @@ function ServiceWorkspace() {
                           <button
                             type="button"
                             data-card-interactive="1"
-                            onClick={() => openInspector(row)}
+                            disabled={!live}
+                            onClick={() => live && openInspector(live)}
                             className="inline-flex items-center"
                           >
                             <Badge size="sm" dot pill tone={relayTone}>
                               {relaySummary.total} 条中转，{relayStatusText}
                             </Badge>
                           </button>
-                        ) : row.relay_eligible && canManage ? (
+                        ) : live?.relay_eligible && canManage ? (
                           <button
                             type="button"
                             data-card-interactive="1"
-                            onClick={() => startAddRelay(row)}
+                            onClick={() => startAddRelay(live)}
                             className="inline-flex items-center gap-1 font-medium text-accent hover:underline"
                           >
                             <Waypoints size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -814,7 +742,7 @@ function ServiceWorkspace() {
                         variant="secondary"
                         data-card-interactive="1"
                         disabled={retrying}
-                        onClick={() => void retrySync(row)}
+                        onClick={() => live && void retrySync(live)}
                       >
                         <RefreshCw
                           size={14}
@@ -829,8 +757,8 @@ function ServiceWorkspace() {
                         size="sm"
                         variant="secondary"
                         data-card-interactive="1"
-                        disabled={revealing}
-                        onClick={() => void reveal(row)}
+                        disabled={!live || revealing}
+                        onClick={() => live && void reveal(live)}
                       >
                         <Link2 size={14} strokeWidth={1.75} aria-hidden="true" />
                         连接信息
@@ -850,7 +778,8 @@ function ServiceWorkspace() {
                       size="sm"
                       variant="ghost"
                       data-card-interactive="1"
-                      onClick={() => openInspector(row)}
+                      disabled={!live}
+                      onClick={() => live && openInspector(live)}
                     >
                       <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
                       详情
@@ -902,7 +831,7 @@ function ServiceWorkspace() {
         onManageNodeEngine={(row) => navigate(nodeEnginePath(row.node.id, row.engine.name))}
         onAddRelay={startAddRelay}
         onPublishRelay={(route) => setRelayReview(route)}
-        onGrantsChanged={() => setReload((value) => value + 1)}
+        onGrantsChanged={() => refresh()}
         returnFocus={() => focusRef.current?.focus()}
       />
 
@@ -917,7 +846,7 @@ function ServiceWorkspace() {
           onSaved={(saved, shouldReview) => {
             setRelayDraftTarget(null);
             if (shouldReview && needsRelayPublication(saved)) setRelayReview(saved);
-            setReload((value) => value + 1);
+            refresh();
           }}
         />
       )}
@@ -929,7 +858,7 @@ function ServiceWorkspace() {
           onClose={() => setRelayReview(null)}
           onSubmitted={() => {
             setRelayReview(null);
-            setReload((value) => value + 1);
+            refresh();
           }}
         />
       )}

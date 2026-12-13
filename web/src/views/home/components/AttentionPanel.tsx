@@ -26,17 +26,25 @@ function resolveRoute(item: OverviewAttention): string {
 }
 
 type AttentionPanelProps = {
+  preview: boolean;
   items: OverviewAttention[] | undefined;
   loaded: boolean;
   awaitingStats: boolean;
   isAdmin: boolean;
 };
 
-export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: AttentionPanelProps) {
+export function AttentionPanel({
+  preview,
+  items,
+  loaded,
+  awaitingStats,
+  isAdmin,
+}: AttentionPanelProps) {
   const navigate = useNavigate();
   const [filter, setFilter] = useState<FilterKey>('all');
   const [expanded, setExpanded] = useState(false);
   const [selected, setSelected] = useState<OverviewAttention | null>(null);
+  if (preview && selected) setSelected(null);
   const drawerItem = useDrawerItem(selected);
 
   const list = items ?? [];
@@ -136,6 +144,7 @@ export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: Attent
                 >
                   <button
                     type="button"
+                    disabled={preview}
                     onClick={() => setSelected(item)}
                     className="flex min-w-0 flex-1 cursor-pointer items-start gap-2.5 rounded-l-(--radius-control) p-3 text-left transition-colors hover:bg-surface-raised/60"
                   >
@@ -161,14 +170,16 @@ export function AttentionPanel({ items, loaded, awaitingStats, isAdmin }: Attent
                       </p>
                     </div>
                   </button>
-                  <Link
-                    to={target}
-                    aria-label={`前往处理 ${item.title}`}
-                    className="inline-flex shrink-0 items-center gap-1 rounded-r-(--radius-control) border-l border-border-subtle px-2.5 text-(length:--text-xs) font-medium text-accent transition-colors hover:bg-surface-raised"
-                  >
-                    <span>前往</span>
-                    <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
-                  </Link>
+                  {!preview && (
+                    <Link
+                      to={target}
+                      aria-label={`前往处理 ${item.title}`}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-r-(--radius-control) border-l border-border-subtle px-2.5 text-(length:--text-xs) font-medium text-accent transition-colors hover:bg-surface-raised"
+                    >
+                      <span>前往</span>
+                      <ArrowRight size={13} strokeWidth={1.75} aria-hidden="true" />
+                    </Link>
+                  )}
                 </li>
               );
             })}

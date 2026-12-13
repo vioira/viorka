@@ -14,7 +14,6 @@ import {
   activateMemberSubscription,
   getMemberSubscriptionLink,
   type MemberCategory,
-  type MemberSummary,
   type MemberTagFilter,
 } from '@/api/members';
 import { Badge } from '@/components/arc/badge/badge';
@@ -32,7 +31,7 @@ import EmptyStates from '@/components/empty-states';
 import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
-import { useServerEvent } from '@/hooks/realtime';
+import { useListChanges } from '@/hooks/use-list-changes';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { useMemberList } from '@/hooks/use-member-list';
 import { useMemberTags } from '@/hooks/use-member-tags';
@@ -47,6 +46,7 @@ import MemberTagPopover from './components/MemberTagPopover';
 import { memberStatusBadge, memberTagPillClass } from './components/member-tag-meta';
 import { useSubscriptionsContext } from './context';
 
+type MemberCard = NonNullable<ReturnType<typeof useMemberList>['data']>['items'][number];
 type LensKey = 'all' | MemberCategory;
 
 function MiniQuotaBar({
@@ -146,8 +146,20 @@ export default function MembersWorkbenchPage() {
   const [qrMember, setQrMember] = useState<{ id: string; username: string } | null>(null);
   const [busyMemberId, setBusyMemberId] = useState<string | null>(null);
 
+  const linkRead = useRef<AbortController | null>(null);
+  const access = list.access;
+  useEffect(() => {
+    void access;
+    setBatchMode(false);
+    setBatchSelectedIds([]);
+    setQrMember(null);
+    return () => linkRead.current?.abort();
+  }, [access]);
+
   const filtered = Boolean(query.trim()) || lens !== 'all' || selectedTagIds.length > 0 || untagged;
-  const rows = list.items;
+  const rows = list.data?.items ?? [];
+  const loaded = !!list.data;
+  const verified = list.current !== undefined;
 
   const visibleSelectedMembers = useMemo(() => {
     const selectedSet = new Set(batchSelectedIds);
@@ -155,40 +167,12 @@ export default function MembersWorkbenchPage() {
   }, [batchSelectedIds, rows]);
 
   function reloadAll(fromFirst = false) {
-    void list.refresh(fromFirst);
+    if (fromFirst) urlPage.write(1);
+    else list.refresh();
     void tagCatalog.refresh();
   }
 
-  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  useEffect(
-    () => () => {
-      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-    },
-    [],
-  );
-
-  useServerEvent(
-    (event) => {
-      if (!isAdmin) return;
-      if (
-        event.type === 'ready' ||
-        (event.type === 'change' && ['engines', 'tasks', 'recovery'].includes(event.change.kind))
-      ) {
-        if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
-        refreshTimerRef.current = setTimeout(() => {
-          refreshTimerRef.current = null;
-          void list.refresh();
-        }, 150);
-      }
-    },
-    isAdmin
-      ? [
-          { kind: 'engines', all: true },
-          { kind: 'tasks', all: true },
-          { kind: 'recovery', all: true },
-        ]
-      : [],
-  );
+  useListChanges(list.refresh, isAdmin && !list.revoked, true);
 
   function setLens(next: LensKey) {
     setSearchParams(
@@ -253,17 +237,19 @@ export default function MembersWorkbenchPage() {
     );
   }
 
-  function openMemberDetail(item: MemberSummary) {
+  function openMemberDetail(item: MemberCard) {
     void openItem(`/subscriptions/members/${encodeURIComponent(item.id)}`);
   }
 
-  async function quickCopyLink(item: MemberSummary) {
+  async function quickCopyLink(item: MemberCard) {
     if (busyMemberId || !item.has_subscription || item.subscription_revoked || item.disabled)
       return;
     setBusyMemberId(item.id);
     const controller = new AbortController();
+    linkRead.current = controller;
     try {
       const res = await getMemberSubscriptionLink(item.id, controller.signal);
+      if (controller.signal.aborted) return;
       if (!res.url) throw new Error('订阅链接响应缺少链接。');
       if (await copy(res.url)) {
         toast({
@@ -280,6 +266,7 @@ export default function MembersWorkbenchPage() {
         });
       }
     } catch (error) {
+      if (controller.signal.aborted) return;
       toast({
         id: `member-quick-copy-${item.id}`,
         type: 'error',
@@ -291,7 +278,7 @@ export default function MembersWorkbenchPage() {
     }
   }
 
-  async function quickActivateSubscription(item: MemberSummary) {
+  async function quickActivateSubscription(item: MemberCard) {
     if (busyMemberId || item.has_subscription || item.disabled) return;
     setBusyMemberId(item.id);
     try {
@@ -326,7 +313,7 @@ export default function MembersWorkbenchPage() {
     }
   }
 
-  const counts = list.counts ?? { all: 0, healthy: 0, attention: 0, quota: 0, inactive: 0 };
+  const counts = list.data?.counts ?? { all: 0, healthy: 0, attention: 0, quota: 0, inactive: 0 };
   const lenses: LensItem<LensKey>[] = [
     { key: 'all', label: '全部订阅用户', count: counts.all },
     { key: 'healthy', label: '正常分发', count: counts.healthy, dotClass: 'bg-success' },
@@ -385,7 +372,7 @@ export default function MembersWorkbenchPage() {
       <LensStrip
         items={lenses}
         activeKey={lens}
-        loaded={list.loaded}
+        loaded={loaded}
         label="按订阅与额度状态筛选用户"
         onChange={setLens}
       />
@@ -408,7 +395,7 @@ export default function MembersWorkbenchPage() {
             <Button
               type="button"
               variant={batchMode ? 'primary' : 'secondary'}
-              disabled={!list.loaded || rows.length === 0}
+              disabled={!verified || rows.length === 0}
               onClick={() => {
                 setBatchMode((prev) => {
                   if (prev) setBatchSelectedIds([]);
@@ -552,13 +539,13 @@ export default function MembersWorkbenchPage() {
       </div>
 
       {/* Main Card Grid */}
-      {!list.loaded && list.loading ? (
+      {!loaded && list.loading ? (
         <CardGridSkeleton count={6} cols="3col" label="正在读取订阅用户" />
-      ) : !list.loaded ? (
+      ) : !loaded ? (
         <div className="v-card">
           <EmptyStates headingLevel={3} compact variant="unknown" title="订阅用户尚未读取" />
         </div>
-      ) : rows.length === 0 && !list.hasPrevious && !list.hasNext ? (
+      ) : rows.length === 0 && urlPage.pageIndex === 1 && !list.data?.total ? (
         <div className="v-card">
           <EmptyStates
             headingLevel={3}
@@ -585,7 +572,7 @@ export default function MembersWorkbenchPage() {
             className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
             aria-busy={list.loading}
           >
-            {rows.map((item) => {
+            {rows.map((item, index) => {
               const badgeInfo = memberStatusBadge(item);
               const memberTags = item.tags ?? [];
               const visibleTags = memberTags.slice(0, 3);
@@ -602,7 +589,7 @@ export default function MembersWorkbenchPage() {
                   data-card="member"
                   onClick={(event) => {
                     if (shouldHandleCardClick(event)) {
-                      if (batchMode) {
+                      if (batchMode && verified) {
                         setBatchSelectedIds((prev) =>
                           prev.includes(item.id)
                             ? prev.filter((id) => id !== item.id)
@@ -628,6 +615,7 @@ export default function MembersWorkbenchPage() {
                             <Checkbox
                               aria-label={`选择用户 ${item.username}`}
                               checked={selectedBatch}
+                              disabled={!verified}
                               onCheckedChange={(checked) =>
                                 setBatchSelectedIds((prev) =>
                                   checked === true
@@ -650,7 +638,9 @@ export default function MembersWorkbenchPage() {
                             {item.username}
                           </button>
                           <p className="mt-0.5 truncate text-(length:--text-xs) text-text-secondary">
-                            {item.email || '未填写邮箱'}
+                            {list.current
+                              ? list.current.items[index]?.email || '未填写邮箱'
+                              : '邮箱待同步'}
                           </p>
                         </div>
                       </div>
@@ -683,21 +673,17 @@ export default function MembersWorkbenchPage() {
                           +{overflowTagCount}
                         </span>
                       )}
-                      <MemberTagPopover
-                        session={session}
-                        memberId={item.id}
-                        memberName={item.username}
-                        memberTags={memberTags}
-                        allTags={allTags}
-                        onUpdated={(detail) => {
-                          list.updateItems((prev) =>
-                            prev.map((row) =>
-                              row.id === detail.id ? { ...row, tags: detail.tags } : row,
-                            ),
-                          );
-                        }}
-                        onCatalogChanged={() => void tagCatalog.refresh()}
-                      />
+                      {verified && (
+                        <MemberTagPopover
+                          session={session}
+                          memberId={item.id}
+                          memberName={item.username}
+                          memberTags={memberTags}
+                          allTags={allTags}
+                          onUpdated={list.refresh}
+                          onCatalogChanged={() => void tagCatalog.refresh()}
+                        />
+                      )}
                     </div>
 
                     {/* Quota Block */}
@@ -754,7 +740,7 @@ export default function MembersWorkbenchPage() {
                             size="sm"
                             variant="ghost"
                             loading={isItemBusy}
-                            disabled={busyMemberId !== null}
+                            disabled={!verified || busyMemberId !== null}
                             aria-label={`复制 ${item.username} 的个人订阅链接`}
                             onClick={() => void quickCopyLink(item)}
                           >
@@ -765,6 +751,7 @@ export default function MembersWorkbenchPage() {
                             type="button"
                             size="sm"
                             variant="ghost"
+                            disabled={!verified}
                             aria-label={`查看 ${item.username} 的订阅二维码`}
                             onClick={() => setQrMember({ id: item.id, username: item.username })}
                           >
@@ -777,7 +764,7 @@ export default function MembersWorkbenchPage() {
                           size="sm"
                           variant="secondary"
                           loading={isItemBusy}
-                          disabled={busyMemberId !== null}
+                          disabled={!verified || busyMemberId !== null}
                           onClick={() => void quickActivateSubscription(item)}
                         >
                           <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -800,23 +787,23 @@ export default function MembersWorkbenchPage() {
             })}
           </div>
 
-          {list.loaded && (
+          {loaded && (
             <div className="pt-1">
               <Pagination
                 label="订阅用户分页"
-                page={list.page}
-                total={list.total}
+                page={urlPage.pageIndex}
+                total={list.data?.total ?? 0}
                 busy={list.loading}
-                onPageChange={list.goToPage}
-                pageSize={list.pageSize}
-                onPageSizeChange={list.changePageSize}
+                onPageChange={(page) => urlPage.write(page)}
+                pageSize={urlPage.pageSize}
+                onPageSizeChange={(size) => urlPage.write(1, size)}
               />
             </div>
           )}
         </section>
       )}
 
-      {batchMode && (
+      {batchMode && verified && (
         <BatchMemberTagBar
           session={session}
           selectedMembers={visibleSelectedMembers}

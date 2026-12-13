@@ -50,6 +50,14 @@ export function onApiWrite(listener: (path: string) => void) {
   };
 }
 
+const denials = new Set<() => void>();
+export function onApiDenied(listener: () => void) {
+  denials.add(listener);
+  return () => {
+    denials.delete(listener);
+  };
+}
+
 let transport: ApiTransport | undefined;
 export function installApiTransport(next: ApiTransport) {
   transport = next;
@@ -125,29 +133,30 @@ export async function apiRequest<T>(
     }
     return result as T;
   }
+  // A late completion from an old layout cannot invalidate its successor.
+  const observers = credentials === 'omit' ? [] : [...denials];
+  const mutations = method === 'GET' || credentials === 'omit' ? [] : [...writes];
   function notifyWrite() {
-    if (method !== 'GET' && credentials !== 'omit') {
-      for (const listener of writes) listener(path);
-    }
+    for (const listener of mutations) if (writes.has(listener)) listener(path);
   }
-  const operation = browserOperation(method, path);
-  if (transport && operation && credentials !== 'omit') {
-    const result = await transport(
-      operation.method,
-      {
-        id: operation.id,
-        ...(operation.node_id ? { node_id: operation.node_id } : {}),
-        ...(operation.task ? { task: operation.task } : {}),
-        query: Object.fromEntries(searchParams),
-        body: json,
-      },
-      { signal, timeoutMs },
-    );
-    notifyWrite();
-    return responseType === 'void' ? undefined : checked(result);
-  }
-
   try {
+    const operation = browserOperation(method, path);
+    if (transport && operation && credentials !== 'omit') {
+      const result = await transport(
+        operation.method,
+        {
+          id: operation.id,
+          ...(operation.node_id ? { node_id: operation.node_id } : {}),
+          ...(operation.task ? { task: operation.task } : {}),
+          query: Object.fromEntries(searchParams),
+          body: json,
+        },
+        { signal, timeoutMs },
+      );
+      notifyWrite();
+      return responseType === 'void' ? undefined : checked(result);
+    }
+
     const response = client(new URL(`/api/v1${path}`, location.origin), {
       method,
       json,
@@ -167,6 +176,14 @@ export async function apiRequest<T>(
     if (responseType === 'void') return;
     return checked(await response.json<T>());
   } catch (error) {
+    const status = isHTTPError(error)
+      ? error.response.status
+      : error instanceof ApiError
+        ? error.status
+        : undefined;
+    if (status === 401 || status === 403) {
+      for (const listener of observers) if (denials.has(listener)) listener();
+    }
     // A cancelled route is not a network failure. Preserve the caller's reason.
     if (signal?.aborted) throw signal.reason;
     if (isHTTPError(error)) {

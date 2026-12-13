@@ -1,58 +1,36 @@
-import { useCallback, useEffect, useId, useState } from 'react';
-import {
-  listMembers,
-  type MemberCategory,
-  type MemberCounts,
-  type MemberTagFilter,
-} from '@/api/members';
+import { useCallback, useEffect, useId } from 'react';
+import { listMembers, type MemberCategory, type MemberTagFilter } from '@/api/members';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { usePageList } from './use-page-list';
+import { useSessionSnapshots } from './session-snapshots-context';
+import { useSnapshotRead } from './use-snapshot';
 import type { UrlPage } from './use-url-page';
 
 export function useMemberList(
   enabled: boolean,
   query: string,
   status: MemberCategory | 'all',
-  tagFilter?: MemberTagFilter,
-  urlPage?: UrlPage,
+  tagFilter: MemberTagFilter,
+  { pageIndex, pageSize }: Pick<UrlPage, 'pageIndex' | 'pageSize'>,
 ) {
-  const [localQuery, setLocalQuery] = useState(query.trim());
-  const search = urlPage ? query.trim() : localQuery;
-  const pending = search !== query.trim();
-  useEffect(() => {
-    if (!pending) return;
-    const timeout = window.setTimeout(() => setLocalQuery(query.trim()), 200);
-    return () => window.clearTimeout(timeout);
-  }, [pending, query]);
-  const [counts, setCounts] = useState<MemberCounts>();
+  const search = query.trim();
   const errorId = useId();
   const { toast, dismiss } = useToastStack();
-
-  const untagged = tagFilter?.untagged ?? false;
-  const tagMode = tagFilter?.tagMode ?? 'any';
-  const tagIdsCsv = (tagFilter?.tagIds ?? []).filter(Boolean).join(',');
-
-  const fetchPage = useCallback(
-    async (pageIndex: number, signal: AbortSignal, limit: number) => {
-      const parsedFilter: MemberTagFilter | undefined = untagged
-        ? { untagged: true }
-        : tagIdsCsv
-          ? { tagIds: tagIdsCsv.split(','), tagMode }
-          : undefined;
-      const page = await listMembers(search, status, pageIndex, limit, signal, parsedFilter);
-      if (!signal.aborted) setCounts(page.counts);
-      return page;
-    },
-    [search, status, tagIdsCsv, tagMode, untagged],
+  const tags = tagFilter.untagged ? [] : (tagFilter.tagIds ?? []);
+  const key = JSON.stringify([
+    search,
+    status,
+    tags,
+    tags.length ? tagFilter.tagMode : undefined,
+    !!tagFilter.untagged,
+    pageIndex,
+    pageSize,
+  ]);
+  const read = useCallback(
+    (signal: AbortSignal) => listMembers(search, status, pageIndex, pageSize, signal, tagFilter),
+    [search, status, tagFilter, pageIndex, pageSize],
   );
-  const page = usePageList({
-    enabled,
-    fetchPage,
-    defaultPageSize: 20,
-    errorMessage: '请重试读取订阅用户。',
-    urlPage,
-  });
-  const { error, retry } = page;
+  const page = useSnapshotRead(useSessionSnapshots().members, enabled ? key : null, read);
+  const { error, refresh } = page;
 
   useEffect(() => {
     if (!enabled || !error) return;
@@ -61,10 +39,9 @@ export function useMemberList(
       type: 'error',
       title: '未能读取订阅用户',
       description: error,
-      action: { label: '重新加载', onClick: retry },
+      action: { label: '重新加载', onClick: refresh },
     });
     return () => dismiss(errorId);
-  }, [dismiss, enabled, error, errorId, retry, toast]);
-
-  return { ...page, counts, loading: page.loading || pending };
+  }, [dismiss, enabled, error, errorId, refresh, toast]);
+  return page;
 }

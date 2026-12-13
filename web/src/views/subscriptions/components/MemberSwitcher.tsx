@@ -1,7 +1,7 @@
 import { Check, ChevronDown, CornerDownLeft, Loader2 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import { getMember, listMembers, type MemberDetail, type MemberSummary } from '@/api/members';
+import type { MemberDetail, MemberSummary } from '@/api/members';
 import type { BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
@@ -9,14 +9,14 @@ import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { useMemberList } from '@/hooks/use-member-list';
 import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
 import { memberStatusBadge, memberTagPillClass } from './member-tag-meta';
 
-interface CachedMemberSnapshot {
-  items: MemberSummary[];
-  hasMore: boolean;
-  totalAll: number;
-}
+type SwitcherMember = Pick<MemberSummary, 'id' | 'username' | 'tags'> &
+  Parameters<typeof memberStatusBadge>[0] &
+  Partial<Pick<MemberSummary, 'email'>>;
+const noTags = {};
 
 function CategoryDot({ category, disabled }: { category?: string; disabled?: boolean }) {
   const cls = disabled
@@ -52,7 +52,7 @@ export function nextActiveIndex(current: number, total: number, delta: 1 | -1): 
 }
 
 export function resolveInitialActiveIndex(
-  items: MemberSummary[],
+  items: SwitcherMember[],
   currentMemberId?: string,
 ): number {
   if (items.length === 0) return -1;
@@ -65,7 +65,7 @@ export function resolveInitialActiveIndex(
 
 export interface MemberSwitcherListProps {
   listboxId: string;
-  members: MemberSummary[] | null;
+  members: SwitcherMember[] | null;
   currentMemberId?: string;
   query: string;
   debouncedQuery: string;
@@ -75,7 +75,7 @@ export interface MemberSwitcherListProps {
   activeIndex: number;
   switchingId: string | null;
   onActiveIndexChange: (index: number) => void;
-  onSelect: (item: MemberSummary) => void;
+  onSelect: (item: SwitcherMember) => void;
   onRetry: () => void;
   onClearSearch: () => void;
   onListKeyDown?: (event: KeyboardEvent<HTMLDivElement>) => void;
@@ -311,18 +311,14 @@ export default function MemberSwitcher({
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [debounced, setDebounced] = useState('');
-  const [revision, setRevision] = useState(0);
-  const [members, setMembers] = useState<MemberSummary[] | null>(null);
-  const [hasMore, setHasMore] = useState(false);
-  const [totalAll, setTotalAll] = useState<number | null>(null);
-  const [loading, setLoading] = useState(false);
+  const list = useMemberList(open, debounced, 'all', noTags, { pageIndex: 1, pageSize: 50 });
+  const members = list.current?.items ?? list.data?.items ?? null;
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
 
   const switchingRef = useRef<AbortController | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef(new Map<string, HTMLButtonElement>());
-  const cachedUnfilteredRef = useRef<CachedMemberSnapshot | null>(null);
   const userNavigatedRef = useRef(false);
 
   const { toast } = useToastStack();
@@ -336,85 +332,29 @@ export default function MemberSwitcher({
     if (trimmed === debounced) return;
     if (trimmed === '') {
       setDebounced('');
-      const cached = cachedUnfilteredRef.current;
-      if (cached) {
-        setMembers(cached.items);
-        setHasMore(cached.hasMore);
-        setTotalAll(cached.totalAll);
-        userNavigatedRef.current = false;
-        setActiveIndex(resolveInitialActiveIndex(cached.items, member?.id));
-      }
+      userNavigatedRef.current = false;
       return;
     }
     const timer = window.setTimeout(() => setDebounced(trimmed), 180);
     return () => window.clearTimeout(timer);
-  }, [debounced, member?.id, query]);
+  }, [debounced, query]);
 
   useEffect(() => {
-    if (!open) return;
-    void revision;
-    const controller = new AbortController();
-    setLoading(true);
-    listMembers(debounced, 'all', 1, 50, controller.signal)
-      .then((res) => {
-        if (controller.signal.aborted) return;
-        const nextHasMore = res.total > res.items.length;
-        const nextTotalAll = res.total;
-        setMembers(res.items);
-        setHasMore(nextHasMore);
-        setTotalAll(nextTotalAll);
-        if (debounced === '') {
-          cachedUnfilteredRef.current = {
-            items: res.items,
-            hasMore: nextHasMore,
-            totalAll: nextTotalAll,
-          };
-        }
-        setActiveIndex((previous) => {
-          if (!userNavigatedRef.current) {
-            return resolveInitialActiveIndex(res.items, member?.id);
-          }
-          if (res.items.length === 0) return -1;
-          return Math.min(Math.max(previous, 0), res.items.length - 1);
-        });
-      })
-      .catch((error: unknown) => {
-        if (controller.signal.aborted) return;
-        toast({
-          id: 'member-switcher-list',
-          type: 'error',
-          title: '未能读取订阅用户列表',
-          description: error instanceof Error ? error.message : '请重新读取列表。',
-          action: {
-            label: '重试',
-            onClick: () => setRevision((v) => v + 1),
-          },
-        });
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [debounced, member?.id, open, revision, toast]);
+    if (!members) return;
+    setActiveIndex((previous) => {
+      if (!userNavigatedRef.current) return resolveInitialActiveIndex(members, member?.id);
+      return Math.min(Math.max(previous, 0), members.length - 1);
+    });
+  }, [member?.id, members]);
 
   function handleOpenChange(next: boolean) {
     setOpen(next);
-    if (next) {
-      userNavigatedRef.current = false;
-      const cached = cachedUnfilteredRef.current;
-      if (cached) {
-        setMembers(cached.items);
-        setHasMore(cached.hasMore);
-        setTotalAll(cached.totalAll);
-        setActiveIndex(resolveInitialActiveIndex(cached.items, member?.id));
-      }
-      return;
-    }
+    userNavigatedRef.current = false;
+    if (next) return;
     switchingRef.current?.abort();
     setQuery('');
     setDebounced('');
     setActiveIndex(-1);
-    userNavigatedRef.current = false;
   }
 
   function registerOptionRef(id: string, node: HTMLButtonElement | null) {
@@ -440,13 +380,11 @@ export default function MemberSwitcher({
     switchingRef.current = controller;
     setSwitchingId(id);
     try {
-      const nextMember = await getMember(id, controller.signal);
-      if (controller.signal.aborted) return;
       await navigate(`/subscriptions/members/${encodeURIComponent(id)}${search}`, {
-        state: { initialMember: nextMember, listReturn: state?.listReturn },
+        state: { listReturn: state?.listReturn },
         preventScrollReset: true,
       });
-      setOpen(false);
+      handleOpenChange(false);
     } catch (error) {
       if (!controller.signal.aborted) {
         toast({
@@ -464,10 +402,10 @@ export default function MemberSwitcher({
     }
   }
 
-  function selectMember(item: MemberSummary) {
+  function selectMember(item: SwitcherMember) {
     if (switchingId !== null) return;
     if (item.id === member?.id) {
-      setOpen(false);
+      handleOpenChange(false);
       return;
     }
     void switchToMember(item.id);
@@ -584,9 +522,9 @@ export default function MemberSwitcher({
             currentMemberId={member?.id}
             query={query}
             debouncedQuery={debounced}
-            loading={loading}
-            hasMore={hasMore}
-            totalAll={totalAll}
+            loading={list.loading}
+            hasMore={!!list.data && list.data.total > list.data.items.length}
+            totalAll={list.data?.total ?? null}
             activeIndex={activeIndex}
             switchingId={switchingId}
             onActiveIndexChange={(index) => {
@@ -594,7 +532,7 @@ export default function MemberSwitcher({
               setActiveIndex(index);
             }}
             onSelect={selectMember}
-            onRetry={() => setRevision((v) => v + 1)}
+            onRetry={list.refresh}
             onClearSearch={() => {
               userNavigatedRef.current = false;
               setQuery('');

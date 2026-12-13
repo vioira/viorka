@@ -1,12 +1,8 @@
 import { useEffect, useState } from 'react';
-import {
-  parseTaskPage,
-  parseTaskSummary,
-  type TaskPage,
-  type TaskQueryFilters,
-  type TaskSummary,
-} from '@/api/tasks';
+import { parseTaskPage, parseTaskSummary, type TaskQueryFilters } from '@/api/tasks';
+import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
 import { useBrowserView } from '@/hooks/use-browser-view';
+import { useSnapshot } from '@/hooks/use-snapshot';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 const validID = /^[A-Za-z0-9_-]{1,128}$/;
@@ -30,42 +26,57 @@ export function useTasks(
   pageIndex: number,
   pageSize: number,
   filters: TaskQueryFilters,
+  windowName?: string,
 ) {
   const [revision, setRevision] = useState(0);
-  const [page, setPage] = useState<TaskPage | null>(null);
-  const [summary, setSummary] = useState<TaskSummary | null>(null);
+  const cache = useSessionSnapshots();
   const [, report] = useToastFeedback('error', 'task-filter');
   const error = taskFilterError(filters);
+  const params = {
+    state,
+    pageIndex,
+    pageSize,
+    node: filters.node_id || undefined,
+    operation: filters.operation || undefined,
+    query: filters.q || undefined,
+    since: filters.since || undefined,
+    until: filters.until || undefined,
+  };
+  const key = JSON.stringify({ ...params, since: windowName ?? params.since });
+  const page = useSnapshot(cache.tasks, error ? null : key);
+  const summary = useSnapshot(cache.summary, 'all');
+  const revoked = page.revoked || summary.revoked;
   useEffect(() => {
-    report(error);
-  }, [error, report]);
+    report(error || (revoked ? '任务访问权限已变化，请刷新任务。' : ''));
+  }, [error, report, revoked]);
 
   const list = useBrowserView(
     'task_page',
-    error
-      ? null
-      : {
-          state,
-          pageIndex,
-          pageSize,
-          ...(filters.node_id ? { node: filters.node_id } : {}),
-          ...(filters.operation ? { operation: filters.operation } : {}),
-          ...(filters.q ? { query: filters.q } : {}),
-          ...(filters.since ? { since: filters.since } : {}),
-          ...(filters.until ? { until: filters.until } : {}),
-        },
-    revision,
+    error || revoked ? null : params,
+    `${revision}/${page.version}`,
     parseTaskPage,
-    setPage,
+    page.accept,
+    true,
   );
-  const stats = useBrowserView('task_summary', {}, revision, parseTaskSummary, setSummary);
+  const stats = useBrowserView(
+    'task_summary',
+    revoked ? null : {},
+    `${revision}/${summary.version}`,
+    parseTaskSummary,
+    summary.accept,
+    true,
+  );
   return {
-    page,
-    summary,
-    summaryStale: stats.failed,
+    page: page.current ?? page.data ?? null,
+    summary: summary.data ?? null,
+    summaryStale: stats.failed || revoked,
     loading: !error && list.loading,
-    pageFailed: Boolean(error) || list.failed,
-    stale: Boolean(error) || list.failed || stats.failed,
-    refresh: () => setRevision((n) => n + 1),
+    pageFailed: Boolean(error) || list.failed || revoked,
+    stale: Boolean(error) || list.failed || stats.failed || revoked,
+    refresh: () => {
+      page.resume();
+      summary.resume();
+      setRevision((n) => n + 1);
+    },
   };
 }

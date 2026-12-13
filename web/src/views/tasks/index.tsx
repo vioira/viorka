@@ -127,7 +127,7 @@ export default function TasksPage() {
     urlState !== 'all' ||
     Boolean(urlNode || urlOp || urlWindow !== 'all' || urlQ.trim() || searchInput.trim());
 
-  const tasks = useTasks(urlState, pageIndex, pageSize, filters);
+  const tasks = useTasks(urlState, pageIndex, pageSize, filters, urlWindow);
 
   function updateQueryParam(key: 'node' | 'op', value: string) {
     write(1, pageSize, { [key]: value === 'all' ? null : value });

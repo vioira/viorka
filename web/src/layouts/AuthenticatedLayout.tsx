@@ -4,8 +4,8 @@ import { logout } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { getSettings, type SettingsResponse } from '@/api/settings';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { NodeSnapshotsProvider } from '@/hooks/node-snapshots-context';
 import { RealtimeProvider, useServerEvent } from '@/hooks/realtime';
+import { SessionSnapshotsProvider } from '@/hooks/session-snapshots-context';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import PanelLayout from '@/layouts/PanelLayout';
 import { clearRecentVisits, recentVisitOwner } from '@/layouts/recent-visits';
@@ -119,7 +119,7 @@ export default function AuthenticatedLayout() {
       enabled={panelSettings?.settings.realtime_updates ?? (settingsError ? false : null)}
     >
       <AgentUpdateNotifications />
-      <NodeSnapshotsProvider>
+      <SessionSnapshotsProvider>
         <PanelLayout
           session={session}
           panelName={panelSettings?.settings.panel_name}
@@ -131,7 +131,7 @@ export default function AuthenticatedLayout() {
         >
           <Outlet context={outletContext} />
         </PanelLayout>
-      </NodeSnapshotsProvider>
+      </SessionSnapshotsProvider>
     </RealtimeProvider>
   );
 }

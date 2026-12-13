@@ -9,7 +9,7 @@ import { memberTagPillClass } from './member-tag-meta';
 
 interface Props {
   session: Session;
-  selectedMembers: MemberSummary[];
+  selectedMembers: Pick<MemberSummary, 'id' | 'tags'>[];
   visibleCount: number;
   allTags: MemberTag[];
   onSelectAllVisible: () => void;

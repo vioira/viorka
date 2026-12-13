@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import type { EngineSummary } from '@/api/engines';
 import {
@@ -12,6 +12,10 @@ import {
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 
+import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
+import { useListChanges } from '@/hooks/use-list-changes';
+import { useSnapshotRead } from '@/hooks/use-snapshot';
+
 export {
   endpointText,
   localTime,
@@ -24,7 +28,6 @@ function useRelayRead<T>(
   load: (signal: AbortSignal) => Promise<T>,
   enabled: boolean,
   title: string,
-  onInvalidate?: () => void,
 ) {
   const [data, setData] = useState<T | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +68,6 @@ function useRelayRead<T>(
           req.current?.abort();
           setData(null);
           setBusy(false);
-          onInvalidate?.();
         }
         return;
       }
@@ -79,7 +81,6 @@ function useRelayRead<T>(
         (event.type === 'change' && ['engines', 'recovery'].includes(event.change.kind))
       ) {
         if (event.type === 'ready') {
-          onInvalidate?.();
           setData(null);
         }
         void reload();
@@ -104,7 +105,35 @@ function useRelayRead<T>(
 export function useRelays(query: RelayQuery, enabled = true, onInvalidate?: () => void) {
   const key = JSON.stringify(query);
   const read = useCallback((signal: AbortSignal) => listRelays(JSON.parse(key), signal), [key]);
-  return useRelayRead(read, enabled, '未能读取中转线路', onInvalidate);
+  const cache = useSessionSnapshots().relays;
+  const { data, current, refresh, loading, error, access, revoked } = useSnapshotRead(
+    cache,
+    enabled ? key : null,
+    read,
+  );
+  const { connected } = useRealtimeConnection();
+  useListChanges(refresh, enabled && !revoked);
+  const invalidate = useEffectEvent(() => onInvalidate?.());
+  useEffect(() => {
+    void access;
+    void connected;
+    if (enabled) invalidate();
+  }, [enabled, access, connected]);
+  const { toast, dismiss } = useToastStack();
+  useEffect(() => {
+    if (!error) return;
+    const id = 'relay-list';
+    toast({
+      id,
+      type: 'error',
+      title: '未能读取中转线路',
+      description: error,
+      action: { label: '重新加载', onClick: refresh },
+    });
+    return () => dismiss(id);
+  }, [error, refresh, toast, dismiss]);
+  const verified = connected && !!current;
+  return { data: (verified ? current : data) ?? null, verified, busy: loading, reload: refresh };
 }
 
 export function useNodeRelays(engines: EngineSummary[] | null, visible: boolean) {

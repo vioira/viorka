@@ -1,5 +1,5 @@
 import { Copy, Eye, ListFilter, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { copyOutbound, deleteOutbound, listOutbounds, type Outbound } from '@/api/outbounds';
@@ -15,9 +15,10 @@ import EmptyStates from '@/components/empty-states';
 import { FilterSearch } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
+import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
 import { useOpenListItem } from '@/hooks/use-list-return';
-import { usePageList } from '@/hooks/use-page-list';
 import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useSnapshotPage } from '@/hooks/use-snapshot';
 import { useUrlPage } from '@/hooks/use-url-page';
 
 import OutboundInspectorDrawer, {
@@ -26,17 +27,6 @@ import OutboundInspectorDrawer, {
 } from './components/OutboundInspectorDrawer';
 
 type ProtocolFilter = 'all' | Outbound['config']['type'];
-
-type OutboundRow = {
-  id: string;
-  outbound: Outbound;
-  name: string;
-  type: Outbound['config']['type'];
-  protocol: string;
-  server: string;
-  credentials: string;
-  references: number;
-};
 
 export default function OutboundConfigsPage() {
   const dialogFormId = useId();
@@ -63,20 +53,16 @@ export default function OutboundConfigsPage() {
   const focus = useRef<HTMLElement | null>(null);
   const urlPage = useUrlPage(50);
 
-  const fetchPage = useCallback(
-    async (pageIndex: number, signal: AbortSignal, limit: number) =>
-      listOutbounds(pageIndex, signal, limit),
-    [],
-  );
-  const list = usePageList({
-    enabled: true,
-    defaultPageSize: 50,
-    fetchPage,
-    errorMessage: '请刷新列表重试。',
-    urlPage,
-  });
-  const { loading, refresh: load } = list;
-  const items = list.loaded ? list.items : null;
+  const list = useSnapshotPage(useSessionSnapshots().outbounds, '', urlPage, listOutbounds);
+  const { loading, refresh: load, current } = list;
+  const items = list.data?.items ?? null;
+  useEffect(() => {
+    if (!current) {
+      setInspecting(null);
+      setDeleting(null);
+      setCopying(null);
+    }
+  }, [current]);
   useEffect(() => {
     if (list.error)
       toast({
@@ -84,10 +70,10 @@ export default function OutboundConfigsPage() {
         type: 'error',
         title: '未能读取出口配置',
         description: list.error,
-        action: { label: '重新加载', onClick: list.retry },
+        action: { label: '重新加载', onClick: load },
       });
     else dismiss('outbounds-load');
-  }, [list.error, list.retry, toast, dismiss]);
+  }, [list.error, load, toast, dismiss]);
 
   async function remove() {
     if (!deleting || busy) return;
@@ -96,7 +82,7 @@ export default function OutboundConfigsPage() {
       await deleteOutbound(deleting, session);
       setDeleting(null);
       toast({ type: 'success', title: '出口已删除' });
-      await load(true);
+      urlPage.write(1);
     } catch (error) {
       toast({
         id: 'outbound-delete',
@@ -110,29 +96,28 @@ export default function OutboundConfigsPage() {
   }
 
   function openEdit(item: Outbound) {
-    void openItem(`/proxy/outbounds/${encodeURIComponent(item.id)}/edit`, {
-      state: { initialOutbound: item },
-    });
+    void openItem(`/proxy/outbounds/${encodeURIComponent(item.id)}/edit`);
   }
 
-  function openInspector(item: Outbound) {
+  function openInspector(item?: Outbound) {
+    if (!item) return;
     focus.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setInspecting(item);
   }
 
-  const allRows = useMemo<OutboundRow[]>(
+  const allRows = useMemo(
     () =>
-      (items ?? []).map((item) => ({
+      (items ?? []).map((item, index) => ({
         id: item.id,
-        outbound: item,
+        detail: current?.items[index],
         name: item.config.name,
         type: item.config.type,
         protocol: outboundProtocolLabel(item.config),
         server: `${item.config.server}:${item.config.server_port}`,
-        credentials: outboundCredentialStatus(item),
+        credentials: outboundCredentialStatus(item, item.hasUsername),
         references: item.references,
       })),
-    [items],
+    [items, current],
   );
 
   const search = query.trim().toLocaleLowerCase();
@@ -236,7 +221,7 @@ export default function OutboundConfigsPage() {
                 key={row.id}
                 data-card="outbound"
                 onClick={(event) => {
-                  if (shouldHandleCardClick(event)) openInspector(row.outbound);
+                  if (shouldHandleCardClick(event)) openInspector(row.detail);
                 }}
                 className="flex min-w-0 cursor-pointer flex-col justify-between space-y-3 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 transition-colors hover:border-border-strong hover:bg-surface-muted/30"
               >
@@ -245,7 +230,8 @@ export default function OutboundConfigsPage() {
                     <button
                       type="button"
                       data-card-interactive="1"
-                      onClick={() => openInspector(row.outbound)}
+                      disabled={!row.detail}
+                      onClick={() => openInspector(row.detail)}
                       className="text-left text-(length:--text-sm) font-medium text-foreground hover:text-accent hover:underline wrap-anywhere"
                     >
                       {row.name}
@@ -266,11 +252,13 @@ export default function OutboundConfigsPage() {
                       <span className="truncate font-mono font-medium text-foreground tabular-nums">
                         {row.server}
                       </span>
-                      <EndpointCopyButton
-                        value={row.server}
-                        label="出口服务器地址"
-                        ariaLabel={`复制 ${row.name} 的目标服务器地址`}
-                      />
+                      {current && (
+                        <EndpointCopyButton
+                          value={row.server}
+                          label="出口服务器地址"
+                          ariaLabel={`复制 ${row.name} 的目标服务器地址`}
+                        />
+                      )}
                     </div>
                     <p className="text-text-secondary">{row.credentials}</p>
                   </div>
@@ -294,8 +282,8 @@ export default function OutboundConfigsPage() {
                     size="sm"
                     variant="secondary"
                     data-card-interactive="1"
-                    disabled={!canManage}
-                    onClick={() => openEdit(row.outbound)}
+                    disabled={!canManage || !row.detail}
+                    onClick={() => row.detail && openEdit(row.detail)}
                   >
                     <Pencil size={14} strokeWidth={1.75} aria-hidden="true" />
                     编辑
@@ -304,9 +292,10 @@ export default function OutboundConfigsPage() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      disabled={!row.detail}
                       onClick={(event) => {
                         focus.current = event.currentTarget;
-                        setInspecting(row.outbound);
+                        if (row.detail) setInspecting(row.detail);
                       }}
                     >
                       <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -318,10 +307,11 @@ export default function OutboundConfigsPage() {
                         {
                           label: '复制出口',
                           icon: <Copy size={16} strokeWidth={1.75} aria-hidden="true" />,
-                          disabled: !canManage,
+                          disabled: !row.detail || !canManage,
                           onSelect: () => {
+                            if (!row.detail) return;
                             setCopyName(`${row.name.slice(0, 110)} 副本`);
-                            setCopying(row.outbound);
+                            setCopying(row.detail);
                           },
                         },
                         {
@@ -329,8 +319,10 @@ export default function OutboundConfigsPage() {
                           icon: <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />,
                           destructive: true,
                           separatorBefore: true,
-                          disabled: !canManage || row.references > 0,
-                          onSelect: () => setDeleting(row.outbound),
+                          disabled: !row.detail || !canManage || row.references > 0,
+                          onSelect: () => {
+                            if (row.detail) setDeleting(row.detail);
+                          },
                         },
                       ]}
                     />
@@ -406,7 +398,7 @@ export default function OutboundConfigsPage() {
                 await copyOutbound(copying, copyName, session);
                 setCopying(null);
                 toast({ type: 'success', title: '出口已复制' });
-                await load(true);
+                urlPage.write(1);
               } catch (error) {
                 toast({
                   id: 'outbound-copy',

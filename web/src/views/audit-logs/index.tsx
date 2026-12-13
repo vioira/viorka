@@ -1,7 +1,7 @@
 import { Download, Eye, X } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
-import { type AuditQueryFilters, type AuditRecord, listAuditLogs } from '@/api/audit';
+import { listAuditLogs } from '@/api/audit';
 import type { Session } from '@/api/auth';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
@@ -12,7 +12,9 @@ import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
+import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
 import { patchQuery, useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choice';
+import { useSnapshotRead } from '@/hooks/use-snapshot';
 import { useUrlPage } from '@/hooks/use-url-page';
 import AuditTable from './components/AuditTable';
 import { auditCsv } from './export';
@@ -107,13 +109,6 @@ export default function AuditLogsPage() {
     [urlWindow, windowAnchor],
   );
 
-  const [records, setRecords] = useState<AuditRecord[]>([]);
-  const [total, setTotal] = useState(0);
-  const [loading, setLoading] = useState(true);
-  const [loaded, setLoaded] = useState(false);
-  const [error, setError] = useState('');
-  const [revision, setRevision] = useState(0);
-
   const cleanActor = urlActor.trim();
   const cleanQ = urlQ.trim();
   const hasAnyFilter =
@@ -128,39 +123,7 @@ export default function AuditLogsPage() {
         searchInput.trim(),
     );
 
-  useEffect(() => {
-    void revision;
-    if (!admin) {
-      setLoading(false);
-      return;
-    }
-    const controller = new AbortController();
-    setLoading(true);
-    setError('');
-    const filters: AuditQueryFilters = {
-      actor: cleanActor,
-      action: urlAction,
-      resource_type: urlResource,
-      q: cleanQ,
-      since,
-    };
-    listAuditLogs(urlKind, pageIndex, controller.signal, pageSize, filters)
-      .then((result) => {
-        if (controller.signal.aborted) return;
-        setRecords(result.items);
-        setTotal(result.total);
-        setLoaded(true);
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted)
-          setError(e instanceof Error ? e.message : '无法读取审计日志，请重试。');
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setLoading(false);
-      });
-    return () => controller.abort();
-  }, [
-    admin,
+  const key = JSON.stringify([
     urlKind,
     pageIndex,
     pageSize,
@@ -168,12 +131,32 @@ export default function AuditLogsPage() {
     urlAction,
     urlResource,
     cleanQ,
-    since,
-    revision,
+    urlWindow,
   ]);
+  const read = useCallback(
+    (signal: AbortSignal) =>
+      listAuditLogs(urlKind, pageIndex, signal, pageSize, {
+        actor: cleanActor,
+        action: urlAction,
+        resource_type: urlResource,
+        q: cleanQ,
+        since,
+      }),
+    [urlKind, pageIndex, pageSize, cleanActor, urlAction, urlResource, cleanQ, since],
+  );
+  const {
+    data,
+    current,
+    error,
+    loading,
+    refresh: retry,
+  } = useSnapshotRead(useSessionSnapshots().audit, admin ? key : null, read);
+  const loaded = !!data;
+  const records = data?.items ?? [];
+  const total = data?.total ?? 0;
   function refresh() {
     if (urlWindow !== 'all') setWindowAnchor(Date.now());
-    setRevision((n) => n + 1);
+    retry();
   }
   function updateSelectParam(key: 'action' | 'resource', value: string) {
     write(1, pageSize, { [key]: value === 'all' ? null : value });
@@ -270,7 +253,7 @@ export default function AuditLogsPage() {
             <Button
               variant="secondary"
               onClick={exportCsv}
-              disabled={!admin || loading || !!error || !loaded || !records.length}
+              disabled={!admin || loading || !!error || !current || !records.length}
             >
               <Download size={16} aria-hidden="true" />
               导出当前页 CSV
