@@ -71,7 +71,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"tcp_expanded", TestTCPHistoryExpandedTargets},
 		{"tcp_display", TestTCPProbeDisplaySelection},
 		{"probe_settings_cache", TestProbeSettingsCacheFollowsCommits},
-		{"default_tcp_probe_migration", TestDefaultTCPProbeMigration},
+		{"default_icmp_probe_migration", TestDefaultICMPProbeMigration},
 		{"probe_delivery", TestReserveProbeDelivery},
 		{"probe_delivery_migration", TestProbeDeliveryMigration},
 		{"probe_concurrency", TestProbeConcurrency},

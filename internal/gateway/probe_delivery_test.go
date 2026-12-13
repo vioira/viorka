@@ -108,7 +108,7 @@ func TestProbeConcurrencyDelivery(t *testing.T) {
 	connect := func(supported bool) *telemetrySession {
 		return &telemetrySession{
 			repo: store, ingress: ingress, node: node.ID, token: "session", generation: auth.Random(), expires: time.Now().Add(time.Minute),
-			tcpProbeSupported: true, tcpProbeSettingsSupported: true, tcpProbeConcurrency: supported,
+			tcpProbeSupported: true, tcpProbeSettingsSupported: true, icmpProbes: true, tcpProbeConcurrency: supported,
 		}
 	}
 	push := func(s *telemetrySession, revision, normal, low uint64, partial bool) {
@@ -134,8 +134,12 @@ func TestProbeConcurrencyDelivery(t *testing.T) {
 		}, initial); err != nil {
 			t.Fatal(err)
 		}
+		targets, names := []string{"icmp:a.example"}, []string{"A"}
+		if !s.icmpProbes {
+			targets, names = nil, nil
+		}
 		if got.Revision != revision || got.TcpProbe == nil || !got.TcpProbe.UseGlobal ||
-			!slices.Equal(got.TcpProbe.Targets, []string{"a.example:80"}) || !slices.Equal(got.TcpProbe.Names, []string{"A"}) ||
+			!slices.Equal(got.TcpProbe.Targets, targets) || !slices.Equal(got.TcpProbe.Names, names) ||
 			got.TcpProbe.Concurrency != normal || got.TcpProbe.LowResourceConcurrency != low {
 			t.Fatalf("unexpected revision %d or probe settings %+v", got.Revision, got.TcpProbe)
 		}
@@ -169,4 +173,10 @@ func TestProbeConcurrencyDelivery(t *testing.T) {
 	push(connect(false), 6, 0, 0, true)
 	push(connect(false), 6, 0, 0, true)
 	push(connect(true), 7, 12, 4, false)
+	// An Agent without ICMP support can acknowledge the empty subset, but
+	// must not report the desired probe configuration as fully applied.
+	noICMP := connect(true)
+	noICMP.icmpProbes = false
+	push(noICMP, 8, 12, 4, true)
+	push(connect(true), 9, 12, 4, false)
 }

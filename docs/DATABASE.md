@@ -29,7 +29,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - **SQLite**：`migrations/*.up.sql`，由 `0001_accounts` 开始按文件名顺序执行。
 - **PostgreSQL**：`migrations/postgres/*.up.sql`，由 `0000_functions` 开始按文件名顺序执行。
 - 两套 SQL 按相同的表组和依赖顺序定义建库基线。主键非空、外键、索引和种子数据随表定义。计量视图在依赖的订阅和共享授权表之后创建。
-- 此开发期基线从空 SQLite 文件或空 PostgreSQL schema 初始化。旧库和旧快照会因基线校验失败而被拒绝，应用不会自行重置数据。
+- 新库从空 SQLite 文件或空 PostgreSQL schema 初始化。已有数据库和备份快照的迁移记录须与当前迁移序列的前缀一致。基线不兼容时，应用拒绝加载并保留原数据。
 - 已执行迁移的 SHA-256 校验和记录在 `schema_migrations(version, sha256)`，每次启动与快照校验均核对摘要，防止漂移。
 - 成员列表读取公开服务状态与发布凭据的指纹。升级时，Panel 在开始接收请求前按每批最多 16 个引擎补齐当前目标、活跃发布和最近已应用发布的指纹，并补齐已确认的恢复端点。中断后会跳过已提交记录。
 - 建库基线要求订阅用户的 `users.password_hash` 为 `NULL`，控制台角色必须有密码哈希。
@@ -73,9 +73,8 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0027_subscription_rule_order.up.sql` | 相同优先级的应用规则支持相邻换位 | `subscription_rules` |
 | `0028_history_cleanup.up.sql` | 分别保存任务历史和审计日志的清理策略、下次执行时间与最近执行结果 | `history_cleanup_policies` |
 | `0029_turnstile_access.up.sql` | 将原登录策略迁移为独立开关。首次访问默认关闭，登录沿用旧开关的实际效果，保留已保存密钥 | `turnstile_settings` |
-| `0030_default_tcp_probe.up.sql` | 默认探测方式改为 TCP，递增未指定方式且有探测目标的节点配置版本，清除旧回执 | `node_telemetry_settings` |
-| `0031_probe_delivery.up.sql` | 记录当前版本实际下发的探测范围，Agent 能力变化导致下发内容改变时递增版本 | `node_telemetry_settings` |
-| `0032_probe_concurrency.up.sql` | 保存两档全局探测并发上限，记录当前版本是否下发自定义并发，保留旧版本及回执 | `system_settings`、`node_telemetry_settings` |
+| `0030_probe_delivery.up.sql` | 记录当前版本实际下发的探测范围，Agent 能力变化导致下发内容改变时递增版本 | `node_telemetry_settings` |
+| `0031_probe_concurrency.up.sql` | 保存两档全局探测并发上限，记录当前版本是否下发自定义并发，保留旧版本及回执 | `system_settings`、`node_telemetry_settings` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -91,6 +90,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 
 ## 线路探测设置与下发
 
+- 从 v0.6.0 升级时，在 `0029_turnstile_access.up.sql` 之后依次执行探测下发与并发迁移。缺少节点设置行或 `probe_method` 为 `NULL` 时继续使用 ICMP，保留已选方式、原始地址和端口。默认方式不触发版本递增或回执清除。
 - `system_settings` 的 `tcp_probe_concurrency` 和 `tcp_probe_low_resource_concurrency` 分别默认为 8 和 2，均允许 1 至 30 的整数。所有节点共用这两项设置，包括使用独立目标的节点。任一上限变动时，事务内为每个节点递增一次监控配置版本，清空回执和下发记录。仅修改全局目标或名称时，只更新继承全局目标的节点。
 - `node_telemetry_settings.probe_delivery` 记录下发的目标范围，`probe_concurrency_delivered` 记录是否实际发送了自定义并发。默认值按字段省略。相同版本重连时，只有实际下发内容改变才递增版本。
 

@@ -16,7 +16,7 @@ func TestTelemetrySettingsREST(t *testing.T) {
 	other, _ := f.enroll()
 	path := "/api/v1/nodes/" + node + "/telemetry-settings"
 	combined := decodeResponse[TelemetrySettingsResponse](t, f.request("GET", path, nil, true), 200)
-	if combined.Status.State != "pending" {
+	if combined.Status.State != "pending" || combined.ProbeMethod != "icmp" || combined.TcpProbe != nil {
 		t.Fatal(combined)
 	}
 	defaults := combined.TelemetrySettings
@@ -91,7 +91,7 @@ func TestTCPProbeSettingsREST(t *testing.T) {
 	global.Settings.TCPProbeNames = []string{"全局线路"}
 	saved := decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", global.Settings, true), 200)
 	nodeSettings := decodeResponse[v1.TelemetrySettings](t, f.request("GET", path, nil, true), 200)
-	if nodeSettings.TcpProbe == nil || !nodeSettings.TcpProbe.UseGlobal || nodeSettings.TcpProbe.Targets[0] != "example.com:443" || nodeSettings.TcpProbe.Names[0] != "全局线路" {
+	if nodeSettings.TcpProbe == nil || !nodeSettings.TcpProbe.UseGlobal || nodeSettings.TcpProbe.Targets[0] != "icmp:example.com" || nodeSettings.TcpProbe.Names[0] != "全局线路" {
 		t.Fatal(nodeSettings)
 	}
 	for _, target := range []string{"127.0.0.1:80", "100.64.0.1:80", "10.0.0.1:443", "icmp:localhost"} {
@@ -179,14 +179,14 @@ func TestProbeMethodBelongsToNode(t *testing.T) {
 		}
 		return v
 	}
-	check(node, "tcp", true, "zj-ct-v4.ip.zstaticcdn.com:443", "zj-cu-v4.ip.zstaticcdn.com:443", "zj-cm-v4.ip.zstaticcdn.com:443")
+	check(node, "icmp", true, "icmp:zj-ct-v4.ip.zstaticcdn.com", "icmp:zj-cu-v4.ip.zstaticcdn.com", "icmp:zj-cm-v4.ip.zstaticcdn.com")
 	setGlobal("icmp:example.com", "port.example.org:8080")
-	first := check(node, "tcp", true, "example.com:443", "port.example.org:8080")
-	save(first.TelemetrySettings, "icmp")
-	check(node, "icmp", true, "icmp:example.com", "icmp:port.example.org")
-	check(other, "tcp", true, "example.com:443", "port.example.org:8080")
+	first := check(node, "icmp", true, "icmp:example.com", "icmp:port.example.org")
+	save(first.TelemetrySettings, "tcp")
+	check(node, "tcp", true, "example.com:443", "port.example.org:8080")
+	check(other, "icmp", true, "icmp:example.com", "icmp:port.example.org")
 	setGlobal("icmp:changed.example.com")
-	next := check(node, "icmp", true, "icmp:changed.example.com").TelemetrySettings
+	next := check(node, "tcp", true, "changed.example.com:443").TelemetrySettings
 	next.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"port.example.com:8080", "port.example.com:443", "icmp:other.example.com"}, Names: []string{"a", "b", "c"}}
 	save(next, "icmp")
 	custom := check(node, "icmp", false, "icmp:port.example.com", "icmp:other.example.com")

@@ -115,7 +115,7 @@ func TestTCPProbeGlobalInheritanceAndOverride(t *testing.T) {
 		t.Fatal(err)
 	}
 	inherited, _ := s.TelemetrySettings(ctx, first.ID)
-	if inherited.Revision != before.Revision+1 || inherited.LogLevel != "debug" || inherited.TcpProbe == nil || !inherited.TcpProbe.UseGlobal || !slices.Equal(inherited.TcpProbe.Targets, global.TCPProbeTargets) || !slices.Equal(inherited.TcpProbe.Names, global.TCPProbeNames) {
+	if inherited.Revision != before.Revision+1 || inherited.LogLevel != "debug" || inherited.TcpProbe == nil || !inherited.TcpProbe.UseGlobal || !slices.Equal(inherited.TcpProbe.Targets, []string{"icmp:example.com"}) || !slices.Equal(inherited.TcpProbe.Names, global.TCPProbeNames) {
 		t.Fatalf("inherit: %+v", inherited)
 	}
 	independent, _ := s.TelemetrySettings(ctx, second.ID)
@@ -212,34 +212,34 @@ func TestTCPProbeDisplaySelection(t *testing.T) {
 	}
 }
 
-func TestDefaultTCPProbeMigration(t *testing.T) {
+func TestDefaultICMPProbeMigration(t *testing.T) {
 	s := testStore(t)
 	ctx := t.Context()
 	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
 		t.Fatal(err)
 	}
-	files, prefix := migrations.Files, ""
-	if s.DriverName() == "postgres" {
-		files, prefix = migrations.PostgresFiles, "postgres/"
-	}
-	migration, err := files.ReadFile(prefix + "0030_default_tcp_probe.up.sql")
+	cfg, err := s.Settings(ctx)
 	if err != nil {
 		t.Fatal(err)
 	}
+	cfg.TCPProbeTargets, cfg.TCPProbeNames = []string{"global.example:8443"}, nil
+	if err := s.SaveSettings(ctx, "admin", cfg); err != nil {
+		t.Fatal(err)
+	}
+	migration := probeDeliveryMigration(t, s)
 	agents := auth.NewAgents(s)
 	for _, tc := range []struct {
-		name          string
-		hasSettings   bool
-		method, probe any
-		wantMethod    string
-		wantRevision  uint64
+		name                       string
+		hasSettings                bool
+		method, probe              any
+		wantMethod, source, target string
 	}{
-		{"unacknowledged", false, nil, nil, "tcp", 2},
-		{"inherited", true, nil, nil, "tcp", 6},
-		{"custom", true, nil, `{"targets":["example.org:8080"]}`, "tcp", 6},
-		{"disabled", true, nil, `{"targets":[]}`, "tcp", 5},
-		{"explicit ICMP", true, "icmp", nil, "icmp", 5},
-		{"explicit TCP", true, "tcp", nil, "tcp", 5},
+		{"unacknowledged", false, nil, nil, "icmp", "global.example:8443", "icmp:global.example"},
+		{"inherited", true, nil, nil, "icmp", "global.example:8443", "icmp:global.example"},
+		{"custom", true, nil, `{"targets":["example.org:8080"]}`, "icmp", "example.org:8080", "icmp:example.org"},
+		{"disabled", true, nil, `{"targets":[]}`, "icmp", "", ""},
+		{"explicit ICMP", true, "icmp", nil, "icmp", "global.example:8443", "icmp:global.example"},
+		{"explicit TCP", true, "tcp", nil, "tcp", "global.example:8443", "global.example:8443"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			node, err := agents.CreateEnrollment(ctx, "admin", tc.name, "vps")
@@ -258,15 +258,29 @@ func TestDefaultTCPProbeMigration(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			if _, err = tx.ExecContext(ctx, string(migration)); err != nil {
+			if _, err = tx.ExecContext(ctx, migration); err != nil {
 				t.Fatal(err)
 			}
 			got, err := readTelemetrySettings(ctx, tx, node.ID)
-			if err != nil || got.ProbeMethod != tc.wantMethod || got.Revision != tc.wantRevision {
+			wantRevision := uint64(1)
+			if tc.hasSettings {
+				wantRevision = 5
+			}
+			if err != nil || got.ProbeMethod != tc.wantMethod || got.Revision != wantRevision {
 				t.Fatalf("unexpected settings: %+v, %v", got, err)
 			}
+			if got.ProbeSource == nil || got.TcpProbe == nil || got.TcpProbe.UseGlobal != (tc.probe == nil) {
+				t.Fatalf("unexpected probe source: %+v", got)
+			}
+			if tc.source == "" {
+				if len(got.ProbeSource.Targets) != 0 || len(got.TcpProbe.Targets) != 0 {
+					t.Fatal("disabled targets re-enabled")
+				}
+			} else if !slices.Equal(got.ProbeSource.Targets, []string{tc.source}) || !slices.Equal(got.TcpProbe.Targets, []string{tc.target}) {
+				t.Fatalf("source %v, effective %v", got.ProbeSource.Targets, got.TcpProbe.Targets)
+			}
 			var applied bool
-			if err = tx.QueryRowContext(ctx, "SELECT result_json IS NOT NULL FROM node_telemetry_settings WHERE node_id=?", node.ID).Scan(&applied); err != nil || applied != (tc.wantRevision == 5) {
+			if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_telemetry_settings WHERE node_id=? AND result_json IS NOT NULL)", node.ID).Scan(&applied); err != nil || applied != tc.hasSettings {
 				t.Fatalf("unexpected receipt: %t, %v", applied, err)
 			}
 		})
@@ -323,16 +337,8 @@ func TestProbeDeliveryMigration(t *testing.T) {
 	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
 		t.Fatal(err)
 	}
-	files, prefix := migrations.Files, ""
-	if s.DriverName() == "postgres" {
-		files, prefix = migrations.PostgresFiles, "postgres/"
-	}
-	migration, err := files.ReadFile(prefix + "0031_probe_delivery.up.sql")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := s.db.ExecContext(ctx, `ALTER TABLE node_telemetry_settings DROP COLUMN probe_delivery;
-		INSERT INTO nodes(id,name,kind,created_at,last_seen_at) VALUES
+	migration := probeDeliveryMigration(t, s)
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO nodes(id,name,kind,created_at,last_seen_at) VALUES
 			('new','new','vps','now',NULL), ('implicit','implicit','vps','now','now'),
 			('lost','lost','vps','now','now'), ('partial','partial','vps','now','now'),
 			('applied','applied','vps','now','now'), ('conflict','conflict','vps','now','now');
@@ -343,7 +349,7 @@ func TestProbeDeliveryMigration(t *testing.T) {
 			('conflict',5,30,60,2,'auto_http_wss','{"revision":5,"applied_revision":5,"state":"failed","error_code":"revision_conflict"}')`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.db.ExecContext(ctx, string(migration)); err != nil {
+	if _, err := s.db.ExecContext(ctx, migration); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {
@@ -360,4 +366,22 @@ func TestProbeDeliveryMigration(t *testing.T) {
 			}
 		}
 	}
+}
+
+// Recreate the pre-delivery table shape in the isolated fixture before
+// applying the same delivery migration to each set of existing nodes.
+func probeDeliveryMigration(t *testing.T, s *Store) string {
+	t.Helper()
+	files, prefix := migrations.Files, ""
+	if s.DriverName() == "postgres" {
+		files, prefix = migrations.PostgresFiles, "postgres/"
+	}
+	migration, err := files.ReadFile(prefix + "0030_probe_delivery.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(t.Context(), "ALTER TABLE node_telemetry_settings DROP COLUMN probe_delivery"); err != nil {
+		t.Fatal(err)
+	}
+	return string(migration)
 }
