@@ -127,6 +127,22 @@ it('loads once after settings and first ready, then resynchronizes on reconnect'
   await settle();
   expect(h.list).toHaveBeenCalledTimes(2);
 });
+it('does not repeat the inventory for a delayed ready or settings acknowledgement', async () => {
+  h.connection = { enabled: false, initialized: true, generation: 0, connected: false };
+  render();
+  h.connection.generation = 1;
+  h.connection.connected = true;
+  render();
+  await settle();
+  h.connection.enabled = true;
+  render();
+  await settle();
+  expect(h.list).toHaveBeenCalledTimes(1);
+  h.connection.generation++;
+  render();
+  await settle();
+  expect(h.list).toHaveBeenCalledTimes(2);
+});
 it('coalesces manual refreshes and preserves engine updates arriving during a read', async () => {
   h.connection = { enabled: false, initialized: true, generation: 0, connected: false };
   let resolve!: (items: NodeListItem[]) => void;
@@ -187,6 +203,11 @@ it('loads via REST when the initial WebSocket cannot connect', async () => {
   await vi.advanceTimersByTimeAsync(3000);
   expect(h.list).toHaveBeenCalledTimes(1);
   expect(render().loaded).toBe(true);
+  // A late connection with push enabled still needs to cover the gap.
+  h.connection.generation = 1;
+  render();
+  await settle();
+  expect(h.list).toHaveBeenCalledTimes(2);
 });
 
 it('discards a read invalidated by a write and revalidates once without a WS event', async () => {

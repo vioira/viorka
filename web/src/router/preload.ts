@@ -25,6 +25,14 @@ export function canPreload(connection?: { saveData?: boolean; effectiveType?: st
   );
 }
 
+// Warm a single likely next route. A deep link to another workspace should
+// not download the inventory and overview while its own data is still loading.
+export function idleDestination(pathname: string) {
+  const path = pathname.replace(/\/+$/, '');
+  if (path === '/nodes') return '/overview';
+  if (path === '/overview' || /^\/nodes\/[^/]+$/.test(path)) return '/nodes';
+}
+
 export function createPreloader(allowed: () => boolean) {
   const queued = new Set<ImportPage>();
   const started = new Set<ImportPage>();
@@ -47,6 +55,9 @@ export function createPreloader(allowed: () => boolean) {
   }
   return {
     enqueue(loads: ImportPage[]) {
+      // An import already in progress is shared with navigation. Only the
+      // latest destination should occupy the remaining slots.
+      queued.clear();
       for (const load of loads) {
         if (!started.has(load) && queued.size < 4) queued.add(load);
       }
@@ -60,18 +71,17 @@ export function createPreloader(allowed: () => boolean) {
 function intent(target: EventTarget | null) {
   if (!(target instanceof Element)) return;
   const trigger = target.closest<HTMLElement>(
-    '[data-route-intent], [role="tab"][data-value^="/"], a[href^="/"], [data-card="node"], [data-node-list] tbody tr',
+    '[data-route-intent], [role="tab"][data-value^="/"], a[href^="/"], [data-card="node"], [data-node-list] tbody tr, button, input, select, textarea, [data-card-interactive]',
   );
   if (!trigger) return;
+  if (trigger.dataset.routeIntent) return trigger.dataset.routeIntent;
+  if (trigger.matches('[role="tab"][data-value^="/"]')) return trigger.dataset.value;
+  if (trigger.matches('button, input, select, textarea')) return;
   const link =
     trigger instanceof HTMLAnchorElement
       ? trigger
       : trigger.querySelector<HTMLAnchorElement>('a[href^="/nodes/"]');
-  return (
-    trigger.dataset.routeIntent ??
-    trigger.dataset.value ??
-    (link?.origin === location.origin ? link.pathname : undefined)
-  );
+  return link?.origin === location.origin ? link.pathname : undefined;
 }
 
 export function useRoutePreload(admin: boolean) {
@@ -80,8 +90,11 @@ export function useRoutePreload(admin: boolean) {
     const allowed = () =>
       !document.hidden && navigator.onLine !== false && canPreload(network.connection);
     const queue = createPreloader(allowed);
+    let hasIntent = false;
     const preload = (path?: string) => {
-      if (path && path !== location.pathname && allowed()) queue.enqueue(routeImports(path, admin));
+      if (!path || path === location.pathname || !allowed()) return;
+      hasIntent = true;
+      queue.enqueue(routeImports(path, admin));
     };
     let hover: number | undefined;
     const leave = (event: PointerEvent) => {
@@ -98,14 +111,20 @@ export function useRoutePreload(admin: boolean) {
       window.clearTimeout(hover);
       preload(intent(event.target));
     };
+    // A touch starting on a card is often a scroll. The browser cancels the
+    // pointer during a pan and emits pointerup before a tap's click.
+    const press = (event: PointerEvent) => {
+      const trigger = event.pointerType === 'touch' ? 'pointerup' : 'pointerdown';
+      if (event.type === trigger) immediate(event);
+    };
     document.addEventListener('pointerover', enter, true);
     document.addEventListener('pointerout', leave, true);
-    document.addEventListener('pointerdown', immediate, true);
+    document.addEventListener('pointerdown', press, true);
+    document.addEventListener('pointerup', press, true);
     document.addEventListener('focusin', immediate, true);
 
     const warm = () => {
-      preload('/nodes');
-      preload('/overview');
+      if (!hasIntent) preload(idleDestination(location.pathname));
     };
     const idle = window.requestIdleCallback?.(warm);
     const timer = idle === undefined ? window.setTimeout(warm, 1500) : undefined;
@@ -116,7 +135,8 @@ export function useRoutePreload(admin: boolean) {
       queue.cancel();
       document.removeEventListener('pointerover', enter, true);
       document.removeEventListener('pointerout', leave, true);
-      document.removeEventListener('pointerdown', immediate, true);
+      document.removeEventListener('pointerdown', press, true);
+      document.removeEventListener('pointerup', press, true);
       document.removeEventListener('focusin', immediate, true);
     };
   }, [admin]);

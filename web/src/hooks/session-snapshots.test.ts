@@ -15,8 +15,7 @@ afterEach(() => {
 });
 
 const empty = { total: 0, items: [] };
-function seed(session: SessionSnapshots) {
-  const key = 'test';
+function seed(session: SessionSnapshots, key = 'test') {
   session.nodes.saveList([], session.nodes.version);
   session.overview.save(
     key,
@@ -60,7 +59,7 @@ function seed(session: SessionSnapshots) {
     session.members.version(),
   );
 }
-function visible(s: SessionSnapshots) {
+function visible(s: SessionSnapshots, key = 'test') {
   return (
     [
       'tasks',
@@ -74,8 +73,21 @@ function visible(s: SessionSnapshots) {
       'presets',
       'outbounds',
     ] as const
-  ).filter((name) => !!s[name].read('test'));
+  ).filter((name) => !!s[name].read(key));
 }
+
+it('evicts older keys across every console summary when navigating many filters', () => {
+  const s = new SessionSnapshots();
+  const keys = Array.from({ length: 100 }, (_, i) => `filter-${i}`);
+  for (const key of keys) seed(s, key);
+  const retained = keys.flatMap((key) => visible(s, key));
+  expect(retained).toHaveLength(62);
+  expect(visible(s, keys[91])).toEqual([]);
+  expect(visible(s, keys[92])).toEqual(['tasks', 'services', 'relays', 'members', 'audit']);
+  expect(visible(s, keys[99])).toHaveLength(10);
+  seed(s, 'x'.repeat(2049));
+  expect(visible(s, 'x'.repeat(2049))).toEqual([]);
+});
 
 it('bounds all projections, promotes on read and never renews a TTL on a hit', () => {
   vi.useFakeTimers();

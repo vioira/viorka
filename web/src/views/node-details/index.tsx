@@ -1,22 +1,27 @@
-import { useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { defaultPublicHost, type NodeRecord } from '@/api/nodes';
 import { telemetryStale } from '@/api/telemetry';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { useCategoryCatalog } from '@/components/node-classification';
 import { PageTabsList } from '@/components/page-tabs';
 import { Teleport } from '@/components/teleport';
 import { useDocumentTitle } from '@/hooks/use-document-title';
 import { useQueryChoice } from '@/hooks/use-query-choice';
 import NodeMonitoring from '@/views/nodes/components/NodeMonitoring';
-import EngineServices from './components/EngineServices';
 import NodeOverview from './components/NodeOverview';
 import NodePorts from './components/NodePorts';
-import NodeSettings, { type SettingsSectionId } from './components/NodeSettings';
+import type { SettingsSectionId } from './components/NodeSettings';
 import NodeSwitcher from './components/NodeSwitcher';
 import NodeTasks from './components/NodeTasks';
 import { useNode } from './use-node';
+
+// Keep the overview independent of the two heavy editors. Once opened,
+// each tab stays mounted for this node so switching tabs preserves drafts.
+const EngineServices = lazy(() => import('./components/EngineServices'));
+const NodeSettings = lazy(() => import('./components/NodeSettings'));
 
 export default function NodeDetailsPage() {
   const { nodeId = '' } = useParams();
@@ -55,11 +60,11 @@ function NodePage({ id }: { id: string }) {
   );
   const tab = node ? tabForNode(node) : 'overview';
   useDocumentTitle(node ? [node.name, '节点'] : ['节点']);
-  const [visited, setVisited] = useState(() => new Set([tab]));
-  useEffect(() => {
-    setVisited((previous) => new Set([...previous, tab]));
-  }, [tab]);
-  const catalogState = useCategoryCatalog(Boolean(node && admin && visited.has('settings')));
+  const [history, setHistory] = useState(() => ({ id, tabs: new Set([tab]) }));
+  const visited = history.tabs;
+  if (history.id !== id) setHistory({ id, tabs: new Set([tab]) });
+  else if (!visited.has(tab)) setHistory({ id, tabs: new Set([...visited, tab]) });
+  const catalogState = useCategoryCatalog(Boolean(node && admin && tab === 'settings'));
   const content = useRef<HTMLDivElement>(null);
   const requestedSectionParam = params.get('section');
   const requestedSection: SettingsSectionId =
@@ -137,19 +142,21 @@ function NodePage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="engines" forceMount hidden={tab !== 'engines'}>
           {node && visited.has('engines') && (
-            <EngineServices
-              key={`${session.user.id}/${session.user.role}/${id}`}
-              visible={tab === 'engines'}
-              nodeId={id}
-              nodeName={node.name}
-              showPortPool={node.kind === 'nat'}
-              publicHost={defaultPublicHost(node)}
-              online={node.state === 'online'}
-              engineCapable={node.engine_capable}
-              recoveryState={node.engine_recovery_state ?? 'unsupported'}
-              singboxUsersCapable={node.singbox_users_capable === true}
-              refreshNode={() => refresh(true)}
-            />
+            <Suspense fallback={<InitialSkeleton label="正在加载引擎与服务" />}>
+              <EngineServices
+                key={`${session.user.id}/${session.user.role}/${id}`}
+                visible={tab === 'engines'}
+                nodeId={id}
+                nodeName={node.name}
+                showPortPool={node.kind === 'nat'}
+                publicHost={defaultPublicHost(node)}
+                online={node.state === 'online'}
+                engineCapable={node.engine_capable}
+                recoveryState={node.engine_recovery_state ?? 'unsupported'}
+                singboxUsersCapable={node.singbox_users_capable === true}
+                refreshNode={() => refresh(true)}
+              />
+            </Suspense>
           )}
         </TabsContent>
         {canManagePortPool(node) && (
@@ -185,22 +192,24 @@ function NodePage({ id }: { id: string }) {
         </TabsContent>
         <TabsContent value="settings" forceMount hidden={tab !== 'settings'}>
           {node && visited.has('settings') && (
-            <NodeSettings
-              key={`settings:${id}`}
-              active={tab === 'settings'}
-              id={id}
-              node={node}
-              session={session}
-              applied={node.monitoring?.telemetry?.settings}
-              traffic={traffic}
-              negotiated={!!node.monitoring?.telemetry}
-              catalogState={catalogState}
-              initialSection={requestedSection}
-              onSectionChange={(next) =>
-                select('settings', { section: next === 'general' ? null : next })
-              }
-              onChanged={() => refresh(true)}
-            />
+            <Suspense fallback={<InitialSkeleton label="正在加载节点设置" />}>
+              <NodeSettings
+                key={`settings:${id}`}
+                active={tab === 'settings'}
+                id={id}
+                node={node}
+                session={session}
+                applied={node.monitoring?.telemetry?.settings}
+                traffic={traffic}
+                negotiated={!!node.monitoring?.telemetry}
+                catalogState={catalogState}
+                initialSection={requestedSection}
+                onSectionChange={(next) =>
+                  select('settings', { section: next === 'general' ? null : next })
+                }
+                onChanged={() => refresh(true)}
+              />
+            </Suspense>
           )}
         </TabsContent>
       </Tabs>

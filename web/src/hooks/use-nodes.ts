@@ -150,16 +150,19 @@ export function useNodes(limit?: number, notificationId?: string) {
     ],
   );
   const { enabled, initialized, generation } = connection;
+  // With push disabled, the initial REST read already covers the first ready.
+  // An updates acknowledgement within that generation is not an invalidation.
+  const readGeneration = generation || (enabled ? 0 : 1);
   useEffect(() => {
     if (!initialized) return;
-    if (!enabled || generation > 0) {
+    if (readGeneration > 0) {
       void load(true, true);
       return;
     }
     // A failed stream must not block the initial REST inventory indefinitely.
     const timer = setTimeout(() => void load(), 3000);
     return () => clearTimeout(timer);
-  }, [enabled, initialized, generation, load]);
+  }, [initialized, readGeneration, load]);
   useEffect(
     () => () => {
       request.current?.abort();

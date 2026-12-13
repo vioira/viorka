@@ -14,6 +14,7 @@ export default defineConfig(({ mode }) => {
     throw new Error('VITE_TLS_CERTIFICATE 和 VITE_TLS_PRIVATE_KEY 必须同时配置');
   }
   return {
+    build: { manifest: true },
     plugins: [
       react(),
       tailwindcss(),

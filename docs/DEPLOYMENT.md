@@ -2,6 +2,12 @@
 
 Viorka Panel 为单 Go 进程，直接在同一端口提供 Web 页面、REST API、OpenAPI 文档、SSE、浏览器 WebSocket 与 Agent HTTPS/WSS 入口。静态资源位于 `VIORKA_WEB_DIR`（默认 `web/dist`），不嵌入 Go 二进制。
 
+## Web 静态资源与升级
+
+- 部署完整的 `web/dist`，包括隐藏的 `.vite/manifest.json`。Go 在首次请求规范的 `/assets/` 文件时读取一次清单。旧构建缺少清单、解析失败或清单超过 2 MiB 时仍可访问页面，静态资源沿用 `no-store`。
+- 将同一次构建的入口、清单和资源一起切换，并重启 Panel 载入新清单。仅重载 TLS 证书不会刷新清单。内容变更须生成新哈希 URL，禁止覆盖已发布的哈希文件。升级窗口可短暂保留上一版资源，供已打开的标签页加载旧分包。旧分包已移除时，用户需重新加载页面获取新入口。
+- 反向代理透传上游的 `Cache-Control`、`ETag` 和条件请求头，勿按扩展名或路径前缀统一强制缓存。仅[通过清单校验的资源](SECURITY.md#http-防护与输入校验)可长期缓存。验证时检查入口和缺失资源返回 `no-store`，以真实构建 JS 的 `ETag` 发起 `If-None-Match` 请求应得到 304 和相同缓存策略。
+
 ## Docker Compose 部署
 
 `deploy/compose.yaml` 默认使用多架构镜像 `ghcr.io/vioira/viorka:latest`（支持 `linux/amd64` 与 `linux/arm64`），也可基于 `deploy/Dockerfile` 本地构建。

@@ -1,9 +1,17 @@
 import { createMemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import { panelRoutes, routeComponent } from './panel-routes';
-import { canPreload, createPreloader, routeImports } from './preload';
+import { canPreload, createPreloader, idleDestination, routeImports } from './preload';
 
 describe('panel route code preloading', () => {
+  it('only warms the adjacent overview or inventory on an idle landing', () => {
+    expect(idleDestination('/overview')).toBe('/nodes');
+    expect(idleDestination('/nodes/')).toBe('/overview');
+    expect(idleDestination('/nodes/a')).toBe('/nodes');
+    for (const path of ['/operations/tasks', '/subscriptions', '/proxy/services', '/settings'])
+      expect(idleDestination(path)).toBeUndefined();
+  });
+
   it('matches parent layouts, default children and role redirects without fetching data', () => {
     const fetch = vi.spyOn(globalThis, 'fetch');
     try {
@@ -82,7 +90,7 @@ describe('panel route code preloading', () => {
     const last = vi.fn(async () => {});
     const queue = createPreloader(() => true);
     queue.enqueue([first, second, third, last]);
-    queue.enqueue([first, third]);
+    queue.enqueue([first, second, third, last]);
     expect(first).toHaveBeenCalledTimes(1);
     expect(second).toHaveBeenCalledTimes(1);
     expect(third).not.toHaveBeenCalled();
@@ -94,6 +102,35 @@ describe('panel route code preloading', () => {
     await Promise.resolve();
     await Promise.resolve();
     expect(last).not.toHaveBeenCalled();
+  });
+
+  it('drops superseded intents and rechecks the network before draining the queue', async () => {
+    let allowed = true;
+    const queue = createPreloader(() => allowed);
+    let finishFirst!: () => void;
+    let finishSecond!: () => void;
+    const first = new Promise<void>((resolve) => {
+      finishFirst = resolve;
+    });
+    const second = new Promise<void>((resolve) => {
+      finishSecond = resolve;
+    });
+    const obsolete = vi.fn(async () => {});
+    const recent = vi.fn(async () => {});
+    const blocked = vi.fn(async () => {});
+    queue.enqueue([() => first, () => second]);
+    queue.enqueue([obsolete]);
+    queue.enqueue([recent, blocked]);
+    finishFirst();
+    await first;
+    await Promise.resolve();
+    expect(recent).toHaveBeenCalledTimes(1);
+    expect(obsolete).not.toHaveBeenCalled();
+    allowed = false;
+    finishSecond();
+    await second;
+    await Promise.resolve();
+    expect(blocked).not.toHaveBeenCalled();
   });
 
   it('respects data saver and slow connections', () => {
