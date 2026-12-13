@@ -3,48 +3,65 @@ on:
   push:
     tags: ["v*"]
 permissions:
-  contents: write
-  packages: write
+  contents: read
 jobs:
+  ci:
+    if: github.event.deleted == false
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: ci
+    if: needs.ci.result == 'success' && needs.ci.outputs.tested-sha == github.sha
+    permissions:
+      contents: write
+      packages: write
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Verify tag and versions
+        run: python3 scripts/release.py --check-version --tag "$RELEASE_TAG"
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - uses: actions/setup-node@v7
+      - name: Retrieve the tested Web build from this run
+        uses: actions/download-artifact@v4
         with:
-          node-version: "22"
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 11.18.0
-      - name: Install validation and Web dependencies
+          name: viorka-web-${{ github.sha }}
+          path: web/dist/
+      - name: Build and verify release assets
         run: |
-          python3 -m pip install -r scripts/requirements-dev.txt
-          pnpm --dir web install --frozen-lockfile
-      - name: Verify tag and versions
-        env:
-          RELEASE_TAG: ${{ github.ref_name }}
-        run: python3 scripts/release.py --check-version --tag "$RELEASE_TAG"
-      - name: Validate
-        run: |
-          sh scripts/validate.sh
-          sh scripts/check_release_web.sh
-          pnpm --dir web run build
-      - name: Build release assets
-        run: |
+          set -euo pipefail
+          test -s web/dist/index.html
           mkdir -p dist
           for arch in amd64 arm64; do
-            asset="viorka-server-linux-$arch"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "dist/$asset" ./cmd/server
+            asset="dist/viorka-server-linux-$arch"
+            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "$asset" ./cmd/server
+            metadata=$(go version -m "$asset")
+            grep -Fq "GOARCH=$arch" <<< "$metadata"
+            grep -Fq 'GOOS=linux' <<< "$metadata"
+            grep -Fq 'CGO_ENABLED=0' <<< "$metadata"
           done
           tar -czf dist/viorka-web.tar.gz -C web/dist .
+          tar -xOf dist/viorka-web.tar.gz ./index.html | cmp - web/dist/index.html
           cd dist
           sha256sum viorka-server-linux-* viorka-web.tar.gz > SHA256SUMS
+          sha256sum -c SHA256SUMS
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
+      # A re-run keeps the original event SHA even if someone moved or deleted the tag.
+      - name: Check the remote tag still points to the tested commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git -c credential.helper='!gh auth git-credential' fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
         with:
@@ -71,10 +88,17 @@ jobs:
           labels: ${{ steps.docker-meta.outputs.labels }}
           cache-from: type=gha,scope=viorka-release
           cache-to: type=gha,scope=viorka-release,mode=max
+      - name: Recheck the remote tag after the image build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          git -c credential.helper='!gh auth git-credential' fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
+          test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
       - name: Create draft release
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
         run: |
           flags=()
           if [[ "${RELEASE_TAG%%+*}" == *-* ]]; then

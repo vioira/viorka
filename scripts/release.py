@@ -152,12 +152,14 @@ def choose_version(current):
     return selected
 
 
-def sync_remote(remote, branch):
-    # Fetch the configured push destination too: a separate push URL must not
-    # bypass branch/tag checks performed against a different fetch destination.
+def release_url(remote):
     urls = git('remote', 'get-url', '--push', '--all', remote).splitlines()
     if len(urls) != 1 or urls[0] != git('remote', 'get-url', remote):
         raise ValueError("发布要求远端只有一个且与 fetch URL 相同的 push URL")
+    return urls[0]
+
+
+def sync_remote(remote, branch):
     run('git', 'fetch', '--prune', '--tags', remote,
         f'+refs/heads/*:refs/remotes/{remote}/*')
     ref = f'refs/remotes/{remote}/{branch}'
@@ -181,17 +183,43 @@ def ensure_newer_than_tags(version):
             raise ValueError(f"发布版本必须高于已有版本 {tag}")
 
 
-def check_versions(tag=None):
-    declarations = DECLARATION.findall((ROOT / VERSION_FILE).read_text())
+# The generator emits a single indented info.version. Only that scalar can
+# change in a release commit. Full validation regenerates the entire contract
+# with cmd/openapi -check and compares it byte for byte.
+INFO_VERSION = re.compile(r"^info:\n(?:  (?!version:).*\n)*  version: (\S+)$", re.MULTILINE)
+
+
+def read_versions(files):
+    declarations = DECLARATION.findall(files[VERSION_FILE])
     if len(declarations) != 1:
         raise ValueError("未找到唯一后端版本声明")
     version = normalize_version(declarations[0])
-    web = json.loads((ROOT / WEB_FILE).read_text())
-    if web.get("version") != version:
+    if declarations[0] != version or json.loads(files[WEB_FILE]).get("version") != version:
         raise ValueError("后端与 Web 版本不一致，请同步 web/package.json")
-    if tag is not None and tag != "v" + version:
-        raise ValueError("发布标签与后端/Web 版本不一致")
+    if INFO_VERSION.findall(files[OPENAPI_FILE]) != [version] or files[OPENAPI_FILE].count("\n  version: ") != 1:
+        raise ValueError("后端与 OpenAPI 版本不一致，请运行 make generate-openapi")
     return version
+
+
+def check_versions(tag=None):
+    version = read_versions({name: (ROOT / name).read_text() for name in RELEASE_FILES})
+    if tag is not None and tag != "v" + version:
+        raise ValueError("发布标签与后端/Web/OpenAPI 版本不一致")
+    return version
+
+
+def version_files(originals, version):
+    if read_versions(originals) == version:
+        return originals
+    web = json.loads(originals[WEB_FILE])
+    web["version"] = version
+    document = originals[OPENAPI_FILE]
+    start, end = INFO_VERSION.search(document).span(1)
+    return {
+        VERSION_FILE: DECLARATION.sub(f'const Version = "{version}"', originals[VERSION_FILE]),
+        WEB_FILE: json.dumps(web, ensure_ascii=False, indent=2) + "\n",
+        OPENAPI_FILE: document[:start] + version + document[end:],
+    }
 
 
 def release_inputs():
@@ -207,33 +235,77 @@ def release_inputs():
     originals = {name: subprocess.check_output(
         ["git", "show", f"HEAD:{name}"], cwd=ROOT, text=True) for name in RELEASE_FILES}
     files = {name: (ROOT / name).read_text() for name in RELEASE_FILES}
-    old, = DECLARATION.findall(originals[VERSION_FILE])
-    version = check_versions()
-    web = json.loads(originals[WEB_FILE])
-    web["version"] = version
-    expected = {
-        VERSION_FILE: DECLARATION.sub(f'const Version = "{version}"', originals[VERSION_FILE]),
-        WEB_FILE: json.dumps(web, ensure_ascii=False, indent=2) + "\n",
-        OPENAPI_FILE: re.sub(rf"(?m)^(  version: ){re.escape(old)}$", lambda m: m[1] + version,
-                             originals[OPENAPI_FILE], count=1),
-    }
-    if files != expected or version_key(version) <= version_key(old):
+    version = read_versions(files)
+    if files != version_files(originals, version) or version_key(version) <= version_key(read_versions(originals)):
         raise ValueError("工作区包含发布版本号以外的改动，请先检查")
     return originals, version
 
 
-def main():
+def fast_checks():
+    files = git("ls-files", "-z", "--", "*.go").rstrip("\0").split("\0")
+    unformatted = run("gofmt", "-l", *files, capture=True)
+    if unformatted:
+        raise ValueError(f"请先运行 gofmt 修正以下文件\n{unformatted}")
+    run_stage("校验发布脚本语法", "sh", "-n", "scripts/validate.sh")
+    run_stage("校验 Web 检查脚本语法", "sh", "-n", "scripts/check_release_web.sh")
+    run_stage("编译协议包", "go", "build", "./protocol/v1")
+
+
+def full_checks():
+    run_stage("准备 Python 校验环境", "sh", "scripts/prepare_release_python.sh", sys.executable)
+    validation_env = dict(os.environ, PATH=str(ROOT / "cache/release-python/bin") + os.pathsep + os.environ["PATH"])
+    run_stage("完整验证", "sh", "scripts/validate.sh", env=validation_env)
+    run_stage("Web 类型检查与测试", "sh", "scripts/check_release_web.sh")
+    run_stage("Web 构建", "pnpm", "--dir", "web", "run", "build")
+    with tempfile.TemporaryDirectory(prefix="viorka-release-") as directory:
+        for arch in ("amd64", "arm64"):
+            env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
+            run_stage(f"Linux {arch} 构建", "go", "build", "-trimpath",
+                      "-o", str(Path(directory) / arch), "./cmd/server", env=env)
+
+
+def confirm(current, version, changed, remote, branch, remote_ref):
+    tag = f"v{version}"
+    if changed:
+        heading("版本文件变更")
+        run("git", "--no-pager", "diff", "--", *RELEASE_FILES)
+    heading("发布确认")
+    display_version = version_label(version) if current == version else f"{version_label(current)} → {version_label(version)}"
+    print(f"  版本  {display_version}")
+    prerelease = SEMVER.fullmatch(version)[4] is not None
+    print("  类型  " + style("预发布（不替换 Latest）" if prerelease else "正式版",
+                              "warning" if prerelease else "success"))
+    print(f"  目标  {style(remote + '/' + branch)}")
+    print(f"  标签  {version_label(version)}")
+    print(style("  推送后由 GitHub Actions 对标签提交执行全量检查，通过后构建并创建 Release 草稿。", "muted"))
+    print("\n  待推送提交：")
+    commits = git('--no-pager', 'log', '--format=%h %s',
+                  f'{remote_ref}..HEAD' if remote_ref else 'HEAD')
+    for line in commits.splitlines():
+        print(f"    {line}")
+    if not commits:
+        print(style("    无", "muted"))
+    if changed:
+        print(style(f"    + 版本提交 chore: release {tag}（确认后创建）", "muted"))
+    return input("\n" + style("确认提交、打标签并推送？") + " " + style("[y/N]", "warning") + ": ").strip().lower() == "y"
+
+
+def write_file(path, content):
+    # An interrupt must never leave a truncated version file.
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        temp = Path(directory) / path.name
+        temp.write_text(content)
+        temp.chmod(path.stat().st_mode)
+        temp.replace(path)
+
+
+def main(*, full=False):
     originals, pending = release_inputs()
     branch = git("symbolic-ref", "--quiet", "--short", "HEAD")
     if branch != 'main':
         raise ValueError("请切换到 main 分支发布")
     head = git("rev-parse", "HEAD")
-    path = ROOT / VERSION_FILE
-    original = originals[VERSION_FILE]
-    declarations = DECLARATION.findall(original)
-    if len(declarations) != 1:
-        raise ValueError("未找到唯一版本声明")
-    current = declarations[0]
+    current = read_versions(originals)
     remotes = git("remote").splitlines()
     if not remotes:
         raise ValueError("未配置 Git 远端，请先添加发布远端")
@@ -245,6 +317,7 @@ def main():
         remote = input(f"推送远端 [{default}]: ").strip() or default
     if remote not in remotes or remote.startswith("-"):
         raise ValueError("请选择已配置的 Git 远端")
+    destination = release_url(remote)
     remote_ref = sync_remote(remote, branch)
     if pending:
         print(f"继续上次发布 v{pending}")
@@ -255,64 +328,47 @@ def main():
     tag = f"v{version}"
     ensure_tag_available(remote, tag)
     ensure_newer_than_tags(version)
-    updated = DECLARATION.sub(f'const Version = "{version}"', original)
-    run_stage("准备 Python 校验环境", "sh", "scripts/prepare_release_python.sh", sys.executable)
-    validation_env = dict(os.environ, PATH=str(ROOT / "cache/release-python/bin") + os.pathsep + os.environ["PATH"])
-    path.write_text(updated)
-    web = json.loads((ROOT / WEB_FILE).read_text())
-    web["version"] = version
-    (ROOT / WEB_FILE).write_text(json.dumps(web, ensure_ascii=False, indent=2) + "\n")
-    heading("发布前检查")
-    print(style("  详细日志仅在失败时展示。", "muted"), flush=True)
-    run_stage("[1/6] 同步 OpenAPI 版本", "go", "run", "./cmd/openapi")
-    expected_files = {name: (ROOT / name).read_text() for name in RELEASE_FILES}
-    check_versions()
-    run_stage("[2/6] 完整验证", "sh", "scripts/validate.sh", env=validation_env)
-    run_stage("[3/6] Web 类型检查与测试", "sh", "scripts/check_release_web.sh")
-    run_stage("[4/6] Web 构建", "pnpm", "--dir", "web", "run", "build")
-    with tempfile.TemporaryDirectory(prefix="viorka-release-") as directory:
-        for step, arch in enumerate(("amd64", "arm64"), start=5):
-            env = dict(os.environ, CGO_ENABLED="0", GOOS="linux", GOARCH=arch)
-            run_stage(f"[{step}/6] Linux {arch} 构建", "go", "build", "-trimpath",
-                      "-o", str(Path(directory) / arch), "./cmd/server", env=env)
-    print(style("\n  ✓ 全部检查通过", "success") +
-          style("，尚未提交、打标签或推送。", "muted"), flush=True)
-    if any(expected_files[name] != originals[name] for name in RELEASE_FILES):
-        heading("版本文件变更")
-        run("git", "--no-pager", "diff", "--", *RELEASE_FILES)
-    heading("发布确认")
-    display_version = version_label(version) if current == version else f"{version_label(current)} → {version_label(version)}"
-    print(f"  版本  {display_version}")
-    prerelease = SEMVER.fullmatch(version)[4] is not None
-    print("  类型  " + style("预发布（不替换 Latest）" if prerelease else "正式版",
-                              "warning" if prerelease else "success"))
-    print(f"  目标  {style(remote + '/' + branch)}")
-    print(f"  标签  {version_label(version)}")
-    print(style("  推送后由 GitHub Actions 构建并创建 Release 草稿。", "muted"))
-    print("\n  待推送提交：")
-    commits = git('--no-pager', 'log', '--format=%h %s',
-                  f'{remote_ref}..HEAD' if remote_ref else 'HEAD')
-    for line in commits.splitlines():
-        print(f"    {line}")
-    if not commits:
-        print(style("    无", "muted"))
-    if any(expected_files[name] != originals[name] for name in RELEASE_FILES):
-        print(style(f"    + 版本提交 chore: release {tag}（确认后创建）", "muted"))
-    if input("\n" + style("确认提交、打标签并推送？") + " " + style("[y/N]", "warning") + ": ").strip().lower() != "y":
-        print(style("已取消；后端、Web 和 OpenAPI 版本改动保留，未提交、未创建标签、未推送。", "muted"))
-        return
-    if git("rev-parse", "HEAD") != head or git("symbolic-ref", "--short", "HEAD") != branch:
-        raise ValueError("验证期间 HEAD 或分支发生变化，请重新执行")
-    expected_status = sorted(f"M {name}" for name in RELEASE_FILES if expected_files[name] != originals[name])
-    actual_status = sorted(line.strip() for line in git("status", "--porcelain").splitlines())
-    if actual_status != expected_status or any((ROOT / name).read_text() != expected_files[name] for name in RELEASE_FILES):
-        raise ValueError("验证期间工作区发生额外变化，请重新检查")
-    ensure_tag_available(remote, tag)
-    sync_remote(remote, branch)
-    ensure_newer_than_tags(version)
-    if any(expected_files[name] != originals[name] for name in RELEASE_FILES):
-        run("git", "add", "--", *RELEASE_FILES)
-        run("git", "commit", "-m", f"chore: release {tag}")
+    expected_files = version_files(originals, version)
+    changed = [name for name in originals if expected_files[name] != originals[name]]
+    preview = []
+    try:
+        if not pending:
+            for name in changed:
+                path = ROOT / name
+                if path.is_symlink() or path.read_text() != originals[name]:
+                    raise ValueError("版本文件发生额外变化，请重新检查")
+                preview.append(name)
+                write_file(path, expected_files[name])
+        check_versions(tag)
+        heading("本地全量检查" if full else "本地快速预检")
+        if full:
+            full_checks()
+        else:
+            fast_checks()
+        print(style("  ✓ 本地检查通过，尚未提交、打标签或推送。", "success"), flush=True)
+        if not confirm(current, version, changed, remote, branch, remote_ref):
+            print(style("已取消，未提交、未创建标签、未推送。", "muted"))
+            return
+        if release_url(remote) != destination:
+            raise ValueError("验证期间远端地址发生变化，请重新检查")
+        ensure_tag_available(remote, tag)
+        sync_remote(remote, branch)
+        ensure_newer_than_tags(version)
+        if git("rev-parse", "HEAD") != head or git("symbolic-ref", "--short", "HEAD") != branch:
+            raise ValueError("验证期间 HEAD 或分支发生变化，请重新执行")
+        status = sorted(line.strip() for line in git("status", "--porcelain").splitlines())
+        if (status != sorted(f"M {name}" for name in changed) or git("diff", "--cached", "--name-only")
+                or any((ROOT / name).read_text() != content for name, content in expected_files.items())):
+            raise ValueError("验证期间工作区发生额外变化，请重新检查")
+        if changed:
+            run("git", "commit", "--only", "-m", f"chore: release {tag}", "--", *changed)
+    finally:
+        # Restore only our own preview, never a completed commit or a concurrent edit.
+        if preview and git("rev-parse", "HEAD") == head and git("branch", "--show-current") == branch:
+            for name in preview:
+                path = ROOT / name
+                if path.is_file() and not path.is_symlink() and path.read_bytes() == expected_files[name].encode():
+                    write_file(path, originals[name])
     if git("status", "--porcelain") or any((ROOT / name).read_text() != expected_files[name] for name in RELEASE_FILES):
         raise ValueError("提交后工作区或版本变化，请检查后重新发布")
     run("git", "tag", "-a", tag, "-m", f"Release {tag}")
@@ -328,19 +384,19 @@ def main():
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="交互选择面板版本、同步 Web、验证并推送 main 和标签，触发 Release 草稿构建。",
-                                     epilog="请先提交开发改动。支持补丁/次版本/主版本、自定义、预发布递增及转正式版。")
-    parser.add_argument("--check-version", action="store_true", help="只检查后端和 Web 版本一致")
+    parser = argparse.ArgumentParser(description="交互选择版本，本地快速预检后确认并原子推送 main 和标签。")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--full", action="store_true", help="在确认前执行完整本地验证与发布构建")
+    mode.add_argument("--check-version", action="store_true", help="只校验版本，不进入发布流程")
     parser.add_argument("--tag", help="与 --check-version 一起校验发布标签")
     args = parser.parse_args()
-    if args.tag and not args.check_version:
+    if args.tag is not None and not args.check_version:
         parser.error("--tag 需要与 --check-version 一起使用")
     try:
         if args.check_version:
             check_versions(args.tag)
         else:
-            main()
+            main(full=args.full)
     except (ValueError, OSError, subprocess.CalledProcessError, EOFError, KeyboardInterrupt) as exc:
-        print(style(f"发布未完成：{exc}。", "error", stream=sys.stderr), file=sys.stderr)
-        print("已有本地改动、提交和标签会保留，不自动回滚。", file=sys.stderr)
+        print(style(f"发布未完成：{str(exc) or '操作中断'}。", "error", stream=sys.stderr), file=sys.stderr)
         sys.exit(1)

@@ -3,6 +3,13 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_call:
+    outputs:
+      tested-sha:
+        description: Commit that passed all required jobs
+        value: ${{ jobs.gate.outputs.tested-sha }}
+permissions:
+  contents: read
 jobs:
   go-general:
     runs-on: ubuntu-latest
@@ -24,6 +31,9 @@ jobs:
       VIORKA_TEST_POSTGRES: postgresql://viorka:viorka_test@127.0.0.1:5432/viorka_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -44,27 +54,19 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
-      - name: Check formatting
-        run: test -z "$(gofmt -l $(find . -name '*.go' -type f))"
-      - name: Test scripts
-        run: |
-          python3 scripts/release.py --check-version
-          python3 scripts/test_release.py
-          python3 scripts/test_go_test_summary.py
-      - name: Vet
-        run: go vet ./...
       - name: Install schema validators
         run: python3 -m pip install -r scripts/requirements-dev.txt
-      - name: Protocol example test
+      - name: Validate scripts, Go without race, schemas, protocol and OpenAPI
         run: |
-          python3 scripts/check_protocol.py
-          go run ./cmd/openapi -check
-          python3 scripts/check_openapi.py
-          python3 scripts/generate_protocol.py --check
+          sh scripts/validate.sh
+          python3 scripts/test_go_test_summary.py
       - name: Build server
         run: CGO_ENABLED=0 go build -o /tmp/viorka-server ./cmd/server
   go-postgres:
@@ -87,6 +89,9 @@ jobs:
       VIORKA_TEST_POSTGRES: postgresql://viorka:viorka_test@127.0.0.1:5432/viorka_test?sslmode=disable
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
@@ -113,7 +118,11 @@ jobs:
           GENERAL: ${{ needs.go-general.result }}
           POSTGRES: ${{ needs.go-postgres.result }}
           STATIC: ${{ needs.go-static.result }}
-        run: test "$GENERAL" = success && test "$POSTGRES" = success && test "$STATIC" = success
+        run: |
+          set -euo pipefail
+          test "$GENERAL" = success
+          test "$POSTGRES" = success
+          test "$STATIC" = success
   web:
     runs-on: ubuntu-latest
     defaults:
@@ -121,6 +130,9 @@ jobs:
         working-directory: web
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -134,14 +146,26 @@ jobs:
       - name: Test
         run: pnpm run test
       - name: Typecheck and build
-        run: |
-          pnpm run typecheck
-          pnpm run build
+        # package.json runs the same tsc --noEmit check before Vite.
+        run: pnpm run build
+      - name: Save tested Web build for this tag run
+        if: github.ref_type == 'tag'
+        uses: actions/upload-artifact@v4
+        with:
+          name: viorka-web-${{ github.sha }}
+          path: web/dist/
+          if-no-files-found: error
+          include-hidden-files: true
+          overwrite: true
+          retention-days: 14
   windows-installer:
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -151,3 +175,22 @@ jobs:
       - name: Test copied commands in PowerShell 7
         shell: pwsh
         run: ./web/scripts/test-install-command.ps1
+  gate:
+    if: always()
+    needs: [go, web, windows-installer]
+    runs-on: ubuntu-latest
+    outputs:
+      tested-sha: ${{ steps.require.outputs.tested-sha }}
+    steps:
+      - id: require
+        name: Require every suite to succeed before exporting the commit
+        env:
+          GO: ${{ needs.go.result }}
+          WEB: ${{ needs.web.result }}
+          INSTALLER: ${{ needs.windows-installer.result }}
+        run: |
+          set -euo pipefail
+          test "$GO" = success
+          test "$WEB" = success
+          test "$INSTALLER" = success
+          echo "tested-sha=$GITHUB_SHA" >> "$GITHUB_OUTPUT"

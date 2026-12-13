@@ -1,4 +1,4 @@
-.PHONY: run test fmt-check build generate-openapi check-openapi release
+.PHONY: run test fmt-check build generate-openapi check-openapi release release-full
 run:
 	go run ./cmd/server
 
@@ -27,3 +27,6 @@ check-openapi:
 
 release:
 	python3 scripts/release.py
+
+release-full:
+	python3 scripts/release.py --full

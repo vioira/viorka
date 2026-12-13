@@ -3,13 +3,17 @@ set -eu
 cd "$(dirname "$0")/.."
 python3 scripts/release.py --check-version
 python3 scripts/test_release.py
-if [ -n "$(gofmt -l $(find . -name '*.go' -type f))" ]; then
+python3 scripts/test_release_workflow.py
+unformatted=$(gofmt -l .)
+if [ -n "$unformatted" ]; then
   echo 'Go files need formatting (gofmt).' >&2
   exit 1
 fi
 go test ./...
 go vet ./...
-go build -o /tmp/viorka-scaffold-server ./cmd/server
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+go build -o "$work/viorka-server" ./cmd/server
 python3 -m json.tool api/agent/v1/envelope.schema.json >/dev/null
 python3 -m json.tool api/agent/v1/examples/task.dispatch.json >/dev/null
 python3 -m json.tool api/agent/v1/examples/config.observed.json >/dev/null

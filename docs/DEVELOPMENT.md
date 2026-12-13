@@ -13,7 +13,8 @@ make fmt-check         # 检查所有 Go 文件 gofmt 格式
 make build             # 静态构建 bin/viorka-server（CGO_ENABLED=0 -trimpath）
 make generate-openapi  # 生成 api/openapi/openapi.yaml
 make check-openapi     # 校验 api/openapi/openapi.yaml 无漂移
-make release           # 运行 scripts/release.py 交互式发布
+make release           # 快速预检后交互确认发布
+make release-full      # 本地全量验证后交互确认发布
 ```
 
 ## 协议、OpenAPI 与 Geo 目录生成
@@ -37,7 +38,7 @@ Python 脚本依赖位于 `scripts/requirements-dev.txt`（`jsonschema==4.23.0`�
 ./scripts/validate.sh
 ```
 
-该脚本依次执行：版本号一致性校验（`release.py --check-version`）、`test_release.py`、`gofmt`、`go test ./...`、`go vet ./...`、`go build`、示例 JSON 语法检查、`check_schema.py`（SQLite 内存建库与禁表校验）、`check_protocol.py`（Draft 2020-12 Schema 与 34 份示例）、`test_telemetry_contract.py`、`generate_protocol.py --check`、`cmd/openapi -check` 与 `check_openapi.py`。
+该脚本依次执行：版本号一致性校验（`release.py --check-version`）、`test_release.py`（含 Make 入口回归）、`test_release_workflow.py`、`gofmt`、`go test ./...`、`go vet ./...`、`go build`、示例 JSON 语法检查、`check_schema.py`（SQLite 内存建库与禁表校验）、`check_protocol.py`（Draft 2020-12 Schema 与 34 份示例）、`test_telemetry_contract.py`、`generate_protocol.py --check`、`cmd/openapi -check` 与 `check_openapi.py`。
 
 该脚本默认使用本地 Go 测试环境。CI 的 race、专用 PostgreSQL 与前端验证命令见下文。
 
@@ -105,16 +106,23 @@ agent_binary_dir=$(mktemp -d)
 
 ### CI（`.github/workflows/ci.yml`）
 
-每次 `push main` 与 `pull_request` 运行以下检查。
+推送 `main`、提交 PR 或由标签发布工作流调用时，CI 在事件提交上执行以下检查。
 
-- **`go-general`** 使用独立 Runner 和 PostgreSQL 16。执行格式、版本、发布脚本和汇总脚本回归、常规 race 套件、vet、协议与 OpenAPI 校验及 `CGO_ENABLED=0` 服务端构建。
-- **`go-postgres`** 使用另一台 Runner 和独立 PostgreSQL 16，执行完整业务契约。
-- **`go`** 为分支保护保留原状态名。聚合 Job 使用 `always()` 检查两个依赖的实际结果，两者均为 `success` 才通过。
-- **`web`（Node 22 + pnpm 11.18.0）**：`pnpm install --frozen-lockfile`、`pnpm exec biome check src`、`pnpm run test`、`pnpm run typecheck`、`pnpm run build`。
+- `go-general` 与 `go-postgres` 各用独立的 PostgreSQL 16，按上文的两组命令运行 SQLite、PostgreSQL 和其余 Go race 测试。
+- `go-static` 执行 `scripts/validate.sh`，包含普通 Go 测试、构建、vet、发布回归、Schema、协议、遥测和 OpenAPI 检查。另测汇总脚本并以 `CGO_ENABLED=0` 构建服务端。
+- `go` 保留分支保护使用的状态名，要求以上三个任务都成功。
+- `web` 使用 Node 22 和 pnpm 11.18.0，按锁文件安装，执行 Biome、Vitest 及包含 TypeScript 检查的生产构建。标签运行保存此次构建的 Web 产物。
+- `windows-installer` 在 Windows PowerShell 5.1 和 PowerShell 7 验证复制出的安装命令。
 
 ### 发布（`make release` + `.github/workflows/release.yml`）
 
-1. 产品版本号以 `internal/httpapi/router.go` 的 `Version` 常量为权威源，`scripts/release.py` 交互式递增并同步 `web/package.json` 与 `api/openapi/openapi.yaml`，创建提交、打 `v*` 标签并推送。
-2. 推送 `v*` 标签触发 `release.yml`：校验标签与三处版本号一致 → 执行 `scripts/validate.sh` 与 `scripts/check_release_web.sh` → 构建 `web/dist`（打包 `viorka-web.tar.gz`）与 `linux/amd64`、`linux/arm64` 静态二进制及 `SHA256SUMS` → 基于 `deploy/Dockerfile.release` 推送多架构镜像至 `ghcr.io/<repo>` → 创建草稿 GitHub Release（含 `-` 的预发布标签自动标记 `--prerelease --latest=false`）。
+两个入口都会在最终确认后提交、打标签并推送。日常验证请单独执行 `scripts/validate.sh`。
+
+1. 在干净的 `main` 上运行 `make release`（`python3 scripts/release.py`）。脚本核对推送和抓取地址、远端分支和标签，拒绝落后、分叉、重复标签和版本倒退。旧版脚本遗留的三份完整、未暂存的纯版本改动可继续确认，其他改动须先处理。
+2. 版本以 `internal/httpapi/router.go` 为准。快速预检检查全部受跟踪 Go 文件的格式和语法、发布相关 Shell 语法，编译 `./protocol/v1`，核对后端、Web、OpenAPI 与候选标签。发布脚本只同步生成文档的 `info.version`。路由或模型变化仍须先执行 `make generate-openapi`。
+3. 如需在本机跑全量，先在 `web/` 用 pnpm 11 执行 `pnpm install --frozen-lockfile`，再到仓库根目录执行 `make release-full`（`python3 scripts/release.py --full`）。它准备 Python 校验环境，执行 `scripts/validate.sh`（含 OpenAPI 全文重生成比对）、Web 类型检查、测试及构建，交叉构建 Linux amd64 和 arm64。两种模式都要通过远端全量检查。
+4. 检查失败、取消或在提交前按 Ctrl-C 时，脚本只还原自己写入且未被其他进程改动的版本预览。确认后再次核对远端、分支、HEAD、标签和工作区。版本有变化才提交，附注标签和 `main` 通过 `git push --atomic` 一同推送。推送失败会保留本地提交和标签，重试前请先核实远端状态。
+5. 推送 `v*` 标签后，`release.yml` 直接调用同一提交的 `ci.yml`。`go`、`web` 和 `windows-installer` 全部成功才输出提交 SHA。只有 CI 成功且 SHA 等于事件 SHA 时，发布任务才取得写权限。任务核对标签版本、取回同一次运行的 Web 产物，构建并校验两个 Linux 服务端、Web 压缩包和 `SHA256SUMS`，推送 GHCR 多架构镜像并创建 GitHub Release 草稿。预发布使用 `--prerelease --latest=false`。
+6. 镜像推送和创建草稿前分别重新核对远端标签指向。重跑已移动或已删除的标签会被拒绝。建议在 GitHub 为 `v*` 配置禁止更新和删除的标签规则，防止最终核对与发布之间发生变更。
 
 普通开发任务不得擅自执行发布、打标签或推送远端。
