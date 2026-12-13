@@ -399,7 +399,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     );
     expect(unregisteredHtml).toContain('价格未登记');
     expect(unregisteredHtml).toContain('未登记周期资费与到期时间');
-    expect(unregisteredHtml).toContain('未设到期');
+    expect(unregisteredHtml).toContain('♾️');
   });
 
   it('默认将离线节点排在最后，状态更新后同状态节点仍按发布顺序展示', () => {

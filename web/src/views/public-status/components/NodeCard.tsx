@@ -419,9 +419,9 @@ const NodeCard = memo(function NodeCard({
                 ) : (
                   <>
                     <span aria-hidden className="text-base">
-                      —
+                      ♾️
                     </span>
-                    <span className="sr-only">未登记</span>
+                    <span className="sr-only">永不过期</span>
                   </>
                 )}
               </dd>

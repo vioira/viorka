@@ -279,7 +279,7 @@ export default function DetailWorkspace({
                     {renew(node.expires, now)}
                   </Badge>
                 ) : (
-                  <Badge tone="neutral">未设到期</Badge>
+                  <Badge tone="neutral">♾️</Badge>
                 )}
               </div>
             </div>
@@ -315,7 +315,7 @@ export default function DetailWorkspace({
               <div className="flex items-center justify-between gap-2 text-(length:--text-xs)">
                 <span className="text-text-secondary">到期时间</span>
                 <span className="font-medium text-foreground">
-                  {node.expires ? new Date(node.expires).toLocaleDateString('zh-CN') : '未登记'}
+                  {node.expires ? new Date(node.expires).toLocaleDateString('zh-CN') : '永不过期'}
                 </span>
               </div>
               {periodProgress && (
