@@ -46,7 +46,7 @@ Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均
 - **Envelope 版本**：`1.0`，JSON 严格解码（拒绝未知字段、尾随内容与超过 16 层的嵌套）。
 - **帧大小限制**：默认文本帧上限 **64 KiB**；仅当活跃连接存在正在执行的 `engine.recover` 任务且 `correlation_id` 匹配其 `task.result` 时，放宽至 **128 KiB**（`MaxEngineRecoveryReplyBytes`）。
 - **并发与队列**：单 reader goroutine（入站缓冲 8 条，溢出即断开）+ 主循环单 writer（5 秒写超时）；入站限流 **120 条/分钟**（已激活会话的 `node.metrics.v3` 帧使用遥测入口配额）。
-- **握手与心跳**：连接建立后 10 秒内必须发送 `system.hello`；服务端校验版本与能力（最多 40 项）后回复 `system.hello_ack`（`heartbeat_seconds: 30`）。主循环每秒检测超时（对照 `system_settings.heartbeat_timeout_seconds`，默认 60 秒）。
+- **握手与心跳**：连接建立后 10 秒内必须发送 `system.hello`。服务端校验版本与能力（最多 48 项）后回复 `system.hello_ack`（`heartbeat_seconds: 30`）。主循环每秒检测超时（对照 `system_settings.heartbeat_timeout_seconds`，默认 60 秒）。
 - **优雅停机关闭码**：Agent 收到停止信号时发送关闭码 `4001`，Panel 标记节点离线但不触发节点异常离线告警。
 
 ### Wire 消息类型
@@ -78,6 +78,7 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |
 | `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
+| `engine.outbound.ip_mode.v1` | sing-box 和 Xray 按引擎配置本机出站地址族 |
 | `engine.user.xray.v1` | Xray 的 VLESS 个人身份增删与只读核对，协商后完整样本可附用户级上下行累计值 |
 | `engine.user.singbox.v1` | sing-box 的共享授权批次、计量读数及尾量确认 |
 | `engine.relay.admission.v1` | Linux 托管 Realm 的逐监听准入。目标可携带 `admission_blocked`，仅调整准入时使用 `relay_admission_only` |
@@ -86,6 +87,8 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `agent.update.v1` | Linux `amd64`/`arm64` 签名自更新 |
 | `agent.update.delivery.v1` | 监管程序支持节点下载代理与结构化终态。派发时附 `update_delivery.proxy`（空字符串为直连），失败结果可附 `update_diagnostic`（阶段、原因码和可选 HTTP 状态码）。 |
 | `panel.origin.v1` | Panel 公开 Origin 无损迁移 |
+
+只有 sing-box 和 Xray 的 `engine.apply` 任务可携带 `outbound_ip_mode`，取值为 `ipv4_only` 或 `dual_stack`，缺省为双栈。Panel 仅在协商后下发 `ipv4_only`，双栈命令省略该字段以兼容旧 Agent。草稿保存接口在省略此字段时保留已有模式，显式传 `dual_stack` 可移除 IPv4 限制。完整能力集可能超过旧 Panel 的 40 项上限，须先升级 Panel。
 
 QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v1`。服务携带 `certificate_id`、SNI 和独立密码，TUIC v5 另带 UUID。本地证书按该标识读取节点预置的证书和私钥。
 

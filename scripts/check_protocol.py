@@ -107,6 +107,13 @@ assert not engine_schema.is_valid(dict(engine, relay_admission_only=True))
 
 # sing-box batches fence a published revision and separate intent from credential versions.
 singbox = dict(engine, name='sing-box', version='1.14.5')
+for proxy in (singbox, engine):
+    for mode in ('ipv4_only', 'dual_stack'):
+        apply = dict(user_task, operation='engine.apply', engine=dict(proxy, outbound_ip_mode=mode))
+        dispatch_schema.validate(apply)
+        assert not dispatch_schema.is_valid(dict(apply, operation='engine.inspect'))
+        assert not engine_schema.is_valid(dict(relay, outbound_ip_mode=mode))
+    assert not engine_schema.is_valid(dict(proxy, outbound_ip_mode='prefer_ipv4'))
 change = dict(user, credential_version=2, action='ensure', username='alice', password='fixture')
 batch = dict(batch_id='a' * 32, action='sync', changes=[change])
 singbox_task = dict(user_task, operation='engine.singbox.users', engine=dict(singbox, singbox_users=batch))

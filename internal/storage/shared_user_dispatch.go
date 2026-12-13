@@ -90,7 +90,7 @@ func (s *Store) refreshSharedGrants(ctx context.Context, tx *sql.Tx, node string
 	return nil
 }
 
-func (s *Store) claimSharedUser(ctx context.Context, tx *sql.Tx, node string) (*v1.TaskDispatch, error) {
+func (s *Store) claimSharedUser(ctx context.Context, tx *sql.Tx, node string, outboundIPMode bool) (*v1.TaskDispatch, error) {
 	clock := time.Now()
 	if err := s.refreshSharedGrants(ctx, tx, node, clock); err != nil {
 		return nil, err
@@ -103,13 +103,14 @@ func (s *Store) claimSharedUser(ctx context.Context, tx *sql.Tx, node string) (*
  FROM shared_user_jobs j JOIN tasks t ON t.id=j.task_id JOIN shared_user_grants g ON g.id=j.grant_id AND j.version=g.version
  JOIN engines e ON e.id=g.engine_id JOIN nodes n ON n.id=e.node_id JOIN engine_targets et ON et.engine_id=e.id
  WHERE t.node_id=? AND n.state='online' AND n.shared_users_capable=1 AND e.name='xray' AND e.ownership='managed'
+ AND (j.operation='inspect' OR e.outbound_ip_mode='' OR (n.outbound_ip_mode_capable=1 AND ?=1))
  AND t.state='queued' AND t.deadline_at>? AND g.restore_pending=0
  AND e.observed_revision=et.revision AND et.sync_error=''
  AND (j.operation!='ensure' OR (e.status='running' AND e.run_intent='running' AND `+sharedServingService+`))
  AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1)
  AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
  AND NOT EXISTS(SELECT 1 FROM tasks b WHERE b.node_id=t.node_id AND b.state IN ('dispatched','accepted','running') AND (b.lease_until>? OR b.task_type='agent.update'))
- ORDER BY CASE j.operation WHEN 'revoke' THEN 0 ELSE 1 END,t.created_at,t.id LIMIT 1`, node, at(clock), at(clock)).Scan(&d.TaskID, &deadline, &g.Action, &g.GrantID, &g.ServiceID, &g.Version, &encrypted, &d.ResourceID, &revision, &lastError, &engineVersion)
+ ORDER BY CASE j.operation WHEN 'revoke' THEN 0 ELSE 1 END,t.created_at,t.id LIMIT 1`, node, outboundIPMode, at(clock), at(clock)).Scan(&d.TaskID, &deadline, &g.Action, &g.GrantID, &g.ServiceID, &g.Version, &encrypted, &d.ResourceID, &revision, &lastError, &engineVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

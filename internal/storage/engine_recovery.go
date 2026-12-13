@@ -40,6 +40,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 	drafts := make([]recoveredDraft, 0, len(items))
 	for _, item := range items {
 		c := *item.Command
+		c.OutboundIpMode = canonicalOutboundIPMode(c.OutboundIpMode)
 		var owner, name string
 		err := tx.QueryRowContext(ctx, `SELECT node_id,name FROM engines WHERE id=?`, item.EngineID).Scan(&owner, &name)
 		if err == nil {
@@ -58,7 +59,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		if occupied {
 			return proxy.ErrConflict
 		}
-		d := proxy.Draft{Version: 1, Services: []proxy.Service{}, UpdatedBy: actor, UpdatedAt: now()}
+		d := proxy.Draft{Version: 1, OutboundIPMode: c.OutboundIpMode, Services: []proxy.Service{}, UpdatedBy: actor, UpdatedAt: now()}
 		credentials := map[string]engineCredential{}
 		for _, service := range c.Services {
 			d.Services = append(d.Services, proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName})
@@ -153,7 +154,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		if item.Unconfigured {
 			status = "installed"
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision,observed_at,singbox_metering) VALUES(?,?,?,?,'managed',?,?,?,?,?,?)`, item.EngineID, node, c.Name, c.Version, status, c.RunIntent, c.Revision, c.Revision, now(), c.SingboxMetering); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision,observed_at,singbox_metering,outbound_ip_mode) VALUES(?,?,?,?,'managed',?,?,?,?,?,?,?)`, item.EngineID, node, c.Name, c.Version, status, c.RunIntent, c.Revision, c.Revision, now(), c.SingboxMetering, c.OutboundIpMode); err != nil {
 			return err
 		}
 		drafts = append(drafts, recoveredDraft{engineID: item.EngineID, draft: d, adjustPublicPorts: item.EndpointBackup != nil && !archived && len(d.Services) > 1})
@@ -214,7 +215,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		if err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_drafts(engine_id,version,services_json,routing_json,updated_by,updated_at) VALUES(?,1,?,?,?,?)`, record.engineID, string(services), string(routing), actor, d.UpdatedAt); err != nil {
+		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_drafts(engine_id,version,services_json,routing_json,outbound_ip_mode,updated_by,updated_at) VALUES(?,1,?,?,?,?,?)`, record.engineID, string(services), string(routing), d.OutboundIPMode, actor, d.UpdatedAt); err != nil {
 			return err
 		}
 	}

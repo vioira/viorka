@@ -18,8 +18,8 @@ import (
 )
 
 type engineSessionCapabilities struct {
-	engineProfile       string
-	musl, downloadProxy bool
+	engineProfile                       string
+	musl, downloadProxy, outboundIPMode bool
 
 	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
 }
@@ -44,6 +44,7 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 		relayAdmission: slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
 		sharedUsers:    slices.Contains(capabilities, v1.EngineUserCapability),
 		singboxUsers:   slices.Contains(capabilities, v1.EngineSingboxUserCapability),
+		outboundIPMode: slices.Contains(capabilities, v1.EngineOutboundIPModeCapability),
 		ssOutbound:     slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
 		realmUDP:       slices.Contains(capabilities, v1.RealmUDPCapability),
 		relayProbe:     slices.Contains(capabilities, v1.RelayProbeCapability),
@@ -129,7 +130,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 		return nil, err
 	}
 	if caps.singboxUsers {
-		batch, err := s.claimSingboxUsers(ctx, tx, node)
+		batch, err := s.claimSingboxUsers(ctx, tx, node, caps.outboundIPMode)
 		if err != nil {
 			return nil, err
 		}
@@ -138,6 +139,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 		}
 	}
 	var d v1.TaskDispatch
+	var nodeOutboundIPMode bool
 	var encrypted, deadline string
 	var attempt uint64
 	// The immutable command contains the exact certificate version and fingerprint.
@@ -148,7 +150,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	for {
 		var created string
 		var nodeProxyCapable bool
-		err = tx.QueryRowContext(ctx, `SELECT t.id,t.task_type,t.idempotency_key,t.attempt,t.deadline_at,t.created_at,o.engine_id,o.command_encrypted,n.engine_download_proxy_capable FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
+		err = tx.QueryRowContext(ctx, `SELECT t.id,t.task_type,t.idempotency_key,t.attempt,t.deadline_at,t.created_at,o.engine_id,o.command_encrypted,n.engine_download_proxy_capable,n.outbound_ip_mode_capable FROM tasks t JOIN engine_operations o ON o.task_id=t.id JOIN nodes n ON n.id=t.node_id
  WHERE t.node_id=? AND n.state='online' AND n.engine_capable=1
  AND (?='' OR o.operation IN ('engine.recover','engine.stop','engine.uninstall') OR EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.name=?))
  AND (o.requires_engine_musl=0 OR (n.engine_musl=1 AND ?=1))
@@ -163,6 +165,8 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
    WHERE r.engine_id=o.engine_id AND (r.quota_user_id IS NOT NULL OR r.quota_drain_user_id IS NOT NULL) AND r.deleted=0)))
    OR (n.relay_admission_capable=1 AND ?=1))
  AND (o.requires_certificate=0 OR (?=1 AND n.certificate_capable=1))
+ AND ((n.outbound_ip_mode_capable=1 AND ?=1) OR (o.requires_outbound_ip_mode=0 AND
+   (o.operation NOT IN ('engine.start','engine.upgrade') OR NOT EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.outbound_ip_mode!=''))))
  AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1))
  AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1))
  AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1))
@@ -174,7 +178,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id
    AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update'))
  AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?)
- AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted, &nodeProxyCapable)
+ AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.outboundIPMode, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted, &nodeProxyCapable, &nodeOutboundIPMode)
 		if err != nil {
 			break
 		}
@@ -212,9 +216,9 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		if caps.sharedUsers {
-			grant, err := s.claimSharedUser(ctx, tx, node)
+			grant, err := s.claimSharedUser(ctx, tx, node, caps.outboundIPMode)
 			if grant == nil && err == nil {
-				grant, err = s.claimSharedRecovery(ctx, tx, node)
+				grant, err = s.claimSharedRecovery(ctx, tx, node, caps.outboundIPMode)
 			}
 			if err != nil {
 				return nil, err
@@ -230,6 +234,23 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	}
 	if err != nil {
 		return nil, err
+	}
+	// An older Agent can safely stop the process but drops unknown fields
+	// when rewriting state.json. Preserve the stopped target for a capable
+	// Agent to reapply before further grant updates can regenerate the config.
+	if d.Operation == "engine.stop" && (!nodeOutboundIPMode || !caps.outboundIPMode) {
+		target, readErr := s.readTarget(ctx, tx, d.ResourceID)
+		if readErr != nil && !errors.Is(readErr, sql.ErrNoRows) {
+			return nil, readErr
+		}
+		if readErr == nil && target.Command.OutboundIpMode != "" && target.Revision < int64(d.Engine.Revision) {
+			target.preserveCertificates = true
+			target.Command.RunIntent = "stopped"
+			target.Revision = int64(d.Engine.Revision) + 1
+			if err = s.writeTarget(ctx, tx, target, true); err != nil {
+				return nil, err
+			}
+		}
 	}
 	attempt++
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state='dispatched',attempt=?,lease_until=?,updated_at=?,last_error=NULL WHERE id=?`, attempt, at(time.Now().Add(45*time.Second)), now(), d.TaskID); err != nil {
@@ -431,7 +452,7 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 				}
 				// Fence publications preceding this check. Its wire revision is
 				// also available to the next operation that changes the engine.
-				if _, err = tx.ExecContext(ctx, `UPDATE engines SET status='not_installed',version=NULL,run_intent='stopped',last_absent_revision=?,observed_revision=?,desired_revision=max(desired_revision,?),observed_at=? WHERE id=?`, revision-1, *result.RecoveryRevision, *result.RecoveryRevision, now(), id); err != nil {
+				if _, err = tx.ExecContext(ctx, `UPDATE engines SET status='not_installed',version=NULL,run_intent='stopped',outbound_ip_mode='',last_absent_revision=?,observed_revision=?,desired_revision=max(desired_revision,?),observed_at=? WHERE id=?`, revision-1, *result.RecoveryRevision, *result.RecoveryRevision, now(), id); err != nil {
 					return err
 				}
 				if err = audit(ctx, tx, recoveryActor, "subscription.recovery.absent", "engine", id); err != nil {
@@ -476,8 +497,8 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		} else if _, err = tx.ExecContext(ctx, `UPDATE engines SET observed_at=?,observed_revision=?,version=?,status=?,run_intent=? WHERE id=? AND observed_revision<?`, now(), revision, result.Version, result.Status, command.RunIntent, id, revision); err != nil {
 			return err
 		}
-		if name == "sing-box" && (operation == "engine.install" || operation == "engine.apply" || operation == "engine.uninstall") {
-			if _, err := tx.ExecContext(ctx, `UPDATE engines SET singbox_metering=? WHERE id=? AND observed_revision=?`, operation != "engine.uninstall" && command.SingboxMetering, id, revision); err != nil {
+		if operation == "engine.install" || operation == "engine.apply" || operation == "engine.uninstall" {
+			if _, err := tx.ExecContext(ctx, `UPDATE engines SET singbox_metering=?,outbound_ip_mode=? WHERE id=? AND observed_revision=?`, operation != "engine.uninstall" && command.SingboxMetering, command.OutboundIpMode, id, revision); err != nil {
 				return err
 			}
 		}
@@ -566,7 +587,7 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 				}
 				// Stored drafts and snapshots share JSON encoding. Empty service lists
 				// may be null or []; neither a confirmation nor normalization is an edit.
-				if _, err = tx.ExecContext(ctx, `UPDATE engine_drafts SET services_json=?,routing_json=?,version=version+1,updated_at=? WHERE engine_id=? AND version=? AND (coalesce(nullif(services_json,'null'),'[]')!=? OR routing_json!=?)`, string(raw), string(routingRaw), now(), id, draftVersion, string(raw), string(routingRaw)); err != nil {
+				if _, err = tx.ExecContext(ctx, `UPDATE engine_drafts SET services_json=?,routing_json=?,outbound_ip_mode=?,version=version+1,updated_at=? WHERE engine_id=? AND version=? AND (coalesce(nullif(services_json,'null'),'[]')!=? OR routing_json!=? OR outbound_ip_mode!=?)`, string(raw), string(routingRaw), draft.OutboundIPMode, now(), id, draftVersion, string(raw), string(routingRaw), draft.OutboundIPMode); err != nil {
 					return err
 				}
 			}

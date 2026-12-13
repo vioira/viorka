@@ -10,7 +10,9 @@ import {
   engineAction,
   engineConnections,
   type NodeEngineCatalog,
+  type OutboundIPMode,
   saveDraft,
+  supportsOutboundIPMode,
 } from '@/api/engines';
 import type { EngineRecoveryState } from '@/api/nodes';
 import { hasPublishedRelayLanding, landingRole, type RelaySummary } from '@/api/relays';
@@ -95,8 +97,11 @@ export default function EnginePanel({
   onSaved: (draft: EngineDraft) => void;
 }) {
   const { toast } = useToastStack();
-  const [draft, setDraft] = useState<EngineDraft>(engine.draft);
-  const [dirty, setDirty] = useState(false);
+  const [baseDraft, setBaseDraft] = useState<EngineDraft>(engine.draft);
+  const [contentDirty, setContentDirty] = useState(false);
+  const [modeOverride, setModeOverride] = useState<OutboundIPMode>();
+  const draft = modeOverride ? { ...baseDraft, outbound_ip_mode: modeOverride } : baseDraft;
+  const dirty = contentDirty || modeOverride !== undefined;
   const [saving, setSaving] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [rotating, setRotating] = useState<EngineService | null>(null);
@@ -131,6 +136,7 @@ export default function EnginePanel({
     engine.status !== 'not_installed' &&
     engine.version !== '' &&
     engine.last_error !== 'engine_external';
+  const canSave = canEdit && supportsOutboundIPMode(engine, draft);
 
   const [params, setParams] = useSearchParams();
   useEffect(() => {
@@ -143,7 +149,7 @@ export default function EnginePanel({
   }, [active, canEdit, params, setParams, draft.services.length, engine.name, publicHost]);
 
   useEffect(() => {
-    if (!dirty && engine.draft.version >= draft.version) setDraft(engine.draft);
+    if (!dirty && engine.draft.version >= draft.version) setBaseDraft(engine.draft);
   }, [engine.draft, dirty, draft.version]);
 
   useEffect(() => {
@@ -162,9 +168,15 @@ export default function EnginePanel({
     };
   }, [active]);
 
+  function resetDraft(saved: EngineDraft) {
+    setBaseDraft(saved);
+    setContentDirty(false);
+    setModeOverride(undefined);
+  }
+
   function update(services: EngineService[]) {
-    setDraft((current) => ({ ...current, services }));
-    setDirty(true);
+    setBaseDraft((current) => ({ ...current, services }));
+    setContentDirty(true);
   }
 
   function editService(service: EngineService, trigger: HTMLElement | null) {
@@ -196,13 +208,12 @@ export default function EnginePanel({
   }
 
   async function save(review = false) {
-    if (locked.current || !active || !canEdit) return;
+    if (locked.current || !active || !canSave) return;
     locked.current = true;
     setSaving(true);
     try {
       const saved = await saveDraft(engine.id, draft, session);
-      setDraft(saved);
-      setDirty(false);
+      resetDraft(saved);
       toast({
         type: 'success',
         title: '草稿已保存',
@@ -306,7 +317,13 @@ export default function EnginePanel({
           readOnly={readOnly}
           recoveryState={recoveryState}
           dirty={dirty || saving}
-          canEdit={canEdit}
+          canEdit={canEdit && !saving}
+          draft={draft}
+          onOutboundIPModeChange={(mode) => {
+            setModeOverride(
+              mode === (baseDraft.outbound_ip_mode ?? 'dual_stack') ? undefined : mode,
+            );
+          }}
           refresh={refreshAll}
         />
         <EnginePipeline
@@ -370,8 +387,8 @@ export default function EnginePanel({
         managedRelayCount={realm ? relays.length : 0}
         manualRuleCount={realm ? manualRealmServices.filter((s) => !s.pending_delete).length : 0}
         onRoutingChange={(routing) => {
-          setDraft((current) => ({ ...current, routing }));
-          setDirty(true);
+          setBaseDraft((current) => ({ ...current, routing }));
+          setContentDirty(true);
         }}
         realmRelays={
           realm && relaysLoaded ? (
@@ -522,7 +539,7 @@ export default function EnginePanel({
               realm={realm}
               disabled={!canEdit || saving}
               canReveal={engine.observed_revision > 0 && !revealing}
-              canRotate={online && canEdit && !dirty && !saving}
+              canRotate={online && canSave && !dirty && !saving}
               onRotate={(service, trigger) => {
                 rotationFocus.current = trigger;
                 setRotating(service);
@@ -541,21 +558,17 @@ export default function EnginePanel({
           dirty={dirty || (selected !== null && editorDirty)}
           onDiscard={() => {
             setSelected(null);
-            setDraft(engine.draft);
-            setDirty(false);
+            resetDraft(engine.draft);
           }}
         />
       )}
       <StickyDraftDock
         dirty={active && dirty}
         saving={saving}
-        canSave={canEdit}
+        canSave={canSave}
         onSave={() => save()}
         onSaveAndReview={() => save(true)}
-        onDiscard={() => {
-          setDraft(engine.draft);
-          setDirty(false);
-        }}
+        onDiscard={() => resetDraft(engine.draft)}
       />
 
       {/* 4. Review Changes & Deploy Modal (with Relay Impact Warning) */}
@@ -566,7 +579,7 @@ export default function EnginePanel({
         services={draft.services}
         session={session}
         online={online}
-        canEdit={canEdit}
+        canEdit={canSave}
         saving={saving || dirty}
         onDone={refreshAll}
         onApplyAction={(key, allowUnreachable, snapshot) =>
@@ -583,7 +596,7 @@ export default function EnginePanel({
           title="更换凭证"
           icon={KeyRound}
           description={`为 ${rotating.name} 生成新凭证，并应用整个已保存草稿。成功后旧凭证失效，需要重新分发连接信息。`}
-          disabled={!online || !canEdit || dirty || saving}
+          disabled={!online || !canSave || dirty || saving}
           open
           onOpenChange={(open) => {
             if (!open) setRotating(null);

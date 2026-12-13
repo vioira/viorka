@@ -14,11 +14,13 @@ import (
 )
 
 var (
-	ErrInvalid           = errors.New("invalid engine configuration")
-	ErrConflict          = errors.New("engine revision conflict")
-	ErrForbidden         = errors.New("engine access denied")
-	ErrUnavailable       = errors.New("engine capability unavailable")
-	ErrConfigSharedUsers = errors.New("engine configuration contains personal credentials")
+	ErrInvalid                   = errors.New("invalid engine configuration")
+	ErrConflict                  = errors.New("engine revision conflict")
+	ErrForbidden                 = errors.New("engine access denied")
+	ErrUnavailable               = errors.New("engine capability unavailable")
+	ErrConfigSharedUsers         = errors.New("engine configuration contains personal credentials")
+	ErrOutboundIPModeUnavailable = errors.New("engine outbound IP mode unavailable")
+	ErrOutboundIPv6Server        = errors.New("IPv6 outbound server incompatible with IPv4-only mode")
 )
 
 const MaxServices = 32
@@ -49,11 +51,12 @@ type Service struct {
 }
 
 type Draft struct {
-	Routing   *Routing  `json:"routing,omitempty"`
-	Version   int64     `json:"version"`
-	Services  []Service `json:"services"`
-	UpdatedBy string    `json:"updated_by"`
-	UpdatedAt string    `json:"updated_at"`
+	OutboundIPMode string    `json:"outbound_ip_mode,omitempty" enum:"ipv4_only,dual_stack" doc:"出站 IP 模式。省略表示 IPv4 + IPv6。"`
+	Routing        *Routing  `json:"routing,omitempty"`
+	Version        int64     `json:"version"`
+	Services       []Service `json:"services"`
+	UpdatedBy      string    `json:"updated_by"`
+	UpdatedAt      string    `json:"updated_at"`
 }
 
 type SharedGrantCount struct {
@@ -74,6 +77,7 @@ type Engine struct {
 	CertificateCapable     bool                        `json:"certificate_capable"`
 	SSInboundCapable       bool                        `json:"ss_inbound_capable"`
 	SSOutboundCapable      bool                        `json:"ss_outbound_capable"`
+	OutboundIPModeCapable  bool                        `json:"outbound_ip_mode_capable"`
 	Hysteria2Capable       bool                        `json:"hysteria2_capable"`
 	TUICCapable            bool                        `json:"tuic_capable"`
 	SOCKS5Capable          bool                        `json:"socks5_capable"`
@@ -181,6 +185,9 @@ func ValidID(id string) bool {
 	return true
 }
 func ValidateDraft(engine string, d Draft) error {
+	if !v1.ValidOutboundIPMode(engine, d.OutboundIPMode) {
+		return ErrInvalid
+	}
 	if d.Routing != nil {
 		if engine != "sing-box" {
 			return ErrInvalid

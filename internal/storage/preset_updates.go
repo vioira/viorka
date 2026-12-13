@@ -42,6 +42,7 @@ func (s *Store) PreviewProtocolPreset(ctx context.Context, actor, id string, edi
 
 func canonicalCommand(c v1.EngineCommand) string {
 	c.RelayAdmissionOnly = false
+	c.OutboundIpMode = canonicalOutboundIPMode(c.OutboundIpMode)
 	c.Revision = 0
 	c.Services = append([]*v1.EngineService{}, c.Services...)
 	for i, service := range c.Services {
@@ -397,12 +398,15 @@ func (s *Store) RetryEngineSync(ctx context.Context, actor, id string) error {
 	}
 	var status string
 	var desired, observed int64
-	var metering bool
-	if err = tx.QueryRowContext(ctx, `SELECT status,desired_revision,observed_revision,singbox_metering FROM engines WHERE id=?`, id).Scan(&status, &desired, &observed, &metering); err != nil {
+	var metering, outboundIPModeCapable bool
+	if err = tx.QueryRowContext(ctx, `SELECT e.status,e.desired_revision,e.observed_revision,e.singbox_metering,n.outbound_ip_mode_capable FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, id).Scan(&status, &desired, &observed, &metering, &outboundIPModeCapable); err != nil {
 		return err
 	}
 	if status == "unknown" || status == "degraded" {
 		return proxy.ErrConflict
+	}
+	if t.Command.OutboundIpMode != "" && !outboundIPModeCapable {
+		return proxy.ErrOutboundIPModeUnavailable
 	}
 	// A failed metering opt-out can leave its revision on the node while
 	// cleanup remains unconfirmed. Retry the target under a fresh revision.

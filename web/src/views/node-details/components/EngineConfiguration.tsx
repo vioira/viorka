@@ -186,6 +186,7 @@ export default function EngineConfiguration({
         {active && view === 'outbounds' && (
           <EngineOutbounds
             routing={routing}
+            ipv4Only={draft.outbound_ip_mode === 'ipv4_only'}
             catalog={catalog}
             catalogById={catalogById}
             loading={loading}

@@ -22,6 +22,11 @@ function serverAddress(config: OutboundConfig) {
   return `${server.includes(':') && !server.startsWith('[') ? `[${server}]` : server}:${port}`;
 }
 
+function incompatibleAddress(config: OutboundConfig, ipv4Only: boolean) {
+  // The catalog stores a validated hostname or IP, with the port in a separate field.
+  return ipv4Only && config.server.includes(':');
+}
+
 function OutboundConfigLink() {
   return (
     <Link
@@ -39,6 +44,7 @@ function OutboundConfigLink() {
 
 function OutboundPicker({
   available,
+  ipv4Only,
   loading,
   hasCatalog,
   disabled,
@@ -47,6 +53,7 @@ function OutboundPicker({
   onRefresh,
 }: {
   available: Outbound[] | null;
+  ipv4Only: boolean;
   loading: boolean;
   hasCatalog: boolean;
   disabled: boolean;
@@ -130,12 +137,13 @@ function OutboundPicker({
                 <p className="flex flex-wrap gap-x-2 gap-y-1 text-(length:--text-xs) text-text-secondary tabular-nums">
                   <span>{protocolNames[config.type]}</span>
                   <span className="min-w-0">{serverAddress(config)}</span>
+                  {incompatibleAddress(config, ipv4Only) && <span>仅 IPv4 模式下不可用</span>}
                 </p>
               </div>
               <Button
                 variant="secondary"
                 aria-label={`引用 ${config.name}`}
-                disabled={disabled || loading}
+                disabled={disabled || loading || incompatibleAddress(config, ipv4Only)}
                 onClick={() => onPick(id)}
               >
                 引用
@@ -155,6 +163,7 @@ function OutboundPicker({
 
 export default function EngineOutbounds({
   routing,
+  ipv4Only,
   catalog,
   catalogById,
   loading,
@@ -164,6 +173,7 @@ export default function EngineOutbounds({
   onChange,
 }: {
   routing: EngineRouting;
+  ipv4Only: boolean;
   catalog: Outbound[] | null;
   catalogById: ReadonlyMap<string, Outbound>;
   loading: boolean;
@@ -217,6 +227,7 @@ export default function EngineOutbounds({
             {open && (
               <OutboundPicker
                 available={available}
+                ipv4Only={ipv4Only}
                 hasCatalog={!!catalog?.length}
                 loading={loading}
                 disabled={disabled || atLimit}
@@ -261,7 +272,14 @@ export default function EngineOutbounds({
             sortable: false,
             render: (_, { config }) =>
               config ? (
-                <span className="wrap-anywhere tabular-nums">{serverAddress(config)}</span>
+                <div className="space-y-1 wrap-anywhere">
+                  <p className="tabular-nums">{serverAddress(config)}</p>
+                  {incompatibleAddress(config, ipv4Only) && (
+                    <p className="text-(length:--text-xs) text-text-secondary">
+                      仅 IPv4 模式下不可用
+                    </p>
+                  )}
+                </div>
               ) : (
                 '未读取'
               ),

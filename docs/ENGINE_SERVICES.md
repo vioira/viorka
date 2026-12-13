@@ -30,6 +30,19 @@ Panel 与 Agent 须使用同一代引擎协议。普通服务操作使用已安�
 - 合法引擎操作：`engine.install`、`engine.upgrade`、`engine.start`、`engine.stop`、`engine.uninstall`、`engine.apply`、`engine.inspect`、`engine.recover`。
 - **尚未实现的入站协议**：`xhttp` / `ws` 传输、TLS 自签/ACME 证书、本地回落 REALITY 站点、非 `chrome` 指纹，以及 VMess / Trojan。
 
+## 出站 IP 模式
+
+在节点详情的「引擎与服务」中选择已安装的 sing-box 或 Xray，打开「更多操作」中的「出站 IP 模式」。选择模式后点击「更新草稿」，再通过底部的「保存并审查发布」核对变更并发布。每个引擎独立设置，作用于该引擎的全部代理服务。只保存草稿不会影响运行中的连接。发布可能重启引擎，请等节点确认修订后再验证连通性。
+
+| 模式 | 本机出站行为 |
+| --- | --- |
+| IPv4 + IPv6（默认） | 沿用原有解析与连接策略，两种地址族均可使用，实际可达性取决于节点网络。 |
+| 仅 IPv4 | 直连域名只使用 IPv4 地址。拒绝直接指定的 IPv6 目标，IPv4 连接失败时不回退到 IPv6。 |
+
+模式不修改入站监听、公网端点或系统网络设置。Realm 不提供此选项。sing-box 使用[共享出口](OUTBOUNDS.md#sing-box-分流规则)时，连接上游代理也受此设置约束，上游对目标域名的解析和出站策略由上游决定。
+
+升级时先更新 Panel，再更新 Agent。节点重新连接并声明 `engine.outbound.ip_mode.v1` 后才能设置仅 IPv4。原有双栈配置可继续使用旧 Agent。若已应用仅 IPv4 后降级 Agent，请先升级并等待同步，再启动、升级引擎或变更个人授权。
+
 ## 草稿、期望目标与观测状态
 
 引擎配置生命周期严格区分四类状态：

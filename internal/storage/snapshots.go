@@ -244,6 +244,24 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM nodes WHERE agent_update_delivery NOT IN (0,1) OR agent_auto_update NOT IN (0,1) OR agent_update_capable NOT IN (0,1) OR agent_management_connected NOT IN (0,1)`).Scan(&invalidUpdates); e != nil || invalidUpdates > 0 {
 		return fmt.Errorf("invalid Agent update policy in snapshot")
 	}
+	// Lifecycle operations capture the current draft for review, but only
+	// engine.apply sends its outbound mode to the Agent.
+	var invalidOutboundMode bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE outbound_ip_mode_capable NOT IN (0,1))
+		OR EXISTS(SELECT 1 FROM engines WHERE outbound_ip_mode NOT IN ('','ipv4_only') OR (name='realm' AND outbound_ip_mode!=''))
+		OR EXISTS(SELECT 1 FROM engine_drafts d JOIN engines e ON e.id=d.engine_id
+			WHERE d.outbound_ip_mode NOT IN ('','ipv4_only') OR (e.name='realm' AND d.outbound_ip_mode!=''))
+		OR EXISTS(SELECT 1 FROM (
+			SELECT engine_id,requires_outbound_ip_mode AS required,1 AS applies,coalesce(json_extract(public_snapshot,'$.outbound_ip_mode'),'') AS mode FROM engine_targets
+			UNION ALL
+			SELECT engine_id,requires_outbound_ip_mode,operation='engine.apply',coalesce(json_extract(public_snapshot,'$.outbound_ip_mode'),'') FROM engine_operations
+		) m JOIN engines e ON e.id=m.engine_id
+			WHERE mode NOT IN ('','ipv4_only') OR (e.name='realm' AND mode!='') OR required!=(applies AND mode='ipv4_only'))`).Scan(&invalidOutboundMode); e != nil {
+		return fmt.Errorf("validate outbound IP mode in snapshot: %w", e)
+	}
+	if invalidOutboundMode {
+		return errors.New("invalid engine outbound IP mode in snapshot")
+	}
 	var invalidEngineCapabilities bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_download_proxy_capable NOT IN (0,1) OR engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")

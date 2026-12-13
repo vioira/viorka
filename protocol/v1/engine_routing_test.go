@@ -6,6 +6,40 @@ import (
 	"testing"
 )
 
+func TestOutboundIPMode(t *testing.T) {
+	for _, name := range []string{"sing-box", "xray", "realm"} {
+		c := EngineCommand{Name: name, Version: EngineMinimumVersion(name), Revision: 1, RunIntent: "stopped"}
+		for _, mode := range []string{"", OutboundIPv4Only, OutboundDualStack, "prefer_ipv4", "IPv6"} {
+			c.OutboundIpMode = mode
+			want := mode == "" || name != "realm" && (mode == OutboundIPv4Only || mode == OutboundDualStack)
+			if valid := c.Validate("engine.apply") == nil; valid != want {
+				t.Errorf("apply %s mode %q: valid = %t", name, mode, valid)
+			}
+			if mode != "" && c.Validate("engine.inspect") == nil {
+				t.Errorf("inspect %s accepted mode %q", name, mode)
+			}
+		}
+	}
+	c := EngineCommand{Name: "sing-box", Version: EngineMinimumVersion("sing-box"), Revision: 1, RunIntent: "stopped", OutboundIpMode: OutboundIPv4Only}
+	recovery := &EngineRecovery{EngineID: "engine", Status: "stopped", Unconfigured: true, Command: &c}
+	if ValidateEngineRecovery([]*EngineRecovery{recovery}) == nil {
+		t.Fatal("unconfigured recovery cannot carry an outbound policy")
+	}
+	c.Routing = &EngineRouting{OutboundIds: []string{"exit"}, Final: "exit"}
+	exit := &EngineOutbound{ID: "exit", Name: "Exit", Type: "socks", ServerPort: 1080}
+	c.Outbounds = []*EngineOutbound{exit}
+	for server, want := range map[string]bool{"example.net": true, "192.0.2.1": true, "2001:db8::1": false} {
+		exit.Server = server
+		if valid := c.Validate("engine.apply") == nil; valid != want {
+			t.Errorf("IPv4-only upstream %s: valid = %t", server, valid)
+		}
+	}
+	c.OutboundIpMode, exit.Server = OutboundDualStack, "2001:db8::1"
+	if err := c.Validate("engine.apply"); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestRoutingValidation(t *testing.T) {
 	base := func() EngineCommand {
 		return EngineCommand{Name: "sing-box", Version: "1.14.5", Revision: 1, RunIntent: "stopped", Outbounds: []*EngineOutbound{{ID: "exit", Name: "Exit", Type: "socks", Server: "example.com", ServerPort: 1080}}, Routing: &EngineRouting{OutboundIds: []string{"exit"}, Final: "exit", Rules: []*EngineRouteRule{{ID: "rule", Name: "Rule", Enabled: true, DomainSuffix: []string{"example.com"}, Outbound: "exit"}}}}

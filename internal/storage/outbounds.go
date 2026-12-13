@@ -156,30 +156,40 @@ func (s *Store) outboundConfig(ctx context.Context, tx *sql.Tx, actor, id string
 			return c, preview, proxy.ErrConflict
 		}
 		var version int64
-		var routing string
-		if err = tx.QueryRowContext(ctx, `SELECT version,routing_json FROM engine_drafts WHERE engine_id=?`, r.EngineID).Scan(&version, &routing); err != nil {
+		var routing, mode string
+		var referencedByDraft bool
+		if err = tx.QueryRowContext(ctx, `SELECT version,routing_json,outbound_ip_mode,
+			EXISTS(SELECT 1 FROM json_each(d.routing_json,'$.outbound_ids') WHERE value=?)
+			FROM engine_drafts d WHERE engine_id=?`, id, r.EngineID).Scan(&version, &routing, &mode, &referencedByDraft); err != nil {
 			return c, preview, err
+		}
+		if referencedByDraft && !v1.ValidOutboundServerForIPMode(mode, c.Server) {
+			return c, preview, proxy.ErrOutboundIPv6Server
 		}
 		var intent, engineVersion string
 		var desired int64
 		if err = tx.QueryRowContext(ctx, `SELECT run_intent,coalesce(version,''),desired_revision FROM engines WHERE id=?`, r.EngineID).Scan(&intent, &engineVersion, &desired); err != nil {
 			return c, preview, err
 		}
-		fence = append(fence, version, routing, intent, engineVersion, desired)
+		fence = append(fence, version, routing, mode, intent, engineVersion, desired)
 		if !r.DraftOnly {
 			t, e := s.readTarget(ctx, tx, r.EngineID)
 			if e != nil {
 				return c, preview, e
 			}
 			fence = append(fence, t.Revision, canonicalCommand(t.Command))
+			if !v1.ValidOutboundServerForIPMode(t.Command.OutboundIpMode, c.Server) {
+				return c, preview, proxy.ErrOutboundIPv6Server
+			}
 			for i, o := range t.Command.Outbounds {
 				if o.ID == id {
 					copy := c
 					t.Command.Outbounds[i] = wireOutbound(copy)
 				}
 			}
-			if r.State == "online" && requiresShadowsocks(t.Command) {
-				if err = tx.QueryRowContext(ctx, `SELECT ss_outbound_capable=0 FROM nodes WHERE id=?`, r.NodeID).Scan(&r.RequiresAgentUpgrade); err != nil {
+			if r.State == "online" && (requiresShadowsocks(t.Command) || t.Command.OutboundIpMode != "") {
+				if err = tx.QueryRowContext(ctx, `SELECT (?=1 AND ss_outbound_capable=0) OR (?=1 AND outbound_ip_mode_capable=0) FROM nodes WHERE id=?`,
+					requiresShadowsocks(t.Command), t.Command.OutboundIpMode != "", r.NodeID).Scan(&r.RequiresAgentUpgrade); err != nil {
 					return c, preview, err
 				}
 			}
@@ -360,7 +370,18 @@ func (s *Store) DeleteOutbound(ctx context.Context, actor, id string, version in
 	}
 	return tx.Commit()
 }
+
+// Omit the original dual-stack behavior on the wire so old Agents can still
+// receive ordinary updates. Preserve unknown modes for explicit validation.
+func canonicalOutboundIPMode(mode string) string {
+	if mode == v1.OutboundDualStack {
+		return ""
+	}
+	return mode
+}
+
 func (s *Store) resolveOutbounds(ctx context.Context, q engineQuery, d proxy.Draft, c *v1.EngineCommand) error {
+	c.OutboundIpMode = canonicalOutboundIPMode(d.OutboundIPMode)
 	c.Routing = wireRouting(d.Routing)
 	c.Outbounds = nil
 	if d.Routing == nil {
@@ -370,6 +391,9 @@ func (s *Store) resolveOutbounds(ctx context.Context, q engineQuery, d proxy.Dra
 		o, err := s.readOutbound(ctx, q, id)
 		if err != nil {
 			return err
+		}
+		if !v1.ValidOutboundServerForIPMode(c.OutboundIpMode, o.Config.Server) {
+			return proxy.ErrOutboundIPv6Server
 		}
 		c.Outbounds = append(c.Outbounds, wireOutbound(o.Config))
 	}

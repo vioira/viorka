@@ -79,7 +79,7 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 
 	// Authorized engines, protocol breakdown, and sync status
 	protocolCounts := map[string]int{}
-	rows, err = s.reader().QueryContext(ctx, `SELECT e.node_id,e.name,d.services_json,d.routing_json,coalesce(t.public_snapshot,''),
+	rows, err = s.reader().QueryContext(ctx, `SELECT e.node_id,e.name,d.services_json,d.routing_json,d.outbound_ip_mode,coalesce(t.public_snapshot,''),
 	 CASE WHEN r.engine_id IS NULL AND t.sync_error!='' THEN 'failed'
 	 WHEN EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1) THEN 'syncing'
 	 WHEN r.engine_id IS NOT NULL OR t.engine_id IS NULL OR t.revision>e.observed_revision THEN 'pending'
@@ -94,12 +94,12 @@ func (s *Store) Overview(ctx context.Context, actor string) (inventory.Overview,
 	}
 	defer rows.Close()
 	for rows.Next() {
-		var node, name, state string
+		var node, name, state, mode string
 		var services, routing, snapshot sql.RawBytes
-		if err = rows.Scan(&node, &name, &services, &routing, &snapshot, &state); err != nil {
+		if err = rows.Scan(&node, &name, &services, &routing, &mode, &snapshot, &state); err != nil {
 			return out, err
 		}
-		stats, err := s.overviewDraft(services, routing, snapshot)
+		stats, err := s.overviewDraft(services, routing, mode, snapshot)
 		if err != nil {
 			return out, err
 		}
@@ -187,11 +187,13 @@ type overviewDraftStats struct {
 
 // Authorization and runtime state are read on every query. Only the summary
 // of these exact public configuration bytes can be reused across actors.
-func (s *Store) overviewDraft(services, routing, snapshot []byte) (overviewDraftStats, error) {
+func (s *Store) overviewDraft(services, routing []byte, mode string, snapshot []byte) (overviewDraftStats, error) {
 	h := sha256.New()
 	h.Write(services)
 	h.Write([]byte{0})
 	h.Write(routing)
+	h.Write([]byte{0})
+	h.Write([]byte(mode))
 	h.Write([]byte{0})
 	h.Write(snapshot)
 	var key [32]byte
@@ -213,7 +215,10 @@ func (s *Store) overviewDraft(services, routing, snapshot []byte) (overviewDraft
 		}
 	}
 	if len(snapshot) > 0 && stats.count > 0 {
-		var pub struct{ Services, Routing json.RawMessage }
+		var pub struct {
+			Services, Routing json.RawMessage
+			OutboundIPMode    string `json:"outbound_ip_mode"`
+		}
 		if err := json.Unmarshal(snapshot, &pub); err != nil {
 			return stats, err
 		}
@@ -233,6 +238,7 @@ func (s *Store) overviewDraft(services, routing, snapshot []byte) (overviewDraft
 			}
 			stats.equal = reflect.DeepEqual(draft.Services, published.Services) && reflect.DeepEqual(draft.Routing, published.Routing)
 		}
+		stats.equal = stats.equal && mode == canonicalOutboundIPMode(pub.OutboundIPMode)
 	}
 	s.overviewDrafts.put(key, stats)
 	return stats, nil

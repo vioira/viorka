@@ -577,6 +577,10 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "engine_config_shared_users", "此引擎的运行配置包含个人凭据，请使用「刷新引擎状态」检查运行情况。")
 	case errors.Is(err, proxy.ErrUnknownGeoCode):
 		fail(w, 400, "routing_geo_unknown", "分流规则包含已失效的 Geo 分类，请从目录重新选择或移除。")
+	case errors.Is(err, proxy.ErrOutboundIPModeUnavailable):
+		fail(w, 409, "outbound_ip_mode_unavailable", "节点暂不支持仅 IPv4 出站，请升级 Agent 并重新连接。")
+	case errors.Is(err, proxy.ErrOutboundIPv6Server):
+		fail(w, 400, "outbound_ipv6_server", "仅 IPv4 出站无法连接 IPv6 共享出口。请改用 IPv4 地址、支持 IPv4 的域名或双栈出站。")
 	case errors.Is(err, proxy.ErrInvalid):
 		fail(w, 400, "engine_invalid", "引擎配置无效，请检查地址、端口、名称和确认状态")
 	case errors.Is(err, proxy.ErrRecoveryOccupied):

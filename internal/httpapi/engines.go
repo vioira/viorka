@@ -26,6 +26,7 @@ type engineRepository interface {
 type EngineDetailSummary struct {
 	SSInboundCapable         bool   `json:"ss_inbound_capable"`
 	SSOutboundCapable        bool   `json:"ss_outbound_capable"`
+	OutboundIPModeCapable    bool   `json:"outbound_ip_mode_capable"`
 	SingboxUsersCapable      bool   `json:"singbox_users_capable"`
 	SingboxMetering          bool   `json:"singbox_metering"`
 	RecoverySlotFree         bool   `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
@@ -67,7 +68,7 @@ func summarizeEngine(e proxy.Engine) EngineDetailSummary {
 			}
 		}
 	}
-	return EngineDetailSummary{SSInboundCapable: e.SSInboundCapable, SSOutboundCapable: e.SSOutboundCapable, SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
+	return EngineDetailSummary{SSInboundCapable: e.SSInboundCapable, SSOutboundCapable: e.SSOutboundCapable, OutboundIPModeCapable: e.OutboundIPModeCapable, SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
 }
 
 type EnginesResponse struct {
@@ -85,9 +86,10 @@ type InstallEngineRequest struct {
 	Confirm         bool   `json:"confirm"`
 }
 type EngineDraftRequest struct {
-	Routing  *proxy.Routing  `json:"routing,omitempty"`
-	Version  int64           `json:"version"`
-	Services []proxy.Service `json:"services"`
+	OutboundIPMode string          `json:"outbound_ip_mode,omitempty" enum:"ipv4_only,dual_stack" doc:"sing-box 和 Xray 的出站 IP 模式。省略时保留当前设置，传 dual_stack 恢复双栈。"`
+	Routing        *proxy.Routing  `json:"routing,omitempty"`
+	Version        int64           `json:"version"`
+	Services       []proxy.Service `json:"services"`
 }
 
 const engineDraftBodyLimit = 8 << 20
@@ -219,7 +221,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 		if !ok {
 			return
 		}
-		d, err := proxy.New(repo).SaveDraft(r.Context(), s.User.ID, r.PathValue("id"), proxy.Draft{Version: v.Version, Services: v.Services, Routing: v.Routing})
+		d, err := proxy.New(repo).SaveDraft(r.Context(), s.User.ID, r.PathValue("id"), proxy.Draft{Version: v.Version, Services: v.Services, Routing: v.Routing, OutboundIPMode: v.OutboundIPMode})
 		if err != nil {
 			problem(w, err)
 			return

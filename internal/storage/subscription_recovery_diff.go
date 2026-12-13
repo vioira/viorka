@@ -29,6 +29,13 @@ func recoveryFields(c v1.EngineCommand) map[recoveryField]recoveryValue {
 	}
 	put("引擎", "版本", c.Version, false)
 	put("引擎", "运行意愿", c.RunIntent, false)
+	if c.Name == "sing-box" || c.Name == "xray" {
+		mode := "IPv4 + IPv6"
+		if c.OutboundIpMode == v1.OutboundIPv4Only {
+			mode = "仅 IPv4"
+		}
+		put("引擎", "出站 IP", mode, false)
+	}
 	for _, s := range c.Services {
 		r := "服务 / " + s.ID
 		for k, v := range map[string]any{"名称": s.Name, "启用": s.Enabled, "监听地址": s.ListenHost, "监听端口": s.ListenPort, "目标地址": s.TargetHost, "目标端口": s.TargetPort, "服务器名称": s.ServerName} {

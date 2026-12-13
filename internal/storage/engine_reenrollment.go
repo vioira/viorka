@@ -63,7 +63,7 @@ func (s *Store) confirmReenrolledEngine(ctx context.Context, tx *sql.Tx, id stri
 	target, err := s.readTarget(ctx, tx, id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
-		if len(command.Services) > 0 || len(command.Outbounds) > 0 || command.Routing != nil {
+		if len(command.Services) > 0 || len(command.Outbounds) > 0 || command.Routing != nil || canonicalOutboundIPMode(command.OutboundIpMode) != "" {
 			return nil
 		}
 	case err != nil:
@@ -73,7 +73,7 @@ func (s *Store) confirmReenrolledEngine(ctx context.Context, tx *sql.Tx, id stri
 			return nil
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),singbox_metering=? WHERE id=?`, command.Version, command.RunIntent, command.Revision, command.Revision, command.SingboxMetering, id); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),singbox_metering=?,outbound_ip_mode=? WHERE id=?`, command.Version, command.RunIntent, command.Revision, command.Revision, command.SingboxMetering, canonicalOutboundIPMode(command.OutboundIpMode), id); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `DELETE FROM subscription_restore_engines WHERE engine_id=? AND reason='reenrollment'`, id)

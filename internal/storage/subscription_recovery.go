@@ -112,8 +112,9 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 		return err
 	}
 	command := *observed.Command
+	command.OutboundIpMode = canonicalOutboundIPMode(command.OutboundIpMode)
 	command.RelayAdmissionOnly = false
-	draft := proxy.Draft{Version: e.Draft.Version, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
+	draft := proxy.Draft{Version: e.Draft.Version, OutboundIPMode: command.OutboundIpMode, UpdatedBy: actor, UpdatedAt: now(), Services: []proxy.Service{}}
 	credentials := map[string]engineCredential{}
 	for _, service := range command.Services {
 		v := proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName}
@@ -236,7 +237,7 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 	if err = s.writeTarget(ctx, tx, target, false); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,status=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),observed_at=?,singbox_metering=? WHERE id=? AND node_id=?`, command.Version, observed.Status, command.RunIntent, command.Revision, command.Revision, now(), command.SingboxMetering, id, node); err != nil {
+	if _, err = tx.ExecContext(ctx, `UPDATE engines SET version=?,status=?,run_intent=?,observed_revision=?,desired_revision=max(desired_revision,?),observed_at=?,singbox_metering=?,outbound_ip_mode=? WHERE id=? AND node_id=?`, command.Version, observed.Status, command.RunIntent, command.Revision, command.Revision, now(), command.SingboxMetering, command.OutboundIpMode, id, node); err != nil {
 		return err
 	}
 	// Invalidate a draft that was loaded before adoption without replacing it.

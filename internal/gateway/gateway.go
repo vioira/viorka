@@ -264,7 +264,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	var h v1.Hello
 	select {
 	case e := <-incoming:
-		if e.Type != "system.hello" || v1.Decode(e.Payload, &h) != nil || !slices.Contains(h.ProtocolVersions, v1.Version) || len(h.Capabilities) > 40 || len(h.AgentVersion) > 64 || len(h.OS) > 64 || len(h.Arch) > 64 {
+		if e.Type != "system.hello" || v1.Decode(e.Payload, &h) != nil || !slices.Contains(h.ProtocolVersions, v1.Version) || len(h.Capabilities) > 48 || len(h.AgentVersion) > 64 || len(h.OS) > 64 || len(h.Arch) > 64 {
 			return
 		}
 	case <-ctx.Done():

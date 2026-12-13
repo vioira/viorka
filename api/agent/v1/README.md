@@ -14,6 +14,8 @@
 
 `EngineService.short_ids` 为必填数组。VLESS 服务包含 1 至 8 个不重复（忽略大小写）的偶数位十六进制值，每项 2 至 16 位。Realm 使用空数组。sing-box 和 Xray 接收完整列表，单条客户端链接使用第一项。
 
+声明 `engine.outbound.ip_mode.v1` 的 Agent 支持在 sing-box 和 Xray 的 `engine.apply` 中指定 `outbound_ip_mode`。取值为 `ipv4_only` 或 `dual_stack`，缺省为双栈。Panel 下发双栈配置时省略该字段以兼容旧 Agent。详见[出站 IP 模式](../../../docs/ENGINE_SERVICES.md#出站-ip-模式)。
+
 sing-box 的 `engine.apply` 可携带 `outbounds` 和 `routing`，引用 ID 必须完整对应，规则有序且有界。HTTP CONNECT 仅限 TCP 规则。普通 VLESS TCP 出口使用 `type=vless` 且 `tls=false`（或省略），仅使用服务器、端口和 UUID。启用 TLS 时需要完整 REALITY 参数。[出口与分流](../../../docs/OUTBOUNDS.md)
 
 失败的 `EngineResult` 可携带 `diagnostic`。其中 `stage` 为固定执行阶段，`message` 最多 512 字符且不得含控制字符。`interrupted` 仅用于 `engine_result_unknown`，`http_status` 与 `exit_code` 为可选结构化数值。Agent 在产生副作用前持久化执行阶段，重投已中断任务时报告最后阶段。诊断禁止包含原始日志、配置、凭据或下载 URL。

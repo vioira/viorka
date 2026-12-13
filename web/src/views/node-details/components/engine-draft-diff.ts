@@ -1,10 +1,10 @@
-import type { EngineDraft, EngineService } from '@/api/engines';
+import { type EngineDraft, type EngineService, outboundIPModeLabels } from '@/api/engines';
 import type { RouteRule } from '@/api/outbounds';
 
 export interface DraftChange {
   id: string;
   engineId: string;
-  resource: 'service' | 'rule' | 'routing';
+  resource: 'service' | 'rule' | 'routing' | 'egress';
   resourceId: string;
   protocol?: string;
   name: string;
@@ -69,6 +69,26 @@ export function engineDraftChanges(
   published: EngineDraft | null,
 ): DraftChange[] {
   const changes: DraftChange[] = [];
+  const oldMode = published?.outbound_ip_mode ?? 'dual_stack';
+  const nextMode = draft.outbound_ip_mode ?? 'dual_stack';
+  if (oldMode !== nextMode) {
+    changes.push({
+      id: 'egress',
+      engineId,
+      resource: 'egress',
+      resourceId: 'egress',
+      name: '引擎出站',
+      kind: published ? '修改' : '新增',
+      fields: [
+        {
+          key: 'outbound_ip_mode',
+          label: '出站 IP 模式',
+          before: published ? outboundIPModeLabels[oldMode] : '无',
+          after: outboundIPModeLabels[nextMode],
+        },
+      ],
+    });
+  }
   const oldServices = published?.services ?? [];
   const nextServices = draft.services.filter((service) => !service.pending_delete);
   for (const [id, service] of new Map(

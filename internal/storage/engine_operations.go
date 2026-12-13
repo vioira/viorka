@@ -185,8 +185,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=? OR id=(SELECT node_id FROM engines WHERE id=?)`, node, id); err != nil {
 		return scheduler.Task{}, err
 	}
+	var appliedMode string
 	if id != "" {
-		if err = tx.QueryRowContext(ctx, `SELECT node_id,name FROM engines WHERE id=?`, id).Scan(&node, &name); errors.Is(err, sql.ErrNoRows) {
+		if err = tx.QueryRowContext(ctx, `SELECT node_id,name,outbound_ip_mode FROM engines WHERE id=?`, id).Scan(&node, &name, &appliedMode); errors.Is(err, sql.ErrNoRows) {
 			return scheduler.Task{}, auth.ErrNotFound
 		} else if err != nil {
 			return scheduler.Task{}, err
@@ -304,6 +305,11 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, proxy.ErrConflict
 		}
 	}
+	// start and upgrade persist the currently applied command, even when the
+	// latest published target has not yet replaced it.
+	if appliedMode != "" && !e.OutboundIPModeCapable && (a.Operation == "engine.start" || a.Operation == "engine.upgrade") {
+		return scheduler.Task{}, proxy.ErrOutboundIPModeUnavailable
+	}
 	version, digest, err := s.resolveEngineCommandVersion(e, a, platform)
 	if err != nil {
 		return scheduler.Task{}, err
@@ -376,6 +382,10 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			}
 			e.Draft.Services = restored.Services
 			e.Draft.Routing = restored.Routing
+			e.Draft.OutboundIPMode = restored.OutboundIPMode
+		}
+		if e.Draft.OutboundIPMode == v1.OutboundIPv4Only && !e.OutboundIPModeCapable {
+			return scheduler.Task{}, proxy.ErrOutboundIPModeUnavailable
 		}
 		if err = s.resolveOutbounds(ctx, tx, e.Draft, &cmd); err != nil {
 			return scheduler.Task{}, err
@@ -608,7 +618,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 			return "", err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_outbound_ip_mode,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), cmd.OutboundIpMode != "", requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

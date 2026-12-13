@@ -94,7 +94,7 @@ type recoveryUserJob struct {
 	version, revision                                   uint64
 }
 
-func (s *Store) claimSharedRecovery(ctx context.Context, tx *sql.Tx, node string) (*v1.TaskDispatch, error) {
+func (s *Store) claimSharedRecovery(ctx context.Context, tx *sql.Tx, node string, outboundIPMode bool) (*v1.TaskDispatch, error) {
 	clock := time.Now()
 	var j recoveryUserJob
 	var state, active, engineVersion string
@@ -103,12 +103,13 @@ func (s *Store) claimSharedRecovery(ctx context.Context, tx *sql.Tx, node string
  FROM shared_recovery_scans z JOIN engines e ON e.id=z.engine_id JOIN nodes n ON n.id=e.node_id
  JOIN subscription_restore_engines r ON r.engine_id=e.id JOIN engine_targets et ON et.engine_id=e.id LEFT JOIN tasks t ON t.id=z.active_id
  WHERE e.node_id=? AND n.state='online' AND n.shared_users_capable=1 AND e.name='xray' AND e.ownership='managed'
+ AND (z.state='scanning' OR e.outbound_ip_mode='' OR (n.outbound_ip_mode_capable=1 AND ?=1))
  AND et.revision=e.observed_revision AND et.sync_error='' AND r.state='matched' AND z.next_check<=?
  AND (z.active_id='' OR t.id IS NULL OR t.state IN ('failed','succeeded','cancelled') OR t.deadline_at<=? OR t.lease_until<=?)
  AND (z.state='scanning' OR z.base_revision!=e.observed_revision OR EXISTS(SELECT 1 FROM shared_recovery_orphans o WHERE o.engine_id=e.id AND o.revoking=1))
  AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1)
  AND NOT EXISTS(SELECT 1 FROM tasks b WHERE b.node_id=n.id AND b.state IN ('dispatched','accepted','running') AND (b.lease_until>? OR b.task_type='agent.update'))
- ORDER BY z.next_check,z.engine_id LIMIT 1`, node, at(clock), at(clock), at(clock), at(clock)).Scan(&j.engine, &j.scan, &state, &j.after, &j.generation, &active, &previousRev, &j.revision, &engineVersion)
+ ORDER BY z.next_check,z.engine_id LIMIT 1`, node, outboundIPMode, at(clock), at(clock), at(clock), at(clock)).Scan(&j.engine, &j.scan, &state, &j.after, &j.generation, &active, &previousRev, &j.revision, &engineVersion)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

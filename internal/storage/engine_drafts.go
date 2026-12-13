@@ -51,7 +51,7 @@ const latestEngineError = `coalesce((SELECT json_extract(t.result_json,'$.error_
 
 const engineSyncDiagnostic = `coalesce((SELECT json_extract(t.result_json,'$.engine.diagnostic.message') FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id JOIN engine_targets et ON et.engine_id=eo.engine_id WHERE eo.engine_id=e.id AND et.sync_error!='' AND json_extract(t.result_json,'$.error_code')=et.sync_error AND (eo.revision=et.revision OR (eo.revision=et.revision-1 AND eo.operation IN ('engine.start','engine.stop'))) ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),'')`
 
-const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT ss_outbound_capable FROM nodes WHERE id=e.node_id),(SELECT ss_inbound_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
+const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT outbound_ip_mode_capable FROM nodes WHERE id=e.node_id),(SELECT ss_outbound_capable FROM nodes WHERE id=e.node_id),(SELECT ss_inbound_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
  WHEN n.state='online' AND (n.engine_capable=0 OR n.os!='linux' OR n.arch NOT IN ('amd64','arm64')) THEN 'unsupported'
  WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'pending' END
  FROM subscription_restore_engines r JOIN nodes n ON n.id=e.node_id LEFT JOIN tasks t ON t.id=r.task_id
@@ -59,12 +59,12 @@ const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FRO
  coalesce((SELECT coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,'') FROM subscription_restore_engines r LEFT JOIN tasks t ON t.id=r.task_id
  WHERE r.engine_id=e.id AND r.reason!='restore' AND r.state!='matched'),''),
  coalesce((SELECT t.last_error FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=e.id AND o.active=1 AND t.state='queued' AND t.last_error='waiting_certificate_staging'),''),
- coalesce((SELECT t.state FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id WHERE eo.engine_id=e.id AND eo.active=1 ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),''),` + latestEngineError + `,(CASE WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id AND et.sync_error!='') THEN 'failed' WHEN EXISTS(SELECT 1 FROM engine_operations eo WHERE eo.engine_id=e.id AND eo.active=1) THEN 'syncing' WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id AND et.revision>e.observed_revision) THEN 'pending' WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id) THEN 'synced' ELSE 'unpublished' END),coalesce((SELECT sync_error FROM engine_targets et WHERE et.engine_id=e.id),''),e.observed_at,e.id,e.node_id,e.name,coalesce(e.version,''),e.ownership,e.status,e.run_intent,e.desired_revision,e.observed_revision,coalesce(d.version,0),coalesce(d.services_json,'[]'),coalesce(d.updated_by,''),coalesce(d.updated_at,''),coalesce(d.routing_json,'null'),` + engineSyncDiagnostic + `,coalesce((SELECT public_snapshot FROM engine_targets et WHERE et.engine_id=e.id),''),coalesce((SELECT revision FROM engine_targets et WHERE et.engine_id=e.id),0)`
+ coalesce((SELECT t.state FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id WHERE eo.engine_id=e.id AND eo.active=1 ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),''),` + latestEngineError + `,(CASE WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id AND et.sync_error!='') THEN 'failed' WHEN EXISTS(SELECT 1 FROM engine_operations eo WHERE eo.engine_id=e.id AND eo.active=1) THEN 'syncing' WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id AND et.revision>e.observed_revision) THEN 'pending' WHEN EXISTS(SELECT 1 FROM engine_targets et WHERE et.engine_id=e.id) THEN 'synced' ELSE 'unpublished' END),coalesce((SELECT sync_error FROM engine_targets et WHERE et.engine_id=e.id),''),e.observed_at,e.id,e.node_id,e.name,coalesce(e.version,''),e.ownership,e.status,e.run_intent,e.desired_revision,e.observed_revision,coalesce(d.version,0),coalesce(d.services_json,'[]'),coalesce(d.updated_by,''),coalesce(d.updated_at,''),coalesce(d.routing_json,'null'),coalesce(d.outbound_ip_mode,''),` + engineSyncDiagnostic + `,coalesce((SELECT public_snapshot FROM engine_targets et WHERE et.engine_id=e.id),''),coalesce((SELECT revision FROM engine_targets et WHERE et.engine_id=e.id),0)`
 
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.SSOutboundCapable, &e.SSInboundCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.OutboundIPModeCapable, &e.SSOutboundCapable, &e.SSInboundCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.Draft.OutboundIPMode, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}
@@ -239,6 +239,10 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	if uninstalling {
 		return proxy.Draft{}, proxy.ErrConflict
 	}
+	// Older editors omit the mode. Only an explicit dual_stack may clear a restriction.
+	if d.OutboundIPMode == "" {
+		d.OutboundIPMode = e.Draft.OutboundIPMode
+	}
 	for i, service := range d.Services {
 		if service.PresetID == "" {
 			continue
@@ -276,6 +280,10 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	if err = proxy.ValidateDraft(e.Name, d); err != nil {
 		return proxy.Draft{}, err
 	}
+	if d.OutboundIPMode == v1.OutboundIPv4Only && !e.OutboundIPModeCapable {
+		return proxy.Draft{}, proxy.ErrOutboundIPModeUnavailable
+	}
+	d.OutboundIPMode = canonicalOutboundIPMode(d.OutboundIPMode)
 	if err = s.lockPublicEndpoints(ctx, tx, d.Services); err != nil {
 		return proxy.Draft{}, err
 	}
@@ -392,7 +400,7 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	d.Version++
 	d.UpdatedBy = actor
 	d.UpdatedAt = now()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_drafts(engine_id,version,services_json,updated_by,updated_at,routing_json) VALUES(?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET version=excluded.version,services_json=excluded.services_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at,routing_json=excluded.routing_json`, id, d.Version, string(raw), actor, d.UpdatedAt, string(routingRaw)); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_drafts(engine_id,version,services_json,updated_by,updated_at,routing_json,outbound_ip_mode) VALUES(?,?,?,?,?,?,?) ON CONFLICT(engine_id) DO UPDATE SET version=excluded.version,services_json=excluded.services_json,updated_by=excluded.updated_by,updated_at=excluded.updated_at,routing_json=excluded.routing_json,outbound_ip_mode=excluded.outbound_ip_mode`, id, d.Version, string(raw), actor, d.UpdatedAt, string(routingRaw), d.OutboundIPMode); err != nil {
 		return proxy.Draft{}, err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE subscription_restore_engines SET draft_needs_review=0 WHERE engine_id=? AND state='matched'`, id); err != nil {

@@ -7,6 +7,7 @@ import {
   engineSyncError,
   engineTaskStatus,
   retryEngineSync,
+  supportsOutboundIPMode,
 } from '@/api/engines';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -51,9 +52,10 @@ export default function EnginePipeline({
   const isSyncing = engine.sync_state === 'syncing';
   const isPending = engine.sync_state === 'pending';
   const canDeploy = online && canEdit && !saving && !retrying && !dirty && canOperateEngine(engine);
+  const canRetry = canDeploy && supportsOutboundIPMode(engine, engine.published_draft);
 
   async function handleRetry() {
-    if (retryLock.current || !canDeploy) return;
+    if (retryLock.current || !canRetry) return;
     retryLock.current = true;
     setRetrying(true);
     try {
@@ -178,7 +180,7 @@ export default function EnginePipeline({
           <Button
             variant="secondary"
             className="px-2.5 text-(length:--text-xs)"
-            disabled={!canDeploy}
+            disabled={!canRetry}
             loading={retrying}
             onClick={handleRetry}
           >
@@ -190,7 +192,7 @@ export default function EnginePipeline({
         <Button
           variant={unpublished ? 'primary' : 'secondary'}
           className="px-3 text-(length:--text-xs)"
-          disabled={!canDeploy || !unpublished}
+          disabled={!canDeploy || !unpublished || !supportsOutboundIPMode(engine, engine.draft)}
           onClick={onReview}
         >
           <Send size={16} aria-hidden="true" />

@@ -69,6 +69,59 @@ func TestEngineHTTPAuthorizationAndTypedExecution(t *testing.T) {
 		t.Fatal("desired became observed", engine)
 	}
 }
+func TestEngineOutboundIPModeHTTPAndDispatch(t *testing.T) {
+	f := setup(t, "admin")
+	node, key := f.enroll()
+	ctx := t.Context()
+	caps := []string{v1.EngineCapability}
+	if err := f.store.Online(ctx, node, v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+		t.Fatal(err)
+	}
+	listPath := "/api/v1/nodes/" + node + "/engines"
+	expectStatus(t, f.request("POST", listPath, InstallEngineRequest{Name: "xray", IdempotencyKey: "install-xray", Confirm: true}, true), 202)
+	d, err := f.store.ClaimEngineCapabilities(ctx, node, caps, false)
+	if err != nil || d == nil {
+		t.Fatal("claim install", err)
+	}
+	if err = f.store.Reply(ctx, node, "task.result", v1.TaskReply{
+		TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "succeeded",
+		Engine: &v1.EngineResult{Name: "xray", Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "installed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	path := "/api/v1/engines/" + d.ResourceID
+	draft := EngineDraftRequest{Services: []proxy.Service{}, OutboundIPMode: "prefer_ipv4"}
+	expectStatus(t, f.request("PUT", path+"/draft", draft, true), 400)
+	draft.OutboundIPMode = v1.OutboundIPv4Only
+	if problem := decodeResponse[ErrorResponse](t, f.request("PUT", path+"/draft", draft, true), 409); problem.Code != "outbound_ip_mode_unavailable" {
+		t.Fatal(problem)
+	}
+	// A full Linux Agent now advertises more than 40 capabilities.
+	caps = append(caps, v1.EngineOutboundIPModeCapability)
+	for len(caps) < 41 {
+		caps = append(caps, fmt.Sprintf("extra.%d", len(caps)))
+	}
+	socket := f.socketWithCapabilities(node, f.token(node, key), caps...)
+	summary := decodeResponse[EnginesResponse](t, f.request("GET", listPath, nil, true), 200)
+	if len(summary.Items) != 1 || !summary.Items[0].OutboundIPModeCapable {
+		t.Fatal("capability missing in engine list")
+	}
+	saved := decodeResponse[proxy.Draft](t, f.request("PUT", path+"/draft", draft, true), 200)
+	engine := decodeResponse[proxy.Engine](t, f.request("GET", path, nil, true), 200)
+	if !engine.OutboundIPModeCapable || saved.OutboundIPMode != v1.OutboundIPv4Only || engine.Draft.OutboundIPMode != saved.OutboundIPMode {
+		t.Fatal("draft mode or capability missing")
+	}
+	review := decodeResponse[proxy.RelayImpactReview](t, f.request("GET", path+"/relay-impacts", nil, true), 200)
+	action := proxy.Action{Operation: "engine.apply", Confirm: true, IdempotencyKey: "mode-only", DraftVersion: saved.Version, ImpactSnapshot: review.Snapshot}
+	expectStatus(t, f.request("POST", path+"/actions", action, true), 202)
+	msg := receive(t, socket)
+	var apply v1.TaskDispatch
+	if msg.Type != "task.dispatch" || v1.Decode(msg.Payload, &apply) != nil || apply.Operation != "engine.apply" || apply.Engine == nil || apply.Engine.OutboundIpMode != v1.OutboundIPv4Only {
+		t.Fatal("missing IPv4-only apply")
+	}
+}
+
 func TestEngineHTTPViewerHasNoImplicitNodeAccess(t *testing.T) {
 	f := setup(t, "viewer")
 	for _, tc := range []struct {

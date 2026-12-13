@@ -4,7 +4,10 @@ import { describe, expect, it } from 'vitest';
 import type { Session } from '@/api/auth';
 import type { EngineRecord } from '@/api/engines';
 import { canOperateEngine, engineUpgradeVersions } from '@/api/engines';
+import { defaultRouting, newOutbound } from '@/api/outbounds';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import { OutboundIPModeOptions } from './EngineOutboundIPMode';
+import EngineOutbounds from './EngineOutbounds';
 import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
 import EngineServiceTable from './EngineServiceTable';
@@ -541,6 +544,115 @@ describe('引擎状态与操作边界', () => {
     expect(html).toContain('节点离线，状态待确认');
     expect(html).not.toContain('运行中');
     expect(html).toContain('查看在线用户');
+  });
+});
+
+describe('出站 IP 模式', () => {
+  const ipv4 = { ...baseEngine.draft, outbound_ip_mode: 'ipv4_only' as const };
+  const dual = { ...baseEngine.draft, outbound_ip_mode: 'dual_stack' as const };
+  it.each(['sing-box', 'xray'])('%s 默认收起模式和升级提示', (name) => {
+    for (const capable of [true, false]) {
+      const html = renderToStaticMarkup(
+        <ToastStackProvider>
+          <EngineRuntime
+            engine={{ ...baseEngine, name, outbound_ip_mode_capable: capable }}
+            session={session}
+            online
+            recoveryState="ready"
+            dirty={false}
+            canEdit
+            onOutboundIPModeChange={() => {}}
+            refresh={async () => {}}
+          />
+        </ToastStackProvider>,
+      );
+      expect(html).toContain('更多操作');
+      expect(html).not.toMatch(/出站 IP 模式|升级 Agent|IPv4 \+ IPv6|仅 IPv4/);
+    }
+  });
+  it('选择草稿中的模式，并单独标识已发布目标，旧配置默认双栈', () => {
+    const html = renderToStaticMarkup(
+      <OutboundIPModeOptions engine={baseEngine} mode="ipv4_only" onSelect={() => {}} />,
+    );
+    expect(html).toContain('IPv4 + IPv6（已发布）');
+    expect(html).toMatch(/<input(?=[^>]*checked)(?=[^>]*value="ipv4_only")/);
+    const initial = renderToStaticMarkup(
+      <OutboundIPModeOptions
+        engine={{ ...baseEngine, published_draft: null }}
+        mode="dual_stack"
+        onSelect={() => {}}
+      />,
+    );
+    expect(initial).not.toContain('已发布');
+    expect(initial).toMatch(/<input(?=[^>]*checked)(?=[^>]*value="dual_stack")/);
+  });
+  it('只读时仅展示草稿与已发布目标', () => {
+    const html = renderToStaticMarkup(
+      <OutboundIPModeOptions engine={baseEngine} mode="ipv4_only" />,
+    );
+    expect(html).toContain('草稿为 仅 IPv4');
+    expect(html).toContain('已发布目标为 IPv4 + IPv6');
+    expect(html).not.toContain('<input');
+  });
+  it('只修改出站模式可单独发布，省略与显式双栈等价', () => {
+    expect(engineDraftChanges('e', dual, baseEngine.draft)).toEqual([]);
+    expect(engineDraftChanges('e', baseEngine.draft, dual)).toEqual([]);
+    expect(engineDraftChanges('e', ipv4, null)[0].kind).toBe('新增');
+    expect(engineDraftChanges('e', ipv4, dual)[0].fields).toEqual([
+      { key: 'outbound_ip_mode', label: '出站 IP 模式', before: 'IPv4 + IPv6', after: '仅 IPv4' },
+    ]);
+    expect(engineDraftChanges('e', dual, ipv4)[0].fields[0]).toMatchObject({
+      before: '仅 IPv4',
+      after: 'IPv4 + IPv6',
+    });
+  });
+  it('仅 IPv4 时标识不兼容的共享出口，域名与 IPv4 地址仍可用', () => {
+    const catalog = ['2001:db8::1', '192.0.2.1', 'proxy.example'].map((server) => ({
+      id: server,
+      config: { ...newOutbound(), name: server, server },
+      has_password: false,
+      has_uuid: true,
+      references: 1,
+      version: 1,
+    }));
+    const render = (ipv4Only: boolean) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <ToastStackProvider>
+            <EngineOutbounds
+              routing={{ ...defaultRouting(), outbound_ids: catalog.map(({ id }) => id) }}
+              ipv4Only={ipv4Only}
+              catalog={catalog}
+              catalogById={new Map(catalog.map((item) => [item.id, item]))}
+              loading={false}
+              disabled={false}
+              onRefresh={async () => {}}
+              onViewRouting={() => {}}
+              onChange={() => {}}
+            />
+          </ToastStackProvider>
+        </MemoryRouter>,
+      );
+    expect(render(false)).not.toContain('仅 IPv4 模式下不可用');
+    expect(render(true).match(/仅 IPv4 模式下不可用/g)).toHaveLength(1);
+  });
+  it.each([true, false])('按节点能力控制仅 IPv4 草稿的发布（%s）', (capable) => {
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <EnginePipeline
+          engine={{ ...baseEngine, outbound_ip_mode_capable: capable, draft: ipv4 }}
+          draftVersion={ipv4.version}
+          session={session}
+          online
+          canEdit
+          saving={false}
+          onReview={() => {}}
+          onRefresh={async () => {}}
+        />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('已保存，待发布');
+    expect(/<button[^>]*disabled/.test(html)).toBe(!capable);
   });
 });
 

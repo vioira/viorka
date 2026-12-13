@@ -25,7 +25,13 @@ export interface EngineService {
   public_host: string;
   public_port: number;
 }
+export const outboundIPModeLabels = {
+  dual_stack: 'IPv4 + IPv6',
+  ipv4_only: '仅 IPv4',
+} as const;
+export type OutboundIPMode = keyof typeof outboundIPModeLabels;
 export interface EngineDraft {
+  outbound_ip_mode?: OutboundIPMode;
   routing?: EngineRouting;
   version: number;
   services: EngineService[];
@@ -34,6 +40,7 @@ export interface EngineDraft {
 }
 export interface EngineRecord {
   recovery_slot_available?: boolean;
+  outbound_ip_mode_capable?: boolean;
   shared_grants?: Record<
     string,
     { confirmed: number; pending: number; meter_pending?: number; withdraw_pending?: number }
@@ -149,8 +156,16 @@ export const saveDraft = (id: string, draft: EngineDraft, session: Session) =>
   apiRequest<EngineDraft>(`/engines/${id}/draft`, {
     method: 'PUT',
     csrfToken: session.csrf_token,
-    json: { version: draft.version, services: draft.services, routing: draft.routing },
+    json: {
+      version: draft.version,
+      services: draft.services,
+      routing: draft.routing,
+      outbound_ip_mode: draft.outbound_ip_mode,
+    },
   });
+export function supportsOutboundIPMode(engine: EngineRecord, draft: EngineDraft | null) {
+  return draft?.outbound_ip_mode !== 'ipv4_only' || engine.outbound_ip_mode_capable === true;
+}
 export const installEngine = (
   node: string,
   name: string,

@@ -25,7 +25,7 @@ type singboxDispatchBase struct {
 // Each job is leased under the existing node dispatch lock. Only sync creates
 // a pending mutation fence. If a reply is lost, inspect that exact batch ID
 // before taking a newer snapshot of intent or letting a base operation run.
-func (s *Store) claimSingboxUsers(ctx context.Context, tx *sql.Tx, node string) (*v1.TaskDispatch, error) {
+func (s *Store) claimSingboxUsers(ctx context.Context, tx *sql.Tx, node string, outboundIPMode bool) (*v1.TaskDispatch, error) {
 	clock := time.Now()
 	var busy bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks
@@ -35,8 +35,9 @@ func (s *Store) claimSingboxUsers(ctx context.Context, tx *sql.Tx, node string) 
 	var base singboxDispatchBase
 	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,e.run_intent,e.version FROM engines e JOIN nodes n ON n.id=e.node_id
  WHERE n.id=? AND n.state='online' AND n.engine_capable=1 AND n.singbox_users_capable=1
+ AND (e.outbound_ip_mode='' OR (n.outbound_ip_mode_capable=1 AND ?=1))
  AND e.name='sing-box' AND e.ownership='managed' AND e.observed_revision>0
- AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched')`, node).Scan(&base.engine, &base.revision, &base.runIntent, &base.version)
+ AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched')`, node, outboundIPMode).Scan(&base.engine, &base.revision, &base.runIntent, &base.version)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -233,12 +233,16 @@ func TestRecoveryKeepsOutboundCredentialsIndependent(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := &v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 4, RunIntent: "stopped", Services: []*v1.EngineService{}, Outbounds: []*v1.EngineOutbound{{ID: "old-exit", Name: "exit", Type: "socks", Server: "example.net", ServerPort: 1080, Username: "user", Password: "retained-secret"}}, Routing: &v1.EngineRouting{OutboundIds: []string{"old-exit"}, Rules: []*v1.EngineRouteRule{}, Final: "old-exit"}}
+	c.OutboundIpMode = v1.OutboundIPv4Only
 	if _, err = s.Enroll(ctx, auth.Hash(e.Token), "key", &v1.EngineRecovery{EngineID: "recovered-sing", Command: c, Status: "stopped"}); err != nil {
 		t.Fatal(err)
 	}
 	engine, err := s.Engine(ctx, "admin", "recovered-sing")
 	if err != nil {
 		t.Fatal(err)
+	}
+	if engine.Draft.OutboundIPMode != v1.OutboundIPv4Only || engine.PublishedDraft == nil || engine.PublishedDraft.OutboundIPMode != v1.OutboundIPv4Only {
+		t.Fatal("recovery lost the outbound mode")
 	}
 	if engine.Draft.Routing == nil || engine.Draft.Routing.Final == "old-exit" || len(engine.Draft.Routing.OutboundIds) != 1 || engine.Draft.Routing.OutboundIds[0] != engine.Draft.Routing.Final {
 		t.Fatal("routing mapping lost")

@@ -4,11 +4,13 @@ import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   canOperateEngine,
+  type EngineDraft,
   type EngineRecord,
   engineAction,
   engineRuntimeStatus,
   engineSyncError,
   type NodeEngineCatalog,
+  type OutboundIPMode,
 } from '@/api/engines';
 import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
@@ -17,6 +19,7 @@ import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { formatSoftwareVersion } from '@/utils/software-version';
 import EngineConfigurationViewer from './EngineConfigurationViewer';
 import EngineOperation from './EngineOperation';
+import EngineOutboundIPMode from './EngineOutboundIPMode';
 import EngineOwnershipHelp from './EngineOwnershipHelp';
 import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
@@ -33,6 +36,8 @@ export default function EngineRuntime({
   recoveryState,
   dirty,
   canEdit,
+  draft = engine.draft,
+  onOutboundIPModeChange,
   active = true,
   refresh,
 }: {
@@ -44,6 +49,8 @@ export default function EngineRuntime({
   recoveryState: EngineRecoveryState;
   dirty: boolean;
   canEdit: boolean;
+  draft?: EngineDraft;
+  onOutboundIPModeChange?: (mode: OutboundIPMode) => void;
   active?: boolean;
   refresh: () => Promise<void>;
 }) {
@@ -71,6 +78,12 @@ export default function EngineRuntime({
     engine.name === 'sing-box' &&
     engine.ownership === 'managed' &&
     engine.status !== 'not_installed';
+  const hasOutboundSettings =
+    (engine.name === 'sing-box' || engine.name === 'xray') &&
+    engine.ownership === 'managed' &&
+    engine.status !== 'not_installed' &&
+    engine.last_error !== 'engine_external';
+  const hasSettings = hasMeteringSettings || hasOutboundSettings;
   const canViewPresence =
     !readOnly &&
     active &&
@@ -105,6 +118,10 @@ export default function EngineRuntime({
     },
   ];
   const action = actions.find((item) => item.title === selected);
+
+  function focusMenu() {
+    menu.current?.querySelector<HTMLElement>('button')?.focus();
+  }
 
   return (
     <section aria-label={`${engine.name} 运行时`} className="p-3.5 space-y-2 bg-surface">
@@ -267,9 +284,9 @@ export default function EngineRuntime({
               engine={engine}
               session={session}
               online={online}
-              returnFocus={() => menu.current?.querySelector<HTMLElement>('button')?.focus()}
+              returnFocus={focusMenu}
               renderTrigger={(read, readDisabled) =>
-                hasMeteringSettings || (!needsInspection && engine.status !== 'not_installed') ? (
+                hasSettings || (!needsInspection && engine.status !== 'not_installed') ? (
                   <DropdownMenu
                     label="更多操作"
                     items={[
@@ -281,10 +298,18 @@ export default function EngineRuntime({
                             },
                           ]
                         : []),
+                      ...(hasOutboundSettings
+                        ? [{ label: '出站 IP 模式', onSelect: () => setSelected('outbound') }]
+                        : []),
                       ...(needsInspection
                         ? []
                         : [
-                            { label: '查看运行配置', disabled: readDisabled, onSelect: read },
+                            {
+                              label: '查看运行配置',
+                              separatorBefore: hasSettings,
+                              disabled: readDisabled,
+                              onSelect: read,
+                            },
                             ...actions.map((item) => ({
                               label: item.title,
                               disabled: item.disabled,
@@ -304,6 +329,17 @@ export default function EngineRuntime({
         </div>
       </div>
 
+      {hasOutboundSettings && (
+        <EngineOutboundIPMode
+          engine={engine}
+          draft={draft}
+          open={active && selected === 'outbound'}
+          onClose={() => setSelected(null)}
+          onChange={canEdit ? onOutboundIPModeChange : undefined}
+          returnFocus={focusMenu}
+        />
+      )}
+
       {hasMeteringSettings && (
         <Dialog
           open={selected === 'metering'}
@@ -316,7 +352,7 @@ export default function EngineRuntime({
             aria-describedby={undefined}
             onCloseAutoFocus={(event) => {
               event.preventDefault();
-              menu.current?.querySelector<HTMLElement>('button')?.focus();
+              focusMenu();
             }}
           >
             <SingboxMeteringControl
@@ -336,7 +372,7 @@ export default function EngineRuntime({
           title={action.title}
           description={action.description}
           disabled={action.disabled}
-          returnFocus={() => menu.current?.querySelector<HTMLElement>('button')?.focus()}
+          returnFocus={focusMenu}
           open
           onOpenChange={(open) => {
             if (!open) setSelected(null);

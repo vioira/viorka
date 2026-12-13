@@ -162,10 +162,15 @@ func TestProbeConcurrencySnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, `ALTER TABLE system_settings DROP COLUMN tcp_probe_concurrency;
+	if _, err := db.ExecContext(ctx, `ALTER TABLE nodes DROP COLUMN outbound_ip_mode_capable;
+		ALTER TABLE engines DROP COLUMN outbound_ip_mode;
+		ALTER TABLE engine_drafts DROP COLUMN outbound_ip_mode;
+		ALTER TABLE engine_operations DROP COLUMN requires_outbound_ip_mode;
+		ALTER TABLE engine_targets DROP COLUMN requires_outbound_ip_mode;
+		ALTER TABLE system_settings DROP COLUMN tcp_probe_concurrency;
 		ALTER TABLE system_settings DROP COLUMN tcp_probe_low_resource_concurrency;
 		ALTER TABLE node_telemetry_settings DROP COLUMN probe_concurrency_delivered;
-		DELETE FROM schema_migrations WHERE version='0031_probe_concurrency.up.sql'`); err != nil {
+		DELETE FROM schema_migrations WHERE version>='0031_probe_concurrency.up.sql'`); err != nil {
 		t.Fatal(err)
 	}
 	if err := ValidateBackupSnapshot(ctx, path); err != nil {
