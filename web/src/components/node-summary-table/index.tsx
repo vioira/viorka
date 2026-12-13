@@ -27,6 +27,7 @@ export type SummaryNode = {
   group?: Category | null;
   tags?: Category[];
   href?: string;
+  linkState?: unknown;
   region: string;
   countryCode?: string;
   os: string;
@@ -398,6 +399,7 @@ const NodeCard = memo(function NodeCard({
               {node.href ? (
                 <Link
                   to={node.href}
+                  state={node.linkState}
                   title={displayName}
                   data-card-interactive="1"
                   onClick={(event) => {

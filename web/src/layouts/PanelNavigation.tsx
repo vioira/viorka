@@ -121,6 +121,7 @@ export default function PanelNavigation({
                   className={`h-13 w-full overflow-hidden rounded-full! border-0! text-(--navigation-foreground)! hover:bg-(--navigation-hover)! active:bg-(--navigation-hover)! aria-[current=page]:bg-transparent! ${expanded ? 'justify-start! px-4!' : 'p-0!'}`}
                   aria-label={item.label}
                   aria-current={activePath === item.path ? 'page' : undefined}
+                  data-route-intent={item.path}
                   onClick={() => onNavigate(item.path)}
                 >
                   {content}
@@ -199,6 +200,7 @@ export function MobileDock({
   const managementActive = isManagementPath(pathname);
   const items: GlassDockItem[] = navigationGroups[0].items.map(({ path, label, icon }) => ({
     key: path,
+    path,
     label,
     icon,
     active: path === activePath,
@@ -249,6 +251,7 @@ export function MobileNavigation({ admin, pathname, onNavigate }: PanelNavigatio
                   variant="ghost"
                   className="min-h-12! w-full justify-start! border-[1px]! border-border! bg-surface! px-2! text-foreground! hover:bg-surface-muted! aria-[current=page]:bg-(--nav-selected)! aria-[current=page]:text-(--nav-selected-text)!"
                   aria-current={activePath === item.path ? 'page' : undefined}
+                  data-route-intent={item.path}
                   onClick={() => onNavigate(item.path)}
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2 text-left">

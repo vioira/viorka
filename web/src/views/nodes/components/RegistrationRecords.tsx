@@ -11,6 +11,7 @@ import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
+import { useListItemState } from '@/hooks/use-list-return';
 import { usePageList } from '@/hooks/use-page-list';
 
 function recordStateTone(state: string): BadgeTone {
@@ -21,6 +22,7 @@ function recordStateTone(state: string): BadgeTone {
 }
 
 export default function RegistrationRecords({ id, name }: { id: string; name: string }) {
+  const origin = useListItemState();
   const [open, setOpen] = useState(false);
   const fetchPage = useCallback(
     (pageIndex: number, signal: AbortSignal, limit: number) =>
@@ -70,7 +72,11 @@ export default function RegistrationRecords({ id, name }: { id: string; name: st
                   label: '节点名称',
                   render: (_, row) =>
                     row.node_id ? (
-                      <Link className="wrap-anywhere underline" to={`/nodes/${row.node_id}`}>
+                      <Link
+                        className="wrap-anywhere underline"
+                        state={origin}
+                        to={`/nodes/${row.node_id}`}
+                      >
                         {row.name}
                       </Link>
                     ) : (
@@ -124,6 +130,7 @@ export default function RegistrationRecords({ id, name }: { id: string; name: st
                       {row.node_id ? (
                         <Link
                           className="min-w-0 font-medium text-foreground underline wrap-anywhere"
+                          state={origin}
                           to={`/nodes/${row.node_id}`}
                         >
                           {row.name}

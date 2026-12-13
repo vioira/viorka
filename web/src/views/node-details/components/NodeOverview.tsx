@@ -1,6 +1,6 @@
 import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, Pause, Play } from 'lucide-react';
 import { useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useLocation } from 'react-router';
 import type { MetricTrend } from '@/api/metric-trends';
 import { type NodeRecord, nodeTime, originMigrationLabels } from '@/api/nodes';
 import { type TelemetryFast, telemetryStale } from '@/api/telemetry';
@@ -11,6 +11,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { NodeOSLabel } from '@/components/node-os-icon';
+import { listReturnTarget } from '@/hooks/use-list-return';
 import { formatByteRate } from '@/utils/byte-units';
 import { nodeLastSeenCompact, nodeUptime } from '@/utils/node-assets';
 import { formatSoftwareVersion } from '@/utils/software-version';
@@ -69,6 +70,7 @@ export default function NodeOverview({
   onRefresh: () => Promise<void>;
   onSelectTab: (tab: string, extra?: Record<string, string | null>) => void;
 }) {
+  const back = listReturnTarget(useLocation().state?.listReturn, '/nodes');
   const [refreshing, setRefreshing] = useState(false);
   const [frozenNetwork, setFrozenNetwork] = useState<FrozenNetworkSnapshot | null>(null);
   const { toast } = useToastStack();
@@ -110,7 +112,8 @@ export default function NodeOverview({
           title="节点不存在或已被移除"
           action={
             <Link
-              to="/nodes"
+              to={back.to}
+              state={back.state}
               className="inline-flex min-h-(--control-height-md) items-center justify-center rounded-(--radius-control) border border-border bg-(--button-secondary-background) px-4 text-(length:--text-sm) font-medium text-foreground transition-colors duration-(--duration-fast) hover:bg-(--button-secondary-hover)"
             >
               返回节点列表

@@ -126,6 +126,7 @@ export default function NodeInventoryTable({
           <div className="flex items-center gap-1.5">
             <CountryFlag code={row.summary.countryCode} />
             <Link
+              state={row.summary.linkState}
               to={row.summary.href ?? `/nodes/${encodeURIComponent(row.id)}`}
               className="font-medium text-foreground hover:text-accent hover:underline"
             >

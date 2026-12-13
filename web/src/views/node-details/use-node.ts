@@ -2,19 +2,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
 import { type MonitoringSnapshot, newerMonitoring } from '@/api/monitoring';
 import { getNode, getNodeMetrics, type NodeRecord } from '@/api/nodes';
+import { useNodeSnapshots } from '@/hooks/node-snapshots-context';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useSharedClock } from '@/hooks/use-clock';
 import { useLiveMetrics } from '@/hooks/use-live-metrics';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
-export function useNode(
-  id: string,
-  viewForNode: (node: NodeRecord | null) => string,
-  initialNode?: NodeRecord,
-  detailGeneration?: number,
-) {
-  const seed = initialNode?.id === id ? initialNode : null;
-  const prefetched = seed && detailGeneration;
+export function useNode(id: string, viewForNode: (node: NodeRecord | null) => string) {
+  const snapshots = useNodeSnapshots();
+  const seed = useMemo(() => snapshots.detail(id) ?? null, [snapshots, id]);
   const [node, setNode] = useState<NodeRecord | null>(seed);
   const [loading, setLoading] = useState(!seed);
   const [nodeId, setNodeId] = useState(id);
@@ -43,9 +39,15 @@ export function useNode(
           do {
             dirty.current = false;
             patch.current = null;
+            const version = snapshots.version;
             const result = await getNode(id, controller.signal);
             if (controller.signal.aborted) return;
+            if (version !== snapshots.version) {
+              dirty.current = true;
+              continue;
+            }
             const detail = patch.current ?? result;
+            if (!dirty.current) snapshots.saveDetail(detail, version);
             setNode((previous) => ({
               ...detail,
               monitoring: newerMonitoring(result.monitoring, previous?.monitoring),
@@ -56,8 +58,12 @@ export function useNode(
         } catch (cause) {
           if (!controller.signal.aborted) {
             readGeneration.current = null;
-            if (cause instanceof ApiError && cause.status === 404) {
-              setMissing(true);
+            if (
+              cause instanceof ApiError &&
+              (cause.status === 401 || cause.status === 403 || cause.status === 404)
+            ) {
+              snapshots.clear();
+              setMissing(cause.status === 404);
               setNode(null);
             }
             report(cause instanceof Error ? cause.message : '无法读取节点详情，请刷新重试。');
@@ -73,7 +79,7 @@ export function useNode(
       inFlight.current = pending;
       return pending;
     },
-    [id, report],
+    [id, report, snapshots],
   );
   // Reset the resource before rendering children, without remounting the page shell.
   if (nodeId !== id) {
@@ -93,32 +99,17 @@ export function useNode(
       dirty.current = false;
     };
   }, [id]);
-  const { initialized, enabled, generation } = connection;
-  useEffect(() => {
-    if (!initialized) return;
-    // Requests queued before the first ready frame already belong to generation 1.
-    const target = generation || 1;
-    if (readGeneration.current === target) return;
-    if (prefetched === target) {
-      readGeneration.current = target;
-      return;
-    }
-    const read = () => {
-      readGeneration.current = target;
-      void refresh(true, generation > 1);
-    };
-    if (!enabled || generation > 0) return read();
-    const timer = setTimeout(read, 3000);
-    return () => clearTimeout(timer);
-  }, [initialized, enabled, generation, refresh, prefetched]);
   useServerEvent(
     (event) => {
       if (event.type !== 'change') return;
-      if (event.change.kind === 'nodes' && (!event.change.node_id || event.change.node_id === id))
+      if (event.change.kind === 'nodes' && (!event.change.node_id || event.change.node_id === id)) {
+        snapshots.clear();
         void refresh(true, true);
+      }
       if (event.change.kind === 'node' && event.change.node?.id === id) {
         patch.current = event.change.node;
         const update = event.change.node;
+        snapshots.saveDetail(update, snapshots.version);
         setNode((previous) => ({ ...update, monitoring: previous?.monitoring }));
         setMissing(false);
         setLoading(false);
@@ -129,6 +120,20 @@ export function useNode(
       { kind: 'nodes', node_id: id },
     ],
   );
+  const { initialized, enabled, generation } = connection;
+  useEffect(() => {
+    if (!initialized) return;
+    // Requests queued before the first ready frame already belong to generation 1.
+    const target = generation || 1;
+    if (readGeneration.current === target) return;
+    const read = () => {
+      readGeneration.current = target;
+      void refresh(true, generation > 1);
+    };
+    if (!enabled || generation > 0) return read();
+    const timer = setTimeout(read, 3000);
+    return () => clearTimeout(timer);
+  }, [initialized, enabled, generation, refresh]);
   const { latest, syncing, syncSnapshot } = useSnapshot(
     id,
     generation,

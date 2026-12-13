@@ -1,6 +1,6 @@
 import { ArrowUpRight, KeyRound, Link2, Plus, Waypoints } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useSearchParams } from 'react-router';
+import { Link, useLocation, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   type Connection,
@@ -138,6 +138,7 @@ export default function EnginePanel({
     engine.last_error !== 'engine_external';
   const canSave = canEdit && supportsOutboundIPMode(engine, draft);
 
+  const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   useEffect(() => {
     if (!active || !canEdit || params.get('create') !== '1' || draft.services.length >= 32) return;
@@ -145,8 +146,8 @@ export default function EnginePanel({
     setSelected(newService(engine.name, publicHost));
     const next = new URLSearchParams(params);
     next.delete('create');
-    setParams(next, { replace: true });
-  }, [active, canEdit, params, setParams, draft.services.length, engine.name, publicHost]);
+    setParams(next, { state, replace: true });
+  }, [active, canEdit, params, setParams, state, draft.services.length, engine.name, publicHost]);
 
   useEffect(() => {
     if (!dirty && engine.draft.version >= draft.version) setBaseDraft(engine.draft);

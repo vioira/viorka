@@ -1,6 +1,7 @@
+import { useCallback, useMemo } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 
-type ListOrigin = { pathname: string; search: string };
+type ListOrigin = { pathname: string; search: string; key?: string };
 
 export function listReturnTarget(origin: ListOrigin | undefined, fallback: string) {
   if (
@@ -11,19 +12,26 @@ export function listReturnTarget(origin: ListOrigin | undefined, fallback: strin
   ) {
     return { to: fallback, state: null };
   }
+  const { key, search } = origin;
   return {
-    to: fallback + origin.search,
-    state: null,
+    to: fallback + search,
+    state: typeof key === 'string' ? { restoreList: { pathname: fallback, search, key } } : null,
   };
 }
 
+export function useListItemState() {
+  const { pathname, search, key } = useLocation();
+  return useMemo(() => ({ listReturn: { pathname, search, key } }), [pathname, search, key]);
+}
+
 export function useOpenListItem() {
-  const { pathname, search } = useLocation();
+  const origin = useListItemState();
   const navigate = useNavigate();
-  return (to: string, options?: { state?: Record<string, unknown> }) =>
-    navigate(to, {
-      state: { ...options?.state, listReturn: { pathname, search } },
-    });
+  return useCallback(
+    (to: string, options?: { state?: Record<string, unknown> }) =>
+      navigate(to, { state: { ...options?.state, ...origin } }),
+    [navigate, origin],
+  );
 }
 
 export function useReturnToList(fallback: string) {

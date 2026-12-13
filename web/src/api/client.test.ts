@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { apiRequest } from './client';
+import { apiRequest, installApiTransport, onApiWrite } from './client';
 
 beforeEach(() => vi.stubGlobal('location', { origin: 'http://localhost' }));
 afterEach(() => vi.unstubAllGlobals());
@@ -158,4 +158,25 @@ describe('apiRequest', () => {
       expect(fetcher).not.toHaveBeenCalled();
     },
   );
+});
+
+it('invalidates after successful HTTP and WS writes using only the path', async () => {
+  const listener = vi.fn();
+  const stop = onApiWrite(listener);
+  const uninstall = installApiTransport(
+    vi.fn().mockResolvedValueOnce({ name: 'new' }).mockRejectedValueOnce(new Error('offline')),
+  );
+  try {
+    mockResponse('{}');
+    await apiRequest('/nodes');
+    await apiRequest('/nodes', { method: 'POST', json: { name: 'new' }, csrfToken: 'secret' });
+    await apiRequest('/nodes/n', { method: 'PATCH', json: { name: 'new' } });
+    await expect(apiRequest('/nodes/n', { method: 'DELETE' })).rejects.toThrow('offline');
+    mockResponse(null, { status: 204 });
+    await apiRequest('/auth/logout', { method: 'POST', responseType: 'void' });
+    expect(listener.mock.calls).toEqual([['/nodes'], ['/nodes/n'], ['/auth/logout']]);
+  } finally {
+    stop();
+    uninstall();
+  }
 });

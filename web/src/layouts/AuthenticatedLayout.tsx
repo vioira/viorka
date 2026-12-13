@@ -4,6 +4,7 @@ import { logout } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import { getSettings, type SettingsResponse } from '@/api/settings';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { NodeSnapshotsProvider } from '@/hooks/node-snapshots-context';
 import { RealtimeProvider, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import PanelLayout from '@/layouts/PanelLayout';
@@ -112,23 +113,25 @@ export default function AuthenticatedLayout() {
 
   return (
     <RealtimeProvider
+      key={recentVisitOwner(session)}
       csrf={session.csrf_token}
       node={node}
       enabled={panelSettings?.settings.realtime_updates ?? (settingsError ? false : null)}
     >
       <AgentUpdateNotifications />
-      <PanelLayout
-        key={recentVisitOwner(session)}
-        session={session}
-        panelName={panelSettings?.settings.panel_name}
-        realtime={panelSettings?.settings.realtime_updates ?? false}
-        username={session.user.username}
-        role={session.user.role}
-        pending={pending}
-        onSignOut={signOut}
-      >
-        <Outlet context={outletContext} />
-      </PanelLayout>
+      <NodeSnapshotsProvider>
+        <PanelLayout
+          session={session}
+          panelName={panelSettings?.settings.panel_name}
+          realtime={panelSettings?.settings.realtime_updates ?? false}
+          username={session.user.username}
+          role={session.user.role}
+          pending={pending}
+          onSignOut={signOut}
+        >
+          <Outlet context={outletContext} />
+        </PanelLayout>
+      </NodeSnapshotsProvider>
     </RealtimeProvider>
   );
 }

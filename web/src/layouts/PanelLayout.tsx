@@ -11,6 +11,7 @@ import { DocumentTitleContext } from '@/hooks/use-document-title';
 import { listReturnTarget } from '@/hooks/use-list-return';
 import { useSidebarExpanded } from '@/hooks/use-sidebar';
 import type { PanelRouteHandle } from '@/router';
+import { panelDestination, useRoutePreload } from '@/router/preload';
 import { version } from '../../package.json';
 import ChangePasswordDialog from './ChangePasswordDialog';
 import CommandPalette from './CommandPalette';
@@ -22,6 +23,7 @@ import PanelNavigation, {
   MobileNavigation,
 } from './PanelNavigation';
 import { recentVisitOwner, recordRecentVisit } from './recent-visits';
+import { useContentTransition } from './use-content-transition';
 
 interface PanelLayoutProps {
   session: import('@/api/auth').Session;
@@ -55,6 +57,8 @@ export default function PanelLayout({
   const navigated = useRef(false);
   const location = useLocation();
   const navigate = useNavigate();
+  useRoutePreload(role === 'admin');
+  const { content, busy } = useContentTransition();
   const activeMenu = getActiveMenu(location.pathname);
   const menuTitle = activeMenu?.label ?? '控制台';
   const handle = useMatches()
@@ -195,7 +199,7 @@ export default function PanelLayout({
             pathname={location.pathname}
             expanded={sidebarExpanded}
             onNavigate={async (path) => {
-              await navigate(path);
+              await navigate(panelDestination(path, role === 'admin'));
               setMenuOpen(false);
               document.getElementById('panel-content')?.focus({ preventScroll: true });
             }}
@@ -331,11 +335,25 @@ export default function PanelLayout({
         </header>
         <main
           id="panel-content"
+          aria-busy={busy || undefined}
           tabIndex={-1}
           className="relative min-h-0 min-w-0 flex-1 lg:overflow-y-auto"
         >
+          {busy && (
+            <div
+              role="status"
+              className="pointer-events-none sticky top-[calc(3.5rem+env(safe-area-inset-top,0px))] z-20 h-0 lg:top-0"
+            >
+              <div className="h-0.5 bg-(--accent-strong)" />
+              <span className="sr-only">正在切换页面</span>
+            </div>
+          )}
           <DocumentTitleContext.Provider value={titleContextValue}>
-            <div className="space-y-4 px-4 pt-3 pb-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+1.5rem)] sm:space-y-6 sm:px-6 sm:pt-6 lg:pt-2 lg:pb-8">
+            <div
+              ref={content}
+              data-panel-page=""
+              className="mx-4 space-y-4 pt-3 pb-[calc(max(var(--mobile-dock-offset,0px),env(safe-area-inset-bottom,0px))+1.5rem)] sm:mx-6 sm:space-y-6 sm:pt-6 lg:pt-2 lg:pb-8"
+            >
               {children}
             </div>
           </DocumentTitleContext.Provider>
@@ -351,7 +369,7 @@ export default function PanelLayout({
               window.scrollTo(0, 0);
               return;
             }
-            await navigate(path);
+            await navigate(panelDestination(path, role === 'admin'));
             document.getElementById('panel-content')?.focus({ preventScroll: true });
           }}
           onOpenMenu={() => setMenuOpen(true)}
@@ -397,7 +415,7 @@ export default function PanelLayout({
             onNavigate={async (path) => {
               navigated.current = true;
               setMenuOpen(false);
-              await navigate(path);
+              await navigate(panelDestination(path, role === 'admin'));
             }}
           />
         </DrawerContent>

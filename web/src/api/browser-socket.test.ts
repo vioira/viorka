@@ -234,3 +234,25 @@ it('coalesces multiple subscription updates in the same microtask into one subsc
     changes: [{ kind: 'nodes', all: true }],
   });
 });
+
+it('sends a changed subscription before the first read and skips cancelled queued requests', async () => {
+  const socket = Socket.all[0];
+  socket.ready();
+  const changes = [{ kind: 'node', node_id: 'n1' }];
+  client.subscribeChanges(changes);
+  const read = client.request('getNode', { id: 'n1', query: {} }, { timeoutMs: 1000 });
+  const controller = new AbortController();
+  const cancelled = client.request(
+    'getNode',
+    { id: 'n2', query: {} },
+    { timeoutMs: 1000, signal: controller.signal },
+  );
+  controller.abort('superseded');
+  await expect(cancelled).rejects.toBe('superseded');
+  expect(socket.sent.slice(-2)).toMatchObject([
+    { type: 'subscribe', changes },
+    { type: 'request', method: 'getNode', id: 'r1' },
+  ]);
+  socket.frame({ type: 'response', id: 'r1', status: 200, data: { id: 'n1' } });
+  await expect(read).resolves.toEqual({ id: 'n1' });
+});

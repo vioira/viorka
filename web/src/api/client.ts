@@ -41,6 +41,15 @@ export type ApiTransport = (
   },
   options: { signal?: AbortSignal; timeoutMs: number },
 ) => Promise<unknown>;
+// Observers receive only the canonical path, never headers, bodies or results.
+const writes = new Set<(path: string) => void>();
+export function onApiWrite(listener: (path: string) => void) {
+  writes.add(listener);
+  return () => {
+    writes.delete(listener);
+  };
+}
+
 let transport: ApiTransport | undefined;
 export function installApiTransport(next: ApiTransport) {
   transport = next;
@@ -116,6 +125,11 @@ export async function apiRequest<T>(
     }
     return result as T;
   }
+  function notifyWrite() {
+    if (method !== 'GET' && credentials !== 'omit') {
+      for (const listener of writes) listener(path);
+    }
+  }
   const operation = browserOperation(method, path);
   if (transport && operation && credentials !== 'omit') {
     const result = await transport(
@@ -129,6 +143,7 @@ export async function apiRequest<T>(
       },
       { signal, timeoutMs },
     );
+    notifyWrite();
     return responseType === 'void' ? undefined : checked(result);
   }
 
@@ -145,10 +160,11 @@ export async function apiRequest<T>(
       // Resolve Fetch at call time, including in tests.
       fetch: (request, init) => globalThis.fetch(request, init),
     });
-    if (responseType === 'void') {
+    if (method !== 'GET' || responseType === 'void') {
       await response;
-      return;
+      notifyWrite();
     }
+    if (responseType === 'void') return;
     return checked(await response.json<T>());
   } catch (error) {
     // A cancelled route is not a network failure. Preserve the caller's reason.

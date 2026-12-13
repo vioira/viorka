@@ -1,6 +1,6 @@
 import { CheckSquare, Ellipsis, Globe, ListFilter, RefreshCw, Server, Tag } from 'lucide-react';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
-import { useNavigate, useOutletContext, useSearchParams } from 'react-router';
+import { useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { Button } from '@/components/arc/button/button';
 import { type DropdownItem, DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
@@ -18,6 +18,7 @@ import Pagination from '@/components/pagination';
 import { GenerateEnrollment } from '@/components/registration/RegistrationDialogs';
 import { useActiveStrip } from '@/hooks/use-active-strip';
 import { useSharedClock } from '@/hooks/use-clock';
+import { useOpenListItem } from '@/hooks/use-list-return';
 import { type ListedNode, useNodes } from '@/hooks/use-nodes';
 import { useUrlPage } from '@/hooks/use-url-page';
 import NodeFilterBar from './components/NodeFilterBar';
@@ -45,7 +46,7 @@ const QUICK_STATES = [
 
 export default function NodesPage() {
   const data = useNodes();
-  const navigate = useNavigate();
+  const openItem = useOpenListItem();
   const session = useOutletContext<Session>();
   const admin = session.user.role === 'admin';
   const catalogState = useCategoryCatalog(true);
@@ -147,9 +148,9 @@ export default function NodesPage() {
 
   const openNodeDetails = useCallback(
     (node: ListedNode) => {
-      void navigate(`/nodes/${encodeURIComponent(node.id)}`, { state: { initialNode: node } });
+      void openItem(`/nodes/${encodeURIComponent(node.id)}`);
     },
-    [navigate],
+    [openItem],
   );
 
   const exitBatchMode = useCallback(() => {
@@ -205,10 +206,10 @@ export default function NodesPage() {
         label: '公开状态页',
         icon: <Globe size={16} strokeWidth={1.75} aria-hidden="true" />,
         separatorBefore: true,
-        onSelect: () => void navigate('/nodes/public-status'),
+        onSelect: () => void openItem('/nodes/public-status'),
       },
     ],
-    [batchActive, data.loaded, exitBatchMode, filteredNodes.length, navigate],
+    [batchActive, data.loaded, exitBatchMode, filteredNodes.length, openItem],
   );
 
   const filtersDisabled = !data.loaded || data.nodes.length === 0;
@@ -216,7 +217,7 @@ export default function NodesPage() {
   const quickFilters = useActiveStrip(data.loaded ? filters.states.join(',') || 'all' : '');
 
   return (
-    <div className="min-w-0 space-y-4">
+    <div data-node-list="" className="min-w-0 space-y-4">
       <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div
           role="group"

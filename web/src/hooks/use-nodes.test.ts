@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { NodeListItem, NodeRecord } from '@/api/nodes';
 import type { ServerEvent } from '@/hooks/realtime';
+import { NodeSnapshots } from './node-snapshots';
 
 // Stateful hook harness: re-render explicitly after effects/events settle.
 const h = vi.hoisted(() => ({
@@ -58,6 +59,8 @@ vi.mock('react', () => ({
     }
   },
 }));
+const snapshots = new NodeSnapshots();
+vi.mock('@/hooks/node-snapshots-context', () => ({ useNodeSnapshots: () => snapshots }));
 vi.mock('@/api/nodes', () => ({ listAllNodes: h.list }));
 vi.mock('@/hooks/realtime', () => ({
   useRealtimeConnection: () => h.connection,
@@ -93,6 +96,7 @@ async function settle() {
 }
 beforeEach(() => {
   vi.useFakeTimers();
+  snapshots.clear();
   h.live.items = {};
   h.slots = [];
   h.effects = [];
@@ -183,4 +187,62 @@ it('loads via REST when the initial WebSocket cannot connect', async () => {
   await vi.advanceTimersByTimeAsync(3000);
   expect(h.list).toHaveBeenCalledTimes(1);
   expect(render().loaded).toBe(true);
+});
+
+it('discards a read invalidated by a write and revalidates once without a WS event', async () => {
+  h.connection = { enabled: false, initialized: true, generation: 0, connected: false };
+  snapshots.saveList([node], snapshots.version);
+  let finish!: (items: NodeListItem[]) => void;
+  h.list.mockResolvedValueOnce([{ ...node, name: 'Stale' }]).mockImplementationOnce(
+    () =>
+      new Promise<NodeListItem[]>((resolve) => {
+        finish = resolve;
+      }),
+  );
+  const data = render();
+  snapshots.afterWrite('/nodes/n/settings');
+  const refresh = data.refresh();
+  await settle();
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(render().nodes[0].name).toBe(node.name);
+  expect(snapshots.list()).toBeUndefined();
+  finish([{ ...node, name: 'Updated' }]);
+  await refresh;
+  expect(render().nodes[0].name).toBe('Updated');
+  expect(snapshots.list()?.[0].name).toBe('Updated');
+});
+
+it('renders a snapshot immediately while revalidating and never regresses live metrics', async () => {
+  const metrics = {
+    received_at: '2026-11-29T12:10:00Z',
+    expires_at: '2026-11-29T12:12:00Z',
+    cpu: 10,
+    memory: null,
+  };
+  snapshots.saveList([{ ...node, metrics }], snapshots.version);
+  const initial = render();
+  expect(initial.loaded).toBe(true);
+  expect(initial.loading).toBe(false);
+  expect(initial.nodes[0].metrics?.cpu).toBe(10);
+  expect(h.list).not.toHaveBeenCalled();
+  h.connection = { enabled: true, initialized: true, generation: 1, connected: true };
+  h.list.mockResolvedValueOnce([
+    {
+      ...node,
+      name: 'Updated',
+      metrics: { ...metrics, received_at: '2026-11-29T12:09:00Z', cpu: 60 },
+    },
+  ]);
+  render();
+  await settle();
+  expect(render().nodes[0]).toMatchObject({ name: 'Updated', metrics });
+  h.live.items = { n: { ...metrics, received_at: '2026-11-29T12:11:00Z', cpu: 20 } };
+  render();
+  expect(snapshots.list()?.[0].metrics?.cpu).toBe(20);
+  h.connection.generation++;
+  h.list.mockRejectedValueOnce(new Error('offline'));
+  render();
+  await settle();
+  expect(render().nodes[0].metrics?.cpu).toBe(20);
+  expect(h.report).toHaveBeenCalledWith('offline');
 });

@@ -1,11 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import {
-  useLocation,
-  useNavigationType,
-  useOutletContext,
-  useParams,
-  useSearchParams,
-} from 'react-router';
+import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { defaultPublicHost, type NodeRecord } from '@/api/nodes';
 import { telemetryStale } from '@/api/telemetry';
@@ -32,7 +26,6 @@ export default function NodeDetailsPage() {
 function NodePage({ id }: { id: string }) {
   const session = useOutletContext<Session>();
   const { state } = useLocation();
-  const navigation = useNavigationType();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab') ?? 'overview';
   const requestedTab = ['overview', 'engines', 'metrics', 'tasks', 'settings', 'ports'].includes(
@@ -59,10 +52,8 @@ function NodePage({ id }: { id: string }) {
       if (tab === 'overview') return 'live';
       return tab === 'settings' ? tab : '';
     },
-    state?.initialNode,
-    navigation === 'PUSH' ? state?.detailGeneration : undefined,
   );
-  const tab = tabForNode(node);
+  const tab = node ? tabForNode(node) : 'overview';
   useDocumentTitle(node ? [node.name, '节点'] : ['节点']);
   const [visited, setVisited] = useState(() => new Set([tab]));
   useEffect(() => {
@@ -93,7 +84,7 @@ function NodePage({ id }: { id: string }) {
         else next.set(key, entry);
       }
     }
-    void setParams(next, { replace: true, preventScrollReset: true });
+    void setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
   const telemetry = node?.monitoring?.telemetry;

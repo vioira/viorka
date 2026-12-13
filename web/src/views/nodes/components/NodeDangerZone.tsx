@@ -1,6 +1,5 @@
 import { Ban, KeyRound, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
 import type { Session } from '@/api/auth';
 import { revokeNode } from '@/api/node-tasks';
 import { deleteNode, type NodeRecord } from '@/api/nodes';
@@ -8,6 +7,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
+import { useReturnToList } from '@/hooks/use-list-return';
 
 export default function NodeDangerZone({
   node,
@@ -19,7 +19,7 @@ export default function NodeDangerZone({
   onChanged?: () => Promise<void>;
 }) {
   const { toast } = useToastStack();
-  const navigate = useNavigate();
+  const returnToList = useReturnToList('/nodes');
   const [busy, setBusy] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -61,7 +61,7 @@ export default function NodeDangerZone({
         title: '节点已删除',
         description: '节点资产元数据已从控制面移除。节点上的代理引擎未被强制终止。',
       });
-      void navigate('/nodes', { replace: true });
+      void returnToList(true);
     } catch (cause) {
       toast({
         id: `delete-${node.id}`,

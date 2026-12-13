@@ -15,6 +15,7 @@ import './GlassDock.css';
 
 export interface GlassDockItem {
   key: string;
+  path?: string;
   label: string;
   icon: LucideIcon;
   active?: boolean;
@@ -149,6 +150,7 @@ export function GlassDock({
         (
           {
             key,
+            path,
             label,
             icon: Icon,
             active,
@@ -169,6 +171,7 @@ export function GlassDock({
               type="button"
               ref={buttonRef}
               className="gdock-item"
+              data-route-intent={path}
               aria-label={ariaLabel ?? label}
               aria-current={ariaCurrent}
               aria-haspopup={ariaHasPopup}

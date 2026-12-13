@@ -1,14 +1,7 @@
 import { Check, ChevronDown, CornerDownLeft, Loader2 } from 'lucide-react';
 import { type KeyboardEvent, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router';
-import {
-  getNode,
-  listAllNodes,
-  type NodeRecord,
-  nodeKind,
-  nodeRegion,
-  nodeState,
-} from '@/api/nodes';
+import { listAllNodes, type NodeRecord, nodeKind, nodeRegion, nodeState } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { SearchField } from '@/components/arc/search-field/search-field';
@@ -16,7 +9,6 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
-import { useRealtimeConnection } from '@/hooks/realtime';
 import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
 
 function stateDotClass(state?: string): string {
@@ -298,17 +290,13 @@ export default function NodeSwitcher({
   const [switchingId, setSwitchingId] = useState<string | null>(null);
   const [activeIndex, setActiveIndex] = useState(-1);
 
-  const switchingRef = useRef<AbortController | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const optionRefs = useRef(new Map<string, HTMLButtonElement>());
   const userNavigatedRef = useRef(false);
 
   const { toast } = useToastStack();
   const navigate = useNavigate();
-  const { generation } = useRealtimeConnection();
-  const { search } = useLocation();
-
-  useEffect(() => () => switchingRef.current?.abort(), []);
+  const { search, state } = useLocation();
 
   const filteredNodes = useMemo(
     () => (nodes ? filterSwitcherNodes(nodes, query) : []),
@@ -364,7 +352,6 @@ export default function NodeSwitcher({
       }
       return;
     }
-    switchingRef.current?.abort();
     setQuery('');
     setActiveIndex(-1);
     userNavigatedRef.current = false;
@@ -388,32 +375,14 @@ export default function NodeSwitcher({
   }
 
   async function switchNode(id: string) {
-    switchingRef.current?.abort();
-    const controller = new AbortController();
-    switchingRef.current = controller;
     setSwitchingId(id);
     try {
-      const nextNode = await getNode(id, controller.signal);
-      if (controller.signal.aborted) return;
       await navigate(`/nodes/${encodeURIComponent(id)}${search}`, {
-        state: { initialNode: nextNode, detailGeneration: generation },
-        preventScrollReset: true,
+        state: { listReturn: state?.listReturn },
       });
       setOpen(false);
-    } catch (error) {
-      if (!controller.signal.aborted) {
-        toast({
-          id: 'node-switcher',
-          type: 'error',
-          title: '未能切换节点',
-          description: error instanceof Error ? error.message : '请重试。',
-        });
-      }
     } finally {
-      if (switchingRef.current === controller) {
-        switchingRef.current = null;
-        setSwitchingId(null);
-      }
+      setSwitchingId(null);
     }
   }
 

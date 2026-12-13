@@ -323,6 +323,13 @@ export class BrowserSocket {
       };
       this.pending.set(id, pending);
       signal?.addEventListener('abort', abort, { once: true });
-      if (this.ready) this.socket?.send(pending.message);
+      if (!this.ready) return;
+      const send = () => {
+        if (this.ready && this.pending.has(id)) this.socket?.send(pending.message);
+      };
+      // A newly mounted view registers its changes in the same effect pass as
+      // its first read. Let the coalesced subscription reach the wire first.
+      if (this.subscriptionScheduled) queueMicrotask(send);
+      else send();
     });
 }

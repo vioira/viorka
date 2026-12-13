@@ -10,6 +10,7 @@ import NodeSummaryTable, { type SummaryNode } from '@/components/node-summary-ta
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import { NodeCardObserver } from '@/hooks/node-card-observer';
 import { useSharedClock } from '@/hooks/use-clock';
+import { useListItemState } from '@/hooks/use-list-return';
 import type { ListedNode } from '@/hooks/use-nodes';
 import type { PanelContext } from '@/layouts/PanelContext';
 import { formatBytes, GB } from '@/utils/byte-units';
@@ -37,6 +38,7 @@ function nodeExpiryTone(
 }
 
 export function useSummaryNodes(nodes: ListedNode[]): SummaryNode[] {
+  const origin = useListItemState();
   const panel = useOutletContext<PanelContext | null>();
   const showTCPProbes = panel?.panelSettings?.settings.tcp_probe_display_targets?.length !== 0;
   const now = useSharedClock(10_000);
@@ -66,6 +68,7 @@ export function useSummaryNodes(nodes: ListedNode[]): SummaryNode[] {
           name: node.name,
           group: node.categories?.find((c) => c.kind === 'group') ?? null,
           tags: node.categories?.filter((c) => c.kind === 'tag') ?? [],
+          linkState: /^\/nodes\/?$/.test(origin.listReturn.pathname) ? origin : undefined,
           href: `/nodes/${encodeURIComponent(node.id)}`,
           countryCode: node.location?.country_code,
           os: node.inventory?.os_name || node.os,
@@ -131,7 +134,7 @@ export function useSummaryNodes(nodes: ListedNode[]): SummaryNode[] {
           ...nodeDailyTraffic(node, now),
         };
       }),
-    [nodes, now, showTCPProbes],
+    [nodes, now, showTCPProbes, origin],
   );
 }
 

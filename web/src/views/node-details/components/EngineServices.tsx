@@ -1,6 +1,6 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useOutletContext, useSearchParams } from 'react-router';
+import { useLocation, useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError } from '@/api/client';
 import {
@@ -53,6 +53,7 @@ export default function EngineServices({
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
   const [engines, setEngines] = useState<EngineSummary[] | null>(null);
+  const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const active = engineNames.find((name) => name === params.get('engine')) ?? 'sing-box';
   const [loading, setLoading] = useState(false);
@@ -118,9 +119,9 @@ export default function EngineServices({
     (name: string) => {
       const next = new URLSearchParams(params);
       next.set('engine', name);
-      setParams(next, { replace: true, preventScrollReset: true });
+      setParams(next, { state, replace: true, preventScrollReset: true });
     },
-    [params, setParams],
+    [params, setParams, state],
   );
 
   const refresh = useCallback((): Promise<void> => {
