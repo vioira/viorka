@@ -189,6 +189,7 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		DROP INDEX tasks_created_id; DROP INDEX tasks_state_created_id; DROP INDEX nodes_online_seen; DROP INDEX audit_logs_created_id;
 		CREATE INDEX idx_audit_logs_created ON audit_logs(created_at);
 		ALTER TABLE subscription_rules DROP COLUMN order_key;
+		ALTER TABLE node_telemetry_settings DROP COLUMN probe_delivery;
 		DELETE FROM schema_migrations WHERE version>='0014_subscription_fetch_counts.up.sql';
 		INSERT INTO users(id,username,password_hash,role,created_at) VALUES('admin','admin','hash','admin','fixture'),('member','member',NULL,'member','fixture');
 		INSERT INTO nodes(id,name,kind,state,created_at) VALUES('old-node','旧节点','vps','offline','fixture');

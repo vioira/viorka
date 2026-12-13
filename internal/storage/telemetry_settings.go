@@ -168,7 +168,7 @@ func saveTelemetrySettingsTx(ctx context.Context, tx *sql.Tx, actor, node string
 	if err != nil {
 		return empty, err
 	}
-	updated, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,log_level,traffic_json,tcp_probe_json,probe_method) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,collection_seconds=excluded.collection_seconds,http_report_seconds=excluded.http_report_seconds,wss_report_seconds=excluded.wss_report_seconds,connection_mode=excluded.connection_mode,log_level=excluded.log_level,traffic_json=excluded.traffic_json,tcp_probe_json=excluded.tcp_probe_json,probe_method=COALESCE(excluded.probe_method,node_telemetry_settings.probe_method),result_json=NULL WHERE node_telemetry_settings.revision=?`, node, v.Revision+1, v.CollectionSeconds, v.HttpReportSeconds, v.WssReportSeconds, v.ConnectionMode, v.LogLevel, string(rawTraffic), probe, method, v.Revision)
+	updated, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,log_level,traffic_json,tcp_probe_json,probe_method) VALUES(?,?,?,?,?,?,?,?,?,NULLIF(?,'')) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,collection_seconds=excluded.collection_seconds,http_report_seconds=excluded.http_report_seconds,wss_report_seconds=excluded.wss_report_seconds,connection_mode=excluded.connection_mode,log_level=excluded.log_level,traffic_json=excluded.traffic_json,tcp_probe_json=excluded.tcp_probe_json,probe_method=COALESCE(excluded.probe_method,node_telemetry_settings.probe_method),result_json=NULL,probe_delivery=NULL WHERE node_telemetry_settings.revision=?`, node, v.Revision+1, v.CollectionSeconds, v.HttpReportSeconds, v.WssReportSeconds, v.ConnectionMode, v.LogLevel, string(rawTraffic), probe, method, v.Revision)
 	if err != nil {
 		return empty, err
 	}
@@ -230,4 +230,53 @@ func (s *Store) TelemetrySettingsResult(ctx context.Context, node string) (*v1.T
 		return nil, err
 	}
 	return &result, result.Validate()
+}
+
+// ReserveProbeDelivery binds a revision to the negotiated probe subset before
+// the socket write. A user edit has already advanced the revision and cleared
+// probe_delivery. Ordinary reconnects must preserve the revision and receipt.
+func (s *Store) ReserveProbeDelivery(ctx context.Context, node string, expected uint64, delivery string) (uint64, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, err
+	}
+	defer tx.Rollback()
+	var previous sql.NullString
+	var revision uint64
+	err = tx.QueryRowContext(ctx, `SELECT COALESCE(t.revision,1),t.probe_delivery FROM nodes n
+		LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=?`, node).Scan(&revision, &previous)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, auth.ErrNotFound
+	}
+	if err != nil {
+		return 0, err
+	}
+	if revision != expected {
+		return 0, auth.ErrConflict
+	}
+	if previous.Valid && previous.String == delivery {
+		return revision, nil
+	}
+	if previous.Valid {
+		if revision == math.MaxInt64 {
+			return 0, auth.ErrInvalid
+		}
+		revision++
+	}
+	d := v1.DefaultTelemetrySettings()
+	changed, err := tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,probe_delivery)
+		VALUES(?,?,?,?,?,?,?) ON CONFLICT(node_id) DO UPDATE SET revision=excluded.revision,probe_delivery=excluded.probe_delivery,result_json=NULL
+		WHERE node_telemetry_settings.revision=?`, node, revision, d.CollectionSeconds, d.HttpReportSeconds, d.WssReportSeconds, d.ConnectionMode, delivery, expected)
+	if err != nil {
+		return 0, err
+	}
+	if n, err := changed.RowsAffected(); err != nil {
+		return 0, err
+	} else if n != 1 {
+		return 0, auth.ErrConflict
+	}
+	if !previous.Valid {
+		return revision, tx.Commit()
+	}
+	return revision, s.commitChanges(tx, realtime.Change{Kind: "telemetry_settings", NodeID: node, Revision: revision})
 }

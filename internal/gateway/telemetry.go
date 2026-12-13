@@ -3,7 +3,6 @@ package gateway
 import (
 	"context"
 	"errors"
-	"reflect"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -14,6 +13,7 @@ import (
 
 type telemetryRepository interface {
 	TelemetrySettings(context.Context, string) (v1.TelemetrySettings, error)
+	ReserveProbeDelivery(context.Context, string, uint64, string) (uint64, error)
 	RecordTelemetrySettingsResult(context.Context, string, v1.TelemetrySettingsResult) error
 }
 
@@ -57,17 +57,21 @@ type telemetrySession struct {
 	applied                          bool
 }
 
-func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) error, initial bool) error {
+// prepareSettings records the subset selected for this revision, not the
+// capabilities themselves. For example, adding ICMP support on a TCP-only
+// node does not change the wire settings.
+func (t *telemetrySession) prepareSettings(ctx context.Context) (v1.TelemetrySettings, error) {
 	settings, err := t.repo.TelemetrySettings(ctx, t.node)
 	if err != nil {
-		return err
+		return settings, err
 	}
 	if err = settings.Validate(); err != nil {
-		return err
+		return settings, err
 	}
 	if settings.Traffic != nil && !t.trafficSupported {
-		return errors.New("agent does not support traffic settings")
+		return settings, errors.New("agent does not support traffic settings")
 	}
+	delivery := "full"
 	t.tcpProbeSettingsUnsupported = !t.tcpProbeSettingsSupported && (t.tcpProbeSupported || settings.TcpProbe != nil)
 	if t.tcpProbeSettingsSupported {
 		if settings.TcpProbe == nil {
@@ -75,6 +79,7 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 		} else if !t.icmpProbes {
 			projected := settings.TcpProbe.TCPOnly()
 			if len(projected.Targets) != len(settings.TcpProbe.Targets) {
+				delivery = "tcp_only"
 				settings.TcpProbe = &projected
 				t.tcpProbeSettingsUnsupported = true
 			}
@@ -86,13 +91,37 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 			if len(legacy.Names) > 3 {
 				legacy.Names = legacy.Names[:3]
 			}
+			if delivery == "tcp_only" {
+				delivery = "tcp_first_three"
+			} else {
+				delivery = "first_three"
+			}
 			settings.TcpProbe = &legacy
 			t.tcpProbeSettingsUnsupported = true
 		}
 	} else {
+		delivery = "omitted"
 		settings.TcpProbe = nil
 	}
-	if !initial && reflect.DeepEqual(settings, t.settings) {
+	// Capabilities are fixed for the session. Reserve once per revision,
+	// before sending, even when the previous receipt was lost.
+	if settings.Revision != t.settings.Revision {
+		settings.Revision, err = t.repo.ReserveProbeDelivery(ctx, t.node, settings.Revision, delivery)
+	}
+	return settings, err
+}
+
+func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) error, initial bool) error {
+	settings, err := t.prepareSettings(ctx)
+	if errors.Is(err, auth.ErrConflict) {
+		// A concurrent administrator edit won the race with reservation.
+		// Project the new revision instead of sending the obsolete one.
+		settings, err = t.prepareSettings(ctx)
+	}
+	if err != nil {
+		return err
+	}
+	if !initial && settings.Revision == t.settings.Revision {
 		return nil
 	}
 	kind := "node.settings.v3"

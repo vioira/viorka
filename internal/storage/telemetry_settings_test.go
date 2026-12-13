@@ -272,3 +272,92 @@ func TestDefaultTCPProbeMigration(t *testing.T) {
 		})
 	}
 }
+
+func TestReserveProbeDelivery(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	node, err := auth.NewAgents(s).CreateEnrollment(ctx, "admin", "probe", "vps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(expected uint64, mode string, want uint64, applied bool) {
+		t.Helper()
+		revision, err := s.ReserveProbeDelivery(ctx, node.ID, expected, mode)
+		if err != nil || revision != want {
+			t.Fatalf("reserved %d, want %d: %v", revision, want, err)
+		}
+		result, err := s.TelemetrySettingsResult(ctx, node.ID)
+		if err != nil || (result != nil) != applied {
+			t.Fatalf("unexpected result: %+v, %v", result, err)
+		}
+	}
+	check(1, "full", 1, false)
+	if err := s.RecordTelemetrySettingsResult(ctx, node.ID, v1.TelemetrySettingsResult{Revision: 1, AppliedRevision: 1, State: "applied"}); err != nil {
+		t.Fatal(err)
+	}
+	check(1, "full", 1, true)
+	check(1, "omitted", 2, false)
+	if _, err = s.ReserveProbeDelivery(ctx, node.ID, 1, "full"); !errors.Is(err, auth.ErrConflict) {
+		t.Fatalf("stale delivery accepted: %v", err)
+	}
+	global, err := s.Settings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	global.TCPProbeNames[0] = "renamed"
+	if err = s.SaveSettings(ctx, "admin", global); err != nil {
+		t.Fatal(err)
+	}
+	check(3, "full", 3, false)
+	if _, err = s.ReserveProbeDelivery(ctx, "missing", 1, "full"); !errors.Is(err, auth.ErrNotFound) {
+		t.Fatalf("missing node: %v", err)
+	}
+}
+
+func TestProbeDeliveryMigration(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	files, prefix := migrations.Files, ""
+	if s.DriverName() == "postgres" {
+		files, prefix = migrations.PostgresFiles, "postgres/"
+	}
+	migration, err := files.ReadFile(prefix + "0031_probe_delivery.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE node_telemetry_settings DROP COLUMN probe_delivery;
+		INSERT INTO nodes(id,name,kind,created_at,last_seen_at) VALUES
+			('new','new','vps','now',NULL), ('implicit','implicit','vps','now','now'),
+			('lost','lost','vps','now','now'), ('partial','partial','vps','now','now'),
+			('applied','applied','vps','now','now'), ('conflict','conflict','vps','now','now');
+		INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode,result_json) VALUES
+			('lost',5,30,60,2,'auto_http_wss',NULL),
+			('partial',5,30,60,2,'auto_http_wss','{"revision":5,"applied_revision":5,"state":"failed","error_code":"invalid_settings"}'),
+			('applied',5,30,60,2,'auto_http_wss','{"revision":5,"applied_revision":5,"state":"applied"}'),
+			('conflict',5,30,60,2,'auto_http_wss','{"revision":5,"applied_revision":5,"state":"failed","error_code":"revision_conflict"}')`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, string(migration)); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		node      string
+		old, want uint64
+	}{
+		{"new", 1, 1}, {"implicit", 1, 2}, {"lost", 5, 6},
+		{"partial", 5, 6}, {"applied", 5, 5}, {"conflict", 5, 6},
+	} {
+		for _, expected := range []uint64{tc.old, tc.want} {
+			got, err := s.ReserveProbeDelivery(ctx, tc.node, expected, "full")
+			if err != nil || got != tc.want {
+				t.Fatalf("%s: reserved %d, want %d: %v", tc.node, got, tc.want, err)
+			}
+		}
+	}
+}

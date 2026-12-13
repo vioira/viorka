@@ -71,6 +71,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"tcp_expanded", TestTCPHistoryExpandedTargets},
 		{"tcp_display", TestTCPProbeDisplaySelection},
 		{"default_tcp_probe_migration", TestDefaultTCPProbeMigration},
+		{"probe_delivery", TestReserveProbeDelivery},
+		{"probe_delivery_migration", TestProbeDeliveryMigration},
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"native_probe_releases", TestNativeProbesExcludeLinuxReleases},

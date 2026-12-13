@@ -120,7 +120,7 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 		// Update only inheriting nodes, preserving every independent node setting.
 		if _, e = tx.ExecContext(ctx, `INSERT INTO node_telemetry_settings(node_id,revision,collection_seconds,http_report_seconds,wss_report_seconds,connection_mode)
    SELECT id,2,30,60,2,'auto_http_wss' FROM nodes WHERE true
-   ON CONFLICT(node_id) DO UPDATE SET revision=node_telemetry_settings.revision+1,result_json=NULL WHERE node_telemetry_settings.tcp_probe_json IS NULL`); e != nil {
+   ON CONFLICT(node_id) DO UPDATE SET revision=node_telemetry_settings.revision+1,result_json=NULL,probe_delivery=NULL WHERE node_telemetry_settings.tcp_probe_json IS NULL`); e != nil {
 			return e
 		}
 		rows, err := tx.QueryContext(ctx, "SELECT node_id,revision FROM node_telemetry_settings WHERE tcp_probe_json IS NULL")
