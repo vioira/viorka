@@ -760,6 +760,9 @@ components:
           type:
             - array
             - "null"
+        retire_offline:
+          description: 仅移除已断开管理连接的离线或已禁用节点，同时清理面板中的服务、入口中转线路和未完成任务。不会停止主机上的服务。
+          type: boolean
       required:
         - node_ids
       type: object
@@ -16363,7 +16366,7 @@ paths:
       summary: Create pending node and one-time enrollment token
   /api/v1/nodes/batch-delete:
     post:
-      description: "Minimum role: admin. Deletes 1 to 256 unique nodes independently using the same transaction, dependency checks, audit logging and gateway disconnection as single-node deletion. Request body limit is 64 KiB. Nodes with unfinished tasks (node_tasks_active), dependencies (node_in_use) or missing records (not_found) are reported in failed while deletable nodes succeed and are returned in deleted_ids. Does not uninstall Agent or stop proxy engines on the host."
+      description: "Minimum role: admin. Deletes 1 to 256 unique nodes with an audit record for each deletion. Request body limit is 64 KiB. By default, single-node deletion checks apply, including unfinished tasks (node_tasks_active) and dependencies (node_in_use). With retire_offline=true, only disconnected offline or disabled nodes qualify. This mode removes Panel records for services, relay routes originating on the node and unfinished tasks. It rejects other node states and connecting Agents (node_not_offline). Selected landings blocked by relay dependencies are rechecked together in one transaction. Outside entries (node_relay_landing) or a concurrent reconnection or removal (node_group_changed) prevent that group from being removed. Neither mode uninstalls the Agent or stops services on the host. Successful IDs appear in deleted_ids. Rejections and missing nodes (not_found) appear in failed."
       operationId: batchDeleteNodes
       parameters:
         - in: header

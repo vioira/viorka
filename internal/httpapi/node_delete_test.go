@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
+	"database/sql"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -197,12 +198,119 @@ func TestBatchDeleteNodesPartialFailure(t *testing.T) {
 	decodeResponse[inventory.Node](t, f.request("GET", "/api/v1/nodes/"+busyNode, nil, true), 200)
 }
 
+func TestBatchDeleteNodesRetiresOnlyDisconnectedOfflineOrDisabled(t *testing.T) {
+	f := setup(t, "admin")
+	ctx := context.Background()
+	offline, key := f.enroll()
+	token := f.token(offline, key)
+	if _, err := f.store.CreateTask(ctx, f.session.User.ID, offline, "inspect"); err != nil {
+		t.Fatal(err)
+	}
+	disabled, _ := f.enroll()
+	expectStatus(t, f.request("POST", "/api/v1/nodes/"+disabled+"/revoke", nil, true), 204)
+	pending := decodeResponse[auth.Enrollment](t, f.request("POST", "/api/v1/nodes", EnrollmentRequest{Name: "pending", Kind: "nat"}, true), 201)
+	online, onlineKey := f.enroll()
+	if err := f.store.Online(ctx, online, v1.Hello{OS: "linux", Arch: "amd64"}); err != nil {
+		t.Fatal(err)
+	}
+
+	res := decodeResponse[BatchDeleteNodesResponse](t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{
+		NodeIDs: []string{online, offline, pending.ID, disabled}, RetireOffline: true,
+	}, true), 200)
+	if !slices.Equal(res.DeletedIDs, []string{offline, disabled}) || len(res.Failed) != 2 {
+		t.Fatalf("unexpected retirement result: %+v", res)
+	}
+	for i, id := range []string{online, pending.ID} {
+		if res.Failed[i].ID != id || res.Failed[i].Code != "node_not_offline" {
+			t.Fatalf("unexpected rejection: %+v", res.Failed[i])
+		}
+		if _, err := f.store.Node(ctx, id); err != nil {
+			t.Fatal("rejected node missing", err)
+		}
+	}
+	_ = f.token(online, onlineKey)
+	if _, _, err := f.agents.Authenticate(ctx, token); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatal("retired session accepted", err)
+	}
+	if _, err := f.agents.Challenge(ctx, offline, f.server.URL); !errors.Is(err, auth.ErrUnauthorized) {
+		t.Fatal("retired identity issued a challenge", err)
+	}
+}
+
+func TestBatchDeleteNodesRejectsRetirementDuringHandshake(t *testing.T) {
+	f := setup(t, "admin")
+	node, key := f.enroll()
+	token := f.token(node, key)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	c, _, err := websocket.Dial(ctx, "wss"+strings.TrimPrefix(f.server.URL, "https")+"/api/v1/agents/ws", &websocket.DialOptions{HTTPClient: f.server.Client(), HTTPHeader: http.Header{"Authorization": []string{"Bearer " + token}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.CloseNow()
+
+	// The gateway has reserved the connection, but the node is still offline in storage.
+	res := decodeResponse[BatchDeleteNodesResponse](t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{
+		NodeIDs: []string{node}, RetireOffline: true,
+	}, true), 200)
+	if len(res.DeletedIDs) != 0 || len(res.Failed) != 1 || res.Failed[0].ID != node || res.Failed[0].Code != "node_not_offline" {
+		t.Fatalf("unexpected retirement result: %+v", res)
+	}
+	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{ProtocolVersions: []string{v1.Version}, OS: "linux", Arch: "amd64"}))
+	if ack := receive(t, c); ack.Type != "system.hello_ack" {
+		t.Fatal("rejection disrupted the handshake", ack.Type)
+	}
+}
+
+func TestBatchDeleteNodesRetiresRelatedEntriesTogether(t *testing.T) {
+	for _, reciprocal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("reciprocal=%t", reciprocal), func(t *testing.T) {
+			f := setup(t, "admin")
+			landing, _ := f.enroll()
+			entry, _ := f.enroll()
+			db, err := sql.Open("sqlite", f.dbPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			for _, id := range []string{landing, entry} {
+				if _, err := db.Exec(`INSERT INTO engines(id,node_id,name,ownership) VALUES (?,?,'realm','managed'),(?,?,'xray','managed')`, id+"-in", id, id+"-out", id); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link := func(source, dest string) {
+				t.Helper()
+				if _, err := db.Exec(`INSERT INTO relay_routes(id,engine_id,landing_engine_id,landing_service_id,draft_version,draft_json) VALUES(?,?,?,'service',1,'{}')`, source, source+"-in", dest+"-out"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			link(entry, landing)
+			if reciprocal {
+				link(landing, entry)
+			}
+			retire := func(ids ...string) BatchDeleteNodesResponse {
+				t.Helper()
+				return decodeResponse[BatchDeleteNodesResponse](t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{NodeIDs: ids, RetireOffline: true}, true), 200)
+			}
+			if res := retire(landing); len(res.Failed) != 1 || res.Failed[0].Code != "node_relay_landing" {
+				t.Fatalf("unselected entry was not protected: %+v", res)
+			}
+			res := retire(landing, "missing", entry)
+			if len(res.DeletedIDs) != 2 || !slices.Contains(res.DeletedIDs, landing) || !slices.Contains(res.DeletedIDs, entry) ||
+				len(res.Failed) != 1 || res.Failed[0].ID != "missing" || res.Failed[0].Code != "not_found" {
+				t.Fatalf("incorrect grouped receipt: %+v", res)
+			}
+		})
+	}
+}
+
 func TestBatchDeleteNodesAuthorizationAndValidation(t *testing.T) {
 	for _, role := range []string{"viewer", "operator"} {
 		t.Run(role, func(t *testing.T) {
 			f := setup(t, role)
 			node, _ := f.enroll()
 			expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{NodeIDs: []string{node}}, true), 403)
+			expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", BatchDeleteNodesRequest{NodeIDs: []string{node}, RetireOffline: true}, true), 403)
 			if _, err := f.store.Node(context.Background(), node); err != nil {
 				t.Fatal(err)
 			}
@@ -238,6 +346,7 @@ func TestBatchDeleteNodesAuthorizationAndValidation(t *testing.T) {
 		"padded_id":    BatchDeleteNodesRequest{NodeIDs: []string{" " + node}},
 		"overlong_id":  BatchDeleteNodesRequest{NodeIDs: []string{strings.Repeat("x", 129)}},
 		"unknown_prop": map[string]any{"node_ids": []string{node}, "extra": true},
+		"retire_type":  map[string]any{"node_ids": []string{node}, "retire_offline": "true"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			expectStatus(t, f.request("POST", "/api/v1/nodes/batch-delete", body, true), 400)
@@ -251,9 +360,14 @@ func TestBatchDeleteNodesAuthorizationAndValidation(t *testing.T) {
 }
 
 func TestBatchDeleteNodesContract(t *testing.T) {
-	op := OpenAPIDocument().Paths["/api/v1/nodes/batch-delete"].Post
+	doc := OpenAPIDocument()
+	op := doc.Paths["/api/v1/nodes/batch-delete"].Post
 	if op == nil || op.OperationID != "batchDeleteNodes" || len(op.Security) != 1 {
 		t.Fatal("missing batch delete contract")
+	}
+	req := doc.Components.Schemas.Map()["BatchDeleteNodesRequest"]
+	if req == nil || req.Properties["retire_offline"] == nil || req.Properties["retire_offline"].Type != "boolean" || slices.Contains(req.Required, "retire_offline") {
+		t.Fatal("retire_offline must be an optional boolean")
 	}
 	for _, code := range []string{"200", "400", "401", "403", "413", "415", "503"} {
 		if op.Responses[code] == nil {

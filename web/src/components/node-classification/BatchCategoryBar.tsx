@@ -6,6 +6,7 @@ import { ApiError } from '@/api/client';
 import {
   type BatchDeleteNodeFailure,
   batchDeleteNodes,
+  canRetireOfflineNode,
   type NodeRecord,
   nodeState,
 } from '@/api/nodes';
@@ -19,6 +20,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popove
 import { SearchField } from '@/components/arc/search-field/search-field';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
+import { NodeRemovalNotice } from '@/components/node-removal-notice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import {
   applyCategoryOperations,
@@ -56,30 +58,48 @@ export function BatchCategoryBar({
   const [groupOpen, setGroupOpen] = useState(false);
   const [tagOpen, setTagOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
-  const [deleteResult, setDeleteResult] = useState<{
+  const [lastResult, setLastResult] = useState<{
     deletedCount: number;
     failed: Array<BatchDeleteNodeFailure & { name: string }>;
   } | null>(null);
+  const [retirement, setRetirement] = useState<{ nodes: NodeRecord[]; confirmed: boolean } | null>(
+    null,
+  );
   const [busy, setBusy] = useState(false);
   const cancelDeleteRef = useRef<HTMLButtonElement>(null);
   const reducedMotion = useReducedMotion() ?? false;
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
   const [, reportError] = useToastFeedback('error', 'batch-node-classification');
   const [, reportSuccess] = useToastFeedback('success');
 
   const groups = useMemo(() => (catalog?.items ?? []).filter((c) => c.kind === 'group'), [catalog]);
   const tags = useMemo(() => (catalog?.items ?? []).filter((c) => c.kind === 'tag'), [catalog]);
-  const onlineSelectedCount = useMemo(
-    () => selectedNodes.filter((n) => n.state === 'online').length,
-    [selectedNodes],
+  const deleteResult = retirement ? null : lastResult;
+  const reviewingRetry = !!retirement && !!lastResult;
+  const targets = retirement?.nodes ?? selectedNodes;
+  const onlineSelectedCount = targets.filter((n) => n.state === 'online').length;
+  const offlineIds = new Set(selectedNodes.filter(canRetireOfflineNode).map((node) => node.id));
+  const retryIds = new Set(
+    deleteResult?.failed
+      .filter(({ code }) => code === 'node_in_use' || code === 'node_tasks_active')
+      .map(({ id }) => id),
   );
+  const retryTargets = selectedNodes.filter(({ id }) => retryIds.has(id) && offlineIds.has(id));
+  const staleSelection = !!retirement && targets.some(({ id }) => !offlineIds.has(id));
+  const deletionBlocked =
+    busy || !targets.length || staleSelection || retirement?.confirmed === false;
+
+  useEffect(() => {
+    if (deleteOpen && !busy && (deleteResult || reviewingRetry)) cancelDeleteRef.current?.focus();
+  }, [deleteOpen, busy, deleteResult, reviewingRetry]);
 
   useEffect(() => {
     if (!open) {
       setGroupOpen(false);
       setTagOpen(false);
       setDeleteOpen(false);
-      setDeleteResult(null);
+      setLastResult(null);
+      setRetirement(null);
     }
   }, [open]);
 
@@ -150,21 +170,30 @@ export function BatchCategoryBar({
   }
 
   async function handleBatchDelete() {
-    if (busy || !selectedNodes.length) return;
+    if (deletionBlocked) return;
+    dismiss('batch-delete-nodes-error');
     setBusy(true);
-    const nameById = new Map(selectedNodes.map((n) => [n.id, n.name || n.id]));
-    const targetIds = selectedNodes.map((n) => n.id);
+    const nameById = new Map(targets.map((n) => [n.id, n.name || n.id]));
     try {
-      const result = await batchDeleteNodes(targetIds, session);
+      const result = await batchDeleteNodes([...nameById.keys()], session, {
+        retireOffline: retirement?.confirmed,
+      });
+      // An offline retry applies only to the reviewed subset of a mixed batch.
+      const failed = [
+        ...(lastResult?.failed.filter((item) => !nameById.has(item.id)) ?? []),
+        ...result.failed.map((item) => ({ ...item, name: nameById.get(item.id) ?? item.id })),
+      ];
+      const deletedCount = (lastResult?.deletedCount ?? 0) + result.deleted_ids.length;
+      setRetirement(null);
       if (
         result.deleted_ids.length > 0 ||
         result.failed.some((item) => item.code === 'not_found')
       ) {
         onChange();
       }
-      if (result.failed.length === 0) {
+      if (failed.length === 0) {
         setDeleteOpen(false);
-        setDeleteResult(null);
+        setLastResult(null);
         if (onDeleted) {
           onDeleted(result.deleted_ids, false);
         } else {
@@ -172,24 +201,18 @@ export function BatchCategoryBar({
         }
         toast({
           type: 'success',
-          title: `已删除 ${result.deleted_ids.length} 台节点`,
-          description: '节点资产元数据已从控制面移除。节点上的代理引擎未被强制终止。',
+          title: `已删除 ${deletedCount} 台节点`,
+          description: '节点已从面板移除，远端服务可能仍在运行。',
         });
         return;
       }
       onDeleted?.(result.deleted_ids, true);
-      setDeleteResult({
-        deletedCount: result.deleted_ids.length,
-        failed: result.failed.map((item) => ({
-          ...item,
-          name: nameById.get(item.id) ?? item.id,
-        })),
-      });
+      setLastResult({ deletedCount, failed });
       if (result.deleted_ids.length > 0) {
         toast({
           id: 'batch-delete-nodes-partial',
           type: 'warning',
-          title: `已删除 ${result.deleted_ids.length} 台节点，${result.failed.length} 台未能删除`,
+          title: `已删除 ${deletedCount} 台节点，${failed.length} 台未能删除`,
           description: '请在弹窗中查看未删除节点及原因。',
         });
       } else {
@@ -201,6 +224,7 @@ export function BatchCategoryBar({
         });
       }
     } catch (cause) {
+      if (cause instanceof Error && cause.name === 'AbortError') return;
       toast({
         id: 'batch-delete-nodes-error',
         type: 'error',
@@ -394,7 +418,8 @@ export function BatchCategoryBar({
                   if (busy) return;
                   setDeleteOpen(nextOpen);
                   if (!nextOpen) {
-                    setDeleteResult(null);
+                    setLastResult(null);
+                    setRetirement(null);
                   }
                 }}
               >
@@ -410,19 +435,22 @@ export function BatchCategoryBar({
                   </Button>
                 </DialogTrigger>
                 <DialogContent
+                  className="tabular-nums [&_button]:border-text-muted!"
                   title={
                     deleteResult
                       ? deleteResult.deletedCount > 0
                         ? '部分节点未能移除'
                         : '未能移除所选节点'
-                      : '批量移除节点资产'
+                      : retirement
+                        ? '移除节点及关联服务'
+                        : '批量移除节点资产'
                   }
                   description={
                     deleteResult
                       ? deleteResult.deletedCount > 0
                         ? `已删除 ${deleteResult.deletedCount} 台节点，以下 ${deleteResult.failed.length} 台节点未删除。`
-                        : `以下 ${deleteResult.failed.length} 台节点未删除，请先处理依赖或任务后再试。`
-                      : `确认彻底从控制面删除所选的 ${selectedNodes.length} 台节点？此操作无法撤销。`
+                        : `以下 ${deleteResult.failed.length} 台节点未删除。`
+                      : `确认从面板移除以下 ${targets.length} 台节点？此操作无法撤销。`
                   }
                   onOpenAutoFocus={(event) => {
                     if (!deleteResult) {
@@ -432,9 +460,28 @@ export function BatchCategoryBar({
                   }}
                   footer={
                     deleteResult ? (
-                      <DialogClose asChild>
-                        <Button variant="primary">知道了</Button>
-                      </DialogClose>
+                      <>
+                        <DialogClose asChild>
+                          <Button
+                            ref={cancelDeleteRef}
+                            variant={retryTargets.length ? 'secondary' : 'primary'}
+                          >
+                            关闭
+                          </Button>
+                        </DialogClose>
+                        {retryTargets.length > 0 && (
+                          <Button
+                            variant="danger"
+                            onClick={() => {
+                              dismiss('batch-delete-nodes-failed');
+                              dismiss('batch-delete-nodes-partial');
+                              setRetirement({ nodes: retryTargets, confirmed: false });
+                            }}
+                          >
+                            处理离线节点
+                          </Button>
+                        )}
+                      </>
                     ) : (
                       <>
                         <DialogClose asChild>
@@ -445,12 +492,12 @@ export function BatchCategoryBar({
                         <Button
                           variant="danger"
                           loading={busy}
-                          disabled={busy || noneSelected}
-                          onClick={() => void handleBatchDelete()}
+                          disabled={deletionBlocked}
+                          onClick={handleBatchDelete}
                         >
                           <Trash2 size={16} strokeWidth={1.75} aria-hidden="true" />
                           <span className="tabular-nums">
-                            确认移除 {selectedNodes.length} 台节点
+                            {retirement ? '移除节点及服务' : `确认移除 ${targets.length} 台节点`}
                           </span>
                         </Button>
                       </>
@@ -465,7 +512,7 @@ export function BatchCategoryBar({
                             <div className="wrap-anywhere text-(length:--text-sm) font-medium text-foreground">
                               {item.name}
                             </div>
-                            <div className="wrap-anywhere text-(length:--text-xs) text-danger">
+                            <div className="wrap-anywhere text-(length:--text-xs) text-(--status-negative-text)">
                               {item.message}
                             </div>
                           </li>
@@ -478,12 +525,12 @@ export function BatchCategoryBar({
                         aria-label="待移除节点列表"
                         className="max-h-48 divide-y-[1px] divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border-subtle bg-surface-muted/40"
                       >
-                        {selectedNodes.map((node) => (
+                        {targets.map((node) => (
                           <li
                             key={node.id}
                             className="flex items-center justify-between gap-3 px-3 py-2"
                           >
-                            <span className="min-w-0 truncate text-(length:--text-sm) font-medium text-foreground">
+                            <span className="min-w-0 wrap-anywhere text-(length:--text-sm) font-medium text-foreground">
                               {node.name || node.id}
                             </span>
                             <span className="inline-flex shrink-0 items-center gap-1.5 text-(length:--text-xs) text-text-secondary">
@@ -510,15 +557,19 @@ export function BatchCategoryBar({
                           管理连接。
                         </p>
                       )}
-                      <div className="space-y-1.5 text-(length:--text-xs) text-text-secondary">
-                        <p>
-                          面板中的节点记录、注册令牌、Agent
-                          凭证、地址与端口映射、历史任务和监控时序数据将被彻底删除，审计记录保留。
-                        </p>
-                        <p>
-                          此操作不会强行停止或删除远端节点上的代理引擎进程。存在未完成任务、第三方引擎或中转依赖的节点将被跳过。
-                        </p>
-                      </div>
+                      <NodeRemovalNotice
+                        allowOffline={
+                          !!retirement || (!noneSelected && offlineIds.size === targets.length)
+                        }
+                        stale={staleSelection}
+                        checked={retirement?.confirmed ?? false}
+                        disabled={busy}
+                        onChange={(confirmed) =>
+                          setRetirement(
+                            confirmed || reviewingRetry ? { nodes: targets, confirmed } : null,
+                          )
+                        }
+                      />
                     </div>
                   )}
                 </DialogContent>

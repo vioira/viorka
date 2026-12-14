@@ -2,6 +2,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import type { Session } from './auth';
 import {
   batchDeleteNodes,
+  canRetireOfflineNode,
   defaultPublicHost,
   deleteNode,
   getNode,
@@ -187,6 +188,70 @@ it('batch deletes deduplicated nodes with CSRF and parses partial failures', asy
     deleted_ids: ['node-1'],
     failed: [{ id: 'node-2', code: 'node_in_use', message: '节点仍有配置依赖' }],
   });
+});
+
+it('offers offline removal only for offline and disabled nodes', () => {
+  const states = ['pending', 'offline', 'online', 'disabled', 'unknown'];
+  expect(states.filter((state) => canRetireOfflineNode({ state }))).toEqual([
+    'offline',
+    'disabled',
+  ]);
+});
+
+it('requires an explicit offline removal request and a matching receipt for a single node', async () => {
+  const session = { csrf_token: 'csrf' } as Session;
+  const options = { retireOffline: true };
+  await expect(deleteNode('', session, options)).rejects.toMatchObject({
+    kind: 'invalid-response',
+  });
+  vi.stubGlobal('fetch', async (request: Request) => {
+    expect(request.method).toBe('POST');
+    expect(new URL(request.url).pathname).toBe('/api/v1/nodes/batch-delete');
+    expect(request.headers.get('X-CSRF-Token')).toBe('csrf');
+    expect(await request.json()).toEqual({ node_ids: [node.id], retire_offline: true });
+    return Response.json({ deleted_ids: [node.id], failed: [] });
+  });
+  await expect(deleteNode(node.id, session, options)).resolves.toBeUndefined();
+
+  const failure = { id: node.id, code: 'node_not_offline', message: '请确认管理连接已断开后重试' };
+  vi.stubGlobal('fetch', async () => Response.json({ deleted_ids: [], failed: [failure] }));
+  await expect(deleteNode(node.id, session, options)).rejects.toMatchObject({
+    code: failure.code,
+    message: failure.message,
+  });
+  for (const receipt of [
+    { deleted_ids: [], failed: [] },
+    { deleted_ids: ['other'], failed: [] },
+    { deleted_ids: [node.id], failed: [failure] },
+  ]) {
+    vi.stubGlobal('fetch', async () => Response.json(receipt));
+    await expect(deleteNode(node.id, session, options)).rejects.toMatchObject({
+      kind: 'invalid-response',
+    });
+  }
+});
+
+it('keeps offline removal explicit across chunks and reports blocked landings', async () => {
+  const ids = Array.from({ length: MAX_BATCH_DELETE_NODES + 1 }, (_, i) => `n-${i}`);
+  const landing = { id: ids.at(-1), code: 'node_relay_landing', message: '请先更换落地服务' };
+  const sent: unknown[] = [];
+  vi.stubGlobal('fetch', async (request: Request) => {
+    const body = await request.json();
+    sent.push(body);
+    return Response.json(
+      sent.length === 1
+        ? { deleted_ids: body.node_ids, failed: [] }
+        : { deleted_ids: [], failed: [landing] },
+    );
+  });
+  const result = await batchDeleteNodes(ids, { csrf_token: 'csrf' } as Session, {
+    retireOffline: true,
+  });
+  expect(sent).toEqual([
+    { node_ids: ids.slice(0, -1), retire_offline: true },
+    { node_ids: ids.slice(-1), retire_offline: true },
+  ]);
+  expect(result).toEqual({ deleted_ids: ids.slice(0, -1), failed: [landing] });
 });
 
 it('chunks large batch delete requests at 256 nodes and rejects malformed responses', async () => {

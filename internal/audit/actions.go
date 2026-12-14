@@ -13,6 +13,7 @@ var actionLabels = map[string]string{
 	"settings.cleanup.run":                "自动清理历史记录",
 	"node.create":                         "创建节点",
 	"node.delete":                         "删除节点",
+	"node.retire_offline":                 "移除离线节点及关联服务",
 	"node.enrollment.revoke":              "吊销注册令牌",
 	"node.enrollment.renew":               "续期注册令牌",
 	"node.enrollment.reset":               "重置节点注册",

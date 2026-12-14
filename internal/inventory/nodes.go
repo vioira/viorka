@@ -9,8 +9,10 @@ import (
 )
 
 var (
-	ErrNodeBusy       = errors.New("node has unfinished tasks")
-	ErrNodeReferenced = errors.New("node has configuration dependencies")
+	ErrNodeBusy         = errors.New("node has unfinished tasks")
+	ErrNodeReferenced   = errors.New("node has configuration dependencies")
+	ErrNodeConnected    = errors.New("node is not offline or disabled with management disconnected")
+	ErrNodeRelayLanding = errors.New("node is a relay landing for another node")
 )
 
 type EngineSummary struct {
@@ -62,4 +64,5 @@ type Repository interface {
 	EngineSummaries(context.Context, string, []string) (map[string][]EngineSummary, error)
 	Node(context.Context, string) (Node, error)
 	DeleteNode(context.Context, string, string) error
+	RetireOfflineNodes(context.Context, string, []string) error
 }

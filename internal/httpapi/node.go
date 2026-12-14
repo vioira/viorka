@@ -2,22 +2,26 @@ package httpapi
 
 import (
 	"errors"
+	"net/http"
+	"slices"
+	"strings"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
+	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/scheduler"
-	"net/http"
-
-	"strings"
 )
 
 const (
-	maxBatchDeleteNodes    = 256
-	batchDeleteBodyLimit   = 64 << 10
-	nodeTasksActiveMessage = "节点有未完成任务，请等待任务结束或取消任务后再删除"
-	nodeInUseMessage       = "节点仍有第三方引擎、独立代理服务、中转规则或其他配置依赖，请先处理"
-	nodeDeleteMissingMsg   = "节点不存在或已被删除"
-	nodeDeleteUnavailMsg   = "服务暂不可用，请稍后重试"
+	maxBatchDeleteNodes     = 256
+	batchDeleteBodyLimit    = 64 << 10
+	nodeTasksActiveMessage  = "节点有未完成任务，请等待任务结束或取消任务后再删除"
+	nodeInUseMessage        = "节点仍有第三方引擎、独立代理服务、中转规则或其他配置依赖，请先处理"
+	nodeNotOfflineMessage   = "仅可移除离线或已禁用的节点，请确认管理连接已断开后重试"
+	nodeRelayLandingMessage = "仍有其他入口引用所选落地节点，请先更换落地或撤除并删除线路。入口也已弃用时，可一起勾选移除"
+	nodeDeleteMissingMsg    = "节点不存在或已被删除"
+	nodeDeleteUnavailMsg    = "服务暂不可用，请稍后重试"
 )
 
 func (a *api) deleteNode(w http.ResponseWriter, r *http.Request, s auth.Session) {
@@ -66,29 +70,70 @@ func (a *api) batchDeleteNodes(w http.ResponseWriter, r *http.Request, s auth.Se
 	}
 	deleted := make([]string, 0, len(req.NodeIDs))
 	failed := make([]BatchDeleteNodeFailure, 0)
-	for i, id := range req.NodeIDs {
-		err := a.Nodes.DeleteNode(r.Context(), s.User.ID, id)
+	remaining := req.NodeIDs
+	var landings []string
+	for len(remaining) > 0 || len(landings) > 0 {
+		// Try each node independently. Recheck blocked landings together at
+		// the end: entries may have gone away, or routes may be reciprocal.
+		group := len(remaining) == 0
+		var ids []string
+		if group {
+			ids, landings = landings, nil
+		} else {
+			ids, remaining = remaining[:1], remaining[1:]
+		}
+		var err error
+		if req.RetireOffline {
+			err = a.Gateway.WithDisconnectedNodes(ids, func() error {
+				return a.Nodes.RetireOfflineNodes(r.Context(), s.User.ID, ids)
+			})
+		} else {
+			err = a.Nodes.DeleteNode(r.Context(), s.User.ID, ids[0])
+		}
+		if err == nil {
+			for _, id := range ids {
+				a.Gateway.Revoke(id)
+				a.Gateway.ForgetMetrics(id)
+			}
+			deleted = append(deleted, ids...)
+			continue
+		}
+		var code, message string
+		notOffline := req.RetireOffline && (errors.Is(err, auth.ErrConflict) || errors.Is(err, inventory.ErrNodeConnected))
 		switch {
-		case err == nil:
-			a.Gateway.Revoke(id)
-			a.Gateway.ForgetMetrics(id)
-			deleted = append(deleted, id)
 		case errors.Is(err, inventory.ErrNodeBusy):
-			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: "node_tasks_active", Message: nodeTasksActiveMessage})
+			code, message = "node_tasks_active", nodeTasksActiveMessage
 		case errors.Is(err, inventory.ErrNodeReferenced):
-			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: "node_in_use", Message: nodeInUseMessage})
+			code, message = "node_in_use", nodeInUseMessage
+		case errors.Is(err, inventory.ErrNodeRelayLanding):
+			if !group && req.RetireOffline && len(req.NodeIDs) > 1 {
+				landings = append(landings, ids[0])
+				continue
+			}
+			code, message = "node_relay_landing", nodeRelayLandingMessage
+		case len(ids) > 1 && (errors.Is(err, auth.ErrNotFound) || notOffline):
+			code, message = "node_group_changed", "中转节点状态已变化，请刷新并重新选择已断开连接的节点"
+		case notOffline:
+			code, message = "node_not_offline", nodeNotOfflineMessage
 		case errors.Is(err, auth.ErrNotFound):
-			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: "not_found", Message: nodeDeleteMissingMsg})
+			code, message = "not_found", nodeDeleteMissingMsg
 		default:
-			if len(deleted) == 0 && len(failed) == 0 {
+			code, message = "unavailable", nodeDeleteUnavailMsg
+			if errors.Is(err, proxy.ErrForbidden) {
+				code, message = "forbidden", "当前角色无权执行此操作"
+				if len(deleted) == 0 {
+					fail(w, http.StatusForbidden, code, message)
+					return
+				}
+			} else if len(deleted) == 0 && len(failed) == 0 && len(landings) == 0 {
 				problem(w, err)
 				return
 			}
-			for _, remaining := range req.NodeIDs[i:] {
-				failed = append(failed, BatchDeleteNodeFailure{ID: remaining, Code: "unavailable", Message: nodeDeleteUnavailMsg})
-			}
-			writeJSON(w, http.StatusOK, BatchDeleteNodesResponse{DeletedIDs: deleted, Failed: failed})
-			return
+			ids = slices.Concat(ids, remaining, landings)
+			remaining, landings = nil, nil
+		}
+		for _, id := range ids {
+			failed = append(failed, BatchDeleteNodeFailure{ID: id, Code: code, Message: message})
 		}
 	}
 	writeJSON(w, http.StatusOK, BatchDeleteNodesResponse{DeletedIDs: deleted, Failed: failed})

@@ -229,7 +229,24 @@ export async function recheckSingboxMetering(
   return result.singbox_users_capable;
 }
 
-export async function deleteNode(id: string, session: Session): Promise<void> {
+export function canRetireOfflineNode(node: Pick<NodeRecord, 'state'>) {
+  return node.state === 'offline' || node.state === 'disabled';
+}
+
+type DeleteNodeOptions = { retireOffline?: boolean };
+
+export async function deleteNode(
+  id: string,
+  session: Session,
+  options?: DeleteNodeOptions,
+): Promise<void> {
+  if (!id) throw new ApiError('节点标识缺失，请刷新后重试。', 'invalid-response');
+  if (options?.retireOffline) {
+    const { failed } = await batchDeleteNodes([id], session, options);
+    const failure = failed[0];
+    if (failure) throw new ApiError(failure.message, 'http', undefined, failure.code);
+    return;
+  }
   await apiRequest(`/nodes/${encodeURIComponent(id)}`, {
     method: 'DELETE',
     csrfToken: session.csrf_token,
@@ -250,7 +267,7 @@ export type BatchDeleteNodesResult = {
   failed: BatchDeleteNodeFailure[];
 };
 
-function parseBatchDeleteResult(value: unknown): BatchDeleteNodesResult {
+function parseBatchDeleteResult(value: unknown, requested: string[]): BatchDeleteNodesResult {
   if (!value || typeof value !== 'object') {
     throw new ApiError('批量删除结果格式无效，请刷新节点核对状态。', 'invalid-response');
   }
@@ -270,15 +287,22 @@ function parseBatchDeleteResult(value: unknown): BatchDeleteNodesResult {
   ) {
     throw new ApiError('批量删除结果格式无效，请刷新节点核对状态。', 'invalid-response');
   }
-  return {
+  const result = {
     deleted_ids: v.deleted_ids as string[],
     failed: v.failed as BatchDeleteNodeFailure[],
   };
+  const remaining = new Set(requested);
+  const reported = [...result.deleted_ids, ...result.failed.map((item) => item.id)];
+  if (!reported.every((id) => remaining.delete(id)) || remaining.size !== 0) {
+    throw new ApiError('批量删除结果与所选节点不匹配，请刷新节点核对状态。', 'invalid-response');
+  }
+  return result;
 }
 
 export async function batchDeleteNodes(
   ids: string[],
   session: Session,
+  options?: DeleteNodeOptions,
 ): Promise<BatchDeleteNodesResult> {
   const uniqueIds = [...new Set(ids.filter((id) => id.length > 0))];
   if (!uniqueIds.length) {
@@ -292,10 +316,10 @@ export async function batchDeleteNodes(
       const raw = await apiRequest<unknown>('/nodes/batch-delete', {
         method: 'POST',
         csrfToken: session.csrf_token,
-        json: { node_ids: chunk },
+        json: { node_ids: chunk, retire_offline: options?.retireOffline || undefined },
         timeoutMs: 30000,
       });
-      const parsed = parseBatchDeleteResult(raw);
+      const parsed = parseBatchDeleteResult(raw, chunk);
       deleted.push(...parsed.deleted_ids);
       failed.push(...parsed.failed);
     } catch (cause) {

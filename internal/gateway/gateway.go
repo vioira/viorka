@@ -86,23 +86,47 @@ var identitySeed = maphash.MakeSeed()
 // These bounded gates serialize a node's credential checks, negotiation and
 // cleanup. The connection registry is never held across persistence or ingress.
 func (g *Gateway) identityGate(node string) *sync.Mutex {
-	return &g.identityGates[maphash.String(identitySeed, node)%uint64(len(g.identityGates))]
+	return &g.identityGates[g.identitySlot(node)]
+}
+
+func (g *Gateway) identitySlot(node string) uint64 {
+	return maphash.String(identitySeed, node) % uint64(len(g.identityGates))
 }
 
 // WithDisconnectedNode excludes connecting sessions while replacing credentials.
 func (g *Gateway) WithDisconnectedNode(node string, reset func() error) error {
-	gate := g.identityGate(node)
-	gate.Lock()
-	defer gate.Unlock()
-	g.mu.Lock()
-	connected := g.connections[node] != nil
-	g.mu.Unlock()
-	if connected {
-		return auth.ErrConflict
+	return g.WithDisconnectedNodes([]string{node}, reset)
+}
+
+// WithDisconnectedNodes excludes handshakes for the entire group until reset
+// completes. Lock each slot once in index order, even for overlapping groups.
+func (g *Gateway) WithDisconnectedNodes(nodes []string, reset func() error) error {
+	if len(nodes) == 0 {
+		return auth.ErrInvalid
 	}
+	var needed [len(g.identityGates)]bool
+	for _, node := range nodes {
+		needed[g.identitySlot(node)] = true
+	}
+	for i, lock := range needed {
+		if lock {
+			g.identityGates[i].Lock()
+			defer g.identityGates[i].Unlock()
+		}
+	}
+	g.mu.Lock()
+	for _, node := range nodes {
+		if g.connections[node] != nil {
+			g.mu.Unlock()
+			return auth.ErrConflict
+		}
+	}
+	g.mu.Unlock()
 	err := reset()
 	if err == nil && g.telemetry != nil {
-		g.telemetry.Forget(node)
+		for _, node := range nodes {
+			g.telemetry.Forget(node)
+		}
 	}
 	return err
 }

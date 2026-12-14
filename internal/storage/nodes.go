@@ -241,35 +241,27 @@ func (s *Store) NodeHasUnfinishedTasks(ctx context.Context, node string) (bool, 
 	return busy, err
 }
 
-// DeleteNode removes Panel records only. Acquire the write lock before checking
-// dependencies so task creation and deletion cannot race past each other.
-// Cascades remove credentials, challenges, sessions, tasks and metric history;
-// audit records deliberately outlive the node.
+// DeleteNode removes Panel records only, after the usual dependency checks.
 func (s *Store) DeleteNode(ctx context.Context, actor, id string) error {
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=?`, id)
-	if err != nil {
-		return err
-	}
-	n, err := result.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return auth.ErrNotFound
-	}
+	return s.deleteNodes(ctx, actor, []string{id}, false)
+}
+
+// RetireOfflineNodes discards Panel-side services and outstanding tasks without
+// claiming a remote result. Mutually dependent relay nodes must be retired in
+// one transaction. The caller holds the disconnected-node gates until commit.
+func (s *Store) RetireOfflineNodes(ctx context.Context, actor string, ids []string) error {
+	return s.deleteNodes(ctx, actor, ids, true)
+}
+
+func checkNodeDependencies(ctx context.Context, tx *sql.Tx, id string) error {
 	var busy, referenced bool
-	if err = tx.QueryRowContext(ctx, nodeUnfinishedTasks, id).Scan(&busy); err != nil {
+	if err := tx.QueryRowContext(ctx, nodeUnfinishedTasks, id).Scan(&busy); err != nil {
 		return err
 	}
 	if busy {
 		return inventory.ErrNodeBusy
 	}
-	if err = tx.QueryRowContext(ctx, `SELECT
+	if err := tx.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM engines WHERE node_id=? AND ownership!='managed') OR
 		EXISTS(SELECT 1 FROM config_revisions WHERE node_id=? AND resource_kind!='engine') OR
 		EXISTS(SELECT 1 FROM (`+relayBillingPaths+`) p JOIN relay_routes r ON r.id=p.id
@@ -279,34 +271,114 @@ func (s *Store) DeleteNode(ctx context.Context, actor, id string) error {
 	if referenced {
 		return inventory.ErrNodeReferenced
 	}
-	if err = s.archiveEngineMetadata(ctx, tx, id); err != nil {
-		return err
+	return nil
+}
+
+func (s *Store) deleteNodes(ctx context.Context, actor string, ids []string, retireOffline bool) error {
+	if len(ids) == 0 {
+		return auth.ErrInvalid
 	}
-	// Remove operation references before the node cascades its managed engines.
-	if _, err = tx.ExecContext(ctx, `DELETE FROM engine_operations WHERE engine_id IN (SELECT id FROM engines WHERE node_id=?)`, id); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE subscription_service_links SET invalidated=1 WHERE node_id=?`, id); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, `UPDATE status_publication SET revision=revision+1 WHERE id=1 AND EXISTS(SELECT 1 FROM status_nodes WHERE node_id=?)`, id); err != nil {
-		return err
-	}
-	alertChanged, err := removeAlertNode(ctx, tx, id)
+	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, `DELETE FROM nodes WHERE id=?`, id); err != nil {
+	defer tx.Rollback()
+	// Serialize the state and dependency checks with reconnects and task creation.
+	for _, id := range ids {
+		var state string
+		var connected bool
+		err = tx.QueryRowContext(ctx, `UPDATE nodes SET state=state WHERE id=? RETURNING state,agent_management_connected`, id).Scan(&state, &connected)
+		if errors.Is(err, sql.ErrNoRows) {
+			return auth.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if retireOffline && (connected || state != "offline" && state != "disabled") {
+			return inventory.ErrNodeConnected
+		}
+	}
+	if retireOffline {
+		if err = activeAdmin(ctx, tx, actor); err != nil {
+			return err
+		}
+		if err = detachRetiredRelays(ctx, tx, ids); err != nil {
+			return err
+		}
+	} else if err = checkNodeDependencies(ctx, tx, ids[0]); err != nil {
 		return err
 	}
-	if err = audit(ctx, tx, actor, "node.delete", "node", id); err != nil {
-		return err
+
+	changes := []realtime.Change{{Kind: "notifications"}, {Kind: "tasks"}}
+	var alertChanged bool
+	for _, id := range ids {
+		changed, err := s.deleteNodeRecords(ctx, tx, actor, id, retireOffline)
+		if err != nil {
+			return err
+		}
+		alertChanged = alertChanged || changed
+		changes = append(changes, realtime.Change{Kind: "nodes", NodeID: id, AgentSessionChanged: true})
+		if retireOffline {
+			changes = append(changes, realtime.Change{Kind: "engines", NodeID: id})
+		}
 	}
-	changes := []realtime.Change{{Kind: "nodes", NodeID: id, AgentSessionChanged: true}, {Kind: "notifications"}, {Kind: "tasks"}}
+	if retireOffline {
+		changes = append(changes, certChanged(""))
+	}
 	if alertChanged {
 		changes = append(changes, realtime.Change{Kind: "settings"}, realtime.Change{Kind: "alert.delivery"})
 	}
 	return s.commitChanges(tx, changes...)
+}
+
+func detachRetiredRelays(ctx context.Context, tx *sql.Tx, ids []string) error {
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	engines := `SELECT id FROM engines WHERE node_id IN (` + placeholders(len(ids)) + `)`
+	// Remove only the selected entries' publications before deleting their tasks.
+	// An outside entry's draft, target or last working path blocks the whole group.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM relay_routes WHERE engine_id IN (`+engines+`)`, args...); err != nil {
+		return err
+	}
+	var landing bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM (`+relayBillingPaths+`) p WHERE p.engine_id IN (`+engines+`))`, args...).Scan(&landing); err != nil {
+		return err
+	}
+	if landing {
+		return inventory.ErrNodeRelayLanding
+	}
+	return nil
+}
+
+func (s *Store) deleteNodeRecords(ctx context.Context, tx *sql.Tx, actor, id string, retireOffline bool) (bool, error) {
+	if err := s.archiveEngineMetadata(ctx, tx, id); err != nil {
+		return false, err
+	}
+	// Remove operation references before the node cascades its managed engines.
+	if _, err := tx.ExecContext(ctx, `DELETE FROM engine_operations WHERE engine_id IN (SELECT id FROM engines WHERE node_id=?)`, id); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE subscription_service_links SET invalidated=1 WHERE node_id=?`, id); err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE status_publication SET revision=revision+1 WHERE id=1 AND EXISTS(SELECT 1 FROM status_nodes WHERE node_id=?)`, id); err != nil {
+		return false, err
+	}
+	alertChanged, err := removeAlertNode(ctx, tx, id)
+	if err != nil {
+		return false, err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM nodes WHERE id=?`, id); err != nil {
+		return false, err
+	}
+	if retireOffline {
+		err = audit(ctx, tx, actor, "node.retire_offline", "node", id)
+	} else {
+		err = audit(ctx, tx, actor, "node.delete", "node", id)
+	}
+	return alertChanged, err
 }
 
 // SaveInventory persists the latest observation, including unavailable fields.

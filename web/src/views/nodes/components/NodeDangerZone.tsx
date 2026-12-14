@@ -2,10 +2,11 @@ import { Ban, KeyRound, Trash2 } from 'lucide-react';
 import { useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
 import { revokeNode } from '@/api/node-tasks';
-import { deleteNode, type NodeRecord } from '@/api/nodes';
+import { canRetireOfflineNode, deleteNode, type NodeRecord } from '@/api/nodes';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { NodeRemovalNotice } from '@/components/node-removal-notice';
 import { NodeInstallDialog } from '@/components/registration/NodeInstallDialog';
 import { useReturnToList } from '@/hooks/use-list-return';
 
@@ -18,11 +19,13 @@ export default function NodeDangerZone({
   session: Session;
   onChanged?: () => Promise<void>;
 }) {
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
   const returnToList = useReturnToList('/nodes');
   const [busy, setBusy] = useState(false);
   const [revokeOpen, setRevokeOpen] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
+  const [retireOffline, setRetireOffline] = useState(false);
+  const canRetire = canRetireOfflineNode(node);
   const cancelDelete = useRef<HTMLButtonElement>(null);
 
   const admin = session.user.role === 'admin';
@@ -36,7 +39,7 @@ export default function NodeDangerZone({
       toast({
         type: 'success',
         title: '节点身份已吊销',
-        description: 'Agent 管理连接已断开，节点已转为离线状态。',
+        description: 'Agent 管理连接已断开，节点已禁用。',
       });
       await onChanged?.();
     } catch (cause) {
@@ -52,17 +55,20 @@ export default function NodeDangerZone({
   }
 
   async function remove() {
+    if (busy || (retireOffline && !canRetire)) return;
     setBusy(true);
     try {
-      await deleteNode(node.id, session);
+      dismiss(`delete-${node.id}`);
+      await deleteNode(node.id, session, { retireOffline });
       setDeleteOpen(false);
       toast({
         type: 'success',
         title: '节点已删除',
-        description: '节点资产元数据已从控制面移除。节点上的代理引擎未被强制终止。',
+        description: '节点已从面板移除，远端服务可能仍在运行。',
       });
       void returnToList(true);
     } catch (cause) {
+      if (cause instanceof Error && cause.name === 'AbortError') return;
       toast({
         id: `delete-${node.id}`,
         type: 'error',
@@ -181,7 +187,9 @@ export default function NodeDangerZone({
           <Dialog
             open={deleteOpen}
             onOpenChange={(open) => {
-              if (!busy) setDeleteOpen(open);
+              if (busy) return;
+              setRetireOffline(false);
+              setDeleteOpen(open);
             }}
           >
             <DialogTrigger asChild>
@@ -191,8 +199,13 @@ export default function NodeDangerZone({
               </Button>
             </DialogTrigger>
             <DialogContent
-              title="移除节点资产"
-              description={`确认彻底从控制面删除 ${node.name || node.id}？`}
+              title={retireOffline ? '移除节点及关联服务' : '移除节点资产'}
+              className="[&_button]:border-text-muted!"
+              description={
+                node.state === 'online'
+                  ? '当前管理连接将断开。此操作无法撤销。'
+                  : '此操作无法撤销。'
+              }
               onOpenAutoFocus={(e) => {
                 e.preventDefault();
                 cancelDelete.current?.focus();
@@ -204,19 +217,29 @@ export default function NodeDangerZone({
                       取消
                     </Button>
                   </DialogClose>
-                  <Button variant="danger" loading={busy} onClick={() => void remove()}>
+                  <Button
+                    variant="danger"
+                    loading={busy}
+                    disabled={busy || (retireOffline && !canRetire)}
+                    onClick={remove}
+                  >
                     <Trash2 size={16} aria-hidden="true" />
-                    确认永久移除
+                    {retireOffline ? '移除节点及服务' : '确认永久移除'}
                   </Button>
                 </>
               }
             >
               <div className="space-y-3 pb-4 text-(length:--text-xs) text-text-secondary">
-                <p>
-                  面板中的节点记录、注册令牌、Agent
-                  凭证、地址与端口映射、历史任务和监控时序数据将被彻底删除，审计记录保留。
+                <p className="wrap-anywhere text-(length:--text-sm) font-medium text-foreground">
+                  {node.name || node.id}
                 </p>
-                <p>当前管理连接将被终止。此操作不会强行停止或删除远端节点上的代理引擎进程。</p>
+                <NodeRemovalNotice
+                  allowOffline={canRetire}
+                  stale={retireOffline && !canRetire}
+                  checked={retireOffline}
+                  disabled={busy}
+                  onChange={setRetireOffline}
+                />
               </div>
             </DialogContent>
           </Dialog>

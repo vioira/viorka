@@ -71,7 +71,8 @@ type NodeTasksResponse struct {
 }
 
 type BatchDeleteNodesRequest struct {
-	NodeIDs []string `json:"node_ids" minItems:"1" maxItems:"256" doc:"1–256 unique node IDs to delete"`
+	NodeIDs       []string `json:"node_ids" minItems:"1" maxItems:"256" doc:"1–256 unique node IDs to delete"`
+	RetireOffline bool     `json:"retire_offline,omitempty" doc:"仅移除已断开管理连接的离线或已禁用节点，同时清理面板中的服务、入口中转线路和未完成任务。不会停止主机上的服务。"`
 }
 
 type BatchDeleteNodeFailure struct {
