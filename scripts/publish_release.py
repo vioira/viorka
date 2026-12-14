@@ -106,18 +106,26 @@ class Publication:
         with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
             print(f"build={str(build).lower()}", file=outputs)
 
-    def require_draft(self, release_id):
+    def read_release(self, release_id, *, draft):
         item = json.loads(output("gh", "api", f"{self.api}/{release_id}"))
-        require(item["id"] == release_id and item["draft"] is True and item["tag_name"] == self.tag
-                and item["prerelease"] is self.prerelease, "Draft changed while staging assets")
+        require(item["id"] == release_id and item["draft"] is draft and item["tag_name"] == self.tag
+                and item["prerelease"] is self.prerelease,
+                f"Release {release_id} changed while preparing {self.tag}")
+        return item
 
     def stage(self, current, digest):
         if not current:
-            flags = ["--prerelease"] if self.prerelease else []
-            subprocess.run(["gh", "release", "create", self.tag, "--draft", "--verify-tag",
-                            "--generate-notes", "--latest=false", *flags], check=True)
-            current, _ = self.lookup()
-        require(current and current["draft"], "Refusing to upload to a published or missing release")
+            # The list can lag behind creation. Keep the ID returned by GitHub.
+            check_tag(self.tag, self.sha)
+            current = json.loads(output("gh", "api", self.api, "-X", "POST",
+                                        "-f", f"tag_name={self.tag}", "-F", "draft=true",
+                                        "-F", f"prerelease={str(self.prerelease).lower()}",
+                                        "-F", "generate_release_notes=true", "-f", "make_latest=false"))
+        require(current["draft"] is True and current["tag_name"] == self.tag
+                and current["prerelease"] is self.prerelease, f"Expected a matching draft for {self.tag}")
+        release_id = current["id"]
+        print(f"Staging {self.tag} (release {release_id})", flush=True)
+        current = self.read_release(release_id, draft=True)
         assets = assets_by_name(current)
         require(RECORD not in assets or assets[RECORD]["state"] != "uploaded",
                 "A build record appeared during the build. Re-run to verify it")
@@ -127,22 +135,20 @@ class Publication:
         (DIST / RECORD).write_bytes(record_bytes(record))
         # Refresh only known, stale draft assets. Never clobber a public file.
         # Upload the record separately and last, so incomplete uploads are resumable.
-        pending = []
+        upload_url = f"https://uploads.github.com/{self.api}/{release_id}/assets"
         for name in (*ASSETS, RECORD):
             asset = assets.get(name)
             if name != RECORD and asset and uploaded(asset, hashes[name]):
                 continue
             if asset:
-                self.require_draft(current["id"])
+                self.read_release(release_id, draft=True)
                 print(f"Replacing stale draft asset {name} on {self.tag}", flush=True)
                 subprocess.run(["gh", "api", f"{self.api}/assets/{asset['id']}", "-X", "DELETE"],
                                check=True)
-            if name != RECORD:
-                pending.append(DIST / name)
-        for files in (pending, [DIST / RECORD]):
-            if files:
-                self.require_draft(current["id"])
-                subprocess.run(["gh", "release", "upload", self.tag, *files], check=True)
+            self.read_release(release_id, draft=True)
+            subprocess.run(["gh", "api", f"{upload_url}?name={name}", "-X", "POST",
+                            "-H", "Content-Type: application/octet-stream", "--input", DIST / name,
+                            "--silent"], check=True)
         return current, record
 
     def verify_assets(self, current, record):
@@ -187,9 +193,11 @@ class Publication:
         # Both the initial attempt and a recovery must re-read the state after
         # potentially slow registry operations and uploads.
         check_tag(self.tag, self.sha)
-        fresh, now_newer = self.lookup()
-        require(fresh and fresh["id"] == current["id"] and fresh["draft"] == current["draft"],
-                "Release changed while preparing the candidate")
+        listed, now_newer = self.lookup()
+        if listed:
+            require(listed["id"] == current["id"] and listed["draft"] == current["draft"],
+                    "Release changed while preparing the candidate")
+        fresh = self.read_release(current["id"], draft=current["draft"])
         self.verify_assets(fresh, record)
         if self.prerelease:
             print(f"{self.tag}: prerelease, no publication or latest update")

@@ -51,25 +51,30 @@ def fake(state, tool, args):
         return dict(digest=digest, manifests=[dict(platform=dict(os="linux", architecture=arch))
                                               for arch in platforms])
 
-    if args[:2] == ["release", "create"]:
+    assert args[0] == "api"
+    api = "repos/vioira/viorka/releases"
+    if args[1] == api:
         log.append("draft")
-        assert current is None and args[2] == tag
-        assert {"--draft", "--verify-tag", "--generate-notes", "--latest=false"} <= set(args)
-        releases.append(release(tag, prerelease="--prerelease" in args))
-        return
-    if args[:2] == ["release", "upload"]:
-        assert current["draft"] and args[2] == tag and "--clobber" not in args
-        for arg in args[3:]:
-            path = Path(arg)
-            log.append("upload " + path.name)
-            if fault == "upload" and path.name == PROOF:
-                sys.exit("interrupted upload")
-            assert all(a["name"] != path.name for a in current["assets"])
-            current["assets"].append(dict(id=100 + len(log), name=path.name, state="uploaded",
-                                          digest=sha256(path.read_bytes()),
-                                          uploader=dict(login="github-actions[bot]")))
-            if path.name == PROOF:
-                state["proof"] = path.read_text()
+        assert current is None and args[2:4] == ["-X", "POST"]
+        assert {f"tag_name={tag}", "draft=true", "generate_release_notes=true", "make_latest=false"} <= set(args)
+        assert "prerelease=true" in args or "prerelease=false" in args
+        current = release(tag, number=42, prerelease="prerelease=true" in args)
+        releases.append(current)
+        return current
+    if args[1].startswith("https://uploads.github.com/"):
+        path = Path(args[args.index("--input") + 1])
+        assert current["draft"] and args[2:4] == ["-X", "POST"]
+        assert args[1] == f"https://uploads.github.com/{api}/{current['id']}/assets?name={path.name}"
+        assert "Content-Type: application/octet-stream" in args
+        log.append("upload " + path.name)
+        if fault == "upload" and path.name == PROOF:
+            sys.exit("interrupted upload")
+        assert all(a["name"] != path.name for a in current["assets"])
+        current["assets"].append(dict(id=100 + len(log), name=path.name, state="uploaded",
+                                      digest=sha256(path.read_bytes()),
+                                      uploader=dict(login="github-actions[bot]")))
+        if path.name == PROOF:
+            state["proof"] = path.read_text()
         if fault == "manual-publication":
             current["draft"] = False
         if fault == "moved-tag" and "upload " + PROOF in log:
@@ -79,12 +84,15 @@ def fake(state, tool, args):
             subprocess.run(["git", "-C", origin, "tag", "-f", tag], check=True, stdout=subprocess.DEVNULL)
         return
 
-    assert args[0] == "api"
-    endpoint = args[1].removeprefix("repos/vioira/viorka/releases")
+    endpoint = args[1].removeprefix(api)
     if endpoint == "?per_page=100":
         assert {"--paginate", "--slurp"} <= set(args)
         if fault == "lookup":
             sys.exit("release listing unavailable")
+        if fault == "delayed-list" and current:
+            return [[r for r in releases if r != current]]
+        if fault == "conflicting-list" and current:
+            return [[dict(current, id=999)]]
         return [releases[:1], releases[1:]]
     if endpoint == "/latest":
         log.append("latest")
@@ -103,6 +111,10 @@ def fake(state, tool, args):
             sys.stdout.write(state["proof"])
         return
     assert endpoint == f"/{current['id']}"
+    if fault == "missing-draft":
+        sys.exit("HTTP 404")
+    if fault == "retagged-draft":
+        return dict(current, tag_name="v1.9.1")
     if "PATCH" in args:
         log.append("publish")
         assert args[args.index("-f") + 1] in ("make_latest=true", "make_latest=false")
@@ -196,6 +208,23 @@ class PublishReleaseTests(unittest.TestCase):
         self.assertLess(log.index("publish"), log.index("latest"))
         self.assertLess(log.index("latest"), log.index("promote"))
         self.assertEqual(self.state["image"], DIGEST)
+
+    def test_new_draft_missing_from_release_list(self):
+        self.invoke("finish", fault="delayed-list")
+        self.assertEqual(self.state["log"].count("draft"), 1)
+        self.assertEqual(self.state["image"], DIGEST)
+
+    def test_missing_or_retagged_draft_blocks_upload(self):
+        for fault in ("missing-draft", "retagged-draft"):
+            with self.subTest(fault=fault):
+                self.state = dict(releases=[], log=[], latest=None, image=None)
+                self.invoke("finish", fault=fault, success=False)
+                self.assertEqual(self.state["log"], ["inspect", "draft"])
+
+    def test_conflicting_list_blocks_publication(self):
+        self.invoke("finish", fault="conflicting-list", success=False)
+        self.assertNotIn("publish", self.state["log"])
+        self.assertNotIn("promote", self.state["log"])
 
     def test_prerelease_remains_draft(self):
         self.tag = "v1.10.0-rc.1+build-a"

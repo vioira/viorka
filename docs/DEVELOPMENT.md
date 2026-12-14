@@ -127,7 +127,7 @@ agent_binary_dir=$(mktemp -d)
 #### 版本镜像和发布顺序
 
 1. 首次构建取回同一次 CI 的 Web 产物，构建并校验 Linux amd64、arm64 服务端、Web 压缩包和 `SHA256SUMS`。GHCR 先收到版本标签（例如 `v1.2.3` 和 `1.2.3`），此时 Release 可能尚未公开。工作流关闭自动生成 `latest`，按构建输出的 SHA-256 摘要检查多架构索引。
-2. 工作流在同标签草稿中上传资产，最后上传 `viorka-image.json`，记录标签、提交、工作流运行 ID、镜像名、索引摘要及四份资产的 SHA-256。核对 GitHub 返回的上传状态和摘要后，按版本类型继续。
+2. 工作流按 Release ID 核对草稿并上传资产。新建草稿直接使用创建响应中的 ID，避免发布列表同步延迟导致误判。最后上传 `viorka-image.json`，记录标签、提交、工作流运行 ID、镜像名、索引摘要及四份资产的 SHA-256。核对 GitHub 返回的上传状态和摘要后，按版本类型继续。
 3. **正式版**自动公开，无需手动点击 Publish release。所有标签共用串行发布任务。已公开更高的正式版时，较旧版本仍可公开，但不会接管 GitHub Latest 或 GHCR `latest`。比较遵循 SemVer，构建元数据不改变优先级。
 4. 只有 GitHub `/releases/latest` 确认本次 Release 的 ID、标签、正式公开状态且资产一致，同一任务才把 `ghcr.io/vioira/viorka@sha256:…` 原样标为 `latest` 并回读验证。全程不依赖另一次 Release 事件，不从版本标签解析摘要，也不重新构建镜像。
 5. **预发布**（如 `v1.2.3-rc.1`）只推送版本镜像并保留标记为预发布的草稿，不自动公开，始终不更新两个 Latest。
