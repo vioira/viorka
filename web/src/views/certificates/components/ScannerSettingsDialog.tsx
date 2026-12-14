@@ -12,10 +12,10 @@ import { ApiError } from '@/api/client';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
-import { Input } from '@/components/arc/input/input';
 import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { TimeField } from '@/components/date-time-fields';
 
 const COMMON_TIMEZONES = [
   'Asia/Shanghai',
@@ -217,13 +217,11 @@ export default function ScannerSettingsDialog({
                     disabled={!canManage || !scanner.configured || saving}
                     onCheckedChange={(enabled) => edit({ enabled })}
                   />
-                  <Input
+                  <TimeField
                     label="每日扫描时间"
-                    type="time"
-                    className="font-mono tabular-nums"
                     value={dailyTime}
                     disabled={!canManage || !scanner.configured || saving}
-                    onChange={(event) => edit({ daily_time: event.target.value })}
+                    onChange={(daily_time) => edit({ daily_time })}
                   />
                 </div>
                 <div>

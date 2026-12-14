@@ -12,6 +12,7 @@ import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
+import { TimeField } from '@/components/date-time-fields';
 import { byteAmount, bytesToGbInput, formatBytes } from '@/utils/byte-units';
 
 export type TrafficValues = {
@@ -239,11 +240,11 @@ export default function TrafficSettingsFields({
                 onChange={(e) => set('day', e.target.value)}
                 description="1 到 31 日，月份天数不足时取末日。"
               />
-              <Input
+              <TimeField
                 label="重置时间"
-                type="time"
+                disabled={disabled}
                 value={values.time}
-                onChange={(e) => set('time', e.target.value)}
+                onChange={(time) => set('time', time)}
               />
               <Input
                 label="计费时区"

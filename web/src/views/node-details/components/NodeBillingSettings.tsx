@@ -1,9 +1,7 @@
 import { billingPeriods, type NodeBilling } from '@/api/node-billing';
-import { Button } from '@/components/arc/button/button';
-import { DatePicker } from '@/components/arc/date-picker/date-picker';
 import { Input } from '@/components/arc/input/input';
 import { Select } from '@/components/arc/select/select';
-import { localDate } from '@/utils/node-assets';
+import { DateField } from '@/components/date-time-fields';
 import type { BillingDraft } from './node-billing-draft';
 
 const currencies = [
@@ -71,25 +69,14 @@ export default function NodeBillingSettings({
         </div>
 
         <div className="space-y-2 p-4 sm:px-5">
-          <div className="flex max-w-md flex-wrap items-end gap-2">
-            <DatePicker
-              label="到期日期"
-              placeholder="永不过期"
-              className="min-w-[200px] flex-1"
-              locale="zh-CN"
-              disabled={pending}
-              value={expiry ? new Date(`${expiry}T12:00`) : undefined}
-              onChange={(day) => setDraft({ ...form, expiry: day ? localDate(day) : '' })}
-            />
-            <Button
-              type="button"
-              variant="secondary"
-              disabled={pending || !expiry}
-              onClick={() => setDraft({ ...form, expiry: '' })}
-            >
-              清空日期
-            </Button>
-          </div>
+          <DateField
+            label="到期日期"
+            placeholder="永不过期"
+            className="max-w-md"
+            disabled={pending}
+            value={expiry}
+            onChange={(expiry) => setDraft({ ...form, expiry })}
+          />
           <p className="text-(length:--text-xs) text-text-secondary">
             留空即永不过期。指定日期按 {timeZone} 时区于当天 23:59:59 到期。
           </p>

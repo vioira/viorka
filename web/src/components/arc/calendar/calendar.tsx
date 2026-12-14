@@ -1,10 +1,10 @@
 "use client";
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import type { CSSProperties, KeyboardEvent, ReactNode } from "react";
+import type { KeyboardEvent, ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { animate, AnimatePresence, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform } from "motion/react";
-import type { AnimationPlaybackControls, MotionValue, Variants } from "motion/react";
+import type { MotionValue, Variants } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import { useToday } from "../lib/use-today";
 import styles from "./calendar.module.css";
@@ -48,7 +48,7 @@ const serverSnapshot = () => false;
 /** The viewer's local date (lib/use-today.ts, shared with date-range-picker). Re-exported so existing imports from calendar keep working. */
 export { useToday } from "../lib/use-today";
 
-const { spring, duration, ease } = motionTokens;
+const { duration, ease } = motionTokens;
 /** Months sit side by side on one strip. Rapid clicks retarget the same spring, so the strip never queues or stacks panes. */
 const stripSpring = { ...motionTokens.spring.smooth, restDelta: 0.002 } as const;
 const monthIndex = (date: Date) => date.getFullYear() * 12 + date.getMonth();
@@ -62,38 +62,6 @@ const titleSlide: Variants = {
 };
 /** Reduced motion swaps the title in place, with no travel and no blank frame. */
 const titleFade: Variants = { enter: { opacity: 1, x: 0 }, center: { opacity: 1, x: 0, transition: { duration: 0 } }, exit: { opacity: 0, transition: { duration: 0 } } };
-
-/**
- * The selected disc of one month. It is positioned by week and weekday rather than measured, so it glides on a straight
- * line between any two days, keeps gliding while the strip slides, and retargets mid-flight on a new pick.
- * It only grows in or fades out when the selection enters or leaves this month.
- */
-function SelectionDisc({ cell, reduced }: { cell: number; reduced: boolean }) {
-  const visible = cell >= 0;
-  const col = useMotionValue(visible ? cell % 7 : 0);
-  const row = useMotionValue(visible ? Math.floor(cell / 7) : 0);
-  const opacity = useMotionValue(visible ? 1 : 0);
-  const scale = useMotionValue(visible ? 1 : 0.7);
-  // Each step is one cell plus the 4px gap; percentages resolve against the disc's own size, which matches a cell.
-  const transform = useTransform(() => `translate(calc(${col.get()} * (100% + 4px)), calc(${row.get()} * (100% + 4px))) scale(${scale.get()})`);
-  const hidden = useRef(!visible);
-  useLayoutEffect(() => {
-    if (!visible) {
-      hidden.current = true;
-      const fade = reduced ? { duration: 0 } : { duration: motionTokens.duration.fast, ease: ease.standard };
-      const controls = [animate(opacity, 0, fade), animate(scale, 0.7, fade)];
-      return () => controls.forEach((control) => control.stop());
-    }
-    const nextCol = cell % 7, nextRow = Math.floor(cell / 7);
-    const controls: AnimationPlaybackControls[] = [];
-    if (hidden.current || reduced) { col.jump(nextCol); row.jump(nextRow); }
-    else controls.push(animate(col, nextCol, spring.morph), animate(row, nextRow, spring.morph));
-    hidden.current = false;
-    controls.push(animate(opacity, 1, reduced ? { duration: 0 } : { duration: duration.fast, ease: ease.enter }), animate(scale, 1, reduced ? { duration: 0 } : spring.snappy));
-    return () => controls.forEach((control) => control.stop());
-  }, [cell, visible, reduced, col, row, opacity, scale]);
-  return <motion.span className={styles.highlight} style={{ transform, opacity }} aria-hidden="true"><span className={styles.highlightFill} /></motion.span>;
-}
 
 /** One month on the strip. Only the month being navigated to is focusable and exposed; the one sliding past is inert. */
 function MonthPane({ index, position, present, children }: { index: number; position: MotionValue<number>; present: boolean; children: ReactNode }) {
@@ -164,23 +132,6 @@ export function Calendar({
   const weekdayFormatter = useMemo(() => new Intl.DateTimeFormat(locale, { weekday: "short" }), [locale]);
   const weekdays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekdayFormatter.format(new Date(2024, 0, 7 + index))), [weekdayFormatter]);
   const monthLabel = month ? formatter.format(month) : "";
-  // The selected disc glides between days, so each number flips color as the disc actually passes it:
-  // the day it leaves waits longer on short hops, the day it lands on waits longer on long ones.
-  const valueKey = value ? dateKey(value) : "";
-  const [last, setLast] = useState({ key: valueKey, date: value });
-  const [handoff, setHandoff] = useState({ from: "", to: "", distance: 0 });
-  if (last.key !== valueKey) {
-    const days = last.date && value ? Math.round((startOfDay(value).getTime() - startOfDay(last.date).getTime()) / 864e5) : 0;
-    const columns = last.date && value ? value.getDay() - last.date.getDay() : 0;
-    setLast({ key: valueKey, date: value });
-    setHandoff({ from: last.key, to: valueKey, distance: Math.hypot(columns, (days - columns) / 7) });
-  }
-  const numberDelay = (key: string): CSSProperties | undefined => {
-    if (!handoff.distance || reducedMotion || (key !== handoff.to && key !== handoff.from)) return undefined;
-    const delay = key === handoff.to ? Math.min(260, 95 + 85 * Math.log(handoff.distance)) : Math.max(20, 130 / handoff.distance);
-    return { "--number-delay": `${Math.round(delay)}ms` } as CSSProperties;
-  };
-
   const isDisabled = (date: Date) => isBefore(date, minDate) || isAfter(date, maxDate) || Boolean(disabledDates?.(date));
   const previousMonth = month && addMonths(month, -1);
   const nextMonth = month && addMonths(month, 1);
@@ -206,7 +157,7 @@ export function Calendar({
     const key = focusRequest.current;
     if (!key) return;
     const button = viewportRef.current?.querySelector<HTMLButtonElement>(`[data-present] [data-date="${key}"]`);
-    if (button) { focusRequest.current = null; button.focus({ preventScroll: true }); }
+    if (button) { focusRequest.current = null; button.focus(); }
   });
 
   /** Clamps a keyboard move to the allowed range and steps past blocked days in the direction of travel. */
@@ -249,42 +200,31 @@ export function Calendar({
   };
 
   const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ");
-  // Six fixed weeks per month, so a day's cell is its distance from the first day on the grid.
-  const cellOf = (paneMonth: Date) => {
-    if (!value) return -1;
-    const first = addDays(paneMonth, -paneMonth.getDay());
-    const index = Math.round((startOfDay(value).getTime() - first.getTime()) / 864e5);
-    return index >= 0 && index < 42 ? index : -1;
-  };
 
-  const renderMonth = (paneMonth: Date, present: boolean) => <>
-    <SelectionDisc cell={cellOf(paneMonth)} reduced={reducedMotion} />
+  const renderMonth = (paneMonth: Date, present: boolean) => (
     <div className={styles.grid} role="grid" aria-label={formatter.format(paneMonth)}>
-    {makeWeeks(paneMonth).map((week) => <div key={dateKey(week[0]!)} className={styles.week} role="row">
-      {week.map((date) => {
-        const key = dateKey(date);
-        const selected = sameDay(date, value);
-        const isToday = sameDay(date, today);
-        return <button
-          key={key}
-          type="button"
-          role="gridcell"
-          data-date={key}
-          aria-label={date.toLocaleDateString(locale, { dateStyle: "full" })}
-          aria-selected={selected}
-          aria-current={isToday ? "date" : undefined}
-          tabIndex={present && key === tabbableKey ? 0 : -1}
-          disabled={isDisabled(date)}
-          style={present ? numberDelay(key) : undefined}
-          className={cx(styles.day, !sameMonth(date, paneMonth) && styles.outside, selected && styles.selected, isToday && styles.today)}
-          onFocus={() => setFocusedDate(date)}
-          onKeyDown={(event) => onDayKeyDown(event, date)}
-          onClick={() => onChange?.(date)}
-        ><span className={styles.dayNumber}>{date.getDate()}</span></button>;
-      })}
-    </div>)}
+      {makeWeeks(paneMonth).map((week) => <div key={week[0]?.getTime()} className={styles.week} role="row">
+        {week.map((date) => {
+          const key = dateKey(date);
+          return <button
+            key={key}
+            type="button"
+            role="gridcell"
+            data-date={key}
+            aria-label={date.toLocaleDateString(locale, { dateStyle: "full" })}
+            aria-selected={sameDay(date, value)}
+            aria-current={sameDay(date, today) ? "date" : undefined}
+            tabIndex={present && key === tabbableKey ? 0 : -1}
+            disabled={isDisabled(date)}
+            className={cx(styles.day, !sameMonth(date, paneMonth) && styles.outside)}
+            onFocus={() => setFocusedDate(date)}
+            onKeyDown={(event) => onDayKeyDown(event, date)}
+            onClick={() => onChange?.(date)}
+          ><span className={styles.dayNumber}>{date.getDate()}</span></button>;
+        })}
+      </div>)}
     </div>
-  </>;
+  );
 
   return <section className={cx(styles.calendar, className)} aria-labelledby={titleId}>
       <div className={styles.header}>

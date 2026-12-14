@@ -1,5 +1,6 @@
 import type { QuotaPolicy, UserQuota } from '@/api/members';
 import { Input } from '@/components/arc/input/input';
+import { DateField } from '@/components/date-time-fields';
 import { bytesToGbInput, formatBytes, parseGbInput } from '@/utils/byte-units';
 
 export const quotaStatus = {
@@ -35,7 +36,7 @@ export default function QuotaFields({
   onChange: (next: ReturnType<typeof quotaDraft>) => void;
 }) {
   return (
-    <fieldset className="min-w-0 space-y-4">
+    <fieldset className="@container min-w-0 space-y-4">
       <legend className="font-medium">{label}</legend>
       {initial && (
         <p className="text-sm tabular-nums text-text-secondary">
@@ -52,7 +53,7 @@ export default function QuotaFields({
         value={draft.gigabytes}
         onChange={(e) => onChange({ ...draft, gigabytes: e.target.value })}
       />
-      <div className="grid min-w-0 gap-4 sm:grid-cols-2">
+      <div className="grid min-w-0 grid-cols-1 gap-4 @md:grid-cols-2">
         <Input
           label="每月重置日"
           type="number"
@@ -62,11 +63,11 @@ export default function QuotaFields({
           value={draft.day}
           onChange={(e) => onChange({ ...draft, day: e.target.value })}
         />
-        <Input
+        <DateField
           label="到期日（含当天）"
-          type="date"
+          placeholder="永不过期"
           value={draft.expires}
-          onChange={(e) => onChange({ ...draft, expires: e.target.value })}
+          onChange={(expires) => onChange({ ...draft, expires })}
         />
       </div>
     </fieldset>
