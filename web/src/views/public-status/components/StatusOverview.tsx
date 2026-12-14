@@ -13,6 +13,14 @@ import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { GB, MB, TB } from '@/utils/byte-units';
 import { bytes, rentalValue, speed, statusFullFresh } from '../format';
 import NodeCard from './NodeCard';
+import {
+  countryBar,
+  filterToolbar,
+  nodeGrid,
+  overviewLayout,
+  summaryCard,
+  summaryGrid,
+} from './overview-layout';
 import PublicStatusTable from './PublicStatusTable';
 import RenewalReminder from './RenewalReminder';
 
@@ -38,8 +46,7 @@ function total<T>(items: T[], read: (v: T) => number | null) {
   }
   return { value, count };
 }
-const summaryCard =
-  'relative min-w-0 min-h-[100px] sm:min-h-28 flex flex-col justify-between gap-2 rounded-(--radius-surface) border border-border bg-surface p-3 sm:p-4 tabular-nums';
+
 function Summary({
   showBilling,
   nodes,
@@ -79,9 +86,7 @@ function Summary({
   const amount = inbound + outbound;
   return (
     <section aria-label="当前筛选范围汇总" className="space-y-3">
-      <div
-        className={`grid gap-2.5 sm:gap-3 ${showBilling ? 'grid-cols-2 lg:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3 max-sm:[&>article:last-child]:col-span-2'}`}
-      >
+      <div className={summaryGrid(showBilling)}>
         <article className={summaryCard}>
           <span className="text-(length:--text-xs) font-medium text-text-secondary">在线节点</span>
           <strong className="text-(length:--text-2xl) font-medium">
@@ -442,11 +447,7 @@ export default function StatusOverview({
     </div>
   );
   const countryControls = countries.size > 0 && (
-    <div
-      aria-label="地区筛选"
-      role="group"
-      className="flex flex-wrap items-center gap-1 rounded-(--radius-control) border border-border bg-surface p-1 sm:gap-1.5 sm:px-2 sm:py-1.5"
-    >
+    <div aria-label="地区筛选" role="group" className={countryBar}>
       {[...countries].map(([code, count]) => (
         <Button
           key={code}
@@ -480,7 +481,7 @@ export default function StatusOverview({
     );
   }
   return (
-    <div className="space-y-3 sm:space-y-4">
+    <div className={overviewLayout}>
       <Summary
         showBilling={page.show_billing !== false}
         nodes={nodes}
@@ -495,11 +496,7 @@ export default function StatusOverview({
         >
           {!mobile && groupControls}
 
-          <div
-            className={`flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center ${
-              showGroups ? 'sm:justify-between xl:justify-end' : 'sm:justify-between'
-            }`}
-          >
+          <div className={`${filterToolbar} ${showGroups ? 'xl:justify-end' : ''}`}>
             <div className="flex min-w-0 items-center gap-2 sm:flex-initial">
               <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
                 <FilterSearch
@@ -608,7 +605,7 @@ export default function StatusOverview({
             backSearch={currentSearch}
           />
         ) : (
-          <div className="grid gap-2 sm:grid-cols-1 md:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4">
+          <div className={nodeGrid}>
             {nodes.map((n) => (
               <NodeCard
                 showBilling={page.show_billing !== false}

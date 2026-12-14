@@ -27,6 +27,7 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import NodeStatusDetail from './components/NodeStatusDetail';
 import PublicNodeSwitcher from './components/PublicNodeSwitcher';
 import StatusOverview from './components/StatusOverview';
+import StatusOverviewSkeleton from './components/StatusOverviewSkeleton';
 import { stamp, statusFastFresh, statusNodeKind, statusRegion, statusRelativeTime } from './format';
 import { observeStatusVisibility } from './status-visibility';
 
@@ -470,6 +471,8 @@ function StatusView({ nodeId }: { nodeId?: string }) {
             }
           />
         </section>
+      ) : loading && !nodeId ? (
+        <StatusOverviewSkeleton table={params.get('view') === 'table'} now={now} />
       ) : loading ? (
         <section className="v-card" aria-busy="true">
           <InitialSkeleton label="正在读取节点状态" lines={5} />

@@ -70,12 +70,14 @@ export default function PublicStatusTable({
   nodes,
   showBilling,
   now,
+  loading = false,
   link = true,
   backSearch,
 }: {
   nodes: StatusNode[];
   showBilling: boolean;
   now: number;
+  loading?: boolean;
   link?: boolean;
   backSearch?: string;
 }) {
@@ -318,6 +320,7 @@ export default function PublicStatusTable({
   return (
     <DataTable
       caption="公开节点状态表"
+      loading={loading}
       rows={rows}
       columns={columns}
       rowKey="id"

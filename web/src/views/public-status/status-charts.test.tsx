@@ -10,6 +10,13 @@ import DetailWorkspace from './components/DetailWorkspace';
 import LiveTelemetryStrip from './components/LiveTelemetryStrip';
 import NodeCard from './components/NodeCard';
 import NodeStatusDetail from './components/NodeStatusDetail';
+import {
+  countryBar,
+  filterToolbar,
+  nodeGrid,
+  resourceGrid,
+  summaryGrid,
+} from './components/overview-layout';
 import { PublicNodeSwitcherMenu } from './components/PublicNodeSwitcher';
 import PublicTCPProbes from './components/PublicTCPProbes';
 import StatusOverview from './components/StatusOverview';
@@ -536,14 +543,43 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(groupedHtml).toContain('>香港专线<');
   });
 
-  it('列表页顶栏渲染 Logo、面板标题、图标刷新按钮与控制台入口', () => {
-    const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/']}>
+  function renderPendingStatus(url: string) {
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={[url]}>
         <ToastStackProvider>
-          <PublicStatus />
+          <Routes>
+            <Route path="/" element={<PublicStatus />} />
+            <Route path="/status/:nodeId" element={<PublicStatus />} />
+          </Routes>
         </ToastStackProvider>
       </MemoryRouter>,
     );
+  }
+
+  it('首页首屏按汇总、筛选和节点布局预留空间，不显示空态或虚构节点', () => {
+    const html = renderPendingStatus('/');
+    expect(html.match(/aria-label="正在读取节点状态"/g)).toHaveLength(1);
+    expect(html).toContain('aria-busy="true"');
+    expect(html).toContain('inert=""');
+    for (const layout of [summaryGrid(true), filterToolbar, countryBar, nodeGrid, resourceGrid]) {
+      expect(html).toContain(layout);
+    }
+    expect(html).not.toContain('暂无公开节点');
+    expect(html).not.toContain('href="/status/');
+    expect(html).not.toContain('<table');
+  });
+
+  it('首页通过链接进入紧凑视图时直接显示表格骨架', () => {
+    const html = renderPendingStatus('/?view=table');
+    expect(html).toContain(summaryGrid(true));
+    expect(html).toContain('公开节点状态表');
+    expect(html).toContain('data-placeholder="loading"');
+    expect(html).not.toContain(nodeGrid);
+    expect(html).not.toContain('暂无数据');
+  });
+
+  it('列表页顶栏渲染 Logo、面板标题、图标刷新按钮与控制台入口', () => {
+    const html = renderPendingStatus('/');
     expect(html).toContain('src="/image/viorka.svg"');
     expect(html).toContain('>Viorka</h1>');
     expect(html).not.toContain('>节点状态</h1>');
@@ -554,15 +590,9 @@ describe('公开节点状态详情与 8 图表复用', () => {
   });
 
   it('详情页顶栏同样提供图标刷新按钮与控制台入口', () => {
-    const html = renderToStaticMarkup(
-      <MemoryRouter initialEntries={['/status/n-1']}>
-        <ToastStackProvider>
-          <Routes>
-            <Route path="/status/:nodeId" element={<PublicStatus />} />
-          </Routes>
-        </ToastStackProvider>
-      </MemoryRouter>,
-    );
+    const html = renderPendingStatus('/status/n-1');
+    expect(html).toContain('aria-label="正在读取节点状态"');
+    expect(html).not.toContain(summaryGrid(true));
     expect(html).toContain('aria-label="刷新状态"');
     expect(html).not.toContain('>刷新状态<');
     expect(html).toContain('href="/overview"');

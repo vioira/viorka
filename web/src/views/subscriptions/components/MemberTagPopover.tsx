@@ -76,7 +76,7 @@ export default function MemberTagPopover({
     );
   }
   return (
-    <Popover open={open} onOpenChange={onOpenChange}>
+    <Popover modal open={open} onOpenChange={onOpenChange}>
       <PopoverTrigger asChild>{button}</PopoverTrigger>
       <PopoverContent
         align={align}

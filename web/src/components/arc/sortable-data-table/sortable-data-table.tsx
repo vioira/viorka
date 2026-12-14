@@ -290,8 +290,10 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
   }
 
   function handleRowClick(event: ReactMouseEvent<HTMLTableRowElement>, row: T, key: string) {
+    // Portal clicks bubble through React even when the dialog is outside the row.
+    if (!(event.target instanceof Element) || !event.currentTarget.contains(event.target)) return;
     if (
-      (event.target as HTMLElement).closest(
+      event.target.closest(
         "a, button, input, label, select, textarea, [role='button'], [aria-haspopup], [contenteditable='true'], [data-select-cell]",
       ) ||
       window.getSelection()?.toString()
@@ -309,7 +311,8 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
 
   /** Arrows walk the header controls and the row checkboxes; Escape clears the selection. */
   function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-    const target = event.target as HTMLElement;
+    const target = event.target;
+    if (!(target instanceof HTMLElement) || !event.currentTarget.contains(target)) return;
     if (event.key === "Escape" && selectedCount) {
       event.preventDefault();
       event.stopPropagation();

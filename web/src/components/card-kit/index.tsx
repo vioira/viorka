@@ -8,16 +8,14 @@ import { useActiveStrip } from '@/hooks/use-active-strip';
 const INTERACTIVE_SELECTOR =
   'a, button, input, select, textarea, label, [role="button"], [role="link"], [role="checkbox"], [role="menuitem"], [role="option"], [data-card-interactive]';
 
-/** Returns true only when a card click did not originate from an interactive descendant or text selection. */
+/** React also bubbles clicks from portals, including dialogs and their backdrops. */
 export function shouldHandleCardClick(event: MouseEvent<HTMLElement>): boolean {
+  const target = event.target;
+  if (!(target instanceof Element) || !event.currentTarget.contains(target)) return false;
   if (typeof window !== 'undefined' && window.getSelection?.()?.toString()) {
     return false;
   }
-  const target = event.target instanceof Element ? event.target : null;
-  if (target?.closest(INTERACTIVE_SELECTOR)) {
-    return false;
-  }
-  return true;
+  return !target.closest(INTERACTIVE_SELECTOR);
 }
 
 /** Compact inline copy button for public endpoints and target server addresses inside cards. */

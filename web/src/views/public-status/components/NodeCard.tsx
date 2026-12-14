@@ -35,6 +35,7 @@ import {
   statusFullFresh,
 } from '../format';
 import { statusProbePeriod, statusProbeSlots } from '../probe-slots';
+import { nodeCard, resourceGrid, trafficGrid } from './overview-layout';
 
 const segmentCount = 18;
 const trafficColors = Array.from({ length: segmentCount }, (_, index) =>
@@ -244,7 +245,7 @@ const NodeCard = memo(function NodeCard({
   const stale = f && Date.parse(f.expires_at) <= now;
   return (
     <article
-      className={`status-node-card min-w-0 rounded-(--radius-surface) border p-4 ${n.online ? 'bg-surface border-border' : 'bg-(--danger-muted) border-danger'} flex flex-col gap-3 text-(length:--text-sm) tabular-nums`}
+      className={`status-node-card ${nodeCard} ${n.online ? 'bg-surface border-border' : 'bg-(--danger-muted) border-danger'}`}
     >
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
         <div className="min-w-0">
@@ -317,7 +318,7 @@ const NodeCard = memo(function NodeCard({
           </PopoverContent>
         </Popover>
       </header>
-      <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-3.5">
+      <div className={resourceGrid}>
         <Reading
           icon={Cpu}
           color="var(--metric-cpu)"
@@ -352,7 +353,7 @@ const NodeCard = memo(function NodeCard({
         />
       </div>
 
-      <div className="grid grid-cols-2 gap-x-3 sm:gap-x-5 gap-y-2 border-t border-border pt-3 text-(length:--text-xs)">
+      <div className={trafficGrid}>
         <Traffic node={n} direction="tx" now={now} />
         <Traffic node={n} direction="rx" now={now} />
       </div>

@@ -1,6 +1,15 @@
 import { useEffect, useState } from 'react';
 import { Skeleton } from '@/components/arc/skeleton/skeleton';
 
+export function useInitialSkeletonVisible() {
+  const [visible, setVisible] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setVisible(true), 200);
+    return () => clearTimeout(timer);
+  }, []);
+  return visible;
+}
+
 export default function InitialSkeleton({
   label,
   lines = 3,
@@ -10,11 +19,7 @@ export default function InitialSkeleton({
   lines?: number;
   className?: string;
 }) {
-  const [visible, setVisible] = useState(false);
-  useEffect(() => {
-    const timer = setTimeout(() => setVisible(true), 200);
-    return () => clearTimeout(timer);
-  }, []);
+  const visible = useInitialSkeletonVisible();
   return (
     <Skeleton
       label={label}
