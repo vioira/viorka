@@ -38,7 +38,7 @@ Python 脚本依赖位于 `scripts/requirements-dev.txt`（`jsonschema==4.23.0`�
 ./scripts/validate.sh
 ```
 
-该脚本依次执行：版本号一致性校验（`release.py --check-version`）、`test_release.py`（含 Make 入口回归）、`test_release_workflow.py`、`gofmt`、`go test ./...`、`go vet ./...`、`go build`、示例 JSON 语法检查、`check_schema.py`（SQLite 内存建库与禁表校验）、`check_protocol.py`（Draft 2020-12 Schema 与 34 份示例）、`test_telemetry_contract.py`、`generate_protocol.py --check`、`cmd/openapi -check` 与 `check_openapi.py`。
+脚本先执行版本号一致性校验（`release.py --check-version`）、`test_release.py`（含 Make 入口回归）、`test_release_workflow.py` 和 `test_publish_release.py`（临时 Git 仓库和模拟的 `gh`、`docker`）。随后执行 `gofmt`、`go test ./...`、`go vet ./...`、`go build`、示例 JSON 语法检查、`check_schema.py`（SQLite 内存建库与禁表校验）、`check_protocol.py`（Draft 2020-12 Schema 与 34 份示例）、`test_telemetry_contract.py`、`generate_protocol.py --check`、`cmd/openapi -check` 与 `check_openapi.py`。
 
 该脚本默认使用本地 Go 测试环境。CI 的 race、专用 PostgreSQL 与前端验证命令见下文。
 
@@ -122,7 +122,21 @@ agent_binary_dir=$(mktemp -d)
 2. 版本以 `internal/httpapi/router.go` 为准。快速预检检查全部受跟踪 Go 文件的格式和语法、发布相关 Shell 语法，编译 `./protocol/v1`，核对后端、Web、OpenAPI 与候选标签。发布脚本只同步生成文档的 `info.version`。路由或模型变化仍须先执行 `make generate-openapi`。
 3. 如需在本机跑全量，先在 `web/` 用 pnpm 11 执行 `pnpm install --frozen-lockfile`，再到仓库根目录执行 `make release-full`（`python3 scripts/release.py --full`）。它准备 Python 校验环境，执行 `scripts/validate.sh`（含 OpenAPI 全文重生成比对）、Web 类型检查、测试及构建，交叉构建 Linux amd64 和 arm64。两种模式都要通过远端全量检查。
 4. 检查失败、取消或在提交前按 Ctrl-C 时，脚本只还原自己写入且未被其他进程改动的版本预览。确认后再次核对远端、分支、HEAD、标签和工作区。版本有变化才提交，附注标签和 `main` 通过 `git push --atomic` 一同推送。推送失败会保留本地提交和标签，重试前请先核实远端状态。
-5. 推送 `v*` 标签后，`release.yml` 直接调用同一提交的 `ci.yml`。`go`、`web` 和 `windows-installer` 全部成功才输出提交 SHA。只有 CI 成功且 SHA 等于事件 SHA 时，发布任务才取得写权限。任务核对标签版本、取回同一次运行的 Web 产物，构建并校验两个 Linux 服务端、Web 压缩包和 `SHA256SUMS`，推送 GHCR 多架构镜像并创建 GitHub Release 草稿。预发布使用 `--prerelease --latest=false`。
-6. 镜像推送和创建草稿前分别重新核对远端标签指向。重跑已移动或已删除的标签会被拒绝。建议在 GitHub 为 `v*` 配置禁止更新和删除的标签规则，防止最终核对与发布之间发生变更。
+5. 推送 `v*` 标签后，`release.yml` 调用同一提交的 `ci.yml`。`go`、`web` 和 `windows-installer` 全部成功才输出提交 SHA。只有 CI 成功且 SHA 等于事件 SHA 时，发布任务才取得 `contents: write` 和 `packages: write` 权限。推送成功后请在 GitHub Actions 查看该标签的运行结果。
+
+#### 版本镜像和发布顺序
+
+1. 首次构建取回同一次 CI 的 Web 产物，构建并校验 Linux amd64、arm64 服务端、Web 压缩包和 `SHA256SUMS`。GHCR 先收到版本标签（例如 `v1.2.3` 和 `1.2.3`），此时 Release 可能尚未公开。工作流关闭自动生成 `latest`，按构建输出的 SHA-256 摘要检查多架构索引。
+2. 工作流在同标签草稿中上传资产，最后上传 `viorka-image.json`，记录标签、提交、工作流运行 ID、镜像名、索引摘要及四份资产的 SHA-256。核对 GitHub 返回的上传状态和摘要后，按版本类型继续。
+3. **正式版**自动公开，无需手动点击 Publish release。所有标签共用串行发布任务。已公开更高的正式版时，较旧版本仍可公开，但不会接管 GitHub Latest 或 GHCR `latest`。比较遵循 SemVer，构建元数据不改变优先级。
+4. 只有 GitHub `/releases/latest` 确认本次 Release 的 ID、标签、正式公开状态且资产一致，同一任务才把 `ghcr.io/vioira/viorka@sha256:…` 原样标为 `latest` 并回读验证。全程不依赖另一次 Release 事件，不从版本标签解析摘要，也不重新构建镜像。
+5. **预发布**（如 `v1.2.3-rc.1`）只推送版本镜像并保留标记为预发布的草稿，不自动公开，始终不更新两个 Latest。
+
+#### 失败与重跑
+
+- 镜像推送前后、公开前和提升前都会重新核对远端标签指向。标签移动或删除会中止任务。建议为 `v*` 配置禁止更新和删除的标签规则，并避免在发布期间手工改动草稿或镜像。
+- 两个版本同时完成 CI 时，一个发布任务执行，另一个等待。GitHub 默认只保留一个等待任务，更多标签可能替换等待中的任务。若发生这种情况，请在队列空闲时重跑被取消的任务。
+- 公开前失败可能留下版本镜像和未完成的草稿。重跑原工作流时，缺少完整构建记录的旧草稿会重新准备候选版本，只补传缺失或替换不匹配的已知草稿资产。遇到额外资产、类型冲突或无法按 SemVer 排序的正式版本，先查明冲突原因。
+- 若公开成功后提升失败，或公开请求的结果不明，请按日志中的标签、Release ID 和镜像摘要核对状态，在原 Actions 运行中选择 **Re-run failed jobs**。任务核验原运行上传的构建记录及全部资产，复用原索引摘要，不覆盖公开资产或重推版本镜像。已公开版本缺少可信记录、摘要不符或 GitHub Latest 校验失败时，任务会停止。
 
 普通开发任务不得擅自执行发布、打标签或推送远端。

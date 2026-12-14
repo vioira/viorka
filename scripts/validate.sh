@@ -4,6 +4,7 @@ cd "$(dirname "$0")/.."
 python3 scripts/release.py --check-version
 python3 scripts/test_release.py
 python3 scripts/test_release_workflow.py
+python3 scripts/test_publish_release.py
 unformatted=$(gofmt -l .)
 if [ -n "$unformatted" ]; then
   echo 'Go files need formatting (gofmt).' >&2

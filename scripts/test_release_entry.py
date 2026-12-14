@@ -60,10 +60,13 @@ esac
         return subprocess.run(["git", *args], cwd=self.repo, env=self.env, check=True,
                               capture_output=True, text=True).stdout.strip()
 
+    def run_make(self, target, answers, mode):
+        return subprocess.run(["make", target], cwd=self.repo, env=dict(self.env, MODE=mode),
+                              input=answers, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              text=True, timeout=30)
+
     def exercise(self, target, mode="cancel"):
-        result = subprocess.run(["make", target], cwd=self.repo, env=dict(self.env, MODE=mode),
-                                input="1\nn\n", stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                                text=True, timeout=30)
+        result = self.run_make(target, "1\nn\n", mode)
         self.assertEqual(result.returncode == 0, mode == "cancel", result.stdout)
         self.assertEqual("[y/N]" in result.stdout, mode == "cancel", result.stdout)
         self.assertEqual(self.git("status", "--porcelain"), "", result.stdout)
@@ -71,6 +74,28 @@ esac
         self.assertEqual(self.git("tag"), "")
         self.assertEqual(self.git("ls-remote", "--refs", "origin"), f"{self.head}\trefs/heads/main")
         return self.trace.read_text().splitlines()
+
+    def test_release_messages_before_confirmation_and_after_local_push(self):
+        for patch, target in enumerate(("release", "release-full"), start=1):
+            for prerelease in (True, False):
+                version = f"0.1.{patch}" + ("-rc.1" if prerelease else "") + "+build-a"
+                with self.subTest(target=target, version=version):
+                    result = self.run_make(target, f"4\n{version}\ny\n", "push")
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    self.assertIn(f"refs/tags/v{version}", self.git("ls-remote", "--tags", "origin"))
+                    before, after = result.stdout.split("[y/N]")
+                    self.assertIn("全量检查，通过后先推送 GHCR 版本镜像", before)
+                    self.assertIn(f"已推送 v{version}", after)
+                    if prerelease:
+                        self.assertIn("仅创建预发布草稿，不更新 GitHub Latest 或 GHCR latest", before)
+                        self.assertIn("预发布草稿", after)
+                        self.assertIn("GHCR latest 保持不变", after)
+                        self.assertNotIn("自动公开", result.stdout)
+                    else:
+                        self.assertIn("发布资产就绪后自动公开 GitHub Release", before)
+                        self.assertIn("GitHub Latest 后，才按本次构建的镜像摘要更新 GHCR latest", before)
+                        self.assertIn("正式版自动公开和 GHCR latest", after)
+                        self.assertNotIn("草稿", result.stdout)
 
     def test_default_only_runs_fast_checks(self):
         calls = self.exercise("release")

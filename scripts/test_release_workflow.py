@@ -32,6 +32,9 @@ class ReleaseWorkflowTests(unittest.TestCase):
         for job in [PUBLISH, *CI["jobs"].values()]:
             self.assertNotIn("continue-on-error", job)
         self.assertEqual(PUBLISH["needs"], "ci")
+        self.assertEqual(PUBLISH["permissions"], {"contents": "write", "packages": "write"})
+        self.assertEqual(PUBLISH["concurrency"], {
+            "group": "viorka-panel-release", "cancel-in-progress": "false"})
         self.assertEqual(PUBLISH["if"],
                          "needs.ci.result == 'success' && needs.ci.outputs.tested-sha == github.sha")
         self.assertEqual(CI["on"]["workflow_call"]["outputs"]["tested-sha"]["value"],
@@ -43,6 +46,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             checkout = job["steps"][0]
             self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
             self.assertEqual(checkout["with"]["ref"], "${{ github.sha }}")
+            self.assertEqual(checkout["with"]["persist-credentials"], "false")
             for step in job["steps"]:
                 self.assertNotIn("continue-on-error", step)
 
@@ -84,8 +88,33 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertLess(before_image, push)
         self.assertLess(push, before_draft)
         self.assertEqual(STEPS[before_image]["run"], STEPS[before_draft]["run"])
-        self.assertIn('gh release create "$RELEASE_TAG" dist/* --verify-tag --draft', STEPS[-1]["run"])
-        self.assertIn('--prerelease --latest=false', STEPS[-1]["run"])
+        self.assertLess(before_draft, len(STEPS) - 1)
+        self.assertEqual(STEPS[push]["with"]["build-contexts"], "webassets=./web/dist")
+        self.assertEqual(STEPS[push]["with"]["context"], "./dist")
+        self.assertLess(STEPS.index(download), before_image)
+        build, = [step for step in STEPS if "sha256sum -c SHA256SUMS" in step.get("run", "")]
+        self.assertLess(STEPS.index(download), STEPS.index(build))
+        self.assertLess(STEPS.index(build), before_image)
+
+    def test_only_version_tags_are_pushed_before_digest_promotion(self):
+        steps = {s["id"]: s for s in STEPS if "id" in s}
+        plan, meta, image = (steps[name] for name in ("plan", "docker-meta", "image"))
+        self.assertEqual(plan["run"], "python3 scripts/publish_release.py plan")
+        self.assertLess(STEPS.index(plan), STEPS.index(meta))
+        self.assertLess(STEPS.index(meta), STEPS.index(image))
+        self.assertTrue(meta["uses"].startswith("docker/metadata-action@"))
+        self.assertEqual(meta["with"]["flavor"], "latest=false")
+        self.assertEqual(meta["with"]["tags"].splitlines(),
+                         ["type=ref,event=tag", "type=semver,pattern={{version}}"])
+        self.assertTrue(image["uses"].startswith("docker/build-push-action@"))
+        self.assertEqual(image["if"], "steps.plan.outputs.build == 'true'")
+        self.assertEqual(image["with"]["platforms"], "linux/amd64,linux/arm64")
+        self.assertEqual(image["with"]["tags"], "${{ steps.docker-meta.outputs.tags }}")
+        finish = STEPS[-1]
+        self.assertEqual(finish["run"], "python3 scripts/publish_release.py finish")
+        self.assertNotIn("if", finish)
+        self.assertEqual(finish["env"]["BUILD_IMAGE"], "${{ steps.plan.outputs.build }}")
+        self.assertEqual(finish["env"]["IMAGE_DIGEST"], "${{ steps.image.outputs.digest }}")
 
     def test_repeated_run_rejects_changed_or_deleted_remote_tag(self):
         guard = STEPS[TAG_CHECKS[0]]["run"]

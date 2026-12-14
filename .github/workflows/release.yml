@@ -11,6 +11,11 @@ jobs:
   release:
     needs: ci
     if: needs.ci.result == 'success' && needs.ci.outputs.tested-sha == github.sha
+    # All tags share the lock from candidate selection through latest promotion.
+    # Acquisition order is not version order. Recheck SemVer under the lock.
+    concurrency:
+      group: viorka-panel-release
+      cancel-in-progress: false
     permissions:
       contents: write
       packages: write
@@ -24,16 +29,24 @@ jobs:
           persist-credentials: false
       - name: Verify tag and versions
         run: python3 scripts/release.py --check-version --tag "$RELEASE_TAG"
+      - name: Check for a previous publication before writing any version tags
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/publish_release.py plan
       - uses: actions/setup-go@v7
+        if: steps.plan.outputs.build == 'true'
         with:
           go-version-file: go.mod
           cache: true
       - name: Retrieve the tested Web build from this run
+        if: steps.plan.outputs.build == 'true'
         uses: actions/download-artifact@v4
         with:
           name: viorka-web-${{ github.sha }}
           path: web/dist/
       - name: Build and verify release assets
+        if: steps.plan.outputs.build == 'true'
         run: |
           set -euo pipefail
           test -s web/dist/index.html
@@ -69,14 +82,18 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Docker metadata
+        if: steps.plan.outputs.build == 'true'
         id: docker-meta
         uses: docker/metadata-action@v6
         with:
           images: ghcr.io/${{ github.repository }}
+          flavor: latest=false
           tags: |
             type=ref,event=tag
             type=semver,pattern={{version}}
-      - name: Build and push Docker image
+      - name: Build and push version tags only
+        if: steps.plan.outputs.build == 'true'
+        id: image
         uses: docker/build-push-action@v7
         with:
           context: ./dist
@@ -96,12 +113,10 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           git -c credential.helper='!gh auth git-credential' fetch --no-tags --depth=1 origin "refs/tags/$RELEASE_TAG"
           test "$(git rev-parse 'FETCH_HEAD^{commit}')" = "$GITHUB_SHA"
-      - name: Create draft release
+      - name: Verify candidate, publish stable release and promote its digest
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          flags=()
-          if [[ "${RELEASE_TAG%%+*}" == *-* ]]; then
-            flags+=(--prerelease --latest=false)
-          fi
-          gh release create "$RELEASE_TAG" dist/* --verify-tag --draft --generate-notes "${flags[@]}"
+          GH_REPO: ${{ github.repository }}
+          BUILD_IMAGE: ${{ steps.plan.outputs.build }}
+          IMAGE_DIGEST: ${{ steps.image.outputs.digest }}
+        run: python3 scripts/publish_release.py finish

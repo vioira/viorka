@@ -273,11 +273,16 @@ def confirm(current, version, changed, remote, branch, remote_ref):
     display_version = version_label(version) if current == version else f"{version_label(current)} → {version_label(version)}"
     print(f"  版本  {display_version}")
     prerelease = SEMVER.fullmatch(version)[4] is not None
-    print("  类型  " + style("预发布（不替换 Latest）" if prerelease else "正式版",
+    print("  类型  " + style("预发布" if prerelease else "正式版",
                               "warning" if prerelease else "success"))
     print(f"  目标  {style(remote + '/' + branch)}")
     print(f"  标签  {version_label(version)}")
-    print(style("  推送后由 GitHub Actions 对标签提交执行全量检查，通过后构建并创建 Release 草稿。", "muted"))
+    print(style("  GitHub Actions 对标签提交执行全量检查，通过后先推送 GHCR 版本镜像。", "muted"))
+    if prerelease:
+        print(style("  仅创建预发布草稿，不更新 GitHub Latest 或 GHCR latest。", "muted"))
+    else:
+        print(style("  发布资产就绪后自动公开 GitHub Release。", "muted"))
+        print(style("  确认该版本为 GitHub Latest 后，才按本次构建的镜像摘要更新 GHCR latest。", "muted"))
     print("\n  待推送提交：")
     commits = git('--no-pager', 'log', '--format=%h %s',
                   f'{remote_ref}..HEAD' if remote_ref else 'HEAD')
@@ -380,7 +385,10 @@ def main(*, full=False):
         print(shlex.join(push), file=sys.stderr)
         raise
     print(style("\n✓ 已推送 ", "success") + version_label(version))
-    print("  请在 GitHub Actions 查看构建结果，审核 Release 草稿后发布。")
+    if SEMVER.fullmatch(version)[4] is not None:
+        print("  请在 GitHub Actions 查看版本镜像和预发布草稿的生成结果。GHCR latest 保持不变。")
+    else:
+        print("  请在 GitHub Actions 查看正式版自动公开和 GHCR latest 的更新结果。")
 
 
 if __name__ == "__main__":

@@ -12,6 +12,8 @@ Viorka Panel 为单 Go 进程，直接在同一端口提供 Web 页面、REST AP
 
 `deploy/compose.yaml` 默认使用多架构镜像 `ghcr.io/vioira/viorka:latest`（支持 `linux/amd64` 与 `linux/arm64`），也可基于 `deploy/Dockerfile` 本地构建。
 
+版本镜像可能早于 GitHub Release 公开。工作流仅在确认正式版已成为 GitHub Latest 后才更新 `latest`，预发布不会更新它。需要固定镜像时，可用正式版资产 `viorka-image.json` 中的 `image` 和 `digest` 组成 `VIORKA_IMAGE=ghcr.io/vioira/viorka@sha256:…`。详见[发布流程](DEVELOPMENT.md#版本镜像和发布顺序)。
+
 在仓库根目录创建 `deploy/.env`：
 
 ```dotenv
