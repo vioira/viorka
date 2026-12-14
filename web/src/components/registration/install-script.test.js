@@ -6,6 +6,11 @@ import { describe, expect, it } from 'vitest';
 import { buildInstallScript, buildUninstallScript } from './install-script';
 
 const token = 'a'.repeat(64);
+const routerNode = 'b'.repeat(64);
+const routerProxy = 'https://ghfast.top';
+const routerOrigin = 'https://panel.example.com';
+const routerCommand = buildInstallScript(routerOrigin, token, routerNode, false, routerProxy);
+const longProxy = 'https://proxy.example/github/'.padEnd(1200, 'x');
 
 describe('installation command', () => {
   it('omits the token argument so the installer prompts securely in the terminal', () => {
@@ -163,7 +168,27 @@ it.each([
   expect(command).not.toMatch(/powershell.exe|sh -c|--token=|-Token |--engine/);
   expect(command.split(token)).toHaveLength(2);
   expect(command).toContain(`echo '${token}' |`);
-  expect(command).not.toMatch(/[\n\r]/);
+  expect(command).not.toMatch(/\r|\n$/);
+});
+
+it('fits BusyBox ash input lines and waits for the entire paste before running', () => {
+  const longOrigin = `https://${'panel.'.repeat(40)}test:8443`;
+  for (const command of [
+    routerCommand,
+    buildInstallScript(routerOrigin, token, undefined, true, routerProxy, true),
+    buildInstallScript(longOrigin, token, 'n'.repeat(128), false, longProxy.slice(0, 512), true),
+    buildInstallScript(longOrigin, token, 'n'.repeat(128), false, longProxy, true),
+    buildUninstallScript(longProxy),
+  ]) {
+    const lines = command.split('\n');
+    expect(command).not.toMatch(/\r|\n$/);
+    for (const line of lines) expect(Buffer.byteLength(line)).toBeLessThanOrEqual(1022);
+    for (let i = 1; i < lines.length; i++) {
+      const prefix = lines.slice(0, i).join('\n');
+      expect(spawnSync('sh', ['-n'], { input: prefix }).status).not.toBe(0);
+    }
+    execFileSync('sh', ['-n'], { input: command });
+  }
 });
 
 it('only downloads the uninstall script and never passes enrollment options', () => {
@@ -190,14 +215,29 @@ it.each(shells)('dispatches only to sh and preserves failures and cleanup in %s'
     [command, 0, 0, 'install --url=https://[::1]:8143 --registration --token-stdin'],
     [command, 0, 42, 'install --url=https://[::1]:8143 --registration --token-stdin'],
     [command, 22, 0, ''],
+    [
+      routerCommand,
+      0,
+      0,
+      `install --url=${routerOrigin} --github-proxy=${routerProxy} --reenroll-node=${routerNode} --token-stdin`,
+      `${routerProxy}/`,
+    ],
+    [routerCommand, 22, 0, '', `${routerProxy}/`],
+    [
+      buildInstallScript(routerOrigin, token, undefined, false, longProxy),
+      0,
+      0,
+      `install --url=${routerOrigin} --github-proxy=${longProxy} --token-stdin`,
+      `${longProxy}/`,
+    ],
     [buildUninstallScript(), 0, 0, 'uninstall --agent-only'],
     [buildInstallScript('https://panel.test'), 0, 0, 'install --url=https://panel.test'],
   ];
-  for (const [line, download, exit, expected] of cases) {
+  for (const [line, download, exit, expected, prefix = ''] of cases) {
     const result = spawnSync(shell, [], {
       input: `curl() {
         for last do :; done
-        [ "$last" = 'https://raw.githubusercontent.com/vioira/viorka-agent/main/install.sh' ] || return 2
+        [ "$last" = '${prefix}https://raw.githubusercontent.com/vioira/viorka-agent/main/install.sh' ] || return 2
         cat <<'INSTALLER'
 case "$*" in
   *--token-stdin) IFS= read -r data && [ "$data" = "${token}" ] || exit 3 ;;

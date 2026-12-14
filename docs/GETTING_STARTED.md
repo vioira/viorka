@@ -103,12 +103,12 @@ VIORKA_DATABASE=data/viorka.db
 
 ### 通用安装与卸载命令
 
-单节点、批量注册和换钥重注册都可直接点击「复制安装命令」，无需选择操作系统。把整行命令粘贴到目标节点执行，脚本自动识别系统和架构。
+单节点、批量注册和换钥重注册都可直接点击「复制安装命令」，无需选择操作系统。长命令会自动分行，请保留换行，一次粘贴全部内容后按回车。脚本自动识别系统和架构。
 
-- Linux、FreeBSD、macOS 使用 root 的 `sh`、`bash` 或 `zsh`，执行 `install.sh`。Linux 后台安装要求 `HOME=/root`。
+- Linux、FreeBSD、macOS 使用 root 的 `sh`、`ash`、`bash` 或 `zsh`，执行 `install.sh`。Linux 后台安装要求 `HOME=/root`。如果 OpenWrt 或 NWRT 的 BusyBox `ash` 在回车后仍停在 `>`，按 `Ctrl+C` 取消输入，重新复制完整命令。
 - Windows 使用管理员权限的 64 位 Windows PowerShell 5.1 或 PowerShell 7，执行 `install.ps1`。请勿直接在 `cmd.exe`、`fish` 或 `csh` 中粘贴。
 
-安装命令和注册令牌默认隐藏，可点击「查看命令与令牌」核对。令牌通过标准输入传给安装器，整行命令仍可能保存在剪贴板和终端历史中，请勿分享。脚本从 GitHub 的 `vioira/viorka-agent` 仓库 `main` 分支下载。安装和卸载均可在「高级选项」选择可信的 GitHub 下载代理，Agent 仍直连 Panel。使用前请确认配套脚本和发行文件已发布。
+安装命令和注册令牌默认隐藏，可点击「查看命令与令牌」核对。令牌通过标准输入传给安装器，完整命令仍可能保存在剪贴板和终端历史中，请勿分享。脚本从 GitHub 的 `vioira/viorka-agent` 仓库 `main` 分支下载。安装和卸载均可在「高级选项」选择可信的 GitHub 下载代理，Agent 仍直连 Panel。使用前请确认配套脚本和发行文件已发布。
 
 管理员在「节点详情 → 设置 → Agent 与运行」复制通用卸载命令，在目标节点执行。命令无需令牌，只移除受管 Agent 服务和程序，保留本地配置、身份、账本、代理服务和 Panel 节点记录。
 
@@ -133,7 +133,7 @@ FreeBSD、macOS、Windows、ARM32、MIPS、DSM 和 procd 节点使用安装器�
 管理员可在「节点 → 批量注册」通过 `/api/v1/node-registration-tokens` 创建共享批量令牌：
 
 - 有效期 `1–720` 小时，配额 `1–10000` 次，令牌明文使用 `.engine-key` 静态加密保存。
-- 有效期内未撤销的令牌可通过「查看命令」再次读取（`GET /api/v1/node-registration-tokens/{id}/secret`，响应头 `Cache-Control: no-store`）。有剩余配额时可把同一行安装命令粘贴到多台不同系统的新节点。
+- 有效期内未撤销的令牌可通过「查看命令」再次读取（`GET /api/v1/node-registration-tokens/{id}/secret`，响应头 `Cache-Control: no-store`）。有剩余配额时可把同一条安装命令粘贴到多台不同系统的新节点。
 - 节点调用 `POST /api/v1/agents/register` 使用批量令牌注册时，Panel 自动创建节点记录并绑定该节点的 Ed25519 公钥，扣减配额并记录 `node_registrations`。
 - 撤销令牌仅阻止后续新节点注册，不影响已注册节点。
 

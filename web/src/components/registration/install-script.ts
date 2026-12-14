@@ -35,8 +35,8 @@ export function buildInstallScript(
   const proxy = checkedProxy(githubProxy);
   const unix = [
     'install',
-    `--url='${origin}'`,
-    proxy && `--github-proxy='${proxy}'`,
+    `--url=${quoteURL(origin, 'sh')}`,
+    proxy && `--github-proxy=${quoteURL(proxy, 'sh')}`,
     probeOnly && '--probe-only',
     registration && '--registration',
     reenrollNode && `--reenroll-node='${reenrollNode}'`,
@@ -44,8 +44,8 @@ export function buildInstallScript(
   ];
   const windows = [
     'install',
-    `-Url "${origin}"`,
-    proxy && `-GitHubProxy "${proxy}"`,
+    `-Url ${quoteURL(origin, 'powershell')}`,
+    proxy && `-GitHubProxy ${quoteURL(proxy, 'powershell')}`,
     registration && '-Registration',
     reenrollNode && `-ReenrollNode "${reenrollNode}"`,
     token && '-TokenStdin',
@@ -64,32 +64,55 @@ function checkedProxy(value?: string) {
   return proxy;
 }
 
-// Both shells parse the same line. In sh, \" keeps the opening string intact,
+// Two URL fragments can share a line with the node ID and flags. Split only
+// validated ASCII, using each shell's literal concatenation for long URLs.
+function quoteURL(value: string, shell: 'sh' | 'powershell') {
+  const chunks = value.match(/.{1,320}/g) ?? [];
+  if (shell === 'sh') return `'${chunks.join("'\\\n'")}'`;
+  return chunks.length === 1 ? `"${value}"` : `("${chunks.join('" +\n"')}")`;
+}
+
+// Both shells parse the same command. In sh, \" keeps the opening string intact,
 // and : '...' quotes the PowerShell body. In PowerShell, \ is literal, so
 // <# ... #> hides the sh body. The $null assignment brings the two parsers
-// back together for the stdin pipe. Only the first helper argument is used:
-// the shared URL stem. The last quote closes the PowerShell block inside
+// back together for the stdin pipe. The last quote closes the PowerShell block inside
 // a harmless extra sh argument, even in interactive zsh without # comments.
 // Keep all substitutions allowlisted above: no quotes, $, backticks or comments.
 function bootstrap(proxy: string, unix: string, windows: string, token?: string) {
   const source = proxy ? `${proxy}/${installerURL}` : installerURL;
+  // Share the URL stem unless it would crowd the final line with the token.
+  // Longer URLs need the separate quoting rules of each shell.
+  const shared = source.length <= 640;
+  const shURL = shared ? '"$1.sh"' : quoteURL(`${source}.sh`, 'sh');
+  const psURL = shared ? '"$($args[0]).ps1"' : quoteURL(`${source}.ps1`, 'powershell');
   const curl = '-q -gfsSL --proto "=https" --proto-redir "=https" --tlsv1.2 -m90 --max-filesize 1M';
   const shell = [
     'f=$(mktemp)',
     `trap 'rm -f "$f"' 0`,
-    `curl ${curl} "$1.sh" </dev/null >"$f"`,
-    `sh "$f" ${unix}`,
+    `curl ${curl} ${shURL} </dev/null >"$f"`,
   ].join(' && ');
-  const download = `& "$([Environment]::SystemDirectory)\\curl.exe" ${curl} -o $f "$($args[0]).ps1"`;
+  const download = `& "$([Environment]::SystemDirectory)\\curl.exe" ${curl} -o $f ${psURL}`;
   const run = `${token ? '$input | ' : ''}& $f ${windows}`;
   const powershell = [
     '$ErrorActionPreference="Stop"',
     '$f=Join-Path ([Environment]::GetFolderPath("ProgramFiles")) "$([guid]::NewGuid()).ps1"',
-    `try { ${download}; if($LASTEXITCODE){throw "Download failed"}; ${run} } finally { if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f} }`,
+    `try { ${download}; if($LASTEXITCODE){throw "Download failed"};`,
   ].join('; ');
 
   // Subshell / script block scope keeps the helper and cleanup local. Use
   // echo (shell builtin / Write-Output) only with validated hexadecimal input.
   const pipe = token ? `echo '${token}' | ` : '';
-  return String.raw`echo "V\" | Out-Null; <#" >/dev/null; (set +x; viorka_boot() ( ${shell} ); : '#> & { function viorka_boot { ${powershell} }; $null = "'\"; ${pipe}viorka_boot '${source}' "V\" } #" )`;
+  const parts = [
+    String.raw`echo "V\" | Out-Null; <#" >/dev/null; (set +x; viorka_boot() ( ${shell} &&`,
+    `sh "$f" ${unix} );`,
+    `: '#> & { function viorka_boot { ${powershell}`,
+    run,
+    String.raw`} finally { if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f} } }; $null = "'\"; ${pipe}viorka_boot${shared ? ` '${source}'` : ''} "V\" } #" )`,
+  ];
+
+  // Nwrt's interactive BusyBox ash truncates input at 1022 bytes per line.
+  // All input is ASCII. Break only inside the sh subshell and PowerShell's
+  // comment or script block so neither can run the installer mid-paste.
+  const line = parts.join(' ');
+  return line.length <= 1022 ? line : parts.join('\n');
 }

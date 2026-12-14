@@ -9,7 +9,8 @@ const panel = 'https://[::1]:8143', token = 'a'.repeat(64);
 console.log(JSON.stringify({
     single: install(panel, token),
     batch: install(panel, token, undefined, true, 'https://proxy.test/gh/'),
-    replace: install(panel, token, 'edge_4'),
+    replace: install(panel, token, 'b'.repeat(64), false, 'https://ghfast.top'),
+    longProxy: install(panel, token, undefined, false, 'https://proxy.test/' + 'x'.repeat(1200)),
     interactive: install(panel),
     uninstall: uninstall(),
 }));
@@ -46,10 +47,21 @@ function Test-Download {
     $global:LASTEXITCODE = if ($case -eq 'downloadError') { 22 } else { 0 }
 }
 try {
-    foreach ($case in 'single','batch','replace','interactive','uninstall','downloadError','installError') {
-        $expectedProxy = if ($case -eq 'batch') { 'https://proxy.test/gh' }
-        $expectedNode = if ($case -eq 'replace') { 'edge_4' }
+    foreach ($case in 'single','batch','replace','longProxy','interactive','uninstall','downloadError','installError') {
+        $expectedProxy = switch ($case) {
+            'batch' { 'https://proxy.test/gh' }
+            'replace' { 'https://ghfast.top' }
+            'longProxy' { 'https://proxy.test/' + ('x' * 1200) }
+        }
+        $expectedNode = if ($case -eq 'replace') { 'b' * 64 }
         $line = if ($case.EndsWith('Error')) { $commands.single } else { $commands.$case }
+        # Interactive PowerShell must wait for the last line of a pasted command.
+        foreach ($break in [regex]::Matches($line, "\n")) {
+            $errors = $null
+            [void][System.Management.Automation.Language.Parser]::ParseInput(
+                $line.Substring(0, $break.Index), [ref]$null, [ref]$errors)
+            if (!($errors | Where-Object IncompleteInput)) { throw "Premature execution: $case" }
+        }
         [void][scriptblock]::Create($line)
         $offline = $line.Replace('[Environment]::GetFolderPath("ProgramFiles")', '$dir')
         $offline = $offline.Replace('"$([Environment]::SystemDirectory)\curl.exe"', 'Test-Download')
