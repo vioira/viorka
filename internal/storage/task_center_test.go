@@ -133,6 +133,12 @@ func TestTaskPageFiltered(t *testing.T) {
 	if err != nil || len(byNode.Items) != 2 || byNode.Items[0].ID != "t2" || byNode.Items[1].ID != "t1" {
 		t.Fatalf("node filter unexpected: %+v %v", byNode, err)
 	}
+	for _, tc := range []struct{ node, want string }{{"", older}, {"n1", recent}, {"missing", ""}} {
+		page, err := s.TaskPageFiltered(ctx, 1, 0, "all", scheduler.TaskFilter{NodeID: tc.node, Since: older})
+		if err != nil || tc.want == "" && !page.OldestCreatedAt.IsZero() || tc.want != "" && at(page.OldestCreatedAt) != tc.want {
+			t.Fatalf("oldest match across pages for node %q: %v, %v", tc.node, page.OldestCreatedAt, err)
+		}
+	}
 
 	byOp, err := s.TaskPageFiltered(ctx, 10, 0, "all", scheduler.TaskFilter{Operation: "engine.apply"})
 	if err != nil || len(byOp.Items) != 2 || byOp.Items[0].ID != "t1" || byOp.Items[1].ID != "t3" {

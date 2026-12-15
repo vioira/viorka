@@ -5,7 +5,7 @@ import { BrowserSocket } from '@/api/browser-socket';
 import { ApiError, type ApiTransport, apiRequest, installApiTransport } from '@/api/client';
 import { listOutbounds, type Outbound } from '@/api/outbounds';
 import { useOverview } from '@/views/home/use-overview';
-import { useTasks } from '@/views/tasks/use-tasks';
+import { type TaskWindow, useTasks } from '@/views/tasks/use-tasks';
 import {
   RealtimeContext,
   RealtimeSubscribeContext,
@@ -357,10 +357,30 @@ const task = {
   result: { detail: 'private' },
 };
 let tasks: ReturnType<typeof useTasks>;
-function Tasks({ q = 'first' }: { q?: string }) {
-  tasks = useTasks('all', 1, 50, { q });
+function Tasks({ q = 'first', range }: { q?: string; range?: TaskWindow }) {
+  tasks = useTasks('all', 1, 50, { q }, range);
   return null;
 }
+
+it('keeps task windows relative across resubscriptions and separates cached pages', async () => {
+  await render(<Tasks range="1h" />);
+  const first = subscription().views.task_page;
+  expect(first).toMatchObject({ range: '1h' });
+  expect(first).not.toHaveProperty('since');
+  await act(async () => frame('task_page', { items: [task], total: 1 }, first.generation));
+  await render(<Tasks range="24h" />);
+  expect(tasks.page).toBeNull();
+  expect(subscription().views.task_page).toMatchObject({ range: '24h' });
+  await render(<Tasks range="1h" />);
+  expect(tasks.page?.total).toBe(1);
+  await act(async () => frame('ready'));
+  const next = subscription().views.task_page;
+  expect(next.generation).not.toBe(first.generation);
+  expect(next).toMatchObject({ range: '1h' });
+  expect(next).not.toHaveProperty('since');
+  await render(<Tasks />);
+  expect(subscription().views.task_page).not.toHaveProperty('range');
+});
 
 it('reuses task rows and independent counts with updates off, drops old frames and pauses hidden views', async () => {
   await render(<Tasks />);

@@ -16,6 +16,7 @@ const judgments: Record<string, { label: string; dot: string }> = {
   mixed: { label: '窗口内部分样本超阈值', dot: 'bg-(--status-warning-text)' },
   no_quota: { label: '未设置额度', dot: 'bg-(--status-warning-text)' },
   waiting: { label: '离线时长未达阈值', dot: 'bg-(--status-information-text)' },
+  skipped: { label: '本次离线不告警', dot: 'bg-(--icon-disabled)' },
   insufficient: { label: '数据不足', dot: 'bg-(--icon-disabled)' },
   disabled: { label: '规则已停用', dot: 'bg-(--icon-disabled)' },
 };

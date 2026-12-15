@@ -54,6 +54,9 @@ func (a *api) registerTaskCenter(routes routeRegistry) {
 			problem(w, err)
 			return
 		}
+		if sink, ok := w.(*browserResponse); ok {
+			sink.oldestTask = result.OldestCreatedAt
+		}
 		writeJSON(w, 200, TaskPageResponse{Items: taskResponses(result.Items), Total: result.Total})
 	}))
 	routes.handle("GET /api/v1/tasks/summary", "taskSummary", "viewer", 200, nil, scheduler.Summary{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, _ auth.Session) {

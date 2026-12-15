@@ -49,6 +49,35 @@ func TestWindowBoundariesAndRecovery(t *testing.T) {
 		t.Fatal(ds)
 	}
 }
+
+func TestDiskWindowIgnoresUserTrafficPagesButResetsOnCollectionFailure(t *testing.T) {
+	cfg := v1.DefaultTelemetrySettings()
+	rule := Rule{ID: "disk", Metric: "disk", Mode: "all", WindowMinutes: 1, Threshold: 85, Enabled: true}
+	var w Windows
+	sample := func(sec int64, full v1.TelemetryFull) []Decision {
+		full.Sequence = uint64(sec + 1)
+		full.SampledAt = time.Unix(1800000000+sec, 0)
+		batch := v1.TelemetryBatch{NodeID: "n", RunID: "run", Full: []*v1.TelemetryFull{&full}}
+		return w.Evaluate([]Rule{rule}, batch, cfg, true, [3]uint64{}, full.SampledAt)
+	}
+	used, available := uint64(90), uint64(10)
+	high := v1.TelemetryFull{DiskUsed: &used, DiskAvailable: &available}
+	sample(0, high)
+	sample(1, v1.TelemetryFull{UserTrafficOnly: true, UserTraffic: []*v1.TelemetryEngineUserTraffic{{
+		EngineID: "engine", ServiceID: "service", GrantID: "grant", Version: 1, Generation: "0123456789abcdef0123456789abcdef",
+	}}})
+	if len(w.Readings()) != 0 {
+		t.Fatal("meter page generated a disk reading")
+	}
+	if ds := sample(60, high); len(ds) != 1 || !ds[0].High || ds[0].Value != 90 {
+		t.Fatalf("meter page interrupted the disk window: %+v", ds)
+	}
+	sample(61, v1.TelemetryFull{Errors: []string{"disk_unavailable"}})
+	if ds := sample(120, high); len(ds) != 0 || w.Readings()["disk"].State != "insufficient" {
+		t.Fatal("disk collection failure did not reset the window")
+	}
+}
+
 func TestMonthlyUsesAppliedDirectionAndExactBytes(t *testing.T) {
 	now := time.Now()
 	rx, tx := uint64(9007199254740992), uint64(3)

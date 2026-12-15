@@ -220,10 +220,7 @@ func (s *Store) replySharedRecovery(ctx context.Context, tx *sql.Tx, node, kind 
 		if v.Engine != nil || v.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state='accepted',updated_at=? WHERE id=?`, now(), v.TaskID); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}
 	r := v.Engine
 	if kind != "task.result" || r == nil || r.Name != "xray" || r.Revision != j.revision || r.Configuration != nil || r.Recovery != nil || r.RecoveryRevision != nil || r.RelayProbe != nil || v.UpdateDiagnostic != nil {

@@ -6,6 +6,8 @@ import { useSnapshot } from '@/hooks/use-snapshot';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 const validID = /^[A-Za-z0-9_-]{1,128}$/;
+export const TASK_WINDOWS = ['all', '1h', '24h', '7d', '30d'] as const;
+export type TaskWindow = (typeof TASK_WINDOWS)[number];
 
 // Match the WS resource ID grammar and exclude the reserved /tasks/summary route.
 export function isTaskID(id: string) {
@@ -26,7 +28,7 @@ export function useTasks(
   pageIndex: number,
   pageSize: number,
   filters: TaskQueryFilters,
-  windowName?: string,
+  windowName: TaskWindow = 'all',
 ) {
   const [revision, setRevision] = useState(0);
   const cache = useSessionSnapshots();
@@ -39,10 +41,11 @@ export function useTasks(
     node: filters.node_id || undefined,
     operation: filters.operation || undefined,
     query: filters.q || undefined,
+    range: windowName === 'all' ? undefined : windowName,
     since: filters.since || undefined,
     until: filters.until || undefined,
   };
-  const key = JSON.stringify({ ...params, since: windowName ?? params.since });
+  const key = JSON.stringify(params);
   const page = useSnapshot(cache.tasks, error ? null : key);
   const summary = useSnapshot(cache.summary, 'all');
   const revoked = page.revoked || summary.revoked;

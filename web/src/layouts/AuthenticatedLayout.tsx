@@ -59,8 +59,10 @@ export default function AuthenticatedLayout() {
     setSettingsError('');
     try {
       updateSettings(await getSettings());
+      return true;
     } catch (error) {
       setSettingsError(error instanceof Error ? error.message : '无法读取面板设置，请重试。');
+      return false;
     }
   }, []);
   useEffect(() => {

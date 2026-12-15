@@ -1,11 +1,20 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SettingsResponse } from '@/api/settings';
-import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import * as toastStack from '@/components/arc/toast-stack/toast-stack';
+import * as refresh from '@/components/refresh-button';
 import TCPProbeFields, { probePortMeta, tcpProbeRows } from '@/components/tcp-probe-fields';
 import type { PanelContext } from '@/layouts/PanelContext';
 import GeneralSettings, { validateHeartbeatTimeout, validatePublicOrigin } from './GeneralSettings';
+import {
+  editPanelField,
+  editProbes,
+  panelForm,
+  probeFields,
+  probeKey,
+  probeUpdate,
+} from './general-settings-draft';
 
 const sampleResponse: SettingsResponse = {
   active_origin: 'https://panel.viorka.example',
@@ -35,12 +44,12 @@ function renderGeneral(overrides: Partial<PanelContext> = {}) {
     expires_at: '2030-01-01T00:00:00Z',
     panelSettings: sampleResponse,
     settingsError: '',
-    reloadSettings: vi.fn(async () => {}),
+    reloadSettings: vi.fn(async () => true),
     updateSettings: vi.fn(),
     ...overrides,
   };
   return renderToStaticMarkup(
-    <ToastStackProvider>
+    <toastStack.ToastStackProvider>
       <MemoryRouter initialEntries={['/settings?tab=general']}>
         <Routes>
           <Route element={<Outlet context={context} />}>
@@ -48,7 +57,7 @@ function renderGeneral(overrides: Partial<PanelContext> = {}) {
           </Route>
         </Routes>
       </MemoryRouter>
-    </ToastStackProvider>,
+    </toastStack.ToastStackProvider>,
   );
 }
 
@@ -176,6 +185,86 @@ describe('GeneralSettings', () => {
     expect(listHtml).toContain('sm:hidden!');
     expect(listHtml).toContain('max-sm:hidden!');
     expect(listHtml).not.toMatch(/class="[^"]*_(?:button|badge)_[^"]*\b(?:sm:hidden|hidden)(?!!)/);
+  });
+});
+
+describe('GeneralSettings reload and conflict recovery', () => {
+  const initial = sampleResponse.settings;
+  const latest = { ...initial, revision: 13, heartbeat_timeout_seconds: 120 };
+  afterEach(() => vi.restoreAllMocks());
+
+  it.each([true, false])('reports success only after a successful reread (ok=%s)', async (ok) => {
+    const feedback = { toast: vi.fn(), dismiss: vi.fn(), update: vi.fn(), count: 0 };
+    vi.spyOn(toastStack, 'useToastStack').mockReturnValue(feedback);
+    const button = vi.spyOn(refresh, 'RefreshButton');
+    const reloadSettings = vi.fn(async () => ok);
+    renderGeneral({ reloadSettings });
+    const props = button.mock.calls.find(([props]) => props.label === '重新读取系统设置')?.[0];
+    if (!props) throw new Error('Missing settings reload button');
+    await props.onClick();
+    expect(reloadSettings).toHaveBeenCalledOnce();
+    if (ok) {
+      expect(feedback.toast).toHaveBeenCalledWith({ type: 'success', title: '系统设置已重新读取' });
+      expect(feedback.dismiss).toHaveBeenCalledWith('general-settings-error');
+    } else {
+      expect(feedback.toast).not.toHaveBeenCalled();
+      expect(feedback.dismiss).not.toHaveBeenCalled();
+    }
+  });
+
+  it('keeps local edits while accepting unrelated remote fields and dropping reverted edits', () => {
+    let draft = editPanelField({}, initial, 'name', '本地名称');
+    draft = editPanelField(draft, initial, 'heartbeatTimeout', '90');
+    draft = editPanelField(draft, initial, 'heartbeatTimeout', '60');
+    const form = panelForm(latest, draft);
+    expect(form.values).toEqual({
+      name: '本地名称',
+      origin: initial.public_origin,
+      heartbeatTimeout: '120',
+    });
+    expect(form.changed).toBe(1);
+    expect(form.conflicts).toEqual([]);
+    const synced = panelForm({ ...latest, panel_name: '本地名称' }, draft);
+    expect(synced.remaining).toEqual({});
+    expect(panelForm(latest, synced.remaining).values.name).toBe(latest.panel_name);
+  });
+
+  it('continues to require review if a local edit overlaps a remote change', () => {
+    const remote = { ...latest, panel_name: '远端名称' };
+    const first = editPanelField({}, initial, 'name', '新名称');
+    const amended = editPanelField(first, remote, 'name', '本地名称');
+    expect(panelForm(remote, amended).conflicts).toEqual([
+      { label: '面板名称', saved: '远端名称', local: '本地名称' },
+    ]);
+    expect(editPanelField(amended, remote, 'name', '远端名称')).toEqual({});
+  });
+
+  it('retries edited probes against the latest revision and reviews concurrent probe changes', () => {
+    const saved = probeFields(initial);
+    const fields = {
+      ...saved,
+      rows: saved.rows.map((row, index) => (index === 0 ? { ...row, name: '本地线路' } : row)),
+    };
+    const draft = editProbes(null, probeKey(saved), fields);
+    if (!draft) throw new Error('Missing probe draft');
+    expect(probeUpdate(latest, draft)).toMatchObject({
+      next: { ...latest, tcp_probe_names: ['本地线路', '北京联通', '广州移动', 'Cloudflare'] },
+      conflicts: [],
+    });
+    expect(editProbes(draft, probeKey(saved), saved)).toBeNull();
+    const remote = { ...latest, tcp_probe_display_targets: ['icmp:1.1.1.1'] };
+    const updated = editProbes(draft, probeKey(probeFields(remote)), {
+      ...fields,
+      customDisplay: true,
+    });
+    if (!updated) throw new Error('Missing amended probe draft');
+    expect(probeUpdate(remote, updated).conflicts).toEqual([
+      {
+        label: '全局延迟探测目标',
+        saved: expect.stringContaining('Cloudflare 1.1.1.1 已选'),
+        local: expect.stringContaining('本地线路 202.96.209.133:443 已选'),
+      },
+    ]);
   });
 });
 

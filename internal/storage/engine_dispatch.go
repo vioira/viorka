@@ -349,11 +349,7 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		if v.Engine != nil || v.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE tasks SET state='accepted',updated_at=? WHERE id=?`, now(), v.TaskID)
-		if err != nil {
-			return err
-		}
-		return tx.Commit()
+		return s.commitTaskAck(ctx, tx, node, v.TaskID, state, realtime.Change{Kind: "engines", NodeID: node, EngineID: id})
 	}
 	if v.Engine == nil || v.Engine.Name != name || v.Engine.Revision != revision {
 		return auth.ErrInvalid

@@ -379,6 +379,83 @@ func TestPresetWhileStoppingRetainsStopAndReleasesOldPorts(t *testing.T) {
 	saveEngine(t, s, "xray", proxy.Draft{Services: []proxy.Service{sampleService("reuse", 8443)}})
 }
 
+func TestCancelQueuedLifecycleKeepsPresetEdits(t *testing.T) {
+	port := func(c *proxy.PresetConfig) { c.Port = 10443 }
+	sni := func(c *proxy.PresetConfig) { c.ServerName = "next.example.com" }
+	unsupported := func(c *proxy.PresetConfig) { c.Fingerprint = "firefox" }
+	edits := []struct {
+		name          string
+		before, after func(*proxy.PresetConfig)
+		wantServer    string // empty means no apply should be queued
+	}{
+		{"before", port, nil, "example.com"},
+		{"after", nil, port, "example.com"},
+		{"both", port, sni, "next.example.com"},
+		{"blocked", unsupported, nil, ""},
+		{"no-edit", nil, nil, ""},
+	}
+	for _, op := range []string{"engine.stop", "engine.start"} {
+		for _, edit := range edits {
+			t.Run(op+"/"+edit.name, func(t *testing.T) {
+				ctx := t.Context()
+				s := engineFixture(t)
+				p := syncPreset(t, s)
+				initial := publishPreset(t, s, p, "sing", nil, nil)
+				if op == "engine.start" {
+					replyEngine(t, s, actionEngine(t, s, "sing", "stop-first", "engine.stop", 0), "stopped")
+				}
+				before := engineAt(t, s, "sing")
+				blocker := actionEngine(t, s, "xray", "occupy-node", "engine.inspect", 0)
+				if edit.before != nil {
+					editPreset(t, s, p.ID, edit.before)
+				}
+				task, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: op, Confirm: true, IdempotencyKey: "cancel-me"})
+				if err != nil {
+					t.Fatal(err)
+				}
+				if edit.after != nil {
+					editPreset(t, s, p.ID, edit.after)
+				}
+				queued := engineAt(t, s, "sing")
+				if err := s.CancelTask(ctx, "admin", task.ID, false); err != nil {
+					t.Fatal(err)
+				}
+				if got, err := s.Task(ctx, task.ID); err != nil || got.State != "cancelled" || got.Attempt != 0 {
+					t.Fatalf("cancelled task: %s, attempt %d, err %v", got.State, got.Attempt, err)
+				}
+				e := engineAt(t, s, "sing")
+				if e.RunIntent != before.RunIntent || e.ObservedRevision != before.ObservedRevision {
+					t.Fatal("cancellation changed observed state")
+				}
+				if e.SyncError != queued.SyncError {
+					t.Fatal("cancellation cleared a prior sync error")
+				}
+				replyEngine(t, s, blocker, "installed")
+				d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if edit.wantServer == "" {
+					if d != nil {
+						t.Fatal("cancellation alone should not dispatch a configuration")
+					}
+					return
+				}
+				if d == nil || d.Operation != "engine.apply" || d.Engine.RunIntent != before.RunIntent || d.Engine.Revision <= uint64(queued.DesiredRevision) {
+					t.Fatal("expected a new preset revision with the original run intent")
+				}
+				if len(d.Engine.Services) != 1 || d.Engine.Services[0].ListenPort != 10443 || d.Engine.Services[0].ServerName != edit.wantServer || d.Engine.Services[0].Uuid != initial.Engine.Services[0].Uuid {
+					t.Fatal("cancellation lost a preset edit or changed credentials")
+				}
+				replyEngine(t, s, d, before.Status)
+				if e := engineAt(t, s, "sing"); e.SyncState != "synced" || e.Status != before.Status {
+					t.Fatal("the preset did not converge to the original lifecycle state")
+				}
+			})
+		}
+	}
+}
+
 func TestPresetSyncUnsupportedAndExpiredDoNotLoop(t *testing.T) {
 	s := engineFixture(t)
 	ctx := context.Background()

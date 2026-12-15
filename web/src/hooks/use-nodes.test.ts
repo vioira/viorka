@@ -127,6 +127,33 @@ it('loads once after settings and first ready, then resynchronizes on reconnect'
   await settle();
   expect(h.list).toHaveBeenCalledTimes(2);
 });
+it('refreshes a new node once when the socket is connected but updates are off', async () => {
+  h.connection = { enabled: false, initialized: true, generation: 1, connected: true };
+  render();
+  await settle();
+  h.list.mockResolvedValue([node, { ...node, id: 'added' }]);
+  await render().created();
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(render().nodes.map((item) => item.id)).toEqual(['n', 'added']);
+});
+
+it('rechecks an in-flight inventory after creation without push', async () => {
+  h.connection = { enabled: false, initialized: true, generation: 1, connected: true };
+  let resolve!: (items: NodeRecord[]) => void;
+  h.list.mockImplementationOnce(
+    () =>
+      new Promise<NodeRecord[]>((done) => {
+        resolve = done;
+      }),
+  );
+  const created = render().created();
+  h.list.mockResolvedValue([node, { ...node, id: 'added' }]);
+  resolve([node]);
+  await created;
+  expect(h.list).toHaveBeenCalledTimes(2);
+  expect(render().nodes.map((item) => item.id)).toEqual(['n', 'added']);
+});
+
 it('does not repeat the inventory for a delayed ready or settings acknowledgement', async () => {
   h.connection = { enabled: false, initialized: true, generation: 0, connected: false };
   render();

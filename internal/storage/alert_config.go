@@ -2,6 +2,7 @@ package storage
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -73,6 +74,25 @@ func (s *Store) AlertSettings(ctx context.Context) (alerts.View, error) {
 	}
 	return v, rows.Err()
 }
+
+// The Bark device key selects the recipient even when the server URL is unchanged.
+// Re-entering the same key must preserve the channel's pending notifications.
+func (s *Store) barkDeviceChanged(ctx context.Context, tx *sql.Tx, id, key string) (bool, error) {
+	var encrypted string
+	if err := tx.QueryRowContext(ctx, "SELECT secret_encrypted FROM alert_channels WHERE id=?", id).Scan(&encrypted); err != nil {
+		return false, err
+	}
+	if encrypted == "" { // A restored channel has no saved credential.
+		return true, nil
+	}
+	previous, err := s.openEngine("notification/"+id, encrypted)
+	if err != nil {
+		return false, err
+	}
+	defer clear(previous)
+	return subtle.ConstantTimeCompare(previous, []byte(key)) != 1, nil
+}
+
 func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts.Edit) error {
 	s.alertConfigMu.Lock()
 	defer s.alertConfigMu.Unlock()
@@ -114,7 +134,16 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		p, exists := prior[ch.ID]
 		delete(prior, ch.ID)
 		secret := edit.Secrets[ch.ID]
+		if secret != "" && !ch.ValidSecret(secret) {
+			return auth.ErrInvalid
+		}
 		targetChanged := p.Kind != ch.Kind || p.Target != ch.Target || p.TopicID != ch.TopicID || p.Proxy != ch.Proxy || p.SMTPServer != ch.SMTPServer || p.SMTPFrom != ch.SMTPFrom || p.SMTPUser != ch.SMTPUser
+		if exists && !targetChanged && ch.Kind == "bark" && secret != "" {
+			targetChanged, e = s.barkDeviceChanged(ctx, tx, ch.ID, secret)
+			if e != nil {
+				return e
+			}
+		}
 		// A write-only webhook URL may itself select a new recipient.
 		if exists && (targetChanged || secret != "" && ch.Target == "") {
 			if _, e = tx.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE channel_id=?", ch.ID); e != nil {
@@ -128,9 +157,6 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 			}
 		}
 		if secret != "" {
-			if !ch.ValidSecret(secret) {
-				return auth.ErrInvalid
-			}
 			enc, e := s.sealEngine("notification/"+ch.ID, []byte(secret))
 			if e != nil {
 				return e

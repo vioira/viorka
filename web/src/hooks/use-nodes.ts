@@ -177,7 +177,10 @@ export function useNodes(limit?: number, notificationId?: string) {
     return load();
   }, [liveRefresh, load]);
   const connected = connection.connected;
-  const created = useCallback(() => (connected ? Promise.resolve() : load()), [connected, load]);
+  const created = useCallback(
+    () => (connected && enabled ? Promise.resolve() : load(true, true)),
+    [connected, enabled, load],
+  );
 
   return {
     observe,

@@ -518,6 +518,7 @@ func TestCertificateLeaseRecoveryAndQueuedVersion(t *testing.T) {
 	if err != nil || stage == nil || stage.CertificateSync == nil {
 		t.Fatal("stage", err)
 	}
+	checkTaskAckEvent(t, s, stage)
 	// A renewal arrives while the original immutable engine publication is in flight.
 	firstFP := m.Meta.LeafSHA256
 	m.ContentSHA256 = strings.Repeat("d", 64)

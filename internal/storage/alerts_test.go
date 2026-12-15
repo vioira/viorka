@@ -307,6 +307,71 @@ func TestRestoreClearsAlertSecretsAndPendingPush(t *testing.T) {
 	}
 }
 
+func TestBarkDeviceChangeCancelsQueuedAndRetryDeliveries(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	save := func(name, key string) {
+		t.Helper()
+		v, err := s.AlertSettings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		v.Config.Channels = []alerts.Channel{{ID: "phone", Kind: "bark", Target: "https://bark.test", Name: name}}
+		if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: v.Config, Secrets: map[string]string{"phone": key}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(want int, state string) {
+		t.Helper()
+		var n int
+		if err := s.db.QueryRow("SELECT count(*) FROM alert_deliveries WHERE channel_id='phone'").Scan(&n); err != nil || n != want {
+			t.Fatalf("queued deliveries = %d, want %d: %v", n, want, err)
+		}
+		v, err := s.AlertSettings(ctx)
+		if err != nil || v.Delivery["phone"].State != state {
+			t.Fatalf("delivery status = %q, want %q: %v", v.Delivery["phone"].State, state, err)
+		}
+	}
+	save("值班", "fixture-A")
+	for range 2 {
+		if err := s.TestAlertChannel(ctx, "phone", "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	job, err := s.claimAlertJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.completeAlertJob(ctx, job, alerts.SendResult{Retry: true}); err != nil {
+		t.Fatal(err)
+	}
+	save("手机", "")
+	check(2, "retry")
+	save("手机", "fixture-A")
+	check(2, "retry")
+	save("手机", "fixture-B")
+	check(0, "")
+	if err := s.TestAlertChannel(ctx, "phone", "admin"); err != nil {
+		t.Fatal(err)
+	}
+	next, err := s.claimAlertJob(ctx)
+	if err != nil || next.id == job.id || next.secret != "fixture-B" {
+		t.Fatalf("new notification was not routed to the new device: %v", err)
+	}
+	if err := s.completeAlertJob(ctx, next, alerts.SendResult{Accepted: true}); err != nil {
+		t.Fatal(err)
+	}
+	// Restored channels have no credential to decrypt when a new device is configured.
+	if _, err := s.db.Exec("UPDATE alert_channels SET secret_encrypted='' WHERE id='phone'"); err != nil {
+		t.Fatal(err)
+	}
+	save("手机", "fixture-C")
+	check(0, "")
+}
+
 func TestBarkWorkerDeliversSavedChannel(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
 	defer cancel()

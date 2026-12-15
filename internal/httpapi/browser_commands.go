@@ -69,12 +69,13 @@ type browserMessage struct {
 	Enabled    bool                           `json:"enabled,omitempty"`
 }
 type browserFrame struct {
-	Type       string `json:"type"`
-	ID         string `json:"id,omitempty"`
-	Event      string `json:"event,omitempty"`
-	Generation uint64 `json:"generation,omitempty"`
-	Status     int    `json:"status,omitempty"`
-	Data       any    `json:"data,omitempty"`
+	oldestTask time.Time // Internal task-page scheduling metadata, never sent on the wire.
+	Type       string    `json:"type"`
+	ID         string    `json:"id,omitempty"`
+	Event      string    `json:"event,omitempty"`
+	Generation uint64    `json:"generation,omitempty"`
+	Status     int       `json:"status,omitempty"`
+	Data       any       `json:"data,omitempty"`
 }
 
 var browserID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
@@ -82,10 +83,11 @@ var browserID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 // A bounded JSON sink adapts the shared handler without importing test helpers
 // or retaining HTTP headers, cookies or credentials in the response message.
 type browserResponse struct {
-	header   http.Header
-	status   int
-	body     bytes.Buffer
-	overflow bool
+	oldestTask time.Time
+	header     http.Header
+	status     int
+	body       bytes.Buffer
+	overflow   bool
 }
 
 func (w *browserResponse) Header() http.Header { return w.header }
@@ -141,6 +143,7 @@ func executeBrowserCommand(parent *http.Request, csrf string, command browserCom
 	r.Header.Set("X-CSRF-Token", csrf)
 	sink := &browserResponse{header: make(http.Header)}
 	command.handler(sink, r)
+	result.oldestTask = sink.oldestTask
 	result.Status = sink.status
 	if sink.overflow || (sink.body.Len() > 0 && !json.Valid(sink.body.Bytes())) {
 		result.Status = 503

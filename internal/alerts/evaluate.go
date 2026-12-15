@@ -222,7 +222,8 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 	}
 	var allowedProbes map[string]bool
 	for _, f := range b.Full {
-		if f.Sequence <= floor[1] {
+		// Meter pages have no host measurements and must not reset the disk window.
+		if f.Sequence <= floor[1] || f.UserTrafficOnly {
 			continue
 		}
 		v := math.NaN()

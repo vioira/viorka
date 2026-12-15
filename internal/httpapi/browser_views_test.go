@@ -2,12 +2,72 @@ package httpapi
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/vioira/viorka/internal/realtime"
+	"github.com/vioira/viorka/internal/scheduler"
 )
+
+func TestBrowserTaskPageRollingWindow(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	task, err := f.store.CreateTask(t.Context(), f.session.User.ID, node, "first")
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, err := time.Parse(time.RFC3339Nano, task.CreatedAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := &api{Dependencies: Dependencies{Auth: f.users, Tasks: scheduler.New(f.store), Origin: f.server.URL}}
+	commands := map[string]browserCommand{}
+	a.registerTaskCenter(routeRegistry{mux: http.NewServeMux(), doc: newOpenAPI(), commands: commands})
+	r := httptest.NewRequest(http.MethodGet, f.server.URL+"/api/v1/ws", nil)
+	r.AddCookie(f.cookie)
+	views := browserViews{}
+	// Even an empty second page must refresh when the total changes.
+	views.set(map[string]browserView{"task_page": {Range: "1h", Generation: 1, PageIndex: new(2), PageSize: new(1)}})
+	var totals []int
+	send := func(frame browserFrame) bool {
+		var page TaskPageResponse
+		if frame.Event != "task_page" || json.Unmarshal(frame.Data.(json.RawMessage), &page) != nil || len(page.Items) != 0 {
+			t.Fatalf("unexpected task page: %+v", frame)
+		}
+		totals = append(totals, page.Total)
+		return true
+	}
+	read := func(now time.Time, initialOnly bool) {
+		t.Helper()
+		if !views.send(a, r, f.session.CSRF, commands, send, now, initialOnly) {
+			t.Fatal("view send failed")
+		}
+	}
+	read(created.Add(30*time.Minute), false)
+	views.change(realtime.Change{Kind: "tasks"})
+	read(created.Add(45*time.Minute), false)
+	end := created.Add(time.Hour)
+	if len(totals) != 1 || totals[0] != 1 || views.due(end) || !views.due(end.Add(time.Nanosecond)) {
+		t.Fatalf("incorrect inclusive window or unchanged frame: %+v, totals %v", views["task_page"], totals)
+	}
+	read(end.Add(time.Second), true)
+	if len(totals) != 1 {
+		t.Fatal("disabled updates should not refresh the window")
+	}
+	read(end.Add(time.Second), false)
+	if len(totals) != 2 || totals[1] != 0 || views.due(end.Add(time.Hour)) {
+		t.Fatalf("expired task was retained or another read scheduled: %v", totals)
+	}
+	views.set(map[string]browserView{"task_page": {Since: task.CreatedAt, Until: task.CreatedAt, Generation: 2, PageIndex: new(2), PageSize: new(1)}})
+	read(end.Add(time.Hour), false)
+	if len(totals) != 3 || totals[2] != 1 || views.due(end.Add(2*time.Hour)) {
+		t.Fatalf("absolute timestamps should stay fixed: %v", totals)
+	}
+}
 
 func TestBrowserTaskPageAndScopedChanges(t *testing.T) {
 	f := setup(t, "admin")
@@ -34,7 +94,7 @@ func TestBrowserTaskPageAndScopedChanges(t *testing.T) {
 	if page.Generation != 2 || len(page.Data.(map[string]any)["items"].([]any)) != 0 {
 		t.Fatal(page)
 	}
-	views["task_page"] = browserView{PageIndex: new(2), PageSize: new(1), Generation: 3}
+	views["task_page"] = browserView{PageIndex: new(2), PageSize: new(1), Range: "1h", Generation: 3}
 	browserSend(t, c, browserMessage{Type: "subscribe", Views: views})
 	page = browserReceive(t, c, "task_page", "")
 	data := page.Data.(map[string]any)
@@ -45,6 +105,9 @@ func TestBrowserTaskPageAndScopedChanges(t *testing.T) {
 		{State: "all", Query: strings.Repeat("节", 43)},
 		{State: "all", PageIndex: new(0)},
 		{State: "all", Node: "bad node"},
+		{Range: "2h"},
+		{Range: "1h", Since: task.CreatedAt},
+		{Range: "7d", Until: task.CreatedAt},
 	} {
 		invalid.Generation = uint64(i + 4)
 		views["task_page"] = invalid

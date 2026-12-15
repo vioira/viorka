@@ -2,9 +2,11 @@ package storage
 
 import (
 	"context"
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"testing"
 	"time"
+
+	"github.com/vioira/viorka/internal/alerts"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 func TestOfflineBatchPrioritizesMissingHeartbeat(t *testing.T) {
@@ -135,23 +137,50 @@ func TestOfflineAlertPolicyChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	checkStatus := func(rule, want string) {
+		t.Helper()
+		page, err := s.AlertRuleStatus(ctx, rule, 0, 50)
+		if err != nil || len(page.Items) != 1 || page.Items[0].State != want || page.Items[0].Active != (want == "high") {
+			t.Fatalf("offline rule %s status = %+v, want %s: %v", rule, page.Items, want, err)
+		}
+	}
+	v, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v.Config.Rules = append(v.Config.Rules, alerts.Rule{
+		ID: "custom", Name: "长时间离线", Enabled: true, Metric: "offline", Mode: "duration", WindowMinutes: 60,
+		Template: alerts.OfflineTemplate, Nodes: []string{}, Channels: []string{},
+	})
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: v.Config}); err != nil {
+		t.Fatal(err)
+	}
 	tick(0, 0)
+	checkStatus(alerts.Builtin, "waiting")
 	reconnect()
+	checkStatus(alerts.Builtin, "normal")
 	tick(5*time.Minute, 0) // New outage starts now; the old timer was cancelled.
 	setDelay(10)
 	tick(10*time.Minute, 0)
 	setDelay(6)
 	tick(11*time.Minute, 1)
+	checkStatus(alerts.Builtin, "high")
 	tick(12*time.Minute, 1)
 	reconnect()
 	tick(13*time.Minute, 1)
 	setDelay(0)
+	checkStatus(alerts.Builtin, "disabled")
 	setDelay(5)
 	tick(20*time.Minute, 1) // Disabling cancelled the pending notification.
+	checkStatus(alerts.Builtin, "skipped")
+	checkStatus("custom", "waiting")
 	reconnect()
 	tick(21*time.Minute, 1) // A late graceful close cancels the pending outage.
+	checkStatus(alerts.Builtin, "waiting")
 	if err := s.AgentStopped(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	tick(time.Hour, 1)
+	checkStatus(alerts.Builtin, "skipped")
+	checkStatus("custom", "skipped")
 }

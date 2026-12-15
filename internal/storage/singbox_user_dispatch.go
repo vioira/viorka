@@ -334,10 +334,7 @@ func (s *Store) replySingboxUsers(ctx context.Context, tx *sql.Tx, node, kind st
 		if reply.Engine != nil || reply.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state='accepted',updated_at=? WHERE id=?`, now(), reply.TaskID); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return s.commitTaskAck(ctx, tx, node, reply.TaskID, taskState)
 	}
 	result := reply.Engine
 	if result == nil || result.Name != "sing-box" || result.Revision != base || result.Configuration != nil || result.Recovery != nil || result.RecoveryRevision != nil ||

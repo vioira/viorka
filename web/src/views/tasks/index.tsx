@@ -19,12 +19,10 @@ import { useUrlPage } from '@/hooks/use-url-page';
 import TaskDetails from './components/TaskDetails';
 import TaskMetrics from './components/TaskMetrics';
 import TaskTable from './components/TaskTable';
-import { isTaskID, useTasks } from './use-tasks';
+import { isTaskID, TASK_WINDOWS, type TaskWindow, useTasks } from './use-tasks';
 
 const VALID_STATES = new Set(taskFilters.map((f) => f.value));
 const VALID_OPERATIONS = new Set<string>(taskOperations.map((item) => item.value));
-const TASK_WINDOWS = ['all', '1h', '24h', '7d', '30d'] as const;
-type TaskWindow = (typeof TASK_WINDOWS)[number];
 
 const WINDOW_LABELS: Record<TaskWindow, string> = {
   all: '全部时间',
@@ -32,13 +30,6 @@ const WINDOW_LABELS: Record<TaskWindow, string> = {
   '24h': '近 24 小时',
   '7d': '近 7 天',
   '30d': '近 30 天',
-};
-
-const WINDOW_MS: Record<Exclude<TaskWindow, 'all'>, number> = {
-  '1h': 60 * 60 * 1000,
-  '24h': 24 * 60 * 60 * 1000,
-  '7d': 7 * 24 * 60 * 60 * 1000,
-  '30d': 30 * 24 * 60 * 60 * 1000,
 };
 
 export default function TasksPage() {
@@ -58,7 +49,6 @@ export default function TasksPage() {
     200,
     ['pageIndex'],
   );
-  const [windowAnchor, setWindowAnchor] = useState(() => Date.now());
   const { toast, dismiss } = useToastStack();
   const [nodeRevision, setNodeRevision] = useState(0);
   const [nodes, setNodes] = useState<NodeListItem[] | null>(null);
@@ -111,17 +101,7 @@ export default function TasksPage() {
     [],
   );
 
-  const filters = useMemo<TaskQueryFilters>(() => {
-    const since =
-      urlWindow === 'all' ? '' : new Date(windowAnchor - WINDOW_MS[urlWindow]).toISOString();
-    return {
-      node_id: urlNode,
-      operation: urlOp,
-      q: urlQ.trim(),
-      since,
-      until: '',
-    };
-  }, [urlNode, urlOp, urlQ, urlWindow, windowAnchor]);
+  const filters: TaskQueryFilters = { node_id: urlNode, operation: urlOp, q: urlQ.trim() };
 
   const hasAnyFilter =
     urlState !== 'all' ||
@@ -135,12 +115,10 @@ export default function TasksPage() {
 
   function handleWindowChange(next: string) {
     const chosen = TASK_WINDOWS.find((item) => item === next) ?? 'all';
-    setWindowAnchor(Date.now());
     setUrlWindow(chosen);
   }
 
   function handleRefresh() {
-    if (urlWindow !== 'all') setWindowAnchor(Date.now());
     if (nodes === null) setNodeRevision((n) => n + 1);
     tasks.refresh();
   }

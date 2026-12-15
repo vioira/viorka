@@ -48,6 +48,11 @@ func (s *Store) CancelTask(ctx context.Context, actor, id string, force bool) er
 		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state='cancelled',last_error=NULL,updated_at=? WHERE id=?`, now(), id); err != nil {
 			return err
 		}
+		if op == "engine.start" || op == "engine.stop" {
+			if err = s.cancelPendingRunIntent(ctx, tx, actor, id); err != nil {
+				return err
+			}
+		}
 		// Keep durable desired configuration for review, but do not immediately
 		// recreate the exact operation the administrator cancelled.
 		if _, err = tx.ExecContext(ctx, `UPDATE engine_targets SET sync_error='task_cancelled' WHERE EXISTS(SELECT 1 FROM engine_operations o WHERE o.task_id=? AND o.operation='engine.apply' AND o.engine_id=engine_targets.engine_id AND o.revision=engine_targets.revision)`, id); err != nil {
@@ -66,4 +71,34 @@ func (s *Store) CancelTask(ctx context.Context, actor, id string, force bool) er
 		}
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "tasks", TaskID: id, NodeID: node, UpdateResult: op == "agent.update"}, realtime.Change{Kind: "engines", NodeID: node}, certChanged(""))
+}
+
+// A newer target can inherit a queued start/stop, either at submission or
+// through a subsequent preset or outbound edit. While the operation is active
+// no other lifecycle task can supersede it. Preserve those edits and any sync
+// error, restoring only the confirmed run intent in a new immutable revision.
+func (s *Store) cancelPendingRunIntent(ctx context.Context, tx *sql.Tx, actor, task string) error {
+	var engine, intent string
+	var desired int64
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.run_intent,e.desired_revision
+		FROM engine_operations o JOIN engines e ON e.id=o.engine_id JOIN engine_targets t ON t.engine_id=e.id
+		WHERE o.task_id=? AND o.active=1 AND o.revision>e.observed_revision AND t.revision>o.revision`, task).Scan(&engine, &intent, &desired)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	target, err := s.readTarget(ctx, tx, engine)
+	if err != nil {
+		return err
+	}
+	if target.Command.RunIntent == intent {
+		return nil
+	}
+	target.Command.RunIntent = intent
+	target.preserveCertificates = true
+	target.Revision = desired + 1
+	target.Actor = actor
+	return s.writeTarget(ctx, tx, target, true)
 }

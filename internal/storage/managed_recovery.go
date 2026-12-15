@@ -150,10 +150,7 @@ func (s *Store) replyManagedRecovery(ctx context.Context, tx *sql.Tx, node, kind
 		if reply.Engine != nil || reply.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state='accepted',updated_at=? WHERE id=?`, now(), reply.TaskID); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return s.commitTaskAck(ctx, tx, node, reply.TaskID, state)
 	}
 
 	var request managedRecoveryTask

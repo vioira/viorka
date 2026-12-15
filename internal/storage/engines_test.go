@@ -190,6 +190,10 @@ func TestEngineAuthorizationAndAtomicSubmission(t *testing.T) {
 	if err = s.ReplyEngine(ctx, "node", "task.ack", bad); err == nil {
 		t.Fatal("wrong attempt ack")
 	}
+	checkTaskAckEvent(t, s, dispatch)
+	if e := engineAt(t, s, "sing"); e.ObservedRevision != 0 || e.ActiveTaskState != "accepted" {
+		t.Fatal("acceptance must not confirm a configuration")
+	}
 	replyEngine(t, s, dispatch, "running")
 	e, err := s.Engine(ctx, "admin", "sing")
 	if err != nil || e.ObservedRevision != 1 {
@@ -817,6 +821,48 @@ func TestEngineInspectionPreservesTargetRevision(t *testing.T) {
 				t.Fatalf("next publication revision=%d, want %d", next.Engine.Revision, applied.Engine.Revision+1)
 			}
 		})
+	}
+}
+
+func TestEngineInspectIdempotencyWithStaleDraft(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{sampleService("service", 8443)}})
+	request := proxy.Action{Operation: "engine.inspect", Confirm: true, IdempotencyKey: "read-state"}
+	first, err := s.EngineAction(ctx, "admin", "sing", request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.EngineAction(ctx, "admin", "sing", request)
+	if err != nil || again.ID != first.ID || countTasks(t, s) != 1 {
+		t.Fatal("exact retry must return the existing task", err)
+	}
+	request.DraftVersion = draft.Version
+	if _, err = s.EngineAction(ctx, "admin", "sing", request); !errors.Is(err, proxy.ErrConflict) {
+		t.Fatal("changed request reused an idempotency key", err)
+	}
+}
+
+func checkTaskAckEvent(t *testing.T, s *Store, d *v1.TaskDispatch) {
+	t.Helper()
+	ctx := t.Context()
+	sub := s.Events().Subscribe(func(c realtime.Change) bool { return c.Kind == "tasks" })
+	defer sub.Close()
+	ack := v1.TaskReply{TaskID: d.TaskID, ResourceID: d.ResourceID, Attempt: *d.Attempt, State: "accepted"}
+	if err := s.Reply(ctx, "node", "task.ack", ack); err != nil {
+		t.Fatal(err)
+	}
+	if changes, reset := sub.Drain(); reset || len(changes) != 1 || changes[0].NodeID != "node" || changes[0].TaskID != d.TaskID {
+		t.Fatal("missing task acceptance event", changes)
+	}
+	if task, err := s.Task(ctx, d.TaskID); err != nil || task.State != "accepted" || task.Result != nil {
+		t.Fatal("expected acceptance without final result", err)
+	}
+	if err := s.Reply(ctx, "node", "task.ack", ack); err != nil {
+		t.Fatal(err)
+	}
+	if changes, reset := sub.Drain(); reset || len(changes) != 0 {
+		t.Fatal("duplicate ACK generated an event")
 	}
 }
 

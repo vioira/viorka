@@ -8,11 +8,17 @@ import (
 	"github.com/vioira/viorka/internal/alerts"
 )
 
-func dueOfflineRule(r alerts.Rule, now time.Time) (col string, query string, args []any) {
-	col = "n.outage_since"
+// Disabling the built-in rule cancels its timer without ending the outage
+// tracked by custom rules. Scheduling and status must use the same clock.
+func offlineSinceColumn(r alerts.Rule) string {
 	if r.ID == alerts.Builtin {
-		col = "n.offline_alert_since"
+		return "n.offline_alert_since"
 	}
+	return "n.outage_since"
+}
+
+func dueOfflineRule(r alerts.Rule, now time.Time) (col string, query string, args []any) {
+	col = offlineSinceColumn(r)
 	query = " FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE n.state='offline' AND " + col + "<=? AND (coalesce(s.started_ms,0)=0 OR (? > 0 AND s.last_sent_ms<=?))"
 	args = []any{r.ID, at(now.Add(-time.Duration(r.WindowMinutes) * time.Minute)), r.RepeatMinutes, now.Add(-time.Duration(r.RepeatMinutes) * time.Minute).UnixMilli()}
 	scope, selected := alertNodeScope(r)

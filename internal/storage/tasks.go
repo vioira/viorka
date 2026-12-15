@@ -308,15 +308,32 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 	if state != "dispatched" && state != "accepted" {
 		return auth.ErrConflict
 	}
-	var result any
-	if kind == "task.result" {
-		b, _ := json.Marshal(v)
-		result = string(b)
+	if kind == "task.ack" {
+		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}
-	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=coalesce(?,result_json),updated_at=? WHERE id=?`, v.State, result, now(), v.TaskID); err != nil {
+	if kind != "task.result" {
+		return auth.ErrInvalid
+	}
+	result, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=?,updated_at=? WHERE id=?`, v.State, string(result), now(), v.TaskID); err != nil {
 		return err
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: v.TaskID})
+}
+
+// Call after checking the task's node, resource, attempt and ACK payload.
+// Repeated receipts do not change the task or invalidate its subscribers.
+func (s *Store) commitTaskAck(ctx context.Context, tx *sql.Tx, node, task, state string, changes ...realtime.Change) error {
+	if state == "accepted" {
+		return tx.Commit()
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state='accepted',updated_at=? WHERE id=?`, now(), task); err != nil {
+		return err
+	}
+	return s.commitChanges(tx, append(changes, realtime.Change{Kind: "tasks", NodeID: node, TaskID: task})...)
 }
 
 const deferredRelayRemoval = `NOT EXISTS(SELECT 1 FROM relay_publications p JOIN engine_operations o ON o.task_id=p.task_id WHERE p.task_id=tasks.id AND p.operation='withdraw' AND o.active=0 AND tasks.state='queued')`
@@ -439,6 +456,9 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state s
 		args = append(args, clean.Until)
 	}
 	var countSQL, pageSQL string
+	page := scheduler.Page{Items: []scheduler.Task{}}
+	countFields := []any{&page.Total}
+	var oldest string
 	if state == "all" && clean == (scheduler.TaskFilter{}) {
 		// The unscoped list has no node predicate and every task references a
 		// node (ON DELETE CASCADE). Skip joins while counting and paging IDs.
@@ -451,7 +471,13 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state s
 			FROM (SELECT id FROM tasks ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?) p` +
 			join + "tasks t ON t.id=p.id" + join + "nodes n ON n.id=t.node_id ORDER BY t.created_at DESC,t.id DESC"
 	} else {
-		countSQL = "SELECT count(*)" + query
+		countSQL = "SELECT count(*)"
+		if clean.Since != "" {
+			// An off-page task expiring still changes the matching total.
+			countSQL += ",coalesce(min(t.created_at),'')"
+			countFields = append(countFields, &oldest)
+		}
+		countSQL += query
 		pageSQL = "SELECT " + taskColumns + query + " ORDER BY t.created_at DESC,t.id DESC LIMIT ? OFFSET ?"
 	}
 	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -459,16 +485,19 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state s
 		return scheduler.Page{}, err
 	}
 	defer tx.Rollback()
-	var total int
-	if err := tx.QueryRowContext(ctx, countSQL, args...).Scan(&total); err != nil {
+	if err := tx.QueryRowContext(ctx, countSQL, args...).Scan(countFields...); err != nil {
 		return scheduler.Page{}, err
+	}
+	if oldest != "" {
+		if page.OldestCreatedAt, err = time.Parse(time.RFC3339Nano, oldest); err != nil {
+			return scheduler.Page{}, err
+		}
 	}
 	rows, err := tx.QueryContext(ctx, pageSQL, append(args, limit, offset)...)
 	if err != nil {
 		return scheduler.Page{}, err
 	}
 	defer rows.Close()
-	page := scheduler.Page{Total: total, Items: []scheduler.Task{}}
 	for rows.Next() {
 		task, err := scanTask(rows)
 		if err != nil {

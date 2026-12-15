@@ -38,7 +38,7 @@ export default function ChannelEditor({
     v.proxy !== initial.proxy ||
     v.topic_id !== initial.topic_id ||
     (smtp && needsSecret) ||
-    (!tg && !smtp && v.kind !== 'bark' && Boolean(secret));
+    (!tg && !smtp && Boolean(secret));
   return (
     <form
       onSubmit={(e) => {
@@ -173,7 +173,11 @@ export default function ChannelEditor({
           onCheckedChange={(value) => set({ ...v, system_events: value === true })}
         />
         {hasSecret && targetChanged && (
-          <p className="text-text-secondary">更改投递目标会取消该渠道排队中的通知。</p>
+          <p className="text-text-secondary">
+            {v.kind === 'bark'
+              ? '更换服务地址或设备 Key 会取消该渠道待发和重试中的通知。'
+              : '更改投递目标会取消该渠道排队中的通知。'}
+          </p>
         )}
         <div className="flex flex-wrap gap-2">
           <Button type="submit" loading={pending}>

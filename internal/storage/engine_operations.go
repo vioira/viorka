@@ -228,12 +228,13 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		}
 	}
 	// The same request key is only reusable for the exact same resource and intent.
+	// request_json includes the submitted draft version. The separate draft_version
+	// records the server's snapshot and can differ for a read-only inspection.
 	var previous, previousEngine, previousRequest string
 	var priorOperation string
-	var priorDraft int64
-	err = tx.QueryRowContext(ctx, `SELECT t.id,o.operation,o.draft_version,o.engine_id,o.request_json FROM tasks t JOIN engine_operations o ON o.task_id=t.id WHERE t.node_id=? AND t.idempotency_key=? `, node, a.IdempotencyKey).Scan(&previous, &priorOperation, &priorDraft, &previousEngine, &previousRequest)
+	err = tx.QueryRowContext(ctx, `SELECT t.id,o.operation,o.engine_id,o.request_json FROM tasks t JOIN engine_operations o ON o.task_id=t.id WHERE t.node_id=? AND t.idempotency_key=?`, node, a.IdempotencyKey).Scan(&previous, &priorOperation, &previousEngine, &previousRequest)
 	if err == nil {
-		if previousEngine != id || previousRequest != string(requestJSON) || priorOperation != a.Operation || priorDraft != a.DraftVersion {
+		if previousEngine != id || previousRequest != string(requestJSON) || priorOperation != a.Operation {
 			return scheduler.Task{}, proxy.ErrConflict
 		}
 		tx.Rollback()

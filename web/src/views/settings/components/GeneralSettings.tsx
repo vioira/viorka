@@ -1,5 +1,5 @@
 import { AlertTriangle, Lock, Save, Undo2 } from 'lucide-react';
-import { useId, useMemo, useRef, useState } from 'react';
+import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import { ApiError } from '@/api/client';
 import { type PanelSettings, saveSettings } from '@/api/settings';
@@ -14,13 +14,20 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
-import TCPProbeFields, {
-  probeAddress,
-  type TCPProbeRow,
-  tcpProbeConfig,
-  tcpProbeRows,
-} from '@/components/tcp-probe-fields';
+import TCPProbeFields, { type TCPProbeRow } from '@/components/tcp-probe-fields';
 import type { PanelContext } from '@/layouts/PanelContext';
+import {
+  editPanelField,
+  editProbes,
+  type PanelDraft,
+  type PanelField,
+  type ProbeDraft,
+  panelForm,
+  probeFields,
+  probeKey,
+  probeUpdate,
+  type SettingDifference,
+} from './general-settings-draft';
 import ProbeConcurrencySettings from './ProbeConcurrencySettings';
 
 type SettingsAction =
@@ -30,16 +37,10 @@ type SettingsAction =
   | 'realtime_updates'
   | 'subscription_portal_header';
 
-type PanelDraft = {
-  name: string;
-  origin: string;
-  heartbeatTimeout: string;
-};
-
-type ProbeDraft = {
-  rows: TCPProbeRow[];
-  customDisplay: boolean;
-  revision: number;
+type SettingsReview = {
+  conflicts: SettingDifference[];
+  origin?: { from: string; to: string };
+  save: () => void;
 };
 
 const HEARTBEAT_PRESETS = [
@@ -87,17 +88,6 @@ export function validateHeartbeatTimeout(value: string): string {
   return '';
 }
 
-function serializeProbeState(rows: TCPProbeRow[], customDisplay: boolean): string {
-  return JSON.stringify({
-    customDisplay,
-    rows: rows.map((row) => ({
-      name: row.name,
-      target: row.target,
-      selected: customDisplay ? row.selected : false,
-    })),
-  });
-}
-
 export default function GeneralSettings() {
   const context = useOutletContext<PanelContext>();
   const available = Boolean(context.panelSettings);
@@ -143,51 +133,33 @@ function GeneralForm({ context }: { context: PanelContext }) {
   const current = context.panelSettings?.settings;
   const activeOrigin = context.panelSettings?.active_origin ?? current?.public_origin ?? '';
 
-  const [panelDraft, setPanelDraft] = useState<PanelDraft | null>(null);
+  const [panelDraft, setPanelDraft] = useState<PanelDraft>({});
   const [probeDraft, setProbeDraft] = useState<ProbeDraft | null>(null);
   const [probeQuery, setProbeQuery] = useState('');
   const [pending, setPending] = useState<SettingsAction | null>(null);
   const [reloading, setReloading] = useState(false);
-  const [confirmOrigin, setConfirmOrigin] = useState(false);
+  const [review, setReview] = useState<SettingsReview | null>(null);
   const busy = useRef(false);
 
-  const serverProbeRows = useMemo(
-    () =>
-      tcpProbeRows(
-        current?.tcp_probe_targets,
-        current?.tcp_probe_names,
-        current?.tcp_probe_display_targets,
-      ),
-    [current?.tcp_probe_targets, current?.tcp_probe_names, current?.tcp_probe_display_targets],
-  );
-  const serverCustomDisplay = current?.tcp_probe_display_targets != null;
-
-  const panelValues: PanelDraft = panelDraft ?? {
-    name: current?.panel_name ?? '',
-    origin: current?.public_origin ?? '',
-    heartbeatTimeout: current ? String(current.heartbeat_timeout_seconds) : '',
-  };
-
-  const probeRows = probeDraft?.rows ?? serverProbeRows;
-  const customDisplay = probeDraft?.customDisplay ?? serverCustomDisplay;
-
-  const panelChangedCount = useMemo(() => {
-    if (!current || !panelDraft) return 0;
-    let count = 0;
-    if (panelDraft.name !== current.panel_name) count += 1;
-    if (panelDraft.origin !== current.public_origin) count += 1;
-    if (panelDraft.heartbeatTimeout !== String(current.heartbeat_timeout_seconds)) count += 1;
-    return count;
-  }, [current, panelDraft]);
+  const serverProbes = useMemo(() => probeFields(current), [current]);
+  const serverProbeKey = useMemo(() => probeKey(serverProbes), [serverProbes]);
+  const {
+    values: panelValues,
+    changed: panelChangedCount,
+    conflicts,
+  } = panelForm(current, panelDraft);
   const panelDirty = panelChangedCount > 0;
+  const { rows: probeRows, customDisplay } = probeDraft ?? serverProbes;
+  const probesDirty = !!probeDraft && probeKey(probeDraft) !== serverProbeKey;
 
-  const probesDirty = useMemo(() => {
-    if (!current || !probeDraft) return false;
-    return (
-      serializeProbeState(probeDraft.rows, probeDraft.customDisplay) !==
-      serializeProbeState(serverProbeRows, serverCustomDisplay)
+  // An edit that is already present on the server should follow future reloads.
+  useEffect(() => {
+    if (!current) return;
+    setPanelDraft((previous) => panelForm(current, previous).remaining);
+    setProbeDraft((previous) =>
+      previous && probeKey(previous) === serverProbeKey ? null : previous,
     );
-  }, [current, probeDraft, serverProbeRows, serverCustomDisplay]);
+  }, [current, serverProbeKey]);
 
   const trimmedOrigin = panelValues.origin.trim();
   const originError =
@@ -205,39 +177,30 @@ function GeneralForm({ context }: { context: PanelContext }) {
     return filled.slice(0, 3);
   }, [probeRows, customDisplay]);
 
-  const writeDisabled = !admin || !available || Boolean(pending);
+  const writeDisabled = !admin || !available || Boolean(pending) || reloading;
 
-  function updatePanelDraft(patch: Partial<PanelDraft>) {
+  function updatePanelDraft(field: PanelField, value: string) {
     if (!current) return;
-    const next: PanelDraft = {
-      name: patch.name ?? panelValues.name,
-      origin: patch.origin ?? panelValues.origin,
-      heartbeatTimeout: patch.heartbeatTimeout ?? panelValues.heartbeatTimeout,
-    };
-    const unchanged =
-      next.name === current.panel_name &&
-      next.origin === current.public_origin &&
-      next.heartbeatTimeout === String(current.heartbeat_timeout_seconds);
-    setPanelDraft(unchanged ? null : next);
+    setPanelDraft((prev) => editPanelField(prev, current, field, value));
   }
 
   function updateProbeDraft(nextRows: TCPProbeRow[], nextCustomDisplay = customDisplay) {
     if (!current) return;
-    setProbeDraft((prev) => ({
-      rows: nextRows,
-      customDisplay: nextCustomDisplay,
-      revision: prev?.revision ?? current.revision,
-    }));
+    setProbeDraft((prev) =>
+      editProbes(prev, serverProbeKey, { rows: nextRows, customDisplay: nextCustomDisplay }),
+    );
   }
 
   async function handleReload() {
-    if (reloading || busy.current) return;
+    if (busy.current) return;
+    busy.current = true;
     setReloading(true);
     try {
-      await context.reloadSettings();
+      if (!(await context.reloadSettings())) return;
       dismiss('general-settings-error');
       toast({ type: 'success', title: '系统设置已重新读取' });
     } finally {
+      busy.current = false;
       setReloading(false);
     }
   }
@@ -255,14 +218,10 @@ function GeneralForm({ context }: { context: PanelContext }) {
     try {
       const saved = await saveSettings(context, next);
       context.updateSettings(saved);
-      if (action === 'panel') {
-        setPanelDraft(null);
-        setConfirmOrigin(false);
-        setProbeDraft((prev) => (prev ? { ...prev, revision: saved.settings.revision } : null));
-      } else if (action === 'tcp_probe_targets') {
+      if (action === 'panel') setPanelDraft({});
+      if (action === 'tcp_probe_targets') {
+        dismiss('general-probe-removed');
         setProbeDraft(null);
-      } else {
-        setProbeDraft((prev) => (prev ? { ...prev, revision: saved.settings.revision } : null));
       }
       toast({
         type: 'success',
@@ -287,11 +246,12 @@ function GeneralForm({ context }: { context: PanelContext }) {
     } finally {
       busy.current = false;
       setPending(null);
+      setReview(null);
     }
   }
 
-  function submitPanelSettings(confirmedOrigin = false) {
-    if (!current || !admin || !available || busy.current) return;
+  function submitPanelSettings() {
+    if (!current || !admin || !panelDirty || busy.current) return;
     const trimmedName = panelValues.name.trim();
     if (!trimmedName) {
       toast({ id: 'general-settings-error', type: 'error', title: '请填写面板名称' });
@@ -317,28 +277,32 @@ function GeneralForm({ context }: { context: PanelContext }) {
       });
       return;
     }
-    if (!confirmedOrigin && trimmedOrigin !== current.public_origin) {
-      setConfirmOrigin(true);
-      return;
-    }
-    void persist(
-      {
-        ...current,
-        panel_name: trimmedName,
-        public_origin: trimmedOrigin,
-        heartbeat_timeout_seconds: Number(panelValues.heartbeatTimeout),
-      },
-      'panel',
-      confirmedOrigin ? '公开 Origin 已更新' : '面板设置已保存',
-      confirmedOrigin ? '请从新地址重新登录，并保留旧反向代理直至节点迁移完成。' : undefined,
-    );
+    const save = () =>
+      void persist(
+        {
+          ...current,
+          panel_name: trimmedName,
+          public_origin: trimmedOrigin,
+          heartbeat_timeout_seconds: Number(panelValues.heartbeatTimeout),
+        },
+        'panel',
+        originChanged ? '公开 Origin 已更新' : '面板设置已保存',
+        originChanged ? '请从新地址重新登录，并保留旧反向代理直至节点迁移完成。' : undefined,
+      );
+    if (originChanged || conflicts.length) {
+      setReview({
+        conflicts,
+        origin: originChanged ? { from: activeOrigin, to: trimmedOrigin } : undefined,
+        save,
+      });
+    } else save();
   }
 
   function submitProbeSettings() {
-    if (!current || !admin || !available || busy.current) return;
-    let config: ReturnType<typeof tcpProbeConfig>;
+    if (!current || !probeDraft || !admin || !probesDirty || busy.current) return;
+    let update: ReturnType<typeof probeUpdate>;
     try {
-      config = tcpProbeConfig(probeRows);
+      update = probeUpdate(current, probeDraft);
     } catch (error) {
       toast({
         id: 'general-settings-error',
@@ -348,28 +312,20 @@ function GeneralForm({ context }: { context: PanelContext }) {
       });
       return;
     }
-    const displayTargets = customDisplay
-      ? probeRows.filter((row) => row.selected && row.target.trim()).map(probeAddress)
-      : null;
-    const shownCount = customDisplay
-      ? (displayTargets?.length ?? 0)
-      : Math.min(config.targets.length, 3);
-    void persist(
-      {
-        ...current,
-        revision: probeDraft?.revision ?? current.revision,
-        tcp_probe_targets: config.targets,
-        tcp_probe_names: config.names,
-        tcp_probe_display_targets: displayTargets,
-      },
-      'tcp_probe_targets',
-      '全局探测目标已保存',
-      `共 ${config.targets.length} 个目标，节点列表将展示 ${shownCount} 个。`,
-    );
+    const { next, shown, conflicts } = update;
+    const save = () =>
+      void persist(
+        next,
+        'tcp_probe_targets',
+        '全局探测目标已保存',
+        `共 ${next.tcp_probe_targets.length} 个目标，节点列表将展示 ${shown} 个。`,
+      );
+    if (conflicts.length) setReview({ conflicts, save });
+    else save();
   }
 
   function discardPanel() {
-    setPanelDraft(null);
+    setPanelDraft({});
     dismiss('general-settings-error');
     toast({ type: 'info', title: '已放弃面板设置更改' });
   }
@@ -377,6 +333,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
   function discardProbes() {
     setProbeDraft(null);
     setProbeQuery('');
+    dismiss('general-probe-removed');
     dismiss('general-settings-error');
     toast({ type: 'info', title: '已放弃探测目标更改' });
   }
@@ -392,16 +349,14 @@ function GeneralForm({ context }: { context: PanelContext }) {
         label: '撤销移除',
         onClick: () => {
           setProbeDraft((prev) => {
-            if (!current) return prev;
-            const baseRows = prev?.rows ?? serverProbeRows;
-            if (baseRows.some((item) => item.id === removed.id)) return prev;
-            const restored = baseRows.slice();
+            const fields = prev ?? serverProbes;
+            if (fields.rows.some((item) => item.id === removed.id)) return prev;
+            const restored = fields.rows.slice();
             restored.splice(Math.min(index, restored.length), 0, removed);
-            return {
+            return editProbes(prev, serverProbeKey, {
               rows: restored,
-              customDisplay: prev?.customDisplay ?? serverCustomDisplay,
-              revision: prev?.revision ?? current.revision,
-            };
+              customDisplay: fields.customDisplay,
+            });
           });
           dismiss('general-probe-removed');
         },
@@ -446,7 +401,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                 className="mt-5 space-y-5"
                 onSubmit={(event) => {
                   event.preventDefault();
-                  submitPanelSettings(false);
+                  submitPanelSettings();
                 }}
               >
                 <fieldset disabled={!admin || !available} className="min-w-0 space-y-5">
@@ -458,7 +413,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                     required
                     maxLength={128}
                     error={nameError || undefined}
-                    onChange={(event) => updatePanelDraft({ name: event.target.value })}
+                    onChange={(event) => updatePanelDraft('name', event.target.value)}
                   />
 
                   <div className="space-y-2.5">
@@ -475,7 +430,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                       required
                       error={originError || undefined}
                       description="浏览器与 Agent 共用，生产环境必须为 HTTPS 且不带路径。"
-                      onChange={(event) => updatePanelDraft({ origin: event.target.value })}
+                      onChange={(event) => updatePanelDraft('origin', event.target.value)}
                     />
 
                     {originChanged && !originError && (
@@ -514,9 +469,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                       value={panelValues.heartbeatTimeout}
                       error={heartbeatError || undefined}
                       description="默认 60 秒，可设置为 60 至 3600 秒。从最后一次心跳起计时。"
-                      onChange={(event) =>
-                        updatePanelDraft({ heartbeatTimeout: event.target.value })
-                      }
+                      onChange={(event) => updatePanelDraft('heartbeatTimeout', event.target.value)}
                     />
                     {admin && (
                       <div
@@ -534,7 +487,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                               disabled={writeDisabled}
                               aria-pressed={selected}
                               onClick={() =>
-                                updatePanelDraft({ heartbeatTimeout: String(preset.value) })
+                                updatePanelDraft('heartbeatTimeout', String(preset.value))
                               }
                               className={`min-h-11 rounded-(--radius-control) border-[1px] px-2 py-1.5 text-center transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
                                 selected
@@ -684,7 +637,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                     size="sm"
                     loading={reloading}
                     disabled={Boolean(pending) || reloading}
-                    onClick={() => void handleReload()}
+                    onClick={handleReload}
                   />
                 </div>
               </div>
@@ -945,39 +898,61 @@ function GeneralForm({ context }: { context: PanelContext }) {
         </div>
       </div>
 
-      <Dialog open={confirmOrigin} onOpenChange={setConfirmOrigin}>
+      <Dialog
+        open={!!review}
+        onOpenChange={(open) => {
+          if (!open && !busy.current) setReview(null);
+        }}
+      >
         <DialogContent
-          title="更改公开 Origin？"
-          description="保存后从新地址登录。支持迁移的 Agent 将自动重连。请保留旧地址的证书和反向代理，直到节点列表显示迁移完成。"
+          title={review?.conflicts.length ? '覆盖其他操作的更改？' : '更改公开 Origin？'}
+          description={[
+            review?.conflicts.length
+              ? '以下设置也已被其他操作修改。保存将用你的输入覆盖当前值。'
+              : '',
+            review?.origin
+              ? '保存后从新地址登录。支持迁移的 Agent 将自动重连。请保留旧地址的证书和反向代理，直到节点列表显示迁移完成。'
+              : '',
+          ].join('')}
           footer={
             <>
               <DialogClose asChild>
-                <Button type="button" variant="secondary" disabled={pending === 'panel'}>
+                <Button type="button" variant="secondary" disabled={Boolean(pending)}>
                   取消
                 </Button>
               </DialogClose>
               <Button
                 type="button"
-                loading={pending === 'panel'}
-                onClick={() => submitPanelSettings(true)}
+                variant="danger"
+                loading={Boolean(pending)}
+                onClick={review?.save}
               >
                 <Save size={16} strokeWidth={1.75} aria-hidden="true" />
-                保存新地址
+                {review?.conflicts.length ? '覆盖并保存' : '保存新地址'}
               </Button>
             </>
           }
         >
-          <div className="divide-y-[1px] divide-border rounded-(--radius-control) border-[1px] border-border bg-surface-muted/50 text-(length:--text-xs)">
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-              <span className="text-text-secondary">当前生效</span>
-              <span className="wrap-anywhere font-mono text-foreground">{activeOrigin}</span>
-            </div>
-            <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5">
-              <span className="text-text-secondary">变更目标</span>
-              <span className="wrap-anywhere font-mono font-medium text-accent">
-                {trimmedOrigin}
-              </span>
-            </div>
+          <div className="space-y-4 text-(length:--text-sm)">
+            {review?.conflicts.map(({ label, saved, local }) => (
+              <div key={label} className="space-y-2">
+                <h3 className="font-medium">{label}</h3>
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2 tabular-nums">
+                  <dt className="text-text-secondary">当前值</dt>
+                  <dd className="wrap-anywhere whitespace-pre-wrap">{saved}</dd>
+                  <dt className="text-text-secondary">你的输入</dt>
+                  <dd className="wrap-anywhere whitespace-pre-wrap">{local}</dd>
+                </dl>
+              </div>
+            ))}
+            {review?.origin && (
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-2">
+                <dt className="text-text-secondary">当前生效</dt>
+                <dd className="wrap-anywhere font-mono">{review.origin.from}</dd>
+                <dt className="text-text-secondary">变更目标</dt>
+                <dd className="wrap-anywhere font-mono">{review.origin.to}</dd>
+              </dl>
+            )}
           </div>
         </DialogContent>
       </Dialog>

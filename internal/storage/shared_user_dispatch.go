@@ -206,10 +206,7 @@ func (s *Store) replySharedUser(ctx context.Context, tx *sql.Tx, node, kind stri
 		if v.Engine != nil || v.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state='accepted',updated_at=? WHERE id=?`, now(), v.TaskID); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}
 	r := v.Engine
 	if r == nil || r.Name != "xray" || r.Revision != base || r.Configuration != nil || r.Recovery != nil || r.RecoveryRevision != nil || r.RelayProbe != nil || r.UserPage != nil || v.UpdateDiagnostic != nil {

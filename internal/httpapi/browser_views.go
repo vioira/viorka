@@ -39,6 +39,20 @@ type activeBrowserView struct {
 
 type browserViews map[string]*activeBrowserView
 
+func taskWindowDuration(name string) time.Duration {
+	switch name {
+	case "1h":
+		return time.Hour
+	case "24h":
+		return 24 * time.Hour
+	case "7d":
+		return 7 * 24 * time.Hour
+	case "30d":
+		return 30 * 24 * time.Hour
+	}
+	return 0
+}
+
 func (views browserViews) set(next map[string]browserView) bool {
 	if len(next) > 4 {
 		return false
@@ -129,9 +143,11 @@ func (views browserViews) send(a *api, r *http.Request, csrf string, commands ma
 		interval := time.Second
 		method := ""
 		params := browserParams{ID: v.Node}
+		var window time.Duration
 		switch k {
 		case "task_page":
-			if (v.Node != "" && !browserID.MatchString(v.Node)) || v.Range != "" {
+			window = taskWindowDuration(v.Range)
+			if (v.Node != "" && !browserID.MatchString(v.Node)) || (v.Range != "" && (window == 0 || v.Since != "" || v.Until != "")) {
 				v.invalid = true
 				if !send(browserFrame{Type: "event", Event: "task_page_error", Generation: v.Generation, Status: http.StatusBadRequest, Data: ErrorResponse{Code: "invalid_request", Message: "任务筛选条件无效，请清除筛选后重试。"}}) {
 					return false
@@ -155,7 +171,9 @@ func (views browserViews) send(a *api, r *http.Request, csrf string, commands ma
 			if v.Query != "" {
 				params.Query["q"] = v.Query
 			}
-			if v.Since != "" {
+			if window > 0 {
+				params.Query["since"] = now.Add(-window).UTC().Format(time.RFC3339Nano)
+			} else if v.Since != "" {
 				params.Query["since"] = v.Since
 			}
 			if v.Until != "" {
@@ -187,6 +205,11 @@ func (views browserViews) send(a *api, r *http.Request, csrf string, commands ma
 			raw := result.Data.(json.RawMessage)
 			// A write can land in the still-open bucket, outside the current projection.
 			switch k {
+			case "task_page":
+				if window > 0 && !result.oldestTask.IsZero() {
+					// The creation-time lower bound is inclusive.
+					v.expires = result.oldestTask.Add(window + time.Nanosecond)
+				}
 			case "minute_history":
 				var h HistoryResponse
 				if err := json.Unmarshal(raw, &h); err != nil {

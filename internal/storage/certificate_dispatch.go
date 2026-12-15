@@ -311,10 +311,7 @@ func (s *Store) replyCertificate(ctx context.Context, node, kind string, v v1.Ta
 		if v.State != "accepted" || v.CertificateSyncResult != nil || v.CertificateInspectResult != nil || v.ErrorCode != "" {
 			return auth.ErrInvalid
 		}
-		if _, err = tx.ExecContext(ctx, "UPDATE tasks SET state='accepted',updated_at=? WHERE id=?", now(), v.TaskID); err != nil {
-			return err
-		}
-		return tx.Commit()
+		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}
 	if v.State == "rolled_back" && (op != v1.CertificateSyncOperation || v.CertificateSyncResult == nil || !v.CertificateSyncResult.RolledBack) {
 		return auth.ErrInvalid

@@ -60,6 +60,8 @@ func (s *Service) List(ctx context.Context, node string, limit int, after string
 type Page struct {
 	Items []Task `json:"items"`
 	Total int    `json:"total"`
+	// Oldest match across all pages, for expiring a moving lower bound.
+	OldestCreatedAt time.Time `json:"-"`
 }
 
 // Summary counts tasks created in [Since, Until]; Active spans all creation times.

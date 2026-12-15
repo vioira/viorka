@@ -72,7 +72,7 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id string, offset, limit in
 	if rule.ID == "" {
 		return out, auth.ErrNotFound
 	}
-	columns := `SELECT n.id,n.name,n.state,coalesce(n.outage_since,''),coalesce(s.started_ms,0)`
+	columns := `SELECT n.id,n.name,n.state,` + offlineSinceColumn(rule) + ` IS NOT NULL,coalesce(s.started_ms,0)`
 	query := ` FROM nodes n LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? WHERE 1=1`
 	args := []any{id}
 	scope, selected := alertNodeScope(rule)
@@ -91,9 +91,10 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id string, offset, limit in
 	now := time.Now().UnixMilli()
 	for rows.Next() {
 		var item alerts.NodeStatus
-		var state, since string
+		var state string
+		var timerActive bool
 		var started int64
-		if e = rows.Scan(&item.ID, &item.Name, &state, &since, &started); e != nil {
+		if e = rows.Scan(&item.ID, &item.Name, &state, &timerActive, &started); e != nil {
 			return out, e
 		}
 		item.Active = started > 0
@@ -104,13 +105,15 @@ func (s *Store) AlertRuleStatus(ctx context.Context, id string, offset, limit in
 		case !rule.Enabled:
 			item.State = "disabled"
 		case rule.Metric == "offline":
-			if state == "online" {
+			switch {
+			case state == "online":
 				item.State = "normal"
-			} else if state == "offline" && since != "" {
+			case state == "offline" && item.Active:
+				item.State = "high"
+			case state == "offline" && timerActive:
 				item.State = "waiting"
-				if item.Active {
-					item.State = "high"
-				}
+			case state == "offline":
+				item.State = "skipped"
 			}
 		default:
 			v, ok := s.alertReadings.entries[item.ID][rule.ID]
