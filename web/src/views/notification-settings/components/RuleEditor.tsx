@@ -135,7 +135,7 @@ export default function RuleEditor({
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (scopeIncomplete) return;
+        if (scopeIncomplete || pending) return;
         save({
           ...r,
           nodes: some ? r.nodes : [],

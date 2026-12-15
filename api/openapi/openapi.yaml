@@ -312,6 +312,23 @@ components:
         - channels
         - templates
       type: object
+    AlertDeliveryQueue:
+      additionalProperties: false
+      properties:
+        next_retry_at:
+          description: Scheduled retry time of the first entry in FIFO order, if any.
+          format: date-time
+          type: string
+        oldest_at:
+          format: date-time
+          type: string
+        pending:
+          description: Persisted queue entries, including retries and deliveries in progress.
+          format: int64
+          type: integer
+      required:
+        - pending
+      type: object
     AlertDeliveryStatus:
       additionalProperties: false
       properties:
@@ -331,6 +348,12 @@ components:
       properties:
         config:
           $ref: "#/components/schemas/AlertConfig"
+        expected_cancellations:
+          additionalProperties:
+            format: int64
+            type: integer
+          description: Optional expected number of cancelled queue entries per reviewed channel ID. A mismatch rolls back the save.
+          type: object
         secrets:
           additionalProperties:
             type: string
@@ -475,6 +498,63 @@ components:
         - channels
         - template
       type: object
+    AlertSamplingCheck:
+      additionalProperties: false
+      properties:
+        node:
+          $ref: "#/components/schemas/SamplingNode"
+        rule:
+          $ref: "#/components/schemas/SamplingRule"
+      type: object
+    AlertSamplingPage:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/AlertSamplingRisk"
+          type:
+            - array
+            - "null"
+        total:
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
+    AlertSamplingRisk:
+      additionalProperties: false
+      properties:
+        interval_seconds:
+          format: int64
+          type: integer
+        metric:
+          type: string
+        node_id:
+          type: string
+        node_name:
+          type: string
+        rule_id:
+          type: string
+        rule_name:
+          type: string
+        snapshot_gap_seconds:
+          format: int64
+          type: integer
+        suggested_minutes:
+          format: int64
+          type: integer
+        window_minutes:
+          format: int64
+          type: integer
+      required:
+        - node_id
+        - node_name
+        - metric
+        - window_minutes
+        - interval_seconds
+        - suggested_minutes
+      type: object
     AlertSilence:
       additionalProperties: false
       properties:
@@ -552,9 +632,14 @@ components:
           additionalProperties:
             $ref: "#/components/schemas/AlertDeliveryStatus"
           type: object
+        queues:
+          additionalProperties:
+            $ref: "#/components/schemas/AlertDeliveryQueue"
+          type: object
       required:
         - config
         - delivery
+        - queues
         - credentials
       type: object
     AssignedUser:
@@ -4508,6 +4593,33 @@ components:
         - arch
         - agent_version
       type: object
+    NodeOption:
+      additionalProperties: false
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+      required:
+        - id
+        - name
+      type: object
+    NodeOptions:
+      additionalProperties: false
+      properties:
+        items:
+          items:
+            $ref: "#/components/schemas/NodeOption"
+          type:
+            - array
+            - "null"
+        total:
+          format: int64
+          type: integer
+      required:
+        - items
+        - total
+      type: object
     NodeSettingsRequest:
       additionalProperties: false
       properties:
@@ -7391,6 +7503,68 @@ components:
         - access_key
         - secret_configured
         - path_style
+      type: object
+    SamplingNode:
+      additionalProperties: false
+      properties:
+        collection_seconds:
+          format: int64
+          maximum: 60
+          minimum: 1
+          type: integer
+        http_report_seconds:
+          format: int64
+          maximum: 180
+          minimum: 30
+          type: integer
+        id:
+          type: string
+        wss_report_seconds:
+          format: int64
+          maximum: 5
+          minimum: 1
+          type: integer
+      required:
+        - id
+        - collection_seconds
+        - http_report_seconds
+        - wss_report_seconds
+      type: object
+    SamplingRule:
+      additionalProperties: false
+      properties:
+        categories:
+          items:
+            type: string
+          maxItems: 64
+          type:
+            - array
+            - "null"
+        metric:
+          enum:
+            - cpu
+            - memory
+            - upload
+            - download
+            - disk
+            - probe_latency
+            - probe_loss
+          type: string
+        nodes:
+          items:
+            type: string
+          maxItems: 512
+          type:
+            - array
+            - "null"
+        window_minutes:
+          format: int64
+          maximum: 60
+          minimum: 1
+          type: integer
+      required:
+        - metric
+        - window_minutes
       type: object
     SearchItem:
       additionalProperties: false
@@ -15937,6 +16111,64 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+  /api/v1/node-options:
+    get:
+      description: "Minimum role: viewer. Returns only node IDs and names, ordered by ID. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      operationId: listNodeOptions
+      parameters:
+        - description: Literal substring of a node name or ID, up to 256 UTF-8 bytes without control characters.
+          in: query
+          name: q
+          schema:
+            maxLength: 256
+            type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 20
+            maximum: 20
+            minimum: 1
+            type: integer
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/NodeOptions"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: List node names and IDs for selection
   /api/v1/node-registration-tokens:
     get:
       description: "Minimum role: admin. Ascending ID order. Registration records retain deleted-node tombstones. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
@@ -19306,9 +19538,23 @@ paths:
         - cookieAuth: []
   /api/v1/outbounds:
     get:
-      description: "Minimum role: viewer.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      description: "Minimum role: viewer.  Ordered by ID ascending. Unknown/repeated query parameters are rejected. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listOutbounds
       parameters:
+        - description: Case-insensitive substring of the name, server:port or displayed protocol. Up to 256 UTF-8 bytes. Credentials are never searched.
+          in: query
+          name: q
+          schema:
+            type: string
+        - in: query
+          name: protocol
+          schema:
+            enum:
+              - vless
+              - socks
+              - http
+              - shadowsocks
+            type: string
         - in: query
           name: pageIndex
           schema:
@@ -19329,6 +19575,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/OutboundsResponse"
           description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
         "401":
           content:
             application/json:
@@ -19860,6 +20112,18 @@ paths:
       description: "Minimum role: viewer. Instance-wide non-secret VLESS, Shadowsocks, SOCKS5, HTTP proxy, Hysteria2 and TUIC v5 presets. SOCKS5 and HTTP proxy use plain TCP with per-service username/password authentication on sing-box and Xray. Deployment requires engine.inbound.socks5.v1 for SOCKS5 and engine.inbound.http.v1 for HTTP proxy. QUIC presets require a DNS server name, TLS and a UDP port. Hysteria2 runs on sing-box and Xray. TUIC requires sing-box. QUIC services can reference a node-local certificate or an authorized, versioned Panel certificate when engine.certificate.v1 is negotiated. Shadowsocks presets store a TCP port and encryption method for sing-box and Xray. Deployment requires the negotiated engine.inbound.shadowsocks.v1 capability. The protocol is fixed at creation. Creation does not deploy. Updates require a server-generated impact confirmation and a content digest concurrency check. Only changed effective engine configurations advance their target revision. Offline nodes receive no new tasks; online gateway reconciliation applies the latest target. All referenced nodes require management permission; a preview is bounded to 500 engines. Names are unique. Only referenceable presets can populate existing engine drafts. reference_issues maps each engine to its rejection reason; an empty reason allows reference with the current execution adapter. Ordered by ID ascending. Unknown/repeated query parameters are rejected. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listProtocolPresets
       parameters:
+        - description: Case-insensitive substring of the displayed name, protocol, port, parameter summary, transport, security or fingerprint. Up to 256 UTF-8 bytes.
+          in: query
+          name: q
+          schema:
+            type: string
+        - in: query
+          name: compat
+          schema:
+            enum:
+              - referenceable
+              - archived
+            type: string
         - in: query
           name: pageIndex
           schema:
@@ -21917,7 +22181,7 @@ paths:
       security:
         - cookieAuth: []
     put:
-      description: "Minimum role: admin. Revision-checked configuration replacement. Request body limit is 512 KiB. Credentials are write-only."
+      description: "Minimum role: admin. Revision-checked configuration replacement. Request body limit is 512 KiB. Credentials are write-only. If supplied, expected_cancellations checks reviewed channel counts in the same transaction. A mismatch returns 409 alert_queue_changed."
       operationId: saveAlertSettings
       parameters:
         - in: header
@@ -22173,6 +22437,93 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
+  /api/v1/settings/notifications/sampling:
+    post:
+      description: "Minimum role: admin. Read-only advisory. Provide exactly one rule draft (all nodes, specified nodes or categories) or node timing draft (enabled matching rules). Returns windows no longer than the ordinary sampling interval or the longest expected probe snapshot gap. Request body limit is 64 KiB. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      operationId: checkAlertSampling
+      parameters:
+        - in: header
+          name: X-CSRF-Token
+          required: true
+          schema:
+            type: string
+        - description: Must exactly match the active public origin or an entry in VIORKA_ALLOWED_ORIGINS
+          in: header
+          name: Origin
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: pageIndex
+          schema:
+            default: 1
+            minimum: 1
+            type: integer
+        - in: query
+          name: pageSize
+          schema:
+            default: 50
+            maximum: 50
+            minimum: 1
+            type: integer
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AlertSamplingCheck"
+        required: true
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AlertSamplingPage"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "413":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Request Entity Too Large
+        "415":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unsupported Media Type
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Preview alert window sampling risks
   /api/v1/settings/status-page:
     get:
       description: "Minimum role: admin. "

@@ -2,11 +2,44 @@ package httpapi
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/vioira/viorka/internal/scheduler"
 )
+
+func TestTaskNodeOptions(t *testing.T) {
+	f := setup(t, "viewer")
+	const path = "/api/v1/node-options"
+	expectStatus(t, f.request("GET", path, nil, false), 401)
+	for _, query := range []string{"q=one&q=two", "q=%00", "q=%FF", "q=" + strings.Repeat("a", 257), "metrics=false", "pageSize=21", "pageIndex=0"} {
+		expectStatus(t, f.request("GET", path+"?"+query, nil, true), 400)
+	}
+	e, err := f.agents.CreateEnrollment(t.Context(), f.session.User.ID, "Browser node", "vps")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.agents.CreateEnrollment(t.Context(), f.session.User.ID, "Other", "nat"); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"items": []any{map[string]any{"id": e.ID, "name": "Browser node"}}, "total": float64(1)}
+	page := decodeResponse[map[string]any](t, f.request("GET", path+"?q=browser&pageSize=1", nil, true), 200)
+	if !reflect.DeepEqual(page, want) {
+		t.Fatalf("unexpected fields or page: %+v", page)
+	}
+	c := browserTestSocket(t, f)
+	for _, tc := range []struct {
+		query  string
+		status int
+	}{{"browser", 200}, {e.ID, 200}, {"\n", 400}} {
+		browserSend(t, c, browserMessage{Type: "request", ID: "options", Method: "listNodeOptions", Params: browserParams{Query: map[string]string{"q": tc.query, "pageSize": "1"}}})
+		frame := browserReceive(t, c, "", "options")
+		if frame.Status != tc.status || (tc.status == 200 && !reflect.DeepEqual(frame.Data, want)) {
+			t.Fatalf("WS query %q: %+v", tc.query, frame)
+		}
+	}
+}
 
 func TestTaskCenterAPI(t *testing.T) {
 	f := setup(t, "admin")

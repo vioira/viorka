@@ -264,7 +264,7 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 			}
 			slices.Sort(targets)
 			source := strings.Join(targets, "\x00")
-			// TCP probes are sampled once per minute, independently of full reports.
+			// Full reports carry the latest 20 s probe snapshot. The 60 s floor is gap tolerance.
 			observe("probe_latency", probes.SampledAt, latency, max(60, c.HttpReportSeconds), source)
 			observe("probe_loss", probes.SampledAt, loss, max(60, c.HttpReportSeconds), source)
 		}

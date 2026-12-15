@@ -1,5 +1,5 @@
 import { Copy, Eye, ListFilter, Pencil, Plus, Save, Trash2 } from 'lucide-react';
-import { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { copyOutbound, deleteOutbound, listOutbounds, type Outbound } from '@/api/outbounds';
@@ -35,14 +35,15 @@ export default function OutboundConfigsPage() {
   const { toast, dismiss } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [query, setQuery] = useDebouncedSearchParam('q', 200);
-  const [protocolFilter, setProtocolFilter] = useQueryChoice<ProtocolFilter>('protocol', 'all', [
-    'all',
-    'vless',
-    'socks',
-    'http',
-    'shadowsocks',
+  const [query, setQuery, urlQuery, discardDraft] = useDebouncedSearchParam('q', 200, [
+    'pageIndex',
   ]);
+  const [protocolFilter, setProtocolFilter] = useQueryChoice<ProtocolFilter>(
+    'protocol',
+    'all',
+    ['all', 'vless', 'socks', 'http', 'shadowsocks'],
+    ['pageIndex'],
+  );
 
   const [inspecting, setInspecting] = useState<Outbound | null>(null);
   const [deleting, setDeleting] = useState<Outbound | null>(null);
@@ -53,7 +54,21 @@ export default function OutboundConfigsPage() {
   const focus = useRef<HTMLElement | null>(null);
   const urlPage = useUrlPage(50);
 
-  const list = useSnapshotPage(useSessionSnapshots().outbounds, '', urlPage, listOutbounds);
+  const search = urlQuery.trim();
+  const fetchPage = useCallback(
+    (index: number, signal: AbortSignal, size: number) =>
+      listOutbounds(index, signal, size, {
+        q: search || undefined,
+        protocol: protocolFilter === 'all' ? undefined : protocolFilter,
+      }),
+    [search, protocolFilter],
+  );
+  const list = useSnapshotPage(
+    useSessionSnapshots().outbounds,
+    JSON.stringify([search, protocolFilter]),
+    urlPage,
+    fetchPage,
+  );
   const { loading, refresh: load, current } = list;
   const items = list.data?.items ?? null;
   useEffect(() => {
@@ -105,7 +120,7 @@ export default function OutboundConfigsPage() {
     setInspecting(item);
   }
 
-  const allRows = useMemo(
+  const rows = useMemo(
     () =>
       (items ?? []).map((item, index) => ({
         id: item.id,
@@ -120,23 +135,7 @@ export default function OutboundConfigsPage() {
     [items, current],
   );
 
-  const search = query.trim().toLocaleLowerCase();
-  const rows = useMemo(
-    () =>
-      allRows.filter((row) => {
-        if (protocolFilter !== 'all' && row.type !== protocolFilter) return false;
-        if (
-          search &&
-          !`${row.name} ${row.server} ${row.protocol}`.toLocaleLowerCase().includes(search)
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    [allRows, protocolFilter, search],
-  );
-
-  const hasFilter = Boolean(query) || protocolFilter !== 'all';
+  const hasFilter = Boolean(search) || protocolFilter !== 'all';
 
   return (
     <>
@@ -145,8 +144,8 @@ export default function OutboundConfigsPage() {
           <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
             <FilterSearch
               hideLabel
-              label="搜索本页出口配置"
-              placeholder="名称或服务器地址"
+              label="搜索出口配置"
+              placeholder="名称、服务器地址或协议"
               value={query}
               onValueChange={setQuery}
             />
@@ -194,17 +193,15 @@ export default function OutboundConfigsPage() {
               headingLevel={3}
               compact
               variant={hasFilter ? 'no-results' : 'empty'}
-              title={
-                items.length || list.hasPrevious ? '本页没有匹配的出口配置' : '尚未添加出口配置'
-              }
+              title={hasFilter ? '没有匹配的出口配置' : '尚未添加出口配置'}
               description={hasFilter ? undefined : '可手动填写出口配置，或导入代理链接。'}
               action={
                 hasFilter ? (
                   <Button
                     variant="secondary"
                     onClick={() => {
-                      setQuery('');
-                      setProtocolFilter('all');
+                      discardDraft();
+                      urlPage.write(1, urlPage.pageSize, { q: null, protocol: null });
                     }}
                   >
                     <ListFilter size={16} strokeWidth={1.75} aria-hidden="true" />

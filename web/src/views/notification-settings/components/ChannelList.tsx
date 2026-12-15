@@ -2,6 +2,7 @@ import { Bell, Send } from 'lucide-react';
 import type { AlertChannel, AlertSettings } from '@/api/alerts';
 import { channelLabels } from '@/api/alerts';
 import { Button } from '@/components/arc/button/button';
+import ChannelQueue from './ChannelQueue';
 import { deliveryLabel } from './delivery';
 
 export default function ChannelList({
@@ -62,7 +63,7 @@ export default function ChannelList({
                     </Button>
                   </div>
                 </div>
-                <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 border-y border-border py-3">
+                <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-y border-border py-3 tabular-nums">
                   <dt>渠道凭证</dt>
                   <dd>{credentials[ch.id] ? '已配置' : '待填写'}</dd>
                   <dt>最近投递</dt>
@@ -74,6 +75,7 @@ export default function ChannelList({
                       </p>
                     )}
                   </dd>
+                  <ChannelQueue queue={data.queues[ch.id]} />
                 </dl>
                 <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
                   <span>{refs ? `${refs} 条规则使用中` : '尚无规则使用'}</span>

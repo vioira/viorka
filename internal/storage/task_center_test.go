@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -13,6 +14,48 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/scheduler"
 )
+
+func TestNodeOptions(t *testing.T) {
+	s, err := openRepositoryTestStore(t, filepath.Join(t.TempDir(), "db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	var args []any
+	for i := 1; i <= 1000; i++ {
+		name := "普通节点"
+		if i == 1000 {
+			name = "École 最后Edge_%!"
+		}
+		args = append(args, fmt.Sprintf("node-%04d", i), name)
+	}
+	values := strings.TrimSuffix(strings.Repeat("(?,?,'vps','offline','now'),", 1000), ",")
+	if _, err = s.db.ExecContext(t.Context(), "INSERT INTO nodes(id,name,kind,state,created_at) VALUES "+values, args...); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		query               string
+		offset, total, size int
+		first               string
+	}{
+		{"", 0, 1000, 20, "node-0001"},
+		{"节点", 20, 999, 20, "node-0021"},
+		{"  最后EDGE  ", 0, 1, 1, "node-1000"},
+		{"École", 0, 1, 1, "node-1000"},
+		{"NODE-1000", 0, 1, 1, "node-1000"},
+		{"_%!", 0, 1, 1, "node-1000"},
+		{"%", 0, 1, 1, "node-1000"},
+		{"_", 0, 1, 1, "node-1000"},
+		{"最后", 20, 1, 0, ""},
+		{"missing", 0, 0, 0, ""},
+	} {
+		page, err := s.NodeOptions(t.Context(), tc.query, 20, tc.offset)
+		if err != nil || page.Total != tc.total || page.Items == nil || len(page.Items) != tc.size ||
+			(tc.size > 0 && page.Items[0].ID != tc.first) {
+			t.Fatalf("query %q offset %d: %+v, %v", tc.query, tc.offset, page, err)
+		}
+	}
+}
 
 func TestTaskCenterPaginationMetadataAndSummary(t *testing.T) {
 	ctx := context.Background()

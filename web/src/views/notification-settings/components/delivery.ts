@@ -14,8 +14,9 @@ export function channelSummary(data: AlertSettings) {
   const records = channels.map((c) => data.delivery[c.id]).filter(Boolean);
   if (records.some((d) => d.state === 'failed')) return '投递失败';
   if (channels.some((c) => !data.credentials[c.id])) return '待配凭证';
-  if (records.some((d) => d.state === 'retry')) return '等待重试';
-  if (records.some((d) => d.state === 'queued')) return '等待投递';
+  const queues = channels.map((c) => data.queues[c.id]);
+  if (queues.some((q) => q?.next_retry_at)) return '等待重试';
+  if (queues.some((q) => q?.pending)) return '等待投递';
   if (records.length === channels.length && records.every((d) => d.state === 'accepted'))
     return '投递正常';
   return '待验证';

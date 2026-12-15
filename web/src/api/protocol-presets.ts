@@ -24,9 +24,14 @@ export interface ProtocolPreset {
   referenceable: boolean;
   reference_issues: Record<string, string>;
 }
-export const listProtocolPresets = (pageIndex = 1, signal?: AbortSignal, pageSize = 50) =>
+export const listProtocolPresets = (
+  pageIndex = 1,
+  signal?: AbortSignal,
+  pageSize = 50,
+  filters: { q?: string; compat?: 'referenceable' | 'archived' } = {},
+) =>
   apiRequest<{ items: ProtocolPreset[]; total: number }>('/protocol-presets', {
-    query: { pageIndex, pageSize },
+    query: { pageIndex, pageSize, ...filters },
     signal,
   });
 export const createProtocolPreset = (config: PresetConfig, session: Session) =>

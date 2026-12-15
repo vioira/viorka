@@ -42,14 +42,14 @@ func TestProtocolPresetPersistenceAndReference(t *testing.T) {
 	if _, err = s.CreateProtocolPreset(ctx, "admin", c); !errors.Is(err, proxy.ErrConflict) {
 		t.Fatal(err)
 	}
-	items, _, err := s.ProtocolPresets(ctx, "viewer", 0, 1)
+	items, _, err := s.ProtocolPresets(ctx, "viewer", proxy.PresetListQuery{Offset: 0, Limit: 1})
 	if err != nil || len(items) != 1 || items[0].ID != p.ID || !items[0].Referenceable || items[0].Config.Target != c.Target {
 		t.Fatalf("%+v %v", items, err)
 	}
 	if !reflect.DeepEqual(items[0].Config.ShortIDs, p.Config.ShortIDs) {
 		t.Fatal("saved short IDs changed on read")
 	}
-	items, _, err = s.ProtocolPresets(ctx, "viewer", 1, 1)
+	items, _, err = s.ProtocolPresets(ctx, "viewer", proxy.PresetListQuery{Offset: 1, Limit: 1})
 	if err != nil || len(items) != 0 {
 		t.Fatal(items, err)
 	}
@@ -186,7 +186,7 @@ func TestShadowsocksPresetLifecycle(t *testing.T) {
 	if err != nil || !p.Referenceable || len(p.Config.ShortIDs) != 0 {
 		t.Fatal(p, err)
 	}
-	list, _, err := s.ProtocolPresets(ctx, "viewer", 0, 10)
+	list, _, err := s.ProtocolPresets(ctx, "viewer", proxy.PresetListQuery{Offset: 0, Limit: 10})
 	if err != nil || len(list) != 1 || list[0].Config.Method != c.Method {
 		t.Fatal(list, err)
 	}

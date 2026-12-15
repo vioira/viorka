@@ -69,6 +69,7 @@ type alertJob struct {
 }
 
 const alertChannelHead = `NOT EXISTS(SELECT 1 FROM alert_deliveries prior WHERE prior.channel_id=d.channel_id AND prior.position<d.position)`
+const maxAlertAttempts = 5
 
 func (s *Store) nextAlertJob(ctx context.Context) (time.Time, error) {
 	var due sql.NullInt64
@@ -110,10 +111,17 @@ func (s *Store) claimAlertJob(ctx context.Context) (alertJob, error) {
 	if e != nil {
 		return j, e
 	}
-	return j, tx.Commit()
+	// While a worker is active due_ms is a crash-recovery lease, not a retry.
+	// Publish before releasing the writer connection shared with AlertSettings.
+	s.alertSending.Store(j.id, j.attempt)
+	if e = tx.Commit(); e != nil {
+		s.alertSending.CompareAndDelete(j.id, j.attempt)
+	}
+	return j, e
 }
 func (s *Store) completeAlertJob(ctx context.Context, j alertJob, result alerts.SendResult) error {
 	tx, e := s.db.BeginTx(ctx, nil)
+	s.alertSending.CompareAndDelete(j.id, j.attempt)
 	if e != nil {
 		return e
 	}
@@ -121,7 +129,7 @@ func (s *Store) completeAlertJob(ctx context.Context, j alertJob, result alerts.
 	now := time.Now()
 	state := "failed"
 	var res sql.Result
-	if result.Retry && j.attempt < 5 {
+	if result.Retry && j.attempt < maxAlertAttempts {
 		state = "retry"
 		wait := max(result.Delay, time.Duration(1<<j.attempt)*5*time.Second)
 		res, e = tx.ExecContext(ctx, "UPDATE alert_deliveries SET due_ms=? WHERE id=? AND attempts=?", now.Add(wait).UnixMilli(), j.id, j.attempt)
@@ -182,7 +190,7 @@ func (s *Store) runAlertDelivery(ctx context.Context, client *http.Client) {
 
 func (s *Store) sendAlertJob(ctx context.Context, client *http.Client, j alertJob) {
 	result := alerts.SendResult{Detail: "渠道凭证不可用，请重新填写"}
-	if j.attempt > 5 {
+	if j.attempt > maxAlertAttempts {
 		result.Detail = "已达到投递尝试上限"
 	} else if j.secret != "" {
 		work, stop := context.WithTimeout(ctx, 12*time.Second)

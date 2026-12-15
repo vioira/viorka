@@ -86,7 +86,7 @@ viorka-agent (节点守护进程)
 
 | 维度 | 权威来源 | 当前值 |
 | --- | --- | --- |
-| Panel 产品版本 | `internal/httpapi/router.go`（同步 `web/package.json`、`api/openapi/openapi.yaml`） | `0.2.0` |
+| Panel 产品版本 | [`internal/httpapi/router.go`](../internal/httpapi/router.go) 的 `Version` 常量 | 以源码为准，运行 `python3 scripts/release.py --check-version` 核对 Web 与 OpenAPI |
 | REST API 基线 | `internal/httpapi/` | `/api/v1` |
 | Agent Envelope 版本 | `api/agent/v1/envelope.schema.json` | `1.0` |
 | 引擎托管能力 | `protocol/v1/engine.go` | `engine.manage.v9` |

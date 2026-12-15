@@ -1,26 +1,33 @@
-import { useState } from 'react';
-import { type AlertChannel, channelLabels } from '@/api/alerts';
+import { useRef, useState } from 'react';
+import { type AlertChannel, type AlertDeliveryQueue, channelLabels } from '@/api/alerts';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import { Select } from '@/components/arc/select/select';
+import ChannelQueue from './ChannelQueue';
+
 export default function ChannelEditor({
   initial,
   hasSecret,
+  queue,
   pending,
   cancel,
   save,
 }: {
   initial: AlertChannel;
   hasSecret: boolean;
+  queue?: AlertDeliveryQueue;
   pending: boolean;
   cancel: () => void;
-  save: (v: AlertChannel, secret: string) => void;
+  save: (v: AlertChannel, secret: string, count: number) => Promise<number | undefined>;
 }) {
   const [v, set] = useState(initial);
   const [secret, setSecret] = useState('');
   const [hookURL, setHookURL] = useState('');
+  const [confirmCount, setConfirmCount] = useState<number | null>(null);
+  const submitButton = useRef<HTMLButtonElement>(null);
   const smtp = v.kind === 'smtp';
   const webhook = v.kind === 'webhook';
   const tg = v.kind === 'telegram';
@@ -38,12 +45,20 @@ export default function ChannelEditor({
     v.proxy !== initial.proxy ||
     v.topic_id !== initial.topic_id ||
     (smtp && needsSecret) ||
-    (!tg && !smtp && Boolean(secret));
+    (!v.target && Boolean(secret));
+  async function submit(count: number) {
+    const credential = webhook && secret ? JSON.stringify({ url: hookURL, key: secret }) : secret;
+    // Only a save can compare a write-only Bark key. An unchanged key commits
+    // with zero cancellations. A changed key requires review before committing.
+    const review = await save(v, credential, count);
+    setConfirmCount(review ?? null);
+  }
   return (
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        save(v, webhook && secret ? JSON.stringify({ url: hookURL, key: secret }) : secret);
+        if (targetChanged && queue?.pending) setConfirmCount(queue.pending);
+        else void submit(0);
       }}
     >
       <fieldset disabled={pending} className="space-y-4">
@@ -172,15 +187,18 @@ export default function ChannelEditor({
           checked={!!v.system_events}
           onCheckedChange={(value) => set({ ...v, system_events: value === true })}
         />
-        {hasSecret && targetChanged && (
+        {queue && (
+          <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2 border-y border-border py-3 tabular-nums">
+            <ChannelQueue queue={queue} />
+          </dl>
+        )}
+        {hasSecret && v.kind === 'bark' && initial.kind === 'bark' && (
           <p className="text-text-secondary">
-            {v.kind === 'bark'
-              ? '更换服务地址或设备 Key 会取消该渠道待发和重试中的通知。'
-              : '更改投递目标会取消该渠道排队中的通知。'}
+            更换服务地址或设备 Key 会取消待发和重试通知。地址不变时，留空或重填原 Key 可保留队列。
           </p>
         )}
         <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending}>
+          <Button ref={submitButton} type="submit" loading={pending}>
             保存渠道
           </Button>
           <Button type="button" variant="secondary" onClick={cancel}>
@@ -188,6 +206,45 @@ export default function ChannelEditor({
           </Button>
         </div>
       </fieldset>
+      <Dialog
+        open={confirmCount !== null}
+        onOpenChange={(open) => {
+          if (!open && !pending) setConfirmCount(null);
+        }}
+      >
+        <DialogContent
+          title="更换投递目标"
+          description={`保存后将取消“${initial.name}”的 ${confirmCount ?? 0} 条待发通知，已发出的请求无法撤回。`}
+          onCloseAutoFocus={(event) => {
+            if (submitButton.current?.isConnected) {
+              event.preventDefault();
+              submitButton.current.focus();
+            }
+          }}
+          footer={
+            <>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={pending}
+                onClick={() => setConfirmCount(null)}
+              >
+                返回编辑
+              </Button>
+              <Button
+                type="button"
+                variant="danger"
+                loading={pending}
+                onClick={() => {
+                  if (confirmCount !== null) void submit(confirmCount);
+                }}
+              >
+                保存并取消通知
+              </Button>
+            </>
+          }
+        />
+      </Dialog>
     </form>
   );
 }

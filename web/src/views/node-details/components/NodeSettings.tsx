@@ -11,6 +11,7 @@ import {
   type TelemetrySettingsStatus,
   telemetrySettingsState,
 } from '@/api/telemetry-settings';
+import { useAlertSampling } from '@/components/alert-sampling';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
@@ -162,7 +163,9 @@ export default function NodeSettings({
     log_level: 'warn',
   });
   const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
+  const sampling = useAlertSampling(session.csrf_token);
+  const [submitting, setSaving] = useState(false);
+  const saving = submitting || sampling.checking;
 
   const request = useRef<AbortController | null>(null);
   const write = useRef<AbortController | null>(null);
@@ -386,8 +389,13 @@ export default function NodeSettings({
     return next;
   }
 
-  async function save() {
-    if (!admin || busy.current || (!kindDraft && !domainDraft && !billingDraft && !telemetryDirty))
+  async function save(reviewed = false) {
+    if (
+      !admin ||
+      busy.current ||
+      sampling.checking ||
+      (!kindDraft && !domainDraft && !billingDraft && !telemetryDirty)
+    )
       return;
     let billing: BillingUpdate | undefined;
     try {
@@ -404,6 +412,19 @@ export default function NodeSettings({
     }
     const next = telemetryDirty && desired ? telemetryUpdate(desired) : undefined;
     if (telemetryDirty && !next) return;
+    if (
+      !reviewed &&
+      next &&
+      desired &&
+      timingFields.some(({ key }) => next[key] !== desired[key])
+    ) {
+      const { collection_seconds, http_report_seconds, wss_report_seconds } = next;
+      sampling.check(
+        { node: { id, collection_seconds, http_report_seconds, wss_report_seconds } },
+        () => void save(true),
+      );
+      return;
+    }
     busy.current = true;
     setSaving(true);
     if (next) {
@@ -575,6 +596,7 @@ export default function NodeSettings({
   return (
     <div className="grid min-w-0 grid-cols-1 items-start gap-6 md:grid-cols-[200px_minmax(0,1fr)]">
       {active && dirtySections.length > 0 && <DraftLeaveGuard onDiscard={discard} />}
+      {sampling.dialog}
       {/* Sub-navigation: Horizontal pills on mobile, Sticky vertical rail on desktop */}
       <aside
         aria-label="设置分类"

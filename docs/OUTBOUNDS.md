@@ -24,6 +24,7 @@ Viorka 支持集中管理共享出口配置，并在 `sing-box` 托管引擎中�
 ### 管理接口与并发安全
 
 - `GET /api/v1/outbounds`（viewer+）、`POST /api/v1/outbounds`、`PUT/DELETE /api/v1/outbounds/{id}`、`POST /api/v1/outbounds/{id}/copy`、`POST /api/v1/outbounds/{id}/preview`（operator+）。
+- 列表和浏览器 WS 的 `listOutbounds` 支持组合筛选。`q`（最多 256 个 UTF-8 字节）仅按名称、服务器地址与端口、协议标签做不区分大小写的子串匹配。`protocol` 可选 `vless`、`socks`、`http`、`shadowsocks`。筛选时服务端逐条解密，凭据不参与匹配。按 ID 升序分页，`total` 为匹配总数，节点引用数只统计当前页的出口。
 - 更新已有出口须先调用 `preview`，再提交预览返回的 `confirmation` 与当前版本。服务端复核影响范围及操作人对全部关联节点的管理权限。
 - 删除时提交当前版本。草稿、在途操作或最后一次成功应用的配置仍引用该出口时，服务端返回 `409`。解除引用并应用相关配置后可重试删除。
 

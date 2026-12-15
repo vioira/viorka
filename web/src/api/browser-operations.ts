@@ -1,5 +1,6 @@
 // Explicit browser WS operation names share the REST operation IDs.
 const operations: [string, RegExp, string][] = [
+  ['POST', /^\/settings\/notifications\/sampling$/, 'checkAlertSampling'],
   ['GET', /^\/settings\/cleanup\/(tasks|audit-logs)$/, 'getCleanupPolicy'],
   ['PUT', /^\/settings\/cleanup\/(tasks|audit-logs)$/, 'saveCleanupPolicy'],
   ['POST', /^\/settings\/cleanup\/(tasks|audit-logs)\/preview$/, 'previewCleanupPolicy'],
@@ -14,6 +15,7 @@ const operations: [string, RegExp, string][] = [
   ['DELETE', /^\/node-registration-tokens\/([^/]+)$/, 'revokeRegistrationToken'],
   ['GET', /^\/node-registration-tokens\/([^/]+)\/nodes$/, 'listRegistrationRecords'],
   ['GET', /^\/nodes\/([^/]+)$/, 'getNode'],
+  ['GET', /^\/node-options$/, 'listNodeOptions'],
   ['DELETE', /^\/nodes\/([^/]+)$/, 'deleteNode'],
   ['POST', /^\/nodes\/batch-delete$/, 'batchDeleteNodes'],
   ['POST', /^\/nodes\/([^/]+)\/revoke$/, 'revokeNode'],

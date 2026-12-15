@@ -54,6 +54,16 @@ type NodeState struct {
 	ID, State string
 }
 
+type NodeOption struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+type NodeOptions struct {
+	Items []NodeOption `json:"items"`
+	Total int          `json:"total"`
+}
+
 type Repository interface {
 	OverviewLiveNodes(context.Context, int, string) ([]OverviewLiveNode, error)
 	MetricNodeStates(context.Context, []string) ([]NodeState, error)
@@ -61,6 +71,7 @@ type Repository interface {
 	SaveNodeBilling(context.Context, string, string, BillingUpdate) (Billing, error)
 	RenameNode(context.Context, string, string, string, string) error
 	Nodes(context.Context, int, int) ([]Node, int, error)
+	NodeOptions(context.Context, string, int, int) (NodeOptions, error)
 	EngineSummaries(context.Context, string, []string) (map[string][]EngineSummary, error)
 	Node(context.Context, string) (Node, error)
 	DeleteNode(context.Context, string, string) error

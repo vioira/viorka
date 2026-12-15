@@ -8,6 +8,9 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"slices"
+	"strings"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/realtime"
@@ -42,8 +45,9 @@ func redactOutbound(o proxy.Outbound) proxy.Outbound {
 	o.Config.Uuid = ""
 	return o
 }
-func (s *Store) Outbounds(ctx context.Context, actor string, offset, limit int) ([]proxy.Outbound, int, error) {
-	if limit < 1 || limit > 100 || offset < 0 {
+func (s *Store) Outbounds(ctx context.Context, actor string, q proxy.OutboundListQuery) ([]proxy.Outbound, int, error) {
+	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || !validSubscriptionSearch(q.Search) ||
+		!slices.Contains([]string{"", "vless", "socks", "http", "shadowsocks"}, q.Protocol) {
 		return nil, 0, proxy.ErrInvalid
 	}
 	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -54,18 +58,21 @@ func (s *Store) Outbounds(ctx context.Context, actor string, offset, limit int) 
 	if err = presetAccess(ctx, tx, actor, false); err != nil {
 		return nil, 0, err
 	}
+	// Protocol and endpoint are encrypted. Stream matches in ID order without
+	// retaining credentials or adding plaintext fields to the database.
+	search := strings.ToLower(strings.TrimSpace(q.Search))
+	filtered := search != "" || q.Protocol != ""
+	query := `SELECT id,version,config_encrypted FROM outbound_configs ORDER BY id`
+	var args []any
 	var total int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM outbound_configs`).Scan(&total); err != nil {
-		return nil, 0, err
+	if !filtered {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM outbound_configs`).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		query += " LIMIT ? OFFSET ?"
+		args = []any{q.Limit, q.Offset}
 	}
-	rows, err := tx.QueryContext(ctx, `WITH page AS (
-		SELECT id,version,config_encrypted FROM outbound_configs ORDER BY id LIMIT ? OFFSET ?
-	), refs AS (
-		SELECT d.engine_id,r.value AS id FROM engine_drafts d CROSS JOIN json_each(d.routing_json,'$.outbound_ids') r JOIN page p ON p.id=r.value
-		UNION
-		SELECT t.engine_id,r.value AS id FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.routing.outbound_ids') r JOIN page p ON p.id=r.value
-	), counts AS (SELECT id,count(*) AS n FROM refs GROUP BY id)
-	SELECT p.id,p.version,p.config_encrypted,coalesce(c.n,0) FROM page p LEFT JOIN counts c ON c.id=p.id ORDER BY p.id`, limit, offset)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -74,19 +81,69 @@ func (s *Store) Outbounds(ctx context.Context, actor string, offset, limit int) 
 	for rows.Next() {
 		var o proxy.Outbound
 		var encrypted string
-		if err = rows.Scan(&o.ID, &o.Version, &encrypted, &o.References); err != nil {
+		if err = rows.Scan(&o.ID, &o.Version, &encrypted); err != nil {
 			return nil, 0, err
 		}
 		o, err = s.decryptOutbound(o, encrypted)
 		if err != nil {
 			return nil, 0, err
 		}
-		result = append(result, redactOutbound(o))
+		o = redactOutbound(o)
+		if filtered {
+			if q.Protocol != "" && o.Config.Type != q.Protocol ||
+				search != "" && !strings.Contains(strings.ToLower(o.Config.SearchText()), search) {
+				continue
+			}
+			total++
+			if total <= q.Offset || len(result) == q.Limit {
+				continue
+			}
+		}
+		result = append(result, o)
 	}
 	if err = rows.Err(); err != nil {
 		return nil, 0, err
 	}
+	if err := countOutboundReferences(ctx, tx, result); err != nil {
+		return nil, 0, err
+	}
 	return result, total, tx.Commit()
+}
+
+func countOutboundReferences(ctx context.Context, tx *sql.Tx, items []proxy.Outbound) error {
+	if len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, len(items))
+	byID := make(map[string]*proxy.Outbound, len(items))
+	for i := range items {
+		ids[i] = items[i].ID
+		byID[ids[i]] = &items[i]
+	}
+	page, err := json.Marshal(ids)
+	if err != nil {
+		return err
+	}
+	rows, err := tx.QueryContext(ctx, `WITH page AS (
+		SELECT value AS id FROM json_each(?)
+	), refs AS (
+		SELECT d.engine_id,r.value AS id FROM engine_drafts d CROSS JOIN json_each(d.routing_json,'$.outbound_ids') r JOIN page p ON p.id=r.value
+		UNION
+		SELECT t.engine_id,r.value AS id FROM engine_targets t CROSS JOIN json_each(t.public_snapshot,'$.routing.outbound_ids') r JOIN page p ON p.id=r.value
+	) SELECT id,count(*) FROM refs GROUP BY id`, string(page))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var count int
+		if err := rows.Scan(&id, &count); err != nil {
+			return err
+		}
+		byID[id].References = count
+	}
+	return rows.Err()
 }
 
 type outboundQuery interface {

@@ -206,6 +206,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "assignNodeCategories":
 		errors = append(errors, 404, 409)
 		op.Description += "Revision-checked batch assignment; request body limit is 32 KiB."
+	case "checkAlertSampling":
+		errors = append(errors, 404)
+		op.Description += "Read-only advisory. Provide exactly one rule draft (all nodes, specified nodes or categories) or node timing draft (enabled matching rules). Returns windows no longer than the ordinary sampling interval or the longest expected probe snapshot gap. Request body limit is 64 KiB."
 	case "getAlertRuleStatus":
 		errors = append(errors, 400, 404)
 		op.Description += "Returns matching nodes in ID order."
@@ -215,7 +218,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400)
 	case "saveAlertSettings":
 		errors = append(errors, 409)
-		op.Description += "Revision-checked configuration replacement. Request body limit is 512 KiB. Credentials are write-only."
+		op.Description += "Revision-checked configuration replacement. Request body limit is 512 KiB. Credentials are write-only. If supplied, expected_cancellations checks reviewed channel counts in the same transaction. A mismatch returns 409 alert_queue_changed."
 	case "testAlertChannel":
 		errors = append(errors, 404, 409)
 		op.Description += "Queues a test notification for the saved channel."
@@ -331,9 +334,18 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Description += " Empty REALITY short_ids generates and persists two distinct 16-character hexadecimal IDs; supplied IDs are preserved."
 		}
 		if id == "listProtocolPresets" {
-
+			op.Parameters = append(op.Parameters,
+				&huma.Param{Name: "q", In: "query", Schema: &huma.Schema{Type: "string"}, Description: "Case-insensitive substring of the displayed name, protocol, port, parameter summary, transport, security or fingerprint. Up to 256 UTF-8 bytes."},
+				&huma.Param{Name: "compat", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"referenceable", "archived"}}})
 			op.Description += " Ordered by ID ascending. Unknown/repeated query parameters are rejected."
 		}
+
+	case "listOutbounds":
+		errors = append(errors, 400)
+		op.Parameters = append(op.Parameters,
+			&huma.Param{Name: "q", In: "query", Schema: &huma.Schema{Type: "string"}, Description: "Case-insensitive substring of the name, server:port or displayed protocol. Up to 256 UTF-8 bytes. Credentials are never searched."},
+			&huma.Param{Name: "protocol", In: "query", Schema: &huma.Schema{Type: "string", Enum: []any{"vless", "socks", "http", "shadowsocks"}}})
+		op.Description += " Ordered by ID ascending. Unknown/repeated query parameters are rejected."
 
 	case "nodeEngineCatalog", "refreshNodeEngineCatalog":
 		errors = append(errors, 404, 503)
@@ -514,6 +526,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			&huma.Param{Name: "since", In: "query", Description: "Inclusive RFC3339 lower bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "until", In: "query", Description: "Inclusive RFC3339 upper bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
 		op.Description += "Newest first by created_at and ID descending. System records have no actor_id. Does not expose summary_json."
+	case "listNodeOptions":
+		errors = append(errors, 400)
+		length := 256
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "q", In: "query", Description: "Literal substring of a node name or ID, up to 256 UTF-8 bytes without control characters.", Schema: &huma.Schema{Type: "string", MaxLength: &length}})
+		op.Description += "Returns only node IDs and names, ordered by ID."
 	case "listNodes", "listUsers", "listNodeTasks":
 		if id == "listNodes" {
 			// Huma cannot infer nullable object references from Go pointers.
@@ -545,9 +562,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		defaultSize, maxSize = 20, 100
 	case "listPortAllocations", "listAvailablePorts":
 		defaultSize, maxSize = 100, 100
-	case "listProxyServices", "listRelays", "listRelayEngines", "getAlertRuleStatus", "listTemplateAffectedSubscriptions":
+	case "listProxyServices", "listRelays", "listRelayEngines", "getAlertRuleStatus", "checkAlertSampling", "listTemplateAffectedSubscriptions":
 		maxSize = 50
-	case "listRelayLandings", "listMemberServiceCandidates", "listSubscriptionRecoveries":
+	case "listNodeOptions", "listRelayLandings", "listMemberServiceCandidates", "listSubscriptionRecoveries":
 		defaultSize, maxSize = 20, 20
 	}
 	if maxSize > 0 {
@@ -567,6 +584,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 
 func operationSummary(id string) string {
 	return map[string]string{
+		"checkAlertSampling":       "Preview alert window sampling risks",
 		"revokeCertificateVersion": "Permanently revoke one certificate version for Panel distribution", "triggerCertificateScan": "Trigger a directory scan from a renewal hook", "renamePasskey": "Rename an owned passkey", "listCertificates": "List certificate metadata", "getCertificate": "Read certificate versions and scoped deployments", "createCertificate": "Import a certificate and private key", "previewCertificateVersion": "Validate a certificate version and its impact", "uploadCertificateVersion": "Save a confirmed certificate version", "deleteCertificate": "Delete an unused certificate", "setCertificateGrants": "Replace certificate node grants", "deployCertificate": "Select a certificate deployment target", "reconcileCertificateNode": "Request node certificate reconciliation", "getCertificateScanner": "Read certificate scanner settings and history", "updateCertificateScanner": "Set daily certificate scan schedule", "runCertificateScan": "Scan the certificate import directory",
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
 		"checkRealityTarget":              "Check a REALITY TLS handshake target",
@@ -595,7 +613,8 @@ func operationSummary(id string) string {
 		"listTemplateAffectedSubscriptions": "List subscriptions affected by a template", "compareSubscriptionTemplate": "Compare redacted template output", "listSubscriptionTemplateHistory": "List previous template versions", "getSubscriptionTemplateVersion": "Read a previous template version", "restoreSubscriptionTemplateVersion": "Restore a previous template version",
 		"listMemberServiceCandidates": "List selectable published services and shared-service drafts", "getMemberSubscriptionLink": "Read the active subscription link", "updateMemberSubscription": "Update personal subscription", "rotateMemberSubscription": "Rotate subscription link", "revokeMemberSubscription": "Revoke subscription link", "deleteMemberSubscription": "Delete personal subscription", "listMemberSubscriptionAccess": "List recent subscription accesses", "clearMemberSubscriptionAccess": "Clear recent subscription accesses", "downloadSubscription": "Download client configuration",
 		"rotateMemberGrant": "Rotate one member credential for a shared service", "revokeRecoveryOrphanUser": "Request revocation of one node-only identity", "listSubscriptionRecoveries": "List engines requiring restore verification", "getSubscriptionRecovery": "Get restore verification state", "checkSubscriptionRecovery": "Submit read-only restore verification", "adoptSubscriptionRecovery": "Adopt confirmed node configuration", "confirmSubscriptionEndpoint": "Confirm a restored public endpoint",
-		"listTasks": "List instance tasks", "taskSummary": "Get task center summary",
+		"listNodeOptions": "List node names and IDs for selection",
+		"listTasks":       "List instance tasks", "taskSummary": "Get task center summary",
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
 		"accessOptions": "Get first-visit verification options", "verifyAccess": "Verify first visit", "getTurnstileSettings": "Get Turnstile settings", "saveTurnstileSettings": "Save Turnstile settings",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",

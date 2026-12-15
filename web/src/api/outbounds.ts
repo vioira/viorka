@@ -90,9 +90,14 @@ export const newOutbound = (): OutboundConfig => ({
   flow: 'xtls-rprx-vision',
   fingerprint: 'chrome',
 });
-export const listOutbounds = (pageIndex = 1, signal?: AbortSignal, pageSize = 100) =>
+export const listOutbounds = (
+  pageIndex = 1,
+  signal?: AbortSignal,
+  pageSize = 100,
+  filters: { q?: string; protocol?: OutboundConfig['type'] } = {},
+) =>
   apiRequest<{ items: Outbound[]; total: number }>('/outbounds', {
-    query: { pageIndex, pageSize },
+    query: { pageIndex, pageSize, ...filters },
     signal,
   });
 export async function allOutbounds(signal?: AbortSignal) {

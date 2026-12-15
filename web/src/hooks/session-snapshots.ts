@@ -94,6 +94,7 @@ export class SessionSnapshots {
   }
 
   afterWrite = (path: string) => {
+    if (path === '/settings/notifications/sampling') return;
     if (/^\/auth\/logout/.test(path)) return this.clear('denied');
     if (/^\/(users|auth|backups\/restore)(\/|$)|\/engine-access(\/|$)/.test(path))
       return this.clear('reset');

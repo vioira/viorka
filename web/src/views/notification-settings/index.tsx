@@ -12,6 +12,8 @@ import {
   saveAlertSettings,
   testAlertChannel,
 } from '@/api/alerts';
+import { ApiError } from '@/api/client';
+import { useAlertSampling } from '@/components/alert-sampling';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
@@ -48,6 +50,12 @@ const areas = {
   templates: '消息模板',
 };
 const objects = { silences: '静默窗口', rules: '规则', channels: '渠道', templates: '模板' };
+const deliveryEvents = [
+  'alert.delivery',
+  'certificate.updated',
+  'certificate.alerts.updated',
+  'certificate.scan.completed',
+] as const;
 function replace<T extends { id: string }>(items: T[], value: T) {
   return items.some((x) => x.id === value.id)
     ? items.map((x) => (x.id === value.id ? value : x))
@@ -70,10 +78,18 @@ function NotificationWorkspace({ token }: { token: string }) {
   ]);
   const [edit, open] = useState<Editor | null>(null);
   const [status, inspect] = useState<AlertRule | null>(null);
-  const [remove, confirm] = useState<{ area: Area; id: string; name: string } | null>(null);
+  const [remove, confirm] = useState<{
+    area: Area;
+    id: string;
+    name: string;
+    count?: number;
+  } | null>(null);
   const [zone, setZone] = useState('');
-  const [pending, setPending] = useState(false);
+  const sampling = useAlertSampling(token);
+  const [submitting, setPending] = useState(false);
+  const pending = submitting || sampling.checking;
   const busy = useRef(false);
+  const deliveryGeneration = useRef(0);
   const trigger = useRef<HTMLElement | null>(null);
   function rememberFocus() {
     trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -94,6 +110,7 @@ function NotificationWorkspace({ token }: { token: string }) {
       try {
         const v = await getAlertSettings(signal);
         if (!signal?.aborted) {
+          deliveryGeneration.current++;
           setData(v);
           setZone(v.config.timezone);
         }
@@ -115,21 +132,26 @@ function NotificationWorkspace({ token }: { token: string }) {
     (event) => {
       if (
         event.type === 'ready' ||
-        (event.type === 'change' && event.change.kind === 'alert.delivery')
+        (event.type === 'change' && deliveryEvents.some((kind) => kind === event.change.kind))
       ) {
         setDeliveryChange((n) => n + 1);
       }
     },
-    [{ kind: 'alert.delivery', all: true }],
+    deliveryEvents.map((kind) => ({ kind, all: true })),
   );
   useEffect(() => {
     if (!deliveryChange) return;
     const controller = new AbortController();
     const timer = setTimeout(() => {
+      const generation = deliveryGeneration.current;
       void getAlertSettings(controller.signal)
         .then((next) => {
-          if (!controller.signal.aborted)
-            setData((old) => (old ? { ...old, delivery: next.delivery } : old));
+          if (!controller.signal.aborted && generation === deliveryGeneration.current)
+            setData((old) =>
+              old?.config.revision === next.config.revision
+                ? { ...old, delivery: next.delivery, queues: next.queues }
+                : old,
+            );
         })
         .catch((e: Error) => {
           if (!controller.signal.aborted) error(e.message);
@@ -140,12 +162,22 @@ function NotificationWorkspace({ token }: { token: string }) {
       controller.abort();
     };
   }, [deliveryChange, error]);
-  async function save(c: AlertConfig, secrets?: Record<string, string>) {
+  async function save(
+    c: AlertConfig,
+    secrets?: Record<string, string>,
+    review?: { id: string; count: number },
+  ) {
     if (busy.current) return;
     busy.current = true;
     setPending(true);
     try {
-      const next = await saveAlertSettings(token, c, secrets);
+      const next = await saveAlertSettings(
+        token,
+        c,
+        secrets,
+        review && { [review.id]: review.count },
+      );
+      deliveryGeneration.current++;
       setData(next);
       setZone(next.config.timezone);
       open(null);
@@ -153,6 +185,23 @@ function NotificationWorkspace({ token }: { token: string }) {
       setZoneOpen(false);
       success('通知设置已保存。');
     } catch (e) {
+      if (review && e instanceof ApiError && e.code === 'alert_queue_changed') {
+        try {
+          const next = await getAlertSettings();
+          if (next.config.revision !== c.revision) {
+            error('通知设置已变化，请刷新后重新编辑。');
+            return;
+          }
+          deliveryGeneration.current++;
+          setData(next);
+          const count = next.queues[review.id]?.pending;
+          if (remove?.area === 'channels') confirm({ ...remove, count });
+          else if (count) return count;
+        } catch (refreshError) {
+          error((refreshError as Error).message);
+          return;
+        }
+      }
       error((e as Error).message);
     } finally {
       busy.current = false;
@@ -180,6 +229,13 @@ function NotificationWorkspace({ token }: { token: string }) {
     edit?.kind === 'templates'
       ? edit.value
       : (c?.templates.find((t) => t.id === templateId) ?? c?.templates[0]);
+  function saveRule(r: AlertRule) {
+    if (!c || disabled) return;
+    const commit = () => void save({ ...c, rules: replace(c.rules, r) });
+    const { metric, window_minutes, nodes, categories } = r;
+    if (!r.enabled || metric === 'offline' || metric === 'monthly') return commit();
+    sampling.check({ rule: { metric, window_minutes, nodes, categories } }, commit);
+  }
   function create() {
     if (!c) return;
     rememberFocus();
@@ -288,7 +344,7 @@ function NotificationWorkspace({ token }: { token: string }) {
               <RuleList
                 config={c}
                 disabled={disabled}
-                onToggle={(r) => void save({ ...c, rules: replace(c.rules, r) })}
+                onToggle={saveRule}
                 onStatus={(r) => {
                   rememberFocus();
                   inspect(r);
@@ -361,7 +417,9 @@ function NotificationWorkspace({ token }: { token: string }) {
                   rememberFocus();
                   open({ kind: 'channels', value });
                 }}
-                onDelete={({ id, name }) => confirm({ area: 'channels', id, name })}
+                onDelete={({ id, name }) =>
+                  confirm({ area: 'channels', id, name, count: data.queues[id]?.pending })
+                }
               />
             </TabsContent>
             <TabsContent value="templates">
@@ -479,7 +537,7 @@ function NotificationWorkspace({ token }: { token: string }) {
               config={c}
               pending={pending}
               cancel={() => open(null)}
-              save={(r) => void save({ ...c, rules: replace(c.rules, r) })}
+              save={saveRule}
             />
           )}
           {edit?.kind === 'silences' && c && (
@@ -497,18 +555,21 @@ function NotificationWorkspace({ token }: { token: string }) {
               key={edit.value.id}
               initial={edit.value}
               hasSecret={!!data.credentials[edit.value.id]}
+              queue={data.queues[edit.value.id]}
               pending={pending}
               cancel={() => open(null)}
-              save={(v, secret) =>
-                void save(
+              save={(v, secret, count) =>
+                save(
                   { ...c, channels: replace(c.channels, v) },
                   secret ? { [v.id]: secret } : undefined,
+                  c.channels.some((ch) => ch.id === v.id) ? { id: v.id, count } : undefined,
                 )
               }
             />
           )}
         </DrawerContent>
       </Drawer>
+      {sampling.dialog}
       <Dialog
         open={zoneOpen}
         onOpenChange={(v) => {
@@ -575,7 +636,7 @@ function NotificationWorkspace({ token }: { token: string }) {
       >
         <DialogContent
           title={remove ? `删除${objects[remove.area]}` : '删除'}
-          description={`将删除“${remove?.name ?? ''}”。${remove?.area === 'channels' ? '该渠道尚未发出的通知也会取消。' : remove?.area === 'rules' ? '该规则的专用静默窗口将同时删除。' : '此操作无法撤销。'}`}
+          description={`将删除“${remove?.name ?? ''}”。${remove?.area === 'channels' ? `将取消 ${remove.count ?? 0} 条待发通知，已发出的请求无法撤回。` : remove?.area === 'rules' ? '该规则的专用静默窗口将同时删除。' : '此操作无法撤销。'}`}
           footer={
             <>
               <Button variant="secondary" disabled={pending} onClick={() => confirm(null)}>
@@ -586,13 +647,19 @@ function NotificationWorkspace({ token }: { token: string }) {
                 loading={pending}
                 onClick={() => {
                   if (c && remove)
-                    void save({
-                      ...c,
-                      ...(remove.area === 'rules'
-                        ? { silences: c.silences?.filter((s) => s.rule_id !== remove.id) }
-                        : {}),
-                      [remove.area]: c[remove.area]?.filter((x) => x.id !== remove.id),
-                    });
+                    void save(
+                      {
+                        ...c,
+                        ...(remove.area === 'rules'
+                          ? { silences: c.silences?.filter((s) => s.rule_id !== remove.id) }
+                          : {}),
+                        [remove.area]: c[remove.area]?.filter((x) => x.id !== remove.id),
+                      },
+                      undefined,
+                      remove.area === 'channels'
+                        ? { id: remove.id, count: remove.count ?? 0 }
+                        : undefined,
+                    );
                 }}
               >
                 确认删除

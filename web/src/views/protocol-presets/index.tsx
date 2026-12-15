@@ -1,5 +1,5 @@
 import { Copy, Eye, ListFilter, Pencil, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
@@ -39,12 +39,15 @@ export default function ProtocolPresetsPage() {
   const { toast, dismiss } = useToastStack();
   const canManage = session.user.role !== 'viewer';
 
-  const [query, setQuery] = useDebouncedSearchParam('q', 200);
-  const [compat, setCompat] = useQueryChoice<CompatibilityFilter>('compat', 'all', [
-    'all',
-    'referenceable',
-    'archived',
+  const [query, setQuery, urlQuery, discardDraft] = useDebouncedSearchParam('q', 200, [
+    'pageIndex',
   ]);
+  const [compat, setCompat] = useQueryChoice<CompatibilityFilter>(
+    'compat',
+    'all',
+    ['all', 'referenceable', 'archived'],
+    ['pageIndex'],
+  );
   const [inspecting, setInspecting] = useState<ProtocolPreset | null>(null);
 
   const [action, setAction] = useState<{ kind: 'copy' | 'delete'; preset: ProtocolPreset } | null>(
@@ -55,7 +58,21 @@ export default function ProtocolPresetsPage() {
   const focusRef = useRef<HTMLElement | null>(null);
   const urlPage = useUrlPage(50);
 
-  const list = useSnapshotPage(useSessionSnapshots().presets, '', urlPage, listProtocolPresets);
+  const search = urlQuery.trim();
+  const fetchPage = useCallback(
+    (index: number, signal: AbortSignal, size: number) =>
+      listProtocolPresets(index, signal, size, {
+        q: search || undefined,
+        compat: compat === 'all' ? undefined : compat,
+      }),
+    [search, compat],
+  );
+  const list = useSnapshotPage(
+    useSessionSnapshots().presets,
+    JSON.stringify([search, compat]),
+    urlPage,
+    fetchPage,
+  );
   const { loading, refresh: load, current } = list;
   const items = list.data?.items ?? null;
   useEffect(() => {
@@ -76,7 +93,7 @@ export default function ProtocolPresetsPage() {
     else dismiss('presets-load');
   }, [list.error, load, toast, dismiss]);
 
-  const allRows = useMemo(
+  const rows = useMemo(
     () =>
       (items ?? []).map((preset, index) => {
         const c = preset.config;
@@ -117,26 +134,7 @@ export default function ProtocolPresetsPage() {
     [items, current],
   );
 
-  const search = query.trim().toLocaleLowerCase();
-  const rows = useMemo(
-    () =>
-      allRows.filter((row) => {
-        if (compat === 'referenceable' && !row.preset.referenceable) return false;
-        if (compat === 'archived' && row.preset.referenceable) return false;
-        if (
-          search &&
-          !`${row.name} ${protocolLabel(row.preset.config.protocol)} ${row.port} ${row.subtitle} ${row.transport} ${row.security} ${row.fingerprint}`
-            .toLocaleLowerCase()
-            .includes(search)
-        ) {
-          return false;
-        }
-        return true;
-      }),
-    [allRows, compat, search],
-  );
-
-  const hasFilter = Boolean(query) || compat !== 'all';
+  const hasFilter = Boolean(search) || compat !== 'all';
 
   async function applyAction() {
     if (!action || saving) return;
@@ -177,9 +175,9 @@ export default function ProtocolPresetsPage() {
           <div className="w-full min-w-0 sm:max-w-72 sm:flex-[1_1_14rem]">
             <FilterSearch
               hideLabel
-              label="搜索本页协议配置"
-              placeholder="本页名称、协议、端口或参数"
-              compactPlaceholder="本页名称、协议或端口"
+              label="搜索协议配置"
+              placeholder="名称、协议、端口或参数"
+              compactPlaceholder="名称、协议或端口"
               value={query}
               onValueChange={setQuery}
             />
@@ -222,16 +220,14 @@ export default function ProtocolPresetsPage() {
               headingLevel={3}
               compact
               variant={hasFilter ? 'no-results' : 'empty'}
-              title={
-                items.length || list.hasPrevious ? '本页没有匹配的协议配置' : '尚未添加协议配置'
-              }
+              title={hasFilter ? '没有匹配的协议配置' : '尚未添加协议配置'}
               action={
                 hasFilter ? (
                   <Button
                     variant="secondary"
                     onClick={() => {
-                      setQuery('');
-                      setCompat('all');
+                      discardDraft();
+                      urlPage.write(1, urlPage.pageSize, { q: null, compat: null });
                     }}
                   >
                     <ListFilter size={16} strokeWidth={1.75} aria-hidden="true" />

@@ -76,6 +76,47 @@ func (s *Store) Nodes(ctx context.Context, limit, offset int) ([]inventory.Node,
 	return items, total, s.loadNodeCategories(ctx, items)
 }
 
+// NodeOptions uses the same viewer scope and ordering as Nodes, without loading
+// inventory, engine access, categories or telemetry for a picker.
+func (s *Store) NodeOptions(ctx context.Context, query string, limit, offset int) (inventory.NodeOptions, error) {
+	page := inventory.NodeOptions{Items: []inventory.NodeOption{}}
+	if !validSubscriptionSearch(query) || limit < 1 || limit > 20 || offset < 0 {
+		return page, auth.ErrInvalid
+	}
+	from := " FROM nodes"
+	var args []any
+	if query = strings.TrimSpace(query); query != "" {
+		// Let the database fold both sides. SQLite lower() only folds ASCII.
+		term := "%" + strings.NewReplacer("!", "!!", "%", "!%", "_", "!_").Replace(query) + "%"
+		from += " WHERE lower(id) LIKE lower(?) ESCAPE '!' OR lower(name) LIKE lower(?) ESCAPE '!'"
+		args = []any{term, term}
+	}
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return page, err
+	}
+	defer tx.Rollback()
+	if err = tx.QueryRowContext(ctx, "SELECT count(*)"+from, args...).Scan(&page.Total); err != nil {
+		return page, err
+	}
+	rows, err := tx.QueryContext(ctx, "SELECT id,name"+from+" ORDER BY id LIMIT ? OFFSET ?", append(args, limit, offset)...)
+	if err != nil {
+		return page, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var item inventory.NodeOption
+		if err = rows.Scan(&item.ID, &item.Name); err != nil {
+			return page, err
+		}
+		page.Items = append(page.Items, item)
+	}
+	if err = rows.Err(); err != nil {
+		return page, err
+	}
+	return page, tx.Commit()
+}
+
 // MetricNodeStates selects management state for the nodes visible to the client.
 func (s *Store) MetricNodeStates(ctx context.Context, ids []string) ([]inventory.NodeState, error) {
 	if len(ids) == 0 {

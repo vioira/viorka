@@ -14,7 +14,7 @@ type CopyPresetRequest struct {
 type presetRepository interface {
 	CopyProtocolPreset(context.Context, string, string, string) (proxy.Preset, error)
 	DeleteProtocolPreset(context.Context, string, string) error
-	ProtocolPresets(context.Context, string, int, int) ([]proxy.Preset, int, error)
+	ProtocolPresets(context.Context, string, proxy.PresetListQuery) ([]proxy.Preset, int, error)
 	CreateProtocolPreset(context.Context, string, proxy.PresetConfig) (proxy.Preset, error)
 	ProtocolPreset(context.Context, string, string) (proxy.PresetDetail, error)
 	PreviewProtocolPreset(context.Context, string, string, proxy.PresetEdit) (proxy.PresetPreview, error)
@@ -103,7 +103,7 @@ func (a *api) registerProtocolPresets(routes routeRegistry) {
 		writeJSON(w, 200, p)
 	}))
 	routes.handle("GET /api/v1/protocol-presets", "listProtocolPresets", "viewer", 200, nil, ProtocolPresetsResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit, offset, err := listPage(r, 50, 100)
+		limit, offset, err := listPage(r, 50, 100, "q", "compat")
 		if err != nil {
 			problem(w, err)
 			return
@@ -113,7 +113,14 @@ func (a *api) registerProtocolPresets(routes routeRegistry) {
 			presetProblem(w, proxy.ErrUnavailable)
 			return
 		}
-		items, total, err := repo.ProtocolPresets(r.Context(), s.User.ID, offset, limit)
+		v := r.URL.Query()
+		items, total, err := repo.ProtocolPresets(r.Context(), s.User.ID, proxy.PresetListQuery{
+			Offset: offset, Limit: limit, Search: v.Get("q"), Compat: v.Get("compat"),
+		})
+		if errors.Is(err, proxy.ErrInvalid) {
+			fail(w, 400, "protocol_preset_filter_invalid", "请检查引用状态和搜索内容。搜索内容最多 256 个 UTF-8 字节，不能包含控制字符。")
+			return
+		}
 		if err != nil {
 			presetProblem(w, err)
 			return

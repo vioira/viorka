@@ -216,6 +216,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 		a.Gateway.Serve(w, r, token, node, expires)
 	})
 	routes.handle("GET /api/v1/nodes", "listNodes", "viewer", 200, nil, NodesResponse{}, a.user("viewer", a.nodes))
+	routes.handle("GET /api/v1/node-options", "listNodeOptions", "viewer", 200, nil, inventory.NodeOptions{}, a.user("viewer", a.nodeOptions))
 	routes.handle("PATCH /api/v1/nodes/{id}/settings", "saveNodeSettings", "admin", 200, NodeSettingsRequest{}, inventory.NodeSettingsResult{}, a.user("admin", a.saveNodeSettings))
 	routes.handle("PUT /api/v1/nodes/{id}/billing", "saveNodeBilling", "admin", 200, inventory.BillingUpdate{}, inventory.Billing{}, a.user("admin", a.saveNodeBilling))
 	routes.handle("GET /api/v1/nodes/{id}", "getNode", "viewer", 200, nil, inventory.Node{}, a.user("viewer", a.node))

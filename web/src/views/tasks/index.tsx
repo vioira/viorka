@@ -2,7 +2,6 @@ import { ChevronDown, Eye, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
-import { listAllNodes, type NodeListItem } from '@/api/nodes';
 import { type TaskQueryFilters, taskFilters, taskOperations } from '@/api/tasks';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
@@ -18,6 +17,7 @@ import { useDebouncedSearchParam, useQueryChoice } from '@/hooks/use-query-choic
 import { useUrlPage } from '@/hooks/use-url-page';
 import TaskDetails from './components/TaskDetails';
 import TaskMetrics from './components/TaskMetrics';
+import TaskNodeFilter from './components/TaskNodeFilter';
 import TaskTable from './components/TaskTable';
 import { isTaskID, TASK_WINDOWS, type TaskWindow, useTasks } from './use-tasks';
 
@@ -50,43 +50,6 @@ export default function TasksPage() {
     ['pageIndex'],
   );
   const { toast, dismiss } = useToastStack();
-  const [nodeRevision, setNodeRevision] = useState(0);
-  const [nodes, setNodes] = useState<NodeListItem[] | null>(null);
-
-  useEffect(() => {
-    void nodeRevision;
-    const controller = new AbortController();
-    void listAllNodes(controller.signal, false)
-      .then((items) => {
-        if (controller.signal.aborted) return;
-        setNodes(items);
-        dismiss('task-node-options');
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          toast({
-            id: 'task-node-options',
-            type: 'error',
-            title: '节点筛选项读取失败，请重试。',
-            action: { label: '重试', onClick: () => setNodeRevision((n) => n + 1) },
-          });
-        }
-      });
-    return () => controller.abort();
-  }, [nodeRevision, toast, dismiss]);
-
-  const nodeOptions = useMemo(() => {
-    const list = [{ value: 'all', label: '全部节点' }];
-    const seen = new Set<string>();
-    for (const node of nodes ?? []) {
-      seen.add(node.id);
-      list.push({ value: node.id, label: node.name });
-    }
-    if (urlNode && !seen.has(urlNode)) {
-      list.push({ value: urlNode, label: `节点 ${urlNode}` });
-    }
-    return list;
-  }, [nodes, urlNode]);
 
   const operationOptions = useMemo(
     () => [
@@ -109,18 +72,9 @@ export default function TasksPage() {
 
   const tasks = useTasks(urlState, pageIndex, pageSize, filters, urlWindow);
 
-  function updateQueryParam(key: 'node' | 'op', value: string) {
-    write(1, pageSize, { [key]: value === 'all' ? null : value });
-  }
-
   function handleWindowChange(next: string) {
     const chosen = TASK_WINDOWS.find((item) => item === next) ?? 'all';
     setUrlWindow(chosen);
-  }
-
-  function handleRefresh() {
-    if (nodes === null) setNodeRevision((n) => n + 1);
-    tasks.refresh();
   }
 
   function clearAllFilters() {
@@ -239,7 +193,7 @@ export default function TasksPage() {
               label="刷新任务"
               loading={tasks.loading}
               disabled={tasks.loading}
-              onClick={handleRefresh}
+              onClick={tasks.refresh}
             />
           </div>
         </div>
@@ -259,20 +213,20 @@ export default function TasksPage() {
           >
             {(inDrawer) => (
               <>
-                <Select
-                  label="按节点筛选"
+                <TaskNodeFilter
                   hideLabel={!inDrawer}
-                  disabled={nodes === null}
-                  value={urlNode || 'all'}
-                  options={nodeOptions}
-                  onValueChange={(value) => updateQueryParam('node', value)}
+                  value={urlNode}
+                  name={tasks.page?.items.find((task) => task.node_id === urlNode)?.node_name}
+                  onValueChange={(value) => write(1, pageSize, { node: value || null })}
                 />
                 <Select
                   label="按操作筛选"
                   hideLabel={!inDrawer}
                   value={urlOp || 'all'}
                   options={operationOptions}
-                  onValueChange={(value) => updateQueryParam('op', value)}
+                  onValueChange={(value) =>
+                    write(1, pageSize, { op: value === 'all' ? null : value })
+                  }
                 />
                 <Select
                   label="按时间窗口筛选"

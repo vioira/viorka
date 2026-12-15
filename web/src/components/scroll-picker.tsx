@@ -24,11 +24,13 @@ export function PickerSearch(
   );
 }
 
-// The port and template impact APIs only support numbered pages. A short filtered list keeps
-// the end visible so we keep looking for matches before reporting an empty result.
+// Local searches keep reading pages until a match or the end. For server searches,
+// null means closed and an empty string requests the first unfiltered batch.
 export default function ScrollPicker({
   list,
   label,
+  hideLabel,
+  remoteSearch,
   searchLabel,
   placeholder,
   value,
@@ -37,26 +39,38 @@ export default function ScrollPicker({
 }: {
   list: ScrollProgress & { hasMore: boolean };
   label: string;
+  hideLabel?: boolean;
+  remoteSearch?: { query: string | null; onChange: (query: string | null) => void };
   searchLabel: string;
   placeholder: string;
   value?: string;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; detail?: string }[];
   onValueChange: (value: string) => void;
 }) {
   const id = useId();
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState('');
-  const search = query.trim().toLowerCase();
-  const matches = options.filter((option) => option.label.toLowerCase().includes(search));
+  const [localQuery, setLocalQuery] = useState<string | null>(null);
+  const { query, onChange: setQuery } = remoteSearch ?? {
+    query: localQuery,
+    onChange: setLocalQuery,
+  };
+  const open = query !== null;
+  const search = (query ?? '').trim().toLowerCase();
+  const matches = remoteSearch
+    ? options
+    : options.filter((option) => option.label.toLowerCase().includes(search));
   const selected = options.find((option) => option.value === value);
   const empty = !options.length && !list.hasMore;
   function changeOpen(next: boolean) {
-    setOpen(next);
-    setQuery('');
+    setQuery(next ? '' : null);
   }
   return (
     <div className="grid min-w-0 gap-2">
-      <label htmlFor={id} className="text-(length:--text-sm) font-medium text-text-secondary">
+      <label
+        htmlFor={id}
+        className={
+          hideLabel ? 'sr-only' : 'text-(length:--text-sm) font-medium text-text-secondary'
+        }
+      >
         {label}
       </label>
       <Popover open={open} onOpenChange={changeOpen}>
@@ -65,7 +79,7 @@ export default function ScrollPicker({
             id={id}
             aria-describedby={`${id}-value`}
             type="button"
-            disabled={!open && empty}
+            disabled={!remoteSearch && !open && empty}
             className="flex min-h-(--control-height-md) w-full min-w-0 cursor-pointer items-center justify-between gap-2 rounded-(--radius-control) border border-text-muted bg-(--input-background) px-3 text-left text-(length:--text-sm) hover:bg-surface-muted disabled:cursor-not-allowed disabled:opacity-50"
           >
             <span
@@ -87,7 +101,7 @@ export default function ScrollPicker({
             <PickerSearch
               label={searchLabel}
               placeholder={searchLabel}
-              value={query}
+              value={query ?? ''}
               onValueChange={setQuery}
             />
           </div>
@@ -110,7 +124,14 @@ export default function ScrollPicker({
                   changeOpen(false);
                 }}
               >
-                <span className="min-w-0 wrap-anywhere">{option.label}</span>
+                <span className="min-w-0 wrap-anywhere">
+                  {option.label}
+                  {option.detail && (
+                    <span className="block text-(length:--text-xs) text-text-secondary">
+                      {option.detail}
+                    </span>
+                  )}
+                </span>
                 {option.value === value && (
                   <Check size={16} className="shrink-0 text-accent" aria-hidden="true" />
                 )}

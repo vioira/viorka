@@ -35,6 +35,7 @@ type Store struct {
 	relayProbeCursor         atomic.Pointer[string]
 	alertConfigMu            sync.Mutex
 	alertReadings            alertReadingCache
+	alertSending             sync.Map // Delivery ID -> attempt for each active worker (at most four).
 
 	readPool, historyPool *sql.DB
 	db                    *sql.DB

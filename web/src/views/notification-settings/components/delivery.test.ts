@@ -12,6 +12,7 @@ const sample: AlertSettings = {
   },
   credentials: { a: true, b: true },
   delivery: {},
+  queues: { a: { pending: 0 }, b: { pending: 0 } },
 };
 const accepted = { state: 'accepted', at: '2026-11-23T01:00:00Z', detail: '' };
 describe('通知渠道概览', () => {
@@ -25,5 +26,16 @@ describe('通知渠道概览', () => {
       delivery: { b: { ...accepted, state: 'failed', at: '2026-11-23T00:50:00Z' }, a: accepted },
     });
     expect(result).toBe('投递失败');
+  });
+  it('队首重试不受后续消息入队或上次已接受影响', () => {
+    const data = { ...sample, delivery: { a: accepted, b: accepted } };
+    expect(channelSummary({ ...data, queues: { a: { pending: 1 } } })).toBe('等待投递');
+    expect(
+      channelSummary({
+        ...data,
+        delivery: { ...data.delivery, a: { ...accepted, state: 'queued' } },
+        queues: { a: { pending: 2, next_retry_at: accepted.at } },
+      }),
+    ).toBe('等待重试');
   });
 });

@@ -76,6 +76,15 @@ function visible(s: SessionSnapshots, key = 'test') {
   ).filter((name) => !!s[name].read(key));
 }
 
+it('preserves session snapshots during a read-only alert sampling check', () => {
+  const s = new SessionSnapshots();
+  seed(s);
+  const before = visible(s);
+  s.afterWrite('/settings/notifications/sampling');
+  expect(visible(s)).toEqual(before);
+  expect(s.nodes.list()).toBeDefined();
+});
+
 it('evicts older keys across every console summary when navigating many filters', () => {
   const s = new SessionSnapshots();
   const keys = Array.from({ length: 100 }, (_, i) => `filter-${i}`);

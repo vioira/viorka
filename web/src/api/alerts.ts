@@ -76,10 +76,16 @@ export interface AlertConfig {
   templates: AlertTemplate[];
   channels: AlertChannel[];
 }
+export interface AlertDeliveryQueue {
+  pending: number;
+  oldest_at?: string;
+  next_retry_at?: string;
+}
 export interface AlertSettings {
   config: AlertConfig;
   credentials: Record<string, boolean>;
   delivery: Record<string, { state: string; at: string; detail: string }>;
+  queues: Record<string, AlertDeliveryQueue>;
 }
 const path = '/settings/notifications';
 export const getAlertSettings = (signal?: AbortSignal) =>
@@ -88,7 +94,13 @@ export const saveAlertSettings = (
   csrfToken: string,
   config: AlertConfig,
   secrets?: Record<string, string>,
-) => apiRequest<AlertSettings>(path, { method: 'PUT', csrfToken, json: { config, secrets } });
+  expectedCancellations?: Record<string, number>,
+) =>
+  apiRequest<AlertSettings>(path, {
+    method: 'PUT',
+    csrfToken,
+    json: { config, secrets, expected_cancellations: expectedCancellations },
+  });
 export const testAlertChannel = (csrfToken: string, id: string) =>
   apiRequest(`${path}/channels/${id}/test`, { method: 'POST', csrfToken, responseType: 'void' });
 export const previewAlertTemplate = (
@@ -120,3 +132,42 @@ export const getAlertRuleStatus = (
     query: { pageIndex, pageSize },
     signal,
   });
+
+export type SamplingCheck =
+  | { rule: Pick<AlertRule, 'metric' | 'window_minutes' | 'nodes' | 'categories'> }
+  | {
+      node: {
+        id: string;
+        collection_seconds: number;
+        http_report_seconds: number;
+        wss_report_seconds: number;
+      };
+    };
+
+export type SamplingRisk = {
+  node_id: string;
+  node_name: string;
+  rule_id?: string;
+  rule_name?: string;
+  metric: Metric;
+  interval_seconds: number;
+  snapshot_gap_seconds?: number;
+  window_minutes: number;
+  suggested_minutes: number;
+};
+
+export function checkAlertSampling(
+  csrfToken: string,
+  draft: SamplingCheck,
+  pageIndex: number,
+  pageSize: number,
+  signal: AbortSignal,
+) {
+  return apiRequest<{ items: SamplingRisk[]; total: number }>(`${path}/sampling`, {
+    method: 'POST',
+    csrfToken,
+    signal,
+    json: draft,
+    query: { pageIndex, pageSize },
+  });
+}

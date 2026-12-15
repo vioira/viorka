@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 )
 
 type alertRepository interface {
+	CheckAlertSampling(context.Context, alerts.SamplingCheck, int, int) (alerts.SamplingPage, error)
 	AlertRuleStatus(context.Context, string, int, int) (alerts.StatusPage, error)
 	AlertSettings(context.Context) (alerts.View, error)
 	SaveAlertSettings(context.Context, string, alerts.Edit) error
@@ -27,6 +29,27 @@ type AlertPreview struct {
 
 func (a *api) registerAlertSettings(routes routeRegistry) {
 	repo, _ := a.Nodes.(alertRepository)
+	routes.handle("POST /api/v1/settings/notifications/sampling", "checkAlertSampling", "admin", 200, alerts.SamplingCheck{}, alerts.SamplingPage{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		var draft alerts.SamplingCheck
+		if !decodeLimit(w, r, &draft, 64<<10) {
+			return
+		}
+		if repo == nil {
+			problem(w, auth.ErrNotFound)
+			return
+		}
+		limit, offset, err := listPage(r, 50, 50)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		page, err := repo.CheckAlertSampling(r.Context(), draft, offset, limit)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		writeJSON(w, 200, page)
+	}))
 	routes.handle("GET /api/v1/settings/notifications/rules/{id}/status", "getAlertRuleStatus", "admin", 200, nil, alerts.StatusPage{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if repo == nil {
 			problem(w, auth.ErrNotFound)
@@ -66,6 +89,10 @@ func (a *api) registerAlertSettings(routes routeRegistry) {
 			return
 		}
 		if e := repo.SaveAlertSettings(r.Context(), s.User.ID, edit); e != nil {
+			if errors.Is(e, alerts.ErrQueueChanged) {
+				fail(w, 409, "alert_queue_changed", "待取消的通知数量与预期不符，请核对队列后重新确认。")
+				return
+			}
 			problem(w, e)
 			return
 		}

@@ -1,6 +1,7 @@
 package alerts
 
 import (
+	"errors"
 	"math"
 	"net/url"
 	"path"
@@ -72,17 +73,27 @@ type Config struct {
 	Templates []Template `json:"templates"`
 }
 type Edit struct {
-	Config  Config            `json:"config"`
-	Secrets map[string]string `json:"secrets,omitempty"`
+	Config                Config            `json:"config"`
+	Secrets               map[string]string `json:"secrets,omitempty"`
+	ExpectedCancellations map[string]int    `json:"expected_cancellations,omitempty" doc:"Optional expected number of cancelled queue entries per reviewed channel ID. A mismatch rolls back the save."`
 }
+
+var ErrQueueChanged = errors.New("notification queue cancellation count changed")
+
 type DeliveryStatus struct {
 	State  string `json:"state"`
 	At     string `json:"at"`
 	Detail string `json:"detail"`
 }
+type DeliveryQueue struct {
+	Pending     int    `json:"pending" doc:"Persisted queue entries, including retries and deliveries in progress."`
+	OldestAt    string `json:"oldest_at,omitempty" format:"date-time"`
+	NextRetryAt string `json:"next_retry_at,omitempty" format:"date-time" doc:"Scheduled retry time of the first entry in FIFO order, if any."`
+}
 type View struct {
 	Config      Config                    `json:"config"`
 	Delivery    map[string]DeliveryStatus `json:"delivery"`
+	Queues      map[string]DeliveryQueue  `json:"queues"`
 	Credentials map[string]bool           `json:"credentials"`
 }
 

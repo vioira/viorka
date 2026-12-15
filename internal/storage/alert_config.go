@@ -51,11 +51,21 @@ func (s *Store) AlertSettings(ctx context.Context) (alerts.View, error) {
 	}
 	defer tx.Rollback()
 	c, e := readAlertConfig(ctx, tx)
-	v := alerts.View{Config: c, Delivery: map[string]alerts.DeliveryStatus{}, Credentials: map[string]bool{}}
+	v := alerts.View{Config: c, Delivery: map[string]alerts.DeliveryStatus{}, Credentials: map[string]bool{}, Queues: map[string]alerts.DeliveryQueue{}}
 	if e != nil {
 		return v, e
 	}
-	rows, e := tx.QueryContext(ctx, "SELECT id,secret_encrypted!='',last_state,last_at,last_detail FROM alert_channels")
+	// A new entry can overwrite last_state and be due before a retry at the
+	// front of the queue. Only the FIFO head can be dispatched.
+	rows, e := tx.QueryContext(ctx, `
+		SELECT c.id,c.secret_encrypted!='',c.last_state,c.last_at,c.last_detail,
+		       coalesce(q.pending,0),q.oldest_ms,d.id,d.attempts,d.due_ms
+		FROM alert_channels c
+		LEFT JOIN (
+			SELECT channel_id,count(*) AS pending,min(created_ms) AS oldest_ms,min(position) AS head
+			FROM alert_deliveries GROUP BY channel_id
+		) q ON q.channel_id=c.id
+		LEFT JOIN alert_deliveries d ON d.channel_id=c.id AND d.position=q.head`)
 	if e != nil {
 		return v, e
 	}
@@ -64,9 +74,21 @@ func (s *Store) AlertSettings(ctx context.Context) (alerts.View, error) {
 		var id string
 		var has bool
 		var d alerts.DeliveryStatus
-		if e = rows.Scan(&id, &has, &d.State, &d.At, &d.Detail); e != nil {
+		var q alerts.DeliveryQueue
+		var head sql.NullString
+		var oldest, attempts, due sql.NullInt64
+		if e = rows.Scan(&id, &has, &d.State, &d.At, &d.Detail, &q.Pending, &oldest, &head, &attempts, &due); e != nil {
 			return v, e
 		}
+		if oldest.Valid {
+			q.OldestAt = at(time.UnixMilli(oldest.Int64))
+		}
+		if due.Valid && attempts.Int64 > 0 && attempts.Int64 < maxAlertAttempts {
+			if active, _ := s.alertSending.Load(head.String); active != int(attempts.Int64) {
+				q.NextRetryAt = at(time.UnixMilli(due.Int64))
+			}
+		}
+		v.Queues[id] = q
 		v.Credentials[id] = has
 		if d.State != "" {
 			v.Delivery[id] = d
@@ -125,6 +147,20 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 	for _, ch := range old.Channels {
 		prior[ch.ID] = ch
 	}
+	for id, n := range edit.ExpectedCancellations {
+		if _, exists := prior[id]; !exists || n < 0 || n > 1000 {
+			return auth.ErrInvalid
+		}
+	}
+	cancelled := map[string]int64{}
+	cancelQueue := func(id string) error {
+		result, err := tx.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE channel_id=?", id)
+		if err != nil {
+			return err
+		}
+		cancelled[id], err = result.RowsAffected()
+		return err
+	}
 	for id := range edit.Secrets {
 		if !slices.ContainsFunc(c.Channels, func(ch alerts.Channel) bool { return ch.ID == id }) {
 			return auth.ErrInvalid
@@ -146,7 +182,7 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		}
 		// A write-only webhook URL may itself select a new recipient.
 		if exists && (targetChanged || secret != "" && ch.Target == "") {
-			if _, e = tx.ExecContext(ctx, "DELETE FROM alert_deliveries WHERE channel_id=?", ch.ID); e != nil {
+			if e = cancelQueue(ch.ID); e != nil {
 				return e
 			}
 			if _, e = tx.ExecContext(ctx, "UPDATE alert_channels SET last_state='',last_at='',last_detail='' WHERE id=?", ch.ID); e != nil {
@@ -169,6 +205,9 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		}
 	}
 	for id := range prior {
+		if e = cancelQueue(id); e != nil {
+			return e
+		}
 		if _, e = tx.ExecContext(ctx, "DELETE FROM alert_channels WHERE id=?", id); e != nil {
 			return e
 		}
@@ -242,6 +281,13 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 	}
 	if e = audit(ctx, tx, actor, "notifications.configure", "settings", "notifications"); e != nil {
 		return e
+	}
+	// Check only after validating the whole edit. Re-entering the saved Bark
+	// key cancels nothing, and a mismatch rolls back the entire transaction.
+	for id, n := range edit.ExpectedCancellations {
+		if cancelled[id] != int64(n) {
+			return alerts.ErrQueueChanged
+		}
 	}
 	return s.commitChanges(tx, realtime.Change{Kind: "settings"})
 }

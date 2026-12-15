@@ -268,6 +268,94 @@ func TestAlertDeliveryRetriesAreIndependent(t *testing.T) {
 	}
 }
 
+func TestAlertQueueSummaryAndReviewedCancellations(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	read := func() alerts.View {
+		t.Helper()
+		v, err := s.AlertSettings(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	cfg := read().Config
+	cfg.Channels = []alerts.Channel{
+		{ID: "phone", Name: "手机", Kind: "bark", Target: "https://bark.test"},
+		{ID: "ops", Name: "值班", Kind: "telegram", Target: "-123"},
+	}
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: cfg, Secrets: map[string]string{"phone": "device-A", "ops": "123:bot"}}); err != nil {
+		t.Fatal(err)
+	}
+	if empty := read().Queues; len(empty) != 2 || empty["phone"] != (alerts.DeliveryQueue{}) {
+		t.Fatalf("empty queues = %+v", empty)
+	}
+	enqueue := func(id string) {
+		t.Helper()
+		if err := s.TestAlertChannel(ctx, id, "admin"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enqueue("phone")
+	if q := read().Queues["phone"]; q.Pending != 1 || q.OldestAt == "" || q.NextRetryAt != "" {
+		t.Fatalf("unattempted job = %+v", q)
+	}
+	job, err := s.claimAlertJob(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if q := read().Queues["phone"]; q.Pending != 1 || q.NextRetryAt != "" {
+		t.Fatalf("lease shown as retry = %+v", q)
+	}
+	if err := s.completeAlertJob(ctx, job, alerts.SendResult{Retry: true, Delay: time.Hour}); err != nil {
+		t.Fatal(err)
+	}
+	enqueue("phone")
+	enqueue("ops")
+	// A newer entry may have an older timestamp and an earlier due date.
+	if _, err := s.db.Exec("UPDATE alert_deliveries SET created_ms=123456789 WHERE channel_id='phone' AND position=2"); err != nil {
+		t.Fatal(err)
+	}
+	var due int64
+	if err := s.db.QueryRow("SELECT due_ms FROM alert_deliveries WHERE id=?", job.id).Scan(&due); err != nil {
+		t.Fatal(err)
+	}
+	want := alerts.DeliveryQueue{Pending: 2, OldestAt: at(time.UnixMilli(123456789)), NextRetryAt: at(time.UnixMilli(due))}
+	v := read()
+	if v.Delivery["phone"].State != "queued" || v.Queues["phone"] != want || v.Queues["ops"].Pending != 1 || v.Queues["ops"].NextRetryAt != "" {
+		t.Fatalf("unexpected FIFO summary = %+v", v.Queues)
+	}
+	edit := alerts.Edit{Config: v.Config, Secrets: map[string]string{"phone": "device-B"}, ExpectedCancellations: map[string]int{"phone": 1}}
+	if err := s.SaveAlertSettings(ctx, "admin", edit); !errors.Is(err, alerts.ErrQueueChanged) {
+		t.Fatalf("mismatched count = %v", err)
+	}
+	if after := read(); after.Config.Revision != v.Config.Revision || after.Queues["phone"] != want || after.Delivery["phone"] != v.Delivery["phone"] {
+		t.Fatal("failed confirmation modified the queue or configuration")
+	}
+	edit.Secrets["phone"] = "device-A"
+	edit.ExpectedCancellations["phone"] = 0
+	if err := s.SaveAlertSettings(ctx, "admin", edit); err != nil || read().Queues["phone"] != want {
+		t.Fatal("re-entering the same device key should preserve the queue", err)
+	}
+	edit.Config = read().Config
+	edit.Secrets["phone"] = "device-B"
+	edit.ExpectedCancellations["phone"] = 2
+	if err := s.SaveAlertSettings(ctx, "admin", edit); err != nil {
+		t.Fatal(err)
+	}
+	v = read()
+	if v.Queues["phone"] != (alerts.DeliveryQueue{}) || v.Queues["ops"].Pending != 1 {
+		t.Fatalf("wrong queue after retargeting = %+v", v.Queues)
+	}
+	v.Config.Channels = v.Config.Channels[:1]
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: v.Config, ExpectedCancellations: map[string]int{"ops": 0}}); !errors.Is(err, alerts.ErrQueueChanged) || read().Queues["ops"].Pending != 1 {
+		t.Fatal("deletion should check the cancellation count", err)
+	}
+}
+
 func TestRestoreClearsAlertSecretsAndPendingPush(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)

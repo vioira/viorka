@@ -11,7 +11,7 @@ import (
 
 type outboundRepository interface {
 	CopyOutbound(context.Context, string, string, string) (proxy.Outbound, error)
-	Outbounds(context.Context, string, int, int) ([]proxy.Outbound, int, error)
+	Outbounds(context.Context, string, proxy.OutboundListQuery) ([]proxy.Outbound, int, error)
 	SaveOutbound(context.Context, string, string, proxy.OutboundEdit) (proxy.Outbound, error)
 	PreviewOutbound(context.Context, string, string, proxy.OutboundEdit) (proxy.OutboundPreview, error)
 	DeleteOutbound(context.Context, string, string, int64) error
@@ -95,7 +95,7 @@ func (a *api) registerOutbounds(routes routeRegistry) {
 		writeJSON(w, 200, c)
 	}))
 	routes.handle("GET /api/v1/outbounds", "listOutbounds", "viewer", 200, nil, OutboundsResponse{}, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
-		limit, offset, err := listPage(r, 50, 100)
+		limit, offset, err := listPage(r, 50, 100, "q", "protocol")
 		if err != nil {
 			problem(w, err)
 			return
@@ -105,7 +105,14 @@ func (a *api) registerOutbounds(routes routeRegistry) {
 			outboundProblem(w, proxy.ErrUnavailable)
 			return
 		}
-		items, total, err := repo.Outbounds(r.Context(), s.User.ID, offset, limit)
+		v := r.URL.Query()
+		items, total, err := repo.Outbounds(r.Context(), s.User.ID, proxy.OutboundListQuery{
+			Offset: offset, Limit: limit, Search: v.Get("q"), Protocol: v.Get("protocol"),
+		})
+		if errors.Is(err, proxy.ErrInvalid) {
+			fail(w, 400, "outbound_filter_invalid", "请检查出口协议和搜索内容。搜索内容最多 256 个 UTF-8 字节，不能包含控制字符。")
+			return
+		}
 		if err != nil {
 			outboundProblem(w, err)
 			return

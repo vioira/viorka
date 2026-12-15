@@ -24,6 +24,20 @@ const (
 	nodeDeleteUnavailMsg    = "服务暂不可用，请稍后重试"
 )
 
+func (a *api) nodeOptions(w http.ResponseWriter, r *http.Request, _ auth.Session) {
+	limit, offset, err := listPage(r, 20, 20, "q")
+	if err != nil {
+		problem(w, err)
+		return
+	}
+	page, err := a.Nodes.NodeOptions(r.Context(), r.URL.Query().Get("q"), limit, offset)
+	if err != nil {
+		problem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, page)
+}
+
 func (a *api) deleteNode(w http.ResponseWriter, r *http.Request, s auth.Session) {
 	id := r.PathValue("id")
 	if len(id) > 128 {

@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strings"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 )
@@ -41,7 +43,7 @@ func scanPreset(row interface{ Scan(...any) error }) (proxy.Preset, error) {
 	p.ReferenceIssues = proxy.PresetReferenceIssues(p.Config)
 	return p, err
 }
-func (s *Store) ProtocolPresets(ctx context.Context, actor string, offset, limit int) ([]proxy.Preset, int, error) {
+func (s *Store) ProtocolPresets(ctx context.Context, actor string, q proxy.PresetListQuery) ([]proxy.Preset, int, error) {
 	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return nil, 0, err
@@ -50,14 +52,25 @@ func (s *Store) ProtocolPresets(ctx context.Context, actor string, offset, limit
 	if err := presetAccess(ctx, tx, actor, false); err != nil {
 		return nil, 0, err
 	}
-	if limit < 1 || limit > 100 || offset < 0 {
+	if q.Limit < 1 || q.Limit > 100 || q.Offset < 0 || !validSubscriptionSearch(q.Search) ||
+		q.Compat != "" && q.Compat != "referenceable" && q.Compat != "archived" {
 		return nil, 0, proxy.ErrInvalid
 	}
+	// Referenceability depends on the current execution adapters. Evaluate it
+	// with the same code used for the returned rows, keeping only one page.
+	search := strings.ToLower(strings.TrimSpace(q.Search))
+	filtered := search != "" || q.Compat != ""
+	query := `SELECT id,config_json,created_at FROM protocol_presets ORDER BY id`
+	var args []any
 	var total int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM protocol_presets`).Scan(&total); err != nil {
-		return nil, 0, err
+	if !filtered {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM protocol_presets`).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		query += " LIMIT ? OFFSET ?"
+		args = []any{q.Limit, q.Offset}
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT id,config_json,created_at FROM protocol_presets ORDER BY id LIMIT ? OFFSET ?`, limit, offset)
+	rows, err := tx.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -67,6 +80,16 @@ func (s *Store) ProtocolPresets(ctx context.Context, actor string, offset, limit
 		p, e := scanPreset(rows)
 		if e != nil {
 			return nil, 0, e
+		}
+		if filtered {
+			if q.Compat != "" && p.Referenceable != (q.Compat == "referenceable") ||
+				search != "" && !strings.Contains(strings.ToLower(p.Config.SearchText()), search) {
+				continue
+			}
+			total++
+			if total <= q.Offset || len(items) == q.Limit {
+				continue
+			}
 		}
 		items = append(items, p)
 	}

@@ -4,7 +4,7 @@ import { ApiError, apiRequest } from './client';
 import { isMetricSummary, type MetricSummary } from './metric-summary';
 import { isMonitoringSnapshot, type MonitoringSnapshot } from './monitoring';
 import { isNodeBilling, type NodeBilling } from './node-billing';
-import { readAllPages } from './pagination';
+import { type Page, readAllPages } from './pagination';
 
 export type NodeInventory = {
   sampled_at: string;
@@ -100,6 +100,31 @@ export function defaultPublicHost(node: Pick<NodeRecord, 'domain' | 'inventory'>
 }
 
 export type NodeListItem = Omit<NodeRecord, 'monitoring'> & { metrics?: MetricSummary };
+
+export type NodeOption = Pick<NodeRecord, 'id' | 'name'>;
+
+export async function listNodeOptions(
+  pageIndex: number,
+  q: string,
+  signal: AbortSignal,
+  pageSize = 20,
+): Promise<Page<NodeOption>> {
+  const page = await apiRequest<Page<NodeOption>>('/node-options', {
+    query: { pageIndex, pageSize, q: q || undefined },
+    signal,
+  });
+  if (
+    page.items.length > pageSize ||
+    page.items.some(
+      (item) =>
+        typeof item?.id !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(item.id) ||
+        typeof item.name !== 'string',
+    )
+  )
+    throw new ApiError('节点筛选项格式无效，请重新加载。', 'invalid-response');
+  return page;
+}
 
 export const NODE_PAGE_SIZE = 50;
 export async function listNodes(
