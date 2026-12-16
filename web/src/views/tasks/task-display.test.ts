@@ -23,6 +23,15 @@ it('explains scheduler expiry without inventing an Agent failure', () => {
   expect(taskNote({ ...task, state: 'failed', error_code: 'unknown' })).toContain('查看详情');
   expect(taskFinished({ ...task, state: 'cancelled' })).toBe(true);
 });
+it.each([
+  ['engine_profile_mismatch', '单引擎模式'],
+  ['engine_unavailable', '引擎管理能力'],
+])('explains %s both while waiting and on expiry', (code, reason) => {
+  expect(taskNote({ ...task, blocked_reason: code })).toContain(reason);
+  const expired = taskNote({ ...task, state: 'failed', error_code: code });
+  expect(expired).toContain(reason);
+  expect(expired).toContain('未派发');
+});
 it('shows the actual phase and failure details', () => {
   expect(
     taskNote({

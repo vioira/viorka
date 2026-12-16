@@ -22,7 +22,7 @@ func TestEngineInstallLocksCatalogSelection(t *testing.T) {
 		}
 		return v1.EngineRelease{Name: name, Version: version, Arch: platform.Arch, Musl: platform.UsesMuslAsset(name), SHA256: digest}, true
 	})
-	if _, err := s.EngineVersionNode(ctx, "viewer", "other"); !errors.Is(err, proxy.ErrForbidden) {
+	if _, _, err := s.EngineVersionNode(ctx, "viewer", "other"); !errors.Is(err, proxy.ErrForbidden) {
 		t.Fatal(err)
 	}
 	a := proxy.Action{Operation: "engine.install", Confirm: true, IdempotencyKey: "latest"}
@@ -58,7 +58,7 @@ func TestEngineInstallPinsMuslAsset(t *testing.T) {
 	if err := s.Online(ctx, "other", hello); err != nil {
 		t.Fatal(err)
 	}
-	platform, err := s.EngineVersionNode(ctx, "admin", "other")
+	platform, _, err := s.EngineVersionNode(ctx, "admin", "other")
 	if err != nil || platform != (v1.EnginePlatform{Arch: "arm64", Musl: true}) {
 		t.Fatalf("unexpected node platform %+v, %v", platform, err)
 	}
@@ -76,7 +76,7 @@ func TestEngineInstallPinsMuslAsset(t *testing.T) {
 	if err := s.Online(ctx, "other", hello); err != nil {
 		t.Fatal(err)
 	}
-	if platform, err := s.EngineVersionNode(ctx, "admin", "other"); err != nil || platform.Musl {
+	if platform, _, err := s.EngineVersionNode(ctx, "admin", "other"); err != nil || platform.Musl {
 		t.Fatalf("stale musl capability after reconnect: %+v, %v", platform, err)
 	}
 	retry, err := s.InstallEngine(ctx, "admin", "other", "sing-box", action)

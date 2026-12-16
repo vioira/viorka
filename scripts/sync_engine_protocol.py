@@ -12,6 +12,7 @@ pairs.append((root / 'scripts/generate_protocol.py', a.agent / 'scripts/generate
 for name in ['agent_update.go', 'certificate.go', 'models.gen.go', 'decode.go', 'engine_endpoints.go', 'engine.go', 'engine_catalog.go', 'engine_routing.go', 'engine_configuration.go', 'tcp_probe.go', 'telemetry.go', 'service_activity.go', 'daily_traffic.go', 'origin.go', 'reality_probe.go', 'reality-catalog.json']:
     pairs.append((root / 'protocol/v1' / name, a.agent / 'protocol/v1' / name))
 pairs += [(root / 'api/agent/v1/engine-releases.json', a.agent / 'protocol/v1/engine-releases.json'), (root / 'api/agent/v1/envelope.schema.json', a.agent / 'protocol/v1/envelope.schema.json')]
+pairs.append((root / 'api/agent/v1/panel-origins.json', a.agent / 'internal/config/panel-origins.json'))
 for example in (root / 'api/agent/v1/examples').glob('node.metrics*.json'):
     pairs.append((example, a.agent / 'protocol/v1/testdata' / example.name))
 # The scanner runs identically at both probe locations. Only its module import differs.

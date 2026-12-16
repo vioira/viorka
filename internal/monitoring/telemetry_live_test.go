@@ -590,3 +590,19 @@ func TestTelemetryFullLivePointsKeepCadenceAndGaps(t *testing.T) {
 		t.Fatal("full duplicate appended")
 	}
 }
+
+func TestLastProbeRecordSeparateFromPolicyAndExpiry(t *testing.T) {
+	now := time.Now().UTC()
+	batch := &v1.TelemetryTCPProbeBatch{SampledAt: now, Targets: []*v1.TelemetryTCPProbe{{Target: "ok.test:80", Ping: 1}, {Target: "failed.test:80", Ping: -1, Loss: 100}}}
+	entry := telemetryLiveEntry{snapshot: []byte("{}"), tcpProbes: batch, tcpProbesExpireAt: now.Add(time.Minute), settings: v1.DefaultTelemetrySettings()}
+	for _, elapsed := range []time.Duration{0, 2 * time.Minute} {
+		v, err := entry.project(now.Add(elapsed), Cursor{}, false, false, false)
+		if err != nil || v.LastProbe == nil || v.LastProbe.Failed != 1 || v.LastProbe.Count != 2 || !v.LastProbe.SampledAt.Equal(now) || v.LastProbe.Expired != (elapsed > 0) {
+			t.Fatal(v.LastProbe, err)
+		}
+	}
+	entry.tcpProbes = nil
+	if v, err := entry.project(now, Cursor{}, false, false, false); err != nil || v.LastProbe != nil {
+		t.Fatal(v.LastProbe, err)
+	}
+}

@@ -60,7 +60,43 @@ func TestTelemetryAgentProcessICMPProbes(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{icmpProbes: true})
 }
 
-type processFault struct{ refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile, probeOnly bool }
+type probePolicyCase struct {
+	profile, source    string
+	local, independent bool
+	count              int
+}
+
+func TestTelemetryAgentProcessProbePolicy(t *testing.T) {
+	if os.Getenv("VIORKA_TEST_REQUIRE_PROBE_STATUS") != "1" {
+		t.Skip("set VIORKA_TEST_REQUIRE_PROBE_STATUS=1 with a current Agent binary")
+	}
+	_, probeOnly := agentProcessCLI(t)
+	for _, tc := range []probePolicyCase{
+		{source: "global", count: 1},
+		{profile: "probe", source: "global", count: 1},
+		{profile: "realm", source: "local"},
+		{profile: "realm", source: "node", independent: true, count: 1},
+		{profile: "sing-box", source: "local", local: true, count: 1},
+		{profile: "xray", source: "local"},
+	} {
+		name := tc.profile
+		if name == "" {
+			name = "managed"
+		}
+		t.Run(name+"_"+tc.source, func(t *testing.T) {
+			if probeOnly && tc.profile != "probe" {
+				t.Skip("requires a managed Linux host")
+			}
+			t.Parallel()
+			testTelemetryAgentProcessFault(t, false, 0, processFault{policy: &tc, probeOnly: tc.profile == "probe"})
+		})
+	}
+}
+
+type processFault struct {
+	refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile, probeOnly bool
+	policy                                                                                                             *probePolicyCase
+}
 
 func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duration, fault processFault) {
 	binary, probeOnly := agentProcessCLI(t)
@@ -196,7 +232,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		go func() { defer close(flushDone); f.recorder.Run(flushCtx) }()
 		defer func() { stopFlush(); <-flushDone }()
 	}
-	if fault.expandedProbes {
+	if fault.expandedProbes || fault.policy != nil {
 		// Include non-default limits in a full-size round. Delivery requires
 		// the real Agent to negotiate and acknowledge the new capability.
 		if err := f.store.InitSettings(ctx, f.server.URL); err != nil {
@@ -207,6 +243,10 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			t.Fatal(err)
 		}
 		global.TCPProbeConcurrency, global.TCPProbeLowResourceConcurrency = 7, 3
+		if fault.policy != nil {
+			global.TCPProbeTargets = []string{"icmp:localhost."}
+			global.TCPProbeNames = []string{"loopback"}
+		}
 		if err := f.store.SaveSettings(ctx, "user", global); err != nil {
 			t.Fatal(err)
 		}
@@ -256,7 +296,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			settings.TcpProbe.Targets = append(settings.TcpProbe.Targets, fmt.Sprintf("localhost.:%d", 8000+i))
 		}
 	}
-	if fault.icmpProbes {
+	if fault.icmpProbes || fault.policy != nil && fault.policy.independent {
 		settings.TcpProbe = &v1.TelemetryTCPProbeSettings{Targets: []string{"icmp:localhost."}}
 	}
 	if _, err = f.store.SaveTelemetrySettings(ctx, "user", enrollment.ID, settings); err != nil {
@@ -274,6 +314,11 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	if fault.probeOnly {
 		bootstrap["probe_only"] = true
+	} else if tc := fault.policy; tc != nil && tc.profile != "" {
+		bootstrap["engine"] = tc.profile
+		if tc.local {
+			bootstrap["tcp_probe"] = map[string]any{"targets": []string{"localhost.:12345"}, "timeout_ms": 500}
+		}
 	}
 	raw, _ := json.Marshal(bootstrap)
 	if err = os.WriteFile(cfg, raw, 0600); err != nil {
@@ -366,6 +411,35 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	if run == "" || ordinarySnapshot.Telemetry.Settings.CollectionSeconds != settings.CollectionSeconds {
 		t.Fatal("missing negotiated settings/run")
 	}
+	if tc := fault.policy; tc != nil {
+		node, err := f.store.Node(ctx, enrollment.ID)
+		if err != nil || node.EngineCapable == nil || *node.EngineCapable == fault.probeOnly ||
+			!fault.probeOnly && node.EngineProfile != tc.profile {
+			t.Fatalf("unexpected profile for %s: %q, %v", tc.profile, node.EngineProfile, err)
+		}
+		report := ordinarySnapshot.TelemetryControl.ProbeStatus
+		if report == nil || report.Source != tc.source || report.Count != uint64(tc.count) {
+			t.Fatalf("unexpected applied target policy: %+v", report)
+		}
+		snapshot := await("third full sample", func(s monitoring.LiveSnapshot) bool {
+			if s.Telemetry == nil || s.Telemetry.Full == nil {
+				return false
+			}
+			n, err := strconv.ParseUint(s.Telemetry.Full.Sequence, 10, 64)
+			return err == nil && n >= 3
+		})
+		// The presence of a result does not imply a successful ping.
+		round := snapshot.Telemetry.Full.TcpProbes
+		last := snapshot.Telemetry.LastProbe
+		if tc.count == 0 {
+			if round != nil || last != nil {
+				t.Fatal("unconfigured local targets produced a measurement")
+			}
+		} else if round == nil || len(round.Targets) != tc.count || last == nil || last.Count != tc.count || !last.SampledAt.Equal(round.SampledAt) {
+			t.Fatalf("missing target observations for %s in full sample %s at %s: round=%+v last=%+v", tc.source, snapshot.Telemetry.Full.Sequence, snapshot.Telemetry.Full.SampledAt, round, last)
+		}
+		return
+	}
 	if fault.expandedProbes {
 		p := ordinarySnapshot.Telemetry.Settings.TcpProbe
 		if p == nil || p.Concurrency != 7 || p.LowResourceConcurrency != 3 {
@@ -424,6 +498,17 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			return s.Telemetry != nil && s.Telemetry.Full != nil && s.Telemetry.Full.TcpProbes != nil
 		})
 		probes := snapshot.Telemetry.Full.TcpProbes
+		round := snapshot.Telemetry.LastProbe
+		if round == nil || !round.SampledAt.Equal(probes.SampledAt) || round.Count != len(probes.Targets) || round.Expired {
+			t.Fatalf("latest probe round metadata differs from the received round: %+v", round)
+		}
+		report := snapshot.TelemetryControl.ProbeStatus
+		if report == nil && os.Getenv("VIORKA_TEST_REQUIRE_PROBE_STATUS") == "1" {
+			t.Fatal("expected a negotiated probe status")
+		}
+		if report != nil && (report.Source != "node" || report.Count != uint64(len(settings.TcpProbe.Targets))) {
+			t.Fatalf("unexpected effective probe policy: %+v", report)
+		}
 		if len(probes.Targets) != len(settings.TcpProbe.Targets) {
 			t.Fatalf("received %d probe results", len(probes.Targets))
 		}

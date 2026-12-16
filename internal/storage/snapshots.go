@@ -133,6 +133,15 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if indexes != 4 {
 		return errors.New("missing scheduler index in snapshot")
 	}
+	var invalidAttempts bool
+	if e = db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='tasks' AND name='task_attempt_transition')
+		OR EXISTS(SELECT 1 FROM task_attempt_events a JOIN tasks t ON t.id=a.task_id
+		WHERE a.attempt>t.attempt OR julianday(a.recorded_at) IS NULL)`).Scan(&invalidAttempts); e != nil {
+		return fmt.Errorf("validate task attempt events: %w", e)
+	}
+	if invalidAttempts {
+		return errors.New("invalid task attempt history in snapshot")
+	}
 	var publication, category int64
 	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1 AND show_billing IN (0,1)`).Scan(&publication, &category); e != nil {
 		return fmt.Errorf("invalid status publication: %w", e)
@@ -263,7 +272,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return errors.New("invalid engine outbound IP mode in snapshot")
 	}
 	var invalidEngineCapabilities bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_download_proxy_capable NOT IN (0,1) OR engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_profile NOT IN ('','sing-box','xray','realm') OR engine_download_proxy_capable NOT IN (0,1) OR engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")
 	}
 	for _, table := range []string{"member_tags", "member_tag_bindings", "singbox_user_jobs", "singbox_grant_meters", "singbox_meter_collection", "shared_recovery_scans", "shared_recovery_jobs", "shared_recovery_orphans", "shared_grant_quota_cursors", "shared_user_jobs", "shared_user_grants", "shared_user_services", "user_quotas", "service_quota_cursors", "quota_service_masks", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
@@ -564,7 +573,7 @@ func PrepareRestoredSnapshot(ctx context.Context, path string) error {
 		last_error=CASE WHEN linked=0 THEN 'verify_restored_version' ELSE 'restore_verification_required' END;
 		UPDATE shared_user_grants SET restore_pending=1,last_error='restore_verification_required' WHERE engine_id IN (SELECT id FROM engines WHERE name='sing-box');
 		UPDATE singbox_grant_meters SET active=0;
-		DELETE FROM shared_recovery_scans; UPDATE nodes SET engine_download_proxy_capable=0,engine_musl=0,shared_users_capable=0,relay_admission_capable=0,singbox_users_capable=0; DELETE FROM shared_grant_quota_cursors; DELETE FROM service_quota_cursors`); e != nil {
+		DELETE FROM shared_recovery_scans; UPDATE nodes SET engine_profile='',engine_download_proxy_capable=0,engine_musl=0,shared_users_capable=0,relay_admission_capable=0,singbox_users_capable=0; DELETE FROM shared_grant_quota_cursors; DELETE FROM service_quota_cursors`); e != nil {
 		return e
 	}
 	if _, e = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state='restore_pending',active_task_id='',attempts=0,staged_version=0,desired_version=coalesce(nullif(queued_version,0),desired_version),queued_version=0,

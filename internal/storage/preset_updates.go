@@ -399,7 +399,13 @@ func (s *Store) RetryEngineSync(ctx context.Context, actor, id string) error {
 	var status string
 	var desired, observed int64
 	var metering, outboundIPModeCapable bool
-	if err = tx.QueryRowContext(ctx, `SELECT e.status,e.desired_revision,e.observed_revision,e.singbox_metering,n.outbound_ip_mode_capable FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, id).Scan(&status, &desired, &observed, &metering, &outboundIPModeCapable); err != nil {
+	var profile string
+	if err = tx.QueryRowContext(ctx, `SELECT e.status,e.desired_revision,e.observed_revision,e.singbox_metering,n.outbound_ip_mode_capable,
+	 CASE WHEN n.state='online' AND n.agent_management_connected=1 THEN n.engine_profile ELSE '' END
+	 FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, id).Scan(&status, &desired, &observed, &metering, &outboundIPModeCapable, &profile); err != nil {
+		return err
+	}
+	if err = checkEngineProfile(profile, t.Command.Name, "engine.apply"); err != nil {
 		return err
 	}
 	if status == "unknown" || status == "degraded" {

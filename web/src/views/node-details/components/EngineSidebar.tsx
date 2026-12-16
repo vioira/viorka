@@ -9,6 +9,7 @@ import { formatSoftwareVersion } from '@/utils/software-version';
 
 export interface EngineSidebarProps {
   engines: EngineSummary[] | null;
+  profile?: string;
   relays?: RelaySummary[] | null;
   active: string;
   onSelect: (name: string) => void;
@@ -20,6 +21,7 @@ export interface EngineSidebarProps {
 
 export default function EngineSidebar({
   engines,
+  profile,
   relays = null,
   active,
   onSelect,
@@ -28,6 +30,7 @@ export default function EngineSidebar({
   online = true,
   readOnly = false,
 }: EngineSidebarProps) {
+  const names = [...engineNames].sort((a, b) => Number(b === profile) - Number(a === profile));
   return (
     <aside className="space-y-2.5" aria-label="引擎列表" aria-busy={loading}>
       <div className="flex items-center justify-between px-1">
@@ -45,7 +48,7 @@ export default function EngineSidebar({
       </div>
 
       <div className="space-y-2" role="tablist" aria-orientation="vertical">
-        {engineNames.map((name) => {
+        {names.map((name) => {
           const engine = engines?.find((item) => item.name === name);
           const isSelected = active === name;
           const isRealm = name === 'realm';
@@ -78,16 +81,14 @@ export default function EngineSidebar({
               tabIndex={isSelected ? 0 : -1}
               onClick={() => onSelect(name)}
               onKeyDown={(e) => {
-                const idx = engineNames.indexOf(name);
-                if (e.key === 'ArrowDown') {
-                  e.preventDefault();
-                  const next = engineNames[(idx + 1) % engineNames.length];
-                  onSelect(next);
-                } else if (e.key === 'ArrowUp') {
-                  e.preventDefault();
-                  const prev = engineNames[(idx - 1 + engineNames.length) % engineNames.length];
-                  onSelect(prev);
-                }
+                const step = e.key === 'ArrowDown' ? 1 : e.key === 'ArrowUp' ? -1 : 0;
+                if (!step) return;
+                e.preventDefault();
+                const idx = (names.indexOf(name) + step + names.length) % names.length;
+                e.currentTarget.parentElement
+                  ?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                  [idx]?.focus();
+                onSelect(names[idx]);
               }}
               className={`w-full rounded-(--radius-control) border-[1px] p-3 text-left transition-colors ${
                 isSelected
@@ -116,7 +117,7 @@ export default function EngineSidebar({
                   </span>
                 </div>
                 <span className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                  {isRealm ? '中转入口' : '代理落地'}
+                  {profile && profile !== name ? '模式受限' : isRealm ? '中转入口' : '代理落地'}
                 </span>
               </div>
 

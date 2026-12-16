@@ -48,6 +48,15 @@ it.each([
   { items: [{ ...node, id: '' }], total: 1 },
   { items: [{ ...node, cpu_cores: 0 }], total: 1 },
   { items: [{ ...node, engine_capable: 'false' }], total: 1 },
+  { items: [{ ...node, engine_capable: true, engine_profile: 'realm' }], total: 1 },
+  {
+    items: [{ ...node, state: 'online', engine_capable: false, engine_profile: 'realm' }],
+    total: 1,
+  },
+  {
+    items: [{ ...node, state: 'online', engine_capable: true, engine_profile: 'unsupported' }],
+    total: 1,
+  },
   { items: [{ ...node, last_seen_at: 'invalid' }], total: 1 },
   { items: [{ ...node, metrics: { received_at: 'invalid' } }], total: 1 },
 ])('rejects malformed responses rather than reporting an empty inventory', async (body) => {
@@ -60,6 +69,14 @@ it('shows engine management only when the current connection has reported its ca
   expect(nodeEngineLabel({ state: 'online' })).toBeUndefined();
   expect(nodeEngineLabel({ state: 'online', engine_capable: false })).toBe('无引擎管理');
   expect(nodeEngineLabel({ state: 'online', engine_capable: true })).toBe('可管理引擎');
+  for (const engine_profile of ['sing-box', 'realm', 'xray'] as const) {
+    expect(nodeEngineLabel({ state: 'online', engine_capable: true, engine_profile })).toBe(
+      `仅 ${engine_profile}`,
+    );
+    expect(
+      nodeEngineLabel({ state: 'offline', engine_capable: true, engine_profile }),
+    ).toBeUndefined();
+  }
 });
 it('can read inventory without requesting monitoring data on any page', async () => {
   const page = Array.from({ length: 50 }, (_, i) => ({ ...node, id: String(i) }));

@@ -20,7 +20,7 @@ func (s *Store) queueReenrollmentCheck(ctx context.Context, tx *sql.Tx, node str
 	err := tx.QueryRowContext(ctx, `SELECT e.id,r.requested_by,e.name,e.run_intent,e.desired_revision,coalesce(d.version,0),n.arch,coalesce(e.version,'')
  FROM subscription_restore_engines r JOIN engines e ON e.id=r.engine_id JOIN nodes n ON n.id=e.node_id
  LEFT JOIN engine_drafts d ON d.engine_id=e.id
- WHERE e.node_id=? AND n.state='online' AND n.os='linux' AND n.engine_capable=1 AND r.reason!='restore'
+ WHERE e.node_id=? AND n.state='online' AND n.os='linux' AND n.engine_capable=1 AND (n.engine_profile='' OR n.engine_profile=e.name) AND r.reason!='restore'
  AND r.state='pending' AND r.task_id='' AND NOT EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.active=1)
  ORDER BY e.id LIMIT 1`, node).Scan(&id, &actor, &name, &intent, &revision, &draftVersion, &arch, &version)
 	if errors.Is(err, sql.ErrNoRows) {

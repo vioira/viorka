@@ -71,10 +71,12 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `node.uptime.slow.v1` | 经慢速通道上报主机运行时长 |
 | `node.resources.v1` | Linux 完整采样组上报可见 cgroup v2 额度、归属和 Agent RSS |
 | `node.tcp_probe.v2`、`node.tcp_probe.settings.v2` | TCP 线路探测与探测目标/名称下发 |
+| `node.tcp_probe.status.v1` | 在配置应用回执中报告[实际探测目标来源](../api/agent/v1/TELEMETRY_V3.md#实际探测目标来源)与数量 |
 | `node.tcp_probe.concurrency.v1` | 按模式下发[探测并发上限](../api/agent/v1/TELEMETRY_V3.md#探测并发上限)。普通模式默认 8，低资源模式默认 2，均为 1 至 30。旧 Agent 不接收新增字段。 |
 | `node.traffic.v1`、`node.traffic.daily.v1`、`node.traffic.daily.reconcile.v1` | 月流量账本/校准、日流量持久化确认和回退对账 |
 | `engine.download.proxy.v1` | 引擎安装、升级的 `release_proxy` 为可选 HTTPS 下载前缀，随任务固定，仅用于安装包 |
 | `engine.manage.v9` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期、选版安装、同大版本升级与实际安装修订核对 |
+| `engine.profile.sing-box.v1`、`engine.profile.xray.v1`、`engine.profile.realm.v1` | 当前握手声明的单引擎限制，最多一项。仍须协商管理能力。无标签的旧版按已有能力处理 |
 | `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |
 | `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |

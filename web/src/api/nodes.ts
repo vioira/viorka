@@ -64,7 +64,10 @@ export const originMigrationLabels = {
 const engineRecoveryStates = ['unsupported', 'disconnected', 'ready'] as const;
 export type EngineRecoveryState = (typeof engineRecoveryStates)[number];
 
+export type EngineProfile = 'sing-box' | 'xray' | 'realm';
+
 export type NodeRecord = {
+  engine_profile?: EngineProfile;
   cpu_cores?: number;
   engine_capable?: boolean;
   certificate_capable?: boolean;
@@ -90,8 +93,11 @@ export type NodeRecord = {
   agent_version: string;
 };
 
-export function nodeEngineLabel(node: Pick<NodeRecord, 'state' | 'engine_capable'>) {
+export function nodeEngineLabel(
+  node: Pick<NodeRecord, 'state' | 'engine_capable' | 'engine_profile'>,
+) {
   if (node.state !== 'online' || node.engine_capable === undefined) return;
+  if (node.engine_capable && node.engine_profile) return `仅 ${node.engine_profile}`;
   return node.engine_capable ? '可管理引擎' : '无引擎管理';
 }
 
@@ -174,6 +180,10 @@ export function parseNode(value: unknown): NodeRecord {
       (!Number.isSafeInteger(item.cpu_cores) ||
         (item.cpu_cores as number) < 1 ||
         (item.cpu_cores as number) > 65536)) ||
+    (item.engine_profile !== undefined &&
+      (item.engine_capable !== true ||
+        item.state !== 'online' ||
+        !['sing-box', 'xray', 'realm'].some((name) => name === item.engine_profile))) ||
     (item.engine_capable !== undefined && typeof item.engine_capable !== 'boolean') ||
     (item.certificate_capable !== undefined && typeof item.certificate_capable !== 'boolean') ||
     (item.singbox_users_capable !== undefined && typeof item.singbox_users_capable !== 'boolean') ||

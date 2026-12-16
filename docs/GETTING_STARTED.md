@@ -116,9 +116,11 @@ VIORKA_DATABASE=data/viorka.db
 
 管理员在控制台「节点 → 添加节点」创建预建节点，Panel 生成有效期 15 分钟的单节点一次性注册令牌（64 字符十六进制）。在目标主机通过标准输入向 `viorka-agent` 安装脚本或 `viorka-agent register --token-stdin` 传入令牌，调用 `POST /api/v1/agents/register`（兼容 `POST /api/v1/agents/enroll`）绑定节点与 Ed25519 公钥。
 
-### 仅运行探针
+### 选择运行模式
 
 安装时默认自动适配。FreeBSD、macOS 和 Windows 仅支持 amd64 和 arm64 纯探针，分别使用 rc.d、launchd 和 Windows 服务。
+
+支持托管引擎的 Linux amd64 或 arm64 主机全新安装时，可在「高级选项 → 运行模式」指定单引擎。命令会附加 `--engine=sing-box`、`--engine=xray` 或 `--engine=realm` 之一，与 `--probe-only` 互斥。此选项只限制后续部署范围，安装 Agent 时不会自动安装引擎。若已有配置，请在节点本地调整并重新连接。参见[引擎版本与能力边界](ENGINE_SERVICES.md#引擎版本与能力边界)。
 
 Linux 新装时可在「高级选项 → 运行模式」选择「仅运行探针」，命令会附加 `--probe-only`。使用 procd 的 OpenWrt 系列路由器（含 NWRT）后台新装会自动启用。Linux ARMv6、ARMv7、MIPS 32/64 位大端和小端，以及群晖 DSM 只运行探针，前台与后台安装均自动开启。该选项需要配套版本的安装器和 Agent。已有配置需在节点本地设置 `"probe_only": true` 并移除 `engine` 和 `engine_session_limits`，更新后继续使用已有身份。
 

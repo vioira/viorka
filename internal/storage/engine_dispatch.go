@@ -28,22 +28,17 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 	if !slices.Contains(capabilities, v1.EngineCapability) {
 		return nil, nil
 	}
-	profile := ""
-	for _, name := range []string{"realm", "sing-box", "xray"} {
-		if slices.Contains(capabilities, "engine.profile."+name+".v1") {
-			if profile != "" {
-				return nil, auth.ErrInvalid
-			}
-			profile = name
-		}
+	profile, err := sessionEngineProfile(capabilities)
+	if err != nil {
+		return nil, err
 	}
 	return s.claimEngine(ctx, node, engineSessionCapabilities{
 		engineProfile:  profile,
 		downloadProxy:  slices.Contains(capabilities, v1.EngineDownloadProxyCapability),
 		musl:           slices.Contains(capabilities, v1.EngineMuslCapability),
 		relayAdmission: slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
-		sharedUsers:    slices.Contains(capabilities, v1.EngineUserCapability),
-		singboxUsers:   slices.Contains(capabilities, v1.EngineSingboxUserCapability),
+		sharedUsers:    (profile == "" || profile == "xray") && slices.Contains(capabilities, v1.EngineUserCapability),
+		singboxUsers:   (profile == "" || profile == "sing-box") && slices.Contains(capabilities, v1.EngineSingboxUserCapability),
 		outboundIPMode: slices.Contains(capabilities, v1.EngineOutboundIPModeCapability),
 		ssOutbound:     slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
 		realmUDP:       slices.Contains(capabilities, v1.RealmUDPCapability),
@@ -112,7 +107,14 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 		return nil, err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=?`, node); err != nil {
+	// The gateway serializes sessions. Fence claims from a replaced profile
+	// before reconciliation can generate work for the wrong engine.
+	var profile string
+	err = tx.QueryRowContext(ctx, `UPDATE nodes SET state=state WHERE id=? AND state='online' AND agent_management_connected=1 AND engine_capable=1 RETURNING engine_profile`, node).Scan(&profile)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && profile != caps.engineProfile {
+		return nil, nil
+	}
+	if err != nil {
 		return nil, err
 	}
 	if err = activateRelayWithdrawals(ctx, tx, node); err != nil {
@@ -155,7 +157,8 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  AND (?='' OR o.operation IN ('engine.recover','engine.stop','engine.uninstall') OR EXISTS(SELECT 1 FROM engines e WHERE e.id=o.engine_id AND e.name=?))
  AND (o.requires_engine_musl=0 OR (n.engine_musl=1 AND ?=1))
  AND (o.requires_shared_users=0 OR (n.shared_users_capable=1 AND ?=1))
- AND (o.requires_singbox_users=0 OR (n.singbox_users_capable=1 AND ?=1))
+ AND (o.requires_singbox_users=0 OR (n.singbox_users_capable=1 AND ?=1)
+  OR (o.operation='engine.stop' AND n.engine_profile NOT IN ('','sing-box')))
  AND (o.operation='engine.inspect' OR NOT EXISTS(SELECT 1 FROM singbox_user_jobs b WHERE b.engine_id=o.engine_id AND b.action='sync' AND b.reconciled=0))
  AND (o.operation!='engine.start' OR o.requires_singbox_users=0 OR NOT EXISTS(SELECT 1 FROM shared_user_grants g
    WHERE g.engine_id=o.engine_id AND (g.restore_pending=1 OR

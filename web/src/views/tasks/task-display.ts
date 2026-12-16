@@ -1,6 +1,43 @@
 import { engineSyncError } from '@/api/engines';
 import { engineStages, updateFailureNote } from '@/api/task-diagnostics';
 import type { TaskRecord } from '@/api/tasks';
+import { decimalCounter } from '@/api/telemetry';
+
+function calibrationValues(value: unknown) {
+  if (!value || typeof value !== 'object') return;
+  const { period_start, rx_bytes, tx_bytes } = value as Record<string, unknown>;
+  if (
+    typeof period_start === 'string' &&
+    Number.isFinite(Date.parse(period_start)) &&
+    decimalCounter(rx_bytes) &&
+    decimalCounter(tx_bytes)
+  )
+    return { period_start, rx_bytes, tx_bytes };
+}
+
+export function calibrationReceipt(task: TaskRecord) {
+  if (
+    task.operation !== 'traffic.calibrate' ||
+    task.state !== 'succeeded' ||
+    !task.result ||
+    typeof task.result !== 'object'
+  )
+    return;
+  const result = task.result as Record<string, unknown>;
+  if (
+    result.task_id !== task.id ||
+    result.resource_id !== task.node_id ||
+    result.attempt !== task.attempt ||
+    task.attempt < 1 ||
+    result.state !== 'succeeded'
+  )
+    return;
+  const before = calibrationValues(result.traffic_before);
+  const after = calibrationValues(result.traffic_calibration);
+  if (before && after && Date.parse(before.period_start) === Date.parse(after.period_start)) {
+    return { before, after };
+  }
+}
 
 export function taskFinished(task: Pick<TaskRecord, 'state'>) {
   return ['succeeded', 'failed', 'cancelled', 'rolled_back'].includes(task.state);
@@ -18,6 +55,10 @@ export function taskNote(
     'blocked_reason' | 'state' | 'error_code' | 'diagnostic' | 'update_diagnostic'
   >,
 ) {
+  if (task.state === 'queued' && task.blocked_reason === 'engine_profile_mismatch')
+    return '当前单引擎模式不支持此任务。请恢复匹配的运行模式并重连，或取消排队任务。';
+  if (task.state === 'queued' && task.blocked_reason === 'engine_unavailable')
+    return '当前 Agent 未提供引擎管理能力。请核对运行模式、版本与平台后重新连接。';
   if (task.state === 'queued' && task.blocked_reason === 'waiting_certificate_staging')
     return '等待节点暂存指定版本的证书';
   if (task.state === 'failed') {
@@ -36,6 +77,8 @@ export function taskNote(
       (
         {
           inspection_failed: '节点检查失败，可重新提交只读检查',
+          traffic_period_changed: '计费周期已变化或账本不可用，请同步当前流量后重新校准',
+          traffic_unavailable: '节点流量账本不可用，请核对采集状态后重试',
           engine_unsupported: '当前系统或引擎版本不支持此操作，请检查 Agent 和版本清单',
           engine_external: '发现同类第三方实例或归属不一致，请先人工核对，不能自动接管',
           engine_download_failed: '官方制品下载失败，请检查节点网络后重试安装',
@@ -52,6 +95,9 @@ export function taskNote(
           engine_io_failed: '节点文件或系统服务操作失败，请检查权限和磁盘状态',
           engine_result_unknown: '执行结果未知，禁止盲目重试，请先核对引擎实际状态',
 
+          engine_profile_mismatch:
+            '排队期间单引擎模式不匹配，任务到期未派发。请核对运行模式后重新提交。',
+          engine_unavailable: '排队期间缺少引擎管理能力，任务到期未派发。请核对 Agent 后重新提交。',
           deadline_exceeded: '任务已超过截止时间，请检查节点连接',
           update_failed: '更新准备失败，请检查节点日志和发布文件后重试',
           update_rolled_back: '新版启动失败，已恢复并确认旧版 Agent 正常运行',

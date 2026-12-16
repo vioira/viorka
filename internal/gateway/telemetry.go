@@ -28,6 +28,8 @@ func (g *Gateway) ConfigureTelemetry(ingress *monitoring.TelemetryIngress) {
 }
 
 type telemetrySession struct {
+	probeStatusEnabled               bool
+	probeStatus                      *v1.TelemetryProbeStatus
 	reportingPaused                  bool
 	rejectionWindow                  time.Time
 	rejectionCount                   int
@@ -140,7 +142,7 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	var payload any = settings
 	if initial {
 		kind = "node.telemetry.ready"
-		payload = v1.TelemetryReady{WebsocketOnly: true, HistoryReplay: t.historyReplaySupported, UserTraffic: t.userTraffic, ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, DailyTrafficReconcile: t.dailyTrafficReconcile, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
+		payload = v1.TelemetryReady{ProbeStatus: t.probeStatusEnabled, WebsocketOnly: true, HistoryReplay: t.historyReplaySupported, UserTraffic: t.userTraffic, ServiceActivity: t.serviceActivity, Resources: t.resourcesSupported, IcmpProbe: t.icmpProbes && t.tcpProbeSupported, SlowUptime: t.slowUptimeSupported, DailyTraffic: t.dailyTrafficSupported, DailyTrafficReconcile: t.dailyTrafficReconcile, TcpProbe: t.tcpProbeSupported, SessionGeneration: t.generation, Settings: &settings, ActivationAck: t.activationAck}
 	}
 	message := v1.Message(kind, t.node, auth.Random(), payload)
 	if err = send(message); err != nil {
@@ -165,7 +167,20 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 	if result.Revision != t.settings.Revision {
 		return v1.ErrTelemetryPayload
 	}
+	if t.probeStatusEnabled && result.State == "applied" {
+		report, policy := result.ProbeStatus, t.settings.TcpProbe
+		if report == nil || policy == nil || (report.Source == "node") == policy.UseGlobal ||
+			report.Source != "local" && report.Count != uint64(len(policy.Targets)) {
+			return v1.ErrTelemetryPayload
+		}
+	} else if result.ProbeStatus != nil {
+		return v1.ErrTelemetryPayload
+	}
+	// A local target list can change without a Panel settings revision.
+	// Publish the report only on the negotiated session, never on the
+	// durable receipt reused across reconnects.
 	recorded := result
+	recorded.ProbeStatus = nil
 	if t.tcpProbeSettingsUnsupported && result.State == "applied" {
 		recorded.State = "failed"
 		recorded.ErrorCode = "invalid_settings"
@@ -181,6 +196,7 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 	if err := t.ingress.Activate(t.node, auth.Hash(t.token), t.generation, t.expires, t.settings, time.Now(), caps); err != nil {
 		return err
 	}
+	t.probeStatus = result.ProbeStatus
 	t.applied = true
 	return nil
 }

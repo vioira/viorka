@@ -117,9 +117,10 @@ export interface Connection {
 }
 export const engineNames = ['sing-box', 'xray', 'realm'] as const;
 export interface NodeEngineCatalog {
+  engine_profile?: string;
   unavailable_engines?: string[];
   checked_at?: string;
-  items: { name: string; minimum_version: string; versions: string[] }[];
+  items: { blocked_reason?: string; name: string; minimum_version: string; versions: string[] }[];
 }
 const nodeEngineCatalogPath = (node: string) => `/nodes/${encodeURIComponent(node)}/engine-catalog`;
 export const getNodeEngineCatalog = (node: string, signal: AbortSignal) =>
@@ -284,6 +285,8 @@ export function engineSyncError(code: string) {
 export function engineTaskStatus(
   engine: Pick<EngineRecord, 'active_task_state' | 'blocked_reason'>,
 ) {
+  if (engine.blocked_reason === 'engine_profile_mismatch') return '单引擎模式不匹配';
+  if (engine.blocked_reason === 'engine_unavailable') return '等待引擎管理能力';
   if (engine.blocked_reason === 'waiting_certificate_staging') return '等待证书暂存';
   const state = engine.active_task_state;
   return state && taskStates[state] ? `任务${taskStates[state]}` : '任务待确认';

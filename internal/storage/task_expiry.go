@@ -31,7 +31,7 @@ func (s *Store) Expire(ctx context.Context) error {
 	t := time.Now()
 	// A dispatched update can still return an authenticated journal receipt
 	// for 24 hours after its execution deadline.
-	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET state='failed',last_error=CASE WHEN task_type='agent.update' AND attempt>0 THEN 'update_result_unknown' ELSE 'deadline_exceeded' END,updated_at=? WHERE id IN (SELECT id FROM tasks WHERE `+activeTask+` AND `+deferredRelayRemoval+` AND deadline_at<=? AND (task_type!='agent.update' OR attempt=0 OR deadline_at<=?) ORDER BY deadline_at,id LIMIT 128) RETURNING id,node_id,task_type`, at(t), at(t), at(t.Add(-24*time.Hour)))
+	rows, err := tx.QueryContext(ctx, `UPDATE tasks SET state='failed',last_error=CASE WHEN task_type='agent.update' AND attempt>0 THEN 'update_result_unknown' WHEN state='queued' AND attempt=0 AND last_error IN ('engine_profile_mismatch','engine_unavailable') THEN last_error ELSE 'deadline_exceeded' END,updated_at=? WHERE id IN (SELECT id FROM tasks WHERE `+activeTask+` AND `+deferredRelayRemoval+` AND deadline_at<=? AND (task_type!='agent.update' OR attempt=0 OR deadline_at<=?) ORDER BY deadline_at,id LIMIT 128) RETURNING id,node_id,task_type`, at(t), at(t), at(t.Add(-24*time.Hour)))
 	if err != nil {
 		return err
 	}

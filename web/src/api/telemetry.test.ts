@@ -5,6 +5,7 @@ import { type LiveSnapshot, mergeMetricFrame, parseMetricFrame } from './realtim
 import {
   decimalPercent,
   filesystemUsagePercent,
+  isTelemetryControl,
   isTelemetrySnapshot,
   type TelemetrySnapshot,
   telemetryStale,
@@ -12,6 +13,24 @@ import {
 
 const at = '2026-01-01T00:00:00Z';
 const time = Date.parse(at);
+it('keeps an absent probe report distinct from a confirmed zero and validates round counts', () => {
+  const control = { mode: 'http', references: 0, lease_remaining_seconds: 0 };
+  expect(isTelemetryControl(control)).toBe(true);
+  for (const source of ['global', 'local', 'node']) {
+    expect(isTelemetryControl({ ...control, probe_status: { source, count: 0 } })).toBe(true);
+  }
+  for (const probe_status of [
+    { source: 'other', count: 1 },
+    { source: 'local', count: 31 },
+  ]) {
+    expect(isTelemetryControl({ ...control, probe_status })).toBe(false);
+  }
+  const last = { sampled_at: at, count: 1, failed: 1, expired: true };
+  expect(isTelemetrySnapshot({ ...telemetry(), last_probe: last })).toBe(true);
+  for (const patch of [{ count: 0 }, { failed: 2 }, { sampled_at: '' }, { expired: 1 }]) {
+    expect(isTelemetrySnapshot({ ...telemetry(), last_probe: { ...last, ...patch } })).toBe(false);
+  }
+});
 function telemetry(): TelemetrySnapshot {
   return {
     run_id: '00000000-0000-4000-8000-000000000001',

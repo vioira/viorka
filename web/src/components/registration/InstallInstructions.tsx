@@ -1,11 +1,12 @@
 import { ChevronDown, ChevronUp, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
+import { engineNames } from '@/api/engines';
 import type { RegistrationSecret } from '@/api/registration';
 import type { Enrollment } from '@/api/registration-tokens';
 import { getSettings } from '@/api/settings';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { Select } from '@/components/arc/select/select';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { GitHubProxyFields } from './GitHubProxyFields';
@@ -77,6 +78,7 @@ export function UninstallInstructions() {
 const installModes = [
   { value: 'auto', label: '自动适配（推荐）' },
   { value: 'probe', label: '仅运行探针' },
+  ...engineNames.map((value) => ({ value, label: `单引擎（${value}）` })),
 ];
 
 type CommandProps = { uninstall: true } | (InstallProps & { uninstall?: false; origin: string });
@@ -85,6 +87,7 @@ function CommandControls(props: CommandProps) {
   const [revealed, setRevealed] = useState(false);
   const [advanced, setAdvanced] = useState(false);
   const [mode, setMode] = useState('auto');
+  const engine = engineNames.find((name) => name === mode);
   const [proxyChoice, setProxyChoice] = useState('direct');
   const [customProxy, setCustomProxy] = useState('');
   const VisibilityIcon = revealed ? EyeOff : Eye;
@@ -109,7 +112,7 @@ function CommandControls(props: CommandProps) {
             props.reenrollNode,
             props.registration,
             proxy,
-            mode === 'probe',
+            engine ?? mode === 'probe',
           );
 
   return (
@@ -130,15 +133,22 @@ function CommandControls(props: CommandProps) {
         />
       </div>
       <div className="space-y-1 text-(length:--text-sm) text-text-secondary">
-        <p>
-          {!props.uninstall &&
-          props.registration &&
-          props.enrollment.used_count < props.enrollment.max_uses
-            ? '在每台节点执行同一条命令，自动识别系统和架构。'
-            : '自动识别系统和架构。'}
-          Linux、macOS 和 FreeBSD 以 root 身份在 sh、bash 或 zsh 中执行，Windows 使用管理员 64 位
-          PowerShell。
-        </p>
+        {engine ? (
+          <p>
+            仅限全新安装到支持托管引擎的 Linux amd64 或 arm64 节点。请以 root
+            身份执行，已有配置需在节点上调整。
+          </p>
+        ) : (
+          <p>
+            {!props.uninstall &&
+            props.registration &&
+            props.enrollment.used_count < props.enrollment.max_uses
+              ? '在每台节点执行同一条命令，自动识别系统和架构。'
+              : '自动识别系统和架构。'}
+            Linux、macOS 和 FreeBSD 以 root 身份在 sh、bash 或 zsh 中执行，Windows 使用管理员 64 位
+            PowerShell。
+          </p>
+        )}
         {!props.uninstall && (
           <p>
             命令含{props.registration ? '批量' : '一次性'}注册令牌，可能保存在终端历史中，请勿分享。
@@ -167,9 +177,12 @@ function CommandControls(props: CommandProps) {
           高级选项
           <OptionsIcon size={16} aria-hidden="true" />
         </Button>
-        {!advanced && (mode === 'probe' || proxy) && (
+        {!advanced && (mode !== 'auto' || proxy) && (
           <span className="wrap-anywhere text-(length:--text-xs) text-text-secondary">
-            {[mode === 'probe' && '仅运行探针', proxy && `下载代理 ${proxy}`]
+            {[
+              mode !== 'auto' && installModes.find((item) => item.value === mode)?.label,
+              proxy && `下载代理 ${proxy}`,
+            ]
               .filter(Boolean)
               .join(' / ')}
           </span>
@@ -179,14 +192,16 @@ function CommandControls(props: CommandProps) {
         <div id={optionsId} className="space-y-4">
           {!props.uninstall && (
             <div className="space-y-2">
-              <SegmentedControl
+              <Select
                 label="运行模式"
                 options={installModes}
                 value={mode}
                 onValueChange={setMode}
               />
               <p className="text-(length:--text-xs) text-text-secondary">
-                新装时自动适配平台能力。仅运行探针时采集指标、探测网络，不管理代理引擎。
+                {engine
+                  ? `只管理 ${engine}，不会自动安装引擎。全局探测使用节点本地目标，可在注册后改用节点独立配置。`
+                  : '新装时自动适配平台能力。仅运行探针时采集指标、探测网络，不管理代理引擎。'}
               </p>
             </div>
           )}

@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -149,7 +151,7 @@ func switchPublicOrigin(t *testing.T, old *fixture) *fixture {
 	t.Cleanup(next.server.Close)
 	initial := decodeResponse[SettingsResponse](t, old.request("GET", "/api/v1/settings", nil, true), 200)
 	change := initial.Settings
-	change.PublicOrigin = next.server.URL
+	change.PublicOrigin = strings.Replace(next.server.URL, "127.0.0.1:", "127.0.0.1.:", 1)
 	saved := decodeResponse[SettingsResponse](t, old.request("PUT", "/api/v1/settings", change, true), 200)
 	if saved.ActiveOrigin != next.server.URL || saved.Settings.PublicOrigin != saved.ActiveOrigin {
 		t.Fatalf("saved origin mismatch: %+v", saved)
@@ -264,5 +266,42 @@ func TestSettingsCSRFAndNodeCreation(t *testing.T) {
 	saved := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200)
 	if saved.Settings.RealtimeUpdates {
 		t.Fatal("real-time switch was not persisted")
+	}
+}
+
+func TestPublicOriginContract(t *testing.T) {
+	raw, err := os.ReadFile("../../api/agent/v1/panel-origins.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases [][2]string
+	if err := json.Unmarshal(raw, &cases); err != nil {
+		t.Fatal(err)
+	}
+	const path = "/api/v1/settings"
+	f := setup(t, "admin")
+	enableSettings(t, f)
+	initial := decodeResponse[SettingsResponse](t, f.request("GET", path, nil, true), 200)
+	for _, tc := range cases {
+		got, ok := settings.NormalizeOrigin(tc[0])
+		if got != tc[1] || ok != (tc[1] != "") {
+			t.Errorf("normalize %q = %q, %t, want %q", tc[0], got, ok, tc[1])
+		}
+		if tc[1] != "" {
+			continue
+		}
+		change := initial.Settings
+		change.PublicOrigin = tc[0]
+		expectStatus(t, f.request("PUT", path, change, true), 400)
+	}
+	current := decodeResponse[SettingsResponse](t, f.request("GET", path, nil, true), 200)
+	if current.Settings.Revision != initial.Settings.Revision || current.Settings.PublicOrigin != initial.ActiveOrigin || current.ActiveOrigin != initial.ActiveOrigin {
+		t.Fatal("invalid origin changed settings or active address")
+	}
+	current.Settings.PublicOrigin = "https://面板.测试.:443"
+	saved := decodeResponse[SettingsResponse](t, f.request("PUT", path, current.Settings, true), 200)
+	stored, err := f.store.Settings(t.Context())
+	if err != nil || saved.ActiveOrigin != "https://xn--msvw97h.xn--0zwm56d" || saved.Settings.PublicOrigin != saved.ActiveOrigin || stored.PublicOrigin != saved.ActiveOrigin {
+		t.Fatal("origin must be canonical before persistence and activation", saved, err)
 	}
 }

@@ -61,6 +61,21 @@ function renderGeneral(overrides: Partial<PanelContext> = {}) {
   );
 }
 
+it('offers explicit review of legacy origins before any field is changed', () => {
+  const legacy = 'https://Panel.Example.org.:443';
+  const html = renderGeneral({
+    panelSettings: {
+      ...sampleResponse,
+      settings: { ...sampleResponse.settings, public_origin: legacy },
+      active_origin: legacy,
+    },
+  });
+  expect(html).toContain('核对并保存新地址');
+  expect(html).toContain('https://panel.example.org');
+  expect(html).not.toContain('已修改 0 项');
+  expect(validatePublicOrigin('https://panel.example.org\n')).not.toBe('');
+});
+
 describe('GeneralSettings', () => {
   it('renders loading skeletons before initial settings arrive', () => {
     const html = renderGeneral({ panelSettings: null, settingsError: '' });

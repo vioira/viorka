@@ -162,10 +162,31 @@ func lockRelayEngine(ctx context.Context, tx *sql.Tx, id string) error {
 	_, err := tx.ExecContext(ctx, `UPDATE engines SET id=id WHERE id=?`, id)
 	return err
 }
+
+// Relay probes and withdrawals also dispatch Realm commands. Preserve offline
+// withdrawal intents, but do not queue work a connected Agent cannot accept.
+func checkRelayProfile(ctx context.Context, tx *sql.Tx, id string) error {
+	var profile string
+	var unavailable bool
+	if err := tx.QueryRowContext(ctx, `SELECT
+	 CASE WHEN n.state='online' AND n.agent_management_connected=1 THEN n.engine_profile ELSE '' END,
+	 n.state='online' AND n.agent_management_connected=1 AND n.engine_capable=0
+	 FROM nodes n JOIN engines e ON e.node_id=n.id WHERE e.id=?`, id).Scan(&profile, &unavailable); err != nil {
+		return err
+	}
+	if unavailable {
+		return proxy.ErrUnavailable
+	}
+	return checkEngineProfile(profile, "realm", "engine.apply")
+}
+
 func relayEngineReady(ctx context.Context, tx *sql.Tx, e proxy.Engine) error {
-	var osName, arch string
+	var osName, arch, profile string
 	var capable, isolated bool
-	if err := tx.QueryRowContext(ctx, `SELECT os,arch,engine_capable,EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=? AND (state!='matched' OR draft_needs_review=1)) FROM nodes WHERE id=?`, e.ID, e.NodeID).Scan(&osName, &arch, &capable, &isolated); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT os,arch,engine_capable,CASE WHEN state='online' AND agent_management_connected=1 THEN engine_profile ELSE '' END,EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=? AND (state!='matched' OR draft_needs_review=1)) FROM nodes WHERE id=?`, e.ID, e.NodeID).Scan(&osName, &arch, &capable, &profile, &isolated); err != nil {
+		return err
+	}
+	if err := checkEngineProfile(profile, "realm", "engine.apply"); err != nil {
 		return err
 	}
 	if !v1.EngineVersionSupported("realm", e.Version) || arch != "amd64" && arch != "arm64" || osName != "linux" || !capable || isolated {
@@ -177,7 +198,7 @@ func relayEngineReady(ctx context.Context, tx *sql.Tx, e proxy.Engine) error {
 	return nil
 }
 func (s *Store) RelayEntries(ctx context.Context, actor string, offset, limit int) ([]proxy.RelayEntry, int, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.domain,n.realm_udp_capable,e.version,coalesce(nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'') FROM engines e JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0 WHERE e.version IS NOT NULL AND e.name='realm' AND e.ownership='managed' AND e.status IN ('installed','running','stopped') AND n.engine_capable=1 AND n.os='linux' AND n.arch IN ('amd64','arm64') AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND (r.state!='matched' OR r.draft_needs_review=1)) AND (u.role='admin' OR (u.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1))) ORDER BY e.id`, actor)
+	rows, err := s.db.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.domain,n.realm_udp_capable,e.version,coalesce(nullif(json_extract(n.inventory_json,'$.public_ipv4'),''),json_extract(n.inventory_json,'$.public_ipv6'),'') FROM engines e JOIN nodes n ON n.id=e.node_id JOIN users u ON u.id=? AND u.disabled=0 WHERE e.version IS NOT NULL AND e.name='realm' AND e.ownership='managed' AND e.status IN ('installed','running','stopped') AND n.engine_capable=1 AND (n.state!='online' OR n.agent_management_connected=0 OR n.engine_profile IN ('','realm')) AND n.os='linux' AND n.arch IN ('amd64','arm64') AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND (r.state!='matched' OR r.draft_needs_review=1)) AND (u.role='admin' OR (u.role='operator' AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1))) ORDER BY e.id`, actor)
 	if err != nil {
 		return nil, 0, err
 	}

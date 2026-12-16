@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/api/auth';
 import type { NodeRecord } from '@/api/nodes';
+import type { TelemetryControl, TelemetrySnapshot } from '@/api/telemetry';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import type { useCategoryCatalog } from '@/components/node-classification';
 import TCPProbeFields, { tcpProbeRows } from '@/components/tcp-probe-fields';
@@ -270,4 +271,79 @@ it('sets the probe method once for all node targets, including inherited targets
     expect(html).toContain('系统设置 / 通用');
     expect(html).not.toContain('保存探测并发');
   }
+});
+
+it('separates the active target policy, draft selection and last observed probe round', () => {
+  function render(
+    probe_status?: TelemetryControl['probe_status'],
+    last_probe?: TelemetrySnapshot['last_probe'],
+    state = 'online',
+    tcp_global = true,
+  ) {
+    return renderToStaticMarkup(
+      <NodeMonitoringSettings
+        node={{
+          ...mockNode,
+          state,
+          engine_capable: true,
+          engine_profile: 'realm',
+          monitoring: {
+            received_at: '',
+            stale: false,
+            history: [],
+            telemetry_control: {
+              mode: 'http',
+              references: 0,
+              lease_remaining_seconds: 0,
+              probe_status,
+            },
+            telemetry: { last_probe } as TelemetrySnapshot,
+          },
+        }}
+        desired={{
+          revision: 3,
+          collection_seconds: 30,
+          http_report_seconds: 60,
+          wss_report_seconds: 2,
+          connection_mode: 'auto_http_wss',
+          tcp_probe: { targets: ['a.example.com:443'], use_global: true },
+        }}
+        values={{
+          probe_method: 'tcp',
+          tcp_global,
+          tcp_targets: tcpProbeRows(['a.example.com:443']),
+          collection_seconds: '30',
+          http_report_seconds: '60',
+          wss_report_seconds: '2',
+        }}
+        admin
+        disabled={false}
+        onChange={() => {}}
+      />,
+    );
+  }
+  const old = render();
+  expect(old).toContain('本地配置，数量未知');
+  expect(old).toContain('单引擎模式保留本地目标');
+  expect(old).not.toContain('a.example.com');
+  const reportedGlobal = render({ source: 'global', count: 1 });
+  expect(reportedGlobal).toContain('全局配置，1 个目标');
+  expect(reportedGlobal).not.toContain('保留本地目标');
+  const local = { source: 'local', count: 0 } as const;
+  expect(render(local)).toContain('本地配置，没有目标');
+  expect(render(local, undefined, 'offline')).not.toContain('本地配置，没有目标');
+  const draft = render(local, undefined, 'online', false);
+  expect(draft).toContain('本地配置，没有目标');
+  expect(draft).toContain('a.example.com');
+  const node = { source: 'node', count: 1 } as const;
+  expect(render(node)).toContain('尚未收到目标记录');
+  const failed = render(node, {
+    sampled_at: '2026-01-01T00:00:00Z',
+    count: 1,
+    failed: 1,
+    expired: true,
+  });
+  expect(failed).toContain('节点独立配置，1 个目标');
+  expect(failed).toContain('已过期');
+  expect(failed).toContain('全部探测失败');
 });

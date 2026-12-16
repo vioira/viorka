@@ -546,6 +546,11 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 	return true
 }
 func problem(w http.ResponseWriter, err error) {
+	var profile proxy.EngineProfileMismatch
+	if errors.As(err, &profile) {
+		fail(w, 409, "engine_profile_mismatch", profile.Error())
+		return
+	}
 	var billing *proxy.RelayBillingConflict
 	if errors.As(err, &billing) {
 		fail(w, 409, "relay_billing_conflict", billing.Error())

@@ -111,8 +111,11 @@ func TestExistingAgentOriginMigration(t *testing.T) {
 	socket := f.socket(legacy, f.token(legacy, key))
 	defer socket.CloseNow()
 	current := decodeResponse[SettingsResponse](t, f.request("GET", "/api/v1/settings", nil, true), 200)
-	current.Settings.PublicOrigin = next.URL
-	decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", current.Settings, true), 200)
+	current.Settings.PublicOrigin = strings.Replace(next.URL, "127.0.0.1:", "127.0.0.1.:", 1)
+	saved := decodeResponse[SettingsResponse](t, f.request("PUT", "/api/v1/settings", current.Settings, true), 200)
+	if saved.ActiveOrigin != next.URL || saved.Settings.PublicOrigin != next.URL {
+		t.Fatal("migration must use the canonical address before issuing the challenge")
+	}
 	wait("attempt on unavailable candidate", func() bool { return attempts.Load() > 0 })
 	if !stateIs(offline, "offline", "pending") {
 		t.Fatal("offline node missing migration intent")

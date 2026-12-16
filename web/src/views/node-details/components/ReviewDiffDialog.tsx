@@ -9,6 +9,7 @@ import { RadioGroup } from '@/components/arc/radio-group/radio-group';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import EmptyStates from '@/components/empty-states';
 import EngineOperation from './EngineOperation';
+import { engineBudget } from './engine-budget';
 import { type DraftChange, engineDraftChanges } from './engine-draft-diff';
 import { RelayImpactReview, useRelayReview } from './RelayImpactReview';
 
@@ -128,6 +129,7 @@ export interface ReviewDiffDialogProps {
   onOpenChange: (open: boolean) => void;
   engine: EngineRecord;
   services: EngineService[];
+  singleEngine?: boolean;
 
   session: Session;
   online: boolean;
@@ -146,7 +148,7 @@ export default function ReviewDiffDialog({
   onOpenChange,
   engine,
   services,
-
+  singleEngine,
   online,
   canEdit,
   saving,
@@ -236,6 +238,29 @@ export default function ReviewDiffDialog({
         }
       >
         <div className="grid min-w-0 gap-4">
+          {singleEngine && (
+            <section aria-label="单引擎资源预算" className="space-y-2 text-(length:--text-sm)">
+              <h3 className="font-medium">单引擎资源预算</h3>
+              <ul className="flex flex-wrap gap-x-4 gap-y-1 text-(length:--text-xs) tabular-nums">
+                {engineBudget(engine, services).map(([label, used, limit]) => (
+                  <li
+                    key={label}
+                    className={
+                      used !== undefined && used > limit
+                        ? 'text-(--status-warning-text)'
+                        : 'text-text-secondary'
+                    }
+                  >
+                    {label} {used ?? '待确认'} / {limit}
+                    {used !== undefined && used > limit && '，预计超限'}
+                  </li>
+                ))}
+              </ul>
+              <p className="text-(length:--text-xs) text-text-secondary">
+                按当前版本估算，超限时请减少配置。实际限制与授权数量以节点 Agent 检查为准。
+              </p>
+            </section>
+          )}
           <RelayImpactReview state={impacts} refresh={onDone} />
           <section aria-label="发布差异" className="min-w-0 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -398,7 +423,7 @@ export default function ReviewDiffDialog({
           </section>
 
           {needsTargetCheck && (
-            <div className="min-w-0 space-y-3 border-t border-border-subtle pt-4">
+            <div className="min-w-0 space-y-3 border-t border-border-subtle pt-4 [&_small]:text-text-secondary!">
               <RadioGroup
                 label="转发目标检查"
                 value={targetCheck}

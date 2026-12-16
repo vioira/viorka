@@ -62,6 +62,9 @@ export default function EngineVersionOperation({
 
   const block =
     disabledReason ||
+    (entry?.blocked_reason === 'engine_profile_mismatch'
+      ? `当前节点仅允许 ${catalog?.engine_profile}`
+      : '') ||
     (session.user.role === 'admin' && catalog && !latest
       ? '当前节点暂无可安装版本，请检查更新。'
       : '');

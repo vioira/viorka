@@ -261,11 +261,17 @@ func TestRetireOfflineNodeRelayDependencies(t *testing.T) {
 		t.Fatal(err)
 	}
 	replyRelay(t, s, task.ID, 1, "running")
+	if err = s.ManagementDisconnected(ctx, "node"); err != nil {
+		t.Fatal(err)
+	}
 	if err = s.Offline(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.RetireOfflineNodes(ctx, "admin", []string{"node"}); !errors.Is(err, inventory.ErrNodeRelayLanding) {
 		t.Fatal("removed a landing used by another node", err)
+	}
+	if err = s.ManagementDisconnected(ctx, "other"); err != nil {
+		t.Fatal(err)
 	}
 	if err = s.Offline(ctx, "other"); err != nil {
 		t.Fatal(err)
@@ -303,7 +309,7 @@ func TestRetireOfflineNodesRelayCycle(t *testing.T) {
 	group := []string{"node", "other"}
 	// Each node runs a Realm entry that forwards to the other node's Xray.
 	if _, err := s.db.ExecContext(ctx, `
-		UPDATE nodes SET state='offline';
+		UPDATE nodes SET state='offline',agent_management_connected=0;
 		INSERT INTO engines(id,node_id,name,ownership) VALUES
 			('other-realm','other','realm','managed'),('other-xray','other','xray','managed');
 		INSERT INTO relay_routes(id,engine_id,landing_engine_id,landing_service_id,draft_version,draft_json,target_revision) VALUES

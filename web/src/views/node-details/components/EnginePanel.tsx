@@ -71,6 +71,7 @@ export default function EnginePanel({
   session,
   online,
   readOnly,
+  profile,
   recoveryState,
   relays,
   relaysLoaded,
@@ -88,6 +89,7 @@ export default function EnginePanel({
   session: Session;
   online: boolean;
   readOnly: boolean;
+  profile?: string;
   recoveryState: EngineRecoveryState;
   relays: RelaySummary[];
   relaysLoaded: boolean;
@@ -128,6 +130,7 @@ export default function EnginePanel({
   const [relayInspectId, setRelayInspectId] = useState<string | null>(null);
   const relayFocus = useRef<HTMLElement | null>(null);
 
+  const restricted = Boolean(profile && profile !== engine.name);
   const canManage = !readOnly && session.user.role !== 'viewer';
   const canEdit =
     !engine.reenrollment_check &&
@@ -316,6 +319,7 @@ export default function EnginePanel({
           session={session}
           online={online}
           readOnly={readOnly}
+          restricted={restricted}
           recoveryState={recoveryState}
           dirty={dirty || saving}
           canEdit={canEdit && !saving}
@@ -333,7 +337,7 @@ export default function EnginePanel({
           dirty={dirty}
           session={session}
           online={online}
-          canEdit={canEdit}
+          canEdit={canEdit && !restricted}
           saving={saving}
           onReview={() => setReviewOpen(true)}
           onRefresh={refreshAll}
@@ -568,7 +572,7 @@ export default function EnginePanel({
         saving={saving}
         canSave={canSave}
         onSave={() => save()}
-        onSaveAndReview={() => save(true)}
+        onSaveAndReview={restricted ? undefined : () => save(true)}
         onDiscard={() => resetDraft(engine.draft)}
       />
 
@@ -580,7 +584,8 @@ export default function EnginePanel({
         services={draft.services}
         session={session}
         online={online}
-        canEdit={canSave}
+        canEdit={canSave && !restricted}
+        singleEngine={profile === engine.name}
         saving={saving || dirty}
         onDone={refreshAll}
         onApplyAction={(key, allowUnreachable, snapshot) =>
@@ -597,7 +602,7 @@ export default function EnginePanel({
           title="更换凭证"
           icon={KeyRound}
           description={`为 ${rotating.name} 生成新凭证，并应用整个已保存草稿。成功后旧凭证失效，需要重新分发连接信息。`}
-          disabled={!online || !canSave || dirty || saving}
+          disabled={restricted || !online || !canSave || dirty || saving}
           open
           onOpenChange={(open) => {
             if (!open) setRotating(null);
@@ -768,6 +773,7 @@ export default function EnginePanel({
             icon={KeyRound}
             description={`为「${item.name}」生成新凭证，并应用整个已保存的引擎草稿。任务成功后，旧凭证将失效，需要重新分发连接信息。`}
             disabled={
+              restricted ||
               !online ||
               !canEdit ||
               dirty ||

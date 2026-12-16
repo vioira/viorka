@@ -12,6 +12,12 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { bytesToGbInput, formatBytes } from '@/utils/byte-units';
+import { calibrationReceipt, taskFinished, taskNote } from '@/views/tasks/task-display';
+import {
+  acceptsCalibrationUpdate,
+  type CalibrationRequest,
+  calibrationRequest,
+} from './calibration-request';
 
 export default function TrafficCalibration({
   id,
@@ -30,7 +36,7 @@ export default function TrafficCalibration({
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [task, setTask] = useState<TaskRecord>();
-  const pending = useRef<{ signature: string; key: string } | undefined>(undefined);
+  const request = useRef<CalibrationRequest | undefined>(undefined);
   const mounted = useRef(true);
   const submitting = useRef(false);
 
@@ -47,39 +53,65 @@ export default function TrafficCalibration({
     traffic.tx_bytes !== undefined &&
     !traffic.quality.includes('unknown');
 
-  const active = !!task && ['queued', 'dispatched', 'accepted', 'running'].includes(task.state);
+  const active = !!task && !taskFinished(task);
 
   const sequence = useRef(0);
-  function apply(next: TaskRecord) {
-    if (!task || task.id !== next.id) return;
+  function apply(next: TaskRecord, submitted = false) {
+    const current = request.current;
+    if (!current || next.node_id !== id || !acceptsCalibrationUpdate(current, next)) return;
+    current.task = next;
+    sequence.current++;
+    setRefreshing(false);
     setTask(next);
-    if (['succeeded', 'failed'].includes(next.state)) pending.current = undefined;
-    if (next.state === 'succeeded' && task.state !== 'succeeded')
+    if (!taskFinished(next)) {
+      if (submitted)
+        toast({
+          id: `traffic-calibration-${id}`,
+          type: 'info',
+          title: next.state === 'queued' ? '流量校准任务已排队' : '流量校准任务处理中',
+          description: taskNote(next),
+        });
+      return;
+    }
+    if (next.state === 'succeeded' && calibrationReceipt(next))
       toast({
         id: `traffic-calibration-${id}`,
         type: 'success',
         title: '流量校准已生效',
         description: 'Agent 已保存校准值，后续采样将继续累计。',
       });
-    if (next.state === 'failed' && task.state !== 'failed')
+    else if (next.state === 'cancelled' || next.state === 'rolled_back')
+      toast({
+        id: `traffic-calibration-${id}`,
+        type: 'info',
+        title: next.state === 'cancelled' ? '流量校准任务已取消' : '流量校准任务已回滚',
+        description: '核对当前周期和累计值后可重新提交。',
+      });
+    else
       toast({
         id: `traffic-calibration-${id}`,
         type: 'error',
         title: '流量校准未确认成功',
         description:
-          next.error_code === 'traffic_period_changed'
-            ? '计费周期已变化或暂无有效账本，请重新同步节点流量后校准。'
+          next.state === 'failed'
+            ? taskNote(next)
             : '请重新同步节点流量并核对周期，再决定是否重新校准。',
       });
   }
   async function refresh() {
-    if (!task) return;
+    if (!task || taskFinished(task) || submitting.current) return;
     const version = ++sequence.current;
     setRefreshing(true);
     try {
       const next = await getTask(task.id);
       if (mounted.current && version === sequence.current) apply(next);
     } catch (error) {
+      if (
+        !mounted.current ||
+        version !== sequence.current ||
+        (error instanceof Error && error.name === 'AbortError')
+      )
+        return;
       toast({
         id: `traffic-calibration-read-${id}`,
         type: 'error',
@@ -87,13 +119,13 @@ export default function TrafficCalibration({
         description: error instanceof Error ? error.message : '请重新读取任务。',
       });
     } finally {
-      if (mounted.current) setRefreshing(false);
+      if (mounted.current && version === sequence.current) setRefreshing(false);
     }
   }
 
   useServerEvent(
     (event) => {
-      if (!enabled || !task) return;
+      if (!enabled || !task || !active) return;
       if (event.type === 'ready') {
         void refresh();
         return;
@@ -105,17 +137,15 @@ export default function TrafficCalibration({
       )
         return;
       if (event.change.task?.id === task.id) {
-        sequence.current++;
-        setRefreshing(false);
         apply(parseTask(event.change.task));
       } else void refresh();
     },
-    enabled && task ? [{ kind: 'tasks', task_id: task.id }] : [],
+    enabled && task && active ? [{ kind: 'tasks', task_id: task.id }] : [],
   );
 
   const refreshLatest = useRef(refresh);
   refreshLatest.current = refresh;
-  const selectedTask = task?.id;
+  const selectedTask = active ? task?.id : undefined;
   useEffect(() => {
     if (enabled && selectedTask) void refreshLatest.current();
   }, [selectedTask, enabled]);
@@ -127,33 +157,27 @@ export default function TrafficCalibration({
     try {
       const down = gbToBytes(rx),
         up = gbToBytes(tx);
-      const signature = JSON.stringify([traffic.month_start, down, up]);
-      if (pending.current?.signature !== signature)
-        pending.current = { signature, key: crypto.randomUUID() };
+      sequence.current++;
+      setRefreshing(false);
+      request.current = calibrationRequest(request.current, id, traffic.month_start, down, up);
       const next = await calibrateTraffic(
         session,
         id,
-        pending.current.key,
+        request.current.key,
         traffic.month_start,
         down,
         up,
       );
       if (!mounted.current) return;
-      sequence.current++;
-      setTask(next);
-      toast({
-        id: `traffic-calibration-${id}`,
-        type: 'success',
-        title: '已提交流量校准任务',
-        description: '等待 Agent 执行；提交成功不代表校准已生效。',
-      });
+      apply(next, true);
     } catch (error) {
+      if (error instanceof Error && error.name === 'AbortError') return;
       if (mounted.current)
         toast({
           id: `traffic-calibration-${id}`,
           type: 'error',
-          title: '提交流量校准失败',
-          description: error instanceof Error ? error.message : '请重试。',
+          title: '流量校准提交未确认',
+          description: `${error instanceof Error ? error.message : '请重试。'} 同一周期和数值重试将复用请求标识。`,
         });
     } finally {
       submitting.current = false;
@@ -208,19 +232,17 @@ export default function TrafficCalibration({
           >
             {(
               [
-                ['接收（RX / 下行）', traffic?.rx_bytes, rx, setRX, 'var(--accent)'],
-                ['发送（TX / 上行）', traffic?.tx_bytes, tx, setTX, 'var(--series-1)'],
+                ['接收（RX / 下行）', traffic?.rx_bytes, rx, setRX],
+                ['发送（TX / 上行）', traffic?.tx_bytes, tx, setTX],
               ] as const
-            ).map(([label, bytes, value, setValue, color], index) => {
+            ).map(([label, bytes, value, setValue], index) => {
               const target = targets[index];
               const delta =
                 bytes !== undefined && target !== undefined ? target - BigInt(bytes) : undefined;
               return (
                 <div key={label} className="space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
-                    <h4 className="font-medium" style={{ color }}>
-                      {label}
-                    </h4>
+                    <h4 className="font-medium text-foreground">{label}</h4>
                     <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
                       当前累计 {formatBytes(bytes)}
                     </span>
@@ -274,32 +296,38 @@ export default function TrafficCalibration({
               <div className="min-w-0 space-y-1">
                 <p
                   className={
-                    task.state === 'succeeded'
-                      ? 'text-success'
+                    calibrationReceipt(task)
+                      ? 'text-(--status-positive-text)'
                       : task.state === 'failed'
-                        ? 'text-danger'
+                        ? 'text-(--status-negative-text)'
                         : 'text-text-secondary'
                   }
                 >
-                  {(
-                    {
-                      queued: '等待派发',
-                      dispatched: '已派发，等待接收',
-                      accepted: '节点已接收',
-                      running: '正在校准',
-                      succeeded: '已确认生效',
-                      failed: '执行失败',
-                    } as Record<string, string>
-                  )[task.state] ?? task.state}
+                  {task.state === 'succeeded' && !calibrationReceipt(task)
+                    ? '回执待核对'
+                    : ((
+                        {
+                          queued: '等待派发',
+                          dispatched: '已派发，等待接收',
+                          accepted: '节点已接收',
+                          running: '正在校准',
+                          succeeded: '已确认生效',
+                          failed: '执行失败',
+                          cancelled: '已取消',
+                          rolled_back: '已回滚',
+                        } as Record<string, string>
+                      )[task.state] ?? task.state)}
                 </p>
                 <p className="wrap-anywhere text-text-secondary">任务 {task.id}</p>
               </div>
-              <RefreshButton
-                label="刷新校准状态"
-                loading={refreshing}
-                disabled={busy}
-                onClick={() => void refresh()}
-              />
+              {active && (
+                <RefreshButton
+                  label="刷新校准状态"
+                  loading={refreshing}
+                  disabled={busy}
+                  onClick={() => void refresh()}
+                />
+              )}
             </div>
           )}
         </form>

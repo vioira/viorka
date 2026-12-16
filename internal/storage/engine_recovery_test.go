@@ -73,7 +73,7 @@ func TestDeletedNodeRecoversManagedEngines(t *testing.T) {
 	if err != nil || len(after) != 1 || after[0].URL != before[0].URL {
 		t.Fatal("connection changed", err)
 	}
-	if _, err = s.db.Exec(`UPDATE nodes SET state='online',os='linux',arch='amd64',engine_capable=1 WHERE id=?`, id); err != nil {
+	if _, err = s.db.Exec(`UPDATE nodes SET state='online',os='linux',arch='amd64',engine_capable=1,agent_management_connected=1 WHERE id=?`, id); err != nil {
 		t.Fatal(err)
 	}
 	task, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.stop", DraftVersion: engine.Draft.Version, IdempotencyKey: "stop-recovered", Confirm: true})

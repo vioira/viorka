@@ -16,7 +16,7 @@ const relayDiagnosticColumns = `r.quota_drain_user_id IS NOT NULL,
  r.confirmed_revision,r.quota_apply_revision,e.last_absent_revision,r.verify_after,n.state='online',
  coalesce(json_extract(t.result_json,'$.engine.status'),''),r.id,n.id,n.name,r.draft_json,
  r.target_revision,e.observed_revision,e.observed_at,r.stopped_at,e.status,l.node_id,
- (n.state='online' AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.landing_confirmation,''),
+ (n.state='online' AND n.agent_management_connected=1 AND n.engine_capable=1 AND n.engine_profile IN ('','realm') AND n.relay_probe_capable=1),coalesce(p.path_json,''),coalesce(p.landing_confirmation,''),
  coalesce(p.operation,''),coalesce(p.task_id,''),coalesce(t.state,''),coalesce(t.updated_at,''),
  coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),coalesce(et.sync_error,''),
  EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')`

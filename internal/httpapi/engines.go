@@ -14,7 +14,7 @@ import (
 
 type engineRepository interface {
 	RelayImpacts(context.Context, string, string, string, bool) (proxy.RelayImpactReview, error)
-	EngineVersionNode(context.Context, string, string) (v1.EnginePlatform, error)
+	EngineVersionNode(context.Context, string, string) (v1.EnginePlatform, string, error)
 	EngineConfiguration(context.Context, string, string, string) (proxy.EngineConfigurationResult, error)
 	RetryEngineSync(context.Context, string, string) error
 	proxy.Repository
@@ -111,7 +111,7 @@ func (a *api) registerEngines(routes routeRegistry) {
 			if !ok {
 				return
 			}
-			platform, err := repo.EngineVersionNode(r.Context(), s.User.ID, r.PathValue("id"))
+			platform, profile, err := repo.EngineVersionNode(r.Context(), s.User.ID, r.PathValue("id"))
 			if err != nil {
 				problem(w, err)
 				return
@@ -121,9 +121,15 @@ func (a *api) registerEngines(routes routeRegistry) {
 					fail(w, 503, "engine_catalog_unavailable", "检查引擎更新失败，请稍后重试。上次可用的版本目录仍然保留。")
 					return
 				}
+				// A release lookup can outlive the Agent's management session.
+				platform, profile, err = repo.EngineVersionNode(r.Context(), s.User.ID, r.PathValue("id"))
+				if err != nil {
+					problem(w, err)
+					return
+				}
 			}
 			w.Header().Set("Cache-Control", "no-store")
-			writeJSON(w, http.StatusOK, a.EngineCatalog.ForNode(platform))
+			writeJSON(w, http.StatusOK, a.EngineCatalog.ForNode(platform).ForProfile(profile))
 		})
 	}
 	routes.handle("GET /api/v1/nodes/{id}/engine-catalog", "nodeEngineCatalog", "viewer", 200, nil, proxy.NodeEngineCatalog{}, nodeCatalog("viewer", false))

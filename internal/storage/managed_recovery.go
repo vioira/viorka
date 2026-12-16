@@ -91,9 +91,6 @@ func (s *Store) StartManagedRecovery(ctx context.Context, actor, node, name, key
 	if err = requireRecoveryAdmin(ctx, tx, actor); err != nil {
 		return scheduler.Task{}, err
 	}
-	if err = lockRecoveryNode(ctx, tx, node); err != nil {
-		return scheduler.Task{}, err
-	}
 	request, err := json.Marshal(managedRecoveryTask{Name: name, Actor: actor})
 	if err != nil {
 		return scheduler.Task{}, err
@@ -108,6 +105,9 @@ func (s *Store) StartManagedRecovery(ctx context.Context, actor, node, name, key
 		return s.Task(ctx, task)
 	}
 	if !errors.Is(err, sql.ErrNoRows) {
+		return scheduler.Task{}, err
+	}
+	if err = lockRecoveryNode(ctx, tx, node); err != nil {
 		return scheduler.Task{}, err
 	}
 	if _, err = recoverySlot(ctx, tx, node, name); err != nil {

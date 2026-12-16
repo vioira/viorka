@@ -189,6 +189,7 @@ func TestOverviewSubscriptionFetchMigrationAndSnapshot(t *testing.T) {
 		DROP INDEX tasks_created_id; DROP INDEX tasks_state_created_id; DROP INDEX nodes_online_seen; DROP INDEX audit_logs_created_id;
 		CREATE INDEX idx_audit_logs_created ON audit_logs(created_at);
 		ALTER TABLE subscription_rules DROP COLUMN order_key;
+		ALTER TABLE nodes DROP COLUMN engine_profile;
 		ALTER TABLE nodes DROP COLUMN outbound_ip_mode_capable;
 		ALTER TABLE engines DROP COLUMN outbound_ip_mode;
 		ALTER TABLE engine_drafts DROP COLUMN outbound_ip_mode;

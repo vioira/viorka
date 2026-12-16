@@ -104,6 +104,10 @@ VIORKA_TLS_KEY=/etc/viorka/privkey.pem \
 
 ### 公开 Origin 迁移（`panel.origin.v1`）
 
+公开地址使用 HTTPS，仅本机开发可配置回环 HTTP。端口范围为 1 至 65535，IPv6 地址须加方括号。用户信息、路径（含末尾斜杠）、空端口、查询和片段（含单独的 `?` 或 `#`）都会被拒绝，保存失败保留原活动地址。
+
+激活前将国际化域名转为小写 ASCII，移除单个末尾点和默认端口，规范化 IPv6。比如 `https://Panel.Example.org.:443` 保存为 `https://panel.example.org`。安装器、新注册和迁移均使用保存后的地址，签名验证保留原始字节。升级前已保存的地址不会被自动重写，管理员应先核对新域名证书和回源，再在系统设置中确认保存。[跨仓地址样例](../api/agent/v1/panel-origins.json)覆盖兼容格式和拒绝条件。
+
 首次启动将 `VIORKA_ORIGIN` 写入 `system_settings.public_origin`，后续以数据库保存值为准。在系统设置中更新公开 Origin 后立即生效（禁止从 `https://` 降级到 `http://`）：
 
 - 切换前先备好新域名的证书与回源配置，旧地址保留到所有节点迁移确认完成，**不要配置跨域 HTTP 重定向**。

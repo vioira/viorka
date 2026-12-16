@@ -8,7 +8,7 @@ export interface StickyDraftDockProps {
   saving: boolean;
   canSave: boolean;
   onSave: () => Promise<void>;
-  onSaveAndReview: () => Promise<void>;
+  onSaveAndReview?: () => Promise<void>;
   onDiscard: () => void;
 }
 
@@ -86,7 +86,7 @@ export default function StickyDraftDock({
           </Dialog>
 
           <Button
-            variant="secondary"
+            variant={onSaveAndReview ? 'secondary' : 'primary'}
             loading={saving}
             disabled={!canSave || saving}
             onClick={() => void onSave()}
@@ -94,9 +94,11 @@ export default function StickyDraftDock({
             <Save size={16} aria-hidden="true" />
             保存草稿
           </Button>
-          <Button disabled={!canSave || saving} onClick={() => void onSaveAndReview()}>
-            保存并审查发布
-          </Button>
+          {onSaveAndReview && (
+            <Button disabled={!canSave || saving} onClick={() => void onSaveAndReview()}>
+              保存并审查发布
+            </Button>
+          )}
         </div>
       </div>
     </aside>

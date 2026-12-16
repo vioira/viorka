@@ -73,11 +73,45 @@ func (s *Store) createTypedTask(ctx context.Context, actor, node, key, operation
 	return s.Task(ctx, id)
 }
 func (s *Store) Task(ctx context.Context, id string) (scheduler.Task, error) {
-	t, err := scanTask(s.db.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.id=?`, id))
+	// Read the task and its attempt history from the same snapshot. Page
+	// queries intentionally omit this detail and never perform per-row reads.
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return scheduler.Task{}, err
+	}
+	defer tx.Rollback()
+	t, err := scanTask(tx.QueryRowContext(ctx, `SELECT `+taskColumns+` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		err = auth.ErrNotFound
 	}
-	return t, err
+	if err != nil || t.Attempt == 0 {
+		return t, err
+	}
+	// Only use the immutable task binding, never a resource ID from a reply.
+	// The engine action endpoint checks the caller's role and node grant.
+	if t.State == "failed" && strings.HasPrefix(t.Operation, "engine.") &&
+		(t.ErrorCode == "engine_result_unknown" || (t.Result == nil && (t.ErrorCode == "deadline_exceeded" || t.ErrorCode == "deadline_or_attempts_exhausted"))) {
+		err = tx.QueryRowContext(ctx, `SELECT o.engine_id FROM engine_operations o JOIN engines e ON e.id=o.engine_id
+			WHERE o.task_id=? AND o.operation=? AND e.node_id=? AND e.ownership='managed'
+			AND NOT EXISTS (SELECT 1 FROM relay_probe_tasks p WHERE p.task_id=o.task_id)`, t.ID, t.Operation, t.NodeID).Scan(&t.InspectEngineID)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return scheduler.Task{}, err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT attempt,state,recorded_at FROM task_attempt_events WHERE task_id=?
+		ORDER BY attempt, CASE state WHEN 'dispatched' THEN 1 WHEN 'accepted' THEN 2 ELSE 3 END`, id)
+	if err != nil {
+		return scheduler.Task{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var event scheduler.TaskAttemptEvent
+		if err := rows.Scan(&event.Attempt, &event.State, &event.RecordedAt); err != nil {
+			return scheduler.Task{}, err
+		}
+		t.AttemptEvents = append(t.AttemptEvents, event)
+	}
+	return t, rows.Err()
 }
 
 // NextAgentTaskDeadline returns the earliest future transition that needs a
@@ -117,7 +151,7 @@ func (s *Store) ClaimSupported(ctx context.Context, node string, traffic bool) (
 
 const exhaustedNodeTask = `node_id=? AND state IN ('queued','dispatched','accepted','running') AND ` + deferredRelayRemoval + ` AND task_type!='agent.update' AND (deadline_at<=? OR (attempt>=max_attempts AND lease_until<=?))`
 
-const claimableNodeTask = `SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id)`
+const claimableNodeTask = `SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.agent_management_connected=1 AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id)`
 
 func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, traffic, updates, delivery bool) (*v1.TaskDispatch, error) {
 	clock := now()
@@ -136,7 +170,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=?`, node); err != nil {
 		return nil, err
 	}
-	result, err := tx.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='deadline_or_attempts_exhausted',updated_at=? WHERE `+exhaustedNodeTask, now(), node, now(), now())
+	result, err := tx.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error=CASE WHEN state='queued' AND attempt=0 AND last_error IN ('engine_profile_mismatch','engine_unavailable') THEN last_error ELSE 'deadline_or_attempts_exhausted' END,updated_at=? WHERE `+exhaustedNodeTask, now(), node, now(), now())
 	if err != nil {
 		return nil, err
 	}
@@ -384,7 +418,7 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 	if err != nil {
 		return task, err
 	}
-	if task.State == "queued" && lastError == "waiting_certificate_staging" {
+	if task.State == "queued" && (lastError == "waiting_certificate_staging" || lastError == "engine_profile_mismatch" || lastError == "engine_unavailable") {
 		task.BlockedReason = lastError
 	}
 	if updatePayload.Valid {
@@ -409,7 +443,7 @@ func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 			task.ErrorCode = lastError
 		}
 		switch lastError {
-		case "update_result_unknown", "update_failed", "update_rolled_back", "update_rollback_failed", "inspection_failed", "deadline_exceeded", "deadline_or_attempts_exhausted", "traffic_unavailable", "traffic_period_changed":
+		case "engine_profile_mismatch", "engine_unavailable", "update_result_unknown", "update_failed", "update_rolled_back", "update_rollback_failed", "inspection_failed", "deadline_exceeded", "deadline_or_attempts_exhausted", "traffic_unavailable", "traffic_period_changed":
 			task.ErrorCode = lastError
 		}
 	}

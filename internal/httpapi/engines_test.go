@@ -278,3 +278,41 @@ func TestNodeEngineCatalogAndVersionSelection(t *testing.T) {
 		t.Fatalf("selected release %v, %v", d, err)
 	}
 }
+
+func TestEngineProfileCatalogAndAdmission(t *testing.T) {
+	for _, profile := range []string{"realm", "xray", "sing-box"} {
+		t.Run(profile, func(t *testing.T) {
+			f := setup(t, "admin")
+			node, _ := f.enroll()
+			path := "/api/v1/nodes/" + node
+			caps := []string{v1.EngineCapability, "engine.profile." + profile + ".v1"}
+			if err := f.store.Online(t.Context(), node, v1.Hello{OS: "linux", Arch: "arm64", Capabilities: caps}); err != nil {
+				t.Fatal(err)
+			}
+			got := decodeResponse[struct {
+				Profile string `json:"engine_profile"`
+			}](t, f.request("GET", path, nil, true), 200)
+			catalog := decodeResponse[proxy.NodeEngineCatalog](t, f.request("GET", path+"/engine-catalog", nil, true), 200)
+			if got.Profile != profile || catalog.EngineProfile != profile || len(catalog.Items) != 3 || catalog.Items[0].Name != profile || len(catalog.Items[0].Versions) == 0 {
+				t.Fatal(got, catalog)
+			}
+			req := InstallEngineRequest{Confirm: true, IdempotencyKey: "allowed"}
+			for _, item := range catalog.Items[1:] {
+				if len(item.Versions) != 0 || item.BlockedReason != "engine_profile_mismatch" {
+					t.Fatal(item)
+				}
+				req.Name = item.Name
+				rejected := decodeResponse[map[string]string](t, f.request("POST", path+"/engines", req, true), 409)
+				if rejected["code"] != "engine_profile_mismatch" || !strings.Contains(rejected["message"], profile) {
+					t.Fatal(rejected)
+				}
+			}
+			req.Name = profile
+			task := decodeResponse[TaskResponse](t, f.request("POST", path+"/engines", req, true), 202)
+			d, err := f.store.ClaimEngineCapabilities(t.Context(), node, caps, false)
+			if err != nil || d == nil || d.TaskID != task.ID || d.Engine.Name != profile || *d.Attempt != 1 {
+				t.Fatal(task, d, err)
+			}
+		})
+	}
+}

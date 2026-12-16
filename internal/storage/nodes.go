@@ -22,6 +22,7 @@ const nodeSelect = `SELECT id,name,domain,kind,state,coalesce(last_seen_at,''),c
   geo_country_code,geo_subdivision,geo_city,origin_migration,uptime_seconds,uptime_sampled_at,
   billing_revision,price_minor,coalesce(currency,''),period_months,rental_expires_at,observed_cpu_cores,certificate_capable,singbox_users_capable,
   CASE WHEN state='online' AND agent_management_connected=1 THEN engine_capable END,
+  CASE WHEN state='online' AND agent_management_connected=1 AND engine_capable=1 THEN engine_profile ELSE '' END,
   CASE WHEN coalesce(os,'')!='linux' OR engine_capable=0 OR engine_recovery_capable=0 THEN 'unsupported'
     WHEN state!='online' OR agent_management_connected=0 THEN 'disconnected' ELSE 'ready' END FROM nodes`
 
@@ -31,7 +32,7 @@ func scanNode(row interface{ Scan(...any) error }) (inventory.Node, error) {
 	var minor *int64
 	err := row.Scan(&n.ID, &n.Name, &n.Domain, &n.Kind, &n.State, &n.LastSeenAt, &n.OS, &n.Arch, &n.AgentVersion, &raw,
 		&n.Location.CountryCode, &n.Location.Subdivision, &n.Location.City, &n.OriginMigration,
-		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable, &n.SingboxUsersCapable, &n.EngineCapable, &n.RecoveryState)
+		&n.UptimeSeconds, &n.UptimeSampledAt, &n.Billing.Revision, &minor, &n.Billing.Currency, &n.Billing.PeriodMonths, &n.Billing.ExpiresAt, &n.CPUCores, &n.CertificateCapable, &n.SingboxUsersCapable, &n.EngineCapable, &n.EngineProfile, &n.RecoveryState)
 	if err == nil {
 		n.Billing.SetMinorUnits(minor)
 		if raw != "" {
@@ -149,6 +150,13 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	supportsOrigin := slices.Contains(h.Capabilities, v1.OriginMigrationCapability)
 	canUpdate := agentupdate.Supported(h)
 	engineCapable := h.OS == "linux" && (h.Arch == "amd64" || h.Arch == "arm64") && slices.Contains(h.Capabilities, v1.EngineCapability)
+	profile, err := sessionEngineProfile(h.Capabilities)
+	if err != nil {
+		return err
+	}
+	if !engineCapable {
+		profile = ""
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -160,13 +168,13 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	var enginesChanged bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engines e JOIN nodes n ON n.id=e.node_id
 		LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id
-		WHERE e.node_id=? AND ((r.reason!='restore' AND r.state='pending') OR
-		(e.name IN ('sing-box','xray') AND n.outbound_ip_mode_capable!=?)))`, node, outboundIPMode).Scan(&enginesChanged); err != nil {
+		WHERE e.node_id=? AND (n.engine_profile!=? OR n.engine_capable!=? OR (r.reason!='restore' AND r.state='pending') OR
+		(e.name IN ('sing-box','xray') AND n.outbound_ip_mode_capable!=?)))`, node, profile, engineCapable, outboundIPMode).Scan(&enginesChanged); err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_download_proxy_capable=?,engine_musl=?,relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,outbound_ip_mode_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
+	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_profile=?,engine_download_proxy_capable=?,engine_musl=?,relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,outbound_ip_mode_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
  origin_migration=CASE WHEN origin_migration='' THEN '' WHEN ?=0 THEN 'upgrade_required'
- WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, engineCapable && slices.Contains(h.Capabilities, v1.EngineDownloadProxyCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, canUpdate, canUpdate && slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability), engineCapable, outboundIPMode, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
+ WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, profile, engineCapable && slices.Contains(h.Capabilities, v1.EngineDownloadProxyCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, canUpdate, canUpdate && slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability), engineCapable, outboundIPMode, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
 	if err != nil {
 		return err
 	}
@@ -200,7 +208,14 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 		return err
 	}
 	changes := []realtime.Change{{Kind: "node", NodeID: node}}
-	if enginesChanged {
+	blocksChanged, err := updateEngineBlocks(ctx, tx, node)
+	if err != nil {
+		return err
+	}
+	if blocksChanged {
+		changes = append(changes, realtime.Change{Kind: "tasks", NodeID: node})
+	}
+	if enginesChanged || blocksChanged {
 		changes = append(changes, realtime.Change{Kind: "engines", NodeID: node})
 	}
 	return s.commitAlertEvents(tx, changed, changes...)
@@ -252,7 +267,10 @@ func (s *Store) Recover(ctx context.Context) error {
 	if err = settleFailedEngineTasks(ctx, tx, ""); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET agent_management_connected=0 WHERE agent_management_connected=1`); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET agent_management_connected=0,engine_profile='' WHERE agent_management_connected=1 OR engine_profile!=''`); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET last_error=NULL WHERE state='queued' AND last_error IN ('engine_profile_mismatch','engine_unavailable')`); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err != nil {

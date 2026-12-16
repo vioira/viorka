@@ -568,9 +568,9 @@ export default function NodeSettings({
     syncState === 'applied'
       ? {
           dotClass: 'bg-success',
-          title: '配置已与 Agent 同步',
+          title: 'Agent 已确认配置版本',
           badgeTone: 'success' as const,
-          badgeText: `Rev ${applied?.revision ?? desired?.revision ?? '--'}`,
+          badgeText: `Rev ${status?.result?.applied_revision ?? '--'}`,
         }
       : syncState === 'pending'
         ? {
@@ -828,6 +828,7 @@ export default function NodeSettings({
 
           {section === 'monitoring' && (
             <NodeMonitoringSettings
+              node={node}
               values={values}
               desired={desired}
               admin={admin}

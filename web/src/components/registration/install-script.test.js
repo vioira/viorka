@@ -259,3 +259,32 @@ INSTALLER
   }
   rmdirSync(dir);
 });
+
+it.each(['sing-box', 'realm', 'xray'])('restricts fresh Linux registrations to %s', (engine) => {
+  const command = buildInstallScript(routerOrigin, token, undefined, true, undefined, engine);
+  expect(command).not.toMatch(/--probe-only|-Url |\.ps1/);
+  expect(command).toContain('Single-engine mode requires Linux');
+  const output = execFileSync('sh', ['-s'], {
+    input: `curl() { cat <<'INSTALLER'
+IFS= read -r secret
+printf '%s\\n' "$@" "$secret"
+INSTALLER
+}
+${command}`,
+    encoding: 'utf8',
+  });
+  expect(output.trimEnd().split('\n')).toEqual([
+    'install',
+    `--url=${routerOrigin}`,
+    `--engine=${engine}`,
+    '--registration',
+    '--token-stdin',
+    token,
+  ]);
+});
+
+it('rejects non-allowlisted mode strings', () => {
+  expect(() =>
+    buildInstallScript(routerOrigin, token, undefined, false, undefined, 'xray --probe-only'),
+  ).toThrow();
+});

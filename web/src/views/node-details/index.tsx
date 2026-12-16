@@ -152,6 +152,7 @@ function NodePage({ id }: { id: string }) {
                 publicHost={defaultPublicHost(node)}
                 online={node.state === 'online'}
                 engineCapable={node.engine_capable}
+                engineProfile={node.engine_profile}
                 recoveryState={node.engine_recovery_state ?? 'unsupported'}
                 singboxUsersCapable={node.singbox_users_capable === true}
                 refreshNode={() => refresh(true)}

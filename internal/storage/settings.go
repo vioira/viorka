@@ -14,6 +14,10 @@ import (
 )
 
 func (s *Store) InitSettings(ctx context.Context, origin string) error {
+	origin, ok := settings.NormalizeOrigin(origin)
+	if !ok {
+		return auth.ErrInvalid
+	}
 	_, e := s.db.ExecContext(ctx, `INSERT INTO system_settings(id,revision,panel_name,public_origin,realtime_updates,auto_backup) VALUES(1,1,'Viorka',?,1,0) ON CONFLICT DO NOTHING`, origin)
 	if e != nil {
 		return e
@@ -47,9 +51,11 @@ func (s *Store) Settings(ctx context.Context) (settings.Config, error) {
 	return v, e
 }
 func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Config) error {
-	if !v.ValidProbeConcurrency() || !v.ValidTCPProbes() {
+	origin, ok := settings.NormalizeOrigin(v.PublicOrigin)
+	if !ok || !v.ValidProbeConcurrency() || !v.ValidTCPProbes() {
 		return auth.ErrInvalid
 	}
+	v.PublicOrigin = origin
 	tx, e := s.db.BeginTx(ctx, nil)
 	if e != nil {
 		return e
@@ -60,6 +66,9 @@ func (s *Store) SaveSettings(ctx context.Context, actor string, v settings.Confi
 	if e = tx.QueryRowContext(ctx, `SELECT tcp_probe_targets,tcp_probe_names,public_origin,offline_alert_minutes,tcp_probe_concurrency,tcp_probe_low_resource_concurrency
 		FROM system_settings WHERE id=1`).Scan(&oldRaw, &oldNames, &oldOrigin, &oldDelay, &oldConcurrency, &oldLowResourceConcurrency); e != nil {
 		return e
+	}
+	if strings.HasPrefix(oldOrigin, "https://") && !strings.HasPrefix(origin, "https://") {
+		return auth.ErrInvalid
 	}
 	var oldTargets []string
 	if e = json.Unmarshal([]byte(oldRaw), &oldTargets); e != nil {

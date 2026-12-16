@@ -33,6 +33,7 @@ export default function EngineRuntime({
   session,
   online,
   readOnly = false,
+  restricted = false,
   recoveryState,
   dirty,
   canEdit,
@@ -46,6 +47,7 @@ export default function EngineRuntime({
   session: Session;
   online: boolean;
   readOnly?: boolean;
+  restricted?: boolean;
   recoveryState: EngineRecoveryState;
   dirty: boolean;
   canEdit: boolean;
@@ -65,6 +67,7 @@ export default function EngineRuntime({
         ? singboxMeteringUnavailable
         : '';
   const inspectDisabled =
+    restricted ||
     !online ||
     session.user.role === 'viewer' ||
     engine.ownership !== 'managed' ||
@@ -74,6 +77,7 @@ export default function EngineRuntime({
     engine.last_error === 'engine_external' ||
     (!canOperateEngine(engine) && engine.status !== 'not_installed');
   const hasMeteringSettings =
+    !restricted &&
     !readOnly &&
     engine.name === 'sing-box' &&
     engine.ownership === 'managed' &&
@@ -108,7 +112,7 @@ export default function EngineRuntime({
       description:
         '恢复上一份成功的服务设置并沿用当前有效凭证；协议引用仍继承当前共享参数。可能影响全部服务，已删除服务不能复活。',
       options: { restore_previous: true },
-      disabled,
+      disabled: disabled || restricted,
     },
     {
       title: '卸载引擎',
@@ -209,6 +213,7 @@ export default function EngineRuntime({
               title="安装引擎"
               catalog={catalog}
               disabled={
+                restricted ||
                 !online ||
                 session.user.role !== 'admin' ||
                 engine.ownership !== 'managed' ||
@@ -230,7 +235,7 @@ export default function EngineRuntime({
               icon={engine.status === 'running' ? Square : Play}
               variant={engine.status === 'running' ? 'secondary' : 'primary'}
               description={`此操作影响 ${engine.draft.services.length} 项服务。停止会中断全部连接，并在后续应用配置及节点重启后保持停止；启动才会恢复运行意愿。`}
-              disabled={disabled}
+              disabled={disabled || (restricted && engine.status !== 'running')}
               run={(key) =>
                 engineAction(
                   engine,
@@ -254,7 +259,7 @@ export default function EngineRuntime({
                 installed={engine.version}
                 running={engine.status === 'running'}
                 title="升级引擎"
-                disabled={disabled}
+                disabled={disabled || restricted}
                 disabledReason={upgradeBlock}
                 run={(key, version) =>
                   engineAction(engine, 'engine.upgrade', key, session, { version })
@@ -283,7 +288,7 @@ export default function EngineRuntime({
             <EngineConfigurationViewer
               engine={engine}
               session={session}
-              online={online}
+              online={online && !restricted}
               returnFocus={focusMenu}
               renderTrigger={(read, readDisabled) =>
                 hasSettings || (!needsInspection && engine.status !== 'not_installed') ? (

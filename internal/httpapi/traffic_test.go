@@ -2,10 +2,11 @@ package httpapi
 
 import (
 	"context"
-	"github.com/vioira/viorka/internal/scheduler"
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"testing"
 	"time"
+
+	"github.com/vioira/viorka/internal/scheduler"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 func TestTrafficSettingsAndCalibrationTask(t *testing.T) {
@@ -71,6 +72,28 @@ func TestTrafficSettingsAndCalibrationTask(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestTrafficCalibrationCancelledReplay(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	start, _ := v1.DefaultTrafficSettings().Period(time.Now())
+	submit := func(key string) scheduler.Task {
+		t.Helper()
+		req := TrafficCalibrationRequest{IdempotencyKey: key, Calibration: v1.TrafficCalibration{PeriodStart: start, RXBytes: "123", TXBytes: "456"}}
+		return decodeResponse[scheduler.Task](t, f.request("POST", "/api/v1/nodes/"+node+"/traffic-calibrations", req, true), 202)
+	}
+	first := submit("original")
+	expectStatus(t, f.request("POST", "/api/v1/tasks/"+first.ID+"/cancel", CancelTaskRequest{}, true), 204)
+	same := submit("original")
+	if same.ID != first.ID || same.State != "cancelled" || same.Attempt != 0 {
+		t.Fatal("lost original cancellation", same)
+	}
+	next := submit("retry")
+	if next.ID == first.ID || next.State != "queued" || next.Attempt != 0 || submit("retry").ID != next.ID {
+		t.Fatal("explicit retry must create one new task", next)
+	}
+}
+
 func TestTrafficCalibrationRequiresAdmin(t *testing.T) {
 	for _, role := range []string{"viewer", "operator"} {
 		t.Run(role, func(t *testing.T) {

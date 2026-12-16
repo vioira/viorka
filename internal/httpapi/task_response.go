@@ -9,22 +9,24 @@ import (
 
 // TaskResponse keeps display names in the REST boundary, separate from dispatch operations.
 type TaskResponse struct {
-	BlockedReason  string                `json:"blocked_reason,omitempty"`
-	AgentUpdate    *agentupdate.TaskInfo `json:"agent_update,omitempty"`
-	ID             string                `json:"id"`
-	NodeID         string                `json:"node_id"`
-	Operation      string                `json:"operation"`
-	IdempotencyKey string                `json:"idempotency_key"`
-	State          string                `json:"state"`
-	Attempt        uint64                `json:"attempt"`
-	DeadlineAt     string                `json:"deadline_at"`
-	Result         json.RawMessage       `json:"result"`
-	NodeName       string                `json:"node_name"`
-	MaxAttempts    uint64                `json:"max_attempts"`
-	CreatedAt      string                `json:"created_at"`
-	UpdatedAt      string                `json:"updated_at"`
-	ErrorCode      string                `json:"error_code"`
-	OperationName  string                `json:"operation_name" doc:"Human-readable Chinese task type; unknown operations retain their code"`
+	AttemptEvents   []scheduler.TaskAttemptEvent `json:"attempt_events,omitempty" doc:"Panel-recorded dispatch, acceptance and running transitions for task details"`
+	InspectEngineID string                       `json:"inspect_engine_id,omitempty" doc:"Bound engine for a separate read-only inspection after an unknown outcome"`
+	BlockedReason   string                       `json:"blocked_reason,omitempty"`
+	AgentUpdate     *agentupdate.TaskInfo        `json:"agent_update,omitempty"`
+	ID              string                       `json:"id"`
+	NodeID          string                       `json:"node_id"`
+	Operation       string                       `json:"operation"`
+	IdempotencyKey  string                       `json:"idempotency_key"`
+	State           string                       `json:"state"`
+	Attempt         uint64                       `json:"attempt"`
+	DeadlineAt      string                       `json:"deadline_at"`
+	Result          json.RawMessage              `json:"result"`
+	NodeName        string                       `json:"node_name"`
+	MaxAttempts     uint64                       `json:"max_attempts"`
+	CreatedAt       string                       `json:"created_at"`
+	UpdatedAt       string                       `json:"updated_at"`
+	ErrorCode       string                       `json:"error_code"`
+	OperationName   string                       `json:"operation_name" doc:"Human-readable Chinese task type; unknown operations retain their code"`
 }
 
 type TaskPageResponse struct {
@@ -48,7 +50,9 @@ func taskResponse(task scheduler.Task) TaskResponse {
 		}
 	}
 	return TaskResponse{
-		BlockedReason: task.BlockedReason, AgentUpdate: task.AgentUpdate, ID: task.ID,
+		AttemptEvents:   task.AttemptEvents,
+		InspectEngineID: task.InspectEngineID,
+		BlockedReason:   task.BlockedReason, AgentUpdate: task.AgentUpdate, ID: task.ID,
 		NodeID:         task.NodeID,
 		Operation:      task.Operation,
 		IdempotencyKey: task.IdempotencyKey,

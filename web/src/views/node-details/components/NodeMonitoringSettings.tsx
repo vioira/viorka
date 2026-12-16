@@ -1,4 +1,5 @@
 import { Check } from 'lucide-react';
+import { type NodeRecord, nodeTime } from '@/api/nodes';
 import {
   DEFAULT_LOW_RESOURCE_PROBE_CONCURRENCY,
   DEFAULT_PROBE_CONCURRENCY,
@@ -72,12 +73,14 @@ const timingPresets = [
 ] as const;
 
 export default function NodeMonitoringSettings({
+  node,
   values,
   desired,
   admin,
   disabled,
   onChange,
 }: {
+  node?: NodeRecord | null;
   values: MonitoringFormValues;
   desired?: Settings;
   admin: boolean;
@@ -94,6 +97,22 @@ export default function NodeMonitoringSettings({
 
   const switchingToGlobal =
     values.tcp_global && desired && !(desired.tcp_probe?.use_global ?? true);
+  const connected = node?.state === 'online' && node.engine_capable !== undefined;
+  const singleEngine = connected && node.engine_capable && node.engine_profile;
+  const telemetry = node?.monitoring?.telemetry;
+  const report = connected ? node.monitoring?.telemetry_control?.probe_status : undefined;
+  const lastProbe = telemetry?.last_probe;
+  const appliedGlobal = telemetry?.settings?.tcp_probe?.use_global;
+  const localGlobal = report?.source === 'local' || (!!singleEngine && report?.source !== 'global');
+  const inferredLocal =
+    singleEngine && (appliedGlobal ?? (desired && (desired.tcp_probe?.use_global ?? true)));
+  const policy = report
+    ? `${{ local: '本地配置', global: '全局配置', node: '节点独立配置' }[report.source]}，${report.count === 0 ? '没有目标' : `${report.count} 个目标`}`
+    : inferredLocal
+      ? '本地配置，数量未知'
+      : connected && appliedGlobal !== undefined
+        ? `${appliedGlobal ? '全局配置' : '节点独立配置'}，数量待确认`
+        : '等待 Agent 确认';
   const source = desired?.probe_source ?? desired?.tcp_probe;
   const inheritedTargets = (source?.targets ?? []).map((target, index) => ({
     target: target.replace(/^icmp:/, ''),
@@ -196,6 +215,33 @@ export default function NodeMonitoringSettings({
         </h2>
 
         <div className="divide-y-[1px] divide-border rounded-(--radius-surface) border-[1px] border-border bg-surface">
+          <dl className="grid gap-3 p-4 text-(length:--text-sm) tabular-nums sm:grid-cols-2 sm:px-5">
+            <div>
+              <dt className="text-(length:--text-xs) text-text-secondary">当前目标来源</dt>
+              <dd className="mt-1 text-foreground">{policy}</dd>
+            </div>
+            <div>
+              <dt className="text-(length:--text-xs) text-text-secondary">最近一次目标记录</dt>
+              <dd className="mt-1 text-foreground">
+                {lastProbe ? (
+                  <>
+                    <time dateTime={lastProbe.sampled_at}>{nodeTime(lastProbe.sampled_at)}</time>
+                    {lastProbe.expired && '（已过期）'}
+                    <span className="block text-(length:--text-xs) text-text-secondary">
+                      {lastProbe.count} 个目标，
+                      {lastProbe.failed === lastProbe.count
+                        ? '全部探测失败'
+                        : `${lastProbe.failed} 个探测失败`}
+                    </span>
+                  </>
+                ) : report?.count === 0 ? (
+                  '无目标记录'
+                ) : (
+                  '尚未收到目标记录'
+                )}
+              </dd>
+            </div>
+          </dl>
           <fieldset
             disabled={disabled}
             className="flex flex-wrap items-center justify-between gap-4 p-4 sm:px-5"
@@ -241,7 +287,9 @@ export default function NodeMonitoringSettings({
               </div>
               <p className="text-(length:--text-xs) text-text-secondary">
                 {values.tcp_global
-                  ? '随系统设置中的全局探测目标自动同步。'
+                  ? localGlobal
+                    ? `${singleEngine ? '单引擎模式' : '当前模式'}保留本地目标和探测方式。要由面板指定目标，请选择「节点独立配置」，核对后保存。`
+                    : '全局目标由系统设置管理，实际来源以 Agent 反馈为准。'
                   : '最多 30 个目标，填写域名或 IP，可附 TCP 端口。全部留空即关闭本节点探测。'}
               </p>
             </div>
@@ -261,46 +309,48 @@ export default function NodeMonitoringSettings({
           </div>
 
           {values.tcp_global ? (
-            <div className="space-y-2.5 p-4 sm:px-5">
-              {switchingToGlobal ? (
-                <p className="text-(length:--text-xs) text-text-secondary">
-                  保存后将自动同步系统设置中的最新全局名称和目标。
-                </p>
-              ) : inheritedTargets.length > 0 ? (
-                <>
-                  <div className="flex items-center justify-between gap-2 text-(length:--text-xs) text-text-secondary">
-                    <span className="font-medium tabular-nums">
-                      当前继承的全局目标（{inheritedTargets.length}）
-                    </span>
-                    <span className="text-text-muted">只读继承</span>
-                  </div>
-                  <div className="divide-y-[1px] divide-border rounded-(--radius-control) border-[1px] border-border bg-surface-muted">
-                    {inheritedTargets.map((item, idx) => (
-                      <div
-                        key={`${item.name}:${item.target}`}
-                        className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-(length:--text-xs)"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span className="text-text-secondary tabular-nums">{idx + 1}</span>
-                          <span className="truncate font-medium text-foreground">
-                            {item.name || `目标 ${idx + 1}`}
+            !localGlobal && (
+              <div className="space-y-2.5 p-4 sm:px-5">
+                {switchingToGlobal ? (
+                  <p className="text-(length:--text-xs) text-text-secondary">
+                    保存后将自动同步系统设置中的最新全局名称和目标。
+                  </p>
+                ) : inheritedTargets.length > 0 ? (
+                  <>
+                    <div className="flex items-center justify-between gap-2 text-(length:--text-xs) text-text-secondary">
+                      <span className="font-medium tabular-nums">
+                        全局配置的目标（{inheritedTargets.length}）
+                      </span>
+                      <span className="text-text-muted">只读继承</span>
+                    </div>
+                    <div className="divide-y-[1px] divide-border rounded-(--radius-control) border-[1px] border-border bg-surface-muted">
+                      {inheritedTargets.map((item, idx) => (
+                        <div
+                          key={`${item.name}:${item.target}`}
+                          className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-(length:--text-xs)"
+                        >
+                          <div className="flex min-w-0 items-center gap-2.5">
+                            <span className="text-text-secondary tabular-nums">{idx + 1}</span>
+                            <span className="truncate font-medium text-foreground">
+                              {item.name || `目标 ${idx + 1}`}
+                            </span>
+                          </div>
+                          <span className="wrap-anywhere font-mono text-text-secondary tabular-nums">
+                            {item.target}
                           </span>
                         </div>
-                        <span className="wrap-anywhere font-mono text-text-secondary tabular-nums">
-                          {item.target}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                </>
-              ) : (
-                <p className="text-(length:--text-xs) text-text-secondary">
-                  {desired
-                    ? '当前全局探测目标为空，可在系统设置中统一配置。'
-                    : '尚未读取探测目标配置。'}
-                </p>
-              )}
-            </div>
+                      ))}
+                    </div>
+                  </>
+                ) : (
+                  <p className="text-(length:--text-xs) text-text-secondary">
+                    {desired
+                      ? '当前全局探测目标为空，可在系统设置中统一配置。'
+                      : '尚未读取探测目标配置。'}
+                  </p>
+                )}
+              </div>
+            )
           ) : (
             <div className="p-4 sm:px-5">
               <TCPProbeFields

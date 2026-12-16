@@ -13,6 +13,12 @@ import (
 	"unicode"
 )
 
+type EngineProfileMismatch string
+
+func (e EngineProfileMismatch) Error() string {
+	return "当前 Agent 仅允许运行 " + string(e) + "，请改选引擎或调整节点运行模式后重新连接。"
+}
+
 var (
 	ErrInvalid                   = errors.New("invalid engine configuration")
 	ErrConflict                  = errors.New("engine revision conflict")

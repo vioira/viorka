@@ -15,7 +15,7 @@ import {
   type NodeEngineCatalog,
   refreshNodeEngineCatalog,
 } from '@/api/engines';
-import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
+import { type EngineProfile, type EngineRecoveryState, nodeTime } from '@/api/nodes';
 import { landingRole } from '@/api/relays';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
@@ -34,6 +34,7 @@ export default function EngineServices({
   showPortPool,
   online,
   engineCapable,
+  engineProfile,
   recoveryState,
   singboxUsersCapable,
   refreshNode,
@@ -45,6 +46,7 @@ export default function EngineServices({
   showPortPool: boolean;
   online: boolean;
   engineCapable?: boolean;
+  engineProfile?: EngineProfile;
   recoveryState: EngineRecoveryState;
   singboxUsersCapable: boolean;
   refreshNode: () => Promise<void>;
@@ -55,7 +57,8 @@ export default function EngineServices({
   const [engines, setEngines] = useState<EngineSummary[] | null>(null);
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
-  const active = engineNames.find((name) => name === params.get('engine')) ?? 'sing-box';
+  const profile = online && engineCapable ? engineProfile : undefined;
+  const active = engineNames.find((name) => name === params.get('engine')) ?? profile ?? 'sing-box';
   const [loading, setLoading] = useState(false);
   const abort = useRef<AbortController | null>(null);
 
@@ -177,6 +180,9 @@ export default function EngineServices({
   const { initialized, enabled, generation } = connection;
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
+    setCatalog((current) =>
+      canDeploy && current?.engine_profile === profile ? current : undefined,
+    );
     if (visible && admin && initialized && canDeploy) {
       if (!enabled || generation > 0) void loadCatalog(false);
       else timer = setTimeout(() => void loadCatalog(false), 3000);
@@ -185,7 +191,7 @@ export default function EngineServices({
       clearTimeout(timer);
       catalogRequest.current?.abort();
     };
-  }, [visible, admin, initialized, enabled, generation, canDeploy, loadCatalog]);
+  }, [visible, admin, initialized, enabled, generation, canDeploy, profile, loadCatalog]);
   useEffect(() => {
     if (!visible || !initialized) return;
     if (!enabled || generation > 0) {
@@ -287,6 +293,11 @@ export default function EngineServices({
 
   return (
     <section className="space-y-4" aria-label="引擎与服务" aria-busy={loading}>
+      {profile && (
+        <p className="text-(length:--text-sm) text-text-secondary">
+          当前 Agent 仅允许运行 {profile}。其他引擎可按状态停止、卸载或核对恢复。
+        </p>
+      )}
       {readOnly && (
         <p className="text-(length:--text-sm) text-text-secondary">
           {engineCapable === false ? '当前 Agent 不支持引擎管理。' : '尚未确认引擎管理能力。'}
@@ -303,6 +314,7 @@ export default function EngineServices({
           <div className="space-y-2.5 lg:col-span-3">
             <EngineSidebar
               engines={engines}
+              profile={profile}
               relays={allRelays}
               active={active}
               onSelect={handleSelectEngine}
@@ -338,6 +350,7 @@ export default function EngineServices({
           {/* Right: Selected Engine Workspace */}
           <div className="min-w-0 lg:col-span-9">
             {engineNames.map((name) => {
+              const restricted = Boolean(profile && profile !== name);
               const summary = engines.find((item) => item.name === name);
               const cached = summary && details[summary.id];
               const engine = cached && summary ? { ...cached, ...summary } : undefined;
@@ -358,6 +371,7 @@ export default function EngineServices({
                   <EnginePanel
                     active={visible && active === name}
                     engine={engine}
+                    profile={profile}
                     catalog={canDeploy ? catalog : undefined}
                     publicHost={publicHost}
                     nodeName={nodeName}
@@ -411,13 +425,15 @@ export default function EngineServices({
                     variant="unconfigured"
                     title={`尚未安装 ${name}`}
                     description={
-                      session.user.role !== 'admin'
-                        ? '需要管理员安装引擎。'
-                        : !online
-                          ? '节点管理连接恢复在线后可安装引擎。'
-                          : name === 'realm'
-                            ? '安装后可作为中转入口承载托管中转线路或自定义 TCP 转发规则。'
-                            : '安装后可创建并发布代理服务，并可作为中转线路的落地目标。'
+                      restricted
+                        ? `当前节点为 ${profile} 单引擎模式，无法安装 ${name}。`
+                        : session.user.role !== 'admin'
+                          ? '需要管理员安装引擎。'
+                          : !online
+                            ? '节点管理连接恢复在线后可安装引擎。'
+                            : name === 'realm'
+                              ? '安装后可作为中转入口承载托管中转线路或自定义 TCP 转发规则。'
+                              : '安装后可创建并发布代理服务，并可作为中转线路的落地目标。'
                     }
                     action={
                       <div className="flex flex-wrap justify-center gap-2">
@@ -428,7 +444,8 @@ export default function EngineServices({
                           title={`安装 ${name}`}
                           variant="primary"
                           catalog={catalog}
-                          disabled={!canDeploy || session.user.role !== 'admin'}
+                          disabled={!canDeploy || restricted || session.user.role !== 'admin'}
+                          disabledReason={restricted ? `当前节点仅允许 ${profile}` : undefined}
                           capable={singboxUsersCapable}
                           run={(key, version, metering) =>
                             installEngine(nodeId, name, key, session, version, metering)

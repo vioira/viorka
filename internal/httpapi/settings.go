@@ -166,6 +166,10 @@ func (a *api) registerSettings(routes routeRegistry) {
 		a.originMu.Unlock()
 		if e != nil {
 			if errors.Is(e, auth.ErrInvalid) {
+				if !settings.ValidOrigin(v.PublicOrigin) {
+					fail(w, 400, "invalid_origin", "公开地址需要有效的 HTTPS 主机和 1 至 65535 的端口，请移除路径、认证信息、查询和片段。")
+					return
+				}
 				if message := tcpProbePortMessage(v.TCPProbeTargets); message != "" {
 					fail(w, 400, "invalid_request", message)
 					return

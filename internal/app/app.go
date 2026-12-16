@@ -113,8 +113,6 @@ func Run(cfg config.Config) error {
 	go func() { defer close(certificateDone); store.RunCertificateSchedule(background) }()
 	publicDone := make(chan struct{})
 	go func() { defer close(publicDone); store.RunRelayPublicProbes(background, publicChecker) }()
-	updatesDone := make(chan struct{})
-	go func() { defer close(updatesDone); agentupdate.Run(background, store, releaseClient) }()
 	deliveryDone := make(chan struct{})
 	go func() { defer close(deliveryDone); store.RunAlertDelivery(background) }()
 	backupDone := make(chan struct{})
@@ -122,7 +120,6 @@ func Run(cfg config.Config) error {
 	defer func() {
 		finish()
 		<-certificateDone
-		<-updatesDone
 		<-catalogDone
 		<-backgroundDone
 		<-cleanupDone
@@ -167,7 +164,24 @@ func Run(cfg config.Config) error {
 		telemetry.ConfigureAlerts(store)
 		gate.ConfigureTelemetry(telemetry)
 	}
-	metricsCtx, stopMetrics := context.WithCancel(context.Background())
+	updatesDone := make(chan struct{})
+    go func() {
+        defer close(updatesDone)
+        agentupdate.Run(background, store, releaseClient, func(node string, now time.Time) (heartbeat, sample time.Time) {
+            if health := gate.AgentHealth(node); health.HeartbeatAt != nil {
+                heartbeat = *health.HeartbeatAt
+            }
+            if telemetry != nil {
+                sample = telemetry.FreshFastAt(node, now)
+            }
+            return
+        })
+    }()
+    defer func() {
+        finish()
+        <-updatesDone
+    }()
+    metricsCtx, stopMetrics := context.WithCancel(context.Background())
 	metricsDone := make(chan struct{})
 	go func() { defer close(metricsDone); recorder.Run(metricsCtx) }()
 	defer func() {

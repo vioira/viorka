@@ -16,6 +16,7 @@ import { FilterSearch } from '@/components/mobile-filters';
 import { RefreshButton } from '@/components/refresh-button';
 import TCPProbeFields, { type TCPProbeRow } from '@/components/tcp-probe-fields';
 import type { PanelContext } from '@/layouts/PanelContext';
+import { panelOrigin } from '@/utils/panel-origin';
 import {
   editPanelField,
   editProbes,
@@ -53,29 +54,7 @@ const HEARTBEAT_PRESETS = [
 const MAX_DISPLAY_TARGETS = 8;
 
 export function validatePublicOrigin(value: string, activeOrigin = ''): string {
-  const trimmed = value.trim();
-  if (!trimmed) return '请填写公开 Origin。';
-  let parsed: URL;
-  try {
-    parsed = new URL(trimmed);
-  } catch {
-    return '请输入合法地址，例如 https://panel.example.com。';
-  }
-  if (!parsed.host || parsed.username || parsed.password) {
-    return '公开 Origin 不能包含认证信息。';
-  }
-  if (parsed.pathname !== '/' || parsed.search || parsed.hash || trimmed.endsWith('/')) {
-    return '公开 Origin 不能包含路径、末尾斜杠或查询参数。';
-  }
-  if (activeOrigin.startsWith('https://') && parsed.protocol !== 'https:') {
-    return '当前已启用 HTTPS，公开 Origin 必须保持使用 HTTPS。';
-  }
-  const host = parsed.hostname.replace(/^\[|\]$/g, '');
-  const isLoopback = host === 'localhost' || host === '127.0.0.1' || host === '::1';
-  if (parsed.protocol !== 'https:' && !(parsed.protocol === 'http:' && isLoopback)) {
-    return '生产环境必须使用 HTTPS，仅本地回环地址允许 HTTP。';
-  }
-  return '';
+  return panelOrigin(value, activeOrigin).error;
 }
 
 export function validateHeartbeatTimeout(value: string): string {
@@ -148,7 +127,6 @@ function GeneralForm({ context }: { context: PanelContext }) {
     changed: panelChangedCount,
     conflicts,
   } = panelForm(current, panelDraft);
-  const panelDirty = panelChangedCount > 0;
   const { rows: probeRows, customDisplay } = probeDraft ?? serverProbes;
   const probesDirty = !!probeDraft && probeKey(probeDraft) !== serverProbeKey;
 
@@ -161,14 +139,13 @@ function GeneralForm({ context }: { context: PanelContext }) {
     );
   }, [current, serverProbeKey]);
 
-  const trimmedOrigin = panelValues.origin.trim();
-  const originError =
-    available && panelDirty ? validatePublicOrigin(panelValues.origin, activeOrigin) : '';
+  const candidate = panelOrigin(panelValues.origin, activeOrigin);
+  const originChanged = !!current && candidate.origin !== current.public_origin;
+  const panelDirty = panelChangedCount > 0 || originChanged;
+  const originError = available && panelDirty ? candidate.error : '';
   const heartbeatError =
     available && panelDirty ? validateHeartbeatTimeout(panelValues.heartbeatTimeout) : '';
   const nameError = available && panelDirty && !panelValues.name.trim() ? '请填写面板名称。' : '';
-  const originChanged =
-    available && Boolean(current) && trimmedOrigin !== (current?.public_origin ?? '');
 
   const selectedDisplayCount = probeRows.filter((row) => row.selected && row.target.trim()).length;
   const previewTargets = useMemo(() => {
@@ -212,6 +189,25 @@ function GeneralForm({ context }: { context: PanelContext }) {
     successDescription?: string,
   ) {
     if (busy.current || !available) return false;
+    // A full settings PUT also carries the saved origin. Never silently
+    // migrate a legacy spelling while changing an unrelated preference.
+    if (action !== 'panel') {
+      const normalized = panelOrigin(next.public_origin, activeOrigin);
+      if (normalized.origin && normalized.origin !== next.public_origin) {
+        setReview({
+          conflicts: [],
+          origin: { from: activeOrigin, to: normalized.origin },
+          save: () =>
+            void persist(
+              { ...next, public_origin: normalized.origin },
+              action,
+              successTitle,
+              successDescription,
+            ),
+        });
+        return false;
+      }
+    }
     busy.current = true;
     setPending(action);
     dismiss('general-settings-error');
@@ -282,7 +278,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
         {
           ...current,
           panel_name: trimmedName,
-          public_origin: trimmedOrigin,
+          public_origin: candidate.origin,
           heartbeat_timeout_seconds: Number(panelValues.heartbeatTimeout),
         },
         'panel',
@@ -292,7 +288,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
     if (originChanged || conflicts.length) {
       setReview({
         conflicts,
-        origin: originChanged ? { from: activeOrigin, to: trimmedOrigin } : undefined,
+        origin: originChanged ? { from: activeOrigin, to: candidate.origin } : undefined,
         save,
       });
     } else save();
@@ -388,7 +384,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                     控制平面名称、对外访问 Origin 与节点离线判定阈值
                   </p>
                 </div>
-                {panelDirty && (
+                {panelChangedCount > 0 && (
                   <Badge tone="warning" size="sm" dot pill className="tabular-nums">
                     已修改 {panelChangedCount} 项
                   </Badge>
@@ -445,7 +441,7 @@ function GeneralForm({ context }: { context: PanelContext }) {
                           <span>检测到访问地址变更，保存前将再次确认</span>
                         </div>
                         <p className="wrap-anywhere font-mono text-foreground">
-                          {activeOrigin} → {trimmedOrigin}
+                          {activeOrigin} → {candidate.origin}
                         </p>
                         <p className="text-text-secondary">
                           保存后需从新地址重新登录，并保留旧反向代理直至节点完成迁移。
@@ -512,14 +508,16 @@ function GeneralForm({ context }: { context: PanelContext }) {
                 {admin && (
                   <div className="flex flex-wrap items-center justify-between gap-2.5 border-t-[1px] border-border pt-4">
                     <span className="text-(length:--text-xs) text-text-secondary">
-                      {panelDirty
+                      {panelChangedCount > 0
                         ? '有未保存的面板配置更改'
-                        : available
-                          ? '面板配置已同步'
-                          : '配置尚未读取'}
+                        : originChanged
+                          ? '请核对公开 Origin'
+                          : available
+                            ? '面板配置已同步'
+                            : '配置尚未读取'}
                     </span>
                     <div className="flex items-center gap-2">
-                      {panelDirty && (
+                      {panelChangedCount > 0 && (
                         <Button
                           type="button"
                           variant="secondary"

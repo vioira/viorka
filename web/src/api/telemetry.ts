@@ -111,6 +111,7 @@ export type DailyTraffic = {
   quality: number;
 };
 export type TelemetrySnapshot = {
+  last_probe?: { sampled_at: string; count: number; failed: number; expired: boolean };
   daily_traffic?: DailyTraffic | null;
   tcp_probes?: TCPProbeSummary | null;
   settings?: TelemetrySettings;
@@ -130,6 +131,7 @@ export type TelemetrySnapshot = {
   points: TelemetryPoint[];
 };
 export type TelemetryControl = {
+  probe_status?: { source: 'global' | 'node' | 'local'; count: number };
   reporting_paused?: boolean;
   pending_revision?: number;
   mode: 'http' | 'pending' | 'realtime' | 'degraded';
@@ -375,6 +377,13 @@ export function isTelemetrySnapshot(v: unknown): v is TelemetrySnapshot {
       v.daily_traffic !== null &&
       !isDailyTraffic(v.daily_traffic)) ||
     (v.tcp_probes != null && !isTCPProbeSummary(v.tcp_probes)) ||
+    (v.last_probe !== undefined &&
+      (!record(v.last_probe) ||
+        !date(v.last_probe.sampled_at) ||
+        !integer(v.last_probe.count) ||
+        !bounded(v.last_probe.count, 1, MAX_TCP_PROBE_TARGETS) ||
+        !bounded(v.last_probe.failed, 0, v.last_probe.count) ||
+        typeof v.last_probe.expired !== 'boolean')) ||
     (v.settings !== undefined && !isTelemetrySettings(v.settings)) ||
     (v.fast !== undefined && !fast(v.fast)) ||
     (v.full !== undefined && !full(v.full)) ||
@@ -406,6 +415,12 @@ export function isTelemetryControl(v: unknown): v is TelemetryControl {
   return (
     record(v) &&
     ['http', 'pending', 'realtime', 'degraded'].includes(String(v.mode)) &&
+    (v.probe_status === undefined ||
+      (record(v.probe_status) &&
+        (v.probe_status.source === 'global' ||
+          v.probe_status.source === 'node' ||
+          v.probe_status.source === 'local') &&
+        bounded(v.probe_status.count, 0, MAX_TCP_PROBE_TARGETS))) &&
     (v.reporting_paused === undefined || typeof v.reporting_paused === 'boolean') &&
     (v.pending_revision === undefined || bounded(v.pending_revision, 1, Number.MAX_SAFE_INTEGER)) &&
     bounded(v.references, 0, 128) &&

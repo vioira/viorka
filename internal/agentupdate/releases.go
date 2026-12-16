@@ -26,7 +26,7 @@ type TaskInfo struct {
 	Delivery *v1.UpdateDelivery `json:"delivery,omitempty"`
 	Target   v1.AgentUpdate     `json:"target"`
 	From     string             `json:"from"`
-	Source   string             `json:"source" enum:"manual,auto"`
+	Source   string             `json:"source" enum:"manual,auto,rollout"`
 }
 
 type RecentUpdate struct {
@@ -54,9 +54,10 @@ type AgentUpdateStatus struct {
 type repository interface {
 	SaveAgentReleases(context.Context, map[string]v1.AgentUpdate) error
 	ScheduleAgentUpdate(context.Context, string) (string, error)
+	AdvanceAgentRollout(context.Context, Observe) error
 }
 
-func Run(ctx context.Context, repo repository, client *githubrelease.Client) {
+func Run(ctx context.Context, repo repository, client *githubrelease.Client, observe Observe) {
 	tick := time.NewTicker(15 * time.Second)
 	defer tick.Stop()
 	var next time.Time
@@ -74,8 +75,13 @@ func Run(ctx context.Context, repo repository, client *githubrelease.Client) {
 			}
 		}
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
-		var err error
-		cursor, err = repo.ScheduleAgentUpdate(work, cursor)
+		if err := repo.AdvanceAgentRollout(work, observe); err != nil && ctx.Err() == nil {
+            slog.Error("Agent rollout scheduling failed", "error", err)
+        }
+        cancel()
+        work, cancel = context.WithTimeout(ctx, 5*time.Second)
+        var err error
+        cursor, err = repo.ScheduleAgentUpdate(work, cursor)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Error("Agent update scheduling failed", "error", err)

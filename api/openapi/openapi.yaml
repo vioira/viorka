@@ -2763,6 +2763,10 @@ components:
     EngineVersionList:
       additionalProperties: false
       properties:
+        blocked_reason:
+          enum:
+            - engine_profile_mismatch
+          type: string
         minimum_version:
           type: string
         name:
@@ -3201,6 +3205,26 @@ components:
         - username
         - email
         - role
+      type: object
+    LastProbeRecord:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          type: integer
+        expired:
+          type: boolean
+        failed:
+          format: int64
+          type: integer
+        sampled_at:
+          format: date-time
+          type: string
+      required:
+        - sampled_at
+        - count
+        - failed
+        - expired
       type: object
     Location:
       additionalProperties: false
@@ -4351,6 +4375,13 @@ components:
         engine_capable:
           description: 当前管理连接是否支持引擎管理。尚未握手或管理连接断开时省略。
           type: boolean
+        engine_profile:
+          description: 当前管理连接声明的单引擎限制。engine_capable 为 true 且省略此字段时未声明限制。
+          enum:
+            - realm
+            - sing-box
+            - xray
+          type: string
         engine_recovery_state:
           description: 节点执行托管引擎恢复的可用状态
           enum:
@@ -4434,6 +4465,12 @@ components:
       additionalProperties: false
       properties:
         checked_at:
+          type: string
+        engine_profile:
+          enum:
+            - realm
+            - sing-box
+            - xray
           type: string
         items:
           items:
@@ -4535,6 +4572,13 @@ components:
         engine_capable:
           description: 当前管理连接是否支持引擎管理。尚未握手或管理连接断开时省略。
           type: boolean
+        engine_profile:
+          description: 当前管理连接声明的单引擎限制。engine_capable 为 true 且省略此字段时未声明限制。
+          enum:
+            - realm
+            - sing-box
+            - xray
+          type: string
         engine_recovery_state:
           description: 节点执行托管引擎恢复的可用状态
           enum:
@@ -9288,6 +9332,8 @@ components:
           format: int64
           minimum: 0
           type: integer
+        probe_status:
+          $ref: "#/components/schemas/TelemetryProbeStatus"
         references:
           format: int64
           type: integer
@@ -9554,6 +9600,8 @@ components:
           type: string
         full_stale:
           type: boolean
+        last_probe:
+          $ref: "#/components/schemas/LastProbeRecord"
         metrics_received_at:
           format: date-time
           type: string
@@ -9595,6 +9643,19 @@ components:
         - fast_stale
         - full_stale
         - public_ip_stale
+      type: object
+    TelemetryProbeStatus:
+      additionalProperties: false
+      properties:
+        count:
+          format: int64
+          minimum: 0
+          type: integer
+        source:
+          type: string
+      required:
+        - source
+        - count
       type: object
     TelemetryPublicIPView:
       additionalProperties: false
@@ -9766,6 +9827,8 @@ components:
           type: integer
         error_code:
           type: string
+        probe_status:
+          $ref: "#/components/schemas/TelemetryProbeStatus"
         revision:
           format: int64
           minimum: 0

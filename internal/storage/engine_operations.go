@@ -20,9 +20,10 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func guardSingboxEngineAction(ctx context.Context, tx *sql.Tx, e proxy.Engine, a EngineAction) error {
+func guardSingboxEngineAction(ctx context.Context, tx *sql.Tx, e proxy.Engine, a EngineAction, profile string) error {
 	wantsMetering := a.SingboxMetering != nil && *a.SingboxMetering
-	if (e.SingboxMetering || wantsMetering) && !e.SingboxUsersCapable {
+	offProfileStop := a.Operation == "engine.stop" && profile != "" && profile != e.Name
+	if (e.SingboxMetering || wantsMetering) && !e.SingboxUsersCapable && !offProfileStop {
 		return proxy.ErrUnavailable
 	}
 	if !e.SingboxMetering || a.Operation == "engine.inspect" {
@@ -208,11 +209,11 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, proxy.ErrForbidden
 		}
 	}
-	var state, osName string
+	var state, osName, profile string
 	var platform v1.EnginePlatform
 	var capable, ssCapable, ssInbound, proxyCapable bool
 	var downloadProxy string
-	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_musl,engine_capable,ss_outbound_capable,ss_inbound_capable,agent_update_proxy,engine_download_proxy_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &platform.Arch, &platform.Musl, &capable, &ssCapable, &ssInbound, &downloadProxy, &proxyCapable); errors.Is(err, sql.ErrNoRows) {
+	if err = tx.QueryRowContext(ctx, `SELECT state,coalesce(os,''),coalesce(arch,''),engine_musl,(engine_capable=1 AND agent_management_connected=1),engine_profile,ss_outbound_capable,ss_inbound_capable,agent_update_proxy,engine_download_proxy_capable FROM nodes WHERE id=?`, node).Scan(&state, &osName, &platform.Arch, &platform.Musl, &capable, &profile, &ssCapable, &ssInbound, &downloadProxy, &proxyCapable); errors.Is(err, sql.ErrNoRows) {
 		return scheduler.Task{}, auth.ErrNotFound
 	} else if err != nil {
 		return scheduler.Task{}, err
@@ -252,6 +253,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	}
 	if state != "online" || !capable || osName != "linux" {
 		return scheduler.Task{}, proxy.ErrUnavailable
+	}
+	if err = checkEngineProfile(profile, name, a.Operation); err != nil {
+		return scheduler.Task{}, err
 	}
 	var restoreExists, restorePending, draftNeedsReview bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=?),EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=? AND state!='matched'),EXISTS(SELECT 1 FROM subscription_restore_engines WHERE engine_id=? AND draft_needs_review=1)`, id, id, id).Scan(&restoreExists, &restorePending, &draftNeedsReview); err != nil {
@@ -323,7 +327,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		cmd.ReleaseProxy = downloadProxy
 	}
 	if name == "sing-box" && (e.SingboxMetering || a.SingboxMetering != nil) {
-		if err = guardSingboxEngineAction(ctx, tx, e, a); err != nil {
+		if err = guardSingboxEngineAction(ctx, tx, e, a, profile); err != nil {
 			return scheduler.Task{}, err
 		}
 		if a.Operation == "engine.install" || a.Operation == "engine.apply" {

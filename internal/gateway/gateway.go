@@ -398,6 +398,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			icmpProbes:                slices.Contains(h.Capabilities, v1.ICMPProbeCapability),
 			expandedTCPProbes:         slices.Contains(h.Capabilities, v1.ExpandedTCPProbeCapability),
 			tcpProbeConcurrency:       slices.Contains(h.Capabilities, v1.TCPProbeConcurrencyCapability),
+			probeStatusEnabled:        slices.Contains(h.Capabilities, v1.TCPProbeStatusCapability) && slices.Contains(h.Capabilities, v1.TCPProbeCapability) && slices.Contains(h.Capabilities, v1.TCPProbeSettingsCapability),
 			tcpProbeSettingsSupported: slices.Contains(h.Capabilities, v1.TCPProbeSettingsCapability),
 			tcpProbeSupported:         slices.Contains(h.Capabilities, v1.TCPProbeCapability),
 			trafficSupported:          slices.Contains(h.Capabilities, v1.TrafficCapability),

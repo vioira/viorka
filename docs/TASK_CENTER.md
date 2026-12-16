@@ -25,6 +25,8 @@
 
 ## 任务状态机、租约与过期恢复
 
+Panel 在创建引擎任务前检查当前握手的引擎范围。相同幂等键和请求内容仍可读回原任务。排队期间若切换模式，任务会显示 `engine_profile_mismatch`（单引擎限制）或 `engine_unavailable`（当前会话缺少管理或恢复能力）。阻塞不增加尝试次数。重新连接后按新能力重新检查，派发时再核对一次。一直未派发的任务到期时保留具体阻塞原因。
+
 - **状态流转**：`queued` → `dispatched` → `accepted` → `running` → 终态（`succeeded` / `failed` / `rolled_back` / `cancelled`）。引擎任务收到有效的 `task.ack` 后，事务提交时通知任务订阅者。重复确认不重复通知，配置是否生效仍以执行结果为准。
 - **单节点串行执行**：同一节点任意时刻仅允许 1 个活跃任务在途；引擎任务优先于普通节点任务派发，任意在途 `agent.update` 会阻塞后续引擎派发。
 - **租约与回报校验**：节点任务租约 30 秒，引擎任务租约 45 秒；Agent 回报 `task.result` 必须精确匹配 `node_id`、`resource_id`、`task_id` 与 `attempt`，避免迟到消息回退状态。

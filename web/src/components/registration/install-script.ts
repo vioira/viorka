@@ -1,3 +1,6 @@
+import type { EngineProfile } from '@/api/nodes';
+import { panelOrigin } from '@/utils/panel-origin';
+
 const installerURL = 'https://raw.githubusercontent.com/vioira/viorka-agent/main/install';
 
 // Match the HTTPS prefix accepted by install.sh.
@@ -13,14 +16,10 @@ export function buildInstallScript(
   reenrollNode?: string,
   registration = false,
   githubProxy?: string,
-  probeOnly = false,
+  mode: boolean | EngineProfile = false,
 ): string {
-  const url = new URL(origin);
   if (
-    url.protocol !== 'https:' ||
-    url.origin !== origin ||
-    url.username ||
-    url.password ||
+    panelOrigin(origin).origin !== origin ||
     !/^https:\/\/([A-Za-z0-9]([A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:]+\])(:[0-9]{1,5})?$/.test(
       origin,
     )
@@ -32,12 +31,15 @@ export function buildInstallScript(
     throw new Error('重新注册需要有效节点 ID 和令牌。');
   if (registration && (!token || reenrollNode)) throw new Error('批量注册需要有效的批量令牌。');
 
+  if (typeof mode !== 'boolean' && mode !== 'realm' && mode !== 'sing-box' && mode !== 'xray')
+    throw new Error('请选择有效的 Agent 运行模式。');
   const proxy = checkedProxy(githubProxy);
   const unix = [
     'install',
     `--url=${quoteURL(origin, 'sh')}`,
     proxy && `--github-proxy=${quoteURL(proxy, 'sh')}`,
-    probeOnly && '--probe-only',
+    mode === true && '--probe-only',
+    typeof mode === 'string' && `--engine=${mode}`,
     registration && '--registration',
     reenrollNode && `--reenroll-node='${reenrollNode}'`,
     token && '--token-stdin',
@@ -50,7 +52,12 @@ export function buildInstallScript(
     reenrollNode && `-ReenrollNode "${reenrollNode}"`,
     token && '-TokenStdin',
   ];
-  return bootstrap(proxy, unix.filter(Boolean).join(' '), windows.filter(Boolean).join(' '), token);
+  return bootstrap(
+    proxy,
+    unix.filter(Boolean).join(' '),
+    typeof mode === 'string' ? '' : windows.filter(Boolean).join(' '),
+    token,
+  );
 }
 
 export function buildUninstallScript(githubProxy?: string): string {
@@ -93,11 +100,14 @@ function bootstrap(proxy: string, unix: string, windows: string, token?: string)
   ].join(' && ');
   const download = `& "$([Environment]::SystemDirectory)\\curl.exe" ${curl} -o $f ${psURL}`;
   const run = `${token ? '$input | ' : ''}& $f ${windows}`;
-  const powershell = [
-    '$ErrorActionPreference="Stop"',
-    '$f=Join-Path ([Environment]::GetFolderPath("ProgramFiles")) "$([guid]::NewGuid()).ps1"',
-    `try { ${download}; if($LASTEXITCODE){throw "Download failed"};`,
-  ].join('; ');
+  // A Linux-only choice must not silently install a probe on Windows.
+  const powershell = windows
+    ? [
+        '$ErrorActionPreference="Stop"',
+        '$f=Join-Path ([Environment]::GetFolderPath("ProgramFiles")) "$([guid]::NewGuid()).ps1"',
+        `try { ${download}; if($LASTEXITCODE){throw "Download failed"};`,
+      ].join('; ')
+    : 'throw "Single-engine mode requires Linux";';
 
   // Subshell / script block scope keeps the helper and cleanup local. Use
   // echo (shell builtin / Write-Output) only with validated hexadecimal input.
@@ -106,8 +116,9 @@ function bootstrap(proxy: string, unix: string, windows: string, token?: string)
     String.raw`echo "V\" | Out-Null; <#" >/dev/null; (set +x; viorka_boot() ( ${shell} &&`,
     `sh "$f" ${unix} );`,
     `: '#> & { function viorka_boot { ${powershell}`,
-    run,
-    String.raw`} finally { if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f} } }; $null = "'\"; ${pipe}viorka_boot${shared ? ` '${source}'` : ''} "V\" } #" )`,
+    windows ? run : '',
+    (windows ? '} finally { if(Test-Path -LiteralPath $f){Remove-Item -LiteralPath $f} }' : '') +
+      String.raw` }; $null = "'\"; ${pipe}viorka_boot${shared ? ` '${source}'` : ''} "V\" } #" )`,
   ];
 
   // Nwrt's interactive BusyBox ash truncates input at 1022 bytes per line.

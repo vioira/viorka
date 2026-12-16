@@ -71,6 +71,32 @@ func TestEnvironmentFile(t *testing.T) {
 	}
 }
 
+func TestPublicOriginNormalization(t *testing.T) {
+	t.Chdir(t.TempDir())
+	t.Setenv("VIORKA_ENV_FILE", "")
+	t.Setenv("VIORKA_LISTEN", "127.0.0.1:8080")
+	for _, key := range []string{"VIORKA_TLS_CERT", "VIORKA_TLS_KEY", "VIORKA_PROXY_TERMINATES_TLS", "VIORKA_ALLOWED_ORIGINS"} {
+		t.Setenv(key, "")
+	}
+	for _, tc := range [][2]string{
+		{"https://面板.测试.:443", "https://xn--msvw97h.xn--0zwm56d"},
+		{"https://[2001:db8::1]:65535", "https://[2001:db8::1]:65535"},
+		{"http://localhost.:80", "http://localhost"},
+		{"http://[::1]:8080", "http://[::1]:8080"},
+		{"http://example.com", ""},
+		{"https://panel.test:0", ""},
+		{"https://panel.test:65536", ""},
+		{"https://panel.test?", ""},
+		{"https://panel.test#", ""},
+	} {
+		t.Setenv("VIORKA_ORIGIN", tc[0])
+		config, err := FromEnv()
+		if (err == nil) != (tc[1] != "") || err == nil && config.Origin != tc[1] {
+			t.Errorf("VIORKA_ORIGIN %q: got %q, %v", tc[0], config.Origin, err)
+		}
+	}
+}
+
 func TestAllowedOrigins(t *testing.T) {
 	t.Chdir(t.TempDir())
 	t.Setenv("VIORKA_ENV_FILE", "")

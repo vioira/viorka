@@ -2,8 +2,6 @@ package settings
 
 import (
 	"context"
-	"net"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -61,17 +59,21 @@ func (s *Service) TCPProbeDisplayTargets(ctx context.Context) ([]string, error) 
 func (s *Service) Notifications(ctx context.Context, user string) ([]Notification, error) {
 	return s.repo.Notifications(ctx, user)
 }
-func ValidOrigin(origin string) bool {
-	u, e := url.Parse(origin)
-	if e != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery || u.Opaque != "" {
-		return false
+
+// NormalizeOrigin additionally allows loopback HTTP for local Panel development.
+// Such addresses must never be offered to the Agent or the installer.
+func NormalizeOrigin(origin string) (string, bool) {
+	if strings.HasPrefix(origin, "http://") {
+		return v1.LoopbackOrigin(origin)
 	}
-	if u.Scheme == "https" {
-		return true
-	}
-	ip := net.ParseIP(u.Hostname())
-	return u.Scheme == "http" && (u.Hostname() == "localhost" || (ip != nil && ip.IsLoopback()))
+	return v1.PanelOrigin(origin)
 }
+
+func ValidOrigin(origin string) bool {
+	_, ok := NormalizeOrigin(origin)
+	return ok
+}
+
 func (s *Service) Save(ctx context.Context, actor string, v Config) (Config, error) {
 	if !v.ValidProbeConcurrency() || !v.ValidTCPProbes() {
 		return Config{}, auth.ErrInvalid
@@ -82,9 +84,11 @@ func (s *Service) Save(ctx context.Context, actor string, v Config) (Config, err
 		return Config{}, auth.ErrInvalid
 	}
 	v.PanelName = strings.TrimSpace(v.PanelName)
-	if v.Revision < 1 || len(v.PanelName) < 1 || len(v.PanelName) > 128 || len(v.PublicOrigin) > 2048 || !ValidOrigin(v.PublicOrigin) || (v.HeartbeatTimeoutSeconds < 60 || v.HeartbeatTimeoutSeconds > 3600) {
+	origin, ok := NormalizeOrigin(v.PublicOrigin)
+	if v.Revision < 1 || len(v.PanelName) < 1 || len(v.PanelName) > 128 || !ok || (v.HeartbeatTimeoutSeconds < 60 || v.HeartbeatTimeoutSeconds > 3600) {
 		return Config{}, auth.ErrInvalid
 	}
+	v.PublicOrigin = origin
 	if err := s.repo.SaveSettings(ctx, actor, v); err != nil {
 		return Config{}, err
 	}

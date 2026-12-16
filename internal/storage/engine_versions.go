@@ -24,16 +24,17 @@ func (s *Store) SetEngineReleaseResolver(resolve func(name, version string, plat
 	s.engineReleaseResolver.Store(&resolver)
 }
 
-func (s *Store) EngineVersionNode(ctx context.Context, actor, node string) (platform v1.EnginePlatform, err error) {
+func (s *Store) EngineVersionNode(ctx context.Context, actor, node string) (platform v1.EnginePlatform, profile string, err error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return platform, err
+		return platform, "", err
 	}
 	defer tx.Rollback()
 	if err = engineAccess(ctx, tx, actor, node, false); err != nil {
-		return platform, err
+		return platform, "", err
 	}
-	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN os='linux' AND engine_capable=1 THEN coalesce(arch,'') ELSE '' END,engine_musl FROM nodes WHERE id=?`, node).Scan(&platform.Arch, &platform.Musl)
+	err = tx.QueryRowContext(ctx, `SELECT CASE WHEN state='online' AND agent_management_connected=1 AND os='linux' AND engine_capable=1 THEN coalesce(arch,'') ELSE '' END,engine_musl,
+		CASE WHEN state='online' AND agent_management_connected=1 AND engine_capable=1 THEN engine_profile ELSE '' END FROM nodes WHERE id=?`, node).Scan(&platform.Arch, &platform.Musl, &profile)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = auth.ErrNotFound
 	}

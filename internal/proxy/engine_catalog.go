@@ -24,12 +24,14 @@ var engineNames = [...]string{"sing-box", "xray", "realm"}
 var linuxArchitectures = [...]string{"amd64", "arm64"}
 
 type EngineVersionList struct {
+	BlockedReason  string   `json:"blocked_reason,omitempty" enum:"engine_profile_mismatch"`
 	Name           string   `json:"name"`
 	MinimumVersion string   `json:"minimum_version"`
 	Versions       []string `json:"versions"`
 }
 
 type NodeEngineCatalog struct {
+	EngineProfile      string              `json:"engine_profile,omitempty" enum:"realm,sing-box,xray"`
 	UnavailableEngines []string            `json:"unavailable_engines,omitempty"`
 	CheckedAt          string              `json:"checked_at,omitempty"`
 	Items              []EngineVersionList `json:"items"`
@@ -166,6 +168,24 @@ func (c *EngineCatalog) ForNode(platform v1.EnginePlatform) NodeEngineCatalog {
 		out.Items = append(out.Items, item)
 	}
 	return out
+}
+
+// ForProfile keeps historical engines discoverable but never offers their
+// releases for installation in a different single-engine session.
+func (c NodeEngineCatalog) ForProfile(profile string) NodeEngineCatalog {
+	if profile == "" {
+		return c
+	}
+	c.EngineProfile = profile
+	c.Items = slices.Clone(c.Items)
+	for i := range c.Items {
+		if c.Items[i].Name != profile {
+			c.Items[i].Versions = []string{}
+			c.Items[i].BlockedReason = "engine_profile_mismatch"
+		}
+	}
+	slices.SortStableFunc(c.Items, func(a, b EngineVersionList) int { return strings.Compare(a.BlockedReason, b.BlockedReason) })
+	return c
 }
 
 func releaseURL(repo, version, asset string) string {

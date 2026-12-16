@@ -139,3 +139,32 @@ func TestTCPProbeManagedSettingsCapability(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeStatusNegotiation(t *testing.T) {
+	for _, tc := range []struct {
+		enabled bool
+		report  *v1.TelemetryProbeStatus
+		valid   bool
+	}{
+		{false, nil, true},
+		{false, &v1.TelemetryProbeStatus{Source: "local"}, false},
+		{true, nil, false},
+		{true, &v1.TelemetryProbeStatus{Source: "global"}, true},
+		{true, &v1.TelemetryProbeStatus{Source: "local", Count: 2}, true},
+		{true, &v1.TelemetryProbeStatus{Source: "global", Count: 2}, false},
+		{true, &v1.TelemetryProbeStatus{Source: "node"}, false},
+		{true, &v1.TelemetryProbeStatus{Source: "local", Count: 31}, false},
+	} {
+		s := &telemetrySession{repo: tcpProbeSettingsRepo{}, node: "node", generation: "generation", token: "token", expires: time.Now().Add(time.Minute), ingress: monitoring.NewTelemetryIngress(nil), tcpProbeSupported: true, tcpProbeSettingsSupported: true, probeStatusEnabled: tc.enabled}
+		var ready v1.TelemetryReady
+		if err := s.push(t.Context(), func(e v1.Envelope) error { return json.Unmarshal(e.Payload, &ready) }, true); err != nil || ready.ProbeStatus != tc.enabled {
+			t.Fatal(err, ready)
+		}
+		r := v1.TelemetrySettingsResult{Revision: 1, AppliedRevision: 1, State: "applied", ProbeStatus: tc.report}
+		e := v1.Message("node.settings.v3_result", "node", "result", r)
+		e.CorrelationID = s.pending
+		if err := s.result(t.Context(), e); (err == nil) != tc.valid || s.applied != tc.valid || tc.valid && tc.report != nil && (s.probeStatus == nil || *s.probeStatus != *tc.report) {
+			t.Fatalf("negotiation %+v: %v", tc, err)
+		}
+	}
+}

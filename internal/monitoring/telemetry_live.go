@@ -27,7 +27,18 @@ type TelemetryLivePoint struct {
 	Values          map[string]float64 `json:"values"`
 	regularInterval time.Duration
 }
+
+// LastProbeRecord describes the last round received, independent of the
+// current policy and the TTL of the detailed per-target measurements.
+type LastProbeRecord struct {
+	SampledAt time.Time `json:"sampled_at"`
+	Count     int       `json:"count"`
+	Failed    int       `json:"failed"`
+	Expired   bool      `json:"expired"`
+}
+
 type TelemetryLiveSnapshot struct {
+	LastProbe      *LastProbeRecord `json:"last_probe,omitempty"`
 	probeExpiresAt time.Time
 	DailyTraffic   *v1.TelemetryDailyTraffic `json:"daily_traffic"`
 	Settings       *v1.TelemetrySettings     `json:"settings,omitempty"`
@@ -363,6 +374,14 @@ func (entry telemetryLiveEntry) project(now time.Time, cursor Cursor, realtime, 
 	out.Generation = entry.generation
 	out.Sequence = entry.sequence
 	out.Reset = summary || cursor.Generation != entry.generation || cursor.Sequence == 0 || cursor.Sequence > entry.sequence || cursor.Sequence < entry.discardedThrough || (len(entry.points) > 0 && cursor.Sequence < entry.points[0].Sequence-1)
+	if p := entry.tcpProbes; p != nil && !summary && !speedsOnly {
+		out.LastProbe = &LastProbeRecord{SampledAt: p.SampledAt, Count: len(p.Targets), Expired: !now.Before(entry.tcpProbesExpireAt)}
+		for _, observation := range p.Targets {
+			if observation.Ping == -1 {
+				out.LastProbe.Failed++
+			}
+		}
+	}
 	if entry.tcpProbes != nil && now.Before(entry.tcpProbesExpireAt) {
 		out.probeExpiresAt = entry.tcpProbesExpireAt
 		if summary {
@@ -472,11 +491,12 @@ func (r *TelemetryRecorder) watermarks(node, run string) ([3]uint64, int64) {
 // Control status reports acknowledgment separately from viewer demand and data
 // freshness. A viewer reference is never evidence that realtime is applied.
 type TelemetryControlStatus struct {
-	ReportingPaused       bool   `json:"reporting_paused,omitempty"`
-	PendingRevision       uint64 `json:"pending_revision,omitempty"`
-	Mode                  string `json:"mode" enum:"http,pending,realtime,degraded"`
-	References            int    `json:"references"`
-	LeaseRemainingSeconds uint64 `json:"lease_remaining_seconds"`
+	ProbeStatus           *v1.TelemetryProbeStatus `json:"probe_status,omitempty"`
+	ReportingPaused       bool                     `json:"reporting_paused,omitempty"`
+	PendingRevision       uint64                   `json:"pending_revision,omitempty"`
+	Mode                  string                   `json:"mode" enum:"http,pending,realtime,degraded"`
+	References            int                      `json:"references"`
+	LeaseRemainingSeconds uint64                   `json:"lease_remaining_seconds"`
 }
 
 // Full observations keep their own cadence and timestamps; never repeat them

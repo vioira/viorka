@@ -1,5 +1,5 @@
 import { Check, Circle, Copy, ScanSearch } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError, apiRequest } from '@/api/client';
@@ -13,7 +13,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { RefreshButton } from '@/components/refresh-button';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
-import { taskDuration, taskFinished, taskNote } from '../task-display';
+import { calibrationReceipt, taskDuration, taskFinished, taskNote } from '../task-display';
 import { useUpdateEligibility } from '../use-update-eligibility';
 import TaskStatus from './TaskStatus';
 import TaskTime from './TaskTime';
@@ -203,6 +203,7 @@ export default function TaskDetails({
       setBusy(false);
     }
   }
+  const receipt = task && calibrationReceipt(task);
   const steps = [
     {
       title: '任务已持久化',
@@ -259,6 +260,28 @@ export default function TaskDetails({
         <dd className="wrap-anywhere font-mono">{id}</dd>
         <dt className="text-text-secondary">任务类型</dt>
         <dd>{task?.operation_name ?? '未知'}</dd>
+        {receipt && (
+          <>
+            <dt className="text-text-secondary">周期开始</dt>
+            <dd>
+              <TaskTime value={receipt.after.period_start} />
+            </dd>
+            {(
+              [
+                ['下行', 'rx_bytes'],
+                ['上行', 'tx_bytes'],
+              ] as const
+            ).map(([label, field]) => (
+              <Fragment key={field}>
+                <dt className="text-text-secondary">{label}校准</dt>
+                <dd className="wrap-anywhere tabular-nums">
+                  {BigInt(receipt.before[field]).toLocaleString('zh-CN')} B →{' '}
+                  {BigInt(receipt.after[field]).toLocaleString('zh-CN')} B
+                </dd>
+              </Fragment>
+            ))}
+          </>
+        )}
         {task?.agent_update && (
           <>
             <dt className="text-text-secondary">更新方式</dt>
@@ -276,7 +299,7 @@ export default function TaskDetails({
         <dd className="wrap-anywhere">
           {task ? (
             <Link
-              className="text-accent hover:underline"
+              className="text-foreground underline underline-offset-4"
               to={`/nodes/${encodeURIComponent(task.node_id)}`}
             >
               {task.node_name || task.node_id}

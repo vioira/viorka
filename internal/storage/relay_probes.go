@@ -56,6 +56,9 @@ func (s *Store) ProbeRelay(ctx context.Context, actor, id string, input proxy.Re
 	if !errors.Is(err, sql.ErrNoRows) {
 		return empty, err
 	}
+	if err = checkRelayProfile(ctx, tx, engine); err != nil {
+		return empty, err
+	}
 	if !r.ProbeCapable {
 		return empty, proxy.ErrUnavailable
 	}
@@ -121,7 +124,8 @@ func (s *Store) ScheduleRelayProbes(ctx context.Context, nowTime time.Time) erro
 		JOIN users u ON u.id=c.created_by JOIN engines l ON l.id=json_extract(p.path_json,'$.landing_engine_id')
 		WHERE r.deleted=0 AND r.stopped_at='' AND r.confirmed_revision=r.target_revision AND u.disabled=0
 		AND coalesce(json_extract(p.path_json,'$.landing_protocol'),'vless') NOT IN ('hysteria2','tuic')
-		AND n.state='online' AND n.relay_probe_capable=1 AND e.status='running' AND p.operation='publish'
+		AND n.state='online' AND n.agent_management_connected=1 AND n.engine_capable=1 AND n.engine_profile IN ('','realm')
+		AND n.relay_probe_capable=1 AND e.status='running' AND p.operation='publish'
 		AND (u.role='admin' OR (u.role='operator'
 			AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=n.id AND g.can_manage=1)
 			AND EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.user_id=u.id AND g.node_id=l.node_id AND g.can_export=1)))

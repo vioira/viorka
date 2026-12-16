@@ -117,6 +117,11 @@ func (s *Store) submitRelay(ctx context.Context, actor, id, operation string, in
 	if alreadyApplied {
 		return empty, proxy.ErrRelayApplied
 	}
+	if withdraw {
+		if err = checkRelayProfile(ctx, tx, engine); err != nil {
+			return empty, err
+		}
+	}
 	if !withdraw {
 		if err = relayEngineReady(ctx, tx, e); err != nil {
 			return empty, err

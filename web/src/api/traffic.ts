@@ -1,7 +1,7 @@
 import { parseGbInput } from '@/utils/byte-units';
 import type { Session } from './auth';
-import { apiRequest } from './client';
-import type { TaskRecord } from './tasks';
+import { ApiError, apiRequest } from './client';
+import { parseTask } from './tasks';
 
 export type TrafficSettings = {
   interfaces: string;
@@ -71,7 +71,7 @@ export function billableTraffic(
   if (mode === 'outbound') return tx === undefined ? undefined : BigInt(tx);
   return rx === undefined || tx === undefined ? undefined : BigInt(rx) + BigInt(tx);
 }
-export function calibrateTraffic(
+export async function calibrateTraffic(
   session: Session,
   id: string,
   key: string,
@@ -79,12 +79,22 @@ export function calibrateTraffic(
   rx: string,
   tx: string,
 ) {
-  return apiRequest<TaskRecord>(`/nodes/${encodeURIComponent(id)}/traffic-calibrations`, {
-    method: 'POST',
-    csrfToken: session.csrf_token,
-    json: {
-      idempotency_key: key,
-      calibration: { period_start: period, rx_bytes: rx, tx_bytes: tx },
-    },
-  });
+  const task = parseTask(
+    await apiRequest(`/nodes/${encodeURIComponent(id)}/traffic-calibrations`, {
+      method: 'POST',
+      csrfToken: session.csrf_token,
+      json: {
+        idempotency_key: key,
+        calibration: { period_start: period, rx_bytes: rx, tx_bytes: tx },
+      },
+    }),
+  );
+  if (
+    task.node_id !== id ||
+    task.idempotency_key !== key ||
+    task.operation !== 'traffic.calibrate'
+  ) {
+    throw new ApiError('流量校准任务与请求不匹配，请重新核对。', 'invalid-response');
+  }
+  return task;
 }

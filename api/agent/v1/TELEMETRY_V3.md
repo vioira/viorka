@@ -364,6 +364,14 @@ Panel 按节点将继承或独立的目标转换为所选方式，默认使用 I
 
 Agent 在内存中保存探测原始窗口，重启后重新积累。Panel 保存最新 full 内存快照，并将每节点、UTC 分钟内最新的探测批次写入独立周表。历史查询支持最近 7 天，Panel 重启和浏览器刷新后可读取已提交历史。探测与上报周期独立，HTTP 上报间隔改变不影响每 20 秒一轮的探测。上报复用最新完成的批次及原始时间。
 
+### 实际探测目标来源
+
+同时支持 `node.tcp_probe.v2`、`node.tcp_probe.settings.v2` 和 `node.tcp_probe.status.v1` 时，Panel 在 `node.telemetry.ready` 中启用 `probe_status: true`。Agent 在 `applied` 配置回执中附带 `probe_status` 对象。未协商或应用失败时省略该对象。
+
+- `source` 为 `global`（继承 Panel 全局目标）、`node`（节点独立目标）或 `local`（单引擎继承时保留本地目标）。
+- `count` 为生效的目标数，范围 0 至 30。回执只传来源和数量，不附本地地址列表。实际探测记录仍按原采样协议上报。
+- Panel 仅在当前会话和对应配置生效后展示该回执，连接更换后重新协商。节点详情的 `telemetry.last_probe` 来自最近一次含目标记录的有效采样，保留采样时间、记录数、失败数和过期标记。收到配置回执本身不会生成探测记录。
+
 ### 探测并发上限
 
 Agent 在 `system.hello` 中同时声明 `node.tcp_probe.settings.v2` 和 `node.tcp_probe.concurrency.v1` 后，Panel 可在 `node.telemetry.ready` 的 `settings.tcp_probe` 和后续 `node.settings.v3` 的 `tcp_probe` 中下发以下字段。

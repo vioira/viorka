@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/vioira/viorka/internal/settings"
 )
 
 type Config struct {
@@ -135,26 +137,25 @@ func FromEnv() (Config, error) {
 	if c.Origin == "" {
 		c.Origin = "http://127.0.0.1:8080"
 	}
-	u, err := url.Parse(c.Origin)
-	if err != nil || u.Host == "" || u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || (u.Scheme != "https" && u.Scheme != "http") {
-		return c, fmt.Errorf("VIORKA_ORIGIN must be an exact HTTP(S) origin")
+	origin, ok := settings.NormalizeOrigin(c.Origin)
+	if !ok {
+		return c, fmt.Errorf("VIORKA_ORIGIN must be an exact HTTPS origin or loopback HTTP origin with port 1–65535")
 	}
+	c.Origin = origin
+	secure := strings.HasPrefix(origin, "https://")
 	switch get("VIORKA_PROXY_TERMINATES_TLS") {
 	case "", "false":
 	case "true":
 		c.ProxyTerminatesTLS = true
-		if u.Scheme != "https" || c.TLSCert != "" || c.TLSKey != "" {
+		if !secure || c.TLSCert != "" || c.TLSKey != "" {
 			return c, fmt.Errorf("VIORKA_PROXY_TERMINATES_TLS requires HTTPS VIORKA_ORIGIN and empty VIORKA_TLS_CERT and VIORKA_TLS_KEY")
 		}
 	default:
 		return c, fmt.Errorf("VIORKA_PROXY_TERMINATES_TLS must be true or false")
 	}
 	loopback := net.ParseIP(host) != nil && net.ParseIP(host).IsLoopback()
-	if !loopback && !c.ProxyTerminatesTLS && (c.TLSCert == "" || u.Scheme != "https") {
+	if !loopback && !c.ProxyTerminatesTLS && (c.TLSCert == "" || !secure) {
 		return c, fmt.Errorf("public listener requires TLS and HTTPS VIORKA_ORIGIN")
-	}
-	if u.Scheme == "http" && u.Hostname() != "localhost" && (net.ParseIP(u.Hostname()) == nil || !net.ParseIP(u.Hostname()).IsLoopback()) {
-		return c, fmt.Errorf("HTTP origin must be loopback")
 	}
 	if (c.TLSCert == "") != (c.TLSKey == "") {
 		return c, fmt.Errorf("TLS certificate and key must be configured together")

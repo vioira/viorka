@@ -22,6 +22,7 @@ function basicNode(node: NodeRecord): NodeRecord {
       'agent_version',
       'cpu_cores',
       'engine_capable',
+      'engine_profile',
       'certificate_capable',
       'singbox_users_capable',
       'engine_recovery_state',

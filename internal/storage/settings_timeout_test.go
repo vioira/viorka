@@ -10,6 +10,31 @@ import (
 	"github.com/vioira/viorka/internal/settings"
 )
 
+func TestStorePublicOrigin(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	if err := s.InitSettings(ctx, "https://panel.test:0"); !errors.Is(err, auth.ErrInvalid) {
+		t.Fatal(err)
+	}
+	if err := s.InitSettings(ctx, "https://PANEL.test.:443"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := s.Settings(ctx)
+	if err != nil || cfg.PublicOrigin != "https://panel.test" {
+		t.Fatal(cfg.PublicOrigin, err)
+	}
+	for _, origin := range []string{"https://example.com:65536", "http://localhost", "https://other.test#"} {
+		cfg.PublicOrigin = origin
+		if err := s.SaveSettings(ctx, "admin", cfg); !errors.Is(err, auth.ErrInvalid) {
+			t.Fatal(origin, err)
+		}
+	}
+	saved, err := s.Settings(ctx)
+	if err != nil || saved.PublicOrigin != "https://panel.test" || saved.Revision != cfg.Revision {
+		t.Fatal(saved.PublicOrigin, saved.Revision, err)
+	}
+}
+
 func TestHeartbeatTimeoutSettings(t *testing.T) {
 	s := testStore(t)
 	ctx := context.Background()

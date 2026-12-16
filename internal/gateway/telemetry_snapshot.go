@@ -10,6 +10,7 @@ import (
 )
 
 type telemetryStatus struct {
+	probeStatus     *v1.TelemetryProbeStatus
 	paused          bool
 	pendingRevision uint64
 	mode            string
@@ -20,7 +21,7 @@ func (g *Gateway) publishTelemetryStatus(node string, t *telemetrySession) {
 	if !t.applied {
 		return
 	}
-	status := telemetryStatus{mode: t.demand.mode, paused: t.reportingPaused}
+	status := telemetryStatus{probeStatus: t.probeStatus, mode: t.demand.mode, paused: t.reportingPaused}
 	if t.demand.pending != "" {
 		status.pendingRevision = t.demand.revision
 	}
@@ -168,6 +169,10 @@ func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, projection 
 	}
 	scope := g.demands.State(node)
 	control := &monitoring.TelemetryControlStatus{Mode: mode, ReportingPaused: status.paused, PendingRevision: status.pendingRevision, References: scope.References}
+	if projection == metricDetail && status.probeStatus != nil {
+		report := *status.probeStatus
+		control.ProbeStatus = &report
+	}
 	if status.expires.After(now) {
 		control.LeaseRemainingSeconds = uint64(status.expires.Sub(now).Seconds())
 	}
