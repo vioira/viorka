@@ -129,18 +129,18 @@ func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime b
 // FreshFastAt only counts an observation in the currently negotiated run.
 // Taking the earlier timestamp excludes both replay and pre-update receipts.
 func (s *TelemetryIngress) FreshFastAt(node string, now time.Time) time.Time {
-    s.live.mu.RLock()
-    defer s.live.mu.RUnlock()
-    b, e := s.bindings[node], s.live.entries[node]
-    if b == nil || !b.expires.After(now) || b.run == "" || b.run != e.run {
-        return time.Time{}
-    }
-    f := e.overviewFast
-    if !sampleExpiry(f.sampledAt, f.receivedAt, fastTTL(b.settings, false)).After(now) {
-        return time.Time{}
-    }
-    if f.receivedAt.Before(f.sampledAt) {
-        return f.receivedAt
-    }
-    return f.sampledAt
+	s.live.mu.RLock()
+	defer s.live.mu.RUnlock()
+	b, e := s.bindings[node], s.live.entries[node]
+	if b == nil || !b.expires.After(now) || b.run == "" || b.run != e.run {
+		return time.Time{}
+	}
+	f := e.overviewFast
+	if !sampleExpiry(f.sampledAt, f.receivedAt, fastTTL(b.settings, false)).After(now) {
+		return time.Time{}
+	}
+	if f.receivedAt.Before(f.sampledAt) {
+		return f.receivedAt
+	}
+	return f.sampledAt
 }

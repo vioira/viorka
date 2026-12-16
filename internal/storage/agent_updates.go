@@ -136,16 +136,20 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 	}
 	defer tx.Rollback()
 	var last string
-    var reserved bool
-    err = tx.QueryRowContext(ctx, `SELECT agent_update_last_target,EXISTS(SELECT 1 FROM agent_rollout_members m JOIN agent_rollout r ON r.id=m.plan_id WHERE m.node_id=nodes.id AND r.state IN ('running','paused')) FROM nodes WHERE id=?`, node).Scan(&last,&reserved)
+	var reserved bool
+	err = tx.QueryRowContext(ctx, `UPDATE nodes SET state=state WHERE id=? RETURNING agent_update_last_target,
+        EXISTS(SELECT 1 FROM agent_rollout_members m JOIN agent_rollout r ON r.id=m.plan_id
+        WHERE m.node_id=nodes.id AND r.state IN ('running','paused'))`, node).Scan(&last, &reserved)
 	if errors.Is(err, sql.ErrNoRows) {
 		return task, auth.ErrNotFound
 	}
 	if err != nil {
 		return task, err
 	}
-	if reserved { return task, auth.ErrConflict }
-    status, err := agentStatus(ctx, tx, node)
+	if reserved {
+		return task, auth.ErrConflict
+	}
+	status, err := agentStatus(ctx, tx, node)
 	if err != nil {
 		return task, err
 	}
@@ -178,8 +182,10 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 			return task, auth.ErrConflict
 		}
 	}
-    id, err := insertAgentUpdate(ctx, tx, node, status, source, at(time.Now().Add(10*time.Minute)))
-    if err != nil { return task, err }
+	id, err := insertAgentUpdate(ctx, tx, node, status, source, at(time.Now().Add(10*time.Minute)))
+	if err != nil {
+		return task, err
+	}
 	if err = audit(ctx, tx, actor, "agent.update."+source, "task", id); err != nil {
 		return task, err
 	}
@@ -189,9 +195,9 @@ func (s *Store) queueAgentUpdate(ctx context.Context, actor, node string, target
 	return s.Task(ctx, id)
 }
 
-func insertAgentUpdate(ctx context.Context, tx *sql.Tx, node string, status agentupdate.AgentUpdateStatus, source, deadline string) (string,error) {
+func insertAgentUpdate(ctx context.Context, tx *sql.Tx, node string, status agentupdate.AgentUpdateStatus, source, deadline string) (string, error) {
 	var busy bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND (state IN ('queued','accepted','dispatched','running') OR (task_type='agent.update' AND last_error='update_result_unknown')))`, node).Scan(&busy); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND (state IN ('queued','accepted','dispatched','running') OR (?!='manual' AND task_type='agent.update' AND last_error='update_result_unknown' AND created_at>=coalesce((SELECT enrollment_used_at FROM nodes WHERE id=tasks.node_id),''))))`, node, source).Scan(&busy); err != nil {
 		return "", err
 	}
 	if busy {
@@ -213,7 +219,7 @@ func insertAgentUpdate(ctx context.Context, tx *sql.Tx, node string, status agen
 	if _, err = tx.ExecContext(ctx, `UPDATE nodes SET agent_update_last_target=? WHERE id=?`, status.Target.Version, node); err != nil {
 		return "", err
 	}
-    return id,nil
+	return id, nil
 }
 
 func (s *Store) ScheduleAgentUpdate(ctx context.Context, after string) (string, error) {
@@ -238,7 +244,7 @@ func (s *Store) ScheduleAgentUpdate(ctx context.Context, after string) (string, 
 // including one which arrived after the reconciliation window.
 func (s *Store) AgentUpdateReceiptTask(ctx context.Context, node string) (string, error) {
 	var id string
-	err := s.db.QueryRowContext(ctx, `SELECT id FROM tasks WHERE node_id=? AND task_type='agent.update' AND attempt>0 AND json_extract(payload_json,'$.delivery.proxy') IS NOT NULL AND (state IN ('accepted','dispatched') OR (state='failed' AND last_error='update_result_unknown')) ORDER BY created_at DESC,id DESC LIMIT 1`, node).Scan(&id)
+	err := s.db.QueryRowContext(ctx, `SELECT id FROM tasks WHERE node_id=? AND task_type='agent.update' AND created_at>=coalesce((SELECT enrollment_used_at FROM nodes WHERE id=tasks.node_id),'') AND attempt>0 AND json_extract(payload_json,'$.delivery.proxy') IS NOT NULL AND (state IN ('accepted','dispatched') OR (state='failed' AND last_error='update_result_unknown')) ORDER BY created_at DESC,id DESC LIMIT 1`, node).Scan(&id)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}

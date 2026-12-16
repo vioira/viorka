@@ -1,3 +1,4 @@
+import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
 import {
   type EngineDiagnostic,
@@ -22,14 +23,24 @@ export const taskOperations = [
 ] as const;
 
 export const taskFilters = [
-  { value: 'all', label: '全部' },
+  { value: 'all', label: '全部状态' },
   { value: 'queued', label: '排队中' },
+  { value: 'dispatched', label: '已派发' },
+  { value: 'accepted', label: '已接收' },
+  { value: 'running', label: '执行中' },
   { value: 'succeeded', label: '成功' },
   { value: 'failed', label: '失败' },
+  { value: 'cancelled', label: '已取消' },
+  { value: 'rolled_back', label: '已回滚' },
 ];
+export type TaskAttemptEvent = {
+  state: 'dispatched' | 'accepted' | 'running';
+  attempt: number;
+  recorded_at: string;
+};
 export type TaskRecord = {
   agent_update?: {
-    source: 'auto' | 'manual';
+    source: 'auto' | 'manual' | 'rollout';
     from: string;
     target: { version: string; sha256: string };
   };
@@ -41,6 +52,8 @@ export type TaskRecord = {
   idempotency_key: string;
   state: string;
   attempt: number;
+  attempt_events?: TaskAttemptEvent[];
+  inspect_engine_id?: string;
   max_attempts: number;
   created_at: string;
   updated_at: string;
@@ -68,6 +81,26 @@ const count = (value: unknown): value is number =>
 function invalid(): never {
   throw new ApiError('任务响应格式无效，请刷新重试。', 'invalid-response');
 }
+const attemptStates = ['dispatched', 'accepted', 'running'];
+function validAttemptEvents(events: TaskAttemptEvent[], attempts: number) {
+  if (!Array.isArray(events)) return false;
+  let previous = -1;
+  for (const event of events) {
+    if (
+      !event ||
+      !count(event.attempt) ||
+      event.attempt < 1 ||
+      event.attempt > attempts ||
+      !timestamp(event.recorded_at)
+    )
+      return false;
+    const index = attemptStates.indexOf(event.state);
+    const order = event.attempt * attemptStates.length + index;
+    if (index < 0 || order <= previous) return false;
+    previous = order;
+  }
+  return true;
+}
 export function parseTask(value: unknown): TaskRecord {
   if (!value || typeof value !== 'object') return invalid();
   const task = value as TaskRecord;
@@ -88,6 +121,13 @@ export function parseTask(value: unknown): TaskRecord {
     !task.operation_name ||
     !task.idempotency_key ||
     !count(task.attempt) ||
+    (task.attempt_events !== undefined && !validAttemptEvents(task.attempt_events, task.attempt)) ||
+    (task.inspect_engine_id !== undefined &&
+      (typeof task.inspect_engine_id !== 'string' ||
+        !/^[A-Za-z0-9_-]{1,128}$/.test(task.inspect_engine_id) ||
+        !task.operation.startsWith('engine.') ||
+        task.state !== 'failed' ||
+        task.attempt < 1)) ||
     !count(task.max_attempts) ||
     task.max_attempts < 1 ||
     !timestamp(task.created_at) ||
@@ -150,6 +190,26 @@ export async function getTask(id: string, signal?: AbortSignal): Promise<TaskRec
   const task = parseTask(await apiRequest(`/tasks/${id}`, { signal }));
   if (task.id !== id) return invalid();
   return task;
+}
+
+export async function inspectTaskEngine(task: TaskRecord, session: Session, key: string) {
+  if (!task.inspect_engine_id || task.state !== 'failed' || session.user.role === 'viewer')
+    return invalid();
+  const created = parseTask(
+    await apiRequest(`/engines/${encodeURIComponent(task.inspect_engine_id)}/actions`, {
+      method: 'POST',
+      csrfToken: session.csrf_token,
+      json: { operation: 'engine.inspect', confirm: true, idempotency_key: key },
+    }),
+  );
+  if (
+    created.operation !== 'engine.inspect' ||
+    created.node_id !== task.node_id ||
+    created.idempotency_key !== key ||
+    created.id === task.id
+  )
+    return invalid();
+  return created;
 }
 export async function getTaskSummary(signal?: AbortSignal): Promise<TaskSummary> {
   const summary = await apiRequest<TaskSummary>('/tasks/summary', { signal });

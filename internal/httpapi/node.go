@@ -170,6 +170,8 @@ func (a *api) node(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		return
 	}
 	snapshot := value.Snapshot
+	health := a.Gateway.AgentHealth(n.ID)
+	snapshot.AgentHealth = &health
 	snapshot.ManagementOnline = n.State == "online"
 	if n.State != "online" && snapshot.Telemetry == nil {
 		snapshot.Stale = true

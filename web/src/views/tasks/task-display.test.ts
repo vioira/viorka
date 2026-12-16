@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import type { TaskRecord } from '@/api/tasks';
-import { taskDuration, taskFinished, taskNote } from './task-display';
+import { inspectedEngineStatus, taskDuration, taskFinished, taskNote } from './task-display';
 
 const task = {
   state: 'queued',
@@ -15,6 +15,26 @@ it('does not confuse dispatch or acknowledgement with completion', () => {
   }
   expect(taskDuration({ ...task, state: 'succeeded' })).toBe('1 分 5 秒');
   expect(taskNote({ ...task, state: 'accepted' })).toContain('等待最终结果');
+});
+it('reports the observed engine state only for a matching inspection result', () => {
+  const result = {
+    task_id: 'inspect',
+    attempt: 1,
+    state: 'succeeded',
+    engine: { name: 'xray', status: 'stopped' },
+  };
+  const detail = {
+    ...task,
+    id: 'inspect',
+    operation: 'engine.inspect',
+    state: 'succeeded',
+    attempt: 1,
+    result,
+  };
+  expect(inspectedEngineStatus(detail)).toBe('xray，已停止');
+  expect(inspectedEngineStatus({ ...detail, attempt: 2 })).toBeUndefined();
+  expect(inspectedEngineStatus({ ...detail, operation: 'engine.stop' })).toBeUndefined();
+  expect(inspectedEngineStatus({ ...detail, state: 'failed' })).toBeUndefined();
 });
 it('explains scheduler expiry without inventing an Agent failure', () => {
   expect(taskNote({ ...task, state: 'failed', error_code: 'deadline_exceeded' })).toContain(

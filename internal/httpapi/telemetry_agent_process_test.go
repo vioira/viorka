@@ -624,6 +624,17 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 				return result.State == "succeeded" && len(result.Result) > 0
 			})
 		}
+		health := f.gate.AgentHealth(enrollment.ID)
+		if !health.DiagnosticsEnabled && os.Getenv("VIORKA_TEST_REQUIRE_DIAGNOSTICS") == "1" {
+			t.Fatal("Agent diagnostics not negotiated")
+		}
+		if health.DiagnosticsEnabled {
+			await("management heartbeat shows rejected telemetry", func(_ monitoring.LiveSnapshot) bool {
+				current := f.gate.AgentHealth(enrollment.ID)
+				d := current.Diagnostics
+				return current.HeartbeatAt != nil && current.HeartbeatAt.After(previousRefusal) && d != nil && d.Mode == "degraded" && d.Refusals == 3 && d.SendError == "overloaded" && d.PendingSamples > 0 && d.BaseWaitSeconds > 0
+			})
+		}
 		refusing.Store(false)
 		recovered := await("metrics recover after third refusal backoff", func(v monitoring.LiveSnapshot) bool {
 			return v.Telemetry != nil && v.Sequence > ordinarySnapshot.Sequence
@@ -633,6 +644,12 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			t.Fatal("refusal ladder/reset/run invariant", elapsed, refusalCount.Load())
 		}
 		t.Logf("three WSS refusals with three successful tasks; third-refusal recovery after %s, sequence %d -> %d", elapsed, ordinarySnapshot.Sequence, recovered.Sequence)
+		if health.DiagnosticsEnabled {
+			await("heartbeat confirms telemetry recovered", func(_ monitoring.LiveSnapshot) bool {
+				d := f.gate.AgentHealth(enrollment.ID).Diagnostics
+				return d != nil && d.Refusals == 0 && d.SendError == "" && d.AcceptedAt != nil && *d.AcceptedAt >= uint64(previousRefusal.Unix())
+			})
+		}
 		ordinarySnapshot = recovered
 	}
 	demand, err := f.gate.SubscribeTelemetry([]string{enrollment.ID})

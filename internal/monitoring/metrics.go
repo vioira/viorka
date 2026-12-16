@@ -1,6 +1,10 @@
 package monitoring
 
-import "time"
+import (
+	"time"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
+)
 
 const MaxNodes = 1024
 
@@ -11,7 +15,16 @@ type Point struct {
 	RX     *float64  `json:"rx,omitempty"`
 	TX     *float64  `json:"tx,omitempty"`
 }
+type AgentHealth struct {
+	ConnectedAt        *time.Time               `json:"connected_at,omitempty"`
+	HeartbeatAt        *time.Time               `json:"heartbeat_at,omitempty"`
+	DiagnosticsEnabled bool                     `json:"diagnostics_enabled"`
+	Capabilities       []string                 `json:"capabilities,omitempty"`
+	Diagnostics        *v1.TelemetryDiagnostics `json:"diagnostics,omitempty"`
+}
+
 type Snapshot struct {
+	AgentHealth      *AgentHealth            `json:"agent_health,omitempty"`
 	MetricTrends     MetricTrends            `json:"metric_trends,omitempty"`
 	ManagementOnline bool                    `json:"management_online"`
 	Telemetry        *TelemetryLiveSnapshot  `json:"telemetry,omitempty"`

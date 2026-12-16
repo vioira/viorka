@@ -76,12 +76,12 @@ func Run(ctx context.Context, repo repository, client *githubrelease.Client, obs
 		}
 		work, cancel := context.WithTimeout(ctx, 5*time.Second)
 		if err := repo.AdvanceAgentRollout(work, observe); err != nil && ctx.Err() == nil {
-            slog.Error("Agent rollout scheduling failed", "error", err)
-        }
-        cancel()
-        work, cancel = context.WithTimeout(ctx, 5*time.Second)
-        var err error
-        cursor, err = repo.ScheduleAgentUpdate(work, cursor)
+			slog.Error("Agent rollout scheduling failed", "error", err)
+		}
+		cancel()
+		work, cancel = context.WithTimeout(ctx, 5*time.Second)
+		var err error
+		cursor, err = repo.ScheduleAgentUpdate(work, cursor)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Error("Agent update scheduling failed", "error", err)

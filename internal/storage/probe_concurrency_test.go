@@ -162,7 +162,9 @@ func TestProbeConcurrencySnapshot(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	if _, err := db.ExecContext(ctx, `ALTER TABLE nodes DROP COLUMN engine_profile;
+	if _, err := db.ExecContext(ctx, dropTaskAttemptSchema(false)+`
+		DROP TABLE agent_rollout_members; DROP TABLE agent_rollout;
+		ALTER TABLE nodes DROP COLUMN engine_profile;
 		ALTER TABLE nodes DROP COLUMN outbound_ip_mode_capable;
 		ALTER TABLE engines DROP COLUMN outbound_ip_mode;
 		ALTER TABLE engine_drafts DROP COLUMN outbound_ip_mode;

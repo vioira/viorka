@@ -99,6 +99,7 @@ agent_binary_dir=$(mktemp -d)
 
 - 将 `-run` 的表达式改为 `'^TestTelemetryAgentProcess'` 可运行管理连接中断、HTTP 响应丢失与 WSS 收据丢失等故障场景。
 - `VIORKA_TEST_AGENT_BINARY` 必须是二进制的绝对路径。未设置时 Go 会跳过这些进程测试。
+- 新版 Agent 可同时设置 `VIORKA_TEST_REQUIRE_DIAGNOSTICS=1` 运行 `TestTelemetryAgentProcessRefusalsAndTasks`。测试核对连续三次遥测拒绝期间的任务执行、心跳诊断中的积压与退避，以及恢复后的诊断状态。
 - 使用配套新版 Agent 时可再设 `VIORKA_TEST_REQUIRE_PROBE_STATUS=1`，运行 `go test -timeout 40m ./internal/httpapi -run '^TestTelemetryAgentProcessProbePolicy$' -count=1 -v`。在支持托管的 Linux 上对照普通、纯探针及三个单引擎模式，使用回环目标核对实际来源、数量和后续完整采样。运行全部进程测试时也应为整个包预留足够时间，例如设置 `GOFLAGS=-timeout=40m`。
 - Linux 联调通过该二进制的 `version --engine-mode` 识别运行环境。支持托管时测试 REALITY 往返和 Realm 配置，纯探针环境验证 REALITY 不可用、引擎管理关闭和管理连接重连。Linux 资源检查仍按系统执行。FreeBSD、macOS 和 Windows 使用纯探针配置。
 - 长稳测试还需显式设置 `VIORKA_TEST_SOAK_DURATION` 与 `VIORKA_TEST_SOAK_OUTPUT`。

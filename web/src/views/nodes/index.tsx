@@ -1,4 +1,13 @@
-import { CheckSquare, Ellipsis, Globe, ListFilter, RefreshCw, Server, Tag } from 'lucide-react';
+import {
+  CheckSquare,
+  CloudUpload,
+  Ellipsis,
+  Globe,
+  ListFilter,
+  RefreshCw,
+  Server,
+  Tag,
+} from 'lucide-react';
 import { useCallback, useDeferredValue, useMemo, useState } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
@@ -21,6 +30,7 @@ import { useSharedClock } from '@/hooks/use-clock';
 import { useOpenListItem } from '@/hooks/use-list-return';
 import { type ListedNode, useNodes } from '@/hooks/use-nodes';
 import { useUrlPage } from '@/hooks/use-url-page';
+import AgentRollout from './components/AgentRollout';
 import NodeFilterBar from './components/NodeFilterBar';
 import NodeGroupedList from './components/NodeGroupedList';
 import NodeInventoryTable from './components/NodeInventoryTable';
@@ -55,6 +65,7 @@ export default function NodesPage() {
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [batchMode, setBatchMode] = useState(false);
   const [catalogOpen, setCatalogOpen] = useState(false);
+  const [rolloutOpen, setRolloutOpen] = useState(false);
   const [tokensOpen, setTokensOpen] = useState(false);
   const now = useSharedClock(60_000);
   const createRequested = admin && searchParams.get('create') === '1';
@@ -201,6 +212,12 @@ export default function NodesPage() {
         label: '批量注册令牌',
         icon: <Server size={16} strokeWidth={1.75} aria-hidden="true" />,
         onSelect: () => setTokensOpen(true),
+      },
+      {
+        label: 'Agent 分批升级',
+        icon: <CloudUpload size={16} strokeWidth={1.75} aria-hidden="true" />,
+        disabled: !data.loaded,
+        onSelect: () => setRolloutOpen(true),
       },
       {
         label: '公开状态页',
@@ -474,6 +491,13 @@ export default function NodesPage() {
                 updateFilters({ ...filters, tags: [cat.id] });
               }
             }}
+          />
+          <AgentRollout
+            open={rolloutOpen}
+            onOpenChange={setRolloutOpen}
+            session={session}
+            nodes={data.nodes}
+            categories={categories}
           />
           <RegistrationTokens open={tokensOpen} onOpenChange={setTokensOpen} session={session} />
         </>

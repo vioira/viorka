@@ -83,6 +83,21 @@ describe('metric stream recovery', () => {
     }
     expect(() => parseResourceChange('{"kind":"shell"}')).toThrow();
   });
+  it('replaces a connected session after a Panel restart without a new sample', () => {
+    const connected = {
+      ...snapshot(3, []),
+      agent_health: { connected_at: new Date(1000).toISOString(), diagnostics_enabled: true },
+    };
+    const disconnected = {
+      ...snapshot(0, []),
+      telemetry: undefined,
+      agent_health: { diagnostics_enabled: false },
+    };
+    const frame = parseMetricFrame({ reset: true, items: { n: disconnected }, removed_ids: [] });
+    const current = mergeMetricFrame({ n: connected }, frame).n;
+    expect(current.agent_health).toEqual(disconnected.agent_health);
+    expect(current.telemetry).toBeUndefined();
+  });
 });
 
 it('allows a manual REST refresh to supersede a disconnected stream cache', () => {

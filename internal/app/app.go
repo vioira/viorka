@@ -163,25 +163,27 @@ func Run(cfg config.Config) error {
 		telemetry.ConfigureUptime(store)
 		telemetry.ConfigureAlerts(store)
 		gate.ConfigureTelemetry(telemetry)
+	} else if err = store.SuspendUnobservableRollout(startup); err != nil {
+		return fmt.Errorf("suspend Agent rollout: %w", err)
 	}
 	updatesDone := make(chan struct{})
-    go func() {
-        defer close(updatesDone)
-        agentupdate.Run(background, store, releaseClient, func(node string, now time.Time) (heartbeat, sample time.Time) {
-            if health := gate.AgentHealth(node); health.HeartbeatAt != nil {
-                heartbeat = *health.HeartbeatAt
-            }
-            if telemetry != nil {
-                sample = telemetry.FreshFastAt(node, now)
-            }
-            return
-        })
-    }()
-    defer func() {
-        finish()
-        <-updatesDone
-    }()
-    metricsCtx, stopMetrics := context.WithCancel(context.Background())
+	go func() {
+		defer close(updatesDone)
+		agentupdate.Run(background, store, releaseClient, func(node string, now time.Time) (heartbeat, sample time.Time) {
+			if health := gate.AgentHealth(node); health.HeartbeatAt != nil {
+				heartbeat = *health.HeartbeatAt
+			}
+			if telemetry != nil {
+				sample = telemetry.FreshFastAt(node, now)
+			}
+			return
+		})
+	}()
+	defer func() {
+		finish()
+		<-updatesDone
+	}()
+	metricsCtx, stopMetrics := context.WithCancel(context.Background())
 	metricsDone := make(chan struct{})
 	go func() { defer close(metricsDone); recorder.Run(metricsCtx) }()
 	defer func() {

@@ -25,6 +25,7 @@ export default function TaskStatus({
           ? 'text-foreground'
           : 'text-text-secondary';
   const updateErrors: Record<string, string> = {
+    engine_result_unknown: '结果未知',
     update_rolled_back: '已回滚',
     update_rollback_failed: '回滚失败',
     update_result_unknown: '结果未知',

@@ -48,10 +48,9 @@ export function useNode(id: string, viewForNode: (node: NodeRecord | null) => st
             }
             const detail = patch.current ?? result;
             if (!dirty.current) snapshots.saveDetail(detail, version);
-            setNode((previous) => ({
-              ...detail,
-              monitoring: newerMonitoring(result.monitoring, previous?.monitoring),
-            }));
+            // Detail reads are serialized. The latest read may legitimately
+            // have no sampling history after a restart or re-enrollment.
+            setNode({ ...detail, monitoring: result.monitoring });
             setMissing(false);
             report('');
           } while (dirty.current && !controller.signal.aborted);
@@ -134,12 +133,16 @@ export function useNode(id: string, viewForNode: (node: NodeRecord | null) => st
     const timer = setTimeout(read, 3000);
     return () => clearTimeout(timer);
   }, [initialized, enabled, generation, refresh]);
-  const { latest, syncing, syncSnapshot } = useSnapshot(
-    id,
-    generation,
-    node?.monitoring,
-    metrics.items[id],
-  );
+  const {
+    latest: samples,
+    syncing,
+    syncSnapshot,
+  } = useSnapshot(id, generation, node?.monitoring, metrics.items[id]);
+  // A heartbeat or disconnect can arrive with the same or an earlier
+  // telemetry watermark. Disabled subscriptions retain their old frame.
+  const frame = metrics.items[id];
+  const latest =
+    view === 'health' ? (enabled && frame?.agent_health ? frame : node?.monitoring) : samples;
   const resolvedNode = useMemo(
     () =>
       node

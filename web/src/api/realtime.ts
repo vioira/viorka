@@ -48,6 +48,7 @@ export function parseResourceChange(raw: unknown): ResourceChange {
     !record(v) ||
     ![
       'alert.delivery',
+      'agent.rollout',
       'certificate.updated',
       'certificate.scan.completed',
       'certificate.scanner.updated',
@@ -168,7 +169,7 @@ export function mergeMetricFrame(current: Record<string, LiveSnapshot>, frame: M
   const next = frame.reset ? ({} as Record<string, LiveSnapshot>) : { ...current };
   for (const [id, sample] of Object.entries(frame.items)) {
     const old = next[id] ?? current[id];
-    if (old && !sample.reset && sample.sequence < old.sequence) continue;
+    if (old && !frame.reset && !sample.reset && sample.sequence < old.sequence) continue;
     const metricTrends = sample.metric_trends
       ? mergeMetricTrends(
           frame.reset || sample.reset ? undefined : old?.metric_trends,

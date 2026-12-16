@@ -153,7 +153,12 @@ func (m *browserMetrics) refreshMembers(ctx context.Context) ([]string, error) {
 			m.changed[n.ID] = true
 		}
 	}
-	if err := m.demand.Update(slices.Collect(maps.Keys(next)), time.Now()); err != nil {
+	// Viewing diagnostics must not itself change the Agent's reporting mode.
+	requested := slices.Collect(maps.Keys(next))
+	if m.q.view == "health" {
+		requested = nil
+	}
+	if err := m.demand.Update(requested, time.Now()); err != nil {
 		return nil, err
 	}
 	var removed = []string{}
@@ -221,7 +226,7 @@ func (m *browserMetrics) change(c realtime.Change) {
 	switch {
 	case c.Kind == "node" || c.Kind == "nodes":
 		m.membership = true
-	case c.Kind == "metrics", c.Kind == "telemetry_settings", c.DailyTraffic:
+	case c.Kind == "metrics", c.Kind == "telemetry_settings", c.DailyTraffic, c.Kind == "agent_health" && m.q.view == "health":
 	default:
 		return
 	}
@@ -299,6 +304,10 @@ func (m *browserMetrics) send(ctx context.Context, send func(browserFrame) bool)
 				return false
 			}
 		}
+		if m.q.view == "health" {
+			health := m.a.Gateway.AgentHealth(id)
+			value.AgentHealth = &health
+		}
 		value = projectMetricView(value, m.q.view)
 		data = MetricFrame{Reset: m.reset, Items: map[string]monitoring.LiveSnapshot{id: metricDelta(value, m.previous)}, RemovedIDs: removed}
 		m.previous = value
@@ -368,7 +377,7 @@ func parseMetricScope(r *http.Request) (metricScope, error) {
 		return metricScope{}, auth.ErrInvalid
 	}
 	node, view := q.Get("node"), q.Get("view")
-	if node == "" || len(node) > 128 || (view != "overview" && view != "live" && view != "history" && view != "settings") {
+	if node == "" || len(node) > 128 || (view != "overview" && view != "live" && view != "history" && view != "settings" && view != "health") {
 		return metricScope{}, auth.ErrInvalid
 	}
 	return metricScope{node: node, view: view}, nil

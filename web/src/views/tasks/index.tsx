@@ -6,7 +6,6 @@ import { type TaskQueryFilters, taskFilters, taskOperations } from '@/api/tasks'
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
@@ -105,19 +104,6 @@ export default function TasksPage() {
       <TaskMetrics summary={tasks.summary} stale={tasks.summaryStale} />
       <div className="space-y-2">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <fieldset
-            disabled={tasks.loading}
-            className="min-w-0 max-w-full overflow-x-auto disabled:opacity-50"
-          >
-            <SegmentedControl
-              label="筛选任务状态"
-              options={taskFilters}
-              value={urlState}
-              onValueChange={(value) =>
-                write(1, pageSize, { state: value === 'all' ? null : value })
-              }
-            />
-          </fieldset>
           <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 max-sm:w-full">
             <Button
               ref={lookupTrigger}
@@ -197,22 +183,33 @@ export default function TasksPage() {
             />
           </div>
         </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:gap-2.5 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_180px_180px_144px]">
-          <FilterSearch
-            label="搜索任务 ID、节点或操作"
-            hideLabel
-            placeholder="搜索任务 ID、节点或操作…"
-            compactPlaceholder="ID、节点或操作"
-            value={searchInput}
-            onValueChange={setSearchInput}
-          />
+        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_144px_168px_172px_144px]">
+          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
+            <FilterSearch
+              label="搜索任务 ID、节点或操作"
+              hideLabel
+              placeholder="搜索任务 ID、节点或操作…"
+              compactPlaceholder="ID、节点或操作"
+              value={searchInput}
+              onValueChange={setSearchInput}
+            />
+          </div>
           <MobileFilters
             title="筛选任务"
-            count={[urlNode, urlOp, urlWindow !== 'all'].filter(Boolean).length}
-            onReset={() => write(1, pageSize, { node: null, op: null, window: null })}
+            count={[urlState !== 'all', urlNode, urlOp, urlWindow !== 'all'].filter(Boolean).length}
+            onReset={() => write(1, pageSize, { state: null, node: null, op: null, window: null })}
           >
             {(inDrawer) => (
               <>
+                <Select
+                  label="筛选任务状态"
+                  hideLabel={!inDrawer}
+                  options={taskFilters}
+                  value={urlState}
+                  onValueChange={(value) =>
+                    write(1, pageSize, { state: value === 'all' ? null : value })
+                  }
+                />
                 <TaskNodeFilter
                   hideLabel={!inDrawer}
                   value={urlNode}

@@ -20,6 +20,7 @@ import { useNode } from './use-node';
 
 // Keep the overview independent of the two heavy editors. Once opened,
 // each tab stays mounted for this node so switching tabs preserves drafts.
+const AgentHealth = lazy(() => import('./components/AgentHealth'));
 const EngineServices = lazy(() => import('./components/EngineServices'));
 const NodeSettings = lazy(() => import('./components/NodeSettings'));
 
@@ -33,9 +34,15 @@ function NodePage({ id }: { id: string }) {
   const { state } = useLocation();
   const [params, setParams] = useSearchParams();
   const requested = params.get('tab') ?? 'overview';
-  const requestedTab = ['overview', 'engines', 'metrics', 'tasks', 'settings', 'ports'].includes(
-    requested,
-  )
+  const requestedTab = [
+    'overview',
+    'engines',
+    'metrics',
+    'health',
+    'tasks',
+    'settings',
+    'ports',
+  ].includes(requested)
     ? requested
     : 'overview';
   const admin = session.user.role === 'admin';
@@ -55,7 +62,7 @@ function NodePage({ id }: { id: string }) {
       const tab = tabForNode(node);
       if (tab === 'metrics') return metricRange === 'live' ? 'live' : 'history';
       if (tab === 'overview') return 'live';
-      return tab === 'settings' ? tab : '';
+      return tab === 'settings' || tab === 'health' ? tab : '';
     },
   );
   const tab = node ? tabForNode(node) : 'overview';
@@ -114,6 +121,9 @@ function NodePage({ id }: { id: string }) {
           {canManagePortPool(node) && <TabsTrigger value="ports">端口池</TabsTrigger>}
           <TabsTrigger value="metrics" disabled={!node}>
             指标
+          </TabsTrigger>
+          <TabsTrigger value="health" disabled={!node}>
+            Agent 健康
           </TabsTrigger>
           <TabsTrigger value="tasks" disabled={!node}>
             任务
@@ -182,6 +192,21 @@ function NodePage({ id }: { id: string }) {
             />
           ) : (
             <p className="text-text-secondary">节点尚未读取，请刷新节点。</p>
+          )}
+        </TabsContent>
+        <TabsContent value="health">
+          {node && tab === 'health' && (
+            <Suspense fallback={<InitialSkeleton label="正在加载 Agent 健康" />}>
+              <AgentHealth
+                key={id}
+                node={node}
+                now={now}
+                admin={admin}
+                stream={metrics.state}
+                refresh={() => refresh()}
+                loading={loading}
+              />
+            </Suspense>
           )}
         </TabsContent>
         <TabsContent value="tasks">

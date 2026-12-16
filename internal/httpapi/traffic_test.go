@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
@@ -98,7 +99,50 @@ func TestTrafficCalibrationRequiresAdmin(t *testing.T) {
 	for _, role := range []string{"viewer", "operator"} {
 		t.Run(role, func(t *testing.T) {
 			f := setup(t, role)
+			expectStatus(t, f.request("GET", "/api/v1/nodes/any/meter-health", nil, true), 403)
 			expectStatus(t, f.request("POST", "/api/v1/nodes/any/traffic-calibrations", TrafficCalibrationRequest{}, true), 403)
 		})
+	}
+}
+
+func TestMeterHealthAndCalibrationRejections(t *testing.T) {
+	f := setup(t, "admin")
+	node, _ := f.enroll()
+	base := "/api/v1/nodes/" + node
+	page := decodeResponse[inventory.MeterHealthPage](t, f.request("GET", base+"/meter-health", nil, true), 200)
+	if page.Items == nil || page.Total != 0 || page.CheckedAt.IsZero() {
+		t.Fatal(page)
+	}
+	expectStatus(t, f.request("GET", base+"/meter-health?pageSize=101", nil, true), 400)
+	expectStatus(t, f.request("GET", "/api/v1/nodes/missing/meter-health", nil, true), 404)
+	ctx := t.Context()
+	if err := f.store.Online(ctx, node, v1.Hello{OS: "linux", Arch: "amd64", AgentVersion: "test"}); err != nil {
+		t.Fatal(err)
+	}
+	start, _ := v1.DefaultTrafficSettings().Period(time.Now())
+	for _, code := range []string{"traffic_ledger_unavailable", "traffic_calibration_limit", "traffic_cycle_changed", "traffic_unavailable", "traffic_period_changed"} {
+		req := TrafficCalibrationRequest{IdempotencyKey: code, Calibration: v1.TrafficCalibration{PeriodStart: start, RXBytes: "1", TXBytes: "2"}}
+		task := decodeResponse[scheduler.Task](t, f.request("POST", base+"/traffic-calibrations", req, true), 202)
+		d, err := f.store.ClaimSupported(ctx, node, true)
+		if err != nil || d == nil {
+			t.Fatal(d, err)
+		}
+		reply := v1.TaskReply{TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: node, State: "failed", ErrorCode: "unknown"}
+		if f.store.Reply(ctx, node, "task.result", reply) == nil {
+			t.Fatal("unexpected rejection code accepted")
+		}
+		reply.ErrorCode = code
+		reply.TrafficBefore = d.TrafficCalibration
+		if f.store.Reply(ctx, node, "task.result", reply) == nil {
+			t.Fatal("failure accepted with partial receipt")
+		}
+		reply.TrafficBefore = nil
+		if err := f.store.Reply(ctx, node, "task.result", reply); err != nil {
+			t.Fatal(code, err)
+		}
+		got, err := f.store.Task(ctx, task.ID)
+		if err != nil || got.ErrorCode != code {
+			t.Fatal(got.ErrorCode, err)
+		}
 	}
 }

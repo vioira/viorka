@@ -126,6 +126,10 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 	var historyInterest atomic.Pointer[browserHistoryInterest]
 	var tcpWanted atomic.Pointer[browserTCPHistorySubscription]
 	sub := a.Events.Subscribe(func(c realtime.Change) bool {
+		if c.Kind == "agent_health" {
+			scope := metrics.interest.Load()
+			return scope != nil && scope.view == "health" && scope.node == c.NodeID
+		}
 		if c.Kind == "metrics" {
 			if c.UserID != "" && c.UserID != actor {
 				return false
@@ -152,7 +156,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			wanted := tcpWanted.Load()
 			return wanted != nil && wanted.Node == c.NodeID
 		}
-		if c.Kind == "alert.delivery" {
+		if c.Kind == "alert.delivery" || c.Kind == "agent.rollout" {
 			return admin
 		}
 		if c.Kind == "subscription.access" {
@@ -452,7 +456,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					}
 					continue
 				}
-				if change.Kind == "metrics" {
+				if change.Kind == "metrics" || change.Kind == "agent_health" {
 					continue
 				}
 				if change.Kind == "engines" && !sendRecoveryChange(r, hello.CSRF, commands["getSubscriptionRecovery"], changesWanted, change, session.User.Role, send) {
@@ -583,7 +587,7 @@ func validBrowserChanges(items []browserChangeSubscription) bool {
 	}
 	for _, item := range items {
 		switch item.Kind {
-		case "alert.delivery", "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
+		case "alert.delivery", "agent.rollout", "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
 			if !item.All {
 				return false
 			}

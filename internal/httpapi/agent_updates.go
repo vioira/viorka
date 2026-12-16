@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
 	"github.com/vioira/viorka/internal/agentupdate"
@@ -11,6 +12,9 @@ import (
 )
 
 type updateRepository interface {
+	AgentRollout(context.Context) (agentupdate.RolloutStatus, error)
+	StartAgentRollout(context.Context, string, agentupdate.RolloutRequest) error
+	ControlAgentRollout(context.Context, string, agentupdate.RolloutControl) error
 	AgentUpdateStatus(context.Context, string) (agentupdate.AgentUpdateStatus, error)
 	SetAgentUpdatePolicy(context.Context, string, string, *bool, *string) error
 	QueueAgentUpdate(context.Context, string, string, v1.AgentUpdate) (scheduler.Task, error)
@@ -36,6 +40,61 @@ func (a *api) registerAgentUpdates(routes routeRegistry) {
 			f(w, r, s)
 		})
 	}
+	const rolloutPath = "/api/v1/agent-rollout"
+	rollout := wrap("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		unavailable := func() {
+			fail(w, 503, "telemetry_disabled", "分批升级需要确认遥测恢复，请先启用 Panel 的 Telemetry v3。")
+		}
+		status := http.StatusOK
+		var err error
+		switch r.Method {
+		case "POST":
+			var req agentupdate.RolloutRequest
+			if !decodeLimit(w, r, &req, 64<<10) {
+				return
+			}
+			if a.Telemetry == nil {
+				unavailable()
+				return
+			}
+			err = repo.StartAgentRollout(r.Context(), s.User.ID, req)
+			status = http.StatusAccepted
+		case "PATCH":
+			var req agentupdate.RolloutControl
+			if !decode(w, r, &req) {
+				return
+			}
+			if a.Telemetry == nil && req.Action == "resume" {
+				unavailable()
+				return
+			}
+			err = repo.ControlAgentRollout(r.Context(), s.User.ID, req)
+		}
+		if errors.Is(err, auth.ErrConflict) {
+			fail(w, 409, "rollout_conflict", "计划、节点或版本已变化，请刷新并核对升级结果。")
+			return
+		}
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		data, err := repo.AgentRollout(r.Context())
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		if a.Telemetry == nil {
+			if r.Method == "GET" && data.Plan == nil {
+				unavailable()
+				return
+			}
+			data.Candidates = []agentupdate.RolloutTarget{}
+		}
+		writeJSON(w, status, data)
+	})
+	routes.handle("GET "+rolloutPath, "getAgentRollout", "admin", 200, nil, agentupdate.RolloutStatus{}, rollout)
+	routes.handle("POST "+rolloutPath, "startAgentRollout", "admin", 202, agentupdate.RolloutRequest{}, agentupdate.RolloutStatus{}, rollout)
+	routes.handle("PATCH "+rolloutPath, "controlAgentRollout", "admin", 200, agentupdate.RolloutControl{}, agentupdate.RolloutStatus{}, rollout)
 	read := func(w http.ResponseWriter, r *http.Request, _ auth.Session) {
 		status, err := repo.AgentUpdateStatus(r.Context(), r.PathValue("id"))
 		if err != nil {

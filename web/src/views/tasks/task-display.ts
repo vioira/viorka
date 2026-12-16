@@ -1,4 +1,4 @@
-import { engineSyncError } from '@/api/engines';
+import { engineNames, engineStatus, engineSyncError } from '@/api/engines';
 import { engineStages, updateFailureNote } from '@/api/task-diagnostics';
 import type { TaskRecord } from '@/api/tasks';
 import { decimalCounter } from '@/api/telemetry';
@@ -37,6 +37,28 @@ export function calibrationReceipt(task: TaskRecord) {
   if (before && after && Date.parse(before.period_start) === Date.parse(after.period_start)) {
     return { before, after };
   }
+}
+
+export function inspectedEngineStatus(task: TaskRecord) {
+  if (task.operation !== 'engine.inspect' || task.state !== 'succeeded' || task.attempt < 1) return;
+  const result = task.result as Record<string, unknown> | null;
+  if (
+    result?.task_id !== task.id ||
+    result.attempt !== task.attempt ||
+    result.state !== 'succeeded'
+  )
+    return;
+  const engine = result.engine as Record<string, unknown> | undefined;
+  const name = engineNames.find((value) => value === engine?.name);
+  if (
+    !name ||
+    typeof engine?.status !== 'string' ||
+    !['installed', 'running', 'stopped', 'not_installed', 'degraded', 'unknown'].includes(
+      engine.status,
+    )
+  )
+    return;
+  return `${name}，${engineStatus(engine.status)}`;
 }
 
 export function taskFinished(task: Pick<TaskRecord, 'state'>) {
@@ -78,7 +100,10 @@ export function taskNote(
         {
           inspection_failed: '节点检查失败，可重新提交只读检查',
           traffic_period_changed: '计费周期已变化或账本不可用，请同步当前流量后重新校准',
-          traffic_unavailable: '节点流量账本不可用，请核对采集状态后重试',
+          traffic_unavailable: '旧版节点的账本不可用或校准次数已用完，请核对账本和周期',
+          traffic_calibration_limit: '本周期 64 次校准已用完，请在下个计费周期再试',
+          traffic_ledger_unavailable: '节点流量账本异常，请检查 Agent 账本及采集状态',
+          traffic_cycle_changed: '计费周期已变化，请同步新周期流量后再校准',
           engine_unsupported: '当前系统或引擎版本不支持此操作，请检查 Agent 和版本清单',
           engine_external: '发现同类第三方实例或归属不一致，请先人工核对，不能自动接管',
           engine_download_failed: '官方制品下载失败，请检查节点网络后重试安装',
@@ -112,7 +137,7 @@ export function taskNote(
     (
       {
         queued: '等待节点连接并领取任务',
-        dispatched: '已通过管理连接派发，等待 Agent 确认',
+        dispatched: '已派发，等待 Agent 确认接收',
         accepted: 'Agent 已接收，等待最终结果',
         running: 'Agent 正在执行，等待最终结果',
         succeeded: 'Agent 已回报执行成功',

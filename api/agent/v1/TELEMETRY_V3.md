@@ -30,6 +30,24 @@ The wire and REST mode value `http` still denotes ordinary sampling for
 compatibility, including when the samples are carried over WSS. Alert windows
 use the ordinary fast sampling cadence unless a realtime lease is active.
 
+### Optional heartbeat diagnostics
+
+An Agent advertising `node.diagnostics.v1` may attach a `TelemetryDiagnostics`
+object to `node.heartbeat` after the Panel confirms `diagnostics: true` in
+`system.hello_ack` and telemetry activates. Without agreement the Agent omits
+the field. A diagnostics snapshot requires no viewer lease or metrics receipt.
+It can report backoff while the Panel is refusing metrics.
+
+Optional completion, send and receipt timestamps use Unix seconds.
+`traffic_save_at` records the latest verified ledger checkpoint, including a
+valid checkpoint read at startup. A skipped or failed write leaves that time
+unchanged. The current failure flag is independent of the timestamp. Queue age
+and remaining ordinary backoff are durations in seconds at heartbeat time.
+The scheduler counts retried FIFO batches separately from requeued samples.
+Counters survive a reconnect within a run. The Panel records heartbeat arrival
+using its own clock and discards the snapshot on disconnect. Only bounded
+fields and enumerated errors are allowed. Raw log messages are excluded.
+
 ## Sampling and validation
 
 C is an integer 1–60 (default 30), R 30–180 (default 60), W 1–5 (default 2).

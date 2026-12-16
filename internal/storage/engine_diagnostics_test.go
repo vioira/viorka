@@ -33,6 +33,9 @@ func TestEngineDiagnosticPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if task.InspectEngineID != d.ResourceID {
+		t.Fatalf("missing read-only follow-up for unknown result: %+v", task)
+	}
 	var persisted v1.TaskReply
 	if err := json.Unmarshal(task.Result, &persisted); err != nil {
 		t.Fatal(err)

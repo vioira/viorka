@@ -38,6 +38,7 @@ type Repository interface {
 	Reply(context.Context, string, string, v1.TaskReply) error
 }
 type Gateway struct {
+	health                map[string]monitoring.AgentHealth
 	probes                map[string]*probeSession
 	telemetryStatus       map[string]telemetryStatus
 	demands               *monitoring.Demands
@@ -64,6 +65,7 @@ func New(repo Repository, a *auth.Agents) *Gateway {
 		events = source.Events()
 	}
 	g := &Gateway{probes: map[string]*probeSession{}, telemetryStatus: map[string]telemetryStatus{}, demandWake: map[string]chan struct{}{}, telemetryNodes: map[string]bool{}, events: events, repo: repo, auth: a, connections: map[string]context.CancelFunc{}, settingsWake: map[string]chan struct{}{}, singboxMeteringChecks: map[string]*singboxMeteringCheck{}, forgetOnDisconnect: map[string]bool{}}
+	g.health = make(map[string]monitoring.AgentHealth)
 	g.demands = monitoring.NewDemands(g.notifyDemand)
 	return g
 }
@@ -201,6 +203,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		delete(g.demandWake, node)
 		delete(g.telemetryNodes, node)
 		delete(g.telemetryStatus, node)
+		delete(g.health, node)
 		forget := g.forgetOnDisconnect[node]
 		delete(g.forgetOnDisconnect, node)
 		g.mu.Unlock()
@@ -362,11 +365,16 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	})
 	ack.CertificateManagement = canDispatchCertificates && v1.SupportsCertificateManagement(h)
 	ack.RealityProbe = slices.Contains(h.Capabilities, v1.RealityProbeCapability)
+	telemetryEnabled := g.telemetry != nil && slices.Contains(h.Capabilities, v1.TelemetryCapability) && slices.Contains(h.Capabilities, v1.TelemetryWebSocketCapability)
+	ack.CalibrationErrors = slices.Contains(h.Capabilities, v1.CalibrationErrorsCapability)
+	ack.Diagnostics = telemetryEnabled && slices.Contains(h.Capabilities, v1.DiagnosticsCapability)
 	helloReply := v1.Message("system.hello_ack", node, auth.Random(), ack)
 	if err = send(helloReply); err != nil {
 		return
 	}
 	online = true
+	health := sessionHealth(h, ack, time.Now())
+	g.publishHealth(node, health)
 	var probeRequests <-chan probeCall
 	var windowProbes probeWindow
 	if ack.RealityProbe {
@@ -378,7 +386,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		g.mu.Unlock()
 	}
 	var telemetry *telemetrySession
-	if g.telemetry != nil && slices.Contains(h.Capabilities, v1.TelemetryCapability) && slices.Contains(h.Capabilities, v1.TelemetryWebSocketCapability) {
+	if telemetryEnabled {
 		repo, ok := g.repo.(telemetryRepository)
 		if !ok {
 			return
@@ -576,6 +584,9 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				if v1.Decode(e.Payload, &h) != nil {
 					return
 				}
+				if h.Diagnostics != nil && (!ack.Diagnostics || !telemetry.applied || v1.ValidateTelemetryJSON(e.Payload, "Heartbeat", false) != nil) {
+					return
+				}
 				if h.CPUCores != nil {
 					if ack.KnownCPUCores == nil || *h.CPUCores < 1 || *h.CPUCores > 65536 {
 						return
@@ -599,6 +610,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				if err = g.repo.Heartbeat(ctx, node); err != nil {
 					return
 				}
+				heartbeat := last
+				health.HeartbeatAt = &heartbeat
+				health.Diagnostics = h.Diagnostics
+				g.publishHealth(node, health)
 			case "task.ack", "task.result":
 				var reply v1.TaskReply
 				var decodeErr error

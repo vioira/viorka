@@ -1,6 +1,6 @@
 import { ClipboardPaste, SlidersHorizontal } from 'lucide-react';
 import { useEffect, useId, useRef, useState } from 'react';
-import { useOutletContext } from 'react-router';
+import { Link, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { getTask, parseTask, type TaskRecord } from '@/api/tasks';
 import type { TelemetryFast } from '@/api/telemetry';
@@ -13,6 +13,7 @@ import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { bytesToGbInput, formatBytes } from '@/utils/byte-units';
 import { calibrationReceipt, taskFinished, taskNote } from '@/views/tasks/task-display';
+import { CalibrationResult } from './CalibrationResult';
 import {
   acceptsCalibrationUpdate,
   type CalibrationRequest,
@@ -196,12 +197,20 @@ export default function TrafficCalibration({
   const valid = targets.every((target) => target !== undefined);
   return (
     <Dialog>
-      <DialogTrigger asChild>
-        <Button id="traffic-calibration" type="button" variant="secondary" size="sm">
-          <SlidersHorizontal size={14} aria-hidden="true" />
-          校准本周期流量
-        </Button>
-      </DialogTrigger>
+      <div className="flex flex-wrap items-center gap-3">
+        <Link
+          to={`/nodes/${encodeURIComponent(id)}?tab=health#calibration-history`}
+          className="text-(length:--text-sm) text-accent-strong hover:underline focus-visible:underline"
+        >
+          查看校准历史
+        </Link>
+        <DialogTrigger asChild>
+          <Button id="traffic-calibration" type="button" variant="secondary" size="sm">
+            <SlidersHorizontal size={14} aria-hidden="true" />
+            校准本周期流量
+          </Button>
+        </DialogTrigger>
+      </div>
       <DialogContent
         title="本周期流量手动校准"
         description="填写本周期新的收发累计值。校准生效后继续累计，历史采样保持原值。"
@@ -318,6 +327,9 @@ export default function TrafficCalibration({
                         } as Record<string, string>
                       )[task.state] ?? task.state)}
                 </p>
+                {(task.state === 'failed' || calibrationReceipt(task)) && (
+                  <CalibrationResult task={task} />
+                )}
                 <p className="wrap-anywhere text-text-secondary">任务 {task.id}</p>
               </div>
               {active && (

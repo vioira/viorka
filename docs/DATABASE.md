@@ -77,6 +77,8 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0031_probe_concurrency.up.sql` | 保存两档全局探测并发上限，记录当前版本是否下发自定义并发，保留旧版本及回执 | `system_settings`、`node_telemetry_settings` |
 | `0032_engine_outbound_ip_mode.up.sql` | 记录节点出站模式能力、引擎已应用模式与草稿模式，以及目标和任务所需能力。已有记录默认双栈 | `nodes`、`engines`、`engine_drafts`、`engine_targets`、`engine_operations` |
 | `0033_engine_profile.up.sql` | `engine_profile` 保存当前管理连接协商的单引擎范围，断线、启动恢复和快照恢复时清空 | `nodes` |
+| `0034_agent_rollout.up.sql` | 持久化当前 Agent 升级计划、每个节点的版本与摘要、首批标记、关联任务及心跳和遥测恢复记录。恢复备份时清除计划 | `agent_rollout`、`agent_rollout_members` |
+| `0035_task_attempt_events.up.sql` | 在状态事务内记录每次尝试首次进入派发、接收、执行状态的时间。删除任务时级联清理 | `task_attempt_events`、`tasks` 上的 `task_attempt_transition` 触发器 |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 

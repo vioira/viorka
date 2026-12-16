@@ -15,6 +15,10 @@ import (
 // Billing boundaries are midnight UTC. Day 31 in a short month falls on
 // that month's last day, including in leap years.
 func quotaPeriodStart(t time.Time, day int) string {
+	return quotaPeriodBoundary(t, day).Format(time.DateOnly)
+}
+
+func quotaPeriodBoundary(t time.Time, day int) time.Time {
 	t = t.UTC()
 	month := time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC)
 	boundary := func(start time.Time) time.Time {
@@ -25,7 +29,7 @@ func quotaPeriodStart(t time.Time, day int) string {
 	if t.Before(start) {
 		start = boundary(month.AddDate(0, -1, 0))
 	}
-	return start.Format(time.DateOnly)
+	return start
 }
 
 func quotaStatus(limit, used int64, expiry string, t time.Time) string {

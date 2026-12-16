@@ -1,11 +1,11 @@
-import { Check, Circle, Copy, ScanSearch } from 'lucide-react';
+import { Copy, ScanSearch } from 'lucide-react';
 import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
 import type { Session } from '@/api/auth';
 import { ApiError, apiRequest } from '@/api/client';
 import { inspectNode } from '@/api/node-tasks';
 import { engineStages } from '@/api/task-diagnostics';
-import { getTask, parseTask, type TaskRecord } from '@/api/tasks';
+import { getTask, inspectTaskEngine, parseTask, type TaskRecord } from '@/api/tasks';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent } from '@/components/arc/dialog/dialog';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
@@ -13,10 +13,13 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { RefreshButton } from '@/components/refresh-button';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { formatSoftwareVersion } from '@/utils/software-version';
-import { calibrationReceipt, taskDuration, taskFinished, taskNote } from '../task-display';
+import { calibrationReceipt, inspectedEngineStatus, taskFinished } from '../task-display';
 import { useUpdateEligibility } from '../use-update-eligibility';
 import TaskStatus from './TaskStatus';
 import TaskTime from './TaskTime';
+import TaskTimeline from './TaskTimeline';
+
+const signedBytes = new Intl.NumberFormat('zh-CN', { signDisplay: 'exceptZero' });
 
 export default function TaskDetails({
   id,
@@ -125,20 +128,34 @@ export default function TaskDetails({
     });
   }
   async function recheck() {
-    if (!task || !fresh || locked.current || session.user.role === 'viewer') return;
+    if (
+      task?.state !== 'failed' ||
+      !fresh ||
+      loading ||
+      !connected ||
+      locked.current ||
+      session.user.role === 'viewer' ||
+      (!task.inspect_engine_id && task.operation !== 'node.inspect')
+    )
+      return;
     locked.current = true;
     setBusy(true);
     key.current ??= crypto.randomUUID();
     try {
-      const created = await inspectNode(task.node_id, session, key.current);
+      const created = task.inspect_engine_id
+        ? await inspectTaskEngine(task, session, key.current)
+        : await inspectNode(task.node_id, session, key.current);
       key.current = null;
+      dismiss(`${toastId}-create`);
       toast({
+        id: `${toastId}-created`,
         type: 'success',
-        title: '新的检查任务已提交',
-        description: '等待 Agent 执行，提交成功不代表检查完成。',
+        title: '已提交只读检查任务',
+        description: '等待 Agent 回报检查结果。',
       });
       onCreated(created.id);
     } catch (cause) {
+      if (cause instanceof Error && cause.name === 'AbortError') return;
       toast({
         id: `${toastId}-create`,
         type: 'error',
@@ -204,27 +221,9 @@ export default function TaskDetails({
     }
   }
   const receipt = task && calibrationReceipt(task);
-  const steps = [
-    {
-      title: '任务已持久化',
-      done: !!task,
-      description: task ? '已写入任务队列' : '尚未读取任务记录',
-    },
-    {
-      title: '派发到节点',
-      done: !!task && task.attempt > 0,
-      description: task
-        ? task.attempt > 0
-          ? `已进行 ${task.attempt} 次投递，不代表执行成功`
-          : '尚无派发记录'
-        : '尚未读取派发状态',
-    },
-    {
-      title: task && taskFinished(task) ? '已记录最终状态' : '等待最终结果',
-      done: !!task && taskFinished(task),
-      description: task ? taskNote(task) : '尚未读取执行结果',
-    },
-  ];
+  const inspected = task && inspectedEngineStatus(task);
+  const canCheck =
+    task?.state === 'failed' && (task.operation === 'node.inspect' || task.inspect_engine_id);
   return (
     <div aria-busy={loading} className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -260,6 +259,12 @@ export default function TaskDetails({
         <dd className="wrap-anywhere font-mono">{id}</dd>
         <dt className="text-text-secondary">任务类型</dt>
         <dd>{task?.operation_name ?? '未知'}</dd>
+        {inspected && (
+          <>
+            <dt className="text-text-secondary">检查时状态</dt>
+            <dd className="wrap-anywhere">{inspected}</dd>
+          </>
+        )}
         {receipt && (
           <>
             <dt className="text-text-secondary">周期开始</dt>
@@ -277,6 +282,13 @@ export default function TaskDetails({
                 <dd className="wrap-anywhere tabular-nums">
                   {BigInt(receipt.before[field]).toLocaleString('zh-CN')} B →{' '}
                   {BigInt(receipt.after[field]).toLocaleString('zh-CN')} B
+                  <span className="block text-text-secondary">
+                    差值{' '}
+                    {signedBytes.format(
+                      BigInt(receipt.after[field]) - BigInt(receipt.before[field]),
+                    )}{' '}
+                    B
+                  </span>
                 </dd>
               </Fragment>
             ))}
@@ -285,7 +297,11 @@ export default function TaskDetails({
         {task?.agent_update && (
           <>
             <dt className="text-text-secondary">更新方式</dt>
-            <dd>{task.agent_update.source === 'auto' ? '自动更新' : '手动更新'}</dd>
+            <dd>
+              {{ auto: '自动更新', manual: '手动更新', rollout: '分批升级' }[
+                task.agent_update.source
+              ] ?? '未知'}
+            </dd>
             <dt className="text-text-secondary">版本变更</dt>
             <dd>
               {formatSoftwareVersion(task.agent_update.from)} →{' '}
@@ -315,17 +331,16 @@ export default function TaskDetails({
         </dd>
         <dt className="text-text-secondary">尝试次数</dt>
         <dd className="tabular-nums">{task ? `${task.attempt} / ${task.max_attempts}` : '未知'}</dd>
-        <dt className="text-text-secondary">创建时间</dt>
-        <dd>{task ? <TaskTime value={task.created_at} /> : '未知'}</dd>
-        <dt className="text-text-secondary">最后更新</dt>
-        <dd>{task ? <TaskTime value={task.updated_at} /> : '未知'}</dd>
+        {task && !taskFinished(task) && (
+          <>
+            <dt className="text-text-secondary">最后更新</dt>
+            <dd className="wrap-anywhere">
+              <TaskTime value={task.updated_at} />
+            </dd>
+          </>
+        )}
         <dt className="text-text-secondary">截止时间</dt>
-        <dd>{task ? <TaskTime value={task.deadline_at} /> : '未知'}</dd>
-        <dt className="text-text-secondary">总耗时</dt>
-        <dd className="tabular-nums">
-          {task ? taskDuration(task) : '未知'}
-          <span className="ml-2 text-text-secondary">含排队</span>
-        </dd>
+        <dd className="wrap-anywhere">{task ? <TaskTime value={task.deadline_at} /> : '未知'}</dd>
         {task?.state === 'failed' && task.diagnostic && (
           <>
             <dt className="text-text-secondary">
@@ -349,21 +364,27 @@ export default function TaskDetails({
           </>
         )}
       </dl>
-      <ol aria-label="任务执行阶段" className="space-y-6 border-y-[1px] border-border py-6">
-        {steps.map((step) => (
-          <li key={step.title} className="flex gap-3">
-            {step.done ? (
-              <Check size={20} aria-hidden="true" className="shrink-0 text-accent" />
-            ) : (
-              <Circle size={20} aria-hidden="true" className="shrink-0 text-text-secondary" />
-            )}
-            <div>
-              <p className="font-medium">{step.title}</p>
-              <p className="mt-1 text-text-secondary">{step.description}</p>
-            </div>
-          </li>
-        ))}
-      </ol>
+      {task && <TaskTimeline task={task} />}
+      {task && canCheck && (
+        <div className="space-y-2">
+          <Button
+            variant="secondary"
+            loading={busy}
+            disabled={!connected || !fresh || loading || session.user.role === 'viewer'}
+            onClick={recheck}
+          >
+            <ScanSearch size={16} aria-hidden="true" />
+            {task.inspect_engine_id ? '核对引擎状态' : '重新检查节点'}
+          </Button>
+          <p className="text-(length:--text-xs) text-text-secondary">
+            {session.user.role === 'viewer'
+              ? '只读用户不能提交检查任务。'
+              : task.inspect_engine_id
+                ? '原任务结果未知。将单独检查当前引擎状态，保留原记录，不会重放原操作。需要该节点的引擎管理权限。'
+                : '重新检查会创建独立的只读任务，原失败记录保留。节点需要在截止前恢复连接才能执行。'}
+          </p>
+        </div>
+      )}
       <section aria-labelledby={`${toastId}-payload`} className="space-y-3">
         <h3 id={`${toastId}-payload`} className="font-medium">
           任务载荷
@@ -447,25 +468,7 @@ export default function TaskDetails({
             }
           />
         </Dialog>
-        {task?.state === 'failed' && task.operation === 'node.inspect' && (
-          <Button
-            variant="secondary"
-            loading={busy}
-            disabled={!fresh || loading || session.user.role === 'viewer'}
-            onClick={recheck}
-          >
-            <ScanSearch size={16} aria-hidden="true" />
-            重新检查节点
-          </Button>
-        )}
       </div>
-      {task?.state === 'failed' && task.operation === 'node.inspect' && (
-        <p className="text-(length:--text-xs) text-text-secondary">
-          {session.user.role === 'viewer'
-            ? '只读用户不能提交检查任务。'
-            : '重新检查会创建独立的只读任务，原失败记录保留。节点需要在截止前恢复连接才能执行。'}
-        </p>
-      )}
     </div>
   );
 }

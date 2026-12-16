@@ -1,3 +1,4 @@
+import { type AgentHealthSnapshot, isAgentHealth } from './agent-health';
 import { isMetricTrends, type MetricTrends } from './metric-trends';
 import {
   isTelemetryControl,
@@ -8,6 +9,7 @@ import {
 } from './telemetry';
 export type MetricPoint = { at: string; cpu?: number; memory?: number; rx?: number; tx?: number };
 export type MonitoringSnapshot = {
+  agent_health?: AgentHealthSnapshot;
   metric_trends?: MetricTrends;
   management_online?: boolean;
   telemetry?: TelemetrySnapshot;
@@ -24,6 +26,7 @@ export function isMonitoringSnapshot(v: unknown): v is MonitoringSnapshot {
   if (
     !record(v) ||
     typeof v.stale !== 'boolean' ||
+    (v.agent_health !== undefined && !isAgentHealth(v.agent_health)) ||
     (v.management_online !== undefined && typeof v.management_online !== 'boolean') ||
     (v.telemetry !== undefined && !isTelemetrySnapshot(v.telemetry)) ||
     (v.metric_trends !== undefined && !isMetricTrends(v.metric_trends)) ||

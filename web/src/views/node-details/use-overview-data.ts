@@ -31,14 +31,8 @@ function parseMinutes(value: unknown, previous?: MetricHistory): MetricHistory {
 }
 export function useOverviewData(id: string) {
   const [history, setHistory] = useState<MetricHistory>();
-  const [engines, setEngines] = useState<EngineSummary[] | null>(null);
-  const [forbidden, setForbidden] = useState(false);
-  const [enginesLoading, setEnginesLoading] = useState(false);
   const [version, setVersion] = useState(0);
-  const [engineVersion, setEngineVersion] = useState(0);
-  const { generation } = useRealtimeConnection();
-  const [, report] = useToastFeedback('error');
-  const patches = useRef(new Map<string, EngineSummary>());
+  const summaries = useEngineSummaries(id);
   const { loading } = useBrowserView(
     'minute_history',
     id ? { node: id, range: '10m' } : null,
@@ -47,6 +41,25 @@ export function useOverviewData(id: string) {
     setHistory,
     true,
   );
+  return {
+    ...summaries,
+    history,
+    loading: loading || summaries.loading,
+    refresh: () => {
+      setVersion((n) => n + 1);
+      summaries.refresh();
+    },
+  };
+}
+
+export function useEngineSummaries(id: string) {
+  const [engines, setEngines] = useState<EngineSummary[] | null>(null);
+  const [forbidden, setForbidden] = useState(false);
+  const [enginesLoading, setEnginesLoading] = useState(false);
+  const [engineVersion, setEngineVersion] = useState(0);
+  const { generation } = useRealtimeConnection();
+  const [, report] = useToastFeedback('error');
+  const patches = useRef(new Map<string, EngineSummary>());
   useServerEvent(
     (event) => {
       if (
@@ -66,7 +79,6 @@ export function useOverviewData(id: string) {
     id ? [{ kind: 'engines', node_id: id }] : [],
   );
   useEffect(() => {
-    void version;
     void engineVersion;
     void generation;
     if (!id) return;
@@ -87,18 +99,17 @@ export function useOverviewData(id: string) {
         if (error instanceof ApiError && error.status === 403) {
           setForbidden(true);
           setEngines(null);
-        } else report(error instanceof Error ? error.message : '引擎读取失败，请刷新概览。');
+        } else report(error instanceof Error ? error.message : '引擎读取失败，请重新加载。');
       })
       .finally(() => {
         if (!controller.signal.aborted) setEnginesLoading(false);
       });
     return () => controller.abort();
-  }, [id, generation, engineVersion, version, report]);
+  }, [id, generation, engineVersion, report]);
   return {
-    history,
     engines,
     forbidden,
-    loading: loading || enginesLoading,
-    refresh: () => setVersion((n) => n + 1),
+    loading: enginesLoading,
+    refresh: () => setEngineVersion((n) => n + 1),
   };
 }

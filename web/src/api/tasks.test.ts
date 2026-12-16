@@ -1,6 +1,14 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Session } from './auth';
 import { installApiTransport } from './client';
-import { getTask, getTaskSummary, listTasks } from './tasks';
+import {
+  getTask,
+  getTaskSummary,
+  inspectTaskEngine,
+  listTasks,
+  parseTask,
+  taskFilters,
+} from './tasks';
 
 const task = {
   id: 'task-1',
@@ -29,6 +37,74 @@ const summary = {
 };
 beforeEach(() => vi.stubGlobal('location', { origin: 'http://localhost' }));
 afterEach(() => vi.unstubAllGlobals());
+it('offers all server task states, including the canonical cancellation spelling', () => {
+  expect(taskFilters.map(({ value }) => value)).toEqual([
+    'all',
+    'queued',
+    'dispatched',
+    'accepted',
+    'running',
+    'succeeded',
+    'failed',
+    'cancelled',
+    'rolled_back',
+  ]);
+});
+it('accepts missing milestones but rejects invalid, duplicated and out-of-order events', () => {
+  const accepted = { state: 'accepted', attempt: 1, recorded_at: task.created_at };
+  const dispatched = { ...accepted, state: 'dispatched' };
+  const detail = { ...task, attempt: 1, state: 'accepted' };
+  expect(parseTask({ ...detail, attempt_events: [accepted] }).attempt_events).toEqual([accepted]);
+  for (const attempt_events of [
+    null,
+    [accepted, accepted],
+    [accepted, dispatched],
+    [{ ...accepted, attempt: 2 }],
+    [{ ...accepted, state: 'succeeded' }],
+    [{ ...accepted, recorded_at: 'bad' }],
+  ]) {
+    expect(() => parseTask({ ...detail, attempt_events })).toThrow();
+  }
+  expect(() => parseTask({ ...detail, inspect_engine_id: 'sing' })).toThrow();
+});
+it('only requests a separate state inspection for the bound engine', async () => {
+  const failed = parseTask({
+    ...task,
+    operation: 'engine.stop',
+    state: 'failed',
+    error_code: 'engine_result_unknown',
+    attempt: 1,
+    inspect_engine_id: 'sing',
+    result: { resource_id: 'other' },
+  });
+  const session = { user: { role: 'operator' } } as Session;
+  const created = { ...task, id: 'check', idempotency_key: 'new-key', operation: 'engine.inspect' };
+  const call = vi.fn(async () => created);
+  const uninstall = installApiTransport(call);
+  try {
+    await expect(
+      inspectTaskEngine(failed, { user: { role: 'viewer' } } as Session, 'new-key'),
+    ).rejects.toThrow();
+    await expect(
+      inspectTaskEngine({ ...failed, inspect_engine_id: undefined }, session, 'new-key'),
+    ).rejects.toThrow();
+    expect(call).not.toHaveBeenCalled();
+    expect((await inspectTaskEngine(failed, session, 'new-key')).id).toBe('check');
+    expect(call).toHaveBeenCalledWith(
+      'engineAction',
+      {
+        id: 'sing',
+        query: {},
+        body: { operation: 'engine.inspect', idempotency_key: 'new-key', confirm: true },
+      },
+      expect.anything(),
+    );
+    call.mockResolvedValueOnce({ ...created, node_id: 'other' });
+    await expect(inspectTaskEngine(failed, session, 'new-key')).rejects.toThrow();
+  } finally {
+    uninstall();
+  }
+});
 it('reads summary over HTTP while task details use the installed socket transport', async () => {
   const uninstall = installApiTransport(async (method, params) => {
     if (method === 'getTask' && params.id === task.id) return task;

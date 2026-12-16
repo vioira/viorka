@@ -74,6 +74,8 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `node.tcp_probe.status.v1` | 在配置应用回执中报告[实际探测目标来源](../api/agent/v1/TELEMETRY_V3.md#实际探测目标来源)与数量 |
 | `node.tcp_probe.concurrency.v1` | 按模式下发[探测并发上限](../api/agent/v1/TELEMETRY_V3.md#探测并发上限)。普通模式默认 8，低资源模式默认 2，均为 1 至 30。旧 Agent 不接收新增字段。 |
 | `node.traffic.v1`、`node.traffic.daily.v1`、`node.traffic.daily.reconcile.v1` | 月流量账本/校准、日流量持久化确认和回退对账 |
+| `node.diagnostics.v1` | Panel 在 `system.hello_ack` 确认 `diagnostics`，遥测激活后可通过 `node.heartbeat.diagnostics` 报告受限运行快照 |
+| `node.traffic.calibration.errors.v1` | `system.hello_ack.calibration_errors` 确认后，校准回执可区分账本不可用、周期变化和次数耗尽。旧会话沿用原通用拒绝码 |
 | `engine.download.proxy.v1` | 引擎安装、升级的 `release_proxy` 为可选 HTTPS 下载前缀，随任务固定，仅用于安装包 |
 | `engine.manage.v9` | `sing-box` / `Xray` / `Realm` 托管引擎全生命周期、选版安装、同大版本升级与实际安装修订核对 |
 | `engine.profile.sing-box.v1`、`engine.profile.xray.v1`、`engine.profile.realm.v1` | 当前握手声明的单引擎限制，最多一项。仍须协商管理能力。无标签的旧版按已有能力处理 |

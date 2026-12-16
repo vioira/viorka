@@ -178,6 +178,12 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		if id == "publishRelay" || id == "withdrawRelay" {
 			op.Description += "Version binds the exact draft. The task and distribution change commit together."
 		}
+	case "getAgentRollout", "startAgentRollout", "controlAgentRollout":
+		errors = append(errors, 400, 404, 409)
+		op.Description += "A single maintenance window and pinned targets. Each wave waits for successful receipts, heartbeat and fresh fast telemetry. Stop cancels only unsent updates."
+		if id == "startAgentRollout" {
+			op.Description += " Maximum body size is 65536 bytes. At least one canary is required."
+		}
 	case "getAgentUpdate":
 		errors = append(errors, 400, 404)
 		op.Description += "Current management connection, policy and cached official stable release for the node architecture."
@@ -456,6 +462,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "agentChallenge":
 		errors = append(errors, 401, 429, 503)
 		op.Description = "Creates a one-minute challenge bound to the node and Panel origin."
+	case "getNodeMeterHealth":
+		errors = append(errors, 400, 404)
+		op.Description += "Admin-only snapshot of current node billing meters. A sample must be in the current billing period and no more than ten minutes old. The final two minutes are an early warning. Impact counts deduplicate users and services (including dependent relay routes) requiring expired meters across all pages. Used bytes are per user and quota kind, not additive across services."
 	case "getTelemetrySettings", "getTelemetrySettingsStatus", "saveTelemetrySettings":
 		if id == "getTelemetrySettings" {
 			op.Description += "Returns desired settings with status containing the latest Agent confirmation. Compare its revision with desired; a prior confirmation does not imply the new target is applied."
@@ -558,7 +567,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	switch id {
 	case "listNodes", "listUsers", "listTasks", "listNodeTasks", "listAuditLogs", "listBackups", "listCertificates", "listMembers", "listRegistrationTokens", "listRegistrationRecords", "listOutbounds", "listProtocolPresets":
 		maxSize = 100
-	case "listSessions":
+	case "listSessions", "getNodeMeterHealth":
 		defaultSize, maxSize = 20, 100
 	case "listPortAllocations", "listAvailablePorts":
 		defaultSize, maxSize = 100, 100
@@ -586,6 +595,7 @@ func operationSummary(id string) string {
 	return map[string]string{
 		"checkAlertSampling":       "Preview alert window sampling risks",
 		"revokeCertificateVersion": "Permanently revoke one certificate version for Panel distribution", "triggerCertificateScan": "Trigger a directory scan from a renewal hook", "renamePasskey": "Rename an owned passkey", "listCertificates": "List certificate metadata", "getCertificate": "Read certificate versions and scoped deployments", "createCertificate": "Import a certificate and private key", "previewCertificateVersion": "Validate a certificate version and its impact", "uploadCertificateVersion": "Save a confirmed certificate version", "deleteCertificate": "Delete an unused certificate", "setCertificateGrants": "Replace certificate node grants", "deployCertificate": "Select a certificate deployment target", "reconcileCertificateNode": "Request node certificate reconciliation", "getCertificateScanner": "Read certificate scanner settings and history", "updateCertificateScanner": "Set daily certificate scan schedule", "runCertificateScan": "Scan the certificate import directory",
+		"getAgentRollout": "Read the current Agent rollout and eligible nodes", "startAgentRollout": "Schedule a staged Agent rollout", "controlAgentRollout": "Stop or resume an Agent rollout",
 		"startAgentUpdate": "Submit a pinned Agent release update", "getAgentUpdate": "Read node Agent update status", "setAgentUpdatePolicy": "Set automatic Agent updates for this node",
 		"checkRealityTarget":              "Check a REALITY TLS handshake target",
 		"realityProbeOptions":             "List REALITY candidates and available probe nodes",

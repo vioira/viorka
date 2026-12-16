@@ -195,7 +195,15 @@ export default function ServiceGrantsPanel({
               : '开户与撤销使用在线增量通道。'
             : '下方列出当前引用此服务的普通用户。'}
         </p>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
+          {session.user.role === 'admin' && (
+            <Link
+              className="text-(length:--text-xs) text-accent-strong hover:underline focus-visible:underline"
+              to={`/nodes/${encodeURIComponent(row.node.id)}?tab=health#meter-health`}
+            >
+              查看节点计量
+            </Link>
+          )}
           <RefreshButton
             label="刷新服务授权"
             size="sm"

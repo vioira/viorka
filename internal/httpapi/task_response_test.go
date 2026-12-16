@@ -50,3 +50,14 @@ func TestTaskResponseOmitsNativeConfiguration(t *testing.T) {
 		t.Fatal("task state lost")
 	}
 }
+
+func TestTaskResponseRetainsInspectionAndTimeline(t *testing.T) {
+	event := scheduler.TaskAttemptEvent{Attempt: 1, State: "accepted", RecordedAt: "2026-12-15T00:00:03Z"}
+	response := taskResponse(scheduler.Task{
+		Operation: "engine.stop", State: "failed", ErrorCode: "engine_result_unknown", Attempt: 1,
+		AttemptEvents: []scheduler.TaskAttemptEvent{event}, InspectEngineID: "sing",
+	})
+	if response.InspectEngineID != "sing" || len(response.AttemptEvents) != 1 || response.AttemptEvents[0] != event {
+		t.Fatalf("missing task detail: %+v", response)
+	}
+}

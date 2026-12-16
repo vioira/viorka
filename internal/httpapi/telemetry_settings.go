@@ -54,6 +54,27 @@ type TrafficCalibrationRequest struct {
 }
 
 func (a *api) registerTelemetrySettings(routes routeRegistry) {
+	routes.handle("GET /api/v1/nodes/{id}/meter-health", "getNodeMeterHealth", "admin", 200, nil, inventory.MeterHealthPage{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, user auth.Session) {
+		limit, offset, err := listPage(r, 20, 100)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		repo, ok := a.Nodes.(interface {
+			NodeMeterHealth(context.Context, string, string, int, int) (inventory.MeterHealthPage, error)
+		})
+		if !ok {
+			fail(w, 503, "unavailable", "计量状态暂不可用")
+			return
+		}
+		page, err := repo.NodeMeterHealth(r.Context(), user.User.ID, r.PathValue("id"), limit, offset)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		writeJSON(w, 200, page)
+	}))
+
 	routes.handle("POST /api/v1/nodes/{id}/traffic-calibrations", "calibrateTraffic", "admin", 202, TrafficCalibrationRequest{}, TaskResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, user auth.Session) {
 		var v TrafficCalibrationRequest
 		if !decode(w, r, &v) {
