@@ -1,5 +1,6 @@
 import type { EngineProfile } from '@/api/nodes';
-import { panelOrigin } from '@/utils/panel-origin';
+// The Windows installer test loads this module directly in Node, without Vite aliases.
+import { panelOrigin } from '../../utils/panel-origin.ts';
 
 const installerURL = 'https://raw.githubusercontent.com/vioira/viorka-agent/main/install';
 

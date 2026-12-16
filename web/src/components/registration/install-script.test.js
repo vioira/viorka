@@ -13,6 +13,20 @@ const routerCommand = buildInstallScript(routerOrigin, token, routerNode, false,
 const longProxy = 'https://proxy.example/github/'.padEnd(1200, 'x');
 
 describe('installation command', () => {
+  it('generates the same command in plain Node as in Vite for the Windows installer test', () => {
+    const command = execFileSync(
+      process.execPath,
+      ['--experimental-strip-types', '--input-type=module', '-'],
+      {
+        cwd: new URL('.', import.meta.url),
+        input: `import { buildInstallScript } from './install-script.ts';
+        process.stdout.write(buildInstallScript('https://[::1]:8143'));`,
+        encoding: 'utf8',
+      },
+    );
+    expect(command).toBe(buildInstallScript('https://[::1]:8143'));
+  });
+
   it('omits the token argument so the installer prompts securely in the terminal', () => {
     const command = buildInstallScript('https://panel.example.com');
     execFileSync('sh', ['-n'], { input: command });
