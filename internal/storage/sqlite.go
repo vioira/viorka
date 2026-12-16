@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/vioira/viorka/internal/agentupdate"
 	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/migrations"
 	_ "modernc.org/sqlite"
@@ -29,6 +30,7 @@ type Store struct {
 	sessionTouches           sessionTouchCache
 	monitoringCache          monitoringCache
 	engineReleaseResolver    atomic.Pointer[engineReleaseResolver]
+	rolloutObserver          agentupdate.Observe
 	certificateDir           string
 	certificateScanTokenHash string
 	certificateScanMu        sync.Mutex

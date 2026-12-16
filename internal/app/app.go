@@ -166,18 +166,20 @@ func Run(cfg config.Config) error {
 	} else if err = store.SuspendUnobservableRollout(startup); err != nil {
 		return fmt.Errorf("suspend Agent rollout: %w", err)
 	}
+	observeRollout := func(node string, now time.Time) (heartbeat, sample time.Time) {
+		if health := gate.AgentHealth(node); health.HeartbeatAt != nil {
+			heartbeat = *health.HeartbeatAt
+		}
+		if telemetry != nil {
+			sample = telemetry.FreshFastAt(node, now)
+		}
+		return
+	}
+	store.ConfigureRolloutObserver(observeRollout)
 	updatesDone := make(chan struct{})
 	go func() {
 		defer close(updatesDone)
-		agentupdate.Run(background, store, releaseClient, func(node string, now time.Time) (heartbeat, sample time.Time) {
-			if health := gate.AgentHealth(node); health.HeartbeatAt != nil {
-				heartbeat = *health.HeartbeatAt
-			}
-			if telemetry != nil {
-				sample = telemetry.FreshFastAt(node, now)
-			}
-			return
-		})
+		agentupdate.Run(background, store, releaseClient, observeRollout)
 	}()
 	defer func() {
 		finish()

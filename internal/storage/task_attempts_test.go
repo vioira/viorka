@@ -123,3 +123,101 @@ func TestTaskEngineInspection(t *testing.T) {
 		t.Fatal("original result overwritten", old, err)
 	}
 }
+
+func TestTaskIdempotencyAcrossOperations(t *testing.T) {
+	ctx, s := t.Context(), engineFixture(t)
+	target := v1.TrafficCalibration{PeriodStart: time.Now().UTC().Add(-time.Hour), RXBytes: "110", TXBytes: "220"}
+	type result struct {
+		id  string
+		err error
+	}
+	results := make(chan result, 8)
+	for i := 0; i < cap(results); i++ {
+		go func() {
+			c := target
+			if i%2 == 0 {
+				c.PeriodStart = c.PeriodStart.In(time.FixedZone("UTC+8", 8*3600))
+			}
+			task, err := s.CreateTrafficCalibration(ctx, "admin", "node", "one", c)
+			results <- result{task.ID, err}
+		}()
+	}
+	var id string
+	for range cap(results) {
+		r := <-results
+		if r.err != nil || r.id == "" || id != "" && id != r.id {
+			t.Fatal("concurrent duplicate", r)
+		}
+		id = r.id
+	}
+	var audits int
+	if err := s.db.QueryRow(`SELECT count(*) FROM audit_logs WHERE action='traffic.calibrate' AND resource_id=?`, id).Scan(&audits); err != nil || audits != 1 {
+		t.Fatal("audits", audits, err)
+	}
+	changed := target
+	changed.TXBytes = "221"
+	if _, err := s.CreateTrafficCalibration(ctx, "admin", "node", "one", changed); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("different target accepted", err)
+	}
+	if _, err := s.CreateTask(ctx, "admin", "node", "one"); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("different operation accepted", err)
+	}
+	if _, err := s.EngineAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.inspect", Confirm: true, IdempotencyKey: "one"}); !errors.Is(err, proxy.ErrConflict) {
+		t.Fatal("engine reused calibration key", err)
+	}
+	if countTasks(t, s) != 1 {
+		t.Fatal("created multiple tasks")
+	}
+	d, err := s.ClaimSupported(ctx, "node", true)
+	if err != nil || d == nil || d.TaskID != id {
+		t.Fatal(d, err)
+	}
+	reply := v1.TaskReply{TaskID: id, Attempt: *d.Attempt, ResourceID: "node", State: "succeeded", TrafficCalibration: &target, TrafficBefore: &changed}
+	for i := range 2 {
+		if i == 1 {
+			zone := time.FixedZone("UTC-5", -5*3600)
+			before, after := changed, target
+			before.PeriodStart, after.PeriodStart = before.PeriodStart.In(zone), after.PeriodStart.In(zone)
+			reply.TrafficBefore, reply.TrafficCalibration = &before, &after
+		}
+		if err := s.Reply(ctx, "node", "task.result", reply); err != nil {
+			t.Fatal("identical result", err)
+		}
+	}
+	reply.TrafficBefore = &target
+	if err := s.Reply(ctx, "node", "task.result", reply); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("different receipt accepted", err)
+	}
+	if again, err := s.CreateTrafficCalibration(ctx, "admin", "node", "one", target); err != nil || again.ID != id || again.State != "succeeded" {
+		t.Fatal("recreated completed calibration", again, err)
+	}
+}
+
+func TestTaskReplyRejectsMixedPayloads(t *testing.T) {
+	ctx, s := t.Context(), engineFixture(t)
+	task, err := s.CreateTask(ctx, "admin", "node", "receipt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d, err := s.Claim(ctx, "node")
+	if err != nil || d == nil {
+		t.Fatal(d, err)
+	}
+	base := v1.TaskReply{TaskID: task.ID, ResourceID: "node", Attempt: *d.Attempt, State: "accepted"}
+	for _, kind := range []string{"task.ack", "task.result", "task.other"} {
+		reply := base
+		if kind == "task.result" {
+			reply.State = "succeeded"
+			reply.Inspection = &v1.Inspection{OS: "linux"}
+		}
+		if kind != "task.other" {
+			reply.TrafficBefore = &v1.TrafficCalibration{PeriodStart: time.Now().UTC(), RXBytes: "0", TXBytes: "0"}
+		}
+		if err := s.Reply(ctx, "node", kind, reply); !errors.Is(err, auth.ErrInvalid) {
+			t.Fatal(kind, err)
+		}
+	}
+	if got, err := s.Task(ctx, task.ID); err != nil || got.State != "dispatched" || got.Result != nil {
+		t.Fatal(got, err)
+	}
+}

@@ -70,7 +70,13 @@ func (s *Store) CancelTask(ctx context.Context, actor, id string, force bool) er
 			return err
 		}
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "tasks", TaskID: id, NodeID: node, UpdateResult: op == "agent.update"}, realtime.Change{Kind: "engines", NodeID: node}, certChanged(""))
+	changes := []realtime.Change{{Kind: "tasks", TaskID: id, NodeID: node, UpdateResult: op == "agent.update"}, {Kind: "engines", NodeID: node}, certChanged("")}
+	if op == "agent.update" {
+		if changes, err = pauseFailedRollout(ctx, tx, changes); err != nil {
+			return err
+		}
+	}
+	return s.commitChanges(tx, changes...)
 }
 
 // A newer target can inherit a queued start/stop, either at submission or

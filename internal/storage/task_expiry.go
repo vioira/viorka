@@ -36,6 +36,7 @@ func (s *Store) Expire(ctx context.Context) error {
 		return err
 	}
 	var changes []realtime.Change
+	var updateExpired bool
 	for rows.Next() {
 		var op string
 		c := realtime.Change{Kind: "tasks"}
@@ -44,6 +45,7 @@ func (s *Store) Expire(ctx context.Context) error {
 			return err
 		}
 		c.UpdateResult = op == "agent.update"
+		updateExpired = updateExpired || c.UpdateResult
 		changes = append(changes, c)
 	}
 	err = rows.Err()
@@ -52,6 +54,11 @@ func (s *Store) Expire(ctx context.Context) error {
 		return err
 	}
 	if len(changes) > 0 {
+		if updateExpired {
+			if changes, err = pauseFailedRollout(ctx, tx, changes); err != nil {
+				return err
+			}
+		}
 		if err = settleFailedEngineTasks(ctx, tx, ""); err != nil {
 			return err
 		}

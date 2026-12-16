@@ -224,3 +224,70 @@ func TestNativeProbesExcludeLinuxReleases(t *testing.T) {
 		}
 	}
 }
+
+func TestAgentUpdateIdempotencyAndEnrollment(t *testing.T) {
+	s, req := rolloutFixture(t)
+	ctx := t.Context()
+	const node = "node"
+	if err := s.Online(ctx, node, v1.Hello{OS: "linux", Arch: "amd64", AgentVersion: "1.0.0", Capabilities: []string{v1.AgentUpdateCapability, v1.UpdateDeliveryCapability}}); err != nil {
+		t.Fatal(err)
+	}
+	task, err := s.QueueAgentUpdate(ctx, "admin", node, req.Nodes[0].Target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if duplicate, err := s.QueueAgentUpdate(ctx, "admin", node, req.Nodes[0].Target); err != nil || duplicate.ID != task.ID {
+		t.Fatal("duplicate request", duplicate, err)
+	}
+	if _, err := s.QueueAgentUpdate(ctx, "admin", node, req.Nodes[1].Target); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("changed target", err)
+	}
+	d, err := s.ClaimNodeOperations(ctx, node, false, false, true, true)
+	if err != nil || d == nil || d.UpdateDelivery == nil {
+		t.Fatal(d, err)
+	}
+	checkTaskAckEvent(t, s, d)
+	accepted, err := s.Task(ctx, d.TaskID)
+	if err != nil || len(accepted.AttemptEvents) != 2 {
+		t.Fatal(accepted, err)
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET lease_until=NULL WHERE id=?`, d.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	again, err := s.ClaimNodeOperations(ctx, node, false, false, true, true)
+	if err != nil || again == nil || again.TaskID != d.TaskID || again.IdempotencyKey != d.IdempotencyKey || *again.Attempt != *d.Attempt || !again.DeadlineAt.Equal(d.DeadlineAt) {
+		t.Fatal("identity changed", again, err)
+	}
+	if after, err := s.Task(ctx, d.TaskID); err != nil || after.UpdatedAt != accepted.UpdatedAt || len(after.AttemptEvents) != 2 {
+		t.Fatal("receipt probe changed timeline", after, err)
+	}
+	if _, err := s.db.Exec(`UPDATE nodes SET enrollment_used_at=? WHERE id=?`, at(time.Now().Add(time.Minute)), node); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET lease_until=NULL,deadline_at=? WHERE id=?`, at(time.Now().Add(-time.Minute)), d.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if probe, err := s.ClaimNodeOperations(ctx, node, false, false, true, true); err != nil || probe != nil {
+		t.Fatal("new enrollment received old dispatch", probe, err)
+	}
+	if id, err := s.AgentUpdateReceiptTask(ctx, node); err != nil || id != "" {
+		t.Fatal("new enrollment asked for old receipt", id, err)
+	}
+	ack := v1.TaskReply{TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: node, State: "accepted"}
+	if err := s.Reply(ctx, node, "task.ack", ack); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("new enrollment acknowledged old task", err)
+	}
+	r := v1.TaskReply{TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: node, State: "failed", AgentUpdate: d.AgentUpdate, ErrorCode: "update_rolled_back"}
+	if err := s.Reply(ctx, node, "task.result", r); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("accepted another enrollment's result", err)
+	}
+	if _, err := s.db.Exec(`UPDATE tasks SET state='failed',last_error='update_result_unknown' WHERE id=?`, d.TaskID); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reply(ctx, node, "task.result", r); !errors.Is(err, auth.ErrConflict) {
+		t.Fatal("settled unknown on wrong enrollment", err)
+	}
+	if after, err := s.Task(ctx, d.TaskID); err != nil || after.ErrorCode != "update_result_unknown" || after.Result != nil {
+		t.Fatal("changed old receipt", after, err)
+	}
+}

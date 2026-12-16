@@ -15,44 +15,104 @@ import (
 
 const rolloutChange = "agent.rollout"
 
+// Keep the task linked to the immutable plan even if a node re-registers or
+// the release catalog changes between enqueue and the first dispatch.
+const rolloutTaskMatch = `t.node_id=m.node_id AND t.task_type='agent.update' AND t.idempotency_key=('rollout-' || t.id)
+ AND json_extract(t.payload_json,'$.source')='rollout'
+ AND json_extract(t.payload_json,'$.target.version')=m.version AND json_extract(t.payload_json,'$.target.sha256')=m.sha256`
+
+const rolloutQueuedMatch = `n.os='linux' AND n.agent_update_capable=1
+ AND n.agent_version=json_extract(t.payload_json,'$.from')
+ AND (n.agent_update_delivery=1 OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)
+ AND a.version=m.version AND a.sha256=m.sha256 AND a.checked_at>?`
+
 type rolloutNode struct {
 	agentupdate.RolloutMember
-	deadline, updatedAt, current string
-	connected, identityMatch     bool
+	deadline, current                     string
+	completedAt                           time.Time
+	connected, identityMatch, queuedMatch bool
 }
 
 type rolloutPlan struct {
 	agentupdate.Rollout
-	actor string
-	nodes []rolloutNode
+	actor            string
+	nodes            []rolloutNode
+	heartbeatTimeout time.Duration
+}
+
+// ConfigureRolloutObserver installs the in-memory health lookup before serving
+// requests. Resume and first dispatch also need it between scheduler ticks.
+// It must never perform network or database I/O inside a transaction.
+func (s *Store) ConfigureRolloutObserver(observe agentupdate.Observe) {
+	s.rolloutObserver = observe
+}
+
+func (m rolloutNode) signals(observe agentupdate.Observe, clock time.Time, timeout time.Duration) (time.Time, time.Time) {
+	if observe == nil {
+		return time.Time{}, time.Time{}
+	}
+	hb, sample := observe(m.NodeID, clock)
+	checked := time.Now()
+	if !m.connected || !hb.After(m.completedAt) || hb.After(checked) || checked.Sub(hb) > timeout {
+		hb = time.Time{}
+	}
+	if !sample.After(m.completedAt) || sample.After(checked) {
+		sample = time.Time{}
+	}
+	return hb, sample
+}
+
+func (m rolloutNode) recoveryProblem(observe agentupdate.Observe, clock time.Time, timeout time.Duration) string {
+	if !m.identityMatch || !m.connected || strings.TrimPrefix(m.current, "v") != strings.TrimPrefix(m.Target.Version, "v") {
+		return "node_changed"
+	}
+	if m.Canary || m.State == "observing" {
+		if hb, sample := m.signals(observe, clock, timeout); hb.IsZero() || sample.IsZero() {
+			return "health_lost"
+		}
+	}
+	return ""
 }
 
 func readRollout(ctx context.Context, tx *sql.Tx) (*rolloutPlan, error) {
 	var p rolloutPlan
-	err := tx.QueryRowContext(ctx, `SELECT id,actor,starts_at,ends_at,concurrency,state,reason FROM agent_rollout WHERE slot=1`).Scan(&p.ID, &p.actor, &p.StartsAt, &p.EndsAt, &p.Concurrency, &p.State, &p.Reason)
+	var timeout int
+	err := tx.QueryRowContext(ctx, `SELECT id,actor,starts_at,ends_at,concurrency,state,reason,
+		coalesce((SELECT heartbeat_timeout_seconds FROM system_settings WHERE id=1),60)
+		FROM agent_rollout WHERE slot=1`).Scan(&p.ID, &p.actor, &p.StartsAt, &p.EndsAt, &p.Concurrency, &p.State, &p.Reason, &timeout)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
 	}
+	p.heartbeatTimeout = time.Duration(timeout) * time.Second
 	rows, err := tx.QueryContext(ctx, `SELECT m.node_id,m.arch,m.version,m.sha256,m.canary,coalesce(m.task_id,''),m.heartbeat_at,m.telemetry_at,
-        CASE WHEN m.recovered=1 THEN 'recovered' WHEN m.task_id IS NULL THEN 'pending' WHEN t.state='succeeded' THEN 'observing' ELSE coalesce(t.state,'missing') END,
+        CASE WHEN m.task_id IS NULL THEN 'pending' WHEN t.id IS NULL THEN 'missing'
+        WHEN m.recovered=1 AND t.state='succeeded' THEN 'recovered' WHEN t.state='succeeded' THEN 'observing' ELSE t.state END,
         coalesce(t.deadline_at,''),coalesce(t.updated_at,''),coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,''),
         coalesce(n.agent_version,''),coalesce(n.state='online' AND n.agent_management_connected=1,false),
-        n.id IS NOT NULL AND m.enrolled_at=coalesce(n.enrollment_used_at,'') AND m.arch=coalesce(n.arch,'')
+        n.id IS NOT NULL AND coalesce(n.os,'')='linux' AND m.enrolled_at=coalesce(n.enrollment_used_at,'') AND m.arch=coalesce(n.arch,''),
+        coalesce((`+rolloutQueuedMatch+`),false)
         FROM agent_rollout_members m LEFT JOIN nodes n ON n.id=m.node_id
-        LEFT JOIN tasks t ON t.id=m.task_id AND t.node_id=m.node_id AND t.task_type='agent.update'
-        WHERE m.plan_id=? ORDER BY m.canary DESC,m.node_id`, p.ID)
+        LEFT JOIN tasks t ON t.id=m.task_id AND `+rolloutTaskMatch+`
+        LEFT JOIN agent_release_assets a ON a.arch=m.arch
+        WHERE m.plan_id=? ORDER BY m.canary DESC,m.node_id`, at(time.Now().Add(-agentReleaseMaxAge)), p.ID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var m rolloutNode
-		var code string
-		if err = rows.Scan(&m.NodeID, &m.Arch, &m.Target.Version, &m.Target.SHA256, &m.Canary, &m.TaskID, &m.HeartbeatAt, &m.TelemetryAt, &m.State, &m.deadline, &m.updatedAt, &code, &m.current, &m.connected, &m.identityMatch); err != nil {
+		var code, updatedAt string
+		if err = rows.Scan(&m.NodeID, &m.Arch, &m.Target.Version, &m.Target.SHA256, &m.Canary, &m.TaskID, &m.HeartbeatAt, &m.TelemetryAt, &m.State, &m.deadline, &updatedAt, &code, &m.current, &m.connected, &m.identityMatch, &m.queuedMatch); err != nil {
 			return nil, err
+		}
+		if m.State == "observing" || m.State == "recovered" {
+			m.completedAt, err = time.Parse(time.RFC3339Nano, updatedAt)
+			if err != nil {
+				return nil, err
+			}
 		}
 		switch code {
 		case "update_rolled_back", "update_rollback_failed", "update_result_unknown", "update_failed", "deadline_exceeded":
@@ -195,7 +255,7 @@ func (s *Store) StartAgentRollout(ctx context.Context, actor string, req agentup
 }
 
 func rolloutReady(status agentupdate.AgentUpdateStatus, target v1.AgentUpdate) bool {
-	return status.Available && status.Online && status.ActiveTask == "" && *status.Target == target && (status.Proxy == "" || status.DeliveryCapable)
+	return status.Available && status.Online && status.ActiveTask == "" && status.Target != nil && *status.Target == target && (status.Proxy == "" || status.DeliveryCapable)
 }
 
 func (s *Store) ControlAgentRollout(ctx context.Context, actor string, c agentupdate.RolloutControl) error {
@@ -224,6 +284,16 @@ func (s *Store) ControlAgentRollout(ctx context.Context, actor string, c agentup
 			return auth.ErrConflict
 		}
 		for _, n := range p.nodes {
+			if n.State == "queued" && (!n.queuedMatch || !n.connected || n.deadline <= now() || n.deadline > p.EndsAt) {
+				return auth.ErrConflict
+			}
+			needsHealth := n.State == "recovered" || n.State == "observing" && time.Since(n.completedAt) >= 10*time.Minute
+			if needsHealth && n.recoveryProblem(s.rolloutObserver, time.Now(), p.heartbeatTimeout) != "" {
+				return auth.ErrConflict
+			}
+			if (n.State == "dispatched" || n.State == "accepted" || n.State == "running") && n.deadline <= now() {
+				return auth.ErrConflict
+			}
 			if n.State == "failed" || n.State == "rolled_back" || n.State == "missing" || n.State == "cancelled" || !n.identityMatch {
 				return auth.ErrConflict
 			}
@@ -248,6 +318,38 @@ func (s *Store) ControlAgentRollout(ctx context.Context, actor string, c agentup
 	return s.commitChanges(tx, realtime.Change{Kind: rolloutChange}, realtime.Change{Kind: "tasks"})
 }
 
+func pauseRollout(ctx context.Context, tx *sql.Tx, id, reason string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE agent_rollout SET state='paused',reason=? WHERE id=?`, reason, id); err != nil {
+		return err
+	}
+	return audit(ctx, tx, "", "agent.rollout.pause", "agent_rollout", id, map[string]any{"reason": reason})
+}
+
+// Pause in the same transaction as a failure, force finish or cancellation.
+// Another node must not claim a queued sibling during the scheduler interval.
+func pauseFailedRollout(ctx context.Context, tx *sql.Tx, changes []realtime.Change) ([]realtime.Change, error) {
+	var id, reason string
+	err := tx.QueryRowContext(ctx, `SELECT r.id,coalesce(json_extract(t.result_json,'$.error_code'),t.last_error,'')
+		FROM agent_rollout r JOIN agent_rollout_members m ON m.plan_id=r.id JOIN tasks t ON t.id=m.task_id
+		WHERE r.state='running' AND t.task_type='agent.update' AND t.state IN ('failed','cancelled','rolled_back')
+		ORDER BY t.updated_at,t.id LIMIT 1`).Scan(&id, &reason)
+	if errors.Is(err, sql.ErrNoRows) {
+		return changes, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch reason {
+	case "update_rolled_back", "update_rollback_failed", "update_result_unknown", "update_failed", "deadline_exceeded":
+	default:
+		reason = "task_failed"
+	}
+	if err := pauseRollout(ctx, tx, id, reason); err != nil {
+		return nil, err
+	}
+	return append(changes, realtime.Change{Kind: rolloutChange}), nil
+}
+
 // AdvanceAgentRollout queues one complete wave only after all prior waves are
 // healthy. Task, membership, pinned target, and audit share the same transaction.
 func (s *Store) AdvanceAgentRollout(ctx context.Context, observe agentupdate.Observe) error {
@@ -266,10 +368,7 @@ func (s *Store) AdvanceAgentRollout(ctx context.Context, observe agentupdate.Obs
 	}
 	clock := time.Now()
 	pause := func(reason string) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE agent_rollout SET state='paused',reason=? WHERE id=?`, reason, p.ID); err != nil {
-			return err
-		}
-		if err := audit(ctx, tx, "", "agent.rollout.pause", "agent_rollout", p.ID, map[string]any{"reason": reason}); err != nil {
+		if err := pauseRollout(ctx, tx, p.ID, reason); err != nil {
 			return err
 		}
 		return s.commitChanges(tx, realtime.Change{Kind: rolloutChange})
@@ -278,10 +377,6 @@ func (s *Store) AdvanceAgentRollout(ctx context.Context, observe agentupdate.Obs
 		return err
 	} else if !ok {
 		return pause("admin_changed")
-	}
-	var timeout int
-	if err = tx.QueryRowContext(ctx, `SELECT coalesce((SELECT heartbeat_timeout_seconds FROM system_settings WHERE id=1),60)`).Scan(&timeout); err != nil {
-		return err
 	}
 	var pending []rolloutNode
 	waiting, changed := false, false
@@ -295,39 +390,22 @@ func (s *Store) AdvanceAgentRollout(ctx context.Context, observe agentupdate.Obs
 				pending = append(pending, m)
 			}
 		case "queued", "accepted", "dispatched", "running":
+			if m.State == "queued" && (!m.queuedMatch || m.deadline > p.EndsAt) {
+				return pause("target_unavailable")
+			}
 			if m.deadline <= at(clock) {
 				return pause("receipt_timeout")
 			}
 			waiting = true
 		case "recovered":
-			if !m.connected || strings.TrimPrefix(m.current, "v") != strings.TrimPrefix(m.Target.Version, "v") {
-				return pause("node_changed")
-			}
-			// A busy wave or an operator pause can outlast the original health check.
-			// Keep the canaries healthy until the last wave has completed.
-			if m.Canary {
-				if observe == nil {
-					return pause("health_lost")
-				}
-				hb, sample := observe(m.NodeID, clock)
-				if hb.IsZero() || clock.Sub(hb) > time.Duration(timeout)*time.Second || sample.IsZero() {
-					return pause("health_lost")
-				}
+			if reason := m.recoveryProblem(observe, clock, p.heartbeatTimeout); reason != "" {
+				return pause(reason)
 			}
 		case "observing":
-			completed, err := time.Parse(time.RFC3339Nano, m.updatedAt)
-			if err != nil {
-				return err
-			}
-			var heartbeat, sample time.Time
-			if observe != nil {
-				heartbeat, sample = observe(m.NodeID, clock)
-			}
-			hbOK := m.connected && heartbeat.After(completed) && clock.Sub(heartbeat) <= time.Duration(timeout)*time.Second
-			sampleOK := sample.After(completed)
-			recovered := hbOK && sampleOK && clock.Sub(completed) >= time.Minute && strings.TrimPrefix(m.current, "v") == strings.TrimPrefix(m.Target.Version, "v")
-			firstHeartbeat := hbOK && m.HeartbeatAt == ""
-			firstSample := sampleOK && m.TelemetryAt == ""
+			heartbeat, sample := m.signals(observe, clock, p.heartbeatTimeout)
+			recovered := !heartbeat.IsZero() && !sample.IsZero() && clock.Sub(m.completedAt) >= time.Minute && strings.TrimPrefix(m.current, "v") == strings.TrimPrefix(m.Target.Version, "v")
+			firstHeartbeat := !heartbeat.IsZero() && m.HeartbeatAt == ""
+			firstSample := !sample.IsZero() && m.TelemetryAt == ""
 			if firstHeartbeat {
 				m.HeartbeatAt = at(heartbeat)
 			}
@@ -341,7 +419,7 @@ func (s *Store) AdvanceAgentRollout(ctx context.Context, observe agentupdate.Obs
 				changed = true
 			}
 			if !recovered {
-				if clock.Sub(completed) >= 10*time.Minute {
+				if clock.Sub(m.completedAt) >= 10*time.Minute {
 					return pause("health_timeout")
 				}
 				waiting = true

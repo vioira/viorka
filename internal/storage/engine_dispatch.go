@@ -291,6 +291,9 @@ func engineCertificatesStaged(ctx context.Context, tx *sql.Tx, node string, comm
 }
 
 func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskReply) error {
+	if kind != "task.ack" && kind != "task.result" || v.UpdateDiagnostic != nil {
+		return auth.ErrInvalid
+	}
 	if v.CertificateSyncResult != nil || v.CertificateInspectResult != nil || v.AgentUpdate != nil || v.Attempt == 0 || v.Inspection != nil || v.TrafficCalibration != nil || v.TrafficBefore != nil {
 		return auth.ErrInvalid
 	}

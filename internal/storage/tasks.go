@@ -20,13 +20,16 @@ func (s *Store) CreateTask(ctx context.Context, actor, node, key string) (schedu
 	return s.createTypedTask(ctx, actor, node, key, "node.inspect", nil)
 }
 func (s *Store) CreateTrafficCalibration(ctx context.Context, actor, node, key string, c v1.TrafficCalibration) (scheduler.Task, error) {
-	if c.Validate() != nil || len(key) < 1 || len(key) > 128 {
+	if c.Validate() != nil {
 		return scheduler.Task{}, auth.ErrInvalid
 	}
 	c.PeriodStart = c.PeriodStart.UTC()
 	return s.createTypedTask(ctx, actor, node, key, "traffic.calibrate", &c)
 }
 func (s *Store) createTypedTask(ctx context.Context, actor, node, key, operation string, calibration *v1.TrafficCalibration) (scheduler.Task, error) {
+	if key == "" || len(key) > 128 {
+		return scheduler.Task{}, auth.ErrInvalid
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return scheduler.Task{}, err
@@ -50,7 +53,10 @@ func (s *Store) createTypedTask(ctx context.Context, actor, node, key, operation
 	if err != nil {
 		return scheduler.Task{}, err
 	}
-	n, _ := r.RowsAffected()
+	n, err := r.RowsAffected()
+	if err != nil {
+		return scheduler.Task{}, err
+	}
 	if n == 1 {
 		action, kind, resource := "task.create", "node", node
 		if calibration != nil {
@@ -60,8 +66,10 @@ func (s *Store) createTypedTask(ctx context.Context, actor, node, key, operation
 			return scheduler.Task{}, err
 		}
 	} else {
-		if err = tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE node_id=? AND idempotency_key=? AND task_type=? AND payload_json=?`, node, key, operation, string(payload)).Scan(&id); err != nil {
+		if err = tx.QueryRowContext(ctx, `SELECT id FROM tasks WHERE node_id=? AND idempotency_key=? AND task_type=? AND payload_json=?`, node, key, operation, string(payload)).Scan(&id); errors.Is(err, sql.ErrNoRows) {
 			return scheduler.Task{}, auth.ErrConflict
+		} else if err != nil {
+			return scheduler.Task{}, err
 		}
 	}
 	if err = tx.Commit(); err != nil {
@@ -151,11 +159,14 @@ func (s *Store) ClaimSupported(ctx context.Context, node string, traffic bool) (
 
 const exhaustedNodeTask = `node_id=? AND state IN ('queued','dispatched','accepted','running') AND ` + deferredRelayRemoval + ` AND task_type!='agent.update' AND (deadline_at<=? OR (attempt>=max_attempts AND lease_until<=?))`
 
-const claimableNodeTask = `SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.agent_management_connected=1 AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id)
- AND (t.task_type!='agent.update' OR (t.attempt>0 AND t.deadline_at<=?) OR t.idempotency_key NOT LIKE 'rollout-%' OR EXISTS(
- SELECT 1 FROM agent_rollout_members m JOIN agent_rollout r ON r.id=m.plan_id JOIN users u ON u.id=r.actor
- WHERE m.task_id=t.id AND m.node_id=t.node_id AND m.arch=n.arch AND m.enrolled_at=coalesce(n.enrollment_used_at,'')
- AND r.starts_at<=? AND r.state='running' AND u.role='admin' AND u.disabled=0 AND n.agent_management_connected=1))`
+const claimableNodeTask = `SELECT t.id FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND n.state='online' AND ((?=1 AND t.task_type='node.inspect') OR (?=1 AND n.agent_update_capable=1 AND t.task_type='agent.update' AND t.created_at>=coalesce(n.enrollment_used_at,'') AND ((?=1 AND n.agent_update_delivery=1) OR json_extract(t.payload_json,'$.delivery.proxy') IS NULL)) OR (?=1 AND t.task_type='traffic.calibrate') OR (t.task_type='engine.recover' AND n.agent_management_connected=1 AND n.engine_capable=1 AND n.engine_recovery_capable=1)) AND t.state IN ('queued','dispatched','accepted','running') AND (t.lease_until IS NULL OR t.lease_until<=?) AND (t.task_type='agent.update' AND t.attempt>0 OR (t.attempt<t.max_attempts AND t.deadline_at>?)) AND NOT EXISTS(SELECT 1 FROM tasks u WHERE u.node_id=t.node_id AND u.task_type='agent.update' AND u.state IN ('dispatched','accepted','running') AND u.id!=t.id)
+ AND (t.task_type!='agent.update' OR (t.attempt>0 AND t.deadline_at<=?)
+ OR (t.idempotency_key NOT LIKE 'rollout-%' AND coalesce(json_extract(t.payload_json,'$.source'),'')!='rollout')
+ OR EXISTS(SELECT 1 FROM agent_rollout_members m JOIN agent_rollout r ON r.id=m.plan_id JOIN users u ON u.id=r.actor
+ LEFT JOIN agent_release_assets a ON a.arch=m.arch
+ WHERE m.task_id=t.id AND ` + rolloutTaskMatch + ` AND m.arch=n.arch AND m.enrolled_at=coalesce(n.enrollment_used_at,'')
+ AND t.deadline_at<=r.ends_at AND r.starts_at<=? AND r.state='running' AND u.role='admin' AND u.disabled=0 AND n.agent_management_connected=1
+ AND (t.attempt>0 OR (` + rolloutQueuedMatch + `))))`
 
 func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, traffic, updates, delivery bool) (*v1.TaskDispatch, error) {
 	clock := now()
@@ -163,7 +174,7 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	// Expiry also settles engine operations which this session cannot dispatch.
 	if err := s.reader().QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE `+exhaustedNodeTask+`)
 		OR (NOT EXISTS(SELECT 1 FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?)
-		AND EXISTS(`+claimableNodeTask+`))`, node, clock, clock, node, clock, node, inspect, updates, delivery, traffic, clock, clock, clock, clock).Scan(&pending); err != nil || !pending {
+		AND EXISTS(`+claimableNodeTask+`))`, node, clock, clock, node, clock, node, inspect, updates, delivery, traffic, clock, clock, clock, clock, at(time.Now().Add(-agentReleaseMaxAge))).Scan(&pending); err != nil || !pending {
 		return nil, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -189,9 +200,13 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 		}
 	}
 	claimedID := ""
+	rolloutPaused := false
 	commit := func() error {
 		if err := tx.Commit(); err != nil {
 			return err
+		}
+		if rolloutPaused {
+			s.events.Publish(realtime.Change{Kind: rolloutChange})
 		}
 		if expired {
 			s.events.Publish(realtime.Change{Kind: "engines", NodeID: node})
@@ -202,18 +217,47 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 		return nil
 	}
 	var active int
-	if err = tx.QueryRowContext(ctx, `SELECT count(*) FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?`, node, now()).Scan(&active); err != nil {
+	var queuedRollout bool
+	if err = tx.QueryRowContext(ctx, `SELECT count(*), EXISTS(
+		SELECT 1 FROM agent_rollout_members m JOIN agent_rollout r ON r.id=m.plan_id JOIN tasks t ON t.id=m.task_id
+		WHERE ?=1 AND m.node_id=? AND r.state='running' AND t.state='queued' AND t.attempt=0)
+		FROM tasks WHERE node_id=? AND state IN ('dispatched','accepted','running') AND lease_until>?`,
+		updates, node, node, now()).Scan(&active, &queuedRollout); err != nil {
 		return nil, err
 	}
 	if active > 0 {
 		return nil, commit()
+	}
+	if queuedRollout {
+		// A canary may have lost telemetry since enqueue or a manual resume.
+		// Recheck before the task trigger records its first attempt.
+		p, err := readRollout(ctx, tx)
+		if err != nil {
+			return nil, err
+		}
+		if p == nil {
+			return nil, errors.New("queued Agent rollout has no plan")
+		}
+		for _, m := range p.nodes {
+			if m.State != "recovered" {
+				continue
+			}
+			if reason := m.recoveryProblem(s.rolloutObserver, time.Now(), p.heartbeatTimeout); reason != "" {
+				if err := pauseRollout(ctx, tx, p.ID, reason); err != nil {
+					return nil, err
+				}
+				rolloutPaused = true
+				return nil, commit()
+			}
+		}
 	}
 	var d v1.TaskDispatch
 	var attempt uint64
 	var deadline, payload string
 	err = tx.QueryRowContext(ctx, `UPDATE tasks SET
  state=CASE WHEN task_type='agent.update' AND state='accepted' THEN state ELSE 'dispatched' END,
- attempt=CASE WHEN task_type='agent.update' AND attempt>0 THEN attempt ELSE attempt+1 END,lease_until=?,updated_at=? WHERE id=(`+claimableNodeTask+` ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at,coalesce(payload_json,'null')`, at(time.Now().Add(30*time.Second)), now(), node, inspect, updates, delivery, traffic, now(), now(), now(), now()).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &payload)
+ attempt=CASE WHEN task_type='agent.update' AND attempt>0 THEN attempt ELSE attempt+1 END,lease_until=?,
+ updated_at=CASE WHEN task_type='agent.update' AND attempt>0 THEN updated_at ELSE ? END WHERE id=(`+claimableNodeTask+` ORDER BY t.created_at,t.id LIMIT 1) RETURNING id,task_type,idempotency_key,attempt,deadline_at,coalesce(payload_json,'null')`, at(time.Now().Add(30*time.Second)), now(), node, inspect, updates, delivery, traffic, now(), now(), now(), now(), at(time.Now().Add(-agentReleaseMaxAge))).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &payload)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, commit()
 	}
@@ -261,7 +305,10 @@ func (s *Store) ClaimNodeOperations(ctx context.Context, node string, inspect, t
 	return &d, commit()
 }
 func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) error {
-	if v.Attempt != 0 && (v.CertificateSyncResult != nil || v.CertificateInspectResult != nil || strings.HasPrefix(v.ResourceID, "cert_")) {
+	if (kind != "task.ack" && kind != "task.result") || v.TaskID == "" || len(v.TaskID) > 128 || v.Attempt == 0 {
+		return auth.ErrInvalid
+	}
+	if v.CertificateSyncResult != nil || v.CertificateInspectResult != nil || strings.HasPrefix(v.ResourceID, "cert_") {
 		var certificateTask bool
 		if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND node_id=? AND task_type IN ('certificate.sync','certificate.inspect'))`, v.TaskID, node).Scan(&certificateTask); err != nil {
 			return err
@@ -279,9 +326,6 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 	if v.ResourceID != node {
 		return s.ReplyEngine(ctx, node, kind, v)
 	}
-	if v.ResourceID != node || v.Attempt == 0 || len(v.TaskID) > 128 {
-		return auth.ErrInvalid
-	}
 	if kind == "task.ack" && v.State != "accepted" {
 		return auth.ErrInvalid
 	}
@@ -298,9 +342,11 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 		return err
 	}
 	var state, operation, payload string
-	var fresh bool
+	var fresh, sameEnrollment bool
 	var attempt uint64
-	err = tx.QueryRowContext(ctx, `SELECT state,attempt,task_type,coalesce(payload_json,'null'),coalesce(deadline_at,'')>? FROM tasks WHERE id=? AND node_id=? AND task_type IN ('node.inspect','traffic.calibrate','engine.recover','agent.update')`, now(), v.TaskID, node).Scan(&state, &attempt, &operation, &payload, &fresh)
+	err = tx.QueryRowContext(ctx, `SELECT state,attempt,task_type,coalesce(payload_json,'null'),coalesce(deadline_at,'')>?,
+		task_type!='agent.update' OR created_at>=coalesce((SELECT enrollment_used_at FROM nodes WHERE id=tasks.node_id),'')
+		FROM tasks WHERE id=? AND node_id=? AND task_type IN ('node.inspect','traffic.calibrate','engine.recover','agent.update')`, now(), v.TaskID, node).Scan(&state, &attempt, &operation, &payload, &fresh, &sameEnrollment)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrNotFound
 	}
@@ -317,25 +363,46 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 		return s.replyManagedRecovery(ctx, tx, node, kind, state, payload, attempt, v)
 	}
 	if operation == v1.AgentUpdateOperation {
+		if !sameEnrollment {
+			return auth.ErrConflict
+		}
 		return s.replyAgentUpdate(ctx, tx, node, kind, state, attempt, payload, v)
 	}
 	if v.Engine != nil {
 		return auth.ErrInvalid
 	}
-	if operation == "traffic.calibrate" && (v.Inspection != nil || v.State != "failed" && v.ErrorCode != "" ||
-		v.State != "succeeded" && (v.TrafficBefore != nil || v.TrafficCalibration != nil)) {
+	if attempt != v.Attempt {
+		return auth.ErrConflict
+	}
+	terminal := state == "succeeded" || state == "failed" || state == "cancelled"
+	if terminal && kind == "task.ack" {
+		// Ignore a late ACK, even if it echoes the original inspection.
+		// It cannot replace the result or advance the timeline.
+		return tx.Commit()
+	}
+	if v.State != "failed" && v.ErrorCode != "" ||
+		(v.State != "succeeded" || operation != "node.inspect") && v.Inspection != nil ||
+		(v.State != "succeeded" || operation != "traffic.calibrate") && (v.TrafficBefore != nil || v.TrafficCalibration != nil) {
 		return auth.ErrInvalid
 	}
 	if v.State == "succeeded" {
 		if operation == "node.inspect" {
-			if v.Inspection == nil || v.TrafficCalibration != nil || len(v.Inspection.Hostname) > 255 || len(v.Inspection.OS) > 64 || len(v.Inspection.Arch) > 64 {
+			if v.Inspection == nil || len(v.Inspection.Hostname) > 255 || len(v.Inspection.OS) > 64 || len(v.Inspection.Arch) > 64 {
 				return auth.ErrInvalid
 			}
 		} else {
 			var expected v1.TrafficCalibration
-			if json.Unmarshal([]byte(payload), &expected) != nil || v.TrafficCalibration == nil || *v.TrafficCalibration != expected || v.Inspection != nil || v.TrafficBefore == nil || v.TrafficBefore.Validate() != nil || !v.TrafficBefore.PeriodStart.Equal(expected.PeriodStart) {
+			if json.Unmarshal([]byte(payload), &expected) != nil || expected.Validate() != nil ||
+				v.TrafficCalibration == nil || v.TrafficBefore == nil || v.TrafficBefore.Validate() != nil ||
+				!v.TrafficCalibration.PeriodStart.Equal(expected.PeriodStart) || !v.TrafficBefore.PeriodStart.Equal(expected.PeriodStart) ||
+				v.TrafficCalibration.RXBytes != expected.RXBytes || v.TrafficCalibration.TXBytes != expected.TXBytes {
 				return auth.ErrInvalid
 			}
+			// The same instant can be encoded with a different offset after
+			// a restart. Canonicalize only after validating the full receipt.
+			before := *v.TrafficBefore
+			before.PeriodStart = expected.PeriodStart
+			v.TrafficBefore, v.TrafficCalibration = &before, &expected
 		}
 	}
 	if v.State == "failed" && v.ErrorCode != "deadline_exceeded" {
@@ -343,24 +410,25 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 			return auth.ErrInvalid
 		}
 	}
-	if attempt != v.Attempt {
-		return auth.ErrConflict
-	}
-	if state == "succeeded" || state == "failed" || state == "cancelled" {
-		return tx.Commit()
-	}
-	if state != "dispatched" && state != "accepted" {
+	if !terminal && state != "dispatched" && state != "accepted" {
 		return auth.ErrConflict
 	}
 	if kind == "task.ack" {
 		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}
-	if kind != "task.result" {
-		return auth.ErrInvalid
-	}
 	result, err := json.Marshal(v)
 	if err != nil {
 		return err
+	}
+	if terminal {
+		var saved sql.NullString
+		if err := tx.QueryRowContext(ctx, `SELECT result_json FROM tasks WHERE id=?`, v.TaskID).Scan(&saved); err != nil {
+			return err
+		}
+		if !saved.Valid || saved.String != string(result) {
+			return auth.ErrConflict
+		}
+		return tx.Commit()
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=?,updated_at=? WHERE id=?`, v.State, string(result), now(), v.TaskID); err != nil {
 		return err

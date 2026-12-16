@@ -94,11 +94,14 @@ UI 变更须额外对照 Arc 规范与视觉规则在浏览器检查浅/深主�
 agent_binary_dir=$(mktemp -d)
 (cd ../viorka-agent && go build -o "$agent_binary_dir/viorka-agent" ./cmd/viorka-agent) &&
   VIORKA_TEST_AGENT_BINARY="$agent_binary_dir/viorka-agent" \
-  go test -race ./internal/httpapi -run '^(TestRegistrationAgentProcess|TestExistingAgentOriginMigration|TestSingboxMeteringCheckAgentProcess|TestTelemetryAgentProcess(ProbeOnly|SingleWebSocket)?)$' -count=1 -v
+  go test -race ./internal/httpapi -run '^(TestRegistrationAgentProcess|TestExistingAgentOriginMigration|TestCalibrationAgentProcessReplay|TestSingboxMeteringCheckAgentProcess|TestTelemetryAgentProcess(ProbeOnly|SingleWebSocket)?)$' -count=1 -v
 ```
 
 - 将 `-run` 的表达式改为 `'^TestTelemetryAgentProcess'` 可运行管理连接中断、HTTP 响应丢失与 WSS 收据丢失等故障场景。
 - `VIORKA_TEST_AGENT_BINARY` 必须是二进制的绝对路径。未设置时 Go 会跳过这些进程测试。
+- `TestCalibrationAgentProcessReplay` 丢弃一次真实校准成功回执，停止进程并等候租约自然到期。测试检查尝试次数、校准前后字节数和 `tasks.json` 内容。默认使用相同二进制重启。
+  - 验证回退时，`VIORKA_TEST_AGENT_BINARY` 指向新版，`VIORKA_TEST_ROLLBACK_AGENT_BINARY` 指向旧版。两者均使用绝对路径。设置 `VIORKA_TEST_REQUIRE_DIAGNOSTICS=1` 还会检查新版首次执行返回的细分拒绝原因。
+  - 验证升级时，交换两个二进制路径，取消设置 `VIORKA_TEST_REQUIRE_DIAGNOSTICS`，让旧版先写入任务日志。
 - 新版 Agent 可同时设置 `VIORKA_TEST_REQUIRE_DIAGNOSTICS=1` 运行 `TestTelemetryAgentProcessRefusalsAndTasks`。测试核对连续三次遥测拒绝期间的任务执行、心跳诊断中的积压与退避，以及恢复后的诊断状态。
 - 使用配套新版 Agent 时可再设 `VIORKA_TEST_REQUIRE_PROBE_STATUS=1`，运行 `go test -timeout 40m ./internal/httpapi -run '^TestTelemetryAgentProcessProbePolicy$' -count=1 -v`。在支持托管的 Linux 上对照普通、纯探针及三个单引擎模式，使用回环目标核对实际来源、数量和后续完整采样。运行全部进程测试时也应为整个包预留足够时间，例如设置 `GOFLAGS=-timeout=40m`。
 - Linux 联调通过该二进制的 `version --engine-mode` 识别运行环境。支持托管时测试 REALITY 往返和 Realm 配置，纯探针环境验证 REALITY 不可用、引擎管理关闭和管理连接重连。Linux 资源检查仍按系统执行。FreeBSD、macOS 和 Windows 使用纯探针配置。

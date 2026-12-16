@@ -233,7 +233,8 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	// records the server's snapshot and can differ for a read-only inspection.
 	var previous, previousEngine, previousRequest string
 	var priorOperation string
-	err = tx.QueryRowContext(ctx, `SELECT t.id,o.operation,o.engine_id,o.request_json FROM tasks t JOIN engine_operations o ON o.task_id=t.id WHERE t.node_id=? AND t.idempotency_key=?`, node, a.IdempotencyKey).Scan(&previous, &priorOperation, &previousEngine, &previousRequest)
+	err = tx.QueryRowContext(ctx, `SELECT t.id,coalesce(o.operation,''),coalesce(o.engine_id,''),coalesce(o.request_json,'')
+		FROM tasks t LEFT JOIN engine_operations o ON o.task_id=t.id WHERE t.node_id=? AND t.idempotency_key=?`, node, a.IdempotencyKey).Scan(&previous, &priorOperation, &previousEngine, &previousRequest)
 	if err == nil {
 		if previousEngine != id || previousRequest != string(requestJSON) || priorOperation != a.Operation {
 			return scheduler.Task{}, proxy.ErrConflict

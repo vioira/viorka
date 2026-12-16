@@ -293,10 +293,16 @@ func (s *Store) replyAgentUpdate(ctx context.Context, tx *sql.Tx, node, kind, st
 			return err
 		}
 		result = string(b)
-	} else if v.AgentUpdate != nil || v.ErrorCode != "" {
-		return auth.ErrInvalid
+	} else {
+		if v.AgentUpdate != nil || v.ErrorCode != "" {
+			return auth.ErrInvalid
+		}
+		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=?,last_error='',updated_at=? WHERE id=? AND attempt=? AND (state IN ('accepted','dispatched') OR (state='failed' AND last_error='update_result_unknown'))`, v.State, result, now(), v.TaskID, v.Attempt)
+	r, err := tx.ExecContext(ctx, `UPDATE tasks SET state=?,result_json=?,last_error='',updated_at=?
+		WHERE id=? AND node_id=? AND attempt=? AND task_type='agent.update'
+		AND created_at>=coalesce((SELECT enrollment_used_at FROM nodes WHERE id=tasks.node_id),'')
+		AND (state IN ('accepted','dispatched') OR (state='failed' AND last_error='update_result_unknown'))`, v.State, result, now(), v.TaskID, node, v.Attempt)
 	if err != nil {
 		return err
 	}
@@ -305,7 +311,13 @@ func (s *Store) replyAgentUpdate(ctx context.Context, tx *sql.Tx, node, kind, st
 	} else if n != 1 {
 		return auth.ErrConflict
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "tasks", UpdateResult: kind == "task.result", NodeID: node, TaskID: v.TaskID})
+	changes := []realtime.Change{{Kind: "tasks", UpdateResult: true, NodeID: node, TaskID: v.TaskID}}
+	if v.State == "failed" {
+		if changes, err = pauseFailedRollout(ctx, tx, changes); err != nil {
+			return err
+		}
+	}
+	return s.commitChanges(tx, changes...)
 }
 
 func (s *Store) ManagementDisconnected(ctx context.Context, node string) error {

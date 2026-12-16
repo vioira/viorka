@@ -62,7 +62,7 @@ FreeBSD、macOS 和 Windows 纯探针沿用同一套主机遥测、TCP/ICMP 探�
 
 管理员在「节点详情 → Agent 健康 → 流量校准历史」可按页查看该节点保留的 `traffic.calibrate` 任务。只有成功回执与任务、节点、尝试次数、校准目标和账期匹配，才展示上传、下载的校准前后累计值和差值。校准修改节点网卡账本，用户的订阅与中转计量独立累计。
 
-新版 Agent 通过 `node.traffic.calibration.errors.v1` 和 `hello_ack.calibration_errors` 协商细分拒绝原因。首次执行时账本不可用返回 `traffic_ledger_unavailable`，周期变化返回 `traffic_cycle_changed`，单周期 64 次额度耗尽返回 `traffic_calibration_limit`。未协商时保留旧错误码，不从旧回执推断唯一原因。提交结果不明时仍按原幂等键核对。降级到仅能识别旧校准错误码的 Agent 前，需核对本地任务日志兼容性。
+新版 Agent 通过 `node.traffic.calibration.errors.v1` 和 `hello_ack.calibration_errors` 协商细分拒绝原因。首次执行时账本不可用返回 `traffic_ledger_unavailable`，周期变化返回 `traffic_cycle_changed`，单周期 64 次额度耗尽返回 `traffic_calibration_limit`。未协商时保留旧错误码，不从旧回执推断唯一原因。提交结果不明时仍按原幂等键核对。配套 Agent 将通用错误码写入 `tasks.json`，将细分原因保存在可选的 `calibration-errors.json` 中。回退到仅支持旧错误码的版本后仍可重放任务终态。若细分记录缺失或与主回执不匹配，重连时仅显示通用原因。
 
 ## 用户计量健康
 
