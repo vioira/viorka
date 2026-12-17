@@ -1,4 +1,4 @@
-import { ArrowRight, Eye, Pencil, Plus, Send } from 'lucide-react';
+import { ArrowRight, Eye, Pencil, Plus, PowerOff, Send, Trash2 } from 'lucide-react';
 import { Link } from 'react-router';
 import type { RelaySummary } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
@@ -9,6 +9,7 @@ import {
   isNatMapped,
   needsRelayPublication,
   proxyServicePath,
+  relayRemovalAction,
   relayStatusLabel,
   relayTone,
 } from '@/components/proxy/relay-meta';
@@ -29,6 +30,7 @@ export default function RealmRelayTable({
   onInspect,
   onEdit,
   onPublish,
+  onRemove,
 }: {
   routes: RelaySummary[];
   loaded: boolean;
@@ -39,6 +41,7 @@ export default function RealmRelayTable({
   onInspect: (route: RelaySummary, trigger: HTMLElement | null) => void;
   onEdit: (route: RelaySummary, trigger: HTMLElement | null) => void;
   onPublish: (route: RelaySummary, trigger: HTMLElement | null) => void;
+  onRemove: (route: RelaySummary, trigger: HTMLElement) => void;
 }) {
   const rows: RealmRelayRow[] = routes.map((route) => ({
     id: route.id,
@@ -55,7 +58,7 @@ export default function RealmRelayTable({
           <button
             type="button"
             onClick={(e) => onInspect(r, e.currentTarget)}
-            className="text-left font-medium text-foreground hover:text-accent hover:underline wrap-anywhere"
+            className="text-left font-medium text-foreground hover:text-(--accent-strong) hover:underline wrap-anywhere"
           >
             {r.draft.name}
           </button>
@@ -72,6 +75,7 @@ export default function RealmRelayTable({
     {
       key: 'endpoint',
       label: '公网入口与监听',
+      width: '19%',
       sortable: false,
       mobileRole: 'wide',
       render: (_, { route: r }) => {
@@ -97,6 +101,7 @@ export default function RealmRelayTable({
     {
       key: 'landing',
       label: '转发落地',
+      width: '19%',
       sortable: false,
       mobileRole: 'wide',
       render: (_, { route: r }) => {
@@ -109,9 +114,14 @@ export default function RealmRelayTable({
               <>
                 <Link
                   to={proxyServicePath(path.landing_engine_id, path.landing_service_id)}
-                  className="inline-flex items-center gap-1 font-medium text-accent hover:underline wrap-anywhere"
+                  className="inline-flex items-center gap-1 font-medium text-(--accent-strong) hover:underline wrap-anywhere"
                 >
-                  <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
+                  <ArrowRight
+                    size={12}
+                    strokeWidth={1.75}
+                    className="shrink-0"
+                    aria-hidden="true"
+                  />
                   <span>{path.landing_name || '落地服务'}</span>
                 </Link>
                 <p className="font-mono text-text-secondary tabular-nums wrap-anywhere">
@@ -126,10 +136,16 @@ export default function RealmRelayTable({
     {
       key: 'status',
       label: '订阅状态',
+      width: '19%',
       sortable: false,
-      mobileRole: 'status',
+      mobileRole: 'subtitle',
       render: (_, { route: r }) => (
-        <Badge size="sm" dot tone={relayTone(r)}>
+        <Badge
+          size="sm"
+          dot
+          tone={relayTone(r)}
+          className="max-w-full self-start whitespace-normal! leading-normal!"
+        >
           {relayStatusLabel(r)}
         </Badge>
       ),
@@ -137,9 +153,12 @@ export default function RealmRelayTable({
     {
       key: 'actions',
       label: '操作',
+      width: '25%',
       sortable: false,
       mobileRole: 'actions',
       render: (_, { route: r }) => {
+        const removal = canManage && relayRemovalAction(r);
+        const RemovalIcon = removal === 'delete' ? Trash2 : PowerOff;
         const canPublish =
           canManage &&
           r.can_manage &&
@@ -148,7 +167,11 @@ export default function RealmRelayTable({
           needsRelayPublication(r) &&
           r.can_publish;
         return (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label={`${r.draft.name} 的操作`}
+          >
             {canPublish && (
               <Button size="sm" variant="secondary" onClick={(e) => onPublish(r, e.currentTarget)}>
                 <Send size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -165,6 +188,17 @@ export default function RealmRelayTable({
               <Eye size={14} strokeWidth={1.75} aria-hidden="true" />
               诊断
             </Button>
+            {removal && (
+              <Button
+                size="sm"
+                variant="ghost"
+                aria-haspopup="dialog"
+                onClick={(e) => onRemove(r, e.currentTarget)}
+              >
+                <RemovalIcon size={14} strokeWidth={1.75} aria-hidden="true" />
+                {removal === 'delete' ? '删除线路' : r.stopped_at ? '重试撤除' : '撤除规则'}
+              </Button>
+            )}
           </div>
         );
       },

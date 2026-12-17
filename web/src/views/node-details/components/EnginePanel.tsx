@@ -29,6 +29,7 @@ import {
 import RelayDiagnostics from '@/views/relay-routes/components/RelayDiagnostics';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
+import RelayRemovalDialog from '@/views/relay-routes/components/RelayRemovalDialog';
 import ServiceRelays from '@/views/relay-routes/components/ServiceRelays';
 import { useRelayDetail } from '@/views/relay-routes/components/use-relays';
 import DraftLeaveGuard from './DraftLeaveGuard';
@@ -128,7 +129,9 @@ export default function EnginePanel({
   } | null>(null);
   const [relayReview, setRelayReview] = useState<RelaySummary | null>(null);
   const [relayInspectId, setRelayInspectId] = useState<string | null>(null);
+  const [relayRemovalId, setRelayRemovalId] = useState<string | null>(null);
   const relayFocus = useRef<HTMLElement | null>(null);
+  const relayListHint = useRef<HTMLParagraphElement>(null);
 
   const restricted = Boolean(profile && profile !== engine.name);
   const canManage = !readOnly && session.user.role !== 'viewer';
@@ -166,6 +169,7 @@ export default function EnginePanel({
       setRelayDraftContext(null);
       setRelayReview(null);
       setRelayInspectId(null);
+      setRelayRemovalId(null);
     }
     return () => {
       revealRequest.current += 1;
@@ -292,6 +296,21 @@ export default function EnginePanel({
   const { data: inspectedRelay, reload: reloadInspected } = useRelayDetail(
     active && realm ? relayInspectId : null,
   );
+  const relayRemoval = relayRemovalId ? relays.find((r) => r.id === relayRemovalId) : undefined;
+  useEffect(() => {
+    if (!canManage || !relayRemoval?.can_manage) setRelayRemovalId(null);
+  }, [canManage, relayRemoval?.can_manage]);
+
+  function returnToRelay() {
+    (relayFocus.current?.isConnected ? relayFocus.current : relayListHint.current)?.focus();
+  }
+
+  function refreshAfterRemoval() {
+    relayFocus.current = relayListHint.current;
+    setRelayRemovalId(null);
+    void refreshAll();
+  }
+
   const relayDrawerService = useMemo(
     () =>
       relayDrawerServiceId
@@ -399,8 +418,12 @@ export default function EnginePanel({
           realm && relaysLoaded ? (
             <div className="min-w-0 space-y-3 pt-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <p className="text-(length:--text-xs) text-text-secondary">
-                  托管中转线路独立发布并自动执行入口拨号与公网探测，不通过下方手动规则草稿编辑。
+                <p
+                  ref={relayListHint}
+                  tabIndex={-1}
+                  className="text-(length:--text-xs) text-text-secondary"
+                >
+                  托管线路独立发布。删除已发布的线路前，请先撤除规则并等待入口节点确认。
                 </p>
                 {canEdit && (
                   <Button
@@ -450,6 +473,10 @@ export default function EnginePanel({
                 onPublish={(r, trigger) => {
                   relayFocus.current = trigger;
                   setRelayReview(r);
+                }}
+                onRemove={(r, trigger) => {
+                  relayFocus.current = trigger;
+                  setRelayRemovalId(r.id);
                 }}
               />
             </div>
@@ -711,6 +738,7 @@ export default function EnginePanel({
           onChange={async () => {
             await Promise.all([refreshAll(), reloadInspected()]);
           }}
+          onDeleted={refreshAfterRemoval}
           onEdit={(target) => {
             setRelayDraftContext({
               entryId: target.draft.engine_id,
@@ -720,7 +748,16 @@ export default function EnginePanel({
             });
           }}
           onPublish={(target) => setRelayReview(target)}
-          returnFocus={() => relayFocus.current?.focus()}
+          returnFocus={returnToRelay}
+        />
+      )}
+
+      {canManage && relayRemoval?.can_manage && (
+        <RelayRemovalDialog
+          route={relayRemoval}
+          onClose={() => setRelayRemovalId(null)}
+          onSubmitted={refreshAfterRemoval}
+          returnFocus={returnToRelay}
         />
       )}
 

@@ -216,10 +216,9 @@ export const saveRelay = (id: string | undefined, edit: RelayEdit, session: Sess
     csrfToken: session.csrf_token,
   });
 export const submitRelay = (
-  r: RelayRoute,
-  op: 'publish' | 'withdraw' | 'probe',
-  key: string,
-  session: Session,
+  ...[r, op, key, session]:
+    | [route: RelayRoute, operation: 'publish' | 'probe', key: string, session: Session]
+    | [route: RelaySummary, operation: 'withdraw', key: string, session: Session]
 ) =>
   apiRequest<{ id: string }>(`/relays/${r.id}/${op}`, {
     method: 'POST',
@@ -246,7 +245,7 @@ export const retestPublic = (route: RelayRoute, check: RelayPublicProbe, session
     json: { revision: route.target_revision, check_id: check.id },
     csrfToken: session.csrf_token,
   });
-export const deleteRelay = (r: RelayRoute, session: Session) =>
+export const deleteRelay = (r: RelaySummary, session: Session) =>
   apiRequest(`/relays/${r.id}`, {
     method: 'DELETE',
     json: { version: r.draft.version },

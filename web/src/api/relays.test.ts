@@ -1,9 +1,42 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { browserOperation } from './browser-operations';
 import { installApiTransport } from './client';
-import { getRelay, listRelays } from './relays';
+import { deleteRelay, getRelay, listRelays, type RelaySummary, submitRelay } from './relays';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('withdraws and deletes using the listed draft version and session CSRF token', async () => {
+  vi.stubGlobal('location', { origin: 'http://localhost' });
+  const requests: unknown[] = [];
+  vi.stubGlobal('fetch', async (request: Request) => {
+    requests.push([
+      request.method,
+      new URL(request.url).pathname,
+      request.headers.get('X-CSRF-Token'),
+      await request.json(),
+    ]);
+    return request.method === 'DELETE'
+      ? new Response(null, { status: 204 })
+      : Response.json({ id: 'task' }, { status: 202 });
+  });
+  const route = { id: 'entry', draft: { version: 3 }, target_revision: 9 } as RelaySummary;
+  const session = {
+    user: { id: 'user', username: 'test', role: 'operator' as const },
+    csrf_token: 'test-csrf',
+    expires_at: '',
+  };
+  await submitRelay(route, 'withdraw', 'retry-key', session);
+  expect(requests).toEqual([
+    [
+      'POST',
+      '/api/v1/relays/entry/withdraw',
+      'test-csrf',
+      { version: 3, request_key: 'retry-key' },
+    ],
+  ]);
+  await deleteRelay({ ...route, removed_at: '2026-12-17T06:01:00Z' }, session);
+  expect(requests[1]).toEqual(['DELETE', '/api/v1/relays/entry', 'test-csrf', { version: 3 }]);
+});
 
 it('requests successive numbered pages', async () => {
   vi.stubGlobal('location', { origin: 'http://localhost' });

@@ -599,6 +599,7 @@ function RelayWorkspace() {
         route={editRoute ? null : selectedRoute}
         onClose={closeRoute}
         onChange={reload}
+        onDeleted={reloadList}
         onEdit={(target) => {
           rememberFocus();
           setEditRoute(target);

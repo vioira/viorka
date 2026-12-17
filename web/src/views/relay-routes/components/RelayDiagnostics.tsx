@@ -14,26 +14,17 @@ import {
 import { useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
-import {
-  confirmRelayCredentials,
-  deleteRelay,
-  type RelayRoute,
-  retestPublic,
-  submitRelay,
-} from '@/api/relays';
+import { confirmRelayCredentials, type RelayRoute, retestPublic, submitRelay } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
-import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { type DropdownItem, DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RelayChainStrip from '@/components/proxy/RelayChainStrip';
 import {
-  canDeleteRelay,
   canProbeEntryToLanding,
   canRetestPublicProbe,
-  canWithdrawRelay,
   endpointText,
   localTime,
   needsRelayPublication,
@@ -41,11 +32,13 @@ import {
   proxyServicePath,
   type RelayStepState,
   relayNextHint,
+  relayRemovalAction,
   relayStatusLabel,
   relayTone,
   relayVerificationSteps,
   taskStateLabel,
 } from '@/components/proxy/relay-meta';
+import RelayRemovalDialog from './RelayRemovalDialog';
 
 function StepIcon({ state }: { state: RelayStepState }) {
   if (state === 'passed') {
@@ -99,6 +92,7 @@ export default function RelayDiagnostics({
   route,
   onClose,
   onChange,
+  onDeleted,
   onEdit,
   onPublish,
   returnFocus,
@@ -106,6 +100,7 @@ export default function RelayDiagnostics({
   route: RelayRoute | null;
   onClose: () => void;
   onChange: () => Promise<void>;
+  onDeleted: () => void;
   onEdit: (route: RelayRoute) => void;
   onPublish: (route: RelayRoute) => void;
   returnFocus: () => void;
@@ -113,44 +108,9 @@ export default function RelayDiagnostics({
   const r = useDrawerItem(route);
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
-  const [dialog, setDialog] = useState<'' | 'withdraw' | 'delete'>('');
+  const [removing, setRemoving] = useState(false);
   const [busy, setBusy] = useState(false);
-  const requestKey = useRef('');
-  const trigger = useRef<HTMLElement | null>(null);
-  const [review, setReview] = useState<RelayRoute | null>(null);
-
-  const startConfirm = (target: RelayRoute, op: 'withdraw' | 'delete') => {
-    trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-    requestKey.current = crypto.randomUUID();
-    setReview(target);
-    setDialog(op);
-  };
-
-  async function confirmAction() {
-    if (!dialog || !review || busy) return;
-    setBusy(true);
-    try {
-      if (dialog === 'withdraw') await submitRelay(review, 'withdraw', requestKey.current, session);
-      else await deleteRelay(review, session);
-      toast({
-        type: 'success',
-        title: dialog === 'delete' ? '已删除中转线路' : '已停止分发并提交撤除任务',
-      });
-      const deleted = dialog === 'delete';
-      setDialog('');
-      if (deleted) onClose();
-      await onChange();
-    } catch (e) {
-      toast({
-        id: 'relay-action',
-        type: 'error',
-        title: '线路操作失败',
-        description: e instanceof Error ? e.message : undefined,
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
+  const menu = useRef<HTMLDivElement>(null);
 
   async function confirmCredentials(target: RelayRoute) {
     if (!target.credential_review || busy) return;
@@ -255,29 +215,19 @@ export default function RelayDiagnostics({
         onSelect: () => void recheckPublic(r),
       });
     }
-    if (canWithdrawRelay(r)) {
+    const removal = relayRemovalAction(r);
+    if (removal) {
+      const Icon = removal === 'delete' ? Trash2 : PowerOff;
       overflowItems.push({
-        label: '停用并撤除规则',
-        icon: <PowerOff size={15} strokeWidth={1.75} aria-hidden="true" />,
-        disabled: busy,
-        separatorBefore: overflowItems.length > 0,
-        onSelect: () => startConfirm(r, 'withdraw'),
-      });
-    }
-    if (canDeleteRelay(r)) {
-      overflowItems.push({
-        label: '删除线路',
-        icon: <Trash2 size={15} strokeWidth={1.75} aria-hidden="true" />,
+        label: removal === 'delete' ? '删除线路' : '停用并撤除规则',
+        icon: <Icon size={15} strokeWidth={1.75} aria-hidden="true" />,
         disabled: busy,
         destructive: true,
-        separatorBefore: !canWithdrawRelay(r) && overflowItems.length > 0,
-        onSelect: () => startConfirm(r, 'delete'),
+        separatorBefore: overflowItems.length > 0,
+        onSelect: () => setRemoving(true),
       });
     }
   }
-
-  const dialogTitle =
-    dialog === 'withdraw' ? '停用并撤除规则' : dialog === 'delete' ? '删除中转线路' : '';
 
   return (
     <>
@@ -386,7 +336,9 @@ export default function RelayDiagnostics({
                       ) : null}
 
                       {overflowItems.length > 0 && (
-                        <DropdownMenu label="更多操作" items={overflowItems} />
+                        <div ref={menu}>
+                          <DropdownMenu label="更多操作" items={overflowItems} />
+                        </div>
                       )}
                     </div>
                   )}
@@ -565,49 +517,22 @@ export default function RelayDiagnostics({
         </DrawerContent>
       </Drawer>
 
-      <Dialog
-        open={Boolean(dialog)}
-        onOpenChange={(open) => {
-          if (!open && !busy) setDialog('');
-        }}
-      >
-        <DialogContent
-          title={dialogTitle}
-          description={review?.draft.name}
-          onCloseAutoFocus={(e) => {
-            e.preventDefault();
-            trigger.current?.focus();
+      {removing && route && (
+        <RelayRemovalDialog
+          route={route}
+          onClose={() => setRemoving(false)}
+          onSubmitted={(action) => {
+            setRemoving(false);
+            if (action === 'delete') {
+              onClose();
+              onDeleted();
+            } else {
+              void onChange();
+            }
           }}
-          footer={
-            <>
-              <Button variant="secondary" onClick={() => setDialog('')} disabled={busy}>
-                取消
-              </Button>
-              <Button
-                variant={dialog === 'delete' ? 'danger' : 'primary'}
-                disabled={busy}
-                loading={busy}
-                onClick={() => void confirmAction()}
-              >
-                {dialogTitle}
-              </Button>
-            </>
-          }
-        >
-          {dialog === 'withdraw' && (
-            <p className="text-(length:--text-sm) leading-relaxed text-text-secondary">
-              后续订阅拉取将立即排除「{review?.draft.name}
-              」。入口节点应用撤除任务后，已缓存该入口的客户端也将失去转发路径。
-            </p>
-          )}
-          {dialog === 'delete' && (
-            <p className="text-(length:--text-sm) leading-relaxed text-text-secondary">
-              将永久删除「{review?.draft.name}
-              」的线路记录。已引用此线路的订阅会保留失效引用，重新创建的同名线路须手动重新选入。
-            </p>
-          )}
-        </DialogContent>
-      </Dialog>
+          returnFocus={() => menu.current?.querySelector('button')?.focus()}
+        />
+      )}
     </>
   );
 }

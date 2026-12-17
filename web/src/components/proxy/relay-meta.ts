@@ -130,7 +130,8 @@ export function relayStatusLabel(route: RelaySummary | RelayRoute) {
     return '落地凭据待确认';
   if (route.reason === 'awaiting_apply' && route.task_state === 'failed') return '发布失败';
   if (route.reason === 'awaiting_apply' && route.task_state === 'cancelled') return '发布已取消';
-  if (route.stopped_at && !route.removed_at)
+  if (route.removed_at) return '已撤除规则';
+  if (route.stopped_at)
     return ['failed', 'cancelled'].includes(route.task_state) ? '撤除未完成' : '等待撤除';
   if (
     route.reason === 'awaiting_public' &&
@@ -171,15 +172,16 @@ export function canProbeEntryToLanding(route: RelayRoute) {
   );
 }
 
-export function canWithdrawRelay(route: RelayRoute) {
-  return (
+export function relayRemovalAction(route: RelaySummary) {
+  if (!route.can_manage) return null;
+  if (route.target_revision === 0 || route.removed_at) return 'delete';
+  if (
     route.target_revision > 0 &&
     (!route.stopped_at || ['failed', 'cancelled'].includes(route.task_state))
-  );
-}
-
-export function canDeleteRelay(route: RelayRoute) {
-  return !route.target_revision || Boolean(route.removed_at);
+  ) {
+    return 'withdraw';
+  }
+  return null;
 }
 
 export function isRelayPending(route: RelaySummary) {
@@ -245,19 +247,24 @@ export function relayTone(route: RelaySummary): BadgeTone {
 
 export function relayNextHint(route: RelayRoute): string {
   const udp = isQuicProtocol((route.published ?? route.draft).landing_protocol);
-  if (route.cleanup_only || route.reason === 'permission_lost') {
-    return '落地服务的导出权限已失效，当前仅允许停用撤除或删除此线路。';
-  }
   if (route.stopped_at && !route.removed_at) {
     return ['failed', 'cancelled'].includes(route.task_state)
       ? '撤除任务未完成，请确认入口节点在线后重新提交撤除。'
-      : '已停止订阅分发，等待入口节点完成规则撤除。';
+      : '已停止订阅分发，入口节点确认撤除规则后才能删除线路。';
+  }
+  if (route.cleanup_only || route.reason === 'permission_lost') {
+    return relayRemovalAction(route) === 'delete'
+      ? '落地服务的导出权限已失效，可删除线路记录。'
+      : '落地服务的导出权限已失效，请先撤除规则，等待入口节点确认后再删除线路。';
   }
   if (route.reason === 'disabled') {
     return '线路已停用并撤除，可重新审查发布或删除记录。';
   }
   if (route.reason === 'draft') {
     return '草稿尚未发布到入口节点，审查并发布后将自动执行公网探测。';
+  }
+  if (route.reason === 'relay_unassigned' || route.reason === 'relay_unassigned_pending') {
+    return '解除分配后仍保留 Realm 转发规则。要删除线路，请先撤除规则并等待入口节点确认。';
   }
   if (route.credential_review) {
     return `拨号目标一致。确认落地修订 r${route.credential_review.landing_revision} 的客户端凭据后，线路沿用现有 Realm 规则及公网验证记录。`;
