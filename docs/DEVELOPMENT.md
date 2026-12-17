@@ -40,22 +40,24 @@ Python 脚本依赖位于 `scripts/requirements-dev.txt`（`jsonschema==4.23.0`�
 
 脚本先执行版本号一致性校验（`release.py --check-version`）、`test_release.py`（含 Make 入口回归）、`test_release_workflow.py` 和 `test_publish_release.py`（临时 Git 仓库和模拟的 `gh`、`docker`）。随后执行 `gofmt`、`go test ./...`、`go vet ./...`、`go build`、示例 JSON 语法检查、`check_schema.py`（SQLite 内存建库与禁表校验）、`check_protocol.py`（Draft 2020-12 Schema 与 34 份示例）、`test_telemetry_contract.py`、`generate_protocol.py --check`、`cmd/openapi -check` 与 `check_openapi.py`。
 
-该脚本默认使用本地 Go 测试环境。CI 的 race、专用 PostgreSQL 与前端验证命令见下文。
+该脚本也检查 race 分片与发布构建脚本的 Bash 语法，执行 Go 测试汇总和分片清单回归。离线发布回归 `test_publish_release.py` 与普通 Go 测试并行，二者都成功后继续 vet 和构建。CI 的 race、专用 PostgreSQL 与前端验证命令见下文。
 
 ### 2. 并发与 PostgreSQL 测试
 
-在仓库根目录对专用 PostgreSQL 16+ 测试实例执行与 CI 相同的两组测试。
+在仓库根目录对专用 PostgreSQL 16+ 测试实例执行与 CI 相同的三组测试。本机可依次运行，CI 使用三个隔离的 PostgreSQL 实例。
 
 ```bash
 export VIORKA_TEST_POSTGRES='postgresql://user:pass@127.0.0.1:5432/viorka_test?sslmode=disable'
-VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh general
+VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh general-shard
+VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh storage-shard
 VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh postgres
 python3 scripts/test_go_test_summary.py
 ```
 
-- `general` 运行 `./...`，仅以 `-skip '^TestPostgresRepositories$'` 排除业务契约父测试。PostgreSQL 快照、从空 schema 完整迁移、连接取消、读写池和模板隔离均有独立入口。
-- `postgres` 通过 `-run '^TestPostgresRepositories$'` 运行 `./internal/storage`。父测试通过 `testing.T.Attr` 声明注册的直属契约数。汇总核对实际通过数、父测试、关键子测试，并检查所有已运行的契约子测试是否通过。设置 `VIORKA_TEST_POSTGRES_REPLICA` 为物理流复制副本的 URL 后，`general` 还会要求 `TestPostgresReplicaHistory` 通过。
-- 两组均使用 `-race -count=1 -timeout=10m -json`。超时按 Go 包计算。每组的 JSONL 事件、Go stderr 和 Markdown 汇总默认位于 `artifacts/go-tests/{general,postgres}/`，可用 `GO_TEST_ARTIFACT_DIR` 指定独立目录。每次运行覆盖该目录中的同名文件。汇总列出各类最慢 20 项、失败与未结束的项目，耗时达到 480 秒时标记预警。CI 将诊断文件保留 14 天。
+- `general-shard` 运行全部其他包和第一片 `internal/storage`，`storage-shard` 运行第二片。Go 的 `-exec` 适配器只在 storage 目录对本次编译的 race 二进制执行 `-test.list`，保留顶层测试、Fuzz 种子与示例，以名称 SHA-256 首字节的第二个低位分片。子测试跟随父测试。每片比对实际终态与清单，检查必跑项，`go` 再核对两个分片的身份与完整分配摘要。新增测试自动纳入。
+- 本机仍可用 `VIORKA_TEST_POSTGRES_TEMPLATE=1 scripts/run_go_tests.sh general` 代替上述两个常规分片。PostgreSQL 快照、从空 schema 完整迁移、连接取消、读写池和模板隔离均保留独立入口。设置 `VIORKA_TEST_POSTGRES_REPLICA` 为物理流复制副本 URL 后还会要求 `TestPostgresReplicaHistory` 通过。
+- `postgres` 通过 `-run '^TestPostgresRepositories$'` 单独运行 `./internal/storage` 的完整业务契约。父测试通过 `testing.T.Attr` 声明注册的直属契约数。汇总核对实际通过数、父测试、关键子测试，并检查所有已运行的契约子测试是否通过。
+- 各组均使用 `-race -count=1 -timeout=10m -json`。超时按 Go 包计算。每组的 JSONL 事件、Go stderr、Markdown 汇总和分片清单（如适用）默认位于 `artifacts/go-tests/<组名>/`，可用 `GO_TEST_ARTIFACT_DIR` 指定独立目录。每次运行覆盖该目录中的同名文件。汇总列出各类最慢 20 项、失败与未结束的项目，耗时达到 480 秒时标记预警。CI 将诊断文件保留 14 天。
 
 #### PostgreSQL fixture
 
@@ -111,11 +113,11 @@ agent_binary_dir=$(mktemp -d)
 
 ### CI（`.github/workflows/ci.yml`）
 
-推送 `main`、提交 PR 或由标签发布工作流调用时，CI 在事件提交上执行以下检查。
+PR 和发布标签始终在事件提交上运行完整 CI。推送 `main` 时，`tag-ci` 先只读核对版本对应的远端标签和同仓库 `release.yml` 的 push 运行。原子推送时 GitHub 仍会创建两条运行记录，main 只等待对应的 `ci / gate`，不等待镜像发布。仅当 gate 成功、运行与提交匹配且复查标签仍指向该提交时，main 记录来源链接并省去重复套件，不输出发布用的 `tested-sha`。等待 gate 最多约 10 分钟。找不到唯一运行、读取错误、超时或 gate 未通过时，main 继续完整验证。
 
-- `go-general` 与 `go-postgres` 各用独立的 PostgreSQL 16，按上文的两组命令运行 SQLite、PostgreSQL 和其余 Go race 测试。
-- `go-static` 执行 `scripts/validate.sh`，包含普通 Go 测试、构建、vet、发布回归、Schema、协议、遥测和 OpenAPI 检查。另测汇总脚本并以 `CGO_ENABLED=0` 构建服务端。
-- `go` 保留分支保护使用的状态名，要求以上三个任务都成功。
+- `go-general`、`go-storage`、`go-postgres` 并行执行上文三组 race 检查。三个任务共享按系统、架构、工具链与依赖文件区分的 race 缓存，只有 main 的 `go-general` 在未精确命中时写入。普通构建使用单独的 setup-go 缓存。race 每次都执行测试。
+- `go-static` 执行 `scripts/validate.sh`，包含普通 Go 测试、构建、vet、发布回归、Schema、协议、遥测和 OpenAPI 检查，另以 `CGO_ENABLED=0` 构建服务端。仅在标签上调用 `scripts/build_release_servers.sh`，预编译 Linux amd64 与 arm64，核对平台、CGO、VCS 提交和工作区状态，分别输出 SHA-256 并上传二进制。
+- `go` 保留原状态名，完整 CI 要求以上四个任务都成功，分片身份和分配摘要核验通过。
 - `web` 使用 Node 22 和 pnpm 11.18.0，按锁文件安装，执行 Biome、Vitest 及包含 TypeScript 检查的生产构建。标签运行保存此次构建的 Web 产物。
 - `windows-installer` 在 Windows PowerShell 5.1 和 PowerShell 7 验证复制出的安装命令。
 
@@ -131,7 +133,7 @@ agent_binary_dir=$(mktemp -d)
 
 #### 版本镜像和发布顺序
 
-1. 首次构建取回同一次 CI 的 Web 产物，构建并校验 Linux amd64、arm64 服务端、Web 压缩包和 `SHA256SUMS`。GHCR 先收到版本标签（例如 `v1.2.3` 和 `1.2.3`），此时 Release 可能尚未公开。工作流关闭自动生成 `latest`，按构建输出的 SHA-256 摘要检查多架构索引。
+1. 首次构建取回同一次标签运行的 Web 和双架构服务端产物。恢复二进制的可执行权限并核对 CI 输出的两个 SHA-256，再生成并校验 Web 压缩包和 `SHA256SUMS`。产物缺失、摘要为空或不一致会阻断镜像推送。GHCR 先收到版本标签（例如 `v1.2.3` 和 `1.2.3`），此时 Release 可能尚未公开。工作流关闭自动生成 `latest`，按构建输出的 SHA-256 摘要检查多架构索引。
 2. 工作流按 Release ID 核对草稿并上传资产。新建草稿直接使用创建响应中的 ID，避免发布列表同步延迟导致误判。最后上传 `viorka-image.json`，记录标签、提交、工作流运行 ID、镜像名、索引摘要及四份资产的 SHA-256。核对 GitHub 返回的上传状态和摘要后，按版本类型继续。
 3. **正式版**自动公开，无需手动点击 Publish release。所有标签共用串行发布任务。已公开更高的正式版时，较旧版本仍可公开，但不会接管 GitHub Latest 或 GHCR `latest`。比较遵循 SemVer，构建元数据不改变优先级。
 4. 只有 GitHub `/releases/latest` 确认本次 Release 的 ID、标签、正式公开状态且资产一致，同一任务才把 `ghcr.io/vioira/viorka@sha256:…` 原样标为 `latest` 并回读验证。全程不依赖另一次 Release 事件，不从版本标签解析摘要，也不重新构建镜像。

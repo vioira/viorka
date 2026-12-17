@@ -4,8 +4,9 @@ cd "$(dirname "$0")/.."
 storage=github.com/vioira/viorka/internal/storage
 api=github.com/vioira/viorka/internal/httpapi
 suite="$storage/TestPostgresRepositories"
+dir="${GO_TEST_ARTIFACT_DIR:-artifacts/go-tests/${1:-}}"
 case "${1:-}" in
-  general)
+  general|general-shard|storage-shard)
     # Start the two longest packages first; Go deduplicates the ./... expansion.
     args=(-skip '^TestPostgresRepositories$' ./internal/storage ./internal/httpapi ./...)
     required=(--require "$storage/TestPostgresSnapshotAndSchema"
@@ -13,8 +14,21 @@ case "${1:-}" in
               --require "$storage/TestPostgresConnectionCancellation"
               --require "$storage/TestSQLiteMigrationBackupRestore"
               --require "$storage/TestRealmAdmissionIsolation"
-              --require "$storage/TestTurnstileSettings" --require "$storage/TestTurnstileRestoreGuards"
-              --require "$api/TestTurnstileLoginPolicy" --require "$api/TestTurnstileSettingsAdminAPI")
+              --require "$storage/TestTurnstileSettings" --require "$storage/TestTurnstileRestoreGuards")
+    if [[ $1 != storage-shard ]]; then
+      required+=(--require "$api/TestTurnstileLoginPolicy" --require "$api/TestTurnstileSettingsAdminAPI")
+    fi
+    if [[ $1 != general ]]; then
+      mkdir -p "$dir"
+      export STORAGE_LIST="$(cd "$dir" && pwd)/storage-tests.txt"
+      export STORAGE_SHARD="$1"
+      : >"$STORAGE_LIST"
+      required+=(--storage-shard "$1" --storage-list "$STORAGE_LIST")
+      args=(-exec "python3 '$PWD/scripts/storage_shard.py'" ./internal/storage)
+      if [[ $1 == general-shard ]]; then
+        args+=(./internal/httpapi ./...)
+      fi
+    fi
     if [[ ${VIORKA_TEST_POSTGRES_TEMPLATE:-0} == 1 ]]; then
       required+=(--require "$storage/TestPostgresTemplateIsolation")
     fi
@@ -28,10 +42,9 @@ case "${1:-}" in
               --require "$suite/turnstile_restore" --require "$suite/relay_admission_isolation"
               --require "$suite/overview_subscription_fetch_migration_and_snapshot")
     ;;
-  *) echo 'Usage: scripts/run_go_tests.sh general|postgres' >&2; exit 2 ;;
+  *) echo 'Usage: scripts/run_go_tests.sh general|general-shard|storage-shard|postgres' >&2; exit 2 ;;
 esac
 
-dir="${GO_TEST_ARTIFACT_DIR:-artifacts/go-tests/$1}"
 mkdir -p "$dir"
 started=$(python3 -c 'import time; print(time.monotonic_ns())')
 set +e

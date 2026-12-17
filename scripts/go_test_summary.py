@@ -2,12 +2,17 @@
 
 import argparse
 from collections import defaultdict
+import hashlib
 import json
 import math
+import os
+from pathlib import Path
 import sys
 
+from storage_shard import PACKAGE, SHARDS, partitions
 
-def summarize(lines, output, log, required=(), required_suites=()):
+
+def summarize(lines, output, log, required=(), required_suites=(), shard=None, storage_list=None):
     timings = {"Packages": [], "Top-level tests": [], "Subtests": []}
     fixture_times = defaultdict(list)
     top_level = defaultdict(float)
@@ -45,6 +50,8 @@ def summarize(lines, output, log, required=(), required_suites=()):
                 if type(elapsed) not in (int, float) or not math.isfinite(elapsed) or elapsed < 0:
                     raise ValueError("invalid Elapsed")
                 running.discard(name)
+                if name in results:
+                    errors.append(f"Duplicate result for {name}")
                 results[name] = action
                 if action == "fail":
                     failed.add(name)
@@ -73,6 +80,25 @@ def summarize(lines, output, log, required=(), required_suites=()):
         errors.append(f"{invalid} invalid JSON event(s), see the job log.")
     if not timings["Packages"]:
         errors.append("No completed package.")
+    if shard:
+        try:
+            names = storage_list.read_text().splitlines()
+            groups = partitions(names)
+            expected = set(groups[shard])
+            prefix = PACKAGE + "/"
+            actual = {name[len(prefix):] for name in results
+                      if name.startswith(prefix) and "/" not in name[len(prefix):]}
+            if results.get(PACKAGE) != "pass" or expected != actual:
+                errors.append(f"{shard}: storage package {results.get(PACKAGE)}, "
+                              f"missing {sorted(expected - actual)}, unexpected {sorted(actual - expected)}")
+            # Keep the original mandatory checks. A deleted test must fail even
+            # when it no longer appears in the discovered inventory.
+            other = {prefix + name for key in groups if key != shard for name in groups[key]}
+            required = [name for name in required if name not in other]
+            digest = hashlib.sha256(json.dumps(groups, sort_keys=True).encode()).hexdigest()
+            coverage.append(f"{shard}: {len(actual)}/{len(expected)} storage tests accounted for ({digest}).")
+        except (ValueError, OSError) as exc:
+            errors.append(f"Invalid storage inventory: {exc}")
     for name in (*required, *required_suites):
         if results.get(name) != "pass":
             errors.append(f"Required test {name}: {results.get(name, 'missing')}")
@@ -118,12 +144,22 @@ def summarize(lines, output, log, required=(), required_suites=()):
             for elapsed, name in sorted(entries, reverse=True)[:20]:
                 name = name.replace("|", r"\|")
                 write(f"| {elapsed:.3f} | `{name}` |")
-    return int(bool(failed or running or errors))
+    if failed or running or errors:
+        return 1
+    if shard and os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a") as outputs:
+            print(f"partition={shard}:{digest}", file=outputs)
+    return 0
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--require", action="append", default=[])
     parser.add_argument("--require-suite", action="append", default=[])
+    parser.add_argument("--storage-shard", choices=SHARDS)
+    parser.add_argument("--storage-list", type=Path)
     args = parser.parse_args()
-    sys.exit(summarize(sys.stdin, sys.stdout, sys.stderr, args.require, args.require_suite))
+    if bool(args.storage_shard) != bool(args.storage_list):
+        parser.error("storage shard and list must be supplied together")
+    sys.exit(summarize(sys.stdin, sys.stdout, sys.stderr, args.require, args.require_suite,
+                       args.storage_shard, args.storage_list))

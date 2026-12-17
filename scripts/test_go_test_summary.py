@@ -5,8 +5,10 @@ from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from go_test_summary import summarize
+from storage_shard import CONTRACTS, PACKAGE, SHARDS, partitions
 
 
 class SummaryTests(unittest.TestCase):
@@ -108,6 +110,40 @@ class SummaryTests(unittest.TestCase):
         self.assertNotEqual(rc, 0)
         self.assertIn("Failed\n\n- p", out)
         self.assertEqual(log, "error")
+
+    def test_storage_inventory_and_required_ownership(self):
+        names = [CONTRACTS, "TestAlpha", "TestBeta", "TestGamma", "FuzzInput", "ExampleStore"]
+        groups = partitions(names)
+        self.assertEqual(groups, partitions(list(reversed(names))))
+        self.assertCountEqual(sum(groups.values(), []), names[1:])
+        for bad in ([], names[1:], [CONTRACTS], names + ["TestAlpha"], names + ["TestBad/nested"]):
+            with self.assertRaises(ValueError):
+                partitions(bad)
+        with tempfile.TemporaryDirectory() as tmp:
+            inventory = Path(tmp) / "tests"
+            inventory.write_text("\n".join(names))
+            output = Path(tmp) / "output"
+            for key, selected in groups.items():
+                required = [f"{PACKAGE}/{n}" for n in names[1:]]
+                events = [dict(Package=PACKAGE, Test=n, Action="pass") for n in selected]
+                events += [dict(Package=PACKAGE, Action="pass")]
+                other = next(n for n in names[1:] if n not in selected)
+                options = dict(shard=key, storage_list=inventory, required=required)
+                with patch.dict(os.environ, GITHUB_OUTPUT=str(output)):
+                    self.assertEqual(self.report(events, **options)[0], 0)
+                    # A same-named test in another package cannot fill a gap.
+                    invalid = [events[1:], events[:-1], events + events[:1],
+                               [dict(events[0], Action="skip"), *events[1:]],
+                               [dict(events[0], Package="other"), *events[1:]],
+                               [dict(events[0], Test=other), *events],
+                               [dict(events[0], Test=CONTRACTS), *events]]
+                    for case in invalid:
+                        self.assertNotEqual(self.report(case, **options)[0], 0)
+                    required.append(f"{PACKAGE}/TestDeleted")
+                    self.assertNotEqual(self.report(events, **options)[0], 0)
+            a, b = output.read_text().splitlines()
+            self.assertTrue(a.startswith("partition=" + SHARDS[0] + ":"))
+            self.assertEqual(b, a.replace(SHARDS[0], SHARDS[1]))
 
 
 class RunnerTests(unittest.TestCase):

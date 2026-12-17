@@ -1,5 +1,24 @@
 # Go CI 与存储测试验证记录
 
+## 2026-12-17 发布流水线与 race 分片
+
+基线为 [v0.7.0 标签运行](https://github.com/vioira/viorka/actions/runs/50009854196) 和[同一提交的 main 运行](https://github.com/vioira/viorka/actions/runs/50009853764)。标签运行共 632 秒，`go-general` 426 秒，其中 storage 包 331.979 秒、并行的 httpapi 包 153.818 秒。发布任务 135 秒，其中双架构构建及资产校验 66 秒。通过真实的标签和 Actions 只读接口验证，`check_tag_ci.py` 能找到这次发布成功的 `ci / gate` 并返回相同提交号。
+
+本次本机对照使用 macOS arm64、Go 1.26.4、临时 PostgreSQL 16.16，开启模板模式。三组共用同一个本地实例，各测试使用独立数据库或 schema。未分片的 `go test -race -count=1 -timeout=10m -json ./...` 也使用这套配置。两边都包含此次节点删除测试的 SQLite 模板改动。
+
+| 本机运行 | storage 包耗时（秒） | 覆盖 |
+| --- | ---: | --- |
+| 全仓未分片 | 513.145 | 常规测试及 PostgreSQL 业务契约 |
+| general-shard | 180.805 | 196 个 storage 顶层条目，另含其他所有包 |
+| storage-shard | 188.129 | 186 个 storage 顶层条目 |
+| postgres | 237.317 | 208/208 个直属契约通过 |
+
+按包、测试全名和终态逐个核对。仅将 `TestHTTPResponsesMatchGeneratedContract` 三个请求路径中的随机节点 ID 替换成 `{id}`。两边都是 28 个包、826 个顶层条目，计入子测试后通过 1,822 项、跳过 21 项，差集与重复数均为 0。可选 Agent 进程、负载、长稳和物理副本等仍按原环境条件执行。测试结束后临时实例残留测试库、模板库和测试 schema 均为 0。
+
+三组用时来自同机重叠运行，期间还有本地构建负载。未分片基线包含 PostgreSQL 业务契约，旧版托管 `go-general` 已经把该契约单独跑，二者口径不同。实际提速应在部署新工作流后分别比较 main 和标签的端到端时间、排队时间、缓存命中、最慢分片及累计 runner 秒数。复现入口见[开发说明](DEVELOPMENT.md#2-并发与-postgresql-测试)。
+
+## 2026-12-10 首次拆分 PostgreSQL 契约
+
 2026-12-10 在 macOS arm64、Go 1.26.4、本机 Docker PostgreSQL 16.16 上测试。测量开始时的工作区基线为 `d117afa`，包含失败提交 `ebb7e6a` 之后的三个本地提交。所有计时样本使用 `-race -count=1 -timeout=10m`。耗时取自 Go JSON 终态事件。父测试包含子测试耗时。
 
 ## 故障与拆分

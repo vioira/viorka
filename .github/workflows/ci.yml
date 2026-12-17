@@ -8,12 +8,44 @@ on:
       tested-sha:
         description: Commit that passed all required jobs
         value: ${{ jobs.gate.outputs.tested-sha }}
+      amd64:
+        description: Verified Linux amd64 SHA-256
+        value: ${{ jobs.go-static.outputs.amd64 }}
+      arm64:
+        description: Verified Linux arm64 SHA-256
+        value: ${{ jobs.go-static.outputs.arm64 }}
 permissions:
   contents: read
 jobs:
+  tag-ci:
+    # Only main may follow a release. A tag or PR always executes all suites.
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.deleted == false
+    runs-on: ubuntu-slim
+    timeout-minutes: 13
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      verified: ${{ steps.check.outputs.verified }}
+    steps:
+      - &checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - id: check
+        name: Check for a matching tag CI gate, otherwise run all suites
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 scripts/check_tag_ci.py
   go-general:
+    needs: tag-ci
+    if: &run-tests >-
+      !cancelled() && needs.tag-ci.outputs.verified != github.sha
     runs-on: ubuntu-latest
-    services:
+    outputs: &partition
+      partition: ${{ steps.tests.outputs.partition }}
+    services: &services
       postgres:
         image: postgres:16
         env:
@@ -28,111 +60,127 @@ jobs:
           --health-timeout 5s
           --health-retries 10
     env:
-      VIORKA_TEST_POSTGRES: postgresql://viorka:viorka_test@127.0.0.1:5432/viorka_test?sslmode=disable
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      SUITE: general-shard
+    steps: &race-steps
+      - *checkout
       - uses: actions/setup-go@v7
+        id: toolchain
         with:
           go-version-file: go.mod
-          cache: true
-      - name: Test
+          cache: false
+      - uses: actions/cache/restore@v5
+        id: race-cache
+        with:
+          path: &cache-paths |
+            ${{ steps.toolchain.outputs.GOMODCACHE }}
+            ${{ steps.toolchain.outputs.GOCACHE }}
+          key: viorka-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.go-version }}-${{ hashFiles('go.mod', 'go.sum') }}
+          restore-keys: viorka-race-${{ runner.os }}-${{ runner.arch }}-${{ steps.toolchain.outputs.go-version }}-
+      - name: Run race tests
+        id: tests
         env:
+          VIORKA_TEST_POSTGRES: postgresql://viorka:viorka_test@127.0.0.1:5432/viorka_test?sslmode=disable
           VIORKA_TEST_POSTGRES_TEMPLATE: "1"
-        run: scripts/run_go_tests.sh general
+        run: scripts/run_go_tests.sh "$SUITE"
       - name: Upload Go test diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: go-general-diagnostics
-          path: artifacts/go-tests/general/
+          name: ${{ github.job }}-diagnostics
+          path: artifacts/go-tests/${{ env.SUITE }}/
           retention-days: 14
+          overwrite: true
           if-no-files-found: error
+      # Only the full package tree populates the shared race build cache.
+      - uses: actions/cache/save@v5
+        if: github.ref == 'refs/heads/main' && github.job == 'go-general' && steps.race-cache.outputs.cache-hit != 'true'
+        with:
+          path: *cache-paths
+          key: ${{ steps.race-cache.outputs.cache-primary-key }}
+  go-storage:
+    needs: tag-ci
+    if: *run-tests
+    runs-on: ubuntu-latest
+    outputs: *partition
+    services: *services
+    env:
+      SUITE: storage-shard
+    steps: *race-steps
+  go-postgres:
+    needs: tag-ci
+    if: *run-tests
+    runs-on: ubuntu-latest
+    services: *services
+    env:
+      SUITE: postgres
+    steps: *race-steps
   go-static:
+    needs: tag-ci
+    if: *run-tests
+    outputs:
+      amd64: ${{ steps.servers.outputs.amd64 }}
+      arm64: ${{ steps.servers.outputs.arm64 }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
+          cache-dependency-path: |
+            go.mod
+            go.sum
       - name: Install schema validators
         run: python3 -m pip install -r scripts/requirements-dev.txt
       - name: Validate scripts, Go without race, schemas, protocol and OpenAPI
-        run: |
-          sh scripts/validate.sh
-          python3 scripts/test_go_test_summary.py
+        run: sh scripts/validate.sh
       - name: Build server
         run: CGO_ENABLED=0 go build -o /tmp/viorka-server ./cmd/server
-  go-postgres:
-    runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:16
-        env:
-          POSTGRES_USER: viorka
-          POSTGRES_PASSWORD: viorka_test
-          POSTGRES_DB: viorka_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U viorka -d viorka_test"
-          --health-interval 5s
-          --health-timeout 5s
-          --health-retries 10
-    env:
-      VIORKA_TEST_POSTGRES: postgresql://viorka:viorka_test@127.0.0.1:5432/viorka_test?sslmode=disable
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-go@v7
-        with:
-          go-version-file: go.mod
-          cache: true
-      - name: PostgreSQL repository contracts
-        env:
-          VIORKA_TEST_POSTGRES_TEMPLATE: "1"
-        run: scripts/run_go_tests.sh postgres
-      - name: Upload Go test diagnostics
-        if: always()
+      - name: Build and verify Linux binaries for this tag
+        id: servers
+        if: github.ref_type == 'tag'
+        run: bash scripts/build_release_servers.sh
+      - name: Save verified Linux binaries for this run
+        if: github.ref_type == 'tag'
         uses: actions/upload-artifact@v4
         with:
-          name: go-postgres-diagnostics
-          path: artifacts/go-tests/postgres/
-          retention-days: 14
+          name: viorka-servers-${{ github.sha }}
+          path: ${{ runner.temp }}/viorka-servers/
           if-no-files-found: error
+          overwrite: true
+          compression-level: 1
+          retention-days: 14
   go:
-    if: always()
-    needs: [go-general, go-postgres, go-static]
-    runs-on: ubuntu-latest
+    if: &run-gate always() && needs.tag-ci.outputs.verified != github.sha
+    needs: [tag-ci, go-general, go-storage, go-postgres, go-static]
+    runs-on: ubuntu-slim
     steps:
       - name: Require all Go jobs to succeed
+        shell: bash
         env:
           GENERAL: ${{ needs.go-general.result }}
+          STORAGE: ${{ needs.go-storage.result }}
+          GROUP_A: ${{ needs.go-general.outputs.partition }}
+          GROUP_B: ${{ needs.go-storage.outputs.partition }}
           POSTGRES: ${{ needs.go-postgres.result }}
           STATIC: ${{ needs.go-static.result }}
         run: |
           set -euo pipefail
           test "$GENERAL" = success
+          test "$STORAGE" = success
+          [[ $GROUP_A =~ ^general-shard:[a-f0-9]{64}$ ]] || exit 1
+          test "$GROUP_B" = "storage-shard:${GROUP_A#*:}"
           test "$POSTGRES" = success
           test "$STATIC" = success
   web:
+    needs: tag-ci
+    if: *run-tests
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: web
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -159,13 +207,12 @@ jobs:
           overwrite: true
           retention-days: 14
   windows-installer:
+    needs: tag-ci
+    if: *run-tests
     runs-on: windows-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
+      - *checkout
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -176,14 +223,15 @@ jobs:
         shell: pwsh
         run: ./web/scripts/test-install-command.ps1
   gate:
-    if: always()
-    needs: [go, web, windows-installer]
-    runs-on: ubuntu-latest
+    if: *run-gate
+    needs: [tag-ci, go, web, windows-installer]
+    runs-on: ubuntu-slim
     outputs:
       tested-sha: ${{ steps.require.outputs.tested-sha }}
     steps:
       - id: require
         name: Require every suite to succeed before exporting the commit
+        shell: bash
         env:
           GO: ${{ needs.go.result }}
           WEB: ${{ needs.web.result }}

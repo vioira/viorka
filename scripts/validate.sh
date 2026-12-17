@@ -4,13 +4,22 @@ cd "$(dirname "$0")/.."
 python3 scripts/release.py --check-version
 python3 scripts/test_release.py
 python3 scripts/test_release_workflow.py
-python3 scripts/test_publish_release.py
+python3 scripts/test_go_test_summary.py
+bash -n scripts/run_go_tests.sh
+bash -n scripts/build_release_servers.sh
 unformatted=$(gofmt -l .)
 if [ -n "$unformatted" ]; then
   echo 'Go files need formatting (gofmt).' >&2
   exit 1
 fi
-go test ./...
+# The publisher suite works entirely in temporary repositories. Overlap its
+# offline CLI simulations with Go tests and always collect both results.
+python3 scripts/test_publish_release.py &
+publisher=$!
+go_status=0
+go test ./... || go_status=$?
+wait "$publisher"
+if [ "$go_status" -ne 0 ]; then exit "$go_status"; fi
 go vet ./...
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

@@ -7,6 +7,9 @@ permissions:
 jobs:
   ci:
     if: github.event.deleted == false
+    permissions:
+      contents: read
+      actions: read
     uses: ./.github/workflows/ci.yml
   release:
     needs: ci
@@ -34,30 +37,35 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 scripts/publish_release.py plan
-      - uses: actions/setup-go@v7
-        if: steps.plan.outputs.build == 'true'
-        with:
-          go-version-file: go.mod
-          cache: true
       - name: Retrieve the tested Web build from this run
         if: steps.plan.outputs.build == 'true'
         uses: actions/download-artifact@v4
         with:
           name: viorka-web-${{ github.sha }}
           path: web/dist/
-      - name: Build and verify release assets
+      - name: Retrieve both verified server binaries from this run
         if: steps.plan.outputs.build == 'true'
+        uses: actions/download-artifact@v4
+        with:
+          name: viorka-servers-${{ github.sha }}
+          path: ${{ runner.temp }}/viorka-servers/
+      - name: Verify and package release assets
+        if: steps.plan.outputs.build == 'true'
+        env:
+          AMD64: ${{ needs.ci.outputs.amd64 }}
+          ARM64: ${{ needs.ci.outputs.arm64 }}
         run: |
           set -euo pipefail
           test -s web/dist/index.html
           mkdir -p dist
           for arch in amd64 arm64; do
-            asset="dist/viorka-server-linux-$arch"
-            CGO_ENABLED=0 GOOS=linux GOARCH="$arch" go build -trimpath -o "$asset" ./cmd/server
-            metadata=$(go version -m "$asset")
-            grep -Fq "GOARCH=$arch" <<< "$metadata"
-            grep -Fq 'GOOS=linux' <<< "$metadata"
-            grep -Fq 'CGO_ENABLED=0' <<< "$metadata"
+            asset="viorka-server-linux-$arch"
+            src="$RUNNER_TEMP/viorka-servers/$asset"
+            expected=$AMD64
+            if [[ $arch == arm64 ]]; then expected=$ARM64; fi
+            [[ -f "$src" && -s "$src" && ! -L "$src" && $expected =~ ^[a-f0-9]{64}$ ]] || exit 1
+            install -m 0755 "$src" "dist/$asset"
+            printf '%s  %s\n' "$expected" "dist/$asset" | sha256sum -c -
           done
           tar -czf dist/viorka-web.tar.gz -C web/dist .
           tar -xOf dist/viorka-web.tar.gz ./index.html | cmp - web/dist/index.html
