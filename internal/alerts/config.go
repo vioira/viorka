@@ -250,7 +250,7 @@ func (c Config) Validate() error {
 func Defaults() Config {
 	return Config{
 		Revision: 1, Timezone: "UTC", Channels: []Channel{},
-		Rules:     []Rule{{ID: Builtin, Name: "节点离线", Metric: "offline", Mode: "duration", WindowMinutes: 5, Enabled: true, Template: OfflineTemplate, Nodes: []string{}, Channels: []string{}}},
+		Rules:     []Rule{{ID: Builtin, Name: "节点离线", Metric: "offline", Mode: "duration", WindowMinutes: 5, Enabled: true, Recovery: true, Template: OfflineTemplate, Nodes: []string{}, Channels: []string{}}},
 		Templates: []Template{dutyNotice(), offlineNotice()},
 	}
 }

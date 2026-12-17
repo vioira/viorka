@@ -172,6 +172,11 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 		(e.name IN ('sing-box','xray') AND n.outbound_ip_mode_capable!=?)))`, node, profile, engineCapable, outboundIPMode).Scan(&enginesChanged); err != nil {
 		return err
 	}
+	// Finish the outage in this transaction before the hello clears its timers.
+	changed, err := s.recoverOfflineRules(ctx, tx, node, time.Now())
+	if err != nil {
+		return err
+	}
 	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_profile=?,engine_download_proxy_capable=?,engine_musl=?,relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,outbound_ip_mode_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
  origin_migration=CASE WHEN origin_migration='' THEN '' WHEN ?=0 THEN 'upgrade_required'
  WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, profile, engineCapable && slices.Contains(h.Capabilities, v1.EngineDownloadProxyCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, canUpdate, canUpdate && slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability), engineCapable, outboundIPMode, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
@@ -203,10 +208,6 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	if _, err = tx.ExecContext(ctx, `UPDATE certificate_deployments SET state=CASE WHEN state='restore_pending' THEN state ELSE 'unknown' END,staged_version=0,next_retry_at='',attempts=0,updated_at=? WHERE node_id=? AND active_task_id=''`, now(), node); err != nil {
 		return err
 	}
-	changed, err := s.recoverOfflineRules(ctx, tx, node, time.Now())
-	if err != nil {
-		return err
-	}
 	changes := []realtime.Change{{Kind: "node", NodeID: node}}
 	blocksChanged, err := updateEngineBlocks(ctx, tx, node)
 	if err != nil {
@@ -233,22 +234,15 @@ func (s *Store) Heartbeat(ctx context.Context, node string) error {
 	return nil
 }
 
-// AgentStopped records an intentional shutdown without raising a network outage alert.
+// AgentStopped also covers VPS shutdown. The stop frame bypasses the heartbeat
+// timeout, but the normal offline window still applies.
 func (s *Store) AgentStopped(ctx context.Context, node string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET state='offline',outage_since=NULL,offline_alert_since=NULL WHERE id=?
-        AND (state='online' OR (state='offline' AND (offline_alert_since IS NOT NULL OR outage_since IS NOT NULL)))`, node)
-	if err != nil {
-		return err
-	}
-	count, err := result.RowsAffected()
-	if err == nil && count != 0 {
-		s.events.Publish(realtime.Change{Kind: "node", NodeID: node})
-	}
-	return err
+	return s.Offline(ctx, node)
 }
 
 func (s *Store) Offline(ctx context.Context, node string) error {
-	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET state='offline',outage_since=?,offline_alert_since=CASE WHEN (SELECT offline_alert_minutes FROM system_settings WHERE id=1)>0 THEN ? END WHERE id=? AND state='online'`, now(), now(), node)
+	since := now()
+	result, err := s.db.ExecContext(ctx, `UPDATE nodes SET state='offline',outage_since=?,offline_alert_since=CASE WHEN (SELECT offline_alert_minutes FROM system_settings WHERE id=1)>0 THEN ? END WHERE id=? AND state='online'`, since, since, node)
 	if err != nil {
 		return err
 	}

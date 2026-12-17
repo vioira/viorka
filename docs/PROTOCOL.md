@@ -47,7 +47,7 @@ Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均
 - **帧大小限制**：默认文本帧上限 **64 KiB**；仅当活跃连接存在正在执行的 `engine.recover` 任务且 `correlation_id` 匹配其 `task.result` 时，放宽至 **128 KiB**（`MaxEngineRecoveryReplyBytes`）。
 - **并发与队列**：单 reader goroutine（入站缓冲 8 条，溢出即断开）+ 主循环单 writer（5 秒写超时）；入站限流 **120 条/分钟**（已激活会话的 `node.metrics.v3` 帧使用遥测入口配额）。
 - **握手与心跳**：连接建立后 10 秒内必须发送 `system.hello`。服务端校验版本与能力（最多 48 项）后回复 `system.hello_ack`（`heartbeat_seconds: 30`）。主循环每秒检测超时（对照 `system_settings.heartbeat_timeout_seconds`，默认 60 秒）。
-- **优雅停机关闭码**：Agent 收到停止信号时发送关闭码 `4001`，Panel 标记节点离线但不触发节点异常离线告警。
+- **优雅停机关闭码**：Agent 收到停止信号时发送关闭码 `4001`。Panel 立即标记节点离线并开始计时，持续离线达到规则阈值后才触发告警。
 
 ### Wire 消息类型
 

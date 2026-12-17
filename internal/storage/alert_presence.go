@@ -65,11 +65,7 @@ func (s *Store) offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) 
 		rows.Close()
 		remaining -= len(items)
 		for _, n := range items {
-			start, e := time.Parse(time.RFC3339Nano, n.since)
-			if e != nil {
-				return false, e
-			}
-			sent, e := applyAlert(ctx, tx, cfg.Config, n.id, n.name, alerts.Decision{Rule: r, At: now, High: true, Value: now.Sub(start).Minutes()}, now)
+			sent, e := applyOfflineRule(ctx, tx, cfg.Config, r, n.id, n.name, n.since, now)
 			if e != nil {
 				return false, e
 			}
@@ -78,6 +74,19 @@ func (s *Store) offlineRulesDue(ctx context.Context, tx *sql.Tx, now time.Time) 
 	}
 	return changed, nil
 }
+
+func applyOfflineRule(ctx context.Context, tx *sql.Tx, cfg alerts.Config, r alerts.Rule, node, name, since string, now time.Time) (bool, error) {
+	start, err := time.Parse(time.RFC3339Nano, since)
+	if err != nil {
+		return false, err
+	}
+	elapsed := now.Sub(start)
+	if elapsed < time.Duration(r.WindowMinutes)*time.Minute {
+		return false, nil
+	}
+	return applyAlert(ctx, tx, cfg, node, name, alerts.Decision{Rule: r, At: now, High: true, Value: elapsed.Minutes()}, now)
+}
+
 func (s *Store) recoverOfflineRules(ctx context.Context, tx *sql.Tx, node string, now time.Time) (bool, error) {
 	cfg, e := s.cachedAlertConfig(ctx, tx)
 	if e != nil {
@@ -93,13 +102,32 @@ func (s *Store) recoverOfflineRules(ctx context.Context, tx *sql.Tx, node string
 			continue
 		}
 		var name string
+		var since sql.NullString
 		var last int64
-		e := tx.QueryRowContext(ctx, "SELECT n.name,s.evaluated_ms FROM alert_states s JOIN nodes n ON n.id=s.node_id WHERE s.rule_id=? AND s.node_id=? AND s.started_ms>0", r.ID, node).Scan(&name, &last)
+		e := tx.QueryRowContext(ctx, `SELECT n.name,`+offlineSinceColumn(r)+`,coalesce(s.evaluated_ms,0) FROM nodes n
+			LEFT JOIN alert_states s ON s.node_id=n.id AND s.rule_id=? AND s.started_ms>0
+			WHERE n.id=? AND n.state='offline'`, r.ID, node).Scan(&name, &since, &last)
 		if e == sql.ErrNoRows {
 			continue
 		}
 		if e != nil {
 			return false, e
+		}
+		// A hello can beat the next expiry tick. Catch up only the first
+		// trigger, never a repeat for an incident that is already ending.
+		if last == 0 {
+			if !since.Valid {
+				continue
+			}
+			sent, err := applyOfflineRule(ctx, tx, cfg.Config, r, node, name, since.String, now)
+			if err != nil {
+				return false, err
+			}
+			if !sent {
+				continue
+			}
+			changed = true
+			last = now.UnixMilli()
 		}
 		sample := now
 		if sample.UnixMilli() <= last {

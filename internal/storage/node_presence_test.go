@@ -92,12 +92,12 @@ func TestOfflineWindowAndRecovery(t *testing.T) {
 	if err := s.ExpireOffline(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	check("online", 1)
+	check("online", 2)
 	if _, err := s.db.Exec(`UPDATE system_settings SET offline_alert_minutes=0`); err != nil {
 		t.Fatal(err)
 	}
 	expire(time.Hour)
-	check("offline", 1)
+	check("offline", 2)
 }
 
 func TestOfflineAlertPolicyChanges(t *testing.T) {
@@ -148,6 +148,8 @@ func TestOfflineAlertPolicyChanges(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// An explicit opt-out must survive saving the rule and changing its window.
+	v.Config.Rules[0].Recovery = false
 	v.Config.Rules = append(v.Config.Rules, alerts.Rule{
 		ID: "custom", Name: "长时间离线", Enabled: true, Metric: "offline", Mode: "duration", WindowMinutes: 60,
 		Template: alerts.OfflineTemplate, Nodes: []string{}, Channels: []string{},
@@ -175,12 +177,122 @@ func TestOfflineAlertPolicyChanges(t *testing.T) {
 	checkStatus(alerts.Builtin, "skipped")
 	checkStatus("custom", "waiting")
 	reconnect()
-	tick(21*time.Minute, 1) // A late graceful close cancels the pending outage.
+	tick(21*time.Minute, 1) // A late stop frame must preserve the original outage.
 	checkStatus(alerts.Builtin, "waiting")
 	if err := s.AgentStopped(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
-	tick(time.Hour, 1)
-	checkStatus(alerts.Builtin, "skipped")
-	checkStatus("custom", "skipped")
+	tick(26*time.Minute-time.Second, 1)
+	tick(26*time.Minute, 2)
+	checkStatus(alerts.Builtin, "high")
+	checkStatus("custom", "waiting")
+	tick(81*time.Minute, 3)
+	checkStatus("custom", "high")
+}
+
+func TestOfflineShutdownAndRecovery(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	if err := s.InitSettings(ctx, "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	metricNode(t, s, "vps")
+	view, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := view.Config
+	if len(cfg.Rules) != 1 || cfg.Rules[0].ID != alerts.Builtin || !cfg.Rules[0].Recovery {
+		t.Fatalf("expected default offline rule with recovery enabled, got %+v", cfg.Rules)
+	}
+	cfg.Timezone = "Asia/Shanghai"
+	cfg.Channels = []alerts.Channel{{ID: "bark", Name: "Bark", Kind: "bark", Target: "https://api.day.app"}}
+	cfg.Rules[0].Channels = []string{"bark"}
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: cfg, Secrets: map[string]string{"bark": "test-key"}}); err != nil {
+		t.Fatal(err)
+	}
+	online := func() {
+		t.Helper()
+		if err := s.Online(ctx, "vps", v1.Hello{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(kinds ...string) {
+		t.Helper()
+		items, err := s.Notifications(ctx, "admin")
+		if err != nil || len(items) != len(kinds) {
+			t.Fatalf("inbox: got %v, want %v: %v", items, kinds, err)
+		}
+		for i, kind := range kinds {
+			if items[i].EventKind != kind || items[i].NodeID != "vps" {
+				t.Fatalf("notification %d: got %+v, want %s for vps", i, items[i], kind)
+			}
+		}
+		v, err := s.AlertSettings(ctx)
+		if err != nil || v.Queues["bark"].Pending != len(kinds) {
+			t.Fatalf("Bark queue: got %+v, want %d messages: %v", v.Queues, len(kinds), err)
+		}
+	}
+	online()
+	if err := s.AgentStopped(ctx, "vps"); err != nil {
+		t.Fatal(err)
+	}
+	online() // A short restart is silent in both directions.
+	check()
+	if err := s.AgentStopped(ctx, "vps"); err != nil {
+		t.Fatal(err)
+	}
+	stopped := time.Now()
+	if err := s.ExpireOffline(ctx, stopped.Add(4*time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	for _, delay := range []time.Duration{5 * time.Minute, 10 * time.Minute} {
+		if err := s.ExpireOffline(ctx, stopped.Add(delay)); err != nil {
+			t.Fatal(err)
+		}
+		check("trigger")
+	}
+	online()
+	online()
+	check("recovery", "trigger")
+}
+
+func TestOfflineReconnectBeforeNextTick(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	if err := s.InitSettings(ctx, "https://example.com"); err != nil {
+		t.Fatal(err)
+	}
+	view, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := view.Config
+	silent := cfg.Rules[0]
+	silent.ID = "maintenance"
+	cfg.Rules = append(cfg.Rules, silent)
+	cfg.Silences = []alerts.Silence{{
+		ID: "planned", Name: "维护", RuleID: silent.ID, Recurrence: "once",
+		StartsAt: time.Now().Add(-time.Hour), EndsAt: time.Now().Add(time.Hour),
+	}}
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: cfg}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now().Add(-5 * time.Minute)
+	if _, err := s.db.Exec("INSERT INTO nodes(id,name,kind,state,created_at) VALUES('vps','vps','vps','online',?)", at(start)); err != nil {
+		t.Fatal(err)
+	}
+	// The heartbeat timed out five minutes ago, but no tick has evaluated
+	// the completed window yet. Only the unsilenced rule should fire.
+	if err := s.ExpireOffline(ctx, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Online(ctx, "vps", v1.Hello{}); err != nil {
+		t.Fatal(err)
+	}
+	items, err := s.Notifications(ctx, "admin")
+	if err != nil || len(items) != 2 || items[0].EventKind != "recovery" || items[1].EventKind != "trigger" {
+		t.Fatalf("missed completed window: %+v %v", items, err)
+	}
 }

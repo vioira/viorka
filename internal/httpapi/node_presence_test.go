@@ -71,5 +71,18 @@ func TestNodePresenceAfterPeerClose(t *testing.T) {
 		if err != nil || len(items) != 0 {
 			t.Fatalf("unexpected outage notification: %v %v", items, err)
 		}
+		// A stop frame starts the window immediately. A plain close still
+		// needs a heartbeat timeout before its window can start.
+		if err := f.store.ExpireOffline(t.Context(), time.Now().Add(5*time.Minute)); err != nil {
+			t.Fatal(err)
+		}
+		items, err = f.store.Notifications(t.Context(), f.session.User.ID)
+		want := 0
+		if tc.code == 4001 {
+			want = 1
+		}
+		if err != nil || len(items) != want {
+			t.Fatalf("close %d after five minutes: got %d notifications, want %d: %v", tc.code, len(items), want, err)
+		}
 	}
 }

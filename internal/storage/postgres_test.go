@@ -166,6 +166,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"last_admin", TestConcurrentLastAdminProtection},
 		{"offline_notifications", TestOfflineNotificationPreference},
 		{"offline_alert_policy", TestOfflineAlertPolicyChanges},
+		{"offline_shutdown", TestOfflineShutdownAndRecovery},
+		{"offline_reconnect", TestOfflineReconnectBeforeNextTick},
 		{"notification_rules", TestAlertIncidentAndOutbox},
 		{"notification_delivery", TestAlertDeliveryRetriesAreIndependent},
 		{"notification_queue", TestAlertQueueSummaryAndReviewedCancellations},
