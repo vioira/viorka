@@ -35,6 +35,7 @@ export function ServiceStatus({ value }: { value: string }) {
 
 export default function ServiceInspectorDrawer({
   service,
+  refreshingServiceId,
   tab,
   onTabChange,
   session,
@@ -47,10 +48,10 @@ export default function ServiceInspectorDrawer({
   onManageNodeEngine,
   onAddRelay,
   onPublishRelay,
-  onGrantsChanged,
   returnFocus,
 }: {
   service: ServiceRow | null;
+  refreshingServiceId: string | null;
   tab: 'overview' | 'grants';
   onTabChange: (tab: 'overview' | 'grants') => void;
   session: Session;
@@ -63,11 +64,14 @@ export default function ServiceInspectorDrawer({
   onManageNodeEngine: (row: ServiceRow) => void;
   onAddRelay: (row: ServiceRow) => void;
   onPublishRelay: (route: RelaySummary) => void;
-  onGrantsChanged: () => void;
   returnFocus: () => void;
 }) {
   const row = useDrawerItem(service);
   const isAdmin = session.user.role === 'admin';
+  const canViewGrants = isAdmin && row?.engine.name !== 'realm';
+  // Grant writes invalidate the live list. Keep only the same inspector visible
+  // while the replacement arrives, with its actions locked to live data.
+  const refreshingGrants = canViewGrants && tab === 'grants' && row?.id === refreshingServiceId;
   const canConnect = Boolean(
     row &&
       row.engine.name !== 'realm' &&
@@ -92,11 +96,12 @@ export default function ServiceInspectorDrawer({
 
   return (
     <Drawer
-      open={service !== null}
+      open={service !== null || refreshingGrants}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
     >
+      {/* At the overlay level, portal order places the drawer between its own and the next backdrop. */}
       <DrawerContent
         title={row?.name ?? '服务详情'}
         description={
@@ -104,7 +109,7 @@ export default function ServiceInspectorDrawer({
             ? `${row.node.name}，${row.engine.name}${row.engine.version ? ` ${formatSoftwareVersion(row.engine.version)}` : ''}`
             : undefined
         }
-        className="[--drawer-size:min(36rem,calc(100vw-var(--space-4)))]"
+        className="[--drawer-size:min(36rem,calc(100vw-var(--space-4)))] z-50!"
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           returnFocus();
@@ -112,7 +117,7 @@ export default function ServiceInspectorDrawer({
         footer={
           row ? (
             <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              {row.engine.name !== 'realm' && row.relay_summary.total > 0 ? (
+              {service && row.engine.name !== 'realm' && row.relay_summary.total > 0 ? (
                 <Link
                   to={`/proxy/relays?filterLanding=${encodeURIComponent(row.id)}`}
                   className="inline-flex items-center gap-1 text-(length:--text-xs) font-medium text-accent hover:underline"
@@ -127,7 +132,7 @@ export default function ServiceInspectorDrawer({
                 <Button type="button" variant="secondary" onClick={onClose}>
                   关闭
                 </Button>
-                <Button type="button" onClick={() => onManageNodeEngine(row)}>
+                <Button type="button" disabled={!service} onClick={() => onManageNodeEngine(row)}>
                   前往节点引擎管理
                   <ArrowUpRight size={16} strokeWidth={1.75} aria-hidden="true" />
                 </Button>
@@ -137,8 +142,8 @@ export default function ServiceInspectorDrawer({
         }
       >
         {row && (
-          <div className="space-y-6">
-            {isAdmin && row.engine.name !== 'realm' && (
+          <div className="space-y-6" inert={!service} aria-busy={refreshingGrants}>
+            {canViewGrants && (
               <SegmentedControl
                 label="服务详情视角"
                 value={tab}
@@ -150,13 +155,8 @@ export default function ServiceInspectorDrawer({
               />
             )}
 
-            {tab === 'grants' && isAdmin ? (
-              <ServiceGrantsPanel
-                key={row.id}
-                row={row}
-                session={session}
-                onChanged={onGrantsChanged}
-              />
+            {tab === 'grants' && canViewGrants ? (
+              <ServiceGrantsPanel key={row.id} row={row} session={session} live={!!service} />
             ) : (
               <>
                 <div className="flex flex-wrap items-center justify-between gap-3 border-b-[1px] border-border-subtle pb-4">

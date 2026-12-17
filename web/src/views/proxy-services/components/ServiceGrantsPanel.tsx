@@ -1,6 +1,6 @@
 import { KeyRound, Plus, UserPlus, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { Link } from 'react-router';
+import { Link, useNavigation } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   addMemberGrant,
@@ -39,16 +39,19 @@ type ConfirmAction =
 export default function ServiceGrantsPanel({
   row,
   session,
-  onChanged,
+  live,
 }: {
   row: ServiceRow;
   session: Session;
-  onChanged: () => void;
+  live: boolean;
 }) {
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
+  const navigation = useNavigation();
   const [data, setData] = useState<ServiceGrants | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadFailed, setLoadFailed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const locked = !live || loading || loadFailed || busy || navigation.state !== 'idle';
   const [confirm, setConfirm] = useState<ConfirmAction | null>(null);
 
   const [addOpen, setAddOpen] = useState(false);
@@ -70,17 +73,23 @@ export default function ServiceGrantsPanel({
   const restartImpact = '认证名单变更会合批应用并重启，同一 sing-box 实例上的现有连接会断开。';
 
   const abortRef = useRef<AbortController | null>(null);
+  const linkRequest = useRef<AbortController | null>(null);
 
   const loadGrants = useCallback(async () => {
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     setLoading(true);
+    dismiss(`service-grants-${row.id}`);
     try {
       const result = await listProxyServiceGrants(row.engine.id, row.service.id, controller.signal);
-      if (!controller.signal.aborted) setData(result);
+      if (!controller.signal.aborted) {
+        setData(result);
+        setLoadFailed(false);
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
+        setLoadFailed(true);
         toast({
           id: `service-grants-${row.id}`,
           type: 'error',
@@ -91,7 +100,7 @@ export default function ServiceGrantsPanel({
     } finally {
       if (!controller.signal.aborted) setLoading(false);
     }
-  }, [row.engine.id, row.service.id, row.id, toast]);
+  }, [row.engine.id, row.service.id, row.id, toast, dismiss]);
 
   useEffect(() => {
     void loadGrants();
@@ -120,7 +129,6 @@ export default function ServiceGrantsPanel({
       });
       setAddOpen(false);
       await loadGrants();
-      onChanged();
     } catch (error) {
       toast({
         id: `service-grant-add-${member.id}`,
@@ -161,7 +169,6 @@ export default function ServiceGrantsPanel({
       }
       setConfirm(null);
       await loadGrants();
-      onChanged();
     } catch (error) {
       toast({
         id: 'service-grant-action-error',
@@ -198,7 +205,7 @@ export default function ServiceGrantsPanel({
         <div className="flex flex-wrap items-center gap-2">
           {session.user.role === 'admin' && (
             <Link
-              className="text-(length:--text-xs) text-accent-strong hover:underline focus-visible:underline"
+              className="text-(length:--text-xs) text-(--accent-strong) hover:underline focus-visible:underline"
               to={`/nodes/${encodeURIComponent(row.node.id)}?tab=health#meter-health`}
             >
               查看节点计量
@@ -208,11 +215,11 @@ export default function ServiceGrantsPanel({
             label="刷新服务授权"
             size="sm"
             loading={loading}
-            disabled={loading}
+            disabled={loading || busy || !live}
             onClick={() => void loadGrants()}
           />
           {data?.shared_users_capable && (
-            <Button type="button" size="sm" onClick={openAddDialog}>
+            <Button type="button" size="sm" disabled={locked} onClick={openAddDialog}>
               <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
               为用户开通
             </Button>
@@ -247,7 +254,7 @@ export default function ServiceGrantsPanel({
                   <div className="flex min-w-0 flex-wrap items-center gap-2">
                     <Link
                       to={`/subscriptions/members/${encodeURIComponent(item.user_id)}`}
-                      className="truncate text-(length:--text-sm) font-medium text-accent hover:underline"
+                      className="truncate text-(length:--text-sm) font-medium text-(--accent-strong) hover:underline"
                     >
                       {item.username}
                     </Link>
@@ -290,7 +297,7 @@ export default function ServiceGrantsPanel({
                   </p>
                 )}
 
-                <div className="flex flex-wrap items-center gap-1.5">
+                <div className="grid grid-cols-2 gap-2">
                   {item.shared_users &&
                     item.status === 'available' &&
                     !item.disabled &&
@@ -298,7 +305,8 @@ export default function ServiceGrantsPanel({
                       <GrantConnectionActions
                         key={item.grant_version}
                         name={`${item.username} / ${row.name}`}
-                        disabled={busy || loading}
+                        disabled={locked || addOpen || !!confirm}
+                        requestRef={linkRequest}
                         loadLink={(signal) =>
                           getMemberGrantLink(
                             session,
@@ -315,7 +323,7 @@ export default function ServiceGrantsPanel({
                       type="button"
                       size="sm"
                       variant="secondary"
-                      disabled={busy}
+                      disabled={locked}
                       onClick={() => setConfirm({ kind: 'rotate', user: item })}
                     >
                       <KeyRound size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -327,7 +335,7 @@ export default function ServiceGrantsPanel({
                       type="button"
                       size="sm"
                       variant="ghost"
-                      disabled={busy}
+                      disabled={locked}
                       onClick={() => setConfirm({ kind: 'revoke', user: item })}
                     >
                       <X size={13} strokeWidth={1.75} aria-hidden="true" />

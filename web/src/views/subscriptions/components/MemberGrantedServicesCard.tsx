@@ -1,4 +1,5 @@
 import { ArrowDown, ArrowUp, ArrowUpToLine, KeyRound, Plus, Trash2 } from 'lucide-react';
+import { useRef } from 'react';
 import type { Session } from '@/api/auth';
 import { getMemberGrantLink, type MemberDetail, type MemberGrantView } from '@/api/members';
 import { Badge } from '@/components/arc/badge/badge';
@@ -53,6 +54,7 @@ export default function MemberGrantedServicesCard({
   onUnlinkGrant,
 }: MemberGrantedServicesCardProps) {
   const sub = member.subscription;
+  const linkRequest = useRef<AbortController | null>(null);
 
   if (!sub) {
     return (
@@ -256,7 +258,7 @@ export default function MemberGrantedServicesCard({
                           key={svc.grant_version}
                           name={`${member.username} / ${serviceName}`}
                           disabled={busy}
-                          copyLabel="复制链接"
+                          requestRef={linkRequest}
                           qrLabel="查看二维码"
                           qrVariant="secondary"
                           buttonClassName="min-h-10 flex-1 min-w-fit sm:min-h-(--control-height-sm) sm:flex-none"

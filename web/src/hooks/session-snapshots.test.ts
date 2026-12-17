@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { BrowserSocket } from '@/api/browser-socket';
 import { apiRequest, installApiTransport } from '@/api/client';
-import type { MemberList } from '@/api/members';
+import { getMemberGrantLink, type MemberList } from '@/api/members';
 import type { Overview, OverviewTraffic } from '@/api/overview';
 import type { ProtocolPreset } from '@/api/protocol-presets';
 import type { listProxyServices } from '@/api/proxy-services';
@@ -83,6 +83,51 @@ it('preserves session snapshots during a read-only alert sampling check', () => 
   s.afterWrite('/settings/notifications/sampling');
   expect(visible(s)).toEqual(before);
   expect(s.nodes.list()).toBeDefined();
+});
+
+it('keeps the live service and member views mounted when exporting a grant link', async () => {
+  vi.stubGlobal('location', { origin: 'http://127.0.0.1' });
+  const link = { url: 'vless://test@example.net:443' };
+  vi.stubGlobal('fetch', async () => Response.json(link));
+  const session = {
+    user: { id: 'admin', username: 'admin', role: 'admin' as const },
+    csrf_token: 'csrf',
+    expires_at: '2030-01-01T00:00:00Z',
+  };
+  const s = new SessionSnapshots();
+  const stop = s.listen(new BrowserSocket(session.csrf_token));
+  try {
+    seed(s);
+    const before = visible(s);
+    const version = s.services.version();
+    const result = await getMemberGrantLink(
+      session,
+      'alice',
+      'engine',
+      'service',
+      new AbortController().signal,
+    );
+    expect(result).toEqual(link);
+    expect(s.services.version()).toBe(version);
+    expect(visible(s)).toEqual(before.filter((name) => name !== 'audit'));
+  } finally {
+    stop();
+  }
+});
+
+it.each([
+  '/members/alice/grants',
+  '/members/alice/grants/engine/service/rotate',
+  '/members/alice/grants/engine/connection',
+  '/members/alice/grants/engine/connections',
+  '/members/alice/grants/engine/preview',
+])('still invalidates service and member views for a grant change at %s', (path) => {
+  const s = new SessionSnapshots();
+  seed(s);
+  s.afterWrite(path);
+  expect(s.services.read('test')).toBeUndefined();
+  expect(s.members.read('test')).toBeUndefined();
+  expect(s.audit.read('test')).toBeUndefined();
 });
 
 it('evicts older keys across every console summary when navigating many filters', () => {

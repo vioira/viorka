@@ -34,6 +34,9 @@ export function useSnapshot<T, S>(cache: DisplayCache<T, S>, key: string | null)
   return {
     data: match?.data ?? scope.seed,
     current: match?.version === version ? match.source : undefined,
+    // A write preserves the current scope. Cached summaries, failed reads and
+    // access resets must never reopen a detail view while it revalidates.
+    invalidatedByWrite: match?.source !== undefined && match.version !== version,
     accept,
     discardSource,
     revoked: cache.denied && version !== admitted,

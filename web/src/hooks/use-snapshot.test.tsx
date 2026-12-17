@@ -200,6 +200,7 @@ it('paints only a display summary, revalidates and preserves it on failure', asy
   expect(list.data?.items[0].config.name).toBe('first');
   expect(JSON.stringify(list.data)).not.toContain('private');
   expect(list.current).toBeUndefined();
+  expect(list.invalidatedByWrite).toBe(false);
   expect(list.loading).toBe(true);
   await act(async () => next.reject(new Error('offline')));
   expect(list.error).toBe('offline');
@@ -207,6 +208,24 @@ it('paints only a display summary, revalidates and preserves it on failure', asy
   transport.mockResolvedValueOnce(response('new'));
   await act(async () => list.refresh());
   expect(list.current?.items[0].config.name).toBe('new');
+});
+
+it('identifies a write refresh only while replacing a live result in the same access scope', async () => {
+  const next = pendingRead();
+  transport.mockResolvedValueOnce(response('original')).mockReturnValueOnce(next.promise);
+  vi.stubGlobal('fetch', async () => Response.json({}));
+  await render(<List />);
+  expect(list.invalidatedByWrite).toBe(false);
+  await act(async () => {
+    await apiRequest('/outbounds/ob', { method: 'PUT' });
+  });
+  expect(list.invalidatedByWrite).toBe(true);
+  expect(list.current).toBeUndefined();
+  expect(list.data?.items[0].config.name).toBe('original');
+  await act(async () => next.reject(new ApiError('denied', 'http', 403)));
+  expect(list.invalidatedByWrite).toBe(false);
+  expect(list.data).toBeUndefined();
+  expect(list.revoked).toBe(true);
 });
 
 it('keeps actions locked through retries after a failed refresh of a live result', async () => {

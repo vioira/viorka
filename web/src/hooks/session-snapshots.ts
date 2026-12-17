@@ -102,7 +102,12 @@ export class SessionSnapshots {
     this.nodes.afterWrite(path);
     this.audit.clear('write');
     // Read-like POSTs may be audited but don't change the returned configuration.
-    if (/\/(preview|parse|connections)$/.test(path) || path.startsWith('/notifications/')) return;
+    if (path.startsWith('/members/')) {
+      // A grant deletion ends with a service ID, which can itself be "connections".
+      if (/^\/members\/[^/]+\/grants\/[^/]+\/[^/]+\/connection$/.test(path)) return;
+    } else if (/\/(preview|parse|connections)$/.test(path) || path.startsWith('/notifications/')) {
+      return;
+    }
     this.overview.clear('write');
     this.traffic.clear('write');
     this.tasks.clear('write');

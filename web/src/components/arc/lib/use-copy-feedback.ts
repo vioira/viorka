@@ -7,9 +7,11 @@ export type CopyFeedbackState = "idle" | "copied" | "error";
 /**
  * Writes text to the clipboard. Uses the async Clipboard API and falls back to a hidden textarea with
  * document.execCommand("copy") when the API is missing or refused (sandboxed or cross-origin iframes, Safari
- * inside embedded previews, insecure contexts). Must be called from a user gesture. Rejects only when both fail.
+ * inside embedded previews, insecure contexts). Call from a user gesture. Aborting prevents a later fallback
+ * but cannot retract a write already sent to the browser.
  */
-export async function writeClipboard(text: string): Promise<void> {
+export async function writeClipboard(text: string, signal?: AbortSignal): Promise<void> {
+  signal?.throwIfAborted();
   try {
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(text);
@@ -18,6 +20,8 @@ export async function writeClipboard(text: string): Promise<void> {
   } catch {
     // Fall through to the legacy path below.
   }
+  // A permission prompt may resolve after the caller closed or changed the selected item.
+  signal?.throwIfAborted();
   const active = document.activeElement as HTMLElement | null;
   const selection = document.getSelection();
   const ranges = selection ? Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index)) : [];
@@ -34,7 +38,10 @@ export async function writeClipboard(text: string): Promise<void> {
   let ok = false;
   try { ok = document.activeElement === area && document.execCommand("copy"); } catch { ok = false; }
   area.remove();
-  if (selection) { selection.removeAllRanges(); ranges.forEach(range => selection.addRange(range)); }
+  if (selection) {
+    selection.removeAllRanges();
+    for (const range of ranges) selection.addRange(range);
+  }
   active?.focus?.({ preventScroll: true });
   if (!ok) throw new Error("Copy failed");
 }
@@ -56,15 +63,17 @@ export function useCopyFeedback(duration = 1900) {
     if (timeout.current) clearTimeout(timeout.current);
   }, []);
 
-  const copy = useCallback(async (value: string, key = "default") => {
+  const copy = useCallback(async (value: string, key = "default", signal?: AbortSignal) => {
     if (timeout.current) clearTimeout(timeout.current);
     setActiveKey(key);
     try {
-      await writeClipboard(value);
+      await writeClipboard(value, signal);
+      if (signal?.aborted) return false;
       setState("copied");
       timeout.current = setTimeout(reset, duration);
       return true;
     } catch {
+      if (signal?.aborted) return false;
       setState("error");
       timeout.current = setTimeout(reset, duration);
       return false;

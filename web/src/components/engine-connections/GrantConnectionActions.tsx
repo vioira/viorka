@@ -1,5 +1,6 @@
 import { Copy, QrCode } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useIsPresent } from 'motion/react';
+import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
 import { Button, type ButtonVariant } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
@@ -11,8 +12,8 @@ import QRCode from '@/components/lazy-qr-code';
 export interface GrantConnectionActionsProps {
   name: string;
   disabled?: boolean;
+  requestRef: RefObject<AbortController | null>;
   loadLink: (signal: AbortSignal) => Promise<{ url: string }>;
-  copyLabel?: string;
   qrLabel?: string;
   qrVariant?: ButtonVariant;
   buttonClassName?: string;
@@ -21,55 +22,72 @@ export interface GrantConnectionActionsProps {
 export default function GrantConnectionActions({
   name,
   disabled,
+  requestRef,
   loadLink,
-  copyLabel = '复制连接链接',
   qrLabel = '查看二维码',
   qrVariant = 'ghost',
-  buttonClassName,
+  buttonClassName = '',
 }: GrantConnectionActionsProps) {
   const { copy } = useCopyFeedback();
-  const { toast } = useToastStack();
-  const [url, setUrl] = useState('');
+  const { toast, dismiss } = useToastStack();
+  const present = useIsPresent();
+  const [link, setLink] = useState<{ url: string; controller: AbortController } | null>(null);
   const [pending, setPending] = useState<'copy' | 'qr' | null>(null);
   const active = useRef<AbortController | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
-  useEffect(() => () => active.current?.abort(), []);
+  // A closing drawer stays mounted for its exit animation.
+  useLayoutEffect(() => {
+    if (!present || disabled) setLink(null);
+    return () => active.current?.abort();
+  }, [present, disabled]);
+  useLayoutEffect(() => () => link?.controller.abort(), [link]);
 
   async function reveal(action: 'copy' | 'qr', button: HTMLButtonElement) {
-    if (active.current) return;
+    if (active.current || !present || disabled) return;
+    // Only the latest row in this list may copy credentials or open a dialog.
+    requestRef.current?.abort();
     const controller = new AbortController();
+    requestRef.current = controller;
     active.current = controller;
     trigger.current = button;
+    dismiss('grant-link-read');
+    dismiss('grant-link-copy');
     setPending(action);
+    // A clipboard permission prompt may still be pending when the user switches back.
+    const release = () => {
+      if (active.current !== controller) return;
+      if (requestRef.current === controller) requestRef.current = null;
+      active.current = null;
+      setPending(null);
+    };
+    controller.signal.addEventListener('abort', release, { once: true });
     try {
-      const link = await loadLink(controller.signal);
+      const { url } = await loadLink(controller.signal);
       if (controller.signal.aborted) return;
       if (action === 'qr') {
-        setUrl(link.url);
+        setLink({ url, controller });
       } else {
-        const copied = await copy(link.url);
+        const copied = await copy(url, undefined, controller.signal);
         if (controller.signal.aborted) return;
         toast({
           id: 'grant-link-copy',
           type: copied ? 'success' : 'error',
-          title: copied ? '已复制连接链接' : '复制失败，请手动复制连接链接',
+          title: copied ? '已复制代理链接' : '复制失败，请手动复制代理链接',
         });
-        if (!copied) setUrl(link.url);
+        if (!copied) setLink({ url, controller });
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         toast({
           id: 'grant-link-read',
           type: 'error',
-          title: '未能读取连接链接',
+          title: '未能读取代理链接',
           description: error instanceof Error ? error.message : '请刷新服务状态后重试。',
         });
       }
     } finally {
-      if (!controller.signal.aborted) {
-        active.current = null;
-        setPending(null);
-      }
+      controller.signal.removeEventListener('abort', release);
+      release();
     }
   }
 
@@ -79,21 +97,23 @@ export default function GrantConnectionActions({
         type="button"
         variant="secondary"
         size="sm"
-        className={buttonClassName}
-        disabled={disabled || !!pending}
+        className={`border-text-muted! ${buttonClassName}`}
+        disabled={disabled || pending === 'qr'}
         loading={pending === 'copy'}
         aria-label={`复制 ${name} 的连接链接`}
         onClick={(event) => void reveal('copy', event.currentTarget)}
       >
         <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-        {copyLabel}
+        复制链接
       </Button>
       <Button
         type="button"
         variant={qrVariant}
         size="sm"
-        className={buttonClassName}
-        disabled={disabled || !!pending}
+        className={
+          qrVariant === 'secondary' ? `border-text-muted! ${buttonClassName}` : buttonClassName
+        }
+        disabled={disabled || pending === 'copy'}
         loading={pending === 'qr'}
         aria-haspopup="dialog"
         aria-label={`查看 ${name} 的连接二维码`}
@@ -103,42 +123,54 @@ export default function GrantConnectionActions({
         {qrLabel}
       </Button>
       <Dialog
-        open={!!url}
+        open={!!link}
         onOpenChange={(open) => {
-          if (!open) setUrl('');
+          if (!open) setLink(null);
         }}
       >
         <DialogContent
-          title={name}
-          description="使用代理客户端扫码导入。链接和二维码均含连接凭据。"
+          title="连接二维码"
+          description="请用代理客户端扫码。链接和二维码均含连接凭据。"
+          footer={
+            link && (
+              <>
+                <Button type="button" variant="ghost" size="sm" onClick={() => setLink(null)}>
+                  关闭
+                </Button>
+                <CopyButton
+                  value={link.url}
+                  signal={link.controller.signal}
+                  label="复制链接"
+                  className="border-text-muted!"
+                />
+              </>
+            )
+          }
           onCloseAutoFocus={(event) => {
             event.preventDefault();
             trigger.current?.focus();
           }}
         >
-          {url && (
+          {link && (
             <div className="grid min-w-0 gap-4">
-              <div className="mx-auto w-56 max-w-full rounded-(--radius-control) bg-white p-4">
+              <div className="mx-auto w-[clamp(8rem,100dvh-11.5rem,14rem)] max-w-full rounded-(--radius-control) bg-white p-4">
                 <QRCode
-                  value={url}
+                  value={link.url}
                   size={192}
                   className="block h-auto w-full"
                   role="img"
                   aria-label={`${name} 的连接二维码`}
                 />
               </div>
-              <div className="flex min-w-0 flex-col gap-2 sm:flex-row sm:items-end">
-                <div className="min-w-0 flex-1">
-                  <Input
-                    label="连接链接"
-                    value={url}
-                    readOnly
-                    spellCheck={false}
-                    onFocus={(event) => event.currentTarget.select()}
-                  />
-                </div>
-                <CopyButton value={url} label="复制链接" className="w-full sm:w-auto" />
-              </div>
+              <p className="text-center font-medium wrap-anywhere">{name}</p>
+              <Input
+                label="代理链接"
+                className="border-text-muted! focus:border-(--accent-strong)!"
+                value={link.url}
+                readOnly
+                spellCheck={false}
+                onFocus={(event) => event.currentTarget.select()}
+              />
             </div>
           )}
         </DialogContent>

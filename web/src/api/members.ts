@@ -1,5 +1,5 @@
 import type { Session } from './auth';
-import { apiRequest } from './client';
+import { ApiError, apiRequest } from './client';
 import type {
   ServiceRef,
   SubscriptionFetchSummary,
@@ -287,6 +287,14 @@ export const addMemberGrant = (session: Session, id: string, ref: ServiceRef) =>
     json: ref,
   });
 
+function readGrantLink(value: unknown) {
+  const url = (value as { url?: unknown } | null)?.url;
+  if (typeof url !== 'string' || !/^[a-z][a-z0-9+.-]*:\/\/\S+$/i.test(url)) {
+    throw new ApiError('代理链接格式无效，请刷新服务状态后重试。', 'invalid-response');
+  }
+  return { url };
+}
+
 export const getMemberGrantLink = (
   session: Session,
   memberId: string,
@@ -294,10 +302,10 @@ export const getMemberGrantLink = (
   serviceId: string,
   signal: AbortSignal,
 ) =>
-  apiRequest<{ url: string }>(
+  apiRequest<unknown>(
     `/members/${encodeURIComponent(memberId)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/connection`,
     { method: 'POST', csrfToken: session.csrf_token, signal },
-  );
+  ).then(readGrantLink);
 
 export const getPortalGrantLink = (
   token: string,
@@ -305,10 +313,10 @@ export const getPortalGrantLink = (
   serviceId: string,
   signal: AbortSignal,
 ) =>
-  apiRequest<{ url: string }>(
+  apiRequest<unknown>(
     `/subscription-links/${encodeURIComponent(token)}/grants/${encodeURIComponent(engineId)}/${encodeURIComponent(serviceId)}/connection`,
     { signal },
-  );
+  ).then(readGrantLink);
 
 export const removeMemberGrant = (
   session: Session,

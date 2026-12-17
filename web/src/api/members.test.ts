@@ -93,6 +93,19 @@ it('requests one grant link with the credentials for the current surface', async
   ]);
 });
 
+it.each([null, {}, { url: 1 }, { url: '  ' }, { url: 'not a link' }])(
+  'rejects malformed grant links on both surfaces before copying or showing a QR code (%j)',
+  async (result) => {
+    vi.stubGlobal('fetch', async () => Response.json(result));
+    const signal = new AbortController().signal;
+    const invalid = { kind: 'invalid-response' };
+    await expect(getMemberGrantLink(session, 'alice', 'e', 's', signal)).rejects.toMatchObject(
+      invalid,
+    );
+    await expect(getPortalGrantLink('token', 'e', 's', signal)).rejects.toMatchObject(invalid);
+  },
+);
+
 it('uses the member ID and correct optimistic version for link and grant writes', async () => {
   const requests: Request[] = [];
   vi.stubGlobal('fetch', async (request: Request) => {

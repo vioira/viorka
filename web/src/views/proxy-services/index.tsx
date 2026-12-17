@@ -672,7 +672,13 @@ function ServiceWorkspace() {
                             type="button"
                             data-card-interactive="1"
                             disabled={!live}
-                            onClick={() => live && openInspector(live)}
+                            onClick={() =>
+                              live &&
+                              openInspector(
+                                live,
+                                session.user.role === 'admin' ? 'grants' : 'overview',
+                              )
+                            }
                             className="inline-flex items-center gap-1.5"
                           >
                             {row.authorized_user_count === 0 ? (
@@ -819,6 +825,9 @@ function ServiceWorkspace() {
 
       <ServiceInspectorDrawer
         service={relayDraftTarget ? null : selected}
+        refreshingServiceId={
+          !relayDraftTarget && connected && list.invalidatedByWrite ? selectedId : null
+        }
         tab={params.get('tab') === 'grants' ? 'grants' : 'overview'}
         onTabChange={(tab) => selected && openInspector(selected, tab)}
         session={session}
@@ -831,7 +840,6 @@ function ServiceWorkspace() {
         onManageNodeEngine={(row) => navigate(nodeEnginePath(row.node.id, row.engine.name))}
         onAddRelay={startAddRelay}
         onPublishRelay={(route) => setRelayReview(route)}
-        onGrantsChanged={() => refresh()}
         returnFocus={() => focusRef.current?.focus()}
       />
 

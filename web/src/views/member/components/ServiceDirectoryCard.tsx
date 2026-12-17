@@ -98,6 +98,7 @@ export default function ServiceDirectoryCard({
   const [countryFilter, setCountryFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [inspectedKey, setInspectedKey] = useState<string | null>(null);
+  const linkRequest = useRef<AbortController | null>(null);
 
   const heading = useRef<HTMLHeadingElement>(null);
   useImperativeHandle(
@@ -230,7 +231,8 @@ export default function ServiceDirectoryCard({
         <GrantConnectionActions
           key={`${service.engine_id}:${service.id}:${service.grant_version ?? 0}`}
           name={service.name || service.id}
-          copyLabel="复制链接"
+          disabled={compact && !!currentInspected}
+          requestRef={linkRequest}
           qrLabel={compact ? '二维码' : '查看二维码'}
           qrVariant="secondary"
           loadLink={(signal) => getPortalGrantLink(token, service.engine_id, service.id, signal)}
@@ -244,7 +246,8 @@ export default function ServiceDirectoryCard({
       <GrantConnectionActions
         key={`${engineId}:${relay.id}`}
         name={relay.name || relay.id}
-        copyLabel="复制链接"
+        disabled={compact && !!currentInspected}
+        requestRef={linkRequest}
         qrLabel={compact ? '二维码' : '查看二维码'}
         qrVariant="secondary"
         loadLink={(signal) => getPortalGrantLink(token, engineId, relay.id, signal)}
@@ -620,6 +623,7 @@ function ServiceInspectorContent({
 
   return (
     <DrawerContent
+      className="z-50!"
       title={title}
       titleDetail={subtitle}
       footer={
