@@ -84,7 +84,7 @@ jobs:
         run: scripts/run_go_tests.sh "$SUITE"
       - name: Upload Go test diagnostics
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ github.job }}-diagnostics
           path: artifacts/go-tests/${{ env.SUITE }}/
@@ -142,7 +142,7 @@ jobs:
         run: bash scripts/build_release_servers.sh
       - name: Save verified Linux binaries for this run
         if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: viorka-servers-${{ github.sha }}
           path: ${{ runner.temp }}/viorka-servers/
@@ -198,7 +198,7 @@ jobs:
         run: pnpm run build
       - name: Save tested Web build for this tag run
         if: github.ref_type == 'tag'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: viorka-web-${{ github.sha }}
           path: web/dist/

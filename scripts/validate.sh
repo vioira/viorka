@@ -12,17 +12,19 @@ if [ -n "$unformatted" ]; then
   echo 'Go files need formatting (gofmt).' >&2
   exit 1
 fi
-# The publisher suite works entirely in temporary repositories. Overlap its
-# offline CLI simulations with Go tests and always collect both results.
-python3 scripts/test_publish_release.py &
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+# Keep unittest progress dots out of the Go problem matcher's input lines.
+python3 scripts/test_publish_release.py >"$work/publisher.log" 2>&1 &
 publisher=$!
 go_status=0
 go test ./... || go_status=$?
-wait "$publisher"
+publisher_status=0
+wait "$publisher" || publisher_status=$?
+cat "$work/publisher.log"
+if [ "$publisher_status" -ne 0 ]; then exit "$publisher_status"; fi
 if [ "$go_status" -ne 0 ]; then exit "$go_status"; fi
 go vet ./...
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
 go build -o "$work/viorka-server" ./cmd/server
 python3 -m json.tool api/agent/v1/envelope.schema.json >/dev/null
 python3 -m json.tool api/agent/v1/examples/task.dispatch.json >/dev/null
