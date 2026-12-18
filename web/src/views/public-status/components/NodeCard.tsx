@@ -12,8 +12,7 @@ import {
   MemoryStick,
   RefreshCw,
 } from 'lucide-react';
-import { memo } from 'react';
-import { Link } from 'react-router';
+import { createContext, memo, useContext } from 'react';
 import type { ProbeLine, StatusNode } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -36,20 +35,24 @@ import {
 } from '../format';
 import { statusProbePeriod, statusProbeSlots } from '../probe-slots';
 import { nodeCard, resourceGrid, trafficGrid } from './overview-layout';
+import PublicNodeLink from './PublicNodeLink';
 
 const segmentCount = 18;
 const trafficColors = Array.from({ length: segmentCount }, (_, index) =>
   interpolatedUsageColor((100 * index) / (segmentCount - 1)),
 );
 
+function activeSegments(ratio: number | null) {
+  return Math.ceil((Math.min(100, Math.max(0, ratio ?? 0)) * segmentCount) / 100);
+}
+
 const Segments = memo(function Segments({
-  ratio,
+  active,
   color,
 }: {
-  ratio: number | null;
+  active: number;
   color: string | readonly string[];
 }) {
-  const active = Math.ceil((Math.min(100, Math.max(0, ratio ?? 0)) * segmentCount) / 100);
   return (
     <div aria-hidden className="flex h-2 gap-0.5">
       {Array.from({ length: segmentCount }, (_, i) => (
@@ -68,21 +71,27 @@ const Segments = memo(function Segments({
   );
 });
 
-function Traffic({
-  node,
+export const TrafficSource = createContext<'实时' | '快照'>('实时');
+
+function TrafficSourceLabel() {
+  return useContext(TrafficSource);
+}
+
+const Traffic = memo(function Traffic({
+  speeds,
+  lifetime,
   direction,
-  now,
+  rate,
 }: {
-  node: StatusNode;
+  speeds: StatusNode['speeds'];
+  lifetime: StatusNode['lifetime'];
   direction: 'rx' | 'tx';
-  now: number;
+  rate: number | null | undefined;
 }) {
   const up = direction === 'tx',
     Icon = up ? ArrowUp : ArrowDown;
-  const fresh = statusFastFresh(node, now);
-  const rate = fresh ? node.fast?.[direction] : null;
   const [value, unit] = speed(rate).split(' ');
-  const samples = node.speeds.slice(-20);
+  const samples = speeds.slice(-20);
   const peak = Math.max(1, ...samples.map((p) => p[direction] ?? 0));
   return (
     <div className="row-span-3 grid min-w-0 grid-cols-1 grid-rows-subgrid gap-y-2">
@@ -113,7 +122,9 @@ function Traffic({
             );
           })}
         </div>
-        <span className="shrink-0 text-text-secondary">{rate == null ? '无读数' : '实时'}</span>
+        <span className="shrink-0 text-text-secondary">
+          {rate == null ? '无读数' : <TrafficSourceLabel />}
+        </span>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-1 text-text-secondary">
         <span className="inline-flex shrink-0 items-center gap-1">
@@ -123,18 +134,18 @@ function Traffic({
         <span
           className="ml-auto whitespace-nowrap"
           title={
-            node.lifetime
-              ? `自 ${stamp(node.lifetime.start)} 起${node.lifetime.partial ? '，记录不完整' : ''}`
+            lifetime
+              ? `自 ${stamp(lifetime.start)} 起${lifetime.partial ? '，记录不完整' : ''}`
               : undefined
           }
         >
-          {bytes(node.lifetime?.[direction])}
+          {bytes(lifetime?.[direction])}
         </span>
       </div>
     </div>
   );
-}
-function Reading({
+});
+const Reading = memo(function Reading({
   name,
   icon: Icon,
   color,
@@ -159,11 +170,12 @@ function Reading({
         <strong className="font-medium">{reading}</strong>
       </div>
       <div className="my-1 break-words text-(length:--text-xs) text-text-secondary">{detail}</div>
-      <Segments ratio={ratio} color={color} />
+      <Segments active={activeSegments(ratio)} color={color} />
     </div>
   );
-}
-function Quality({ line, now }: { line: ProbeLine; now: number }) {
+});
+
+const Quality = memo(function Quality({ line, now }: { line: ProbeLine; now: number }) {
   const slots = statusProbeSlots(line, now);
   const losses = slots.flatMap(({ point }) => (point ? [point.loss] : []));
   const averageLoss = losses.length
@@ -179,20 +191,26 @@ function Quality({ line, now }: { line: ProbeLine; now: number }) {
       loaded
     />
   );
+});
+
+function completedProbeWindow(snapshotAt: string) {
+  const period = statusProbePeriod * 1000;
+  return Math.floor(Date.parse(snapshotAt) / period) * period;
 }
+
 type PublicNodeCardProps = {
   node: StatusNode;
   now: number;
   snapshotAt: string;
   link?: boolean;
-  backSearch?: string;
-  showBilling?: boolean;
+  showBilling?: boolean | 'pending';
+  deferredHeight?: number;
 };
 
 function samePublicNodeCard(prev: PublicNodeCardProps, next: PublicNodeCardProps): boolean {
-  if (prev.backSearch !== next.backSearch) return false;
-  if (prev.node !== next.node) return false;
+  if (prev.node !== next.node || prev.deferredHeight !== next.deferredHeight) return false;
   if (prev.showBilling !== next.showBilling || prev.link !== next.link) return false;
+  if (prev.now === next.now && prev.snapshotAt === next.snapshotAt) return true;
   const prevStale = Boolean(prev.node.fast && Date.parse(prev.node.fast.expires_at) <= prev.now);
   const nextStale = Boolean(next.node.fast && Date.parse(next.node.fast.expires_at) <= next.now);
   if (
@@ -203,12 +221,7 @@ function samePublicNodeCard(prev: PublicNodeCardProps, next: PublicNodeCardProps
   if (periodUsage(prev.node.fast, prev.now) !== periodUsage(next.node.fast, next.now)) return false;
   if (renew(prev.node.expires, prev.now) !== renew(next.node.expires, next.now)) return false;
   if (next.node.lines.length > 0 && prev.snapshotAt !== next.snapshotAt) {
-    const periodMs = statusProbePeriod * 1000;
-    if (
-      Math.floor(Date.parse(prev.snapshotAt) / periodMs) !==
-      Math.floor(Date.parse(next.snapshotAt) / periodMs)
-    )
-      return false;
+    return completedProbeWindow(prev.snapshotAt) === completedProbeWindow(next.snapshotAt);
   }
   return true;
 }
@@ -219,32 +232,15 @@ const NodeCard = memo(function NodeCard({
   now,
   snapshotAt,
   link = true,
-  backSearch,
+  deferredHeight,
 }: PublicNodeCardProps) {
   const f = n.fast,
     d = n.full;
-  const ram =
-    f?.ram_used != null && Number(f.ram_total) > 0
-      ? (Number(f.ram_used) / Number(f.ram_total)) * 100
-      : null;
-  const disk =
-    d?.disk_used != null &&
-    d.disk_available != null &&
-    Number(d.disk_used) + Number(d.disk_available) > 0
-      ? (100 * Number(d.disk_used)) / (Number(d.disk_used) + Number(d.disk_available))
-      : null;
-  const usage = periodUsage(f, now),
-    quota = f?.quota == null ? null : BigInt(f.quota);
-  const usedPercent =
-    usage != null && quota
-      ? Math.min(100, Math.round((100 * Number(usage)) / Number(quota)))
-      : null;
-  const level = f?.cpu ?? null;
-  const showDays = n.uptime != null && n.uptime >= 86400;
-  const age = n.uptime == null ? null : Math.floor(n.uptime / (showDays ? 86400 : 3600));
-  const stale = f && Date.parse(f.expires_at) <= now;
   return (
     <article
+      data-node-id={n.id}
+      aria-busy={deferredHeight ? true : undefined}
+      style={deferredHeight ? { height: deferredHeight } : undefined}
       className={`status-node-card ${nodeCard} ${n.online ? 'bg-surface border-border' : 'bg-(--danger-muted) border-danger'}`}
     >
       <header className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-3">
@@ -254,18 +250,15 @@ const NodeCard = memo(function NodeCard({
           >
             <CountryFlag code={n.country} standalone className="mt-1" />
             {link ? (
-              <Link
+              <PublicNodeLink
                 className="min-w-0 wrap-anywhere hover:text-accent after:absolute after:-inset-y-2.5 after:inset-x-0"
-                to={`/status/${encodeURIComponent(n.id)}`}
-                state={{ backSearch }}
-              >
-                {n.alias}
-              </Link>
+                node={n}
+              />
             ) : (
               <span className="min-w-0 wrap-anywhere">{n.alias}</span>
             )}
           </h2>
-          {(n.group || n.ipv4 || n.ipv6 || !n.online) && (
+          {!deferredHeight && (n.group || n.ipv4 || n.ipv6 || !n.online) && (
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
               {n.group && (
                 <Badge className="max-w-full whitespace-normal! leading-normal!" title={n.group}>
@@ -287,37 +280,72 @@ const NodeCard = memo(function NodeCard({
             </div>
           )}
         </div>
-        <Popover>
-          <PopoverTrigger asChild>
-            <Button
-              variant="ghost"
-              aria-label={`节点信息，${n.os || '系统未知'}，采样与账期`}
-              title={n.os || '采样与账期'}
-              className="size-(--control-height-md)! min-w-0! p-0!"
-            >
-              <NodeOSIcon os={n.os} />
-            </Button>
-          </PopoverTrigger>
-          <PopoverContent>
-            <p className="wrap-anywhere">{n.os || '系统未知'}</p>
-            <dl className="space-y-2 text-(length:--text-sm)">
-              {[
-                ['快速采样', f?.sampled_at],
-                ['磁盘与负载', d?.sampled_at],
-                ['地址族观测', n.ip_at],
-                ['运行时长采样', n.uptime_at],
-                ['流量账期结束', f?.period_end],
-                ...(showBilling ? [['租用到期', n.expires]] : []),
-              ].map(([label, date]) => (
-                <div key={label}>
-                  <dt className="text-text-secondary">{label}</dt>
-                  <dd>{date ? stamp(date) : '未记录'}</dd>
-                </div>
-              ))}
-            </dl>
-          </PopoverContent>
-        </Popover>
+        {!deferredHeight && (
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button
+                variant="ghost"
+                aria-label={`节点信息，${n.os || '系统未知'}，采样与账期`}
+                title={n.os || '采样与账期'}
+                className="size-(--control-height-md)! min-w-0! p-0!"
+              >
+                <NodeOSIcon os={n.os} />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent>
+              <p className="wrap-anywhere">{n.os || '系统未知'}</p>
+              <dl className="space-y-2 text-(length:--text-sm)">
+                {[
+                  ['快速采样', f?.sampled_at],
+                  ['磁盘与负载', d?.sampled_at],
+                  ['地址族观测', n.ip_at],
+                  ['运行时长采样', n.uptime_at],
+                  ['流量账期结束', f?.period_end],
+                  ...(showBilling === true ? [['租用到期', n.expires]] : []),
+                ].map(([label, date]) => (
+                  <div key={label}>
+                    <dt className="text-text-secondary">{label}</dt>
+                    <dd>{date ? stamp(date) : '未记录'}</dd>
+                  </div>
+                ))}
+              </dl>
+            </PopoverContent>
+          </Popover>
+        )}
       </header>
+      {!deferredHeight && (
+        <NodeReadings node={n} now={now} snapshotAt={snapshotAt} showBilling={showBilling} />
+      )}
+    </article>
+  );
+}, samePublicNodeCard);
+
+function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardProps) {
+  const f = n.fast,
+    d = n.full;
+  const ram =
+    f?.ram_used != null && Number(f.ram_total) > 0
+      ? (Number(f.ram_used) / Number(f.ram_total)) * 100
+      : null;
+  const disk =
+    d?.disk_used != null &&
+    d.disk_available != null &&
+    Number(d.disk_used) + Number(d.disk_available) > 0
+      ? (100 * Number(d.disk_used)) / (Number(d.disk_used) + Number(d.disk_available))
+      : null;
+  const usage = periodUsage(f, now),
+    quota = f?.quota == null ? null : BigInt(f.quota);
+  const usedPercent =
+    usage != null && quota
+      ? Math.min(100, Math.round((100 * Number(usage)) / Number(quota)))
+      : null;
+  const level = f?.cpu ?? null;
+  const showDays = n.uptime != null && n.uptime >= 86400;
+  const age = n.uptime == null ? null : Math.floor(n.uptime / (showDays ? 86400 : 3600));
+  const probeWindow = completedProbeWindow(snapshotAt);
+  const fresh = statusFastFresh(n, now) ? f : null;
+  return (
+    <>
       <div className={resourceGrid}>
         <Reading
           icon={Cpu}
@@ -354,8 +382,8 @@ const NodeCard = memo(function NodeCard({
       </div>
 
       <div className={trafficGrid}>
-        <Traffic node={n} direction="tx" now={now} />
-        <Traffic node={n} direction="rx" now={now} />
+        <Traffic speeds={n.speeds} lifetime={n.lifetime} direction="tx" rate={fresh?.tx} />
+        <Traffic speeds={n.speeds} lifetime={n.lifetime} direction="rx" rate={fresh?.rx} />
       </div>
       <div className="space-y-2 border-t border-border pt-3 text-(length:--text-xs) text-text-secondary">
         <div className="flex flex-wrap items-center justify-between gap-1">
@@ -374,7 +402,7 @@ const NodeCard = memo(function NodeCard({
             {bytes(usage)} / {quota === 0n ? '♾️' : bytes(quota)}
           </span>
         </div>
-        <Segments ratio={usedPercent} color={trafficColors} />
+        <Segments active={activeSegments(usedPercent)} color={trafficColors} />
       </div>
       {!!n.lines.length && (
         <section className="space-y-2 border-t border-border py-3">
@@ -382,7 +410,7 @@ const NodeCard = memo(function NodeCard({
 
           <ul className="grid gap-1">
             {n.lines.map((line) => (
-              <Quality key={line.slot} line={line} now={Date.parse(snapshotAt)} />
+              <Quality key={line.slot} line={line} now={probeWindow} />
             ))}
           </ul>
         </section>
@@ -414,8 +442,13 @@ const NodeCard = memo(function NodeCard({
                 <CalendarDays size={13} aria-hidden />
                 到期
               </dt>
-              <dd className="ml-auto" title={n.expires ? stamp(n.expires) : undefined}>
-                {n.expires ? (
+              <dd
+                className="ml-auto"
+                title={showBilling === true && n.expires ? stamp(n.expires) : undefined}
+              >
+                {showBilling === 'pending' ? (
+                  '—'
+                ) : n.expires ? (
                   renew(n.expires, now)
                 ) : (
                   <>
@@ -435,23 +468,29 @@ const NodeCard = memo(function NodeCard({
               <span className="whitespace-normal wrap-anywhere">{label}</span>
             </Badge>
           ))}
-          {showBilling && (
-            <Badge
-              tone={n.price == null ? 'neutral' : 'success'}
-              outline
-              icon={<CircleDollarSign aria-hidden />}
-            >
-              {n.price == null
-                ? '价格未登记'
-                : Number(n.price) === 0
-                  ? '免费'
-                  : `${n.price} ${n.currency} / ${n.months === 1 ? '月' : `${n.months} 个月`}`}
+          {showBilling === 'pending' ? (
+            <Badge outline icon={<CircleDollarSign aria-hidden />}>
+              —
             </Badge>
+          ) : (
+            showBilling && (
+              <Badge
+                tone={n.price == null ? 'neutral' : 'success'}
+                outline
+                icon={<CircleDollarSign aria-hidden />}
+              >
+                {n.price == null
+                  ? '价格未登记'
+                  : Number(n.price) === 0
+                    ? '免费'
+                    : `${n.price} ${n.currency} / ${n.months === 1 ? '月' : `${n.months} 个月`}`}
+              </Badge>
+            )
           )}
         </div>
       </footer>
-    </article>
+    </>
   );
-}, samePublicNodeCard);
+}
 
 export default NodeCard;

@@ -1,5 +1,5 @@
 import { AlertTriangle, Info } from 'lucide-react';
-import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { StatusNode, StatusPage } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
@@ -12,17 +12,21 @@ import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { GB, MB, TB } from '@/utils/byte-units';
 import { bytes, rentalValue, speed, statusFullFresh } from '../format';
-import NodeCard from './NodeCard';
+import { useOverviewCache } from '../overview-cache';
+import { TrafficSource } from './NodeCard';
 import {
+  bandwidthRates,
+  bandwidthValue,
   countryBar,
   filterToolbar,
-  nodeGrid,
   overviewLayout,
+  summaryActionButton,
   summaryCard,
   summaryGrid,
 } from './overview-layout';
 import PublicStatusTable from './PublicStatusTable';
 import RenewalReminder from './RenewalReminder';
+import StatusCardGrid from './StatusCardGrid';
 
 const PUBLIC_STATUS_SEARCH_KEY = 'viorka.public-status.search';
 const VALID_SORTS = new Set(['default', 'name', 'bandwidth', 'expiry']);
@@ -53,7 +57,7 @@ function Summary({
   rates,
   now,
 }: {
-  showBilling: boolean;
+  showBilling: boolean | 'pending';
   nodes: StatusNode[];
   rates: StatusPage['rates'];
   now: number;
@@ -86,7 +90,7 @@ function Summary({
   const amount = inbound + outbound;
   return (
     <section aria-label="当前筛选范围汇总" className="space-y-3">
-      <div className={summaryGrid(showBilling)}>
+      <div className={summaryGrid(Boolean(showBilling))}>
         <article className={summaryCard}>
           <span className="text-(length:--text-xs) font-medium text-text-secondary">在线节点</span>
           <strong className="text-(length:--text-2xl) font-medium">
@@ -105,60 +109,12 @@ function Summary({
             />
           </div>
         </article>
-        <Stat
-          label="实时带宽"
-          action={
-            <Popover>
-              <PopoverTrigger asChild>
-                <Button
-                  variant="ghost"
-                  aria-label="分级依据"
-                  className="size-10! min-h-0! p-0! sm:size-7.5!"
-                >
-                  <Info size={15} />
-                </Button>
-              </PopoverTrigger>
-              <PopoverContent
-                align="end"
-                aria-label="汇总分级"
-                className="space-y-2 text-(length:--text-sm)"
-              >
-                <h2 className="font-medium">汇总分级</h2>
-                <p>实时带宽为上下行之和。0 B/s 为空闲，低于 1 MB/s 为轻载，达到 1 MB/s 为活跃。</p>
-                <p>
-                  累计流量以 100 GB 和 1 TB 为中度、重度起点。
-                  {showBilling && '剩余租期估值按 1,000 元和 10,000 元分档。'}
-                </p>
-              </PopoverContent>
-            </Popover>
-          }
-          formatted={speed(rx + tx)}
-          known={fresh.length > 0}
-          context={
-            <span className="inline-flex flex-wrap gap-x-2">
-              <span className="whitespace-nowrap">
-                <span aria-hidden>↑ </span>
-                <span className="sr-only">上行 </span>
-                {fresh.length ? speed(tx) : '—'}
-              </span>
-              <span className="whitespace-nowrap">
-                <span aria-hidden>↓ </span>
-                <span className="sr-only">下行 </span>
-                {fresh.length ? speed(rx) : '—'}
-              </span>
-            </span>
-          }
-          grade={
-            !nodes.length
-              ? '暂无读数'
-              : fresh.length < nodes.length
-                ? `有读数 ${fresh.length}/${nodes.length}`
-                : rx + tx === 0
-                  ? '空闲'
-                  : rx + tx < MB
-                    ? '轻载'
-                    : '活跃'
-          }
+        <BandwidthStat
+          tx={tx}
+          rx={rx}
+          fresh={fresh.length}
+          count={nodes.length}
+          showBilling={Boolean(showBilling)}
         />
         <Stat
           label="累计流量"
@@ -180,32 +136,136 @@ function Summary({
                       : '轻度'
           }
         />
-        {showBilling && (
-          <Stat
-            label="资产概览"
-            action={<RenewalReminder nodes={nodes} now={now} />}
-            formatted={value.value.toLocaleString('zh-CN', { style: 'currency', currency: 'CNY' })}
-            known={value.count > 0}
-            context={
-              dates.size ? `汇率日期 ${[...dates].sort().join('、')}` : '剩余租期估值（人民币）'
-            }
-            grade={
-              !nodes.length
-                ? '暂无读数'
-                : value.count < nodes.length
-                  ? `${nodes.length - value.count} 台未计入`
-                  : value.value >= 10000
-                    ? '万元及以上'
-                    : value.value >= 1000
-                      ? '千元及以上'
-                      : '千元以下'
-            }
-          />
+        {showBilling === 'pending' ? (
+          <Stat label="资产概览" formatted="" known={false} context="等待同步" grade="" />
+        ) : (
+          showBilling && (
+            <Stat
+              label="资产概览"
+              action={<RenewalReminder nodes={nodes} now={now} />}
+              formatted={value.value.toLocaleString('zh-CN', {
+                style: 'currency',
+                currency: 'CNY',
+              })}
+              known={value.count > 0}
+              context={dates.size ? `汇率日期 ${[...dates].sort().join('、')}` : '剩余租期估值'}
+              grade={
+                !nodes.length
+                  ? '暂无读数'
+                  : value.count < nodes.length
+                    ? `${nodes.length - value.count} 台未计入`
+                    : value.value >= 10000
+                      ? '万元及以上'
+                      : value.value >= 1000
+                        ? '千元及以上'
+                        : '千元以下'
+              }
+            />
+          )
         )}
       </div>
     </section>
   );
 }
+
+function BandwidthStat({
+  tx,
+  rx,
+  fresh,
+  count,
+  showBilling,
+}: {
+  tx: number;
+  rx: number;
+  fresh: number;
+  count: number;
+  showBilling: boolean;
+}) {
+  const [value, unit] = speed(fresh ? tx + rx : null).split(' ');
+  const directions = [
+    { label: '上行', arrow: '↑', rate: tx },
+    { label: '下行', arrow: '↓', rate: rx },
+  ];
+  const grade = !count ? (
+    '暂无读数'
+  ) : fresh < count ? (
+    <>
+      <span className="sr-only @min-[11.5rem]:not-sr-only">有读数 </span>
+      {fresh}/{count}
+    </>
+  ) : tx + rx === 0 ? (
+    '空闲'
+  ) : tx + rx < MB ? (
+    '轻载'
+  ) : (
+    '活跃'
+  );
+
+  return (
+    <article className={`${summaryCard} @container`}>
+      <div className="grid flex-1 grid-cols-[minmax(0,1fr)_auto_auto] content-between items-center gap-x-1 gap-y-2 text-(length:--text-xs) text-text-secondary">
+        <span className="whitespace-nowrap font-medium">
+          <span className="sr-only @min-[8.5rem]:not-sr-only">实时</span>带宽
+        </span>
+        <div className="col-start-3 row-start-1 flex h-[1lh] items-center">
+          <Popover>
+            <PopoverTrigger asChild>
+              <Button variant="ghost" aria-label="分级依据" className={summaryActionButton}>
+                <Info size={14} strokeWidth={1.75} aria-hidden />
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent
+              align="end"
+              aria-label="汇总分级"
+              className="space-y-2 text-(length:--text-sm)"
+            >
+              <h2 className="font-medium">汇总分级</h2>
+              <p>实时带宽为上下行之和。0 B/s 为空闲，低于 1 MB/s 为轻载，达到 1 MB/s 为活跃。</p>
+              {fresh < count && (
+                <p>
+                  当前 {count} 台节点中有 {fresh} 台提供有效带宽读数。
+                </p>
+              )}
+              <p>
+                累计流量以 100 GB 和 1 TB 为中度、重度起点。
+                {showBilling && '剩余租期估值按 1,000 元和 10,000 元分档。'}
+              </p>
+            </PopoverContent>
+          </Popover>
+        </div>
+        <strong
+          className={`col-span-full row-start-2 ${bandwidthValue} ${fresh ? 'text-(--status-warning-text)' : 'text-foreground'}`}
+        >
+          {value}
+          {unit && (
+            <small className="text-(length:--text-xs) font-medium text-text-secondary @min-[9rem]:text-(length:--text-sm)">
+              {' '}
+              {unit}
+            </small>
+          )}
+        </strong>
+        <div className={`col-span-full row-start-3 @min-[18rem]:col-span-1 ${bandwidthRates}`}>
+          {directions.map(({ label, arrow, rate }) => (
+            <span
+              key={label}
+              className="flex items-baseline justify-between gap-1 whitespace-nowrap @min-[11.5rem]:justify-start"
+            >
+              <span aria-hidden className="hidden @min-[11.5rem]:inline">
+                {arrow}
+              </span>
+              <span className="@min-[11.5rem]:sr-only">{label}</span>
+              {speed(fresh ? rate : null)}
+            </span>
+          ))}
+        </div>
+        <strong className="col-start-2 row-start-1 mr-1 justify-self-end whitespace-nowrap font-medium text-(--accent-strong) @min-[18rem]:col-end-4 @min-[18rem]:row-start-3 @min-[18rem]:mr-0">
+          {grade}
+        </strong>
+      </div>
+    </article>
+  );
+}
+
 function Stat({
   label,
   formatted,
@@ -227,11 +287,9 @@ function Stat({
     <article className={summaryCard}>
       <div className="flex items-center justify-between gap-1 text-(length:--text-xs) font-medium text-text-secondary">
         <span>{label}</span>
-        <span className="absolute top-0.5 right-1.5 sm:top-2 sm:right-3">{action}</span>
+        {action && <span className="flex h-[1lh] items-center">{action}</span>}
       </div>
-      <strong
-        className={`wrap-anywhere text-(length:--text-2xl) font-medium leading-tight ${label === '实时带宽' && known ? 'text-(--status-warning-text)' : ''}`}
-      >
+      <strong className="wrap-anywhere text-(length:--text-2xl) font-medium leading-tight">
         {known ? formatted.split(' ')[0] : '—'}{' '}
         <small className="text-(length:--text-sm) font-medium text-text-secondary">
           {known ? formatted.split(' ').slice(1).join(' ') : ''}
@@ -257,11 +315,20 @@ export default function StatusOverview({
   page,
   now,
   preview = false,
+  cached = false,
+  connected = page.live && !cached && !preview,
+  loading = false,
 }: {
   page: StatusPage;
   now: number;
   preview?: boolean;
+  cached?: boolean;
+  connected?: boolean;
+  loading?: boolean;
 }) {
+  const showBilling = page.show_billing !== false && (cached ? 'pending' : true);
+  const cache = useOverviewCache();
+  const expiryOrder = cached ? cache?.expiryOrder : undefined;
   const mobile = useMobileViewport();
   const [searchParams, setSearchParams] = useSearchParams();
   const [localState, setLocalState] = useState<{
@@ -404,14 +471,24 @@ export default function StatusOverview({
     if (sort === 'default') nextNodes.sort((a, b) => Number(b.online) - Number(a.online));
     if (sort === 'name') nextNodes.sort((a, b) => a.alias.localeCompare(b.alias, 'zh-CN'));
     if (sort === 'bandwidth') nextNodes.sort((a, b) => bandwidth(b) - bandwidth(a));
-    if (sort === 'expiry')
+    if (sort === 'expiry' && expiryOrder)
+      nextNodes.sort(
+        (a, b) => (expiryOrder.get(a.id) ?? Infinity) - (expiryOrder.get(b.id) ?? Infinity),
+      );
+    else if (sort === 'expiry')
       nextNodes.sort(
         (a, b) =>
           (a.expires ? Date.parse(a.expires) : Infinity) -
           (b.expires ? Date.parse(b.expires) : Infinity),
       );
     return { countries: nextCountries, nodes: nextNodes };
-  }, [page.nodes, group, country, abnormalOnly, effectiveQuery, sort, now]);
+  }, [page.nodes, group, country, abnormalOnly, effectiveQuery, sort, now, expiryOrder]);
+
+  useLayoutEffect(() => {
+    if (preview || !cache || cached) return;
+    cache.expiryOrder =
+      sort === 'expiry' ? new Map(nodes.map((node, index) => [node.id, index])) : undefined;
+  }, [preview, cache, cached, sort, nodes]);
 
   const groups = useMemo(
     () => Array.from(new Set(page.nodes.map((n) => n.group).filter(Boolean))),
@@ -446,20 +523,32 @@ export default function StatusOverview({
       ))}
     </div>
   );
+  const table = view === 'table' && nodes.length > 0;
+  const inlineCountries = table && !mobile;
   const countryControls = countries.size > 0 && (
-    <div aria-label="地区筛选" role="group" className={countryBar}>
+    <div
+      aria-label="地区筛选"
+      role="group"
+      className={inlineCountries ? 'flex flex-wrap items-center gap-1' : countryBar}
+    >
       {[...countries].map(([code, count]) => (
         <Button
           key={code}
           size="sm"
-          className="shrink-0 max-sm:min-h-11"
+          className={
+            inlineCountries
+              ? 'shrink-0 px-2! aria-pressed:border-accent! aria-pressed:bg-(--table-row-selected)!'
+              : 'shrink-0 max-sm:min-h-11'
+          }
           variant={country === code ? 'secondary' : 'ghost'}
           aria-pressed={country === code}
           onClick={() => updateUrlParams({ country: country === code ? null : code })}
         >
           <CountryFlag code={code} />
           <span>{code || '未知地区'}</span>
-          <small className="rounded-(--radius-control) bg-surface-raised px-1.5 text-(length:--text-xs) tabular-nums">
+          <small
+            className={`text-(length:--text-xs) tabular-nums ${inlineCountries ? 'text-text-secondary' : 'rounded-(--radius-control) bg-surface-raised px-1.5'}`}
+          >
             {count}
           </small>
         </Button>
@@ -482,12 +571,7 @@ export default function StatusOverview({
   }
   return (
     <div className={overviewLayout}>
-      <Summary
-        showBilling={page.show_billing !== false}
-        nodes={nodes}
-        now={now}
-        rates={page.rates}
-      />
+      <Summary showBilling={showBilling} nodes={nodes} now={now} rates={page.rates} />
       <div className="space-y-2 sm:space-y-3">
         <div
           className={`flex flex-col gap-2 sm:gap-2.5 ${
@@ -498,7 +582,7 @@ export default function StatusOverview({
 
           <div className={`${filterToolbar} ${showGroups ? 'xl:justify-end' : ''}`}>
             <div className="flex min-w-0 items-center gap-2 sm:flex-initial">
-              <div className="min-w-0 flex-1 sm:w-56 sm:flex-none">
+              <div className="min-w-0 flex-1 sm:w-52 sm:flex-none lg:w-56">
                 <FilterSearch
                   label="搜索公开节点"
                   hideLabel
@@ -593,31 +677,30 @@ export default function StatusOverview({
             </div>
           </div>
         </div>
-        {!mobile && countryControls}
+        {!mobile && !table && countryControls}
       </div>
       {nodes.length ? (
-        view === 'table' ? (
+        table ? (
           <PublicStatusTable
             nodes={nodes}
-            showBilling={page.show_billing !== false}
+            showBilling={showBilling}
             now={now}
             link={!preview}
-            backSearch={currentSearch}
+            loading={loading}
+            toolbarStart={!mobile && countryControls}
           />
         ) : (
-          <div className={nodeGrid}>
-            {nodes.map((n) => (
-              <NodeCard
-                showBilling={page.show_billing !== false}
-                key={n.id}
-                node={n}
-                now={now}
-                snapshotAt={page.at}
-                link={!preview}
-                backSearch={currentSearch}
-              />
-            ))}
-          </div>
+          <TrafficSource value={connected ? '实时' : '快照'}>
+            <StatusCardGrid
+              nodes={nodes}
+              showBilling={showBilling}
+              now={now}
+              snapshotAt={page.at}
+              preview={preview}
+              cached={cached}
+              syncing={cached && loading}
+            />
+          </TrafficSource>
         )
       ) : (
         <section className="v-card">

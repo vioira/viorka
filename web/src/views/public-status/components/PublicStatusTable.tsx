@@ -1,11 +1,13 @@
-import { ArrowDown, ArrowUp } from 'lucide-react';
-import { useMemo } from 'react';
-import { Link } from 'react-router';
+import { ArrowDown, ArrowUp, ChevronDown, ChevronRight } from 'lucide-react';
+import { type ReactNode, useMemo } from 'react';
 import type { StatusNode } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
+import { Button } from '@/components/arc/button/button';
+import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { CountryFlag } from '@/components/country-flag';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import { NodeOSIcon } from '@/components/node-os-icon';
+import { useOpenListItem } from '@/hooks/use-list-return';
 import { usageColor } from '@/utils/usage-tone';
 import {
   bytes,
@@ -18,117 +20,257 @@ import {
   statusFastFresh,
   statusFullFresh,
 } from '../format';
+import PublicNodeLink, { publicNodePath } from './PublicNodeLink';
 
 type PublicStatusTableRow = {
   id: string;
-  alias: string;
-  cpu: number | null;
+  node: StatusNode;
+  staleFast: string | null;
+  staleSlow: string | null;
   ram: number | null;
   disk: number | null;
-  rate: number | null;
-  load: number | null;
-  staleSlow: string | null;
-  node: StatusNode;
-  ramUsed: string | null;
-  ramTotal: string | null;
-  diskUsed: string | null;
-  diskTotal: string | null;
-  rxRate: number | null;
-  txRate: number | null;
-  usage: bigint | null;
-  quota: bigint | null;
-  usedPercent: number | null;
-  uptimeText: string;
-  renewText: string;
 };
 
-function PercentCell({ value, detail }: { value: number | null; detail?: string }) {
-  if (value == null || !Number.isFinite(value)) {
-    return (
-      <div className="text-text-muted tabular-nums">
-        —{detail && <div className="text-(length:--text-xs) text-text-secondary">{detail}</div>}
-      </div>
-    );
-  }
-  const color = usageColor(value);
+function compactUptime(seconds: number) {
+  if (seconds >= 86400) return `${Math.floor(seconds / 86400)} 天`;
+  if (seconds >= 3600) return `${Math.floor(seconds / 3600)} 小时`;
+  if (seconds >= 60) return `${Math.floor(seconds / 60)} 分钟`;
+  return `${Math.floor(seconds)} 秒`;
+}
+
+// Keep a shared unit only when both quantities are on the same scale.
+function capacity(used: string | bigint, total: string | bigint) {
+  const usedBytes = bytes(used);
+  const [amount, unit] = usedBytes.split(' ');
+  const limit = bytes(total);
+  return `${unit === limit.split(' ')[1] ? amount : usedBytes} / ${limit}`;
+}
+
+function NodeCell({ node, link }: { node: StatusNode; link: boolean }) {
+  const addresses = [node.ipv4 && 'IPv4', node.ipv6 && 'IPv6'].filter(Boolean).join(' / ');
   return (
-    <div className="min-w-18 space-y-1 tabular-nums">
-      <div className="text-(length:--text-xs) font-medium text-foreground">{percent(value)}</div>
-      <div className="h-1 w-full overflow-hidden rounded-full bg-surface-muted">
-        <div
-          className="h-full rounded-full"
-          style={{ width: `${Math.max(0, Math.min(100, value))}%`, backgroundColor: color }}
-        />
+    <div className="min-w-0 space-y-1" data-node-id={node.id}>
+      <div className="flex min-w-0 items-center gap-1.5" title={node.alias}>
+        <CountryFlag code={node.country} standalone />
+        {link ? (
+          <>
+            <PublicNodeLink
+              className="min-w-0 truncate font-medium text-foreground hover:text-(--accent-strong) hover:underline focus-visible:whitespace-normal focus-visible:wrap-anywhere"
+              node={node}
+            />
+            <ChevronRight size={14} className="shrink-0 text-text-secondary" aria-hidden />
+          </>
+        ) : (
+          <span className="min-w-0 font-medium wrap-anywhere text-foreground">{node.alias}</span>
+        )}
       </div>
-      {detail && <div className="text-(length:--text-xs) text-text-secondary">{detail}</div>}
+      <div className="flex items-center gap-2 text-(length:--text-xs) font-normal text-text-secondary">
+        <span className="flex w-5 shrink-0 items-center justify-center" title={node.os}>
+          <NodeOSIcon os={node.os} />
+          <span className="sr-only">{node.os}</span>
+        </span>
+        {node.group && (
+          <span className={link ? 'truncate' : 'min-w-0 wrap-anywhere'} title={node.group}>
+            {node.group}
+          </span>
+        )}
+        {addresses && <span className="shrink-0">{addresses}</span>}
+      </div>
     </div>
   );
 }
 
-/** High-density compact comparison table for public status nodes. */
+function StatusCell({ row }: { row: PublicStatusTableRow }) {
+  const { node, staleFast, staleSlow } = row;
+  const stale = staleFast || staleSlow;
+  const label = !node.online ? '离线' : stale ? '采样过期' : '在线';
+  const uptime = node.uptime == null ? '' : `运行 ${compactUptime(node.uptime)}`;
+  const status = (
+    <span className="flex flex-col items-start gap-1 text-(length:--text-xs) font-normal text-text-secondary tabular-nums @max-[621px]:items-end">
+      <span className="inline-flex items-center gap-0.5">
+        <Badge size="sm" pill dot tone={!node.online ? 'danger' : stale ? 'warning' : 'success'}>
+          {label}
+        </Badge>
+        {stale && <ChevronDown size={12} aria-hidden />}
+      </span>
+      {uptime && (
+        <span title={node.uptime_at ? stamp(node.uptime_at) : undefined}>
+          {!node.online && <span className="sr-only @min-[1100px]:not-sr-only">上次</span>}
+          {uptime}
+        </span>
+      )}
+    </span>
+  );
+  if (!stale) return status;
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          aria-label={`${node.alias} ${label}${uptime ? `，${uptime}` : ''}，查看上次采样`}
+          className="flex! px-0!"
+        >
+          {status}
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent
+        aria-label="上次采样"
+        className="space-y-3 text-(length:--text-sm) tabular-nums"
+      >
+        <p className="font-medium wrap-anywhere">{node.alias}</p>
+        {staleFast && (
+          <div className="space-y-1">
+            <p className="text-text-secondary">快速采样 {staleFast}</p>
+            <p>
+              CPU {percent(node.fast?.cpu)}，内存 {percent(row.ram)}
+            </p>
+            <p>
+              上行 {speed(node.fast?.tx)}，下行 {speed(node.fast?.rx)}
+            </p>
+          </div>
+        )}
+        {staleSlow && (
+          <div className="space-y-1">
+            <p className="text-text-secondary">磁盘与负载采样 {staleSlow}</p>
+            <p>
+              磁盘 {percent(row.disk)}，负载 {fixed(node.full?.load1)}
+            </p>
+          </div>
+        )}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function PercentCell({
+  value,
+  detail,
+  stale,
+}: {
+  value: number | null | undefined;
+  detail?: ReactNode;
+  stale?: string | null;
+}) {
+  const known = value != null && Number.isFinite(value);
+  return (
+    <div className="space-y-1 text-(length:--text-xs) text-text-secondary tabular-nums @min-[621px]:ml-auto @min-[621px]:max-w-48">
+      {known && !stale ? (
+        <div className="flex items-center gap-2 @max-[621px]:flex-row-reverse">
+          <div
+            aria-hidden
+            className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-(--usage-track)"
+          >
+            <div
+              className={`h-full rounded-full ${value > 0 ? 'min-w-px' : ''}`}
+              style={{
+                width: `${Math.max(0, Math.min(100, value))}%`,
+                backgroundColor: usageColor(value),
+              }}
+            />
+          </div>
+          <strong className="min-w-[6ch] text-(length:--text-sm) font-medium text-foreground">
+            {percent(value)}
+          </strong>
+        </div>
+      ) : (
+        <div title={stale || undefined}>{known ? `上次 ${percent(value)}` : '无读数'}</div>
+      )}
+      {detail && <div className="text-balance">{detail}</div>}
+    </div>
+  );
+}
+
+function BandwidthCell({ node, now }: { node: StatusNode; now: number }) {
+  // The telemetry upload can still be current after the management link drops.
+  const fast = statusFastFresh(node, now) ? node.fast : null;
+  if (fast?.tx == null && fast?.rx == null) {
+    return <span className="text-(length:--text-xs) text-text-secondary">无读数</span>;
+  }
+  return (
+    <div className="grid w-fit max-w-full grid-cols-[auto_minmax(0,1fr)] items-center gap-1 text-(length:--text-xs) tabular-nums @min-[621px]:ml-auto">
+      <ArrowUp size={14} className="text-(--traffic-upload)" aria-hidden />
+      <span>
+        <span className="sr-only">上行</span>
+        {speed(fast.tx)}
+      </span>
+      <ArrowDown size={14} className="text-(--traffic-download)" aria-hidden />
+      <span>
+        <span className="sr-only">下行</span>
+        {speed(fast.rx)}
+      </span>
+    </div>
+  );
+}
+
+function TrafficCell({ node, now }: { node: StatusNode; now: number }) {
+  const usage = periodUsage(node.fast, now);
+  const quota = node.fast?.quota == null ? null : BigInt(node.fast.quota);
+  const total = node.lifetime && BigInt(node.lifetime.rx) + BigInt(node.lifetime.tx);
+  const limited = usage != null && quota != null && quota > 0n;
+  return (
+    <div className="space-y-1 text-(length:--text-xs) text-text-secondary tabular-nums">
+      {usage != null && (
+        <div className="font-medium text-foreground">
+          {limited ? capacity(usage, quota) : `本期 ${bytes(usage)}`}
+        </div>
+      )}
+      {limited ? (
+        <div>配额已用 {Math.min(100, Math.round((100 * Number(usage)) / Number(quota)))}%</div>
+      ) : total != null ? (
+        <div className={usage == null ? 'font-medium text-foreground' : undefined}>
+          累计 {bytes(total)}
+        </div>
+      ) : usage == null ? (
+        '无记录'
+      ) : null}
+      {usage == null && node.lifetime?.partial && <div>记录不完整</div>}
+    </div>
+  );
+}
+
+/** Explicit relative widths keep columns stable as samples and aliases change. */
 export default function PublicStatusTable({
   nodes,
   showBilling,
   now,
   loading = false,
   link = true,
-  backSearch,
+  toolbarStart,
 }: {
   nodes: StatusNode[];
-  showBilling: boolean;
+  showBilling: boolean | 'pending';
   now: number;
   loading?: boolean;
   link?: boolean;
-  backSearch?: string;
+  toolbarStart?: ReactNode;
 }) {
+  const openNode = useOpenListItem();
   const rows = useMemo<PublicStatusTableRow[]>(
     () =>
-      nodes.map((n) => {
-        const fresh = n.online && statusFastFresh(n, now);
-        const f = fresh ? n.fast : null;
-        const d = statusFullFresh(n, now) && n.online ? n.full : null;
+      nodes.map((node) => {
+        const { fast, full } = node;
         const ram =
-          f?.ram_used != null && Number(f.ram_total) > 0
-            ? (Number(f.ram_used) / Number(f.ram_total)) * 100
+          fast?.ram_used != null && Number(fast.ram_total) > 0
+            ? (Number(fast.ram_used) / Number(fast.ram_total)) * 100
             : null;
         const disk =
-          d?.disk_used != null &&
-          d.disk_available != null &&
-          Number(d.disk_used) + Number(d.disk_available) > 0
-            ? (100 * Number(d.disk_used)) / (Number(d.disk_used) + Number(d.disk_available))
+          full?.disk_used != null &&
+          full.disk_available != null &&
+          Number(full.disk_used) + Number(full.disk_available) > 0
+            ? (100 * Number(full.disk_used)) /
+              (Number(full.disk_used) + Number(full.disk_available))
             : null;
-        const rxRate = f?.rx ?? null;
-        const txRate = f?.tx ?? null;
-        const rate = rxRate != null && txRate != null ? rxRate + txRate : null;
-        const usage = periodUsage(n.fast, now);
-        const quota = n.fast?.quota == null ? null : BigInt(n.fast.quota);
-        const usedPercent =
-          usage != null && quota && quota > 0n
-            ? Math.min(100, Math.round((100 * Number(usage)) / Number(quota)))
-            : null;
-        const showDays = n.uptime != null && n.uptime >= 86400;
-        const age = n.uptime == null ? null : Math.floor(n.uptime / (showDays ? 86400 : 3600));
         return {
-          id: n.id,
-          alias: n.alias,
-          load: d?.load1 ?? null,
-          staleSlow: !d && n.full ? stamp(n.full.sampled_at) : null,
-          cpu: f?.cpu ?? null,
+          id: node.id,
+          node,
+          staleFast:
+            fast && (!node.online || !statusFastFresh(node, now)) ? stamp(fast.sampled_at) : null,
+          staleSlow:
+            full && (!node.online || !statusFullFresh(node, now)) ? stamp(full.sampled_at) : null,
           ram,
           disk,
-          rate,
-          node: n,
-          ramUsed: f?.ram_used ?? null,
-          ramTotal: f?.ram_total ?? null,
-          diskUsed: d?.disk_used ?? null,
-          diskTotal: d?.disk_total ?? null,
-          rxRate,
-          txRate,
-          usage,
-          quota,
-          usedPercent,
-          uptimeText: age == null ? '—' : `${age} ${showDays ? '天' : '小时'}`,
-          renewText: renew(n.expires, now),
         };
       }),
     [nodes, now],
@@ -140,83 +282,39 @@ export default function PublicStatusTable({
       label: '节点',
       sortable: false,
       mobileRole: 'title',
-      render: (_, row) => {
-        const n = row.node;
-        return (
-          <div className="min-w-0 space-y-1 wrap-anywhere md:min-w-40">
-            <div className="relative flex items-center gap-1.5">
-              <CountryFlag code={n.country} />
-              {link ? (
-                <Link
-                  className="min-w-0 font-medium text-foreground hover:text-(--accent-strong) hover:underline max-sm:after:absolute max-sm:after:-inset-y-3 max-sm:after:inset-x-0"
-                  to={`/status/${encodeURIComponent(n.id)}`}
-                  state={{ backSearch }}
-                >
-                  {n.alias}
-                </Link>
-              ) : (
-                <span className="font-medium text-foreground">{n.alias}</span>
-              )}
-              <NodeOSIcon os={n.os} />
-            </div>
-            <div className="flex flex-wrap items-center gap-1">
-              {n.group && (
-                <Badge
-                  size="sm"
-                  tone="neutral"
-                  className="max-w-full whitespace-normal! leading-normal!"
-                >
-                  {n.group}
-                </Badge>
-              )}
-              {n.ipv4 && (
-                <Badge size="sm" tone="success" outline>
-                  V4
-                </Badge>
-              )}
-              {n.ipv6 && (
-                <Badge size="sm" tone="success" outline>
-                  V6
-                </Badge>
-              )}
-            </div>
-          </div>
-        );
-      },
+      width: 164,
+      render: (_, row) => <NodeCell node={row.node} link={link} />,
     },
     {
       key: 'onlineSort',
-      label: '状态与在线',
+      label: '状态',
       sortable: false,
       mobileRole: 'status',
-      render: (_, row) => {
-        const stale = row.staleSlow || (row.node.fast && !statusFastFresh(row.node, now));
-        return (
-          <div className="space-y-1 tabular-nums">
-            <Badge size="sm" dot tone={!row.node.online ? 'danger' : stale ? 'warning' : 'success'}>
-              {!row.node.online ? '离线' : stale ? '采样过期' : '在线'}
-            </Badge>
-            <div className="text-(length:--text-xs) text-text-secondary">运行 {row.uptimeText}</div>
-          </div>
-        );
-      },
+      width: 108,
+      render: (_, row) => <StatusCell row={row} />,
     },
     {
       key: 'cpu',
       label: 'CPU / 负载',
       sortable: false,
       numeric: true,
-      render: (_, row) => (
+      width: 112,
+      render: (_, { node, staleFast, staleSlow }) => (
         <PercentCell
-          value={row.cpu}
+          value={node.fast?.cpu}
+          stale={staleFast}
           detail={
-            row.staleSlow
-              ? `负载采样已过期，上次 ${fixed(row.node.full?.load1)}（${row.staleSlow}）`
-              : row.load != null
-                ? `负载 ${fixed(row.load)}${row.node.cpu_cores ? ` / ${row.node.cpu_cores} 核` : ''}`
-                : row.node.cpu_cores
-                  ? `${row.node.cpu_cores} 核`
-                  : undefined
+            staleSlow ? (
+              <span
+                title={`${node.online ? '负载采样已过期，' : ''}上次 ${fixed(node.full?.load1)}（${staleSlow}）`}
+              >
+                上次负载 {fixed(node.full?.load1)}
+              </span>
+            ) : node.full?.load1 != null ? (
+              `负载 ${fixed(node.full.load1)}${node.cpu_cores ? ` / ${node.cpu_cores} 核` : ''}`
+            ) : node.cpu_cores ? (
+              `${node.cpu_cores} 核`
+            ) : undefined
           }
         />
       ),
@@ -226,13 +324,13 @@ export default function PublicStatusTable({
       label: '内存',
       sortable: false,
       numeric: true,
-      render: (_, row) => (
+      width: 120,
+      render: (_, { node: { fast }, ram, staleFast }) => (
         <PercentCell
-          value={row.ram}
+          value={ram}
+          stale={staleFast}
           detail={
-            row.ramUsed && row.ramTotal
-              ? `${bytes(row.ramUsed)} / ${bytes(row.ramTotal)}`
-              : undefined
+            fast?.ram_used && fast.ram_total ? capacity(fast.ram_used, fast.ram_total) : undefined
           }
         />
       ),
@@ -242,15 +340,19 @@ export default function PublicStatusTable({
       label: '磁盘',
       sortable: false,
       numeric: true,
-      render: (_, row) => (
+      width: 120,
+      render: (_, { node: { full, online }, disk, staleSlow }) => (
         <PercentCell
-          value={row.disk}
+          value={disk}
+          stale={
+            staleSlow
+              ? `${online ? '磁盘采样已过期，' : ''}上次 ${bytes(full?.disk_used)} / ${bytes(full?.disk_total)}（${staleSlow}）`
+              : null
+          }
           detail={
-            row.staleSlow
-              ? `磁盘采样已过期，上次 ${bytes(row.node.full?.disk_used)} / ${bytes(row.node.full?.disk_total)}（${row.staleSlow}）`
-              : row.diskUsed && row.diskTotal
-                ? `${bytes(row.diskUsed)} / ${bytes(row.diskTotal)}`
-                : undefined
+            full?.disk_used && full.disk_total
+              ? capacity(full.disk_used, full.disk_total)
+              : undefined
           }
         />
       ),
@@ -260,46 +362,16 @@ export default function PublicStatusTable({
       label: '实时带宽',
       sortable: false,
       numeric: true,
-      width: '8rem',
-      render: (_, row) =>
-        row.rate == null ? (
-          <span className="text-text-muted tabular-nums">—</span>
-        ) : (
-          <div className="space-y-0.5 whitespace-nowrap text-(length:--text-xs) tabular-nums">
-            <div className="flex items-center justify-end gap-1.5 text-foreground">
-              <ArrowUp size={11} aria-hidden="true" />
-              <span>{speed(row.txRate)}</span>
-            </div>
-            <div className="flex items-center justify-end gap-1.5 text-text-secondary">
-              <ArrowDown size={11} aria-hidden="true" />
-              <span>{speed(row.rxRate)}</span>
-            </div>
-          </div>
-        ),
+      width: 108,
+      render: (_, row) => <BandwidthCell node={row.node} now={now} />,
     },
     {
       key: 'traffic',
       label: '周期 / 累计流量',
       sortable: false,
       numeric: true,
-      render: (_, row) => (
-        <div className="min-w-28 space-y-0.5 text-(length:--text-xs) tabular-nums">
-          <div className="text-foreground">
-            {row.usage != null
-              ? row.quota && row.quota > 0n
-                ? `${bytes(row.usage.toString())} / ${bytes(row.quota.toString())}`
-                : bytes(row.usage.toString())
-              : '—'}
-          </div>
-          {row.usedPercent != null ? (
-            <div className="text-text-secondary">配额已用 {row.usedPercent}%</div>
-          ) : row.node.lifetime ? (
-            <div className="text-text-secondary">
-              累计 {bytes((BigInt(row.node.lifetime.rx) + BigInt(row.node.lifetime.tx)).toString())}
-            </div>
-          ) : null}
-        </div>
-      ),
+      width: 124,
+      render: (_, row) => <TrafficCell node={row.node} now={now} />,
     },
     ...(showBilling
       ? ([
@@ -307,11 +379,26 @@ export default function PublicStatusTable({
             key: 'expiresSort',
             label: '到期',
             sortable: false,
-            render: (_, row) => (
-              <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
-                {row.renewText}
-              </span>
-            ),
+            numeric: true,
+            width: 100,
+            render: (_, { node }) => {
+              const remaining =
+                showBilling === true && node.expires ? Date.parse(node.expires) - now : null;
+              return (
+                <span
+                  title={showBilling === true && node.expires ? stamp(node.expires) : undefined}
+                  className={`text-(length:--text-xs) text-balance tabular-nums ${
+                    remaining != null && remaining <= 0
+                      ? 'text-(--status-negative-text)'
+                      : remaining != null && remaining <= 7 * 86400000
+                        ? 'text-(--status-warning-text)'
+                        : 'text-text-secondary'
+                  }`}
+                >
+                  {showBilling === 'pending' ? '待同步' : renew(node.expires, now)}
+                </span>
+              );
+            },
           },
         ] satisfies DataColumn<PublicStatusTableRow>[])
       : []),
@@ -319,17 +406,26 @@ export default function PublicStatusTable({
 
   return (
     <DataTable
+      compact
       caption="公开节点状态表"
       loading={loading}
       rows={rows}
       columns={columns}
       rowKey="id"
       stickyFirstColumn
+      onRowClick={link ? (row) => openNode(publicNodePath(row.id)) : undefined}
+      toolbarStart={
+        toolbarStart || (
+          <span className="text-(length:--text-sm) font-medium tabular-nums">
+            {nodes.length} 台节点
+          </span>
+        )
+      }
       columnControls={{
         storageKey: 'viorka.columns.public-status',
         alwaysVisible: ['alias', 'onlineSort'],
+        label: '选择列',
       }}
-      itemName={{ one: '台公开节点', other: '台公开节点' }}
     />
   );
 }

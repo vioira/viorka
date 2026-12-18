@@ -25,7 +25,10 @@ function viewport(panel: HTMLElement) {
 
 function capture(panel: HTMLElement, from: string, to: string): Position {
   const { top, start } = viewport(panel);
-  const id = matchPath('/nodes', from) && matchPath('/nodes/:id', to)?.params.id;
+  const id =
+    from === '/'
+      ? matchPath('/status/:id', to)?.params.id
+      : matchPath('/nodes', from) && matchPath('/nodes/:id', to)?.params.id;
   const row = id && nodeElement(panel, id);
   if (!row) return { top };
   return {
@@ -64,24 +67,32 @@ function restore(panel: HTMLElement, position: Position) {
     }
   };
   apply();
-  const page = panel.querySelector('[data-panel-page]');
+  const publicStatus = panel.hasAttribute('data-public-status');
+  const page = publicStatus ? panel : panel.querySelector('[data-panel-page]');
   if (!page || (!top && !anchor)) return;
+  if (publicStatus && panel.dataset.publicStatus !== 'pending') return;
   // A cold list may still be a skeleton. Reapply on layout changes only until
   // the user takes control, the route changes or the bounded restore window ends.
   const observer = new ResizeObserver(apply);
   observer.observe(page);
   // Reordering equally tall rows leaves the page height unchanged.
   const list = anchor && panel.querySelector('[data-node-list]');
-  const order = list && new MutationObserver(apply);
-  if (list && order) order.observe(list, { childList: true, subtree: true });
+  const order = new MutationObserver(() => {
+    apply();
+    // The first authoritative snapshot can reorder the cached rows. Later
+    // live updates must not keep scrolling the visitor back to the same node.
+    if (publicStatus && panel.dataset.publicStatus === 'ready') stop();
+  });
+  if (publicStatus) order.observe(panel, { attributeFilter: ['data-public-status'] });
+  else if (list) order.observe(list, { childList: true, subtree: true });
   const controller = new AbortController();
   const stop = () => {
-    order?.disconnect();
+    order.disconnect();
     observer.disconnect();
     controller.abort();
     window.clearTimeout(timer);
   };
-  const timer = window.setTimeout(stop, list ? 15_000 : 5000);
+  const timer = window.setTimeout(stop, list || publicStatus ? 15_000 : 5000);
   for (const event of ['wheel', 'pointerdown', 'touchstart', 'keydown']) {
     window.addEventListener(event, stop, {
       capture: true,
@@ -92,13 +103,25 @@ function restore(panel: HTMLElement, position: Position) {
   return stop;
 }
 
+function scrollRoot() {
+  return (
+    document.getElementById('panel-content') ??
+    document.querySelector<HTMLElement>('main[data-public-status]')
+  );
+}
+
 export function useRouteScroll(router: ReturnType<typeof createBrowserRouter>, owner?: string) {
   const location = useLocation();
+  const scope =
+    owner ??
+    (location.pathname === '/' || matchPath('/status/:id', location.pathname)
+      ? 'public-status'
+      : undefined);
   const previous = useRef(location);
   const positions = useRef(new Map<string, Position>());
 
   useLayoutEffect(() => {
-    if (!owner) return;
+    if (!scope) return;
     const saved = positions.current;
     const original = history.scrollRestoration;
     history.scrollRestoration = 'manual';
@@ -106,7 +129,7 @@ export function useRouteScroll(router: ReturnType<typeof createBrowserRouter>, o
     const unsubscribe = router.subscribe(({ location: next, historyAction }) => {
       const from = previous.current;
       if (next.key === from.key || historyAction === 'REPLACE') return;
-      const panel = document.getElementById('panel-content');
+      const panel = scrollRoot();
       if (!panel) return;
       saved.delete(from.key);
       saved.set(from.key, capture(panel, from.pathname, next.pathname));
@@ -120,7 +143,7 @@ export function useRouteScroll(router: ReturnType<typeof createBrowserRouter>, o
       saved.clear();
       history.scrollRestoration = original;
     };
-  }, [router, owner]);
+  }, [router, scope]);
 
   useLayoutEffect(() => {
     const { historyAction, preventScrollReset } = router.state;
@@ -130,10 +153,10 @@ export function useRouteScroll(router: ReturnType<typeof createBrowserRouter>, o
     if (from.key === location.key || preventScrollReset) return;
     const key = restorationKey(location, historyAction === 'POP');
     const saved = key && positions.current.get(key);
-    const panel = document.getElementById('panel-content');
+    const panel = scrollRoot();
     if (panel && saved) return restore(panel, saved);
     if (from.pathname === location.pathname) return;
-    panel?.scrollTo({ top: 0, behavior: 'instant' });
+    if (panel?.id === 'panel-content') panel.scrollTo({ top: 0, behavior: 'instant' });
     window.scrollTo({ top: 0, behavior: 'instant' });
   }, [location, router]);
 }

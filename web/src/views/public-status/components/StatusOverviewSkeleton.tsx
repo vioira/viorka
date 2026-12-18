@@ -1,6 +1,6 @@
-import skeletonStyles from '@/components/arc/skeleton/skeleton.module.css';
-import { useInitialSkeletonVisible } from '@/components/initial-skeleton';
 import {
+  bandwidthRates,
+  bandwidthValue,
   countryBar,
   filterToolbar,
   nodeCard,
@@ -12,8 +12,8 @@ import {
   trafficGrid,
 } from './overview-layout';
 import PublicStatusTable from './PublicStatusTable';
+import { fill, StatusSkeleton, TextBar } from './StatusSkeleton';
 
-const fill = 'rounded-(--radius-control) bg-(--skeleton-fill)';
 const summarySlots = [
   { item: 'online', value: 'w-5', unit: 'w-8' },
   { item: 'bandwidth', value: 'w-20', unit: 'w-8' },
@@ -21,22 +21,19 @@ const summarySlots = [
   { item: 'billing', value: 'w-28' },
 ];
 
-// Reserve the line box even when adjacent readings wrap onto separate lines.
-function TextBar({ className }: { className: string }) {
-  return (
-    <span className={`flex h-[1lh] items-center ${className}`}>
-      <span className={`h-[0.8em] w-full ${fill} ${skeletonStyles.pulse}`} />
-    </span>
-  );
-}
-
 function SummarySkeleton() {
   return (
     <div className={summaryGrid(true)}>
       {summarySlots.map(({ item, value, unit }) => (
-        <div key={item} className={`${summaryCard} text-(length:--text-xs)`}>
+        <div key={item} className={`${summaryCard} @container text-(length:--text-xs)`}>
           <TextBar className="w-12" />
-          <div className="flex flex-wrap gap-x-2 text-(length:--text-2xl) leading-tight">
+          <div
+            className={
+              item === 'bandwidth'
+                ? `flex gap-1 ${bandwidthValue}`
+                : 'flex flex-wrap gap-x-2 text-(length:--text-2xl) leading-tight'
+            }
+          >
             <TextBar className={value} />
             {unit && (
               <div className="flex h-[1lh] items-end">
@@ -46,6 +43,11 @@ function SummarySkeleton() {
           </div>
           {item === 'online' ? (
             <div className={`mt-auto h-1.5 ${fill}`} />
+          ) : item === 'bandwidth' ? (
+            <div className={bandwidthRates}>
+              <TextBar className="w-19" />
+              <TextBar className="w-19" />
+            </div>
           ) : (
             <div className="flex flex-wrap items-end justify-between gap-1">
               {item === 'billing' ? (
@@ -53,10 +55,7 @@ function SummarySkeleton() {
               ) : (
                 <div className="flex flex-wrap gap-x-2">
                   {['up', 'down'].map((direction) => (
-                    <TextBar
-                      key={direction}
-                      className={item === 'traffic' ? 'w-16 sm:w-21' : 'w-19'}
-                    />
+                    <TextBar key={direction} className="w-16 sm:w-21" />
                   ))}
                 </div>
               )}
@@ -69,14 +68,31 @@ function SummarySkeleton() {
   );
 }
 
-function FiltersSkeleton() {
+function CountrySkeleton({ table }: { table: boolean }) {
+  return (
+    <div
+      className={
+        table ? 'flex flex-wrap items-center gap-1 max-sm:hidden' : `${countryBar} max-sm:hidden`
+      }
+    >
+      {[1, 2, 3, 4].map((slot) => (
+        <div key={slot} className="flex h-(--control-height-sm) items-center gap-2 px-3">
+          <span className={`h-4 w-5 ${fill}`} />
+          <TextBar className="w-12" />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function FiltersSkeleton({ table }: { table: boolean }) {
   const control =
     'flex h-(--control-height-md) items-center gap-2 rounded-(--radius-control) border border-border bg-surface-raised px-3';
   return (
     <div className="space-y-2 sm:space-y-3">
       <div className={filterToolbar}>
         <div className="flex min-w-0 gap-2">
-          <div className={`${control} flex-1 sm:w-56 sm:flex-none`}>
+          <div className={`${control} flex-1 sm:w-52 sm:flex-none lg:w-56`}>
             <span className={`size-4 ${fill}`} />
             <TextBar className="w-2/3" />
           </div>
@@ -94,14 +110,7 @@ function FiltersSkeleton() {
           </div>
         </div>
       </div>
-      <div className={`${countryBar} max-sm:hidden`}>
-        {[1, 2, 3, 4].map((slot) => (
-          <div key={slot} className="flex h-(--control-height-sm) items-center gap-2 px-3">
-            <span className={`h-4 w-5 ${fill}`} />
-            <TextBar className="w-12" />
-          </div>
-        ))}
-      </div>
+      {!table && <CountrySkeleton table={false} />}
     </div>
   );
 }
@@ -185,28 +194,26 @@ function NodeSkeleton({ className = '' }: { className?: string }) {
 }
 
 export default function StatusOverviewSkeleton({ table, now }: { table: boolean; now: number }) {
-  const visible = useInitialSkeletonVisible();
   return (
-    <div
-      role="status"
-      aria-label="正在读取节点状态"
-      aria-busy="true"
-      className={visible ? undefined : 'invisible'}
-    >
-      <div inert className={overviewLayout}>
-        <SummarySkeleton />
-        <FiltersSkeleton />
-        {table ? (
-          <PublicStatusTable nodes={[]} showBilling now={now} loading />
-        ) : (
-          <div className={nodeGrid}>
-            <NodeSkeleton />
-            <NodeSkeleton className="max-md:hidden" />
-            <NodeSkeleton className="max-lg:hidden" />
-            <NodeSkeleton className="max-2xl:hidden" />
-          </div>
-        )}
-      </div>
-    </div>
+    <StatusSkeleton label="正在读取节点状态" className={overviewLayout}>
+      <SummarySkeleton />
+      <FiltersSkeleton table={table} />
+      {table ? (
+        <PublicStatusTable
+          nodes={[]}
+          showBilling
+          now={now}
+          loading
+          toolbarStart={<CountrySkeleton table />}
+        />
+      ) : (
+        <div className={nodeGrid}>
+          <NodeSkeleton />
+          <NodeSkeleton className="max-md:hidden" />
+          <NodeSkeleton className="max-lg:hidden" />
+          <NodeSkeleton className="max-2xl:hidden" />
+        </div>
+      )}
+    </StatusSkeleton>
   );
 }

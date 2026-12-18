@@ -12,6 +12,7 @@ import {
   readStatusDirectory,
   type StatusDirectoryNode,
   type StatusNode,
+  statusAccessLost,
 } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
@@ -22,6 +23,7 @@ import InitialSkeleton from '@/components/initial-skeleton';
 import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { statusNodeKind, statusRegion } from '../format';
+import { useOverviewCache } from '../overview-cache';
 
 function onlineDotClass(online: boolean): string {
   return online ? 'bg-success' : 'bg-danger';
@@ -262,6 +264,7 @@ export function PublicNodeSwitcherList({
 }
 
 export default function PublicNodeSwitcher({ current }: { current: StatusNode }) {
+  const cache = useOverviewCache();
   const [directory, setDirectory] = useState<StatusDirectoryNode[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [, report] = useToastFeedback('error', 'status-directory');
@@ -273,18 +276,24 @@ export default function PublicNodeSwitcher({ current }: { current: StatusNode })
     readStatusDirectory(controller.signal)
       .then((value) => {
         if (!controller.signal.aborted) {
+          cache?.checkDirectory(value);
           setDirectory(value);
           report('');
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) report('公开节点列表读取失败，请重新打开切换器。');
+      .catch((cause) => {
+        if (controller.signal.aborted) return;
+        if (statusAccessLost(cause)) {
+          cache?.clear();
+          setDirectory(null);
+        }
+        report('公开节点列表读取失败，请重新打开切换器。');
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [report, refresh]);
+  }, [report, refresh, cache]);
   return (
     <PublicNodeSwitcherMenu
       current={current}

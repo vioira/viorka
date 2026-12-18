@@ -1,7 +1,7 @@
 "use client";
 
 import { useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties, KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
+import type { CSSProperties, FocusEvent, KeyboardEvent, MouseEvent as ReactMouseEvent, ReactNode, RefObject } from "react";
 import { ArrowUp } from "lucide-react";
 import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion, type Transition, type Variants } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
@@ -46,6 +46,8 @@ export type SortableDataTableProps<T extends Record<string, unknown>> = {
   showSkeleton?: boolean;
   /** Viorka: minimum width of the desktop table, in pixels. */
   minWidth?: number;
+  /** Join rows with a single divider inside the shared table surface. */
+  compact?: boolean;
   /** Keep the first data column visible when the desktop table scrolls horizontally. */
   stickyFirstColumn?: boolean;
   /** Viorka: mobile layout below 620px. Defaults to "scroll" (sticky-first-column horizontal table); "card" renders structured key-value cards. */
@@ -161,7 +163,27 @@ function SkeletonRows<T>({ columns, mobileRoles, numeric, selectable }: { column
   ));
 }
 
-export function SortableDataTable<T extends Record<string, unknown>>({ rows, columns, rowKey, caption = "Data table", emptyMessage = "No rows to show", emptyContent, busy, showSkeleton, minWidth, stickyFirstColumn, mobileMode = "scroll", defaultSort, onSortChange, selectable = false, onRowClick: onRowClickProp, selectedKeys, defaultSelectedKeys, onSelectionChange, itemName = { one: "条", other: "条" } }: SortableDataTableProps<T>) {
+// Keep the mobile card slots and the desktop sticky column in the same table.
+const compactLayout = [
+  "border-spacing-0!",
+  "@min-[621px]:[&_tbody_tr]:h-15!",
+  "@min-[621px]:[&_th]:h-9! @min-[621px]:[&_th]:bg-surface-muted! @min-[621px]:[&_th]:text-text-secondary! @min-[621px]:[&_th]:text-(length:--text-xs)!",
+  "@min-[621px]:[&_th[data-primary]]:[--cell-fill:var(--surface-muted)]!",
+  "@min-[621px]:[&_td]:rounded-none! @min-[621px]:[&_td]:border-x-0! @min-[621px]:[&_td]:border-b-0! @min-[621px]:[&_td]:py-2!",
+  "@min-[621px]:[&_:is(th,td)]:px-2! @min-[1100px]:[&_:is(th,td)]:px-3! @min-[621px]:[&_:is(th,td):first-child]:pl-4! @min-[621px]:[&_:is(th,td):last-child]:pr-4!",
+  "@max-[621px]:[&_tbody_tr]:m-0! @max-[621px]:[&_tbody_tr]:rounded-none! @max-[621px]:[&_tbody_tr]:border-x-0! @max-[621px]:[&_tbody_tr]:border-b-0! @max-[621px]:[&_tbody_tr:first-child]:border-t-0!",
+].join(" ");
+
+// The card already has six tracks. Use three equal fields where they fit,
+// keeping the last two balanced when the visitor has hidden one column.
+function compactFields(roles: DataColumnMobileRole[]) {
+  const fields = roles.filter(role => role === "meta").length;
+  if (fields === 3 || fields === 6) return "@min-[360px]:@max-[621px]:[&_td[data-mobile-role=meta]]:col-span-2!";
+  if (fields === 5) return "@min-[360px]:@max-[621px]:[&_td[data-mobile-role=meta]:nth-child(-n+3_of_[data-mobile-role=meta])]:col-span-2!";
+  return "";
+}
+
+export function SortableDataTable<T extends Record<string, unknown>>({ rows, columns, rowKey, caption = "Data table", emptyMessage = "No rows to show", emptyContent, busy, showSkeleton, minWidth, compact = false, stickyFirstColumn, mobileMode = "scroll", defaultSort, onSortChange, selectable = false, onRowClick: onRowClickProp, selectedKeys, defaultSelectedKeys, onSelectionChange, itemName = { one: "条", other: "条" } }: SortableDataTableProps<T>) {
   const reduced = useReducedMotion() ?? false;
   const wrapperRef = useRef<HTMLDivElement>(null);
   const tableRef = useRef<HTMLTableElement>(null);
@@ -336,13 +358,23 @@ export function SortableDataTable<T extends Record<string, unknown>>({ rows, col
 
   const trackScroll = Boolean(stickyFirstColumn || mobileMode === "scroll");
 
+  // Native focus scrolling considers a control behind the sticky column visible.
+  function revealFocus(event: FocusEvent<HTMLDivElement>) {
+    const { currentTarget: scroller, target } = event;
+    if (!scroller.scrollLeft || !scroller.contains(target) || !target.matches(":focus-visible")) return;
+    const pinned = target.closest("tr")?.querySelector("[data-primary]");
+    if (!pinned || pinned.contains(target)) return;
+    const gap = target.getBoundingClientRect().left - pinned.getBoundingClientRect().right;
+    if (gap < 4) scroller.scrollLeft += gap - 4;
+  }
+
   return <div ref={wrapperRef} className={styles.wrapper} data-mobile-mode={mobileMode} onKeyDown={onKeyDown}>
-    <div className={styles.scroller} data-mobile-mode={mobileMode} onScroll={trackScroll ? event => {
+    <div className={styles.scroller} data-mobile-mode={mobileMode} onFocus={compact && stickyFirstColumn ? revealFocus : undefined} onScroll={trackScroll ? event => {
       const scroller = event.currentTarget;
       scroller.toggleAttribute("data-scrolled", scroller.scrollLeft > 0);
     } : undefined}>
       {band ? <span className={styles.band} style={{ left: band.left, width: band.width }} aria-hidden="true" /> : null}
-      <table ref={tableRef} role="table" className={styles.table} style={minWidth === undefined ? undefined : { "--table-min-width": `${minWidth}px` } as CSSProperties} data-sticky-first={stickyFirstColumn || undefined} data-mobile-mode={mobileMode} data-empty={empty || undefined} data-fixed={widths && !empty ? "" : undefined} data-selectable={selectable || undefined} data-clickable={Boolean(onRowClickProp) || undefined} data-has-sortable={hasSortable || undefined} data-has-subtitle={hasSubtitle || undefined} data-has-status={hasStatus || undefined} data-has-body-fields={hasBodyFields || undefined}>
+      <table ref={tableRef} role="table" className={compact ? `${styles.table} ${compactLayout} ${compactFields(mobileRoles)}` : styles.table} style={minWidth === undefined ? undefined : { "--table-min-width": `${minWidth}px` } as CSSProperties} data-sticky-first={stickyFirstColumn || undefined} data-mobile-mode={mobileMode} data-empty={empty || undefined} data-fixed={widths && !empty ? "" : undefined} data-selectable={selectable || undefined} data-clickable={Boolean(onRowClickProp) || undefined} data-has-sortable={hasSortable || undefined} data-has-subtitle={hasSubtitle || undefined} data-has-status={hasStatus || undefined} data-has-body-fields={hasBodyFields || undefined}>
         <caption>{caption}</caption>
         <colgroup>
           {selectable ? <col className={styles.selectCol} /> : null}

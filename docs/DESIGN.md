@@ -209,7 +209,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - `date-picker`、`time-picker` 共用 Arc `Popover` 处理抽屉内定位和短屏滚动。时间按小时和分钟分列选择，确认后写回表单。
 - `notification-center`：改造为服务端受控模式（`controlled`, `busy`, `status`, `onRefresh`, `renderEmpty`）并中文化。
 - `line-chart`：通过 `stream-window.ts` 扩展流式实时窗口、显式 `null` 断线（不补零、显示「无采样」）与刷新保持选中点。
-- `sortable-data-table`：扩展 `emptyContent`、`busy`、`showSkeleton`、`minWidth`、`onRowClick` 与中文排序播报。
+- `sortable-data-table`：扩展 `emptyContent`、`busy`、`showSkeleton`、`minWidth`、`onRowClick` 与中文排序播报。启用 `compact` 时，工具栏、表头和连续数据行共用一个表面，行间用 1px 分隔线。
 - `usage-meter`：支持无限额度模式与中文化。
 - `metric-card`：扩展 `renderChange` 槽位，支持将状态胶囊包装为独立交互链接。
 
@@ -311,6 +311,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **定位**：面向访客的高密度只读监控展示页，无需鉴权即可浏览，顶栏保留后台控制台入口（`/overview`，未登录自动跳转 `/login`），通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。`/status` 重定向至 `/`。
 - **双宽度画布**：
   - 列表页 `/` 最大宽度为 `max-w-[112rem]`。顶栏显示 Viorka 标志、面板名称和刷新操作。小于 `640px` 时，外观切换和控制台入口归入「更多操作」。主体依次为两列起的汇总卡、筛选和排序、节点卡片或紧凑表格。无公开节点时隐藏汇总与筛选，使用 `.v-card` + `EmptyStates`。离线节点卡片使用 `bg-(--danger-muted) border-danger`。
+  - 紧凑表格复用 `DataTable`。桌面端地区筛选和「选择列」共用工具栏，横向滚动时固定节点列。容器宽度不超过 `620px` 时，同一行按可见字段排为两列或三列。访客可点击整行或通过节点链接打开详情，编排预览禁用跳转。过期读数标注「上次」，点按状态可查看采样时间。
   - 详情页 `/status/:nodeId` 最大宽度为 `max-w-[88rem]`。手机顶行保留返回、节点切换、复制、刷新和更多操作。切换器直接显示节点名，保留页面唯一的 `<h1>` 供读屏器识别。在线状态、数据来源、采样时间和元信息紧随其后。
   - 体征区使用 `grid-cols-2 xl:grid-cols-4`。手机在体征下方提供「节点概览 / 流量账期 / 数据观测」吸顶导航，定位后焦点随目标移动，保留 `?range=`。其后为流量账期与资产运行环境、线路质量和资源趋势。时间范围控件从 `md` 起吸顶。
   - 触屏点按趋势图可保留当前读数，纵向滑动仍可滚动页面，移走焦点或按 Esc 可退出读数。首次读取失败时保留未知状态并提供重试。

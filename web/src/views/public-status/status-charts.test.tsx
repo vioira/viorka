@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { MemoryRouter, Route, Routes } from 'react-router';
+import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { MetricTrends } from '@/api/metric-trends';
 import { nodeTime } from '@/api/nodes';
@@ -7,20 +7,36 @@ import { applyStatusDelta, type StatusNode, type StatusPage } from '@/api/public
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { MetricTrendView } from '@/views/nodes/components/NodeMetricHistory';
 import DetailWorkspace from './components/DetailWorkspace';
+import {
+  assetCard,
+  environmentGrid,
+  observationToolbar,
+  telemetryCard,
+  telemetryGrid,
+  trafficCard,
+  trafficStats,
+  workspaceGrid,
+} from './components/detail-layout';
 import LiveTelemetryStrip from './components/LiveTelemetryStrip';
 import NodeCard from './components/NodeCard';
 import NodeStatusDetail from './components/NodeStatusDetail';
 import {
+  bandwidthRates,
+  bandwidthValue,
   countryBar,
   filterToolbar,
   nodeGrid,
   resourceGrid,
+  summaryActionButton,
   summaryGrid,
 } from './components/overview-layout';
 import { PublicNodeSwitcherMenu } from './components/PublicNodeSwitcher';
+import PublicStatusTable from './components/PublicStatusTable';
 import PublicTCPProbes from './components/PublicTCPProbes';
 import StatusOverview from './components/StatusOverview';
+import { stamp } from './format';
 import PublicStatus from './index';
+import { OverviewCache } from './overview-cache';
 import { statusMetricCharts, statusProbeHistoryBlocks } from './status-charts';
 
 const now = Date.parse('2026-11-25T12:00:00Z');
@@ -409,6 +425,61 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(unregisteredHtml).toContain('♾️');
   });
 
+  it.each([
+    [184.5, 164.6, '349.1 KB/s', '轻载'],
+    [584.2, 537, '1.1 MB/s', '活跃'],
+    [0, 0, '0 B/s', '空闲'],
+    [null, null, '—', '有读数 0/1'],
+  ] as const)('带宽上下行 %s 和 %s KB/s 与分级使用独立布局', (tx, rx, total, grade) => {
+    const fast = node.fast && {
+      ...node.fast,
+      tx: tx == null ? null : tx * 1024,
+      rx: rx == null ? null : rx * 1024,
+    };
+    const page = { at: new Date(now).toISOString(), live: true, rates, nodes: [{ ...node, fast }] };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <StatusOverview page={page} now={now} />
+      </MemoryRouter>,
+    );
+    const card = html.split('</article>').find((part) => part.includes('aria-label="分级依据"'));
+    expect(card).toContain(bandwidthValue);
+    expect(card).toContain(bandwidthRates);
+    const text = card?.replace(/<[^>]+>/g, '');
+    expect(text).toContain(total);
+    expect(text).toContain(grade);
+    expect(text).toContain(`上行${tx == null ? '—' : tx === 0 ? '0 B/s' : `${tx} KB/s`}`);
+    expect(text).toContain(`下行${rx == null ? '—' : rx === 0 ? '0 B/s' : `${rx} KB/s`}`);
+  });
+
+  it.each(['/', '/?view=table'])('回显 %s 时保留链接，等待新快照确认费用与到期信息', (url) => {
+    const page = { at: new Date(now).toISOString(), live: true, rates, nodes: [node] };
+    const render = (cached: boolean) =>
+      renderToStaticMarkup(
+        <MemoryRouter initialEntries={[url]}>
+          <ToastStackProvider>
+            <StatusOverview page={page} now={now} cached={cached} />
+          </ToastStackProvider>
+        </MemoryRouter>,
+      );
+    const pending = render(true);
+    expect(pending).toContain('href="/status/n1"');
+    expect(pending).toContain('等待同步');
+    expect(pending).not.toContain('aria-label="续费提醒');
+    expect(pending).not.toMatch(/10 USD|剩余 25 天|永不过期|价格未登记|¥/);
+    const confirmed = render(false);
+    expect(confirmed).toContain('aria-label="续费提醒（0）"');
+    const triggers = confirmed.match(/<button[^>]*aria-label="(?:分级依据|续费提醒[^"]*)"[^>]*>/g);
+    expect(triggers).toHaveLength(2);
+    for (const trigger of triggers ?? []) expect(trigger).toContain(summaryActionButton);
+    expect(confirmed).toContain('剩余 25 天');
+    if (url === '/') {
+      expect(pending).toContain('>快照<');
+      expect(confirmed).toContain('>实时<');
+      expect(confirmed).toContain('10 USD');
+    }
+  });
+
   it('默认将离线节点排在最后，状态更新后同状态节点仍按发布顺序展示', () => {
     const page: StatusPage = {
       at: new Date(now).toISOString(),
@@ -460,6 +531,80 @@ describe('公开节点状态详情与 8 图表复用', () => {
       'z',
     ]);
     expect(html).not.toContain('data-has-sortable=');
+    expect(html.match(/aria-label="地区筛选"/g)).toHaveLength(1);
+    expect(html).toContain('选择列');
+    expect(html).toContain('data-clickable="true"');
+  });
+
+  describe('紧凑表格', () => {
+    function renderTable(
+      overrides: Partial<StatusNode>,
+      options: { link?: boolean; loading?: boolean; showBilling?: boolean | 'pending' } = {},
+    ) {
+      return renderToStaticMarkup(
+        <MemoryRouter>
+          <ToastStackProvider>
+            <PublicStatusTable
+              nodes={[{ ...node, ...overrides }]}
+              now={now}
+              showBilling
+              {...options}
+            />
+          </ToastStackProvider>
+        </MemoryRouter>,
+      );
+    }
+
+    it('刷新保留节点锚点和原生链接，编排预览不启用整行导航', () => {
+      const current = renderTable({ id: 'zone/a' }, { loading: true });
+      expect(current).toContain('data-node-id="zone/a"');
+      expect(current).toContain('href="/status/zone%2Fa"');
+      expect(current).toContain('正在刷新公开节点状态表');
+      expect(current).not.toContain('data-placeholder="loading"');
+      const preview = renderTable({}, { link: false });
+      expect(preview).toContain(node.alias);
+      expect(preview).not.toContain('href="/status/');
+      expect(preview).not.toContain('data-clickable');
+    });
+
+    it('区分单向缺测和零速率，管理连接离线时仍按快速采样的有效期判断带宽', () => {
+      if (!node.fast) throw new Error('缺少快速采样');
+      const fast = { ...node.fast, rx: null, tx: 0 };
+      const current = renderTable({ online: false, fast, uptime: 312 });
+      const text = current.replace(/<[^>]+>/g, '');
+      expect(text).toContain('上次运行 5 分钟');
+      expect(text).toContain('上行0 B/s下行—');
+      const expired = renderTable({ fast: { ...fast, expires_at: new Date(now).toISOString() } });
+      expect(expired).toContain('采样过期');
+      expect(expired).toContain('查看上次采样');
+      expect(expired).toContain('上次 24.5%');
+      expect(expired).not.toContain('0 B/s');
+    });
+
+    it('只合并相同容量单位，缺少账期时单独显示累计量及缺口', () => {
+      if (!node.fast || !node.lifetime) throw new Error('缺少流量采样');
+      const html = renderTable({
+        fast: { ...node.fast, ram_used: '536870912', ram_total: '4294967296', period_end: null },
+        lifetime: { ...node.lifetime, partial: true },
+      });
+      expect(html).toContain('512 MB / 4 GB');
+      expect(html).toContain('18.6 / 74.5 GB');
+      expect(html).toContain('累计 2.8 GB');
+      expect(html).toContain('记录不完整');
+      expect(html).not.toContain('配额已用');
+    });
+
+    it('费用隐藏时移除到期列，重新确认前不输出到期时间或剩余天数', () => {
+      if (!node.expires) throw new Error('缺少到期时间');
+      const hidden = renderTable({}, { showBilling: false });
+      expect(hidden).not.toContain('expiresSort');
+      const pending = renderTable({}, { showBilling: 'pending' });
+      expect(pending).toContain('待同步');
+      for (const html of [hidden, pending]) {
+        expect(html).not.toContain('剩余 25 天');
+        expect(html).not.toContain(stamp(node.expires));
+      }
+    });
   });
 
   it('慢采样过期或主动标记失效时，表格保留上次采样时间并标记磁盘与负载', () => {
@@ -543,13 +688,15 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(groupedHtml).toContain('>香港专线<');
   });
 
-  function renderPendingStatus(url: string) {
+  function renderPendingStatus(url: string, cache?: OverviewCache) {
     return renderToStaticMarkup(
       <MemoryRouter initialEntries={[url]}>
         <ToastStackProvider>
           <Routes>
-            <Route path="/" element={<PublicStatus />} />
-            <Route path="/status/:nodeId" element={<PublicStatus />} />
+            <Route element={<Outlet context={cache} />}>
+              <Route path="/" element={<PublicStatus />} />
+              <Route path="/status/:nodeId" element={<PublicStatus />} />
+            </Route>
           </Routes>
         </ToastStackProvider>
       </MemoryRouter>,
@@ -561,7 +708,15 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html.match(/aria-label="正在读取节点状态"/g)).toHaveLength(1);
     expect(html).toContain('aria-busy="true"');
     expect(html).toContain('inert=""');
-    for (const layout of [summaryGrid(true), filterToolbar, countryBar, nodeGrid, resourceGrid]) {
+    for (const layout of [
+      summaryGrid(true),
+      bandwidthValue,
+      bandwidthRates,
+      filterToolbar,
+      countryBar,
+      nodeGrid,
+      resourceGrid,
+    ]) {
       expect(html).toContain(layout);
     }
     expect(html).not.toContain('暂无公开节点');
@@ -589,13 +744,72 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).toContain('aria-label="进入控制台"');
   });
 
-  it('详情页顶栏同样提供图标刷新按钮与控制台入口', () => {
+  it('直接打开详情时按体征、流量、资产和观测布局占位，保留顶栏操作', () => {
     const html = renderPendingStatus('/status/n-1');
-    expect(html).toContain('aria-label="正在读取节点状态"');
+    expect(html.match(/aria-label="正在读取节点状态"/g)).toHaveLength(1);
+    expect(html.split(telemetryCard).length - 1).toBe(4);
+    for (const layout of [
+      telemetryGrid,
+      workspaceGrid,
+      trafficCard,
+      trafficStats,
+      assetCard,
+      environmentGrid,
+      observationToolbar,
+    ]) {
+      expect(html).toContain(layout);
+    }
+    expect(html).not.toMatch(/租用与费用|价格未登记|等待 CPU 采样|尚未配置探测线路/);
     expect(html).not.toContain(summaryGrid(true));
     expect(html).toContain('aria-label="刷新状态"');
     expect(html).not.toContain('>刷新状态<');
     expect(html).toContain('href="/overview"');
     expect(html).toContain('aria-label="进入控制台"');
+  });
+
+  it.each([true, false])('从总览进入详情只为未确认的部分占位，公开费用 %s', (showBilling) => {
+    const cache = new OverviewCache();
+    cache.save({
+      at: new Date(now).toISOString(),
+      live: true,
+      show_billing: showBilling,
+      nodes: [node],
+      rates,
+    });
+    const html = renderPendingStatus('/status/n1?range=1h', cache);
+    expect(html).toContain('Tokyo Edge');
+    expect(html).toContain('同步中');
+    expect(html).toContain('aria-label="实时体征概览"');
+    expect(html.split(telemetryGrid).length - 1).toBe(1);
+    const placeholder = html.split('aria-label="正在读取节点观测数据"')[1];
+    expect(placeholder).toContain('aria-busy="true"');
+    expect(placeholder).toContain('inert=""');
+    expect(placeholder).toContain(workspaceGrid);
+    expect(placeholder).toContain(environmentGrid);
+    expect(placeholder).toContain(observationToolbar);
+    expect(placeholder.includes('租用与费用')).toBe(showBilling);
+    expect(placeholder).not.toMatch(/<button|<a |价格未登记|永不过期|电信直连|暂停显示/);
+  });
+
+  it('同步失败时保留缓存体征和离线提示，移除占位且不显示未确认的数据', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ToastStackProvider>
+          <NodeStatusDetail
+            node={{ ...node, online: false }}
+            rates={rates}
+            snapshotAt={new Date(now).toISOString()}
+            snapshotState="cached"
+            now={now}
+            streamState="disconnected"
+          />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('当前节点管理连接离线');
+    expect(html).toContain('24.5%');
+    expect(html).not.toContain('正在读取节点观测数据');
+    expect(html).not.toContain(workspaceGrid);
+    expect(html).not.toContain('电信直连');
   });
 });

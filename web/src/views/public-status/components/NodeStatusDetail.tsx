@@ -1,7 +1,6 @@
 import { ArrowUp, Pause, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
-import { ApiError } from '@/api/client';
 import type { MetricTrends } from '@/api/metric-trends';
 import { nodeTime } from '@/api/nodes';
 import {
@@ -10,6 +9,7 @@ import {
   type StatusHistoryRange,
   type StatusNode,
   type StatusPage,
+  statusAccessLost,
   statusHistoryRanges,
   statusObservationRange,
 } from '@/api/public-status';
@@ -18,9 +18,12 @@ import { ObservationControls, type ObservationFocus } from '@/components/observa
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import MetricTrend from '@/views/nodes/components/MetricTrend';
 import { stamp, statusRangeLabels } from '../format';
+import { useOverviewCache } from '../overview-cache';
 import { statusMetricCharts } from '../status-charts';
-import DetailWorkspace from './DetailWorkspace';
+import DetailWorkspace, { hasUsageMeter } from './DetailWorkspace';
+import { detailLayout, observationToolbar } from './detail-layout';
 import LiveTelemetryStrip from './LiveTelemetryStrip';
+import NodeStatusDetailSkeleton from './NodeStatusDetailSkeleton';
 import PublicTCPProbes from './PublicTCPProbes';
 
 const rangeOptions = [
@@ -38,6 +41,7 @@ export default function NodeStatusDetail({
   node,
   rates,
   showBilling = true,
+  snapshotState = 'ready',
   snapshotAt,
   streamState,
   now,
@@ -45,15 +49,18 @@ export default function NodeStatusDetail({
   node: StatusNode;
   rates: StatusPage['rates'];
   showBilling?: boolean;
+  snapshotState?: 'syncing' | 'cached' | 'ready';
   snapshotAt: string;
   streamState: 'connected' | 'disconnected' | 'disabled';
   now: number;
 }) {
   const { state } = useLocation();
+  const overview = useOverviewCache();
   const [params, setParams] = useSearchParams();
   const range = statusObservationRange(params.get('range'));
 
   const live = range === 'live';
+  const ready = snapshotState === 'ready';
   const [frozen, setFrozen] = useState<{
     charts: ReturnType<typeof statusMetricCharts>;
     trends: MetricTrends;
@@ -78,7 +85,7 @@ export default function NodeStatusDetail({
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry triggers an explicit re-fetch and cancels its predecessor.
   useEffect(() => {
-    if (range === 'live') return;
+    if (!ready || range === 'live') return;
     if (retry === 0 && cachedHistory) {
       setLoading(false);
       return;
@@ -96,13 +103,9 @@ export default function NodeStatusDetail({
       })
       .catch((cause) => {
         if (controller.signal.aborted) return;
-        if (cause instanceof ApiError && cause.status === 404) {
-          setHistoryCache((prev) => {
-            if (prev.nodeId !== node.id) return { nodeId: node.id, byRange: {} };
-            const next = { ...prev.byRange };
-            delete next[range];
-            return { nodeId: node.id, byRange: next };
-          });
+        if (statusAccessLost(cause)) {
+          overview?.clear();
+          setHistoryCache({ nodeId: node.id, byRange: {} });
         }
         error(cause instanceof Error ? cause.message : '历史指标读取失败，请重试。');
       })
@@ -110,14 +113,52 @@ export default function NodeStatusDetail({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [node.id, range, retry, error]);
+  }, [ready, node.id, range, retry, error, overview]);
 
   const activeHistory = cachedHistory;
   const paused = live ? frozen : null;
   const trends = live ? (paused?.trends ?? node.metric_trends) : activeHistory?.charts;
-  const currentCharts = useMemo(() => statusMetricCharts(node, now), [node, now]);
+  const currentCharts = useMemo(
+    () => (ready ? statusMetricCharts(node, now) : []),
+    [ready, node, now],
+  );
   const charts = paused?.charts ?? currentCharts;
   const chartMap = useMemo(() => new Map(charts.map((chart) => [chart.key, chart])), [charts]);
+
+  // Keep the live cards mounted so an open IO popover retains focus across the first snapshot.
+  const telemetry = (
+    <>
+      {!node.online && (
+        <div
+          role="status"
+          className="rounded-(--radius-control) border-[1px] border-warning/40 bg-surface-raised px-4 py-2.5 text-(length:--text-xs) text-text-secondary tabular-nums"
+        >
+          当前节点管理连接离线，以下展示最近一次有效采样与历史留存趋势
+          {node.last_seen_at ? `（最后在线 ${stamp(node.last_seen_at)}）` : ''}。
+        </div>
+      )}
+      <LiveTelemetryStrip
+        node={node}
+        now={now}
+        cpuPoints={
+          ready ? (live ? node.metric_trends : activeHistory?.charts)?.cpu?.points : undefined
+        }
+      />
+    </>
+  );
+
+  if (!ready) {
+    return (
+      <div className={detailLayout}>
+        {telemetry}
+        {snapshotState === 'syncing' && (
+          <NodeStatusDetailSkeleton
+            cached={{ showBilling, showMeter: hasUsageMeter(node.fast, now) }}
+          />
+        )}
+      </div>
+    );
+  }
 
   const handleRangeChange = (nextRange: string) => {
     const next = new URLSearchParams(params);
@@ -144,22 +185,8 @@ export default function NodeStatusDetail({
     .filter((chart): chart is NonNullable<typeof chart> => Boolean(chart));
 
   return (
-    <div className="min-w-0 space-y-3 sm:space-y-5">
-      {!node.online && (
-        <div
-          role="status"
-          className="rounded-(--radius-control) border-[1px] border-warning/40 bg-surface-raised px-4 py-2.5 text-(length:--text-xs) text-text-secondary tabular-nums"
-        >
-          当前节点管理连接离线，以下展示最近一次有效采样与历史留存趋势
-          {node.last_seen_at ? `（最后在线 ${stamp(node.last_seen_at)}）` : ''}。
-        </div>
-      )}
-
-      <LiveTelemetryStrip
-        node={node}
-        now={now}
-        cpuPoints={(live ? node.metric_trends : activeHistory?.charts)?.cpu?.points}
-      />
+    <div className={detailLayout}>
+      {telemetry}
 
       <nav
         aria-label="节点详情快捷导航"
@@ -190,7 +217,9 @@ export default function NodeStatusDetail({
         aria-busy={!live && loading}
         className="scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] space-y-4"
       >
-        <div className="v-card flex flex-wrap items-center justify-between gap-3 md:sticky max-lg:[@media(height<30rem)]:static md:top-3 md:z-20">
+        <div
+          className={`${observationToolbar} md:sticky max-lg:[@media(height<30rem)]:static md:top-3 md:z-20`}
+        >
           <ObservationControls
             range={range}
             options={rangeOptions}

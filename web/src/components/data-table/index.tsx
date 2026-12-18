@@ -1,4 +1,4 @@
-import { SlidersHorizontal } from 'lucide-react';
+import { Columns3, SlidersHorizontal } from 'lucide-react';
 import {
   type ReactNode,
   useCallback,
@@ -59,6 +59,7 @@ export default function DataTable<T extends Record<string, unknown>>({
   columns,
   columnControls,
   toolbarStart,
+  compact = false,
   ...props
 }: DataTableProps<T>) {
   const hasResult = loaded ?? (!loading && !error);
@@ -140,20 +141,32 @@ export default function DataTable<T extends Record<string, unknown>>({
     () => new Set(columnControls?.defaultHidden ?? []),
     [columnControls?.defaultHidden],
   );
-  const isCustomized =
-    hiddenSet.size !== defaultHiddenSet.size ||
-    [...hiddenSet].some((key) => !defaultHiddenSet.has(key));
+  const isCustomized = columns.some(
+    ({ key }) => !alwaysVisibleSet.has(key) && hiddenSet.has(key) !== defaultHiddenSet.has(key),
+  );
 
+  const hasToolbar = columnControls || toolbarStart;
+  const ColumnsIcon = compact ? Columns3 : SlidersHorizontal;
   return (
-    <div className={columnControls || toolbarStart ? 'min-w-0 space-y-2.5' : 'min-w-0'}>
-      {(columnControls || toolbarStart) && (
-        <div className="flex flex-wrap items-center justify-between gap-2">
+    <div
+      className={
+        compact
+          ? 'min-w-0 overflow-hidden rounded-(--radius-surface) border border-border bg-surface'
+          : hasToolbar
+            ? 'min-w-0 space-y-2.5'
+            : 'min-w-0'
+      }
+    >
+      {hasToolbar && (
+        <div
+          className={`flex flex-wrap items-center justify-between gap-2 ${compact ? 'border-b border-border-subtle px-3 py-2' : ''}`}
+        >
           <div className="min-w-0 flex-1">{toolbarStart}</div>
           {columnControls && (
             <Popover>
               <PopoverTrigger asChild>
-                <Button type="button" size="sm" variant="secondary">
-                  <SlidersHorizontal size={14} strokeWidth={1.75} aria-hidden="true" />
+                <Button type="button" size="sm" variant={compact ? 'ghost' : 'secondary'}>
+                  <ColumnsIcon size={compact ? 16 : 14} strokeWidth={1.75} aria-hidden="true" />
                   <span>{columnControls.label ?? '列显示'}</span>
                   {visibleColumns.length < columns.length && (
                     <span className="text-(length:--text-xs) text-text-secondary tabular-nums">
@@ -162,16 +175,21 @@ export default function DataTable<T extends Record<string, unknown>>({
                   )}
                 </Button>
               </PopoverTrigger>
-              <PopoverContent align="end" className="w-56 p-3">
+              <PopoverContent
+                align="end"
+                aria-label="显示列"
+                className={compact ? 'w-88' : 'w-56 p-3'}
+              >
                 <div className="mb-2 flex items-center justify-between gap-2 border-b-[1px] border-border-subtle pb-2">
-                  <span className="text-(length:--text-xs) font-medium text-foreground">
+                  <span className="text-(length:--text-xs) font-medium text-foreground tabular-nums">
                     显示列 ({visibleColumns.length}/{columns.length})
                   </span>
-                  {isCustomized && (
+                  {(compact || isCustomized) && (
                     <Button
                       type="button"
                       size="sm"
                       variant="ghost"
+                      disabled={!isCustomized}
                       className="h-auto px-1.5 py-0.5 text-(length:--text-xs)"
                       onClick={() => updateHiddenKeys(columnControls.defaultHidden ?? [])}
                     >
@@ -179,7 +197,13 @@ export default function DataTable<T extends Record<string, unknown>>({
                     </Button>
                   )}
                 </div>
-                <div className="max-h-64 space-y-1.5 overflow-y-auto pr-1">
+                <div
+                  className={
+                    compact
+                      ? 'grid gap-x-2 min-[360px]:grid-cols-2'
+                      : 'max-h-64 space-y-1.5 overflow-y-auto pr-1'
+                  }
+                >
                   {columns.map((column) => {
                     const locked = alwaysVisibleSet.has(column.key);
                     const checked = !hiddenSet.has(column.key);
@@ -217,6 +241,7 @@ export default function DataTable<T extends Record<string, unknown>>({
       <SortableDataTable
         mobileMode={columns.some((column) => column.mobileRole) ? 'card' : 'scroll'}
         {...props}
+        compact={compact}
         columns={visibleColumns}
         caption={caption}
         showSkeleton={showSkeleton}

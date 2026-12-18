@@ -9,6 +9,7 @@ import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
 import { formatByteRate, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
 import { speed, statusFastFresh, statusFullFresh } from '../format';
+import { telemetryCard, telemetryGrid } from './detail-layout';
 
 function SpeedPulseStrip({ speeds }: { speeds: StatusNode['speeds'] }) {
   const samples = speeds.slice(-20);
@@ -129,11 +130,8 @@ export default function LiveTelemetryStrip({
   );
 
   return (
-    <section
-      aria-label="实时体征概览"
-      className="grid min-w-0 grid-cols-2 items-stretch gap-2 sm:gap-4 xl:grid-cols-4"
-    >
-      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+    <section aria-label="实时体征概览" className={telemetryGrid}>
+      <article className={telemetryCard}>
         <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <Cpu
@@ -174,7 +172,7 @@ export default function LiveTelemetryStrip({
         </div>
       </article>
 
-      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+      <article className={telemetryCard}>
         <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <MemoryStick
@@ -228,7 +226,7 @@ export default function LiveTelemetryStrip({
         </div>
       </article>
 
-      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+      <article className={telemetryCard}>
         <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <Network
@@ -279,7 +277,7 @@ export default function LiveTelemetryStrip({
         </div>
       </article>
 
-      <article className="v-card flex flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-3">
+      <article className={telemetryCard}>
         <div className="flex min-h-6 flex-wrap items-center justify-between gap-x-2 gap-y-1">
           <h2 className="flex items-center gap-1.5 text-(length:--text-sm) font-medium text-foreground">
             <HardDrive

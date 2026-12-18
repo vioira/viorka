@@ -19,6 +19,15 @@ import {
   statusRelativeTime,
   statusUptime,
 } from '../format';
+import {
+  assetCard,
+  environmentGrid,
+  trafficCard,
+  trafficLifetime,
+  trafficPeriod,
+  trafficStats,
+  workspaceGrid,
+} from './detail-layout';
 
 const billingLabels: Record<string, string> = {
   both: '双向计费（RX + TX）',
@@ -42,6 +51,10 @@ function formatCurrency(amount: number, currency: string) {
   return amount.toLocaleString('zh-CN', { style: 'currency', currency });
 }
 
+export function hasUsageMeter(fast: StatusNode['fast'], now: number) {
+  return fast?.quota != null && periodUsage(fast, now) !== null;
+}
+
 export default function DetailWorkspace({
   node,
   rates,
@@ -59,7 +72,6 @@ export default function DetailWorkspace({
   const fast = node.fast;
   const freshFull = statusFullFresh(node, now) ? node.full : null;
   const quota = fast?.quota != null ? BigInt(fast.quota) : undefined;
-  const used = periodUsage(fast, now);
   const meterSegments = [
     ...(fast?.billing_mode !== 'outbound' && fast?.period_rx != null
       ? [{ id: 'rx', label: '下行（RX）', value: Number(fast.period_rx) }]
@@ -114,10 +126,10 @@ export default function DetailWorkspace({
     <section
       id="status-traffic"
       tabIndex={-1}
-      className="grid min-w-0 scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] items-stretch gap-3 sm:gap-4 xl:grid-cols-12"
+      className={workspaceGrid}
       aria-label="流量账期与节点资产"
     >
-      <article className="v-card flex min-w-0 flex-col justify-between gap-3 sm:gap-5 xl:col-span-7">
+      <article className={trafficCard}>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
@@ -165,11 +177,11 @@ export default function DetailWorkspace({
             </div>
           </div>
 
-          {used !== null && quota !== undefined ? (
+          {hasUsageMeter(fast, now) ? (
             <UsageMeter
               label="本期计费用量"
               segments={meterSegments}
-              limit={quota > 0n ? Number(quota) : undefined}
+              limit={quota && quota > 0n ? Number(quota) : undefined}
               formatAmount={byteAmount}
               freeLabel="剩余额度"
               overLabel="超出额度"
@@ -194,7 +206,7 @@ export default function DetailWorkspace({
           )}
         </div>
 
-        <div className="grid grid-cols-2 gap-3 border-t-[1px] border-border pt-3 text-(length:--text-xs) tabular-nums sm:grid-cols-3 sm:gap-4 sm:pt-4">
+        <div className={trafficStats}>
           <div className="min-w-0 space-y-1.5">
             <span className="block text-text-secondary">今日流量</span>
             {daily ? (
@@ -213,7 +225,7 @@ export default function DetailWorkspace({
             )}
           </div>
 
-          <div className="min-w-0 space-y-1.5 border-t-[1px] border-border-subtle pt-3 max-sm:order-last max-sm:col-span-2 sm:border-t-0 sm:border-l-[1px] sm:pt-0 sm:pl-4">
+          <div className={trafficPeriod}>
             <span className="block text-text-secondary">账期时间窗</span>
             <p className="font-medium text-foreground wrap-anywhere">
               {fast?.period_start && fast?.period_end
@@ -225,7 +237,7 @@ export default function DetailWorkspace({
             )}
           </div>
 
-          <div className="min-w-0 space-y-1.5 border-l border-border-subtle pl-3 sm:pl-4">
+          <div className={trafficLifetime}>
             <span className="block text-text-secondary">
               账本累计
               {node.lifetime
@@ -253,7 +265,7 @@ export default function DetailWorkspace({
         </div>
       </article>
 
-      <article className="v-card flex min-w-0 flex-col justify-between gap-4 xl:col-span-5">
+      <article className={assetCard}>
         {showBilling && (
           <div className="space-y-3.5 tabular-nums">
             <div className="flex flex-wrap items-center justify-between gap-2 border-b-[1px] border-border pb-3">
@@ -355,7 +367,7 @@ export default function DetailWorkspace({
           className={showBilling ? 'space-y-2.5 border-t-[1px] border-border pt-4' : 'space-y-2.5'}
         >
           <h3 className="text-(length:--text-xs) font-medium text-text-secondary">运行环境</h3>
-          <dl className="grid grid-cols-2 gap-x-4 gap-y-2.5 text-(length:--text-xs) tabular-nums">
+          <dl className={environmentGrid}>
             <div className="min-w-0 space-y-0.5">
               <dt className="text-text-secondary">主机运行时长</dt>
               <dd className="font-medium text-foreground wrap-anywhere">

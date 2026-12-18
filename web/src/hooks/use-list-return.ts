@@ -6,7 +6,7 @@ type ListOrigin = { pathname: string; search: string; key?: string };
 export function listReturnTarget(origin: ListOrigin | undefined, fallback: string) {
   if (
     typeof origin?.pathname !== 'string' ||
-    origin.pathname.replace(/\/+$/, '') !== fallback ||
+    (origin.pathname !== fallback && origin.pathname.replace(/\/+$/, '') !== fallback) ||
     typeof origin.search !== 'string' ||
     (origin.search !== '' && !origin.search.startsWith('?'))
   ) {

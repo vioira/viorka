@@ -1,16 +1,7 @@
 import { ArrowLeft, Check, Clock, Copy, Gauge, RefreshCw } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useLocation, useParams, useSearchParams } from 'react-router';
-import { ApiError } from '@/api/client';
-import { isMetricTrends } from '@/api/metric-trends';
-import {
-  applyStatusDelta,
-  readStatus,
-  type StatusDelta,
-  type StatusNode,
-  type StatusPage,
-  statusObservationRange,
-} from '@/api/public-status';
+import { type StatusNode, statusObservationRange } from '@/api/public-status';
 import AppearanceSwitch from '@/components/AppearanceSwitch';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -21,15 +12,18 @@ import { ToolbarIconButton } from '@/components/arc/toolbar-icon-button/toolbar-
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
-import InitialSkeleton from '@/components/initial-skeleton';
 import { NodeOSLabel } from '@/components/node-os-icon';
-import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { listReturnTarget } from '@/hooks/use-list-return';
 import NodeStatusDetail from './components/NodeStatusDetail';
+import NodeStatusDetailSkeleton, {
+  NodeMetaSkeleton,
+  NodeSwitcherSkeleton,
+} from './components/NodeStatusDetailSkeleton';
 import PublicNodeSwitcher from './components/PublicNodeSwitcher';
 import StatusOverview from './components/StatusOverview';
 import StatusOverviewSkeleton from './components/StatusOverviewSkeleton';
 import { stamp, statusFastFresh, statusNodeKind, statusRegion, statusRelativeTime } from './format';
-import { observeStatusVisibility } from './status-visibility';
+import { useStatusFeed } from './use-status-feed';
 
 function RefreshStatusButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
   return (
@@ -97,12 +91,30 @@ function CopyStatusLinkButton() {
   );
 }
 
-function StreamStatusIndicator({ live, connected }: { live: boolean; connected: boolean }) {
-  const label = live ? (connected ? '已连接' : '未连接') : '静态快照';
+function StreamStatusIndicator({
+  live,
+  connected,
+  cached,
+  loading,
+}: {
+  live: boolean;
+  connected: boolean;
+  cached: boolean;
+  loading: boolean;
+}) {
+  const label = cached
+    ? loading
+      ? '同步中'
+      : '缓存快照'
+    : live
+      ? connected
+        ? '已连接'
+        : '未连接'
+      : '静态快照';
   const active = live && connected;
 
   return (
-    <Badge tone={active ? 'success' : 'neutral'} dot>
+    <Badge role="status" tone={active ? 'success' : 'neutral'} dot>
       {label}
     </Badge>
   );
@@ -150,156 +162,27 @@ export default function PublicStatus() {
 function StatusView({ nodeId }: { nodeId?: string }) {
   const [params] = useSearchParams();
   const location = useLocation();
-  const stateBackSearch = (location.state as { backSearch?: string } | null)?.backSearch;
+  const back = listReturnTarget(location.state?.listReturn, '/');
+  const hasOrigin = Boolean(back.state);
   const [storedBackSearch, setStoredBackSearch] = useState('');
   useEffect(() => {
-    if (!nodeId) return;
-    if (stateBackSearch) {
-      setStoredBackSearch(stateBackSearch);
-      return;
-    }
+    if (!nodeId || hasOrigin) return;
     try {
-      setStoredBackSearch(sessionStorage.getItem('viorka.public-status.search') ?? '');
+      const search = sessionStorage.getItem('viorka.public-status.search') ?? '';
+      setStoredBackSearch(new URLSearchParams(search).toString());
     } catch {
       setStoredBackSearch('');
     }
-  }, [stateBackSearch, nodeId]);
-  const sanitizedBackSearch = (() => {
-    const raw = (stateBackSearch ?? storedBackSearch).replace(/^\?/, '').trim();
-    if (!raw) return '';
-    return new URLSearchParams(raw).toString();
-  })();
-  const backTo = sanitizedBackSearch ? `/?${sanitizedBackSearch}` : '/';
+  }, [hasOrigin, nodeId]);
+  const backTo = !back.state && storedBackSearch ? `/?${storedBackSearch}` : back.to;
   const summary = Boolean(nodeId && statusObservationRange(params.get('range')) !== 'live');
-  const [page, setPage] = useState<StatusPage | null>(null);
-  const [absent, setAbsent] = useState(false);
-  const [loading, setLoading] = useState(true);
-  const [generation, setGeneration] = useState(0);
-  const [now, setNow] = useState(() => Date.now());
-  const [streamConnected, setStreamConnected] = useState(false);
-  const [, error] = useToastFeedback('error', 'status-page');
-
-  function refreshStatus() {
-    error('');
-    setGeneration((value) => value + 1);
-  }
-
-  // biome-ignore lint/correctness/useExhaustiveDependencies: The refresh counter restarts the request and cancels its predecessor.
-  useEffect(() => {
-    let terminal = false;
-    return observeStatusVisibility(() => {
-      setNow(Date.now());
-      const clock = window.setInterval(() => setNow(Date.now()), 5000);
-      if (terminal) return () => window.clearInterval(clock);
-      const c = new AbortController();
-      let stream: EventSource | undefined;
-      const withdrawn = () => {
-        terminal = true;
-        setAbsent(true);
-        setPage(null);
-        setStreamConnected(false);
-        stream?.close();
-      };
-      const apply = (v: StatusPage) => {
-        setPage(v);
-        setAbsent(false);
-        setNow(Date.now());
-        error('');
-        if (!v.live) {
-          terminal = true;
-          setStreamConnected(false);
-          stream?.close();
-        }
-      };
-      setLoading(true);
-      setStreamConnected(false);
-      let received = false;
-      let fallbackRequested = false;
-      stream = new EventSource(
-        nodeId
-          ? `/api/v1/status/events?${new URLSearchParams({ node: nodeId, ...(summary ? { view: 'summary' } : {}) })}`
-          : '/api/v1/status/events',
-      );
-      stream.addEventListener('withdrawn', () => {
-        if (c.signal.aborted) return;
-        received = true;
-        withdrawn();
-        setLoading(false);
-        error('');
-      });
-      stream.addEventListener('snapshot', (e: MessageEvent<string>) => {
-        try {
-          if (c.signal.aborted) return;
-          const snapshot: StatusPage = JSON.parse(e.data);
-          if (
-            nodeId &&
-            (snapshot.nodes.length !== 1 ||
-              snapshot.nodes[0].id !== nodeId ||
-              (snapshot.nodes[0].metric_trends && !isMetricTrends(snapshot.nodes[0].metric_trends)))
-          )
-            throw new Error('invalid snapshot');
-          received = true;
-          apply(snapshot);
-          setStreamConnected(snapshot.live);
-          setLoading(false);
-        } catch {
-          error('状态数据无法读取，请刷新。');
-        }
-      });
-      stream.addEventListener('delta', (e: MessageEvent<string>) => {
-        try {
-          if (c.signal.aborted) return;
-          const delta: StatusDelta = JSON.parse(e.data);
-          if (
-            nodeId &&
-            Object.entries(delta.nodes ?? {}).some(
-              ([id, patch]) =>
-                id !== nodeId || (patch.metric_trends && !isMetricTrends(patch.metric_trends)),
-            )
-          )
-            throw new Error('invalid delta');
-          setPage((previous) => previous && applyStatusDelta(previous, delta));
-          setNow(Date.now());
-        } catch {
-          error('状态数据无法读取，请刷新。');
-        }
-      });
-      stream.onerror = async () => {
-        if (c.signal.aborted) return;
-        setStreamConnected(false);
-        const reconnecting = stream?.readyState !== EventSource.CLOSED;
-        error(reconnecting ? '实时连接中断，正在重新连接。' : '实时连接已关闭，请刷新状态。');
-        if (received || fallbackRequested) return;
-        fallbackRequested = true;
-        try {
-          const snapshot = await readStatus(c.signal, nodeId);
-          if (!received && !c.signal.aborted) {
-            setPage(snapshot);
-            setAbsent(false);
-            if (!snapshot.live) apply(snapshot);
-          }
-        } catch (e) {
-          if (received || c.signal.aborted) return;
-          if (e instanceof ApiError && e.status === 404) {
-            withdrawn();
-            error('');
-          } else {
-            error(e instanceof Error ? e.message : '状态页读取失败。');
-          }
-        } finally {
-          if (!c.signal.aborted) setLoading(false);
-        }
-      };
-      return () => {
-        setStreamConnected(false);
-        c.abort();
-        stream?.close();
-        window.clearInterval(clock);
-      };
-    });
-  }, [generation, error, nodeId, summary]);
+  const { page, cached, absent, loading, now, streamConnected, refreshStatus } = useStatusFeed(
+    nodeId,
+    summary,
+  );
 
   const selected = nodeId ? page?.nodes.find((n) => n.id === nodeId) : undefined;
+  const loadingDetail = nodeId && !page && loading && !absent;
   const uniqueTags = selected ? Array.from(new Set(selected.tags.filter(Boolean))) : [];
   const pageTitle = page?.title?.trim() || 'Viorka';
 
@@ -309,6 +192,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
 
   return (
     <main
+      data-public-status={cached || (!page && loading) ? 'pending' : 'ready'}
       className={`mx-auto min-h-svh ${nodeId ? 'max-w-[88rem]' : 'max-w-[112rem]'} space-y-3 bg-background px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] text-foreground sm:space-y-5 sm:px-6 sm:py-6 lg:px-8`}
     >
       <header
@@ -321,6 +205,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
             <div className="flex flex-wrap items-center justify-between gap-2 sm:gap-3">
               <Link
                 to={backTo}
+                state={back.state}
                 aria-label="返回全部节点"
                 className="order-1 inline-flex min-h-(--control-height-md) shrink-0 items-center justify-center gap-1.5 rounded-(--radius-control) border border-border bg-surface-raised px-3 text-(length:--text-sm) font-medium text-text-secondary transition-colors duration-(--duration-fast) hover:bg-surface-muted hover:text-foreground max-sm:size-(--control-height-md) max-sm:px-0"
               >
@@ -328,13 +213,20 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                 <span className="max-sm:sr-only">全部节点</span>
               </Link>
 
-              {page && selected && (
+              {(selected || loadingDetail) && (
                 <div className="order-3 w-full min-w-0 sm:order-2 sm:w-auto sm:min-w-60 sm:flex-1">
-                  <PublicNodeSwitcher key={selected.id} current={selected} />
+                  {selected ? (
+                    <PublicNodeSwitcher key={selected.id} current={selected} />
+                  ) : (
+                    <NodeSwitcherSkeleton />
+                  )}
                 </div>
               )}
 
               <div className="order-2 ml-auto flex shrink-0 items-center gap-2 sm:order-3">
+                {loadingDetail && (
+                  <span aria-hidden="true" className="size-(--control-height-md) sm:w-27.5" />
+                )}
                 {selected && <CopyStatusLinkButton />}
                 <StatusActions loading={loading} refresh={refreshStatus} />
               </div>
@@ -355,9 +247,17 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                     {selected.online ? '在线' : '离线'}
                   </Badge>
                 )}
-                {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
+                {page && (
+                  <StreamStatusIndicator
+                    live={page.live}
+                    connected={streamConnected}
+                    cached={cached}
+                    loading={loading}
+                  />
+                )}
               </div>
               {selected && <SampleFreshnessPopover node={selected} now={now} />}
+              {loadingDetail && <NodeMetaSkeleton />}
 
               {selected && (
                 <div className="col-span-full flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1.5 text-(length:--text-xs) text-text-secondary">
@@ -420,7 +320,14 @@ function StatusView({ nodeId }: { nodeId?: string }) {
             </div>
 
             <div className="flex shrink-0 items-center gap-2">
-              {page && <StreamStatusIndicator live={page.live} connected={streamConnected} />}
+              {page && (
+                <StreamStatusIndicator
+                  live={page.live}
+                  connected={streamConnected}
+                  cached={cached}
+                  loading={loading}
+                />
+              )}
               <StatusActions loading={loading} refresh={refreshStatus} />
             </div>
           </div>
@@ -435,6 +342,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
               node={selected}
               rates={page.rates}
               showBilling={page.show_billing !== false}
+              snapshotState={cached ? (loading ? 'syncing' : 'cached') : 'ready'}
               streamState={!page.live ? 'disabled' : streamConnected ? 'connected' : 'disconnected'}
               snapshotAt={page.at}
               now={now}
@@ -448,6 +356,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                 action={
                   <Link
                     to={backTo}
+                    state={back.state}
                     className="inline-flex min-h-(--control-height-md) items-center rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-4 text-(length:--text-sm) font-medium text-foreground hover:bg-surface-muted"
                   >
                     返回节点状态
@@ -457,7 +366,13 @@ function StatusView({ nodeId }: { nodeId?: string }) {
             </section>
           )
         ) : (
-          <StatusOverview page={page} now={now} />
+          <StatusOverview
+            page={page}
+            now={now}
+            cached={cached}
+            connected={streamConnected}
+            loading={loading}
+          />
         )
       ) : absent ? (
         <section className="v-card">
@@ -474,9 +389,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
       ) : loading && !nodeId ? (
         <StatusOverviewSkeleton table={params.get('view') === 'table'} now={now} />
       ) : loading ? (
-        <section className="v-card" aria-busy="true">
-          <InitialSkeleton label="正在读取节点状态" lines={5} />
-        </section>
+        <NodeStatusDetailSkeleton />
       ) : (
         <section className="v-card">
           <EmptyStates

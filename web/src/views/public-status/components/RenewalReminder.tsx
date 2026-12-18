@@ -3,6 +3,7 @@ import type { StatusNode } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
+import { summaryActionButton } from './overview-layout';
 
 function priceLabel(node: StatusNode) {
   if (node.price == null) return '价格未登记';
@@ -34,12 +35,15 @@ export default function RenewalReminder({ nodes, now }: { nodes: StatusNode[]; n
         <Button
           variant="ghost"
           aria-label={`续费提醒（${due.length}）`}
-          className="relative size-10! min-h-0! sm:size-7.5! min-w-0! p-0!"
+          className={summaryActionButton}
         >
-          <BadgeDollarSign size={15} />
-          {due.length > 0 && (
-            <span aria-hidden className="absolute right-0 top-0 size-2 rounded-full bg-danger" />
-          )}
+          <span aria-hidden className="relative inline-flex">
+            <BadgeDollarSign size={14} strokeWidth={1.75} />
+            <span
+              hidden={due.length === 0}
+              className="absolute -top-1 -right-1 size-2 rounded-full border border-surface bg-danger"
+            />
+          </span>
         </Button>
       </PopoverTrigger>
       <PopoverContent

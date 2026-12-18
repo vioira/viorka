@@ -114,6 +114,66 @@ export type StatusDelta = {
   rates?: StatusPage['rates'];
 };
 
+export function statusAccessLost(error: unknown): error is ApiError {
+  return (
+    error instanceof ApiError &&
+    (error.status === 401 || error.status === 403 || error.status === 404)
+  );
+}
+
+// Public status is JSON. A fresh baseline replaces all fields, including
+// optional fields that disappeared, but identical readings can keep their identity.
+function sameStatusValue(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value, i) => sameStatusValue(value, b[i]))
+    );
+  }
+  const keys = Object.keys(a);
+  return (
+    keys.length === Object.keys(b).length &&
+    keys.every(
+      (key) =>
+        Object.hasOwn(b, key) &&
+        sameStatusValue((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key]),
+    )
+  );
+}
+
+function reuseStatusNode(previous: StatusNode, next: StatusNode): StatusNode {
+  if (previous.speeds !== next.speeds && sameStatusValue(previous.speeds, next.speeds))
+    next = { ...next, speeds: previous.speeds };
+  if (previous.lifetime !== next.lifetime && sameStatusValue(previous.lifetime, next.lifetime))
+    next = { ...next, lifetime: previous.lifetime };
+  if (previous.lines !== next.lines) {
+    const lines = next.lines.map((line, i) =>
+      sameStatusValue(previous.lines[i], line) ? previous.lines[i] : line,
+    );
+    const unchanged =
+      lines.length === previous.lines.length &&
+      lines.every((line, i) => line === previous.lines[i]);
+    next = { ...next, lines: unchanged ? previous.lines : lines };
+  }
+  return sameStatusValue(previous, next) ? previous : next;
+}
+
+export function reconcileStatusSnapshot(previous: StatusPage | null, next: StatusPage): StatusPage {
+  if (!previous) return next;
+  const byId = new Map(previous.nodes.map((node) => [node.id, node]));
+  const nodes = next.nodes.map((node) => {
+    const old = byId.get(node.id);
+    return old ? reuseStatusNode(old, node) : node;
+  });
+  const unchanged =
+    nodes.length === previous.nodes.length && nodes.every((node, i) => node === previous.nodes[i]);
+  return { ...next, nodes: unchanged ? previous.nodes : nodes };
+}
+
 export function applyStatusDelta(page: StatusPage, delta: StatusDelta): StatusPage {
   return {
     ...page,
@@ -127,7 +187,7 @@ export function applyStatusDelta(page: StatusPage, delta: StatusDelta): StatusPa
       if (metric_trends)
         updated.metric_trends = mergeMetricTrends(node.metric_trends, metric_trends);
       if (speeds_append) updated.speeds = node.speeds.slice(speeds_drop ?? 0).concat(speeds_append);
-      return updated;
+      return reuseStatusNode(node, updated);
     }),
   };
 }

@@ -1,5 +1,6 @@
 import { createBrowserRouter, Navigate, Outlet, useRouteLoaderData } from 'react-router';
 import { recentVisitOwner } from '@/layouts/recent-visits';
+import { PublicStatusLayout } from '@/views/public-status/overview-cache';
 import { loginLoader, requireSession, revalidateSession } from './auth-loaders';
 import { panelRoutes, routeComponent } from './panel-routes';
 import { RouteError, RoutePending } from './RouteFeedback';
@@ -21,9 +22,14 @@ export const router = createBrowserRouter([
     ErrorBoundary: RouteError,
     HydrateFallback: RoutePending,
     children: [
-      { path: '/', lazy: routeComponent(loadPublicStatus) },
+      {
+        Component: PublicStatusLayout,
+        children: [
+          { path: '/', lazy: routeComponent(loadPublicStatus) },
+          { path: '/status/:nodeId', lazy: routeComponent(loadPublicStatus) },
+        ],
+      },
       { path: '/status', element: <Navigate to="/" replace /> },
-      { path: '/status/:nodeId', lazy: routeComponent(loadPublicStatus) },
       { path: '/member', lazy: routeComponent(() => import('@/views/member')) },
       { path: '/login', loader: loginLoader, lazy: routeComponent(() => import('@/views/login')) },
       {
