@@ -76,7 +76,7 @@ Panel 在创建引擎任务前检查当前握手的引擎范围。相同幂等�
 
 实现位于 `internal/agentupdate/releases.go`、`internal/storage/agent_updates.go` 与 `internal/httpapi/agent_updates.go`：
 
-- **Release 轮询**：后台每 1 小时拉取 `https://api.github.com/repos/vioira/viorka-agent/releases/latest`（失败 5 分钟重试，20 秒超时、禁止重定向、响应上限 2 MiB），拒绝草稿与预发布版本，仅入库同时具备 `sha256:` 摘要与配套 `.sig` Ed25519 签名文件的 `linux/amd64`、`linux/arm64` 资产至 `agent_release_assets`。ARM32 和 MIPS 探针发行包即使附带签名也不进入此目录。群晖 DSM 和 procd 服务不声明自更新能力，这些节点请使用安装器升级。
+- **Release 轮询**：后台每 1 小时拉取 `https://api.github.com/repos/vioira/viorka-agent/releases/latest`（失败 5 分钟重试，20 秒超时、禁止重定向、响应上限 2 MiB），拒绝草稿与预发布版本，仅入库同时具备 `sha256:` 摘要与配套 `.sig` Ed25519 签名文件的 `linux/amd64`、`linux/arm64` 资产至 `agent_release_assets`。ARM32 和 MIPS 探针发行包即使附带签名也不进入此目录。群晖 DSM 使用安装器升级。
 - **资格校验**：目标节点须运行于 Linux `amd64`/`arm64` 并在 `system.hello` 中宣告 `agent.update.v1`；目标版本须为严格更新的正式 SemVer 且最近一次检查在 2 小时内。
 - **自动与手动更新**：
   - `GET /api/v1/nodes/{id}/agent-update`（viewer+）查看当前版本、目标版本、节点下载代理、代理能力、在途任务以及最近一次已结束的更新。
@@ -87,7 +87,9 @@ Panel 在创建引擎任务前检查当前握手的引擎范围。相同幂等�
 
 节点详情、总览统计和自动调度均按操作系统与架构匹配发行包。FreeBSD、macOS 和 Windows 探针不返回 Linux 目标版本、摘要或检查时间。节点详情显示当前版本和本地升级命令。请下载并核验官方安装脚本，FreeBSD 和 macOS 在 root 终端运行 `sh install.sh install`，Windows 在管理员权限的 64 位 PowerShell 中运行 `.\install.ps1 install`。升级复用已有身份，无需注册令牌。
 
-Linux 节点详情的「Agent 版本与更新」提供直连 GitHub、注册页同款内置代理和自定义公网 HTTPS 前缀。手动和自动更新均在创建任务时固定下载方式。签名和二进制通过同一路径下载，仍以官方版本摘要与内置 Ed25519 公钥验证。配置代理需要执行更新的监管程序支持 `agent.update.delivery.v1`。旧节点可先用官方安装器带 `--github-proxy` 参数原地升级一次。
+procd 的 ARM64 和 AMD64 纯探针通过官方监管服务核验后可独立声明 `agent.update.v1`，不获得引擎管理权限。旧版直启服务需先在节点上用新版官方安装器迁移一次，保留身份及配置。已运行最新稳定版也可以开启自动更新。自动升级失败或回滚后，同一目标不会反复自动下发，管理员可在核对原因后手动重试。
+
+Linux 节点详情的「Agent 版本与更新」提供直连 GitHub、注册页同款内置代理和自定义公网 HTTPS 前缀。手动和自动更新均在创建任务时固定下载方式。签名和二进制通过同一路径下载，仍以官方版本摘要与内置 Ed25519 公钥验证。只有已支持签名升级、配置了代理且缺少 `agent.update.delivery.v1` 的节点才会提示代理不兼容。此时可选择直连，或用新版官方安装器带 `--github-proxy` 参数原地升级监管程序。
 
 支持该能力的 Agent 会持久化失败阶段、原因码及可选的 HTTP 状态码，并通过管理连接回报。重连时面板只向当前注册身份请求对应的升级回执，按节点、任务、尝试次数、目标版本和摘要核对结果。升级重投沿用原幂等键、尝试次数、下载方式和截止时间。重新注册的节点不能补报旧身份的结果。已标为结果未知的任务也可据此补全终态。任务详情和节点更新记录显示原因；已开启实时推送的控制台收到在线结果提醒。旧节点仍可回报原有的通用错误码。
 

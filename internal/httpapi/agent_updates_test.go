@@ -3,15 +3,85 @@ package httpapi
 import (
 	"context"
 	"net/http"
+	"strings"
+	"testing"
 	"time"
 
 	"github.com/coder/websocket"
-	"strings"
-	"testing"
 
 	"github.com/vioira/viorka/internal/agentupdate"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
+
+// A procd migration changes the advertised update capabilities, never the
+// node identity, the saved proxy or the right to run proxy engines.
+func TestProbeAgentUpdateCapabilityTransition(t *testing.T) {
+	for _, arch := range []string{"arm64", "amd64"} {
+		t.Run(arch, func(t *testing.T) {
+			f := setup(t, "admin")
+			node, _ := f.enroll()
+			ctx := t.Context()
+			path := "/api/v1/nodes/" + node + "/agent-update"
+			const proxy = "https://mirror.example.com/github"
+			enable := map[string]bool{"auto_update": true}
+			hello := v1.Hello{OS: "linux", Arch: arch, AgentVersion: "0.6.0"}
+			target := v1.AgentUpdate{Version: "v0.6.1", SHA256: strings.Repeat("a", 64)}
+			save := func() {
+				t.Helper()
+				if err := f.store.SaveAgentReleases(ctx, map[string]v1.AgentUpdate{arch: target}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			connect := func() {
+				t.Helper()
+				if err := f.store.Online(ctx, node, hello); err != nil {
+					t.Fatal(err)
+				}
+				n, err := f.store.Node(ctx, node)
+				if err != nil || n.EngineCapable == nil || *n.EngineCapable {
+					t.Fatalf("probe lost its engine restriction: %v", err)
+				}
+			}
+			connect()
+			save()
+			expectStatus(t, f.request("PUT", path, map[string]string{"proxy": proxy}, true), 200)
+			expectStatus(t, f.request("PUT", path, enable, true), 409)
+			expectStatus(t, f.request("POST", path, target, true), 409)
+
+			hello.AgentVersion = "0.6.1"
+			hello.Capabilities = []string{v1.AgentUpdateCapability, v1.UpdateDeliveryCapability}
+			connect()
+			s := decodeResponse[agentupdate.AgentUpdateStatus](t, f.request("PUT", path, enable, true), 200)
+			if !s.Auto || !s.Capable || !s.DeliveryCapable || s.Proxy != proxy || s.Available {
+				t.Fatalf("unexpected policy after migration: %+v", s)
+			}
+			if scheduled, err := f.store.ScheduleAgentUpdate(ctx, ""); err != nil || scheduled != "" {
+				t.Fatal("scheduled same version", scheduled, err)
+			}
+			target = v1.AgentUpdate{Version: "v0.6.2", SHA256: strings.Repeat("b", 64)}
+			save()
+			if scheduled, err := f.store.ScheduleAgentUpdate(ctx, ""); err != nil || scheduled != node {
+				t.Fatal("automatic update not scheduled", scheduled, err)
+			}
+			d, err := f.store.ClaimNodeOperations(ctx, node, false, false, true, true)
+			if err != nil || d == nil || d.AgentUpdate == nil || *d.AgentUpdate != target || d.UpdateDelivery == nil || d.UpdateDelivery.Proxy != proxy {
+				t.Fatal("incorrect delivery to probe", d, err)
+			}
+			reply := v1.TaskReply{TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: node, State: "failed",
+				AgentUpdate: &target, ErrorCode: "update_rolled_back", UpdateDiagnostic: &v1.UpdateDiagnostic{Stage: "activate", Reason: "start"}}
+			if err := f.store.Reply(ctx, node, "task.result", reply); err != nil {
+				t.Fatal(err)
+			}
+			if scheduled, err := f.store.ScheduleAgentUpdate(ctx, ""); err != nil || scheduled != "" {
+				t.Fatal("automatic retry loop after rollback", scheduled, err)
+			}
+			retry := decodeResponse[TaskResponse](t, f.request("POST", path, target, true), 202)
+			if retry.ID == d.TaskID || retry.AgentUpdate == nil || retry.AgentUpdate.Source != "manual" || retry.AgentUpdate.From != hello.AgentVersion {
+				t.Fatal("manual retry after rollback", retry.AgentUpdate)
+			}
+		})
+	}
+}
 
 func TestAgentUpdatePolicyDispatchAndConfirmation(t *testing.T) {
 	f := setup(t, "admin")
