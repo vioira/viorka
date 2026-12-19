@@ -3611,6 +3611,16 @@ components:
           type: string
         entry_type:
           type: string
+        external_connectivity:
+          description: 公网入口探测状态，仅验证 TCP 建连或 QUIC 响应
+          enum:
+            - unverified
+            - pending
+            - passed
+            - stale
+            - failed
+            - unavailable
+          type: string
         grant_version:
           format: int64
           type: integer
@@ -3628,9 +3638,14 @@ components:
           type: string
         node_name:
           type: string
+        node_offline:
+          type: boolean
         observed_version:
           format: int64
           type: integer
+        probe_detail:
+          description: 公网检测失败或重试的原因代码
+          type: string
         protocol:
           type: string
         public_host:
@@ -3640,6 +3655,12 @@ components:
           type: integer
         reason:
           type: string
+        runtime_status:
+          description: 引擎最近上报的运行状态，不代表公网连通性
+          type: string
+        selectable:
+          description: 候选列表中是否允许选择，提交时仍须复核归属与权限
+          type: boolean
         service_id:
           type: string
         service_name:
@@ -3649,11 +3670,13 @@ components:
         sing_box_min_version:
           type: string
         status:
+          description: 该条目的导出状态，available 不保证网络连通或客户端兼容
           type: string
         used_bytes:
           format: int64
           type: integer
         verified_at:
+          description: 对应公网入口上次验证通过的时间
           type: string
       required:
         - used_bytes
@@ -3887,6 +3910,16 @@ components:
       properties:
         connection_engine_id:
           type: string
+        external_connectivity:
+          description: 公网入口探测状态，仅验证 TCP 建连或 QUIC 响应
+          enum:
+            - unverified
+            - pending
+            - passed
+            - stale
+            - failed
+            - unavailable
+          type: string
         id:
           type: string
         incompatible_formats:
@@ -3909,6 +3942,11 @@ components:
           type: string
         node_name:
           type: string
+        node_offline:
+          type: boolean
+        probe_detail:
+          description: 公网检测失败或重试的原因代码
+          type: string
         protocol:
           type: string
         public_host:
@@ -3918,9 +3956,15 @@ components:
           type: integer
         reason:
           type: string
+        runtime_status:
+          description: 引擎最近上报的运行状态，不代表公网连通性
+          type: string
         sing_box_min_version:
           type: string
         status:
+          type: string
+        verified_at:
+          description: 对应公网入口上次验证通过的时间
           type: string
       required:
         - id
@@ -3935,6 +3979,18 @@ components:
           type: string
         engine_id:
           type: string
+        entry_type:
+          type: string
+        external_connectivity:
+          description: 公网入口探测状态，仅验证 TCP 建连或 QUIC 响应
+          enum:
+            - unverified
+            - pending
+            - passed
+            - stale
+            - failed
+            - unavailable
+          type: string
         grant_version:
           format: int64
           type: integer
@@ -3946,6 +4002,8 @@ components:
           type:
             - array
             - "null"
+        landing_name:
+          type: string
         meter_sampled_at:
           type: string
         name:
@@ -3953,6 +4011,11 @@ components:
         node_country_code:
           type: string
         node_name:
+          type: string
+        node_offline:
+          type: boolean
+        probe_detail:
+          description: 公网检测失败或重试的原因代码
           type: string
         protocol:
           type: string
@@ -3963,6 +4026,9 @@ components:
           type: integer
         reason:
           type: string
+        runtime_status:
+          description: 引擎最近上报的运行状态，不代表公网连通性
+          type: string
         shared_users:
           type: boolean
         sing_box_min_version:
@@ -3972,7 +4038,11 @@ components:
         used_bytes:
           format: int64
           type: integer
+        verified_at:
+          description: 对应公网入口上次验证通过的时间
+          type: string
       required:
+        - entry_type
         - engine_id
         - id
         - name
@@ -8310,6 +8380,16 @@ components:
           type: string
         entry_type:
           type: string
+        external_connectivity:
+          description: 公网入口探测状态，仅验证 TCP 建连或 QUIC 响应
+          enum:
+            - unverified
+            - pending
+            - passed
+            - stale
+            - failed
+            - unavailable
+          type: string
         grant_version:
           format: int64
           type: integer
@@ -8327,6 +8407,11 @@ components:
           type: string
         node_name:
           type: string
+        node_offline:
+          type: boolean
+        probe_detail:
+          description: 公网检测失败或重试的原因代码
+          type: string
         protocol:
           type: string
         public_host:
@@ -8336,6 +8421,12 @@ components:
           type: integer
         reason:
           type: string
+        runtime_status:
+          description: 引擎最近上报的运行状态，不代表公网连通性
+          type: string
+        selectable:
+          description: 候选列表中是否允许选择，提交时仍须复核归属与权限
+          type: boolean
         service_id:
           type: string
         service_name:
@@ -8345,8 +8436,10 @@ components:
         sing_box_min_version:
           type: string
         status:
+          description: 该条目的导出状态，available 不保证网络连通或客户端兼容
           type: string
         verified_at:
+          description: 对应公网入口上次验证通过的时间
           type: string
       required:
         - entry_type

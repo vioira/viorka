@@ -30,6 +30,9 @@ func TestMemberPortalPublishedConnectionsRespectOwner(t *testing.T) {
 			if svc.ID != edit.Services[i].ServiceID || svc.Status != status || svc.Reason != reason {
 				t.Fatalf("service %d: %q %q %q", i, svc.ID, svc.Status, svc.Reason)
 			}
+			if status == "forbidden" && (svc.Name != "" || svc.PublicHost != "" || svc.PublicPort != 0 || svc.VerifiedAt != "") {
+				t.Fatal("service metadata exposed without export permission")
+			}
 		}
 	}
 	check("available", "")
@@ -52,7 +55,7 @@ func TestExportReadsScopedToPublishedConnections(t *testing.T) {
 		t.Fatal(err)
 	}
 	cache := cachedExportReads(scoped, tx)
-	if cache == nil || len(cache.connections["sing"]) != 2 || len(cache.targets) != 1 {
+	if cache == nil || cache.connections["sing"] == nil || len(cache.connections["sing"].connections) != 2 || len(cache.targets) != 1 {
 		t.Fatal("published connections were not retained in their read transaction")
 	}
 	if cachedExportReads(ctx, tx) != nil || cachedExportReads(scoped, s.db) != nil {

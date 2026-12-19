@@ -141,7 +141,7 @@ describe('member portal redesigned components', () => {
     expect(html).toContain('按内核版本导出');
     expect(html).toContain('User-Agent');
     expect(html).toContain('client_version=实际内核版本');
-    expect(html).not.toContain('全部 2 个可用节点兼容');
+    expect(html).not.toContain('全部 2 个可导出节点兼容');
   });
 
   it('renders protocol badges, incompatibility tag, and relay path in service directory', () => {
@@ -159,6 +159,8 @@ describe('member portal redesigned components', () => {
           public_port: 24443,
           status: 'available',
           connection_engine_id: 'eng-realm',
+          external_connectivity: 'passed',
+          verified_at: '2026-12-08T07:08:00Z',
         },
       ],
     });
@@ -173,8 +175,45 @@ describe('member portal redesigned components', () => {
     expect(html).toContain('独享中转');
     expect(html).toContain('广州入口');
     expect(html).toContain('gz.example:24443');
+    expect(html).toContain('公网 TCP 建连通过');
+    expect(html).toContain('公网连通性未验证');
+    expect(html).toContain('可导出');
     expect(html).toContain('按地区筛选节点');
     expect(html).toContain('全部地区');
+  });
+
+  it('shows the failed transport check for a selected Realm route without offering credentials', () => {
+    const portal = makePortal();
+    if (!portal.subscription) throw new Error('missing subscription');
+    portal.subscription.services = [
+      {
+        id: 'r1',
+        engine_id: 'realm',
+        entry_type: 'relay',
+        name: '移动入口',
+        node_name: '广州',
+        landing_name: '东京',
+        public_host: 'gz.example',
+        public_port: 24443,
+        protocol: 'tuic',
+        status: 'unavailable',
+        reason: 'public_failed',
+        external_connectivity: 'failed',
+        probe_detail: 'timeout',
+      },
+    ];
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <ServiceDirectoryCard data={portal} token={'a'.repeat(64)} selectedFormat="auto" />
+      </ToastStackProvider>,
+    );
+    expect(html).toContain('移动入口');
+    expect(html).toContain('gz.example:24443');
+    expect(html).toContain('Realm 中转');
+    expect(html).toContain('公网 QUIC 响应检测失败');
+    expect(html).toContain('公网入口检测超时');
+    expect(html).toContain('不可导出');
+    expect(html).not.toContain('复制链接');
   });
 
   it('places UA-recommended client format first with badge', () => {
@@ -208,13 +247,13 @@ it('gates both import paths by quota, ready services and format without blocking
   const check = () => subscriptionAvailability(data, 'quantumult-x');
   expect(check()).toMatchObject({ skipped: 1, availableCount: 2, blocked: undefined });
   sub.services = sub.services.slice(1);
-  expect(check().blocked?.label).toBe('所选格式无可用服务');
+  expect(check().blocked?.label).toBe('所选格式无兼容服务');
   expect(subscriptionAvailability(data, 'auto').blocked).toBeUndefined();
   expect(subscriptionAvailability(data, 'mihomo').blocked).toBeUndefined();
   expect(subscriptionAvailability(data, 'mihomo', true).blocked).toBeDefined();
   expect(subscriptionAvailability(data, 'mihomo', false, true).blocked).toBeDefined();
   sub.services = [];
-  expect(check().blocked?.label).toBe('暂无就绪服务');
+  expect(check().blocked?.label).toBe('暂无可导出服务');
   data.subscription_quota.status = 'exhausted';
   expect(check().blocked?.label).toBe('订阅额度已用尽');
   expect(Boolean(check().activeUrl)).toBe(true);

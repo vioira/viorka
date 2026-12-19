@@ -106,19 +106,50 @@ func (s *Store) subscriptionDetailTx(ctx context.Context, tx *sql.Tx, actor, id 
 	for _, rule := range rules {
 		v.RuleIDs = append(v.RuleIDs, rule.ID)
 	}
+	v.Services, err = s.subscriptionServiceViewsTx(ctx, tx, id, v.OwnerID)
+	return v, err
+}
+
+// Export checks the owner and all selected nodes before reading credentials.
+// Use the same preflight for the console and portal. A failed preflight must
+// not advertise a working link for another selection on the same subscription.
+func (s *Store) subscriptionServiceViewsTx(ctx context.Context, tx *sql.Tx, id, owner string) ([]subscription.ServiceView, error) {
+	ctx = withExportReads(ctx, tx, owner)
 	refs, err := subscriptionRefsTx(ctx, tx, id)
 	if err != nil {
-		return v, err
+		return nil, err
 	}
-	v.Services = make([]subscription.ServiceView, 0, len(refs))
+	_, err = subscriptionActor(ctx, tx, owner, false)
+	if err == nil {
+		err = checkSubscriptionRefAccessTx(ctx, tx, owner, refs)
+	}
+	if err != nil && !errors.Is(err, subscription.ErrForbidden) {
+		return nil, err
+	}
+	views := make([]subscription.ServiceView, 0, len(refs))
+	denied := err != nil
 	for _, ref := range refs {
-		view, _, err := s.subscriptionServiceTx(ctx, tx, v.OwnerID, id, ref.ref, ref.invalidated)
-		if err != nil {
-			return v, err
+		if denied {
+			views = append(views, subscription.ServiceView{ServiceRef: ref.ref, Status: "forbidden", Reason: "permission_lost", IncompatibleFormats: []string{}})
+			continue
 		}
-		v.Services = append(v.Services, view)
+		view, _, err := s.subscriptionServiceTx(ctx, tx, owner, id, ref.ref, ref.invalidated)
+		if err != nil {
+			return nil, err
+		}
+		// A quota mask can close an enabled listener. Only the current
+		// assignment's reading can explain whether its meter is stale.
+		if view.Reason == "listener_disabled" && !view.SharedUsers {
+			if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(c.sampled_at),'') FROM subscription_service_links l
+				JOIN subscriptions s ON s.id=l.subscription_id JOIN service_quota_cursors c ON c.user_id=s.user_id
+				AND c.engine_id=l.engine_id AND c.service_id=l.service_id AND c.kind='subscription' AND c.assigned_at=l.assigned_at
+				WHERE l.subscription_id=? AND l.engine_id=? AND l.service_id=? AND l.invalidated=0`, id, view.EngineID, view.ServiceID).Scan(&view.MeterSampledAt); err != nil {
+				return nil, err
+			}
+		}
+		views = append(views, view)
 	}
-	return v, nil
+	return views, nil
 }
 
 func validSubscriptionSearch(query string) bool {

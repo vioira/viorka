@@ -13,7 +13,9 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func (n ClientNode) validConnection() bool {
+// ValidConnection validates client parameters and credentials without making
+// a network request or serializing a share link.
+func (n ClientNode) ValidConnection() bool {
 	if !proxy.ValidHost(n.Host) || n.Port < 1 || n.Port > 65535 {
 		return false
 	}
@@ -87,7 +89,7 @@ func ParseClientLink(raw string) (ClientNode, error) {
 		}
 		n.Password, n.ServerName = user, q.Get("sni")
 	}
-	if err != nil || !n.validConnection() {
+	if err != nil || !n.ValidConnection() {
 		return ClientNode{}, ErrInvalid
 	}
 	return n, nil
@@ -95,7 +97,7 @@ func ParseClientLink(raw string) (ClientNode, error) {
 
 // ConnectionLink returns the same client URI used by link-based subscriptions.
 func (n ClientNode) ConnectionLink() (string, error) {
-	if !n.validConnection() {
+	if !n.ValidConnection() {
 		return "", ErrNoServices
 	}
 	return n.shareLink(n.Name), nil

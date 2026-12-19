@@ -19,7 +19,7 @@ type memberRelayOwner struct{ owner, id string }
 
 // List cards need only the public service state. Read selected refs and their
 // publication/grant metadata for one batch, without loading sealed columns.
-func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []string, clock time.Time, relayAvailable map[memberRelayOwner]bool) (map[string]memberServiceCounts, error) {
+func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []string, clock time.Time, relayStatuses map[memberRelayOwner]string) (map[string]memberServiceCounts, error) {
 	counts := make(map[string]memberServiceCounts, len(subs))
 	if len(subs) == 0 {
 		return counts, nil
@@ -49,7 +49,7 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
         ELSE (SELECT max(m.sampled_at) FROM shared_grant_quota_cursors m WHERE m.grant_id=g.id AND m.user_id=u.id AND m.version=g.version) END,''),
        l.service_id,l.owner_id,EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=l.service_id AND r.engine_id=e.id AND r.deleted=0 AND r.quota_user_id IS NULL AND r.quota_drain_user_id IS NULL)
     FROM links l JOIN users u ON u.id=l.user_id JOIN users owner ON owner.id=l.owner_id
-    LEFT JOIN engines e ON e.id=l.engine_id AND e.node_id=l.node_id LEFT JOIN nodes n ON n.id=e.node_id
+    LEFT JOIN engines e ON e.id=l.engine_id AND e.node_id=l.node_id LEFT JOIN nodes n ON n.id=l.node_id
     LEFT JOIN engine_node_grants access ON access.node_id=l.node_id AND access.user_id=l.owner_id
     LEFT JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN sources p ON p.id=e.id LEFT JOIN endpoints ep ON ep.engine_id=e.id AND json_extract(ep.value,'$.id')=l.service_id
     LEFT JOIN subscription_restore_engines z ON z.engine_id=e.id LEFT JOIN subscription_restore_endpoints rest ON rest.engine_id=e.id AND rest.service_id=l.service_id
@@ -61,6 +61,7 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 	}
 	defer rows.Close()
 	relayRefs := make(map[memberRelayOwner][]string)
+	denied := make(map[string]bool)
 	for rows.Next() {
 		var sub, engine, version, status, ownership, intent, recovery, syncError, nodeState, lastError, expiry, period, sampled, confirmedHost, proof, serviceID, owner string
 		var invalid, access, review, busy, shared, xrayCap, sbCap, sbMeter, disabled, desired, present, restore, publicRelay, reenroll, hasSource, sharedWire bool
@@ -84,6 +85,9 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 		}
 		confirmed := confirmedHost != "" && confirmedHost == svc.PublicHost && confirmedPort == svc.PublicPort
 		c := counts[sub]
+		if !access && nodeState != "" {
+			denied[sub] = true
+		}
 		start := quotaPeriodStart(clock, resetDay)
 		if period < start {
 			used = 0
@@ -132,24 +136,33 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 	}
 	rows.Close()
 	for key, subs := range relayRefs {
-		available, ok := relayAvailable[key]
+		status, ok := relayStatuses[key]
 		if !ok {
 			r, _, err := s.resolveRelayTx(ctx, tx, key.owner, key.id, true, true)
 			if err != nil && !errors.Is(err, proxy.ErrForbidden) && !errors.Is(err, subscription.ErrForbidden) {
 				return nil, err
 			}
-			available = r.ServingPath != nil
-			relayAvailable[key] = available
+			var view subscription.ServiceView
+			describeRelayService(&view, r)
+			status = view.Status
+			relayStatuses[key] = status
 		}
 		for _, sub := range subs {
 			c := counts[sub]
-			if available {
+			switch status {
+			case "available":
 				c.available++
-			} else {
+			case "pending":
+				c.pending++
+			default:
 				c.attention++
 			}
 			counts[sub] = c
 		}
+	}
+	for sub := range denied {
+		c := counts[sub]
+		counts[sub] = memberServiceCounts{attention: c.available + c.pending + c.attention}
 	}
 	return counts, nil
 }

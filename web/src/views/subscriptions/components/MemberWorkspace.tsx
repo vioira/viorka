@@ -46,7 +46,7 @@ import QuotaFields, {
   quotaStatus,
 } from '@/components/member-quota-fields';
 import MemberQuotaMeter from '@/components/member-quota-meter';
-import { endpointText } from '@/components/proxy/relay-meta';
+import { endpointText, relayStatusLabel } from '@/components/proxy/relay-meta';
 import { RefreshButton } from '@/components/refresh-button';
 import SubscriptionImportButton from '@/components/subscription-import-button';
 import { clientFormatMeta } from '@/utils/subscription-import';
@@ -55,7 +55,14 @@ import MemberGrantedServicesCard, { reorderList } from './MemberGrantedServicesC
 import MemberServicePickerDialog from './MemberServicePickerDialog';
 import MemberTagPopover from './MemberTagPopover';
 import { memberTagPillClass } from './member-tag-meta';
-import { accessResultTone, unavailableReasonLabel } from './service-meta';
+import {
+  accessResultTone,
+  connectivityLabel,
+  grantStatusBadge,
+  serviceTitle,
+  subscriptionServiceTitle,
+  unavailableReasonLabel,
+} from './service-meta';
 
 export type MemberWorkspaceTab = 'grants' | 'quota' | 'security' | 'access';
 
@@ -101,6 +108,8 @@ export default function MemberWorkspace({
   const [busy, setBusy] = useState(false);
   const [confirm, setConfirm] = useState<ConfirmState | null>(null);
   const [pickerOpen, setPickerOpen] = useState(false);
+  const pickerTrigger = useRef<HTMLButtonElement | null>(null);
+  const relayTrigger = useRef<HTMLButtonElement | null>(null);
 
   const profileForm = useId();
   const [profile, setProfile] = useState<{
@@ -697,7 +706,7 @@ export default function MemberWorkspace({
         };
       case 'rotate-grant':
         return {
-          title: `轮换 ${member.username} 在 ${confirm.grant.service_name || confirm.grant.service_id} 的个人凭据？`,
+          title: `轮换 ${member.username} 在 ${subscriptionServiceTitle(confirm.grant)} 的个人凭据？`,
           description:
             confirm.grant.engine === 'sing-box'
               ? `当前凭据将停止分发，节点确认后订阅才会提供新凭据。${restartImpact}`
@@ -707,7 +716,7 @@ export default function MemberWorkspace({
         };
       case 'unlink-grant':
         return {
-          title: `取消关联 ${confirm.grant.service_name || confirm.grant.service_id}？`,
+          title: `取消关联 ${subscriptionServiceTitle(confirm.grant)}？`,
           description: `立即停止分发此服务并提交个人凭据撤销。历史用量保留在当期额度中。${confirm.grant.engine === 'sing-box' ? restartImpact : ''}`,
           label: '确认取消关联',
           danger: true,
@@ -925,7 +934,10 @@ export default function MemberWorkspace({
                 session={session}
                 busy={busy}
                 onActivateSub={() => void handleActivateSub()}
-                onAddService={() => setPickerOpen(true)}
+                onAddService={(trigger) => {
+                  pickerTrigger.current = trigger;
+                  setPickerOpen(true);
+                }}
                 onReorderGrant={(from, to) => void reorderGrant(from, to)}
                 onRotateGrant={(grant) => setConfirm({ kind: 'rotate-grant', grant })}
                 onUnlinkGrant={(grant) => setConfirm({ kind: 'unlink-grant', grant })}
@@ -948,6 +960,7 @@ export default function MemberWorkspace({
                   size="sm"
                   variant="secondary"
                   disabled={busy || member.disabled}
+                  ref={relayTrigger}
                   onClick={() => void openRelayAssignDialog()}
                 >
                   <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
@@ -963,45 +976,40 @@ export default function MemberWorkspace({
                 <ul className="divide-y divide-border-subtle rounded-(--radius-control) border-[1px] border-border">
                   {member.relay_routes.map((relay) => {
                     const explicit = member.relay_route_ids.includes(relay.id);
-                    const tone: BadgeTone =
-                      relay.status === 'available'
-                        ? 'success'
-                        : relay.status === 'pending'
-                          ? 'warning'
-                          : 'danger';
+                    const { label, tone } = grantStatusBadge(relay.status ?? '', relay.reason);
+                    const name = serviceTitle(relay.name, relay.id, relay.reason, true);
                     return (
                       <li
                         key={relay.id}
                         className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-3"
                       >
-                        <div className="min-w-0 space-y-1">
+                        <div className="min-w-0 max-w-full flex-1 basis-56 space-y-1">
                           <div className="flex flex-wrap items-center gap-2">
                             <span className="break-all text-(length:--text-sm) font-medium">
-                              {relay.name || relay.id}
+                              {name}
                             </span>
                             {relay.status && (
                               <Badge size="sm" tone={tone}>
-                                {relay.status === 'available'
-                                  ? '可用'
-                                  : relay.status === 'pending'
-                                    ? '待生效'
-                                    : '已暂停'}
+                                {label}
                               </Badge>
                             )}
                           </div>
-                          <p className="font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
+                          <p className="wrap-anywhere font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
                             {relay.public_host && relay.public_port
                               ? endpointText({ host: relay.public_host, port: relay.public_port })
-                              : '尚无已确认公网入口'}
+                              : '暂无已发布公网入口'}
                           </p>
                           {relay.landing_name && (
-                            <p className="break-words text-(length:--text-xs) text-text-secondary">
+                            <p className="wrap-anywhere text-(length:--text-xs) text-text-secondary">
                               落地服务 {relay.landing_name}
                             </p>
                           )}
+                          <p className="text-(length:--text-xs) tabular-nums text-text-secondary">
+                            {connectivityLabel(relay)}
+                          </p>
                           {relay.reason && (
-                            <p className="text-(length:--text-xs) text-(--danger)">
-                              {unavailableReasonLabel(relay.reason)}
+                            <p className="text-(length:--text-xs) text-(--status-warning-text)">
+                              {unavailableReasonLabel(relay.reason, relay.probe_detail)}
                             </p>
                           )}
                         </div>
@@ -1015,7 +1023,7 @@ export default function MemberWorkspace({
                               setConfirm({
                                 kind: 'unassign-relay',
                                 relayId: relay.id,
-                                relayName: relay.name || relay.id,
+                                relayName: name,
                               })
                             }
                           >
@@ -1546,6 +1554,7 @@ export default function MemberWorkspace({
         member={member}
         session={session}
         onClose={() => setPickerOpen(false)}
+        returnFocus={() => pickerTrigger.current?.focus()}
         onAdded={(updated) => {
           onUpdated(updated);
           onReloadList();
@@ -1561,7 +1570,11 @@ export default function MemberWorkspace({
       >
         <DialogContent
           title={`为 ${member.username} 分配独享中转`}
-          description="每条中转线路仅可归属一位普通用户，分配后立即仅向该用户导出。"
+          onCloseAutoFocus={(event) => {
+            event.preventDefault();
+            relayTrigger.current?.focus();
+          }}
+          description="每条线路只分配给一位用户。落地服务已授权、额度有效且公网检测通过后才能导出。"
           footer={
             <Button
               type="button"
@@ -1575,7 +1588,11 @@ export default function MemberWorkspace({
         >
           {loadingRelays ? (
             <InitialSkeleton label="正在读取中转线路" lines={3} />
-          ) : !availableRelays?.length ? (
+          ) : !availableRelays ? (
+            <Button type="button" variant="secondary" onClick={openRelayAssignDialog}>
+              重新读取中转线路
+            </Button>
+          ) : !availableRelays.length ? (
             <p className="py-6 text-center text-(length:--text-sm) text-text-secondary">
               暂无可分配的中转线路。
             </p>
@@ -1583,19 +1600,25 @@ export default function MemberWorkspace({
             <ul className="max-h-72 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border">
               {availableRelays.map((route) => {
                 const already = member.relay_route_ids.includes(route.id);
+                const path = route.serving_path ?? route.published ?? route.draft;
                 return (
                   <li
                     key={route.id}
                     className="flex items-center justify-between gap-3 px-3.5 py-2.5"
                   >
                     <div className="min-w-0">
-                      <p className="truncate text-(length:--text-sm) font-medium">
-                        {route.draft.name || route.id}
+                      <p className="wrap-anywhere text-(length:--text-sm) font-medium">
+                        {serviceTitle(path.name, route.id, route.reason, true)}
                       </p>
-                      <p className="font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
-                        {route.draft.public.host
-                          ? `${route.draft.public.host}:${route.draft.public.port}`
-                          : '未配置公网端点'}
+                      <p className="wrap-anywhere font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
+                        {route.published || route.serving_path
+                          ? endpointText(path.public)
+                          : '暂无已发布公网入口'}
+                      </p>
+                      <p className="wrap-anywhere text-(length:--text-xs) text-text-secondary">
+                        {path.landing_name && `落地服务 ${path.landing_name} / `}
+                        {relayStatusLabel(route)}
+                        {route.public_stale && ' / 检测结果已超过 24 小时'}
                       </p>
                     </div>
                     <Button

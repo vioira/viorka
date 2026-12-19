@@ -139,9 +139,11 @@ describe('MemberGrantedServicesCard', () => {
     expect(html).toContain('已关联代理服务');
     expect(html).toContain('aws ec2-VLESS+REALITY');
     expect(html).toContain('aws ec2-ss');
-    expect(html).toContain('默认节点');
+    expect(html).toContain('>默认节点<');
     expect(html).toContain('共享凭据 v1');
     expect(html).toContain('3.133.155.71:11443');
+    expect(html).toContain('可导出');
+    expect(html).toContain('公网连通性未验证');
     expect(html).toContain('复制链接');
     expect(html).toContain('查看二维码');
     expect(html).toContain('调整 aws ec2-VLESS+REALITY 的导出顺序');
@@ -151,6 +153,41 @@ describe('MemberGrantedServicesCard', () => {
     expect(html).not.toContain('>取消关联<');
     // No middle dot separators in rendered copy
     expect(html).not.toContain('·');
+  });
+
+  it('keeps a disabled service identifiable and separates export from engine runtime', () => {
+    const member = makeMember();
+    if (!member.subscription) throw new Error('missing subscription');
+    member.subscription.services = [
+      makeGrant({
+        shared_users: false,
+        service_name: '日本入口',
+        public_host: '2001:db8::1',
+        public_port: 443,
+        status: 'unavailable',
+        reason: 'service_disabled',
+        external_connectivity: 'unverified',
+      }),
+    ];
+    const disabled = renderCard(member);
+    expect(disabled).toContain('日本入口');
+    expect(disabled).toContain('[2001:db8::1]:443');
+    expect(disabled).toContain('不可导出');
+    expect(disabled).toContain('管理员已停用入口');
+    expect(disabled).not.toContain('复制链接');
+    expect(disabled).not.toContain('>默认节点<');
+    member.subscription.services = [
+      makeGrant({
+        shared_users: false,
+        runtime_status: 'stopped',
+        external_connectivity: 'unverified',
+      }),
+    ];
+    const stopped = renderCard(member);
+    expect(stopped).toContain('可导出');
+    expect(stopped).toContain('复制链接');
+    expect(stopped).toContain('引擎已停止');
+    expect(stopped).toContain('公网连通性未验证');
   });
 
   it('omits connection actions and reorder controls when single service is unavailable', () => {

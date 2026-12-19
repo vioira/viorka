@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"unicode"
+
+	"github.com/vioira/viorka/internal/auth"
 )
 
 var (
@@ -86,18 +88,19 @@ type ServiceRef struct {
 }
 
 type ServiceView struct {
+	auth.ServiceConnectivity
 	MeterSampledAt string `json:"meter_sampled_at,omitempty"`
 	SharedUsers    bool   `json:"shared_users,omitempty"`
 	GrantVersion   int64  `json:"grant_version,omitempty"`
 	EntryType      string `json:"entry_type"`
 	LandingName    string `json:"landing_name,omitempty"`
-	VerifiedAt     string `json:"verified_at,omitempty"`
+	Selectable     *bool  `json:"selectable,omitempty" doc:"候选列表中是否允许选择，提交时仍须复核归属与权限"`
 	ServiceRef
 	NodeName            string   `json:"node_name"`
 	Engine              string   `json:"engine"`
 	Protocol            string   `json:"protocol"`
 	ServiceName         string   `json:"service_name"`
-	Status              string   `json:"status"`
+	Status              string   `json:"status" doc:"该条目的导出状态，available 不保证网络连通或客户端兼容"`
 	Reason              string   `json:"reason"`
 	PublicHost          string   `json:"public_host"`
 	PublicPort          int      `json:"public_port"`

@@ -57,8 +57,33 @@ func (s *Store) EngineConnections(ctx context.Context, actor, id string) ([]Engi
 // consistent and avoids opening a nested transaction on the single SQLite
 // connection. Its return value contains client credentials and is never a DTO.
 func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id string, requirePublishedEndpoint bool) ([]EngineConnection, error) {
+	set, err := s.engineConnectionSetTx(ctx, tx, actor, id, requirePublishedEndpoint)
+	if err != nil {
+		return nil, err
+	}
+	return set.connections, set.blocked
+}
+
+// Keep diagnostics beside the exact snapshot that produced the connections.
+// Only connections contain credentials. A blocked service must never be
+// reconstructed from the editable draft, or used to generate a client link.
+type engineConnectionSet struct {
+	connections   []EngineConnection
+	omitted       map[string]omittedService
+	runtimeStatus string
+	reason        string
+	blocked       error // Original error for callers that require an exportable engine.
+}
+
+type omittedService struct {
+	service proxy.Service
+	reason  string
+}
+
+func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id string, requirePublishedEndpoint bool) (*engineConnectionSet, error) {
 	cache := cachedExportReads(ctx, tx)
-	if cache != nil && actor == cache.owner && requirePublishedEndpoint {
+	cacheable := cache != nil && actor == cache.owner && requirePublishedEndpoint
+	if cacheable {
 		if connections, ok := cache.connections[id]; ok {
 			return connections, nil
 		}
@@ -77,23 +102,70 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 	if !allowed {
 		return nil, proxy.ErrForbidden
 	}
-	if e.Name == "realm" || e.Ownership != "managed" || e.Status == "not_installed" {
-		return nil, proxy.ErrInvalid
+	set := &engineConnectionSet{runtimeStatus: e.Status, omitted: make(map[string]omittedService)}
+	// A known export restriction is a valid diagnostic result. Keep it
+	// separate from failed reads, which cannot be cached or reported as a
+	// service state.
+	finish := func(reason string, blocked error) (*engineConnectionSet, error) {
+		set.reason, set.blocked = reason, blocked
+		if cacheable {
+			cache.connections[id] = set
+		}
+		return set, nil
 	}
-	var recoveryState, observedSealed, reason string
+	if e.Name == "realm" || e.Ownership != "managed" {
+		return finish("engine_unmanaged", proxy.ErrInvalid)
+	}
+	remember := func(draft proxy.Draft) {
+		for _, service := range draft.Services {
+			set.omitted[service.ID] = omittedService{service, "service_unpublished"}
+		}
+	}
+	if e.PublishedDraft != nil {
+		remember(*e.PublishedDraft)
+	}
+	recovery, err := subscriptionRecoveryStateTx(ctx, tx, id)
+	if err != nil {
+		return nil, err
+	}
+	if recovery.Valid && recovery.String != "matched" {
+		return finish("restore_verification_required", proxy.ErrConflict)
+	}
+	if e.Status == "not_installed" {
+		return finish("engine_not_installed", proxy.ErrInvalid)
+	}
+	var observedSealed, reason string
 	var observedRevision int64
-	recoveryErr := tx.QueryRowContext(ctx, `SELECT state,observed_encrypted,observed_revision,reason FROM subscription_restore_engines WHERE engine_id=?`, id).Scan(&recoveryState, &observedSealed, &observedRevision, &reason)
-	if recoveryErr != nil && !errors.Is(recoveryErr, sql.ErrNoRows) {
-		return nil, recoveryErr
-	}
-	if recoveryErr == nil && (recoveryState != "matched" || reason == "reenrollment" && observedSealed == "") {
-		return nil, proxy.ErrConflict
+	if recovery.Valid {
+		if err = tx.QueryRowContext(ctx, `SELECT observed_encrypted,observed_revision,reason FROM subscription_restore_engines WHERE engine_id=?`, id).Scan(&observedSealed, &observedRevision, &reason); err != nil {
+			return nil, err
+		}
+		if reason == "reenrollment" && observedSealed == "" {
+			return finish("restore_verification_required", proxy.ErrConflict)
+		}
 	}
 	// An uninstall deletes the target, but historical successful operations are
 	// retained. Never export those historical credentials after an uninstall.
 	target, targetErr := s.readTarget(ctx, tx, id)
 	if errors.Is(targetErr, sql.ErrNoRows) {
-		return nil, proxy.ErrConflict
+		// A missing target still blocks export. Keep only public labels from
+		// the current installation, never a pre-uninstall credential or draft.
+		if requirePublishedEndpoint {
+			var raw string
+			err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot FROM engine_operations o JOIN tasks t ON t.id=o.task_id
+				WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1`, id).Scan(&raw)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return nil, err
+			}
+			if raw != "" {
+				var snapshot proxy.Draft
+				if err = json.Unmarshal([]byte(raw), &snapshot); err != nil {
+					return nil, err
+				}
+				remember(snapshot)
+			}
+		}
+		return finish("engine_target_missing", proxy.ErrConflict)
 	}
 	if targetErr != nil {
 		return nil, targetErr
@@ -101,14 +173,17 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 	var raw, sealed, commandSealed string
 	var revision int64
 	err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot,o.credential_encrypted,o.command_encrypted,o.revision FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1`, id).Scan(&raw, &sealed, &commandSealed, &revision)
-	hasObservation := recoveryErr == nil && observedSealed != "" && observedRevision > 0
+	hasObservation := recovery.Valid && observedSealed != "" && observedRevision > 0
 	if errors.Is(err, sql.ErrNoRows) && hasObservation {
 		err = nil // The post-restore authenticated observation is the source.
 	} else if errors.Is(err, sql.ErrNoRows) {
 		// Enrollment recovery has a confirmed snapshot but no fabricated task.
 		err = tx.QueryRowContext(ctx, `SELECT public_snapshot,credential_encrypted,command_encrypted,revision FROM engine_targets WHERE engine_id=? AND revision<=?`, id, e.ObservedRevision).Scan(&raw, &sealed, &commandSealed, &revision)
 		if errors.Is(err, sql.ErrNoRows) {
-			return nil, proxy.ErrConflict
+			if target.Error != "" {
+				return finish("engine_sync_failed", proxy.ErrConflict)
+			}
+			return finish("apply_unconfirmed", proxy.ErrConflict)
 		}
 	}
 	if err != nil {
@@ -124,7 +199,7 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 		}
 		var observed v1.EngineRecovery
 		if err = json.Unmarshal(observedRaw, &observed); err != nil || v1.ValidateRecoveryObservation(id, &observed) != nil || int64(observed.Command.Revision) != observedRevision {
-			return nil, proxy.ErrConflict
+			return finish("restore_verification_required", proxy.ErrConflict)
 		}
 		applied = *observed.Command
 		revision = observedRevision
@@ -180,39 +255,76 @@ func (s *Store) engineConnectionsTx(ctx context.Context, tx *sql.Tx, actor, id s
 	connections := []EngineConnection{}
 	for _, service := range draft.Services {
 		wire := appliedServices[service.ID]
-		if wire == nil || wire.SharedUsers || service.SharedUsers || !wire.Enabled || !service.Enabled || service.PendingDelete {
+		omit := func(reason string) {
+			set.omitted[service.ID] = omittedService{service, reason}
+		}
+		switch {
+		case service.PendingDelete:
+			omit("service_pending_delete")
+			continue
+		case wire == nil || wire.SharedUsers || service.SharedUsers || wire.Protocol != service.Protocol:
+			omit("service_config_mismatch")
+			continue
+		case !service.Enabled:
+			omit("service_disabled")
+			continue
+		case !wire.Enabled:
+			omit("listener_disabled")
 			continue
 		}
-		if service.PublicHost == "" {
+		if service.PublicHost == "" || requirePublishedEndpoint && service.PublicPort == 0 {
 			// A local proxy can be used directly at its confirmed listener.
 			// Only separately published endpoint metadata needs reconfirmation.
 			if requirePublishedEndpoint || !v1.IsPlainProxyInbound(wire.Protocol) || service.Protocol != wire.Protocol || !proxy.ValidHost(wire.ListenHost) {
+				if recovery.Valid {
+					omit("restore_endpoint_confirmation_required")
+				} else {
+					omit("public_endpoint_required")
+				}
 				continue
 			}
 			service.PublicHost, service.PublicPort = wire.ListenHost, int(wire.ListenPort)
-		} else if recoveryErr == nil {
+		} else if recovery.Valid {
 			var confirmed bool
 			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=? AND public_host=? AND public_port=?)`, id, service.ID, service.PublicHost, service.PublicPort).Scan(&confirmed); err != nil {
 				return nil, err
 			}
 			if !confirmed {
+				omit("restore_endpoint_confirmation_required")
 				continue
 			}
 		}
+		if requirePublishedEndpoint && (!proxy.ValidHost(service.PublicHost) || service.PublicPort < 1 || service.PublicPort > 65535) {
+			omit("public_endpoint_invalid")
+			continue
+		}
+		if requirePublishedEndpoint && (service.Protocol == "" || v1.IsQUICInbound(service.Protocol)) && !proxy.ValidHost(service.ServerName) {
+			omit("service_config_mismatch")
+			continue
+		}
 		credential, ok := credentials[service.ID]
 		if !ok {
+			if requirePublishedEndpoint {
+				omit("service_credentials_incomplete")
+				continue
+			}
 			return nil, proxy.ErrConflict
 		}
 		u, err := serviceConnectionURL(service, credential)
 		if err != nil {
+			// URI construction validates the credential fields only. Database
+			// and decryption errors above must still fail the entire read.
+			if requirePublishedEndpoint {
+				omit("service_credentials_incomplete")
+				continue
+			}
 			return nil, err
 		}
+		delete(set.omitted, service.ID)
 		connections = append(connections, EngineConnection{Listen: proxy.Endpoint{Host: service.ListenHost, Port: service.ListenPort}, ServiceID: service.ID, Name: service.Name, URL: u.String(), Revision: revision, RuntimeStatus: e.Status, ExternalConnectivity: "unverified"})
 	}
-	if cache != nil && actor == cache.owner && requirePublishedEndpoint {
-		cache.connections[id] = connections
-	}
-	return connections, nil
+	set.connections = connections
+	return finish("", nil)
 }
 
 func serviceConnectionURL(service proxy.Service, credential engineCredential) (url.URL, error) {
@@ -244,7 +356,7 @@ func serviceConnectionURL(service proxy.Service, credential engineCredential) (u
 		user := proxy.ShadowsocksUserInfo(service.Method, credential.Password)
 		return url.URL{Scheme: "ss", User: user, Host: net.JoinHostPort(service.PublicHost, strconv.Itoa(service.PublicPort)), Fragment: service.Name}, nil
 	}
-	if len(credential.ShortIDs) == 0 {
+	if credential.UUID == "" || len(credential.ShortIDs) == 0 || credential.ShortIDs[0] == "" {
 		return url.URL{}, proxy.ErrConflict
 	}
 	publicKey, err := realityPublicKey(credential.PrivateKey)

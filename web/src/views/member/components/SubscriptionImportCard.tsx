@@ -80,7 +80,7 @@ export default function SubscriptionImportCard({
           }
         : singBoxMinVersion
           ? { label: '按内核版本导出', tone: 'info' }
-          : { label: `全部 ${availableCount} 个可用节点兼容`, tone: 'success' });
+          : { label: `全部 ${availableCount} 个可导出节点兼容`, tone: 'success' });
 
   async function handleCopyPrimary() {
     if (!activeUrl) return;
@@ -200,7 +200,7 @@ export default function SubscriptionImportCard({
 
             {!disabled && incompatibleCount > 0 && (
               <p className="rounded-(--radius-control) bg-(--warning-muted) px-3 py-2 text-(length:--text-xs) text-(--status-warning-text)">
-                导出时将跳过 {incompatibleCount} 个不支持 {formatLabel} 的可用节点。
+                导出时将跳过 {incompatibleCount} 个不支持 {formatLabel} 的节点。
               </p>
             )}
 

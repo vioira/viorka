@@ -721,7 +721,7 @@ export default function MembersWorkbenchPage() {
                     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary">
                       <span>
                         {item.has_subscription
-                          ? `服务 ${item.service_available}/${item.service_total} 可用`
+                          ? `服务 ${item.service_available}/${item.service_total} 可导出`
                           : '尚未开通订阅'}
                       </span>
                       {item.relay_count > 0 && <span>独享中转 {item.relay_count}</span>}

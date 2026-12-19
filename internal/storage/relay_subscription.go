@@ -32,30 +32,75 @@ func (s *Store) relaySubscriptionTx(ctx context.Context, tx *sql.Tx, owner strin
 	if err != nil {
 		return view, nil, err
 	}
-	path := r.Draft
-	if r.Published != nil {
-		path = *r.Published
-	}
-	if r.ServingPath != nil {
-		path = *r.ServingPath
-	}
-	view.NodeName, view.ServiceName, view.LandingName, view.Protocol = r.EntryName, path.Name, path.LandingName, path.LandingProtocol
-	if view.Protocol == "" {
-		view.Protocol = "vless" // Existing routes predate the landing_protocol field.
-	}
-	view.PublicHost, view.PublicPort = path.Public.Host, path.Public.Port
+	describeRelayService(&view, r)
 	if node != nil && node.SharedUsers {
-		view.Reason = "exclusive_relay_required"
+		view.Status, view.Reason = "unavailable", "exclusive_relay_required"
 		return view, nil, nil
 	}
 	if node == nil {
-		view.Reason = r.Reason
 		return view, nil, nil
 	}
-	view.Status = "available"
-	view.VerifiedAt = r.VerifiedAt
 	describeSubscriptionFormats(&view, *node)
 	return view, node, nil
+}
+
+// The visible endpoint and the probe must refer to the same publication.
+// A saved draft may name a different landing or a different public address.
+func describeRelayService(view *subscription.ServiceView, r proxy.RelayRoute) {
+	path := r.Published
+	if r.ServingPath != nil {
+		path = r.ServingPath
+	}
+	view.ServiceName, view.NodeName, view.NodeOffline = r.Draft.Name, r.EntryName, !r.Online
+	view.ExternalConnectivity = "unverified"
+	if path != nil {
+		view.ServiceName, view.LandingName, view.Protocol = path.Name, path.LandingName, path.LandingProtocol
+		if view.Protocol == "" {
+			view.Protocol = "vless" // Existing routes predate the landing_protocol field.
+		}
+		view.PublicHost, view.PublicPort = path.Public.Host, path.Public.Port
+	}
+	view.Status, view.Reason = "unavailable", r.Reason
+	switch r.Reason {
+	case "available":
+		if r.ServingPath != nil {
+			view.Status, view.Reason = "available", ""
+		}
+	case "draft", "awaiting_public", "quota_suspending", "restore_verification_required":
+		view.Status = "pending"
+	case "awaiting_apply":
+		switch r.TaskState {
+		case "failed":
+			view.Reason = "relay_apply_failed"
+		case "cancelled":
+			view.Reason = "relay_apply_cancelled"
+		default:
+			view.Status = "pending"
+		}
+	}
+	q := r.PublicProbe
+	if q == nil || path == nil || q.Endpoint != path.Public {
+		return
+	}
+	switch {
+	case r.ServingPath != nil && q.State == "passed" && r.VerifiedAt != "":
+		view.ExternalConnectivity, view.VerifiedAt = "passed", r.VerifiedAt
+		if r.PublicStale {
+			view.ExternalConnectivity = "stale"
+		}
+	case r.Reason == "awaiting_public" && (q.State == "queued" || q.State == "checking"):
+		view.ExternalConnectivity = "pending"
+	case r.Reason == "public_failed" || r.Reason == "probe_unavailable":
+		view.ExternalConnectivity = q.State
+	default:
+		return
+	}
+	// Never forward raw errors, resolved IPs or probe identifiers to members.
+	switch q.Detail {
+	case "timeout", "refused", "unreachable", "dns", "target_not_authorized", "udp_source_unsupported", "quic_response",
+		"source_missing", "source_network", "probe_connection", "probe_rejected", "permission_lost":
+		view.ProbeDetail = q.Detail
+	}
 }
 
 func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine, landingsOnly bool) ([]subscription.ServiceView, error) {

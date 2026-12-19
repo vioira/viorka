@@ -21,7 +21,9 @@ import { formatBytes } from '@/utils/byte-units';
 import { formatIPRegion } from '@/utils/ip-region';
 import type { PortalFormatKey } from '@/utils/subscription-import';
 import {
+  connectivityLabel,
   grantStatusBadge,
+  serviceTitle,
   unavailableReasonLabel,
 } from '@/views/subscriptions/components/service-meta';
 import { formatPortalTime, protocolLabel } from '../portal-utils';
@@ -47,35 +49,25 @@ function entryStatusMeta(entry: DirectoryEntry): {
   tone: BadgeTone;
   reasonText: string;
 } {
-  if (entry.kind === 'direct') {
-    const { service } = entry;
-    const { label, tone } = grantStatusBadge(service.status, service.reason, '可用', '待生效');
-    return {
-      available: service.status === 'available',
-      label,
-      tone,
-      reasonText:
-        service.status === 'available'
-          ? '已生效，可正常连接与导出'
-          : unavailableReasonLabel(service.reason ?? ''),
-    };
-  }
-  const { relay } = entry;
-  const available = relay.status === 'available';
-  const tone: BadgeTone = available ? 'success' : relay.status === 'pending' ? 'warning' : 'danger';
-  const label = available
-    ? relay.connection_engine_id
-      ? '可用'
-      : '已发布'
-    : relay.status === 'pending'
-      ? '待生效'
-      : '已暂停';
+  const item = entry.kind === 'direct' ? entry.service : entry.relay;
+  const available = item.status === 'available';
   return {
     available,
-    label,
-    tone,
-    reasonText: available ? '独享中转入口已就绪' : unavailableReasonLabel(relay.reason ?? ''),
+    ...grantStatusBadge(item.status ?? '', item.reason),
+    reasonText: available
+      ? '按客户端兼容性导出'
+      : unavailableReasonLabel(item.reason ?? '', item.probe_detail),
   };
+}
+
+function entryTitle(entry: DirectoryEntry) {
+  const item = entry.kind === 'direct' ? entry.service : entry.relay;
+  return serviceTitle(
+    item.name,
+    item.id,
+    item.reason,
+    entry.kind === 'relay' || entry.service.entry_type === 'relay',
+  );
 }
 
 function canExportEntry(data: MemberPortal, token: string | undefined, entry: DirectoryEntry) {
@@ -84,7 +76,11 @@ function canExportEntry(data: MemberPortal, token: string | undefined, entry: Di
   if (entry.kind === 'direct') {
     return entry.service.status === 'available';
   }
-  return Boolean(entry.relay.connection_engine_id) && data.relay_quota.status === 'active';
+  return (
+    entry.relay.status === 'available' &&
+    Boolean(entry.relay.connection_engine_id) &&
+    data.relay_quota.status === 'active'
+  );
 }
 
 export default function ServiceDirectoryCard({
@@ -98,6 +94,11 @@ export default function ServiceDirectoryCard({
   const [countryFilter, setCountryFilter] = useState<string>('all');
   const [query, setQuery] = useState('');
   const [inspectedKey, setInspectedKey] = useState<string | null>(null);
+  const inspectorTrigger = useRef<HTMLButtonElement | null>(null);
+  function inspect(key: string, trigger: HTMLButtonElement) {
+    inspectorTrigger.current = trigger;
+    setInspectedKey(key);
+  }
   const linkRequest = useRef<AbortController | null>(null);
 
   const heading = useRef<HTMLHeadingElement>(null);
@@ -194,6 +195,7 @@ export default function ServiceDirectoryCard({
               entry.service.name,
               entry.service.id,
               entry.service.node_name,
+              entry.service.landing_name,
               entry.service.protocol,
               protocolLabel(entry.service.protocol),
               entry.service.public_host,
@@ -230,7 +232,7 @@ export default function ServiceDirectoryCard({
       return (
         <GrantConnectionActions
           key={`${service.engine_id}:${service.id}:${service.grant_version ?? 0}`}
-          name={service.name || service.id}
+          name={entryTitle(entry)}
           disabled={compact && !!currentInspected}
           requestRef={linkRequest}
           qrLabel={compact ? '二维码' : '查看二维码'}
@@ -245,7 +247,7 @@ export default function ServiceDirectoryCard({
     return (
       <GrantConnectionActions
         key={`${engineId}:${relay.id}`}
-        name={relay.name || relay.id}
+        name={entryTitle(entry)}
         disabled={compact && !!currentInspected}
         requestRef={linkRequest}
         qrLabel={compact ? '二维码' : '查看二维码'}
@@ -282,7 +284,9 @@ export default function ServiceDirectoryCard({
                 },
                 {
                   value: 'direct',
-                  label: '直连',
+                  label: directServices.some((svc) => svc.entry_type === 'relay')
+                    ? '已关联服务'
+                    : '直连',
                   accessory: <span className="tabular-nums">{directServices.length}</span>,
                 },
                 {
@@ -294,7 +298,7 @@ export default function ServiceDirectoryCard({
             />
           ) : (
             <Badge size="sm" tone="neutral" className="tabular-nums">
-              {availableCount} / {allEntries.length} 可用
+              {availableCount} / {allEntries.length} 可导出
             </Badge>
           )}
         </div>
@@ -374,7 +378,7 @@ export default function ServiceDirectoryCard({
           headingLevel={3}
           variant="empty"
           title="尚未关联代理服务"
-          description="管理员为您分配直连服务或独享中转后，可用节点将在此处显示。"
+          description="管理员为您分配直连服务或独享中转后，可在此查看导出状态。"
         />
       ) : filteredEntries.length === 0 ? (
         <EmptyStates
@@ -405,22 +409,14 @@ export default function ServiceDirectoryCard({
             {filteredEntries.map((entry) => {
               const status = entryStatusMeta(entry);
               const isRelay = entry.kind === 'relay';
-              const countryCode = isRelay
-                ? entry.relay.node_country_code
-                : entry.service.node_country_code;
-              const name = isRelay
-                ? entry.relay.name || entry.relay.id
-                : entry.service.name || entry.service.id;
-              const proto = protocolLabel(isRelay ? entry.relay.protocol : entry.service.protocol);
-              const incompatibleList = isRelay
-                ? entry.relay.incompatible_formats
-                : entry.service.incompatible_formats;
+              const item = isRelay ? entry.relay : entry.service;
+              const countryCode = item.node_country_code;
+              const name = entryTitle(entry);
+              const proto = protocolLabel(item.protocol);
               const incompatible =
-                selectedFormat !== 'auto' && Boolean(incompatibleList?.includes(selectedFormat));
-
-              const landingLabel = isRelay
-                ? entry.relay.landing_name || entry.relay.landing_node_name
-                : '';
+                selectedFormat !== 'auto' &&
+                Boolean(item.incompatible_formats?.includes(selectedFormat));
+              const landingLabel = item.landing_name || (isRelay && entry.relay.landing_node_name);
 
               return (
                 <li
@@ -429,7 +425,7 @@ export default function ServiceDirectoryCard({
                 >
                   <button
                     type="button"
-                    onClick={() => setInspectedKey(entry.key)}
+                    onClick={(event) => inspect(entry.key, event.currentTarget)}
                     className="flex min-w-0 flex-1 basis-full items-start gap-3 text-left sm:min-w-[220px] sm:basis-0"
                   >
                     <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center">
@@ -450,9 +446,9 @@ export default function ServiceDirectoryCard({
                         <span className="break-all text-(length:--text-sm) font-medium text-foreground">
                           {name}
                         </span>
-                        {isRelay && (
+                        {(isRelay || entry.service.entry_type === 'relay') && (
                           <Badge size="sm" tone="info">
-                            独享中转
+                            {isRelay ? '独享中转' : 'Realm 中转'}
                           </Badge>
                         )}
                         {proto && (
@@ -470,79 +466,50 @@ export default function ServiceDirectoryCard({
                         )}
                       </div>
 
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-(length:--text-xs) tabular-nums text-text-secondary">
-                        {isRelay ? (
-                          <>
-                            <span className="inline-flex items-center gap-1">
-                              <span>{entry.relay.node_name || '中转入口'}</span>
-                              {landingLabel && (
-                                <>
-                                  <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" />
-                                  {entry.relay.landing_country_code && (
-                                    <CountryFlag code={entry.relay.landing_country_code} />
-                                  )}
-                                  <span>{landingLabel}</span>
-                                </>
-                              )}
-                            </span>
-                            {entry.relay.public_host && entry.relay.public_port ? (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 wrap-anywhere text-(length:--text-xs) tabular-nums text-text-secondary">
+                        {item.node_name && (
+                          <span className="inline-flex min-w-0 max-w-full items-center gap-1">
+                            <span>{item.node_name}</span>
+                            {landingLabel && (
                               <>
-                                <span className="text-text-muted" aria-hidden="true">
-                                  /
-                                </span>
-                                <span className="font-mono">
-                                  {endpointText({
-                                    host: entry.relay.public_host,
-                                    port: entry.relay.public_port,
-                                  })}
-                                </span>
-                              </>
-                            ) : null}
-                            {!status.available && (
-                              <>
-                                <span className="text-text-muted" aria-hidden="true">
-                                  /
-                                </span>
-                                <span className="text-(--status-negative-text)">
-                                  {status.reasonText}
-                                </span>
+                                <ArrowRight
+                                  className="shrink-0"
+                                  size={12}
+                                  strokeWidth={1.75}
+                                  aria-hidden="true"
+                                />
+                                {isRelay && entry.relay.landing_country_code && (
+                                  <CountryFlag code={entry.relay.landing_country_code} />
+                                )}
+                                <span>{landingLabel}</span>
                               </>
                             )}
-                          </>
-                        ) : (
+                          </span>
+                        )}
+                        {item.public_host && item.public_port ? (
+                          <span className="font-mono">
+                            {endpointText({ host: item.public_host, port: item.public_port })}
+                          </span>
+                        ) : null}
+                        {!isRelay && status.available && (
                           <>
-                            <span>节点 {entry.service.node_name}</span>
-                            {status.available ? (
-                              <>
-                                <span className="text-text-muted" aria-hidden="true">
-                                  /
-                                </span>
-                                <span>已用 {formatBytes(entry.service.used_bytes ?? 0)}</span>
-                                {entry.service.meter_sampled_at && (
-                                  <span className="hidden text-text-muted sm:inline">
-                                    / 计量 {formatPortalTime(entry.service.meter_sampled_at)}
-                                  </span>
-                                )}
-                              </>
-                            ) : (
-                              <>
-                                <span className="text-text-muted" aria-hidden="true">
-                                  /
-                                </span>
-                                <span
-                                  className={
-                                    entry.service.status === 'pending'
-                                      ? 'text-(--status-warning-text)'
-                                      : 'text-(--status-negative-text)'
-                                  }
-                                >
-                                  {status.reasonText}
-                                </span>
-                              </>
+                            <span>已用 {formatBytes(entry.service.used_bytes ?? 0)}</span>
+                            {entry.service.meter_sampled_at && (
+                              <span className="hidden sm:inline">
+                                计量 {formatPortalTime(entry.service.meter_sampled_at)}
+                              </span>
                             )}
                           </>
                         )}
                       </div>
+                      <p className="text-(length:--text-xs) tabular-nums text-text-secondary">
+                        {connectivityLabel(item)}
+                      </p>
+                      {!status.available && (
+                        <p className="text-(length:--text-xs) text-(--status-warning-text)">
+                          {status.reasonText}
+                        </p>
+                      )}
                     </div>
                   </button>
 
@@ -553,7 +520,7 @@ export default function ServiceDirectoryCard({
                       variant="ghost"
                       size="sm"
                       aria-label={`查看 ${name} 详情`}
-                      onClick={() => setInspectedKey(entry.key)}
+                      onClick={(event) => inspect(entry.key, event.currentTarget)}
                     >
                       <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
                     </Button>
@@ -579,6 +546,7 @@ export default function ServiceDirectoryCard({
             data={data}
             entry={drawerEntry}
             compatFormats={compatFormats}
+            returnFocus={() => inspectorTrigger.current?.focus()}
             exportActions={renderExportActions(drawerEntry, false)}
           />
         )}
@@ -592,40 +560,37 @@ function ServiceInspectorContent({
   entry,
   compatFormats,
   exportActions,
+  returnFocus,
 }: {
   data: MemberPortal;
   entry: DirectoryEntry;
   compatFormats: readonly { value: string; label: string }[];
   exportActions: React.ReactNode;
+  returnFocus: () => void;
 }) {
   const isRelay = entry.kind === 'relay';
   const status = entryStatusMeta(entry);
-  const title = isRelay
-    ? entry.relay.name || entry.relay.id
-    : entry.service.name || entry.service.id;
-  const proto = protocolLabel(isRelay ? entry.relay.protocol : entry.service.protocol);
-  const subtitle = isRelay
-    ? `${entry.relay.node_name || '独享中转入口'}${entry.relay.landing_name ? ` → ${entry.relay.landing_name}` : ''}`
-    : `${entry.service.node_name}${proto ? ` / ${proto}` : ''}`;
-
-  const publicHost = isRelay ? entry.relay.public_host : entry.service.public_host;
-  const publicPort = isRelay ? entry.relay.public_port : entry.service.public_port;
+  const title = entryTitle(entry);
+  const item = isRelay ? entry.relay : entry.service;
+  const proto = protocolLabel(item.protocol);
+  const subtitle = [item.node_name, proto].filter(Boolean).join(' / ');
+  const { public_host: publicHost, public_port: publicPort } = item;
   const endpoint =
     publicHost && publicPort ? endpointText({ host: publicHost, port: publicPort }) : '';
 
-  const incompatibleSet = new Set<string>(
-    (isRelay ? entry.relay.incompatible_formats : entry.service.incompatible_formats) ?? [],
-  );
-  const singBoxMin = isRelay
-    ? entry.relay.sing_box_min_version
-    : entry.service.sing_box_min_version;
-  const sampledAt = isRelay ? entry.relay.meter_sampled_at : entry.service.meter_sampled_at;
+  const incompatibleSet = new Set<string>(item.incompatible_formats ?? []);
+  const singBoxMin = item.sing_box_min_version;
+  const sampledAt = item.meter_sampled_at;
 
   return (
     <DrawerContent
       className="z-50!"
       title={title}
-      titleDetail={subtitle}
+      description={subtitle}
+      onCloseAutoFocus={(event) => {
+        event.preventDefault();
+        returnFocus();
+      }}
       footer={
         exportActions ? (
           <div className="flex flex-wrap items-center justify-end gap-2">{exportActions}</div>
@@ -641,9 +606,12 @@ function ServiceInspectorContent({
       <div className="space-y-5">
         <div className="flex items-center justify-between gap-3 rounded-(--radius-control) border-[1px] border-border-subtle bg-background p-3.5">
           <div className="min-w-0 space-y-0.5">
-            <p className="text-(length:--text-xs) text-text-muted">当前状态</p>
+            <p className="text-(length:--text-xs) text-text-muted">导出状态</p>
             <p className="text-(length:--text-sm) font-medium text-foreground">
               {status.reasonText}
+            </p>
+            <p className="text-(length:--text-xs) tabular-nums text-text-secondary">
+              {connectivityLabel(item)}
             </p>
           </div>
           <Badge size="sm" tone={status.tone} className="shrink-0">
@@ -657,7 +625,11 @@ function ServiceInspectorContent({
             <div className="flex items-center justify-between gap-3 py-2.5 text-(length:--text-xs)">
               <dt className="text-text-secondary">接入类型</dt>
               <dd className="font-medium text-foreground">
-                {isRelay ? '独享中转入口' : '直连代理服务'}
+                {isRelay
+                  ? '独享中转入口'
+                  : entry.service.entry_type === 'relay'
+                    ? 'Realm 中转'
+                    : '直连代理服务'}
               </dd>
             </div>
             {proto && (
@@ -669,20 +641,22 @@ function ServiceInspectorContent({
                 </dd>
               </div>
             )}
-            <div className="flex items-center justify-between gap-3 py-2.5 text-(length:--text-xs)">
-              <dt className="text-text-secondary">公网入口</dt>
-              <dd className="flex min-w-0 items-center gap-1.5 font-mono tabular-nums text-foreground">
-                <span className="truncate">{endpoint || '尚无可用入口'}</span>
-                {endpoint && <CopyButton value={endpoint} label="复制" variant="plain" />}
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-(length:--text-xs)">
+              <dt className="shrink-0 text-text-secondary">公网入口</dt>
+              <dd className="flex min-w-0 max-w-full flex-wrap items-center gap-1.5 font-mono tabular-nums text-foreground">
+                <span className="min-w-0 wrap-anywhere">{endpoint || '暂无已发布入口'}</span>
+                {endpoint && status.available && (
+                  <CopyButton value={endpoint} label="复制" variant="plain" />
+                )}
               </dd>
             </div>
-            {isRelay && (entry.relay.landing_name || entry.relay.landing_node_name) && (
-              <div className="flex items-center justify-between gap-3 py-2.5 text-(length:--text-xs)">
-                <dt className="text-text-secondary">落地服务</dt>
-                <dd className="text-right font-medium text-foreground">
-                  {entry.relay.landing_node_name && entry.relay.landing_name
-                    ? `${entry.relay.landing_node_name} / ${entry.relay.landing_name}`
-                    : entry.relay.landing_name || entry.relay.landing_node_name}
+            {(item.landing_name || (isRelay && entry.relay.landing_node_name)) && (
+              <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2.5 text-(length:--text-xs)">
+                <dt className="shrink-0 text-text-secondary">落地服务</dt>
+                <dd className="min-w-0 wrap-anywhere font-medium text-foreground">
+                  {[isRelay && entry.relay.landing_node_name, item.landing_name]
+                    .filter(Boolean)
+                    .join(' / ')}
                 </dd>
               </div>
             )}
@@ -720,8 +694,11 @@ function ServiceInspectorContent({
                   className="flex items-center justify-between py-2 text-(length:--text-xs)"
                 >
                   <span className="text-foreground">{fmt.label}</span>
-                  <Badge size="sm" tone={unsupported ? 'warning' : 'success'}>
-                    {unsupported ? '不支持导出' : '支持'}
+                  <Badge
+                    size="sm"
+                    tone={!item.protocol ? 'neutral' : unsupported ? 'warning' : 'success'}
+                  >
+                    {!item.protocol ? '待确认' : unsupported ? '不支持导出' : '支持'}
                   </Badge>
                 </li>
               );

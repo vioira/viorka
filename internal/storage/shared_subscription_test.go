@@ -382,7 +382,7 @@ func TestPersonalSharedServiceQuotaStatus(t *testing.T) {
 	checkNotification(true)
 	record(active, 1000)
 	checkNotification(true)
-	checkStatus("unavailable", "grant_suspended", subscription.ErrForbidden)
+	checkStatus("unavailable", "subscription_exhausted", subscription.ErrForbidden)
 	detail, err := s.MemberDetail(ctx, "admin", "alice")
 	if err != nil {
 		t.Fatal(err)
@@ -390,7 +390,7 @@ func TestPersonalSharedServiceQuotaStatus(t *testing.T) {
 	if err = s.SetMemberDisabled(ctx, "admin", "alice", detail.Version, true); err != nil {
 		t.Fatal(err)
 	}
-	checkStatus("unavailable", "grant_suspended", subscription.ErrForbidden)
+	checkStatus("unavailable", "member_disabled", subscription.ErrForbidden)
 }
 
 func checkSharedGrantAfterRestore(t *testing.T, source *Store, subID, oldUUID string, actual *v1.EngineCommand, tombstone bool) {

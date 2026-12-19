@@ -14,7 +14,14 @@ import QuotaFields, { quotaDraft, quotaPolicy } from '@/components/member-quota-
 import ScrollListEnd from '@/components/scroll-list-end';
 import { PickerSearch } from '@/components/scroll-picker';
 import { memberTagPillClass } from './member-tag-meta';
-import { serviceRefKey, unavailableReasonLabel } from './service-meta';
+import {
+  candidateEndpoint,
+  candidateType,
+  connectivityLabel,
+  serviceRefKey,
+  subscriptionServiceTitle,
+  unavailableReasonLabel,
+} from './service-meta';
 import { useServiceCandidates } from './useServiceCandidates';
 
 interface Props {
@@ -161,7 +168,10 @@ function OnboardContent({
           void submit();
         }}
       >
-        <fieldset disabled={saving} className="min-w-0 space-y-6">
+        <fieldset
+          disabled={saving}
+          className="min-w-0 space-y-6 [&_span[id$='-description']]:text-text-secondary!"
+        >
           <section className="grid gap-3 sm:grid-cols-2" aria-label="用户信息">
             <Input
               label="用户名"
@@ -285,36 +295,36 @@ function OnboardContent({
                     tabIndex={list.hasMore ? 0 : undefined}
                     className="overscroll-contain max-h-60 divide-y divide-border-subtle overflow-y-auto rounded-(--radius-control) border-[1px] border-border bg-surface"
                   >
-                    {list.items.map((svc) => {
+                    {list.items.map((svc, index) => {
                       const key = serviceRefKey(svc);
                       const checked = selectedKeys.has(key);
+                      const descriptionId = `${formId}-candidate-${index}`;
                       return (
-                        <div
-                          key={key}
-                          className="flex items-start justify-between gap-3 px-3 py-2.5"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <Checkbox
-                              label={svc.service_name || svc.service_id}
-                              description={`${svc.node_name || svc.node_id} / ${svc.engine}${
-                                svc.public_host ? ` / ${svc.public_host}:${svc.public_port}` : ''
-                              }`}
-                              checked={checked}
-                              onCheckedChange={(v) => toggleService(svc, v === true)}
-                            />
+                        <div key={key} className="min-w-0 wrap-anywhere px-2 pb-3 pt-1">
+                          <Checkbox
+                            label={subscriptionServiceTitle(svc)}
+                            aria-describedby={descriptionId}
+                            checked={checked}
+                            disabled={!checked && svc.selectable === false}
+                            onCheckedChange={(v) => toggleService(svc, v === true)}
+                          />
+                          <div
+                            id={descriptionId}
+                            className="space-y-1 pl-(--control-height-md) text-(length:--text-xs) tabular-nums text-text-secondary"
+                          >
+                            <p>{candidateEndpoint(svc)}</p>
+                            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                              <Badge size="sm" tone="neutral">
+                                {candidateType(svc)}
+                              </Badge>
+                              <span>{connectivityLabel(svc)}</span>
+                            </div>
                             {svc.status !== 'available' && svc.reason && (
-                              <p className="mt-1 pl-6 text-(length:--text-xs) text-(--warning)">
-                                {unavailableReasonLabel(svc.reason)}
+                              <p className="text-(--status-warning-text)">
+                                {unavailableReasonLabel(svc.reason, svc.probe_detail)}
                               </p>
                             )}
                           </div>
-                          <Badge
-                            size="sm"
-                            tone={svc.shared_users ? 'success' : 'neutral'}
-                            className="shrink-0"
-                          >
-                            {svc.shared_users ? '共享开户' : '服务级凭据'}
-                          </Badge>
                         </div>
                       );
                     })}

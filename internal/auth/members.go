@@ -36,7 +36,20 @@ type MemberAccessSummary struct {
 	Result string `json:"result"`
 }
 
+// ServiceConnectivity describes observations, independently of export eligibility.
+// A passed probe covers only the public transport, never user authentication.
+type ServiceConnectivity struct {
+	RuntimeStatus        string `json:"runtime_status,omitempty" doc:"引擎最近上报的运行状态，不代表公网连通性"`
+	NodeOffline          bool   `json:"node_offline,omitempty"`
+	ExternalConnectivity string `json:"external_connectivity,omitempty" enum:"unverified,pending,passed,stale,failed,unavailable" doc:"公网入口探测状态，仅验证 TCP 建连或 QUIC 响应"`
+	VerifiedAt           string `json:"verified_at,omitempty" doc:"对应公网入口上次验证通过的时间"`
+	ProbeDetail          string `json:"probe_detail,omitempty" doc:"公网检测失败或重试的原因代码"`
+}
+
 type MemberService struct {
+	ServiceConnectivity
+	EntryType           string   `json:"entry_type"`
+	LandingName         string   `json:"landing_name,omitempty"`
 	SharedUsers         bool     `json:"shared_users,omitempty"`
 	EngineID            string   `json:"engine_id"`
 	MeterSampledAt      string   `json:"meter_sampled_at,omitempty"`
@@ -66,6 +79,7 @@ type MemberSubscription struct {
 	LastAccess *MemberAccessSummary `json:"last_access,omitempty"`
 }
 type MemberRelay struct {
+	ServiceConnectivity
 	EntryEngineID       string   `json:"-"`
 	SharedLanding       bool     `json:"-"`
 	ConnectionEngineID  string   `json:"connection_engine_id,omitempty"`

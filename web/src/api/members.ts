@@ -1,6 +1,7 @@
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
 import type {
+  ServiceConnectivity,
   ServiceRef,
   SubscriptionFetchSummary,
   SubscriptionFormat,
@@ -71,7 +72,7 @@ export interface MemberSubscriptionView {
   services: MemberGrantView[];
 }
 
-export interface MemberRelaySummary {
+export interface MemberRelaySummary extends ServiceConnectivity {
   connection_engine_id?: string;
   id: string;
   name: string;
@@ -443,7 +444,9 @@ export interface AllocationEdit {
   relay_route_ids: string[];
 }
 
-export interface MemberPortalService {
+export interface MemberPortalService extends ServiceConnectivity {
+  entry_type?: 'direct' | 'relay';
+  landing_name?: string;
   id: string;
   engine_id: string;
   name: string;

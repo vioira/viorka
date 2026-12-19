@@ -164,6 +164,15 @@ func TestStoppedSingboxSharedServiceAcceptsMultipleMembers(t *testing.T) {
 	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{shared, disabled}})
 	applyAction(proxy.Action{Operation: "engine.apply", IdempotencyKey: "publish-shared", DraftVersion: draft.Version}, "running")
 	applyAction(proxy.Action{Operation: "engine.stop", IdempotencyKey: "stop-shared"}, "stopped")
+	candidates, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "socks")
+	if err != nil || len(candidates) != 2 {
+		t.Fatal("missing shared candidates", err)
+	}
+	for _, c := range candidates {
+		if c.Selectable == nil || *c.Selectable != (c.ServiceID == shared.ID) || c.ExternalConnectivity != "unverified" || c.RuntimeStatus != "stopped" {
+			t.Fatalf("shared candidate selection must not depend on reachability: %+v", c)
+		}
+	}
 
 	onboard := func(name, serviceID string) (subscription.MemberOnboardResponse, error) {
 		return s.OnboardMember(ctx, "admin", subscription.MemberOnboardRequest{
@@ -182,7 +191,8 @@ func TestStoppedSingboxSharedServiceAcceptsMultipleMembers(t *testing.T) {
 			t.Fatalf("missing subscription for %s", name)
 		}
 		services := member.Member.Subscription.Services
-		if len(services) != 1 || !services[0].SharedUsers || services[0].Status != "pending" || services[0].Reason != "service_unavailable" {
+		if len(services) != 1 || !services[0].SharedUsers || services[0].Status != "pending" || services[0].Reason != "engine_stopped" ||
+			services[0].ServiceName != shared.Name || services[0].PublicHost != shared.PublicHost || services[0].PublicPort != shared.PublicPort || services[0].ExternalConnectivity != "unverified" {
 			t.Fatalf("expected pending shared service for %s: %+v", name, services)
 		}
 		var grant, sealed string

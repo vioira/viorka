@@ -86,7 +86,7 @@ func TestSharedShadowsocksClientFormats(t *testing.T) {
 				})
 			}
 			masked := MaskTemplateNodes([]ClientNode{node})[0]
-			if !masked.validConnection() || strings.Contains(masked.Password, server) || strings.Contains(masked.Password, user) {
+			if !masked.ValidConnection() || strings.Contains(masked.Password, server) || strings.Contains(masked.Password, user) {
 				t.Fatal("preview exposed or discarded dual keys")
 			}
 		})

@@ -14,6 +14,7 @@ import (
 
 type subscriptionEngine struct {
 	ID, NodeID, Name, Version, NodeName string
+	Offline                             bool
 }
 
 type subscriptionEngineKey struct{ node, engine string }
@@ -56,7 +57,7 @@ func subscriptionEngineTx(ctx context.Context, tx *sql.Tx, ref subscription.Serv
 		}
 	}
 	var e subscriptionEngine
-	err := tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=? AND e.node_id=?`, ref.EngineID, ref.NodeID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName)
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,n.state='offline' FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=? AND e.node_id=?`, ref.EngineID, ref.NodeID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &e.Offline)
 	if cache != nil {
 		if err == nil {
 			cache.engines[key] = &e
@@ -93,6 +94,7 @@ func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscript
 	node.ServiceRef = subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
 	node.Name, node.Engine, node.EngineVersion = e.NodeName+" / "+c.Name, e.Name, e.Version
 	view := subscription.ServiceView{EntryType: "direct", ServiceRef: node.ServiceRef, NodeName: e.NodeName, Engine: e.Name, Protocol: node.Protocol, ServiceName: c.Name, Status: "available", PublicHost: node.Host, PublicPort: node.Port}
+	view.RuntimeStatus, view.NodeOffline, view.ExternalConnectivity = c.RuntimeStatus, e.Offline, c.ExternalConnectivity
 	describeSubscriptionFormats(&view, node)
 	return view, node, nil
 }
@@ -138,14 +140,14 @@ func (s *Store) serviceCandidates(ctx context.Context, actor string, offset, lim
 		eligible = "e.name IN ('sing-box','xray') AND " + runningRelayLanding
 	}
 	for {
-		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id>? AND `+eligible+` AND e.ownership='managed' AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_export=1)) ORDER BY e.id LIMIT 20`, engineCursor, admin, actor)
+		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,n.state='offline' FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id>? AND `+eligible+` AND e.ownership='managed' AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_export=1)) ORDER BY e.id LIMIT 20`, engineCursor, admin, actor)
 		if err != nil {
 			return nil, 0, err
 		}
 		engines := []subscriptionEngine{}
 		for rows.Next() {
 			var e subscriptionEngine
-			if err = rows.Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName); err != nil {
+			if err = rows.Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &e.Offline); err != nil {
 				break
 			}
 			engines = append(engines, e)
@@ -173,6 +175,10 @@ func (s *Store) serviceCandidates(ctx context.Context, actor string, offset, lim
 				}
 				total++
 				if total > offset && len(items) < limit {
+					if !landingsOnly {
+						selectable := selectableSubscriptionService(view)
+						view.Selectable = &selectable
+					}
 					items = append(items, view)
 				}
 			}
@@ -199,6 +205,7 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, su
 		return view, nil, err
 	}
 	if invalidated {
+		view.NodeName, view.Engine = e.NodeName, e.Name
 		if e.Name == "realm" {
 			view.EntryType = "relay"
 		}
@@ -222,35 +229,41 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, su
 	if shared != nil {
 		return s.personalSharedNode(ctx, tx, subscriptionID, shared)
 	}
-	recovery, err := subscriptionRecoveryStateTx(ctx, tx, e.ID)
-	if err != nil {
-		return view, nil, err
-	}
-	if recovery.Valid && recovery.String != "matched" {
-		view.Status, view.Reason = "pending", "restore_verification_required"
-		return view, nil, nil
-	}
-	connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID, true)
-	if errors.Is(err, proxy.ErrConflict) || errors.Is(err, proxy.ErrInvalid) || errors.Is(err, auth.ErrNotFound) {
-		view.Reason = "service_unavailable"
+	set, err := s.engineConnectionSetTx(ctx, tx, owner, e.ID, true)
+	if errors.Is(err, auth.ErrNotFound) {
+		view.Status, view.Reason = "invalid", "service_removed"
 		return view, nil, nil
 	}
 	if err != nil {
 		return view, nil, err
 	}
-	for _, c := range connections {
+	view.RuntimeStatus, view.NodeOffline, view.ExternalConnectivity = set.runtimeStatus, e.Offline, "unverified"
+	for _, c := range set.connections {
 		if c.ServiceID == ref.ServiceID {
-			view, node, err := subscriptionConnection(e, c)
+			connected, node, err := subscriptionConnection(e, c)
 			if err != nil {
-				return subscription.ServiceView{}, nil, err
+				return view, nil, err
 			}
-			return view, &node, nil
+			return connected, &node, nil
 		}
 	}
-	if recovery.Valid {
-		view.Status, view.Reason = "pending", "restore_endpoint_confirmation_required"
-	} else {
-		view.Reason = "service_unavailable"
+	view.Reason = "service_missing"
+	if omitted, ok := set.omitted[ref.ServiceID]; ok {
+		svc := omitted.service
+		view.ServiceName, view.Protocol = svc.Name, svc.Protocol
+		if view.Protocol == "" {
+			view.Protocol = "vless"
+		}
+		view.PublicHost, view.PublicPort = svc.PublicHost, svc.PublicPort
+		view.Reason = omitted.reason
+		describeSubscriptionFormats(&view, subscription.ClientNode{Engine: e.Name, EngineVersion: e.Version, Protocol: view.Protocol, Method: svc.Method})
+	}
+	if set.reason != "" {
+		view.Reason = set.reason
+	}
+	switch view.Reason {
+	case "apply_unconfirmed", "restore_verification_required", "restore_endpoint_confirmation_required":
+		view.Status = "pending"
 	}
 	return view, nil, nil
 }

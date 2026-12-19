@@ -182,8 +182,8 @@ export function subscriptionAvailability(
   else if (quota === 'expired') blocked = { label: '订阅已到期', tone: 'danger' };
   else if (quota === 'exhausted') blocked = { label: '订阅额度已用尽', tone: 'danger' };
   else if (quota !== 'active') blocked = { label: '额度未知，请刷新', tone: 'warning' };
-  else if (!ready.length) blocked = { label: '暂无就绪服务', tone: 'warning' };
-  else if (!compatible.length) blocked = { label: '所选格式无可用服务', tone: 'warning' };
+  else if (!ready.length) blocked = { label: '暂无可导出服务', tone: 'warning' };
+  else if (!compatible.length) blocked = { label: '所选格式无兼容服务', tone: 'warning' };
 
   return {
     activeUrl,

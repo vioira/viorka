@@ -137,31 +137,25 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 		}
 	}
 	if token != "" {
-		// Only the read-only portal supplies a token. Resolve the subscription
-		// owner before reusing connections, never the recipient's identity.
-		ctx = withExportReads(ctx, tx, manager)
 		rules, err := subscriptionRulesTx(ctx, tx, sub.ID)
 		if err != nil {
 			return out, err
 		}
 		sub.URL, sub.FormatURLs = subscription.DownloadLinks(token, rules)
 	}
-	refs, err := subscriptionRefsTx(ctx, tx, sub.ID)
+	views, err := s.subscriptionServiceViewsTx(ctx, tx, sub.ID, manager)
 	if err != nil {
 		return out, err
 	}
 	withRelayLinks := token != "" && !sub.Revoked && len(relays) > 0 && out.RelayQuota.Status == "active" && out.SubscriptionQuota.Status == "active"
 	countryByNode := map[string]string{}
 	type serviceKey struct{ engineID, serviceID string }
-	serviceByKey := make(map[serviceKey]subscription.ServiceView, len(refs))
-	sub.Services = make([]auth.MemberService, 0, len(refs))
-	for _, ref := range refs {
-		view, _, err := s.subscriptionServiceTx(ctx, tx, manager, sub.ID, ref.ref, ref.invalidated)
-		if err != nil {
-			return out, err
-		}
+	serviceByKey := make(map[serviceKey]subscription.ServiceView, len(views))
+	sub.Services = make([]auth.MemberService, 0, len(views))
+	for _, view := range views {
+		applyMemberServiceLimits(&view, false, sub.Revoked, out.SubscriptionQuota)
 		countryCode, cached := countryByNode[view.NodeID]
-		if !cached && view.NodeID != "" {
+		if !cached && view.NodeID != "" && view.Status != "forbidden" {
 			if err := tx.QueryRowContext(ctx, `SELECT coalesce(geo_country_code,'') FROM nodes WHERE id=?`, view.NodeID).Scan(&countryCode); err != nil && !errors.Is(err, sql.ErrNoRows) {
 				return out, err
 			}
@@ -172,6 +166,9 @@ func (s *Store) memberAllocationTx(ctx context.Context, tx *sql.Tx, id, token st
 			return out, err
 		}
 		svc := auth.MemberService{
+			ServiceConnectivity: view.ServiceConnectivity,
+			EntryType:           view.EntryType,
+			LandingName:         view.LandingName,
 			SharedUsers:         view.SharedUsers,
 			EngineID:            view.EngineID,
 			MeterSampledAt:      view.MeterSampledAt,
@@ -323,13 +320,50 @@ func checkMemberDownload(ctx context.Context, tx *sql.Tx, id string) error {
 	return nil
 }
 
+// Apply account restrictions only to member-facing views. Candidate selection
+// must still be possible while a subscription is paused.
+func applyMemberServiceLimits(v *subscription.ServiceView, disabled, revoked bool, quota auth.MemberQuota) {
+	if v.Status != "available" && v.Reason != grantSuspended && v.Reason != "listener_disabled" {
+		return
+	}
+	if reason := memberExportRestriction(disabled, revoked, quota); reason != "" {
+		v.Status, v.Reason = "unavailable", reason
+	} else if v.Reason == "listener_disabled" && !v.SharedUsers && quota.LimitBytes > 0 {
+		clock := time.Now().UTC()
+		if v.MeterSampledAt < max(quotaPeriodStart(clock, quota.ResetDay), at(clock.Add(-quotaMeterMaxAge))) {
+			v.Reason = "listener_meter_stale"
+		}
+	}
+}
+
+func memberExportRestriction(disabled, revoked bool, quota auth.MemberQuota) string {
+	switch {
+	case disabled:
+		return "member_disabled"
+	case revoked:
+		return "subscription_revoked"
+	case quota.Status == "expired":
+		return "subscription_expired"
+	case quota.Status == "exhausted":
+		return "subscription_exhausted"
+	}
+	return ""
+}
+
 func applyMemberRelayQuotas(relays []auth.MemberRelay, disabled bool, sub, relay auth.MemberQuota, clock time.Time) {
 	cutoff := max(quotaPeriodStart(clock, relay.ResetDay), at(clock.Add(-quotaMeterMaxAge)))
+	restriction := memberExportRestriction(disabled, false, sub)
 	for i := range relays {
 		r := &relays[i]
 		switch {
-		case disabled || sub.Status != "active":
-			r.Status, r.Reason = "unavailable", grantSuspended
+		case r.Status == "forbidden" || r.Reason == "subscription_missing" || r.Reason == "subscription_revoked":
+			continue
+		case restriction != "":
+			r.Status, r.Reason = "unavailable", restriction
+		case relay.Status == "expired":
+			r.Status, r.Reason = "unavailable", "relay_expired"
+		case relay.Status == "exhausted":
+			r.Status, r.Reason = "unavailable", "relay_exhausted"
 		case relay.Status != "active":
 			r.Status, r.Reason = "unavailable", "quota_suspended"
 		case relay.LimitBytes > 0 && r.MeterSampledAt < cutoff && (r.Status == "available" || r.Reason == "quota_suspending" || r.Reason == "quota_suspended"):
@@ -351,8 +385,12 @@ func applyMemberRelayLanding(r *auth.MemberRelay, landing *subscription.ServiceV
 	if r.Status != "available" {
 		return
 	}
-	if landing == nil || landing.Status == "available" && (r.Protocol != landing.Protocol || r.SharedLanding != landing.SharedUsers) {
-		r.Status, r.Reason = "unavailable", "landing_unavailable"
+	if landing == nil {
+		r.Status, r.Reason = "unavailable", "landing_not_assigned"
+		return
+	}
+	if landing.Status == "available" && (r.Protocol != landing.Protocol || r.SharedLanding != landing.SharedUsers) {
+		r.Status, r.Reason = "unavailable", "landing_changed"
 		return
 	}
 	r.Status, r.Reason = landing.Status, landing.Reason

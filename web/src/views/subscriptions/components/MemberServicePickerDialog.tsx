@@ -9,7 +9,14 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import ScrollListEnd from '@/components/scroll-list-end';
 import { PickerSearch } from '@/components/scroll-picker';
-import { serviceRefKey, unavailableReasonLabel } from './service-meta';
+import {
+  candidateEndpoint,
+  candidateType,
+  connectivityLabel,
+  serviceRefKey,
+  subscriptionServiceTitle,
+  unavailableReasonLabel,
+} from './service-meta';
 import { useServiceCandidates } from './useServiceCandidates';
 
 interface Props {
@@ -17,6 +24,7 @@ interface Props {
   member: MemberDetail;
   session: Session;
   onClose: () => void;
+  returnFocus: () => void;
   onAdded: (updated: MemberDetail) => void;
 }
 
@@ -25,6 +33,7 @@ export default function MemberServicePickerDialog({
   member,
   session,
   onClose,
+  returnFocus,
   onAdded,
 }: Props) {
   const { toast } = useToastStack();
@@ -53,8 +62,8 @@ export default function MemberServicePickerDialog({
       toast({
         id: `member-grant-add-${key}`,
         type: 'success',
-        title: `已提交 ${svc.service_name || svc.service_id} 授权`,
-        description: svc.shared_users ? '等待节点确认个人凭据。' : '服务已加入个人订阅导出列表。',
+        title: `已提交 ${subscriptionServiceTitle(svc)} 授权`,
+        description: svc.shared_users ? '等待节点确认个人凭据。' : '服务已加入个人订阅。',
       });
       onAdded(updated);
     } catch (error) {
@@ -79,6 +88,10 @@ export default function MemberServicePickerDialog({
       <DialogContent
         title={`为 ${member.username} 添加服务`}
         description="选择 sing-box 共享入口时，应用授权会断开该实例的现有连接。"
+        onCloseAutoFocus={(event) => {
+          event.preventDefault();
+          returnFocus();
+        }}
         className="max-w-xl"
         footer={
           <Button type="button" variant="secondary" disabled={Boolean(busyKey)} onClick={close}>
@@ -119,32 +132,34 @@ export default function MemberServicePickerDialog({
                   <li key={key} className="flex items-start justify-between gap-3 px-3.5 py-3">
                     <div className="min-w-0 flex-1 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="break-all text-(length:--text-sm) font-medium">
-                          {svc.service_name || svc.service_id}
+                        <span className="wrap-anywhere text-(length:--text-sm) font-medium">
+                          {subscriptionServiceTitle(svc)}
                         </span>
-                        <Badge size="sm" tone={svc.shared_users ? 'success' : 'neutral'}>
-                          {svc.shared_users ? '共享独立凭据' : '服务级凭据'}
+                        <Badge size="sm" tone="neutral">
+                          {candidateType(svc)}
                         </Badge>
                       </div>
-                      <p className="break-all font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
-                        {svc.node_name || svc.node_id} / {svc.engine}
-                        {svc.public_host ? ` / ${svc.public_host}:${svc.public_port}` : ''}
+                      <p className="wrap-anywhere font-mono text-(length:--text-xs) text-text-secondary tabular-nums">
+                        {candidateEndpoint(svc)}
+                      </p>
+                      <p className="text-(length:--text-xs) tabular-nums text-text-secondary">
+                        {connectivityLabel(svc)}
                       </p>
                       {svc.status !== 'available' && svc.reason && (
-                        <p className="text-(length:--text-xs) text-(--warning)">
-                          {unavailableReasonLabel(svc.reason)}
+                        <p className="text-(length:--text-xs) text-(--status-warning-text)">
+                          {unavailableReasonLabel(svc.reason, svc.probe_detail)}
                         </p>
                       )}
                     </div>
                     <Button
                       type="button"
                       size="sm"
-                      variant={already ? 'secondary' : 'primary'}
-                      disabled={already || Boolean(busyKey)}
+                      variant={already || svc.selectable === false ? 'secondary' : 'primary'}
+                      disabled={already || svc.selectable === false || Boolean(busyKey)}
                       loading={pending}
                       onClick={() => void addService(svc)}
                     >
-                      {already ? '已关联' : '在线开通'}
+                      {already ? '已关联' : svc.selectable === false ? '暂不可添加' : '添加服务'}
                     </Button>
                   </li>
                 );

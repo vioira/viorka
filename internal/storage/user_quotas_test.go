@@ -94,7 +94,18 @@ func TestMemberQuotaEnforcement(t *testing.T) {
 	// Finite cap with no meter closes the dedicated listener while retaining
 	// the independently published second service.
 	suspended := claim("node", []bool{true, false})
+	member, err := s.MemberDetail(ctx, "admin", "viewer")
+	if err != nil || member.Subscription == nil || len(member.Subscription.Services) != 1 {
+		t.Fatal("missing service during quota pause", err)
+	}
+	if svc := member.Subscription.Services[0]; svc.Reason != "listener_meter_stale" || svc.ServiceName != "two" || svc.PublicHost != "example.net" {
+		t.Fatalf("masked listener confused with a manual stop: %+v", svc)
+	}
 	record("node", "sing", "two", "aaaa", 1000, 1, int64(suspended.Engine.Revision))
+	member, err = s.MemberDetail(ctx, "admin", "viewer")
+	if err != nil || member.Subscription.Services[0].Reason != "listener_disabled" || member.Subscription.Services[0].MeterSampledAt == "" {
+		t.Fatal("new meter should clear the stale reason without enabling export before the apply", err)
+	}
 	resumed := claim("node", []bool{true, true})
 	realm := engineAt(t, s, "realm")
 	record("other", "realm", r.ID, "bbbb", 2000, 1, realm.ObservedRevision)

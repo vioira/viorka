@@ -86,7 +86,7 @@ function buildPortalStatus(
     );
   }
   if (totalCount > 0 && availableCount < totalCount) {
-    alerts.push(`${totalCount - availableCount} 个服务节点当前待生效或暂不可用。`);
+    alerts.push(`${totalCount - availableCount} 个服务节点当前无法导出。`);
   }
 
   let healthBadge: { label: string; tone: BadgeTone };
@@ -95,7 +95,7 @@ function buildPortalStatus(
   } else if (alerts.length > 0) {
     healthBadge = { label: '需要关注', tone: 'warning' };
   } else {
-    healthBadge = { label: '运行正常', tone: 'success' };
+    healthBadge = { label: '可导出', tone: 'success' };
   }
 
   return { healthBadge, alerts, availableCount, totalCount };
@@ -180,7 +180,7 @@ function MemberPortalView({ token }: { token?: string }) {
                       /
                     </span>
                     <span>
-                      可用服务 {statusSummary.availableCount} / {statusSummary.totalCount}
+                      可导出服务 {statusSummary.availableCount} / {statusSummary.totalCount}
                     </span>
                   </>
                 )}

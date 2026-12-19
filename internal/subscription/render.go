@@ -51,7 +51,7 @@ func validateRenderNodes(client ExportClient, port int, nodes []ClientNode) erro
 		return ErrNoServices
 	}
 	for _, n := range nodes {
-		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || !n.validConnection() || !client.Compatible(n) {
+		if n.Name == "" || n.NodeID == "" || n.EngineID == "" || n.ServiceID == "" || !n.ValidConnection() || !client.Compatible(n) {
 			return ErrInvalid
 		}
 	}

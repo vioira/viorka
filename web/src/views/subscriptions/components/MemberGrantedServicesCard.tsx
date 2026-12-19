@@ -9,14 +9,20 @@ import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import GrantConnectionActions from '@/components/engine-connections/GrantConnectionActions';
 import { endpointText } from '@/components/proxy/relay-meta';
 import { formatBytes } from '@/utils/byte-units';
-import { grantStatusBadge, serviceRefKey, unavailableReasonLabel } from './service-meta';
+import {
+  connectivityLabel,
+  grantStatusBadge,
+  serviceRefKey,
+  subscriptionServiceTitle,
+  unavailableReasonLabel,
+} from './service-meta';
 
 export interface MemberGrantedServicesCardProps {
   member: MemberDetail;
   session: Session;
   busy: boolean;
   onActivateSub: () => void;
-  onAddService: () => void;
+  onAddService: (trigger: HTMLButtonElement) => void;
   onReorderGrant: (fromIndex: number, toIndex: number) => void;
   onRotateGrant: (grant: MemberGrantView) => void;
   onUnlinkGrant: (grant: MemberGrantView) => void;
@@ -39,6 +45,8 @@ export function reorderList<T>(items: readonly T[], fromIndex: number, toIndex: 
 }
 
 function credentialSummary(svc: MemberGrantView): string {
+  if (svc.entry_type === 'relay')
+    return svc.landing_name ? `中转至 ${svc.landing_name}` : 'Realm 中转';
   if (!svc.shared_users) return '服务级凭据';
   return svc.grant_version ? `共享凭据 v${svc.grant_version}` : '共享凭据';
 }
@@ -79,10 +87,10 @@ export default function MemberGrantedServicesCard({
     );
   }
 
-  const firstAvailable = sub.services.find((s) => s.status === 'available');
-  const firstAvailableKey = firstAvailable ? serviceRefKey(firstAvailable) : null;
-  const memberCanConnect =
+  const memberCanExport =
     !member.disabled && !sub.revoked && member.subscription_quota.status === 'active';
+  const firstAvailable = memberCanExport && sub.services.find((s) => s.status === 'available');
+  const firstAvailableKey = firstAvailable ? serviceRefKey(firstAvailable) : null;
   const showReorder = sub.services.length > 1;
 
   return (
@@ -96,7 +104,7 @@ export default function MemberGrantedServicesCard({
             </Badge>
           </div>
           <p className="text-(length:--text-xs) text-text-secondary">
-            按当前顺序导出，首位可用服务作为默认节点。
+            按当前顺序导出，首个可导出的服务作为默认节点。
           </p>
         </div>
         <Button
@@ -104,7 +112,7 @@ export default function MemberGrantedServicesCard({
           size="sm"
           disabled={busy || member.disabled}
           className="min-h-10 w-full shrink-0 sm:min-h-(--control-height-sm) sm:w-auto"
-          onClick={onAddService}
+          onClick={(event) => onAddService(event.currentTarget)}
         >
           <Plus size={14} strokeWidth={1.75} aria-hidden="true" />
           添加服务
@@ -119,18 +127,17 @@ export default function MemberGrantedServicesCard({
         <ol className="divide-y divide-border-subtle rounded-(--radius-control) border-[1px] border-border bg-background">
           {sub.services.map((svc, idx) => {
             const key = serviceRefKey(svc);
-            const serviceName = svc.service_name || svc.service_id;
+            const serviceName = subscriptionServiceTitle(svc);
             const isDefault = key === firstAvailableKey;
-            const { label, tone } = grantStatusBadge(svc.status, svc.reason, '可导出');
+            const { label, tone } = grantStatusBadge(svc.status, svc.reason);
             const endpoint =
               svc.public_host && svc.public_port
                 ? endpointText({ host: svc.public_host, port: svc.public_port })
                 : '';
-            const canConnect = memberCanConnect && svc.status === 'available';
+            const canExport = memberCanExport && svc.status === 'available';
             const hasMeter =
               svc.shared_users && (Boolean(svc.meter_sampled_at) || svc.used_bytes > 0);
-            const showUnavailableReason =
-              svc.status !== 'available' && svc.reason !== 'grant_suspended';
+            const showUnavailableReason = svc.status !== 'available';
             const hasNotices =
               showUnavailableReason ||
               Boolean(svc.sing_box_min_version) ||
@@ -185,9 +192,11 @@ export default function MemberGrantedServicesCard({
                         )}
                       </div>
                       <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-(length:--text-xs) text-text-secondary">
-                        <span className="wrap-anywhere">
-                          {svc.node_name || svc.node_id} / {svc.engine}
-                        </span>
+                        {svc.node_name && (
+                          <span className="wrap-anywhere">
+                            {[svc.node_name, svc.engine].filter(Boolean).join(' / ')}
+                          </span>
+                        )}
                         {endpoint && (
                           <span className="wrap-anywhere font-mono tabular-nums">{endpoint}</span>
                         )}
@@ -202,7 +211,8 @@ export default function MemberGrantedServicesCard({
                 {/* Credential, Metering & Compatibility Details */}
                 <div className="space-y-1.5 sm:pl-7.5">
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary">
-                    <span>{credentialSummary(svc)}</span>
+                    {svc.engine && <span className="wrap-anywhere">{credentialSummary(svc)}</span>}
+                    <span>{connectivityLabel(svc)}</span>
                     {Boolean(svc.observed_version) &&
                       svc.observed_version !== svc.grant_version && (
                         <span>节点已确认 v{svc.observed_version}</span>
@@ -226,7 +236,7 @@ export default function MemberGrantedServicesCard({
                               : 'text-(--status-warning-text)'
                           }
                         >
-                          {unavailableReasonLabel(svc.reason)}
+                          {unavailableReasonLabel(svc.reason, svc.probe_detail)}
                         </p>
                       )}
                       {svc.sing_box_min_version && (
@@ -247,12 +257,12 @@ export default function MemberGrantedServicesCard({
                 <div className="sm:pl-7.5">
                   <div
                     className={`flex border-t-[1px] border-border-subtle pt-2.5 ${
-                      canConnect
+                      canExport
                         ? 'flex-col gap-2 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between'
                         : 'items-center justify-between gap-2 sm:justify-end'
                     }`}
                   >
-                    {canConnect && (
+                    {canExport && (
                       <div className="flex flex-wrap items-center gap-2">
                         <GrantConnectionActions
                           key={svc.grant_version}
@@ -277,7 +287,7 @@ export default function MemberGrantedServicesCard({
 
                     <div
                       className={`flex items-center gap-2 ${
-                        canConnect
+                        canExport
                           ? 'justify-between sm:justify-end'
                           : 'w-full justify-between sm:w-auto sm:justify-end'
                       }`}

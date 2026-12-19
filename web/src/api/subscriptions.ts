@@ -44,13 +44,20 @@ export interface ServiceRef {
   engine_id: string;
   service_id: string;
 }
-export interface SubscriptionService extends ServiceRef {
+export interface ServiceConnectivity {
+  runtime_status?: string;
+  node_offline?: boolean;
+  external_connectivity?: 'unverified' | 'pending' | 'passed' | 'stale' | 'failed' | 'unavailable';
+  verified_at?: string;
+  probe_detail?: string;
+}
+export interface SubscriptionService extends ServiceRef, ServiceConnectivity {
   shared_users?: boolean;
   grant_version?: number;
   meter_sampled_at?: string;
   entry_type?: 'direct' | 'relay';
   landing_name?: string;
-  verified_at?: string;
+  selectable?: boolean;
   node_name: string;
   engine: string;
   protocol: string;

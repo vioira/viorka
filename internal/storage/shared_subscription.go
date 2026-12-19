@@ -51,6 +51,7 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 	v := &ep.view
 	v.ServiceRef = subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: serviceID}
 	v.SharedUsers, v.EntryType, v.NodeName, v.Engine, v.Protocol = true, "direct", e.NodeName, e.Name, "vless"
+	v.ExternalConnectivity, v.RuntimeStatus, v.NodeOffline = "unverified", engine.Status, !online
 	ep.node = subscription.ClientNode{SharedUsers: true, ServiceRef: v.ServiceRef, Protocol: v.Protocol, Engine: e.Name, EngineVersion: e.Version}
 	v.Status, v.Reason = "pending", "service_unpublished"
 	match := func(svc proxy.Service) bool { return svc.ID == serviceID && svc.SharedUsers }
@@ -66,7 +67,7 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 			selected = &engine.Draft.Services[i]
 		}
 	}
-	if selected == nil || selected.PendingDelete {
+	if selected == nil {
 		v.Status, v.Reason = "invalid", "service_removed"
 		return ep, nil
 	}
@@ -78,6 +79,10 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 	describeSubscriptionFormats(v, ep.node)
 	if published {
 		v.PublicHost, v.PublicPort = selected.PublicHost, selected.PublicPort
+	}
+	if selected.PendingDelete {
+		v.Status, v.Reason = "invalid", "service_pending_delete"
+		return ep, nil
 	}
 	supported := e.Name == "xray" && v1.EngineVersionSupported("xray", e.Version) && engine.SharedUsersCapable ||
 		e.Name == "sing-box" && v1.EngineVersionSupported("sing-box", e.Version) && engine.SingboxUsersCapable && engine.SingboxMetering &&
@@ -95,12 +100,22 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 		v.Reason = "shared_users_unsupported"
 	case !published:
 		v.Reason = "service_unpublished"
-	case e.Name == "xray" && (engine.RunIntent != "running" || !selected.Enabled):
+	case !selected.Enabled:
 		v.Reason = "service_disabled"
-	case engine.RunIntent != "running" || engine.Status != "running" || engine.SyncState != "synced" || engine.ObservedRevision != engine.PublishedRevision:
-		v.Reason = "service_unavailable"
-	case !proxy.ValidHost(v.PublicHost) || v.PublicPort == 0:
+	case engine.RunIntent != "running":
+		v.Reason = "engine_stopped"
+	case engine.SyncState == "failed":
+		v.Reason = "engine_sync_failed"
+	case engine.SyncState != "synced":
+		v.Reason = "engine_sync_pending"
+	case engine.ObservedRevision != engine.PublishedRevision:
+		v.Reason = "engine_revision_mismatch"
+	case engine.Status != "running":
+		v.Reason = "engine_not_running"
+	case v.PublicHost == "" || v.PublicPort == 0:
 		v.Reason = "public_endpoint_required"
+	case !proxy.ValidHost(v.PublicHost) || v.PublicPort < 1 || v.PublicPort > 65535:
+		v.Reason = "public_endpoint_invalid"
 	default:
 		if recovery != "" {
 			var confirmed bool
@@ -117,17 +132,23 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 			return nil, err
 		}
 		for _, wire := range t.Command.Services {
-			if wire.ID != serviceID || !wire.Enabled || !wire.SharedUsers {
+			if wire.ID != serviceID || !wire.SharedUsers || wire.Protocol != selected.Protocol {
 				continue
+			}
+			if !wire.Enabled {
+				v.Reason = "listener_disabled"
+				return ep, nil
 			}
 			switch wire.Protocol {
 			case "":
-				if len(wire.ShortIds) == 0 {
-					continue
+				if len(wire.ShortIds) == 0 || wire.ShortIds[0] == "" || wire.PrivateKey == "" {
+					v.Reason = "service_credentials_incomplete"
+					return ep, nil
 				}
 				key, err := realityPublicKey(wire.PrivateKey)
 				if err != nil {
-					return nil, err
+					v.Reason = "service_credentials_incomplete"
+					return ep, nil
 				}
 				ep.node.PublicKey, ep.node.ShortID = key, wire.ShortIds[0]
 			case "shadowsocks":
@@ -142,7 +163,7 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 			v.Status, v.Reason = "available", ""
 			return ep, nil
 		}
-		v.Reason = "service_unavailable"
+		v.Reason = "service_config_mismatch"
 	}
 	return ep, nil
 }
@@ -221,6 +242,10 @@ func (s *Store) personalSharedNode(ctx context.Context, tx *sql.Tx, subID string
 				return v, nil, err
 			}
 			node.UUID = string(key)
+		}
+		if !node.ValidConnection() {
+			v.Status, v.Reason = "unavailable", "grant_credentials_incomplete"
+			return v, nil, nil
 		}
 		v.Status, v.Reason = "available", ""
 		return v, &node, nil

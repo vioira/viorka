@@ -246,6 +246,11 @@ func (read *relayReader) resolve(ctx context.Context, d *relayDiagnostic, forExp
 	} else {
 		var current relayPath
 		current, node, err = read.landing(ctx, pub.RelayEdit)
+		var blocked *relayLandingFailure
+		if forExport && errors.As(err, &blocked) {
+			r.Reason = "landing_" + blocked.reason
+			return r, nil, nil
+		}
 		if errors.Is(err, proxy.ErrConflict) {
 			r.Reason = "landing_unavailable"
 			return r, nil, nil

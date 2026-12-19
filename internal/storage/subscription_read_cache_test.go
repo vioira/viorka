@@ -88,4 +88,21 @@ func TestSubscriptionDownloadPreflightBeforeCredentials(t *testing.T) {
 	if !errors.Is(err, subscription.ErrForbidden) || len(rendered.Body) != 0 || rendered.ETag != "" {
 		t.Fatal("preflight did not deny the entire download", err)
 	}
+	portal, err := s.MemberPortal(ctx, token)
+	if err != nil || portal.Subscription == nil || len(portal.Subscription.Services) != 2 {
+		t.Fatal("portal read credentials before preflight", err)
+	}
+	for _, service := range portal.Subscription.Services {
+		if service.Status != "forbidden" || service.Reason != "permission_lost" || service.PublicHost != "" || service.Name != "" {
+			t.Fatal("unauthorized portal metadata", service)
+		}
+	}
+	detail, err := s.MemberDetail(ctx, "admin", item.UserID)
+	if err != nil || detail.Subscription == nil || len(detail.Subscription.Services) != 2 || detail.Subscription.Services[0].Status != "forbidden" {
+		t.Fatal("console bypassed preflight", err)
+	}
+	page, err := s.Members(ctx, "admin", subscription.MemberListQuery{Limit: 10})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ServiceAvailable != 0 || page.Items[0].ServiceAttention != 2 {
+		t.Fatal("member listing advertised services blocked by preflight", err)
+	}
 }

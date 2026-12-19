@@ -65,14 +65,26 @@ func canonicalRelayHost(host string) string {
 const runningRelayLanding = `e.status='running' AND e.run_intent='running' AND EXISTS(
  SELECT 1 FROM engine_targets t WHERE t.engine_id=e.id AND t.sync_error='' AND e.observed_revision>=t.revision)`
 
+// Preserve the existing relay API error while the subscription reader can
+// explain which landing check failed. Reasons are internal codes only.
+type relayLandingFailure struct {
+	cause  error
+	reason string
+}
+
+func (e *relayLandingFailure) Error() string { return e.cause.Error() }
+func (e *relayLandingFailure) Unwrap() error { return e.cause }
+
 func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit proxy.RelayEdit) (relayPath, subscription.ClientNode, error) {
 	var path relayPath
 	var node subscription.ClientNode
 	var e subscriptionEngine
+	var status, intent, syncError string
 	var running bool
-	err := tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,e.status,e.run_intent,
+		coalesce((SELECT t.sync_error FROM engine_targets t WHERE t.engine_id=e.id),''),
 		(`+runningRelayLanding+`)
-		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &running)
+		FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id=?`, edit.LandingEngineID).Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &status, &intent, &syncError, &running)
 	if errors.Is(err, sql.ErrNoRows) {
 		return path, node, auth.ErrNotFound
 	}
@@ -85,7 +97,18 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 		return path, node, err
 	}
 	if !running {
-		return path, node, proxy.ErrConflict
+		reason := "engine_sync_pending"
+		switch {
+		case status == "not_installed":
+			reason = "engine_not_installed"
+		case intent == "stopped":
+			reason = "engine_stopped"
+		case syncError != "":
+			reason = "engine_sync_failed"
+		case status != "running":
+			reason = "engine_not_running"
+		}
+		return path, node, &relayLandingFailure{proxy.ErrConflict, reason}
 	}
 	shared, err := s.sharedEndpointTx(ctx, tx, e, edit.LandingServiceID)
 	if err != nil {
@@ -95,18 +118,26 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 	var name, sharedServerKey string
 	if shared != nil {
 		if shared.view.Status != "available" {
-			return path, node, proxy.ErrRelayLanding
+			return path, node, &relayLandingFailure{proxy.ErrRelayLanding, shared.view.Reason}
 		}
 		sharedServerKey = shared.serverKey
 		node, listen, name, edit.LandingRevision = shared.node, shared.listen, shared.view.ServiceName, shared.revision
 	} else {
-		connections, err := s.engineConnectionsTx(ctx, tx, actor, edit.LandingEngineID, true)
+		set, err := s.engineConnectionSetTx(ctx, tx, actor, edit.LandingEngineID, true)
 		if err != nil {
 			return path, node, err
 		}
+		if set.blocked != nil {
+			return path, node, &relayLandingFailure{set.blocked, set.reason}
+		}
+		connections := set.connections
 		idx := slices.IndexFunc(connections, func(c EngineConnection) bool { return c.ServiceID == edit.LandingServiceID })
 		if idx < 0 {
-			return path, node, proxy.ErrRelayLanding
+			reason := "service_missing"
+			if omitted, ok := set.omitted[edit.LandingServiceID]; ok {
+				reason = omitted.reason
+			}
+			return path, node, &relayLandingFailure{proxy.ErrRelayLanding, reason}
 		}
 		conn := connections[idx]
 		_, node, err = subscriptionConnection(e, conn)

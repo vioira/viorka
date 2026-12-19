@@ -84,7 +84,7 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 			if err = json.Unmarshal([]byte(published), &path); err != nil {
 				return nil, nil, err
 			}
-			route.LandingName, route.Protocol = path.LandingName, path.LandingProtocol
+			route.Name, route.LandingName, route.Protocol = path.Name, path.LandingName, path.LandingProtocol
 			route.PublicHost, route.PublicPort = path.Public.Host, path.Public.Port
 			if path.LandingEngineID != "" && path.LandingServiceID != "" {
 				route.LandingEngineID, route.LandingServiceID = path.LandingEngineID, path.LandingServiceID
@@ -122,34 +122,37 @@ func (s *Store) memberRelaysTx(ctx context.Context, tx *sql.Tx, userID string) (
 	for i := range relays {
 		r := &relays[i]
 		if owner == "" || revoked {
-			r.Status, r.Reason = "unavailable", "grant_suspended"
+			r.Status, r.Reason = "unavailable", "subscription_revoked"
+			if owner == "" {
+				r.Reason = "subscription_missing"
+			}
 			continue
 		}
 		if permissionLost {
-			r.Status, r.Reason = "unavailable", "permission_lost"
+			*r = auth.MemberRelay{ID: r.ID, Status: "forbidden", Reason: "permission_lost"}
 			continue
 		}
 		detail, node, err := s.relayDetailTx(ctx, tx, owner, r.ID, true)
 		if errors.Is(err, subscription.ErrForbidden) || errors.Is(err, proxy.ErrForbidden) {
-			r.Status, r.Reason = "unavailable", "permission_lost"
+			*r = auth.MemberRelay{ID: r.ID, Status: "forbidden", Reason: "permission_lost"}
 			continue
 		}
 		if err != nil {
 			return nil, nil, err
 		}
+		var view subscription.ServiceView
+		describeRelayService(&view, detail)
+		r.ServiceConnectivity = view.ServiceConnectivity
+		r.Name, r.PublicHost, r.PublicPort = view.ServiceName, view.PublicHost, view.PublicPort
+		r.Status, r.Reason = view.Status, view.Reason
+		if path := detail.Published; path != nil {
+			r.LandingName, r.Protocol = view.LandingName, view.Protocol
+			r.LandingEngineID, r.LandingServiceID = path.LandingEngineID, path.LandingServiceID
+		}
 		if node != nil && detail.ServingPath != nil {
 			path := detail.ServingPath
 			r.EntryEngineID, r.SharedLanding = node.EngineID, node.SharedUsers
-			r.Status, r.Reason = "available", ""
-			r.PublicHost, r.PublicPort = path.Public.Host, path.Public.Port
 			r.LandingEngineID, r.LandingServiceID = path.LandingEngineID, path.LandingServiceID
-			r.LandingName, r.Protocol = path.LandingName, node.Protocol
-		} else {
-			r.Status, r.Reason = "unavailable", detail.Reason
-			switch detail.Reason {
-			case "draft", "awaiting_apply", "awaiting_public", "quota_suspending", "restore_verification_required":
-				r.Status = "pending"
-			}
 		}
 	}
 	return ids, relays, nil
@@ -193,6 +196,7 @@ func (s *Store) memberDetailTx(ctx context.Context, tx *sql.Tx, actor, id string
 		}
 		grants := make([]subscription.MemberGrantView, 0, len(sub.Services))
 		for _, sv := range sub.Services {
+			applyMemberServiceLimits(&sv, out.Disabled, sub.Revoked, out.SubscriptionQuota)
 			obsVer, used, err := memberGrantUsageTx(ctx, tx, id, sv.EngineID, sv.ServiceID)
 			if err != nil {
 				return out, err
@@ -326,7 +330,7 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 	t := time.Now().UTC()
 	const batchSize = 100
 	var scanCreated, scanID string
-	relayAvailable := make(map[memberRelayOwner]bool)
+	relayStatuses := make(map[memberRelayOwner]string)
 	for {
 		rows, err := tx.QueryContext(ctx, `SELECT u.id,u.username,u.email,u.disabled,u.created_at,u.allocation_version,
 			coalesce(s.id,''),s.token_hash IS NULL,coalesce(last.at,''),coalesce(last.format,''),coalesce(last.result,''),
@@ -386,7 +390,7 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 				subIDs = append(subIDs, rec.summary.SubscriptionID)
 			}
 		}
-		counts, err := s.memberServiceSummaryTx(ctx, tx, subIDs, t, relayAvailable)
+		counts, err := s.memberServiceSummaryTx(ctx, tx, subIDs, t, relayStatuses)
 		if err != nil {
 			return out, err
 		}
@@ -395,6 +399,10 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 			candidate := matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
 				matchesMemberTags(item.Tags, tagIDs, tagMode, filter.Untagged)
 			c := counts[item.SubscriptionID]
+			if item.Disabled || item.SubscriptionRevoked || item.SubscriptionQuota.Status != "active" {
+				c.attention += c.available
+				c.available = 0
+			}
 			item.ServiceAvailable, item.ServicePending, item.ServiceAttention = c.available, c.pending, c.attention
 			item.ServiceTotal = c.available + c.pending + c.attention
 			item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, c.pending, c.attention)

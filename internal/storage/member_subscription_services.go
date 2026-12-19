@@ -50,7 +50,7 @@ func validateMemberServiceSelectionTx(ctx context.Context, tx *sql.Tx, memberID 
 	}
 	// A stopped dedicated listener has no connection to export and retains
 	// its existing assignment.
-	if view.Reason == "service_unavailable" && (view.Engine == "sing-box" || view.Engine == "xray") {
+	if view.Status == "unavailable" && !view.SharedUsers && (view.Engine == "sing-box" || view.Engine == "xray") {
 		var assigned bool
 		err := tx.QueryRowContext(ctx, `WITH links(engine_id,service_id,user_id) AS (VALUES(?,?,?))
 		SELECT `+dedicatedSubscriptionServiceAssigned+` FROM links l`, view.EngineID, view.ServiceID, memberID).Scan(&assigned)

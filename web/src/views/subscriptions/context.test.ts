@@ -2,11 +2,48 @@ import { describe, expect, it } from 'vitest';
 import type { RecoveryStatus } from '@/api/subscriptions';
 import {
   accessResultTone,
+  connectivityLabel,
   grantStatusBadge,
   serviceRefKey,
+  serviceTitle,
   unavailableReasonLabel,
 } from './components/service-meta';
 import { isRecoveryPending } from './context';
+
+describe('subscription observations', () => {
+  it('distinguishes an unverified endpoint, an offline node and a stale success', () => {
+    expect(connectivityLabel({})).toBe('公网连通性未验证');
+    expect(connectivityLabel({ node_offline: true, runtime_status: 'running' })).toContain(
+      '节点 Agent 离线',
+    );
+    const stale = connectivityLabel({
+      external_connectivity: 'stale',
+      verified_at: '2026-12-08T07:08:00Z',
+      protocol: 'hysteria2',
+      probe_detail: 'timeout',
+    });
+    expect(stale).toContain('QUIC 响应通过');
+    expect(stale).toContain('结果已超过 24 小时');
+    expect(stale).toContain('复测未通过');
+    expect(connectivityLabel({ external_connectivity: 'passed' })).not.toContain('通过');
+    expect(connectivityLabel({ external_connectivity: 'passed', verified_at: 'bad' })).toBe(
+      '公网连通性未验证',
+    );
+  });
+  it('explains missing metadata without presenting a bare identifier', () => {
+    expect(serviceTitle('', 'a1234567-b234-c345', 'service_removed')).toBe(
+      '已移除的服务（a1234567）',
+    );
+    expect(unavailableReasonLabel('public_failed', 'refused')).toContain('拒绝');
+    expect(unavailableReasonLabel('landing_service_disabled')).toBe(
+      '落地服务受限，管理员已停用入口',
+    );
+    expect(unavailableReasonLabel('landing_changed')).toBe('落地连接参数已变化');
+    expect(unavailableReasonLabel('relay_exhausted')).toBe('中转额度已用尽');
+    expect(unavailableReasonLabel('subscription_exhausted')).toBe('订阅额度已用尽');
+    expect(unavailableReasonLabel('public_endpoint_required')).toContain('填写地址和端口');
+  });
+});
 
 const baseRecovery: RecoveryStatus = {
   changes: [],
