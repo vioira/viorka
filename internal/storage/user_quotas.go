@@ -127,8 +127,15 @@ func (s *Store) RecordServiceUsage(ctx context.Context, node string, samples []*
 				continue
 			}
 			if item.CredentialVersion != nil || item.EngineRevision != nil {
-				if err := recordSingboxGrantUsage(ctx, tx, node, item, sample.SampledAt, time.Now()); err != nil {
+				var changed bool
+				if err := recordSingboxGrantUsage(ctx, tx, node, item, sample.SampledAt, time.Now(), &changed); err != nil {
 					return err
+				}
+				if changed {
+					change := realtime.Change{Kind: "engines", NodeID: node, EngineID: item.EngineID, QuotaMeterChanged: true}
+					if !slices.Contains(changes, change) {
+						changes = append(changes, change)
+					}
 				}
 				continue
 			}
@@ -158,11 +165,15 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 	when := at(sampled)
 	err := tx.QueryRowContext(ctx, `SELECT b.user_id,b.kind,b.assigned_at,q.reset_day,q.period_start,q.used_bytes,q.limit_bytes,
 	(e.status='running' AND e.run_intent='running' AND CAST(json_extract(j.value,'$.enabled') AS INTEGER)=1
-	 AND (b.kind='relay' OR NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=b.engine_id AND m.service_id=b.service_id AND t.revision<=e.observed_revision)))
+	 AND NOT EXISTS(SELECT 1 FROM singbox_admission_blocks a WHERE a.engine_id=b.engine_id AND a.service_id=b.service_id AND a.confirmed=1)
+  AND (b.kind='relay' OR NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=b.engine_id AND m.service_id=b.service_id AND t.revision<=e.observed_revision)))
 	FROM (`+quotaBindings+`) b JOIN engines e ON e.id=b.engine_id JOIN engine_targets t ON t.engine_id=b.engine_id
 	JOIN user_quotas q ON q.user_id=b.user_id AND q.kind=b.kind
 	JOIN json_each(t.public_snapshot,'$.services') j ON json_extract(j.value,'$.id')=b.service_id
 	WHERE e.node_id=? AND b.engine_id=? AND b.service_id=? AND e.observed_revision=? AND e.ownership='managed' AND b.assigned_at<=?
+    AND NOT EXISTS(SELECT 1 FROM singbox_admission_blocks x JOIN singbox_admission a ON a.engine_id=x.engine_id
+      WHERE x.engine_id=b.engine_id AND x.service_id=b.service_id AND x.requested!=x.confirmed
+      AND a.phase IN ('apply','inspect') AND a.sequence!=a.confirmed_sequence)
 	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')`, node, item.EngineID, item.ServiceID, item.Revision, when).Scan(&user, &kind, &assigned, &day, &period, &used, &limit, &chargeable)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -361,6 +372,15 @@ func grantQuotaReason(ctx context.Context, tx *sql.Tx, grantID, user string, clo
 	}
 	cutoff := max(start, at(clock.Add(-quotaMeterMaxAge)))
 	if engine == "sing-box" {
+		if strictVersion {
+			var held bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_admission_blocks WHERE grant_id=?)`, grantID).Scan(&held); err != nil {
+				return "", err
+			}
+			if held {
+				return grantSuspended, nil
+			}
+		}
 		// A new or rotated identity has no meter until the Agent applies it.
 		// Export always requires a fresh baseline from the applied generation.
 		if !strictVersion && (limit == 0 || version != observed || base != observedBase || !present) {

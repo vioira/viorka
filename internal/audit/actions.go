@@ -113,6 +113,8 @@ var actionLabels = map[string]string{
 	"member.tags.update":                  "更新成员的标签",
 	"member.tags.batch":                   "批量更新成员标签",
 	"quota.reconcile":                     "调和额度限制",
+	"quota.admission":                     "同步 sing-box 用户配额保护",
+	"quota.admission.fallback":            "在线配额拦截缺失，启用兼容保护",
 	"relay.credentials.confirm":           "确认中转落地凭据",
 	"relay.draft.save":                    "保存中转草稿",
 	"relay.publish":                       "发布中转线路",

@@ -38,6 +38,7 @@ const unavailableReasons: Record<string, string> = {
   relay_exhausted: '中转额度已用尽',
   grant_pending: '等待节点确认个人凭据',
   grant_suspended: '个人授权已暂停',
+  listener_quota_paused: '入口已暂停，等待节点确认恢复',
   grant_failed: '节点未确认变更，等待核对',
   grant_credentials_incomplete: '个人凭据不完整，请管理员核对授权或轮换凭据',
   grant_meter_stale: '等待节点上报本账期内最近 10 分钟的计量读数',
@@ -153,7 +154,8 @@ export function grantStatusBadge(
   pendingLabel = '待确认',
 ): { label: string; tone: BadgeTone } {
   if (status === 'available') return { label: availableLabel, tone: 'success' };
-  if (reason === 'grant_suspended') return { label: '已暂停', tone: 'danger' };
+  if (reason === 'grant_suspended' || reason === 'listener_quota_paused')
+    return { label: '已暂停', tone: 'danger' };
   if (reason === 'grant_meter_stale') return { label: '等待计量', tone: 'neutral' };
   if (reason === 'listener_meter_waiting') return { label: '等待首次计量', tone: 'neutral' };
   if (reason === 'listener_meter_stale') return { label: '计量已过期', tone: 'warning' };

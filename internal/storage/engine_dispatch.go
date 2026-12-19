@@ -19,6 +19,7 @@ import (
 
 type engineSessionCapabilities struct {
 	engineProfile                       string
+	singboxAdmission                    bool
 	musl, downloadProxy, outboundIPMode bool
 
 	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
@@ -33,22 +34,23 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 		return nil, err
 	}
 	return s.claimEngine(ctx, node, engineSessionCapabilities{
-		engineProfile:  profile,
-		downloadProxy:  slices.Contains(capabilities, v1.EngineDownloadProxyCapability),
-		musl:           slices.Contains(capabilities, v1.EngineMuslCapability),
-		relayAdmission: slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
-		sharedUsers:    (profile == "" || profile == "xray") && slices.Contains(capabilities, v1.EngineUserCapability),
-		singboxUsers:   (profile == "" || profile == "sing-box") && slices.Contains(capabilities, v1.EngineSingboxUserCapability),
-		outboundIPMode: slices.Contains(capabilities, v1.EngineOutboundIPModeCapability),
-		ssOutbound:     slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
-		realmUDP:       slices.Contains(capabilities, v1.RealmUDPCapability),
-		relayProbe:     slices.Contains(capabilities, v1.RelayProbeCapability),
-		ssInbound:      slices.Contains(capabilities, v1.ShadowsocksInboundCapability),
-		hysteria2:      slices.Contains(capabilities, v1.Hysteria2Capability),
-		tuic:           slices.Contains(capabilities, v1.TUICCapability),
-		socks5:         slices.Contains(capabilities, v1.SOCKS5InboundCapability),
-		http:           slices.Contains(capabilities, v1.HTTPInboundCapability),
-		certificates:   certificates,
+		engineProfile:    profile,
+		downloadProxy:    slices.Contains(capabilities, v1.EngineDownloadProxyCapability),
+		musl:             slices.Contains(capabilities, v1.EngineMuslCapability),
+		singboxAdmission: (profile == "" || profile == "sing-box") && slices.Contains(capabilities, v1.EngineSingboxAdmissionCapability),
+		relayAdmission:   slices.Contains(capabilities, v1.EngineRelayAdmissionCapability),
+		sharedUsers:      (profile == "" || profile == "xray") && slices.Contains(capabilities, v1.EngineUserCapability),
+		singboxUsers:     (profile == "" || profile == "sing-box") && slices.Contains(capabilities, v1.EngineSingboxUserCapability),
+		outboundIPMode:   slices.Contains(capabilities, v1.EngineOutboundIPModeCapability),
+		ssOutbound:       slices.Contains(capabilities, v1.ShadowsocksOutboundCapability),
+		realmUDP:         slices.Contains(capabilities, v1.RealmUDPCapability),
+		relayProbe:       slices.Contains(capabilities, v1.RelayProbeCapability),
+		ssInbound:        slices.Contains(capabilities, v1.ShadowsocksInboundCapability),
+		hysteria2:        slices.Contains(capabilities, v1.Hysteria2Capability),
+		tuic:             slices.Contains(capabilities, v1.TUICCapability),
+		socks5:           slices.Contains(capabilities, v1.SOCKS5InboundCapability),
+		http:             slices.Contains(capabilities, v1.HTTPInboundCapability),
+		certificates:     certificates,
 	})
 }
 
@@ -82,12 +84,18 @@ func (s *Store) engineWorkPending(ctx context.Context, node string, caps engineS
 	if err != nil || pending {
 		return pending, err
 	}
+	if caps.singboxAdmission {
+		w, err := s.nextSingboxAdmission(ctx, tx, node, clock)
+		if err != nil || w != nil {
+			return w != nil, err
+		}
+	}
 	engines, err := quotaMaskEngines(ctx, tx, node)
 	if err != nil {
 		return false, err
 	}
 	for _, e := range engines {
-		saved, blocked, err := quotaMasksForEngine(ctx, tx, e.id, clock)
+		saved, blocked, err := quotaMasksForEngine(ctx, tx, e, clock)
 		if err != nil {
 			return false, err
 		}
@@ -123,6 +131,15 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
 	checkQueued, err := s.queueReenrollmentCheck(ctx, tx, node)
 	if err != nil {
 		return nil, err
+	}
+	if caps.singboxAdmission {
+		d, err := s.claimSingboxAdmission(ctx, tx, node, time.Now())
+		if err != nil {
+			return nil, err
+		}
+		if d != nil {
+			return d, s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: d.TaskID}, realtime.Change{Kind: "engines", NodeID: node, EngineID: d.ResourceID})
+		}
 	}
 	if err = s.reconcileQuotaMasks(ctx, tx, node, time.Now()); err != nil {
 		return nil, err
@@ -305,6 +322,16 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		return err
 	}
 	defer tx.Rollback()
+	var admission bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND node_id=? AND task_type=?)`, v.TaskID, node, v1.EngineSingboxAdmissionOperation).Scan(&admission); err != nil {
+		return err
+	}
+	if admission {
+		return s.replySingboxAdmission(ctx, tx, node, kind, v)
+	}
+	if v.Engine != nil && v.Engine.SingboxAdmission != nil {
+		return auth.ErrInvalid
+	}
 	var singboxJob bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_user_jobs WHERE task_id=?)`, v.TaskID).Scan(&singboxJob); err != nil {
 		return err

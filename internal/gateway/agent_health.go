@@ -16,7 +16,7 @@ func sessionHealth(h v1.Hello, ack v1.HelloAck, now time.Time) monitoring.AgentH
 	result := monitoring.AgentHealth{ConnectedAt: &now, DiagnosticsEnabled: ack.Diagnostics, Capabilities: []string{}}
 	for _, name := range []string{
 		v1.EngineCapability, v1.EngineRecoveryCapability, v1.Hysteria2Capability, v1.TUICCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability, v1.ShadowsocksInboundCapability, v1.ShadowsocksOutboundCapability, v1.RealmUDPCapability,
-		v1.TrafficCapability, v1.DailyTrafficCapability, v1.EngineUserCapability, v1.EngineSingboxUserCapability, v1.EngineRelayAdmissionCapability, v1.TelemetryCapability,
+		v1.TrafficCapability, v1.DailyTrafficCapability, v1.EngineUserCapability, v1.EngineSingboxUserCapability, v1.EngineSingboxAdmissionCapability, v1.EngineRelayAdmissionCapability, v1.TelemetryCapability,
 	} {
 		if slices.Contains(h.Capabilities, name) {
 			result.Capabilities = append(result.Capabilities, name)

@@ -19,6 +19,7 @@ const singboxBatchRetry = 15 * time.Second
 
 type singboxDispatchBase struct {
 	engine, runIntent, version string
+	liveQuota                  bool
 	revision                   uint64
 }
 
@@ -33,11 +34,11 @@ func (s *Store) claimSingboxUsers(ctx context.Context, tx *sql.Tx, node string, 
 		return nil, err
 	}
 	var base singboxDispatchBase
-	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,e.run_intent,e.version FROM engines e JOIN nodes n ON n.id=e.node_id
+	err := tx.QueryRowContext(ctx, `SELECT e.id,e.observed_revision,e.run_intent,e.version,n.singbox_admission_capable FROM engines e JOIN nodes n ON n.id=e.node_id
  WHERE n.id=? AND n.state='online' AND n.engine_capable=1 AND n.singbox_users_capable=1
  AND (e.outbound_ip_mode='' OR (n.outbound_ip_mode_capable=1 AND ?=1))
  AND e.name='sing-box' AND e.ownership='managed' AND e.observed_revision>0
- AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched')`, node, outboundIPMode).Scan(&base.engine, &base.revision, &base.runIntent, &base.version)
+ AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines r WHERE r.engine_id=e.id AND r.state!='matched')`, node, outboundIPMode).Scan(&base.engine, &base.revision, &base.runIntent, &base.version, &base.liveQuota)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -163,7 +164,9 @@ func (s *Store) queueSingboxUserJob(ctx context.Context, tx *sql.Tx, node string
 
 func (s *Store) refreshSingboxGrants(ctx context.Context, tx *sql.Tx, base singboxDispatchBase, services []*v1.EngineService, clock time.Time) error {
 	rows, err := tx.QueryContext(ctx, `SELECT g.id,g.user_id,g.service_id,g.version,g.credential_version,g.observed_version,g.observed_revision,
- g.linked,g.desired_present,g.observed_present,g.last_error,coalesce(q.limit_bytes,0),(u.role='member' AND q.user_id IS NOT NULL)
+ g.linked,g.desired_present,g.observed_present,g.last_error,coalesce(q.limit_bytes,0),(u.role='member' AND q.user_id IS NOT NULL),
+ EXISTS(SELECT 1 FROM singbox_admission_blocks b JOIN singbox_admission a ON a.engine_id=b.engine_id WHERE b.grant_id=g.id
+ AND b.requested=1 AND a.phase='retry' AND a.last_error='engine_admission_unprotected' AND a.unprotected_checks=2)
  FROM shared_user_grants g JOIN users u ON u.id=g.user_id
  LEFT JOIN user_quotas q ON q.user_id=g.user_id AND q.kind='subscription'
  WHERE g.engine_id=? AND g.restore_pending=0 AND (g.linked=1 OR g.observed_present=1 OR g.desired_present=1)
@@ -175,13 +178,13 @@ func (s *Store) refreshSingboxGrants(ctx context.Context, tx *sql.Tx, base singb
 	type dueGrant struct {
 		id, user, service, lastError                string
 		version, credential, observed, observedBase uint64
-		linked, desired, present, member            bool
+		linked, desired, present, member, emergency bool
 		limit                                       int64
 	}
 	var due []dueGrant
 	for rows.Next() {
 		var g dueGrant
-		if err = rows.Scan(&g.id, &g.user, &g.service, &g.version, &g.credential, &g.observed, &g.observedBase, &g.linked, &g.desired, &g.present, &g.lastError, &g.limit, &g.member); err != nil {
+		if err = rows.Scan(&g.id, &g.user, &g.service, &g.version, &g.credential, &g.observed, &g.observedBase, &g.linked, &g.desired, &g.present, &g.lastError, &g.limit, &g.member, &g.emergency); err != nil {
 			rows.Close()
 			return err
 		}
@@ -194,19 +197,29 @@ func (s *Store) refreshSingboxGrants(ctx context.Context, tx *sql.Tx, base singb
 	}
 	for _, g := range due {
 		desired := g.linked && g.member && slices.ContainsFunc(services, func(svc *v1.EngineService) bool { return svc.ID == g.service && svc.SharedUsers && svc.Enabled })
-		if desired {
+		// A confirmed identity stays enrolled during a reversible hold. Unlink,
+		// rotation and actual revocations still use the credential journal.
+		live := base.liveQuota && !g.emergency && g.present && g.desired && g.version == g.observed
+		if desired && !live {
 			blocked, err := quotaBlockedTx(ctx, tx, g.user, "subscription", clock)
 			if err != nil {
 				return err
 			}
 			desired = !blocked
 		}
-		if desired && g.limit > 0 && base.runIntent == "running" && g.present && g.observed == g.version && g.observedBase == base.revision {
+		if !live && desired && g.limit > 0 && base.runIntent == "running" && g.present && g.observed == g.version && g.observedBase == base.revision {
 			last, err := singboxGrantMeterSample(ctx, tx, g.id, g.credential, g.version, base.revision)
 			if err != nil {
 				return err
 			}
 			desired = last >= at(clock.Add(-quotaMeterMaxAge))
+			if g.emergency {
+				var day int
+				if err := tx.QueryRowContext(ctx, `SELECT reset_day FROM user_quotas WHERE user_id=? AND kind='subscription'`, g.user).Scan(&day); err != nil {
+					return err
+				}
+				desired = quotaMeterReason(true, last, day, clock) == ""
+			}
 		}
 		if desired == g.desired {
 			if g.lastError == "" && g.version == g.observed && g.observedBase == base.revision && g.present == g.desired {

@@ -14,10 +14,11 @@ import (
 )
 
 func dropTaskAttemptSchema(postgres bool) string {
+	const later = "DROP TABLE singbox_admission_blocks; DROP TABLE singbox_admission; ALTER TABLE nodes DROP COLUMN singbox_admission_capable; ALTER TABLE singbox_grant_meters DROP COLUMN held_at_retirement;"
 	if postgres {
-		return "DROP TRIGGER task_attempt_transition ON tasks; DROP FUNCTION record_task_attempt_transition(); DROP TABLE task_attempt_events;"
+		return later + "DROP TRIGGER task_attempt_transition ON tasks; DROP FUNCTION record_task_attempt_transition(); DROP TABLE task_attempt_events;"
 	}
-	return "DROP TRIGGER task_attempt_transition; DROP TABLE task_attempt_events;"
+	return later + "DROP TRIGGER task_attempt_transition; DROP TABLE task_attempt_events;"
 }
 
 func TestTaskAttemptEvents(t *testing.T) {

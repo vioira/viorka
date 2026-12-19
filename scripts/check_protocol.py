@@ -129,6 +129,32 @@ for invalid in (
     dict(singbox_task, engine=dict(singbox, singbox_users=dict(batch, changes=[change]*97))),
 ):
     assert not dispatch_schema.is_valid(invalid), 'invalid sing-box batch was accepted'
+policy = dict(sequence=1, blocks=[dict(service_id="service", assignment='a'*32, reason='exhausted'),
+                                 dict(grant_id='grant', version=2, credential_version=1, reason='expired')])
+live = dict(user_task, operation='engine.singbox.admission', engine=dict(singbox, singbox_admission=policy))
+dispatch_schema.validate(live)
+dispatch_schema.validate(dict(live, engine=dict(singbox, singbox_admission=dict(policy, inspect=True, blocks=[]))))
+for invalid in (dict(live, operation='engine.apply'), dict(live, engine=singbox),
+                dict(live, engine=dict(engine, singbox_admission=policy)),
+                dict(live, engine=dict(singbox, singbox_admission=dict(sequence=1))),
+                dict(live, engine=dict(singbox, singbox_admission=dict(policy, blocks=[dict(policy['blocks'][0], port=80)])))):
+    assert not dispatch_schema.is_valid(invalid), 'invalid live quota command accepted'
+for blocks in ([dict(policy['blocks'][0], reason='grant_meter_stale')],
+               [dict(policy['blocks'][1], reason='listener_meter_waiting')],
+               [dict(policy['blocks'][0], service_id=f's{i}') for i in range(33)],
+               [dict(policy['blocks'][1], grant_id=f'g{i}') for i in range(257)]):
+    assert not dispatch_schema.is_valid(dict(live, engine=dict(singbox, singbox_admission=dict(policy, blocks=blocks))))
+boundary = dict(grant_id='alice', epoch='a'*32, up=123, down=345)
+receipt = dict(sequence=8, policy_sha256='b'*64, state='applied', sampled_at='2026-12-18T06:30:00Z', meters=[boundary])
+observed = dict(name='sing-box', version='1.14.5', revision=3, status='running', error_code='', singbox_admission=receipt)
+result = dict(task_id='quota', resource_id='engine', state='succeeded', attempt=1, engine=observed)
+reply_schema.validate(result)
+reply_schema.validate(dict(result, engine=dict(observed, singbox_admission=dict(receipt, state='drift', observed_sequence=9, meters=[]))))
+for invalid in (dict(observed, status='installed'), dict(observed, name='xray'),
+                dict(observed, singbox_admission=dict(receipt, observed_sequence=9)),
+                dict(observed, singbox_admission=dict(receipt, state='meter_pending')),
+                dict(observed, singbox_admission=dict(receipt, meters=[dict(boundary, service_id='svc')]))):
+    assert not reply_schema.is_valid(dict(result, engine=invalid)), 'invalid quota receipt accepted'
 # Install and upgrade commands require a digest. All commands use the same version range.
 install = dict(user_task, operation='engine.install', engine=singbox)
 assert not dispatch_schema.is_valid(install)

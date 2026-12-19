@@ -24,6 +24,10 @@ type engineRepository interface {
 	SetEngineGrant(context.Context, string, string, proxy.Grant) error
 }
 type EngineDetailSummary struct {
+	SingboxAdmissionCapable  bool              `json:"singbox_admission_capable,omitempty"`
+	QuotaSharedPaused        int               `json:"quota_shared_paused,omitempty"`
+	QuotaAdmissionState      string            `json:"quota_admission_state,omitempty" enum:"pausing,blocked,resuming,checking,cleanup_pending,meter_pending,publication_required,error"`
+	QuotaAdmissionError      string            `json:"quota_admission_error,omitempty"`
 	QuotaPauses              map[string]string `json:"quota_pauses,omitempty"`
 	QuotaPaused              bool              `json:"quota_paused,omitempty"`
 	QuotaSyncPending         bool              `json:"quota_sync_pending,omitempty"`
@@ -71,7 +75,7 @@ func summarizeEngine(e proxy.Engine) EngineDetailSummary {
 			}
 		}
 	}
-	return EngineDetailSummary{QuotaPauses: e.QuotaPauses, QuotaPaused: e.QuotaPaused, QuotaSyncPending: e.QuotaSyncPending, SSInboundCapable: e.SSInboundCapable, SSOutboundCapable: e.SSOutboundCapable, OutboundIPModeCapable: e.OutboundIPModeCapable, SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
+	return EngineDetailSummary{SingboxAdmissionCapable: e.SingboxAdmissionCapable, QuotaSharedPaused: e.QuotaSharedPaused, QuotaAdmissionError: e.QuotaAdmissionError, QuotaAdmissionState: e.QuotaAdmissionState, QuotaPauses: e.QuotaPauses, QuotaPaused: e.QuotaPaused, QuotaSyncPending: e.QuotaSyncPending, SSInboundCapable: e.SSInboundCapable, SSOutboundCapable: e.SSOutboundCapable, OutboundIPModeCapable: e.OutboundIPModeCapable, SingboxUsersCapable: e.SingboxUsersCapable, SingboxMetering: e.SingboxMetering, RecoverySlotFree: e.RecoverySlotFree, ReenrollmentCheck: e.ReenrollmentCheck, PublishedRevision: e.PublishedRevision, PublishedEnabledServices: published, LastError: e.LastError, SyncState: e.SyncState, ActiveTaskState: e.ActiveTaskState, BlockedReason: e.BlockedReason, SyncError: e.SyncError, ObservedAt: e.ObservedAt, ID: e.ID, NodeID: e.NodeID, Name: e.Name, Version: e.Version, Ownership: e.Ownership, Status: e.Status, RunIntent: e.RunIntent, DesiredRevision: e.DesiredRevision, ObservedRevision: e.ObservedRevision, ExternalConnectivity: e.ExternalConnectivity, DraftVersion: e.Draft.Version, ServiceCount: count}
 }
 
 type EnginesResponse struct {

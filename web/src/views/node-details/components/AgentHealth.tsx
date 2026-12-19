@@ -75,7 +75,11 @@ function serviceStatus(engines: EngineSummary[] | null, forbidden: boolean): Sta
     )
   )
     return ['待核对', 'warning'];
+  if (services.some((e) => e.quota_admission_state === 'error')) return ['配额保护异常', 'danger'];
+  if (services.some((e) => e.quota_admission_state === 'cleanup_pending'))
+    return ['存量连接待清理', 'warning'];
   if (services.some((e) => e.quota_sync_pending)) return ['配额保护待同步', 'warning'];
+  if (services.some((e) => e.quota_shared_paused)) return ['部分共享授权已暂停', 'warning'];
   if (services.some(hasQuotaPause)) return ['存在配额暂停入口', 'warning'];
   const running = services.filter((e) => e.status === 'running');
   if (!running.length) return ['最近未运行', 'neutral'];

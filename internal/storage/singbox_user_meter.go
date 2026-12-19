@@ -22,7 +22,7 @@ type singboxMeterPosition struct {
 	user, generation, sampledAt string
 	up, down, accounted         int64
 	intent, credential, base    uint64
-	final, missing              bool
+	final, missing, held        bool
 }
 
 func observeSingboxGrant(ctx context.Context, tx *sql.Tx, engine string, revision uint64, state *v1.EngineSingboxGrantState, clock time.Time) error {
@@ -58,7 +58,10 @@ func observeSingboxGrant(ctx context.Context, tx *sql.Tx, engine string, revisio
 			if _, err := tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET intent_version=?,base_revision=? WHERE engine_id=? AND grant_id=? AND active=1`, state.Version, revision, engine, state.GrantID); err != nil {
 				return err
 			}
-		} else if _, err := tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET active=0,retired=?,gap=CASE WHEN ?=1 THEN gap ELSE 1 END WHERE engine_id=? AND grant_id=? AND active=1`,
+		} else if _, err := tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET active=0,retired=?,gap=CASE WHEN ?=1 THEN gap ELSE 1 END,
+ held_at_retirement=CASE WHEN EXISTS(SELECT 1 FROM singbox_admission_blocks b WHERE b.grant_id=singbox_grant_meters.grant_id
+ AND b.credential_version=singbox_grant_meters.credential_version AND b.confirmed=1) THEN 1 ELSE 0 END
+ WHERE engine_id=? AND grant_id=? AND active=1`,
 			retired, retired, engine, state.GrantID); err != nil {
 			return err
 		}
@@ -83,7 +86,7 @@ func observeSingboxGrant(ctx context.Context, tx *sql.Tx, engine string, revisio
 
 // Record a running sample only against a confirmed local enrollment. An
 // epoch change establishes a new baseline and marks the lost interval unknown.
-func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineUserTraffic, sampled, clock time.Time) error {
+func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineUserTraffic, sampled, clock time.Time, changed *bool) error {
 	if item.CredentialVersion == nil || item.EngineRevision == nil || *item.CredentialVersion > item.Version || sampled.After(clock.Add(time.Minute)) {
 		return nil
 	}
@@ -93,13 +96,17 @@ func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item 
 	}
 	var engineVersion string
 	var p singboxMeterPosition
-	err := tx.QueryRowContext(ctx, `SELECT m.user_id,m.generation,m.uplink,m.downlink,m.accounted,m.sampled_at,e.version
+	err := tx.QueryRowContext(ctx, `SELECT m.user_id,m.generation,m.uplink,m.downlink,m.accounted,m.sampled_at,e.version,
+ EXISTS(SELECT 1 FROM singbox_admission_blocks b WHERE b.grant_id=m.grant_id AND b.credential_version=m.credential_version AND b.confirmed=1)
  FROM singbox_grant_meters m JOIN engines e ON e.id=m.engine_id JOIN shared_user_grants g ON g.id=m.grant_id
  WHERE e.node_id=? AND e.name='sing-box' AND e.version IS NOT NULL AND e.ownership='managed' AND e.singbox_metering=1
  AND e.observed_revision=m.base_revision AND e.status='running' AND e.run_intent='running' AND g.restore_pending=0
+ AND NOT EXISTS(SELECT 1 FROM singbox_admission_blocks x JOIN singbox_admission a ON a.engine_id=x.engine_id
+      WHERE x.engine_id=m.engine_id AND x.grant_id=m.grant_id AND x.requested!=x.confirmed
+      AND a.phase IN ('apply','inspect') AND a.sequence!=a.confirmed_sequence)
  AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
  AND m.engine_id=? AND m.service_id=? AND m.grant_id=? AND m.intent_version=? AND m.credential_version=? AND m.base_revision=? AND m.active=1`,
-		node, item.EngineID, item.ServiceID, item.GrantID, item.Version, sample.CredentialVersion, *item.EngineRevision).Scan(&p.user, &p.generation, &p.up, &p.down, &p.accounted, &p.sampledAt, &engineVersion)
+		node, item.EngineID, item.ServiceID, item.GrantID, item.Version, sample.CredentialVersion, *item.EngineRevision).Scan(&p.user, &p.generation, &p.up, &p.down, &p.accounted, &p.sampledAt, &engineVersion, &p.held)
 	if errors.Is(err, sql.ErrNoRows) || err == nil && !v1.EngineVersionSupported("sing-box", engineVersion) {
 		return nil
 	}
@@ -127,7 +134,7 @@ func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item 
 		_, err = tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET gap=1 WHERE grant_id=? AND active=1`, item.GrantID)
 		return err
 	}
-	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, when, clock)
+	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, when, clock, changed)
 	if err != nil {
 		return err
 	}
@@ -135,20 +142,24 @@ func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item 
 	return err
 }
 
-func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition, sample *v1.EngineSingboxCounter, when string, clock time.Time) (int64, error) {
-	var used int64
+func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition, sample *v1.EngineSingboxCounter, when string, clock time.Time, changed *bool) (int64, error) {
+	var used, limit int64
 	var period string
 	var day int
-	err := tx.QueryRowContext(ctx, `SELECT used_bytes,period_start,reset_day FROM user_quotas WHERE user_id=? AND kind='subscription'`, p.user).Scan(&used, &period, &day)
+	err := tx.QueryRowContext(ctx, `SELECT used_bytes,period_start,reset_day,limit_bytes FROM user_quotas WHERE user_id=? AND kind='subscription'`, p.user).Scan(&used, &period, &day, &limit)
 	if err != nil {
 		return 0, err
 	}
 	start := quotaPeriodStart(clock, day)
 	var delta, up int64
-	if when >= start && p.sampledAt >= start {
+	if !p.held && when >= start && p.sampledAt >= start {
 		up = int64(sample.Uplink) - p.up
 		down := int64(sample.Downlink) - p.down
 		delta = up + min(down, math.MaxInt64-up)
+	}
+	if changed != nil && limit > 0 {
+		cutoff := max(start, at(clock.Add(-quotaMeterMaxAge)))
+		*changed = p.sampledAt < cutoff && when >= cutoff || used < limit && delta >= limit-used || period < start
 	}
 	if period < start || delta > 0 {
 		if period < start {
@@ -166,9 +177,9 @@ func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition,
 // with different totals and to keep the per-grant usage history.
 func finalizeSingboxTail(ctx context.Context, tx *sql.Tx, engine string, sample *v1.EngineSingboxCounter, clock time.Time) error {
 	var p singboxMeterPosition
-	err := tx.QueryRowContext(ctx, `SELECT user_id,uplink,downlink,accounted,sampled_at,final,missing FROM singbox_grant_meters
+	err := tx.QueryRowContext(ctx, `SELECT user_id,uplink,downlink,accounted,sampled_at,final,missing,held_at_retirement FROM singbox_grant_meters
  WHERE engine_id=? AND service_id=? AND grant_id=? AND credential_version=? AND generation=? AND retired=1`,
-		engine, sample.ServiceID, sample.GrantID, sample.CredentialVersion, sample.Generation).Scan(&p.user, &p.up, &p.down, &p.accounted, &p.sampledAt, &p.final, &p.missing)
+		engine, sample.ServiceID, sample.GrantID, sample.CredentialVersion, sample.Generation).Scan(&p.user, &p.up, &p.down, &p.accounted, &p.sampledAt, &p.final, &p.missing, &p.held)
 	if errors.Is(err, sql.ErrNoRows) {
 		return finalizeUnobservedSingboxEpoch(ctx, tx, engine, sample, clock)
 	}
@@ -193,7 +204,7 @@ func finalizeSingboxTail(ctx context.Context, tx *sql.Tx, engine string, sample 
 			sample.Uplink, sample.Downlink, when, sample.GrantID, sample.CredentialVersion, sample.Generation)
 		return err
 	}
-	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, when, clock)
+	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, when, clock, nil)
 	if err != nil {
 		return err
 	}

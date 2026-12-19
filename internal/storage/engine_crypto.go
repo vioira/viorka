@@ -119,6 +119,7 @@ func checkAllEncryptedTables(ctx context.Context, db *sql.DB, tableQuery string)
 		{"backup_policy", "secret_encrypted!=''", "backup policy"},
 		{"subscriptions", "token_encrypted!=''", "subscription"},
 		{"subscription_restore_engines", "observed_encrypted!=''", "subscription recovery"},
+		{"singbox_admission", "policy_encrypted!=''", "sing-box quota admission"},
 		{"singbox_user_jobs", "command_encrypted!=''", "shared user job"},
 		{"tasks", "json_extract(result_json,'$.configuration_encrypted')!='' OR json_extract(result_json,'$.recovery_encrypted')!=''", "task result"},
 	} {

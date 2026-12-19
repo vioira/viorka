@@ -215,19 +215,42 @@ func maskPublishedCommand(ctx context.Context, tx *sql.Tx, target *engineTarget)
 	if err != nil {
 		return err
 	}
+	if target.Command.Name == "sing-box" {
+		var live bool
+		if err := tx.QueryRowContext(ctx, `SELECT singbox_admission_capable FROM nodes WHERE id=?`, target.Node).Scan(&live); err != nil {
+			return err
+		}
+		if live {
+			// Do not remove a listener already protected by runtime admission.
+			for id := range blocked {
+				if !saved[id] {
+					var held bool
+					if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_admission_blocks WHERE engine_id=? AND service_id=? AND confirmed=1)`, target.ID, id).Scan(&held); err != nil {
+						return err
+					}
+					if held {
+						delete(blocked, id)
+					}
+				}
+			}
+		}
+	}
 	applyQuotaMask(target, blocked)
 	return storeQuotaMasks(ctx, tx, target.ID, target.Revision, saved, blocked)
 }
 
 type quotaMaskEngine struct {
-	id       string
-	revision int64
+	id        string
+	revision  int64
+	emergency bool
 }
 
 func quotaMaskEngines(ctx context.Context, tx *sql.Tx, node string) ([]quotaMaskEngine, error) {
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.desired_revision FROM engines e JOIN engine_targets t ON t.engine_id=e.id
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.desired_revision,(e.name='sing-box' AND n.singbox_admission_capable=1) FROM engines e JOIN engine_targets t ON t.engine_id=e.id JOIN nodes n ON n.id=e.node_id
 	WHERE e.node_id=? AND e.ownership='managed' AND e.status IN ('installed','running','stopped')
 	AND (e.name!='realm' OR (t.revision=e.observed_revision AND e.desired_revision=e.observed_revision AND EXISTS(SELECT 1 FROM nodes n WHERE n.id=e.node_id AND n.relay_admission_capable=1)))
+	AND (e.name!='sing-box' OR n.singbox_admission_capable=0 OR EXISTS(SELECT 1 FROM singbox_admission a
+	 WHERE a.engine_id=e.id AND a.phase='retry' AND a.last_error='engine_admission_unprotected' AND a.unprotected_checks=2))
 	AND (EXISTS(SELECT 1 FROM (`+quotaBindings+`) b WHERE b.engine_id=e.id) OR EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id))
 	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')
 	AND NOT EXISTS(SELECT 1 FROM engine_operations o JOIN tasks k ON k.id=o.task_id WHERE o.engine_id=e.id AND (o.active=1 OR k.state='queued'))`, node)
@@ -237,7 +260,7 @@ func quotaMaskEngines(ctx context.Context, tx *sql.Tx, node string) ([]quotaMask
 	var engines []quotaMaskEngine
 	for rows.Next() {
 		var e quotaMaskEngine
-		if err = rows.Scan(&e.id, &e.revision); err != nil {
+		if err = rows.Scan(&e.id, &e.revision, &e.emergency); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -251,13 +274,29 @@ func quotaMaskEngines(ctx context.Context, tx *sql.Tx, node string) ([]quotaMask
 	return engines, nil
 }
 
-func quotaMasksForEngine(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (saved, blocked map[string]bool, err error) {
+func quotaMasksForEngine(ctx context.Context, tx *sql.Tx, target quotaMaskEngine, clock time.Time) (saved, blocked map[string]bool, err error) {
+	engine := target.id
 	blocked, err = blockedQuotaServices(ctx, tx, engine, clock)
 	if err != nil {
 		return nil, nil, err
 	}
 	saved, err = savedQuotaMasks(ctx, tx, engine)
-	return saved, blocked, err
+	if err != nil || !target.emergency {
+		return saved, blocked, err
+	}
+	// An emergency may add a hold, never reopen a pre-upgrade listener.
+	// Limit it to identities in the twice-verified missing policy.
+	ids, err := memberResourceIDs(ctx, tx, `SELECT service_id FROM singbox_admission_blocks WHERE engine_id=? AND requested=1 AND service_id!=''`, engine)
+	if err != nil {
+		return nil, nil, err
+	}
+	guard := maps.Clone(saved)
+	for _, id := range ids {
+		if blocked[id] {
+			guard[id] = true
+		}
+	}
+	return saved, guard, nil
 }
 
 // Run on the authenticated gateway claim, before the existing desired-state
@@ -268,7 +307,7 @@ func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string
 		return err
 	}
 	for _, e := range engines {
-		saved, blocked, err := quotaMasksForEngine(ctx, tx, e.id, clock)
+		saved, blocked, err := quotaMasksForEngine(ctx, tx, e, clock)
 		if err != nil {
 			return err
 		}
@@ -326,6 +365,58 @@ func (s *Store) engineQuotaState(ctx context.Context, tx *sql.Tx, e *proxy.Engin
 	reasons, err := quotaBindingReasons(ctx, tx, e.ID, time.Now())
 	if err != nil {
 		return err
+	}
+	if e.Name == "sing-box" {
+		var phase string
+		var releasing, active bool
+		err = tx.QueryRowContext(ctx, `SELECT n.singbox_admission_capable,coalesce(a.phase,''),coalesce(a.last_error,''),
+   (SELECT count(*) FROM singbox_admission_blocks b WHERE b.engine_id=e.id AND b.grant_id!='' AND b.confirmed=1),
+   EXISTS(SELECT 1 FROM singbox_admission_blocks b WHERE b.engine_id=e.id AND b.confirmed=1 AND b.requested=0),
+   EXISTS(SELECT 1 FROM singbox_admission_blocks b WHERE b.engine_id=e.id)
+   FROM engines e JOIN nodes n ON n.id=e.node_id LEFT JOIN singbox_admission a ON a.engine_id=e.id
+   WHERE e.id=?`, e.ID).Scan(&e.SingboxAdmissionCapable, &phase, &e.QuotaAdmissionError, &e.QuotaSharedPaused, &releasing, &active)
+		if err != nil {
+			return err
+		}
+		// A listener removed by a pre-upgrade mask cannot be restored
+		// by lifting a kernel rule. Never republish it on a quota event.
+		legacy := false
+		for id := range saved {
+			if e.SingboxAdmissionCapable && reasons[id] == "" {
+				legacy = true
+			}
+		}
+		if phase != "" || legacy {
+			if !e.SingboxAdmissionCapable && active {
+				e.QuotaAdmissionError = "engine_admission_unavailable"
+			}
+			switch {
+			case e.QuotaAdmissionError == "engine_admission_meter_pending":
+				e.QuotaAdmissionState = "meter_pending"
+			case e.QuotaAdmissionError == "engine_admission_cleanup_pending":
+				e.QuotaAdmissionState = "cleanup_pending"
+			case e.QuotaAdmissionError != "":
+				e.QuotaAdmissionState = "error"
+			case phase == "inspect":
+				e.QuotaAdmissionState = "checking"
+			case releasing:
+				e.QuotaAdmissionState = "resuming"
+			case phase == "apply" || phase == "retry":
+				e.QuotaAdmissionState = "pausing"
+			case legacy:
+				e.QuotaAdmissionState = "publication_required"
+			case active:
+				e.QuotaAdmissionState = "blocked"
+			}
+			e.QuotaSyncPending = e.QuotaAdmissionState == "error" || phase != "confirmed" && e.QuotaAdmissionState != "cleanup_pending" && e.QuotaAdmissionState != "meter_pending"
+			ids, err := memberResourceIDs(ctx, tx, `SELECT service_id FROM singbox_admission_blocks WHERE engine_id=? AND service_id!=''`, e.ID)
+			if err != nil {
+				return err
+			}
+			for _, id := range ids {
+				saved[id] = true
+			}
+		}
 	}
 	if len(saved) == 0 && len(reasons) == 0 {
 		return nil

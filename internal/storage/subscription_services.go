@@ -204,6 +204,10 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, su
 		return view, nil, err
 	}
 	view.MeterSampledAt = meter.sampled
+	if meter.held {
+		view.Status, view.Reason = "unavailable", "listener_quota_paused"
+		return view, nil, nil
+	}
 	if reason := quotaMeterReason(meter.finite, meter.sampled, meter.day, time.Now()); reason != "" {
 		view.Status, view.Reason = "unavailable", reason
 		if reason == "listener_meter_waiting" {
@@ -215,6 +219,7 @@ func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, su
 }
 
 type dedicatedMeter struct {
+	held    bool
 	finite  bool
 	day     int
 	sampled string
@@ -227,7 +232,8 @@ func dedicatedMeterTx(ctx context.Context, tx *sql.Tx, id string, ref subscripti
 	if cache != nil && cache.meters[id] != nil {
 		return cache.meters[id][ref], nil
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT l.node_id,l.engine_id,l.service_id,q.limit_bytes>0,q.reset_day,coalesce(c.sampled_at,'')
+	rows, err := tx.QueryContext(ctx, `SELECT l.node_id,l.engine_id,l.service_id,q.limit_bytes>0,q.reset_day,coalesce(c.sampled_at,''),
+        EXISTS(SELECT 1 FROM singbox_admission_blocks a WHERE a.engine_id=l.engine_id AND a.service_id=l.service_id)
         FROM subscription_service_links l JOIN subscriptions s ON s.id=l.subscription_id
         JOIN user_quotas q ON q.user_id=s.user_id AND q.kind='subscription'
         LEFT JOIN service_quota_cursors c ON c.engine_id=l.engine_id AND c.service_id=l.service_id
@@ -241,7 +247,7 @@ func dedicatedMeterTx(ctx context.Context, tx *sql.Tx, id string, ref subscripti
 	for rows.Next() {
 		var k subscription.ServiceRef
 		var m dedicatedMeter
-		if err := rows.Scan(&k.NodeID, &k.EngineID, &k.ServiceID, &m.finite, &m.day, &m.sampled); err != nil {
+		if err := rows.Scan(&k.NodeID, &k.EngineID, &k.ServiceID, &m.finite, &m.day, &m.sampled, &m.held); err != nil {
 			return dedicatedMeter{}, err
 		}
 		items[k] = m

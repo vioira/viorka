@@ -47,6 +47,7 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
        coalesce(q.limit_bytes,0),coalesce(q.used_bytes,0),coalesce(q.reset_day,1),coalesce(q.expires_at,''),coalesce(q.period_start,''),
        coalesce(CASE WHEN shared.service_id IS NULL THEN c.sampled_at WHEN e.name='sing-box' THEN (SELECT max(m.sampled_at) FROM singbox_grant_meters m WHERE m.grant_id=g.id AND m.active=1 AND m.credential_version=g.credential_version AND m.intent_version=g.version AND m.base_revision=e.observed_revision)
         ELSE (SELECT max(m.sampled_at) FROM shared_grant_quota_cursors m WHERE m.grant_id=g.id AND m.user_id=u.id AND m.version=g.version) END,''),
+       EXISTS(SELECT 1 FROM singbox_admission_blocks a WHERE a.engine_id=e.id AND (a.service_id=l.service_id OR a.grant_id=g.id)),
        l.service_id,l.owner_id,EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=l.service_id AND r.engine_id=e.id AND r.deleted=0 AND r.quota_user_id IS NULL AND r.quota_drain_user_id IS NULL)
     FROM links l JOIN users u ON u.id=l.user_id JOIN users owner ON owner.id=l.owner_id
     LEFT JOIN engines e ON e.id=l.engine_id AND e.node_id=l.node_id LEFT JOIN nodes n ON n.id=l.node_id
@@ -65,11 +66,11 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 	denied := make(map[string]bool)
 	for rows.Next() {
 		var sub, engine, version, status, ownership, intent, recovery, syncError, nodeState, lastError, expiry, period, sampled, confirmedHost, proof, serviceID, owner string
-		var invalid, access, review, busy, shared, xrayCap, sbCap, sbMeter, disabled, desired, present, restore, publicRelay, reenroll, hasSource, sharedWire bool
+		var invalid, access, review, busy, shared, xrayCap, sbCap, sbMeter, disabled, desired, present, restore, held, publicRelay, reenroll, hasSource, sharedWire bool
 		var target, observed, grant, grantObserved, grantBase, limit, used int64
 		var resetDay, confirmedPort int
 		var raw, sharedPublished, sharedDraft sql.NullString
-		if err = rows.Scan(&sub, &invalid, &engine, &version, &status, &ownership, &intent, &access, &recovery, &review, &confirmedHost, &confirmedPort, &raw, &proof, &reenroll, &hasSource, &target, &observed, &syncError, &busy, &shared, &sharedWire, &sharedPublished, &sharedDraft, &nodeState, &xrayCap, &sbCap, &sbMeter, &disabled, &grant, &grantObserved, &grantBase, &desired, &present, &restore, &lastError, &limit, &used, &resetDay, &expiry, &period, &sampled, &serviceID, &owner, &publicRelay); err != nil {
+		if err = rows.Scan(&sub, &invalid, &engine, &version, &status, &ownership, &intent, &access, &recovery, &review, &confirmedHost, &confirmedPort, &raw, &proof, &reenroll, &hasSource, &target, &observed, &syncError, &busy, &shared, &sharedWire, &sharedPublished, &sharedDraft, &nodeState, &xrayCap, &sbCap, &sbMeter, &disabled, &grant, &grantObserved, &grantBase, &desired, &present, &restore, &lastError, &limit, &used, &resetDay, &expiry, &period, &sampled, &held, &serviceID, &owner, &publicRelay); err != nil {
 			return nil, err
 		}
 		if shared {
@@ -103,6 +104,8 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 			} else {
 				c.attention++
 			}
+		case held:
+			c.pending++
 		case shared && (!raw.Valid || svc.PendingDelete || disabled):
 			c.attention++
 		case recovery != "" && recovery != "matched" || shared && review:

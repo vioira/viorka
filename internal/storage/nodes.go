@@ -163,13 +163,14 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	}
 	defer tx.Rollback()
 	outboundIPMode := engineCapable && slices.Contains(h.Capabilities, v1.EngineOutboundIPModeCapability)
+	singboxAdmission := engineCapable && (profile == "" || profile == "sing-box") && slices.Contains(h.Capabilities, v1.EngineSingboxAdmissionCapability)
 	// A capability change or pending re-enrollment may affect an open engine
 	// editor even if no task will be dispatched after this hello.
 	var enginesChanged bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM engines e JOIN nodes n ON n.id=e.node_id
 		LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id
-		WHERE e.node_id=? AND (n.engine_profile!=? OR n.engine_capable!=? OR (r.reason!='restore' AND r.state='pending') OR
-		(e.name IN ('sing-box','xray') AND n.outbound_ip_mode_capable!=?)))`, node, profile, engineCapable, outboundIPMode).Scan(&enginesChanged); err != nil {
+		WHERE e.node_id=? AND (n.engine_profile!=? OR n.engine_capable!=? OR n.singbox_admission_capable!=? OR (r.reason!='restore' AND r.state='pending') OR
+		(e.name IN ('sing-box','xray') AND n.outbound_ip_mode_capable!=?)))`, node, profile, engineCapable, singboxAdmission, outboundIPMode).Scan(&enginesChanged); err != nil {
 		return err
 	}
 	// Finish the outage in this transaction before the hello clears its timers.
@@ -177,9 +178,9 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	if err != nil {
 		return err
 	}
-	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_profile=?,engine_download_proxy_capable=?,engine_musl=?,relay_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,outbound_ip_mode_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
+	r, err := tx.ExecContext(ctx, `UPDATE nodes SET engine_profile=?,engine_download_proxy_capable=?,engine_musl=?,relay_admission_capable=?,singbox_admission_capable=?,shared_users_capable=?,singbox_users_capable=?,state='online',agent_management_connected=1,outage_since=NULL,offline_alert_since=NULL,last_seen_at=?,os=?,arch=?,agent_version=?,agent_update_capable=?,agent_update_delivery=?,engine_capable=?,outbound_ip_mode_capable=?,ss_outbound_capable=?,ss_inbound_capable=?,hysteria2_capable=?,tuic_capable=?,socks5_capable=?,http_capable=?,certificate_capable=?,relay_probe_capable=?,realm_udp_capable=?,engine_recovery_capable=?,origin_capable=?,
  origin_migration=CASE WHEN origin_migration='' THEN '' WHEN ?=0 THEN 'upgrade_required'
- WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, profile, engineCapable && slices.Contains(h.Capabilities, v1.EngineDownloadProxyCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, canUpdate, canUpdate && slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability), engineCapable, outboundIPMode, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
+ WHEN origin_migration='upgrade_required' THEN 'pending' ELSE origin_migration END WHERE id=? AND state!='disabled'`, profile, engineCapable && slices.Contains(h.Capabilities, v1.EngineDownloadProxyCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineMuslCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineRelayAdmissionCapability), singboxAdmission, engineCapable && slices.Contains(h.Capabilities, v1.EngineUserCapability), engineCapable && slices.Contains(h.Capabilities, v1.EngineSingboxUserCapability), now(), h.OS, h.Arch, h.AgentVersion, canUpdate, canUpdate && slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability), engineCapable, outboundIPMode, slices.Contains(h.Capabilities, v1.ShadowsocksOutboundCapability), slices.Contains(h.Capabilities, v1.ShadowsocksInboundCapability), slices.Contains(h.Capabilities, v1.Hysteria2Capability), slices.Contains(h.Capabilities, v1.TUICCapability), slices.Contains(h.Capabilities, v1.SOCKS5InboundCapability), slices.Contains(h.Capabilities, v1.HTTPInboundCapability), v1.SupportsCertificateManagement(h), slices.Contains(h.Capabilities, v1.RelayProbeCapability), slices.Contains(h.Capabilities, v1.RealmUDPCapability), slices.Contains(h.Capabilities, v1.EngineRecoveryCapability), supportsOrigin, supportsOrigin, node)
 	if err != nil {
 		return err
 	}
@@ -190,6 +191,14 @@ func (s *Store) Online(ctx context.Context, node string, h v1.Hello) error {
 	// A reconnecting worker can immediately reconcile the immutable update
 	// receipt. Re-delivery preserves the original attempt and deadline.
 	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET lease_until=NULL WHERE node_id=? AND task_type='agent.update' AND state IN ('dispatched','accepted')`, node); err != nil {
+		return err
+	}
+	// Recheck persisted deny lists on reconnect, even if the process never changed.
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET lease_until=? WHERE node_id=? AND task_type=? AND state IN ('accepted','dispatched')`, now(), node, v1.EngineSingboxAdmissionOperation); err != nil {
+		return err
+	}
+	if _, err = tx.ExecContext(ctx, `UPDATE singbox_admission SET phase='inspect',next_check='' WHERE engine_id IN (SELECT id FROM engines WHERE node_id=?)
+ AND (phase!='confirmed' OR EXISTS(SELECT 1 FROM singbox_admission_blocks b WHERE b.engine_id=singbox_admission.engine_id))`, node); err != nil {
 		return err
 	}
 	// A new session rechecks the live identities and their meter before export.

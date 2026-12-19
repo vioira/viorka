@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -44,7 +45,26 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 	if err != nil || !ok || !v1.EngineVersionSupported("sing-box", version) {
 		t.Fatal("requires a supported sing-box binary")
 	}
-	f := setupConfigured(t, "admin", true)
+	var lose atomic.Bool
+	var inspected atomic.Uint64
+	lost := make(chan uint64, 1)
+	relay := &telemetryReceiptProxy{
+		panelFrame: func(env v1.Envelope) {
+			var d v1.TaskDispatch
+			if env.Type == "task.dispatch" && json.Unmarshal(env.Payload, &d) == nil && d.Engine != nil && d.Engine.SingboxAdmission != nil && d.Engine.SingboxAdmission.Inspect {
+				inspected.Store(d.Engine.SingboxAdmission.Sequence)
+			}
+		},
+		agentFrame: func(env v1.Envelope) bool {
+			var r v1.TaskReply
+			if env.Type == "task.result" && json.Unmarshal(env.Payload, &r) == nil && r.Engine != nil && r.Engine.SingboxAdmission != nil && r.Engine.SingboxAdmission.State == "applied" && lose.CompareAndSwap(true, false) {
+				lost <- r.Engine.SingboxAdmission.Sequence
+				return true
+			}
+			return false
+		},
+	}
+	f := setupConfiguredMiddleware(t, "admin", true, func(next http.Handler) http.Handler { return relay.wrap(t, next) })
 	enrollment, err := f.agents.CreateEnrollment(ctx, "user", "meter test", "vps")
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +93,8 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 	}
 	port := freeSingboxE2EPort(t)
 	service := proxy.Service{ID: "dedicated", Name: "Dedicated", Protocol: "socks5", Enabled: true, ListenHost: "127.0.0.1", ListenPort: port, PublicHost: "127.0.0.1", PublicPort: port}
-	if os.Getenv("VIORKA_TEST_REALITY") == "1" {
+	protocol := os.Getenv("VIORKA_TEST_QUOTA_PROTOCOL")
+	if os.Getenv("VIORKA_TEST_REALITY") == "1" || protocol == "vless" {
 		target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
 		target.EnableHTTP2 = true
 		target.StartTLS()
@@ -85,16 +106,39 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		t.Setenv("SSL_CERT_FILE", ca)
 		service.Protocol, service.TargetHost, service.TargetPort, service.ServerName = "", "127.0.0.1", target.Listener.Addr().(*net.TCPAddr).Port, "example.com"
 	}
+	if protocol != "" {
+		if expected != v1.ServiceMeterReady {
+			t.Fatal("expected a metered node")
+		}
+		switch protocol {
+		case "vless":
+		case "http":
+			service.Protocol = "http"
+		case "shadowsocks":
+			service.Protocol, service.Method = "shadowsocks", "aes-128-gcm"
+		case "tuic", "hysteria2":
+			setupQuotaTLS(t)
+			service.Protocol, service.CertificateID, service.CertificateSource, service.ServerName = protocol, "fixture", "local", quotaSNI
+		default:
+			t.Fatal("invalid quota test protocol")
+		}
+	}
 	stopAgent := startSingboxE2EAgent(t, ctx, agent, config)
-	defer stopAgent()
+	defer func() { stopAgent() }()
 	await := func(label string, check func() bool) {
 		t.Helper()
+		timer := time.NewTimer(60 * time.Second)
+		defer timer.Stop()
 		ticker := time.NewTicker(150 * time.Millisecond)
 		defer ticker.Stop()
 		for !check() {
 			select {
 			case <-ctx.Done():
 				t.Fatalf("timeout waiting for %s", label)
+			case <-timer.C:
+				var phase, code, task, state string
+				_ = db.QueryRow("SELECT a.phase,a.last_error,k.task_type,k.state FROM singbox_admission a JOIN tasks k ON a.task_id=k.id WHERE a.engine_id=?", id).Scan(&phase, &code, &task, &state)
+				t.Fatalf("timeout waiting for %s (phase=%q code=%q task=%s state=%s)", label, phase, code, task, state)
 			case <-ticker.C:
 			}
 		}
@@ -115,6 +159,10 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		}
 		return e
 	}
+	if protocol != "" {
+		runQuotaTransport(t, ctx, f, binary, id, enrollment.ID, protocol, service, engine, await)
+		return
+	}
 	draft := decodeResponse[proxy.Draft](t, f.request("PUT", path+"/draft", EngineDraftRequest{Version: engine().Draft.Version, Services: []proxy.Service{service}}, true), 200)
 	act := func(op, key string) {
 		t.Helper()
@@ -133,15 +181,7 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		})
 	}
 	act("engine.apply", "publish-dedicated")
-	pid := func() string {
-		entries, _ := filepath.Glob("/proc/[0-9]*/exe")
-		for _, file := range entries {
-			if target, _ := os.Readlink(file); target == dir+"/sing-box" {
-				return filepath.Base(filepath.Dir(file))
-			}
-		}
-		return ""
-	}
+	pid := func() string { return quotaProcessID(t) }
 	initial := engine()
 	process := pid()
 	if initial.Status != "running" || process == "" {
@@ -219,15 +259,26 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 	}
 	t.Logf("sing-box %s, %s: baseline committed with link, immediate export OK, same PID %s and revision %d", version, client.Protocol, process, initial.ObservedRevision)
 	if client.Protocol == "vless" {
-		client = dedicatedRealityClient(t, ctx, binary, client)
+		client = quotaTCPClient(t, ctx, binary, client)
 	}
 	if err := singboxE2EProxy(ctx, client, startSingboxE2EEcho(t)); err != nil {
 		t.Fatal(err)
 	}
 	t.Log("authenticated proxy round trip to loopback echo OK")
-	await("quota stop", func() bool {
+	if !initial.SingboxAdmissionCapable {
+		t.Fatal("online quota protection not negotiated")
+	}
+	stable := func(want string, revision int64) proxy.Engine {
+		t.Helper()
 		e := engine()
-		return e.Status == "stopped" && e.QuotaPaused && e.RunIntent == "running" && !e.QuotaSyncPending && pid() == ""
+		if e.Status != "running" || e.RunIntent != "running" || e.ObservedRevision != revision || e.DesiredRevision != revision || pid() != want || e.QuotaAdmissionError != "" {
+			t.Fatalf("unexpected engine state after quota change: status=%q intent=%q revisions=%d/%d process=%s want=%s error=%q", e.Status, e.RunIntent, e.ObservedRevision, e.DesiredRevision, pid(), want, e.QuotaAdmissionError)
+		}
+		return e
+	}
+	await("all listeners held", func() bool {
+		e := stable(process, initial.ObservedRevision)
+		return e.QuotaPaused && !e.QuotaSyncPending && !connect()
 	})
 	detail, err := f.store.MemberDetail(ctx, "user", member.Member.ID)
 	if err != nil || detail.SubscriptionQuota.UsedBytes < 1024 || connect() {
@@ -237,7 +288,7 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		t.Fatal("exhausted subscription exported")
 	}
 	conflict(f.request("POST", path+"/actions", proxy.Action{Operation: "engine.start", IdempotencyKey: "invalid-start", Confirm: true}, true), "engine_quota_paused")
-	t.Logf("measured %d bytes, quota stopped process, export blocked and engine.start rejected (409)", detail.SubscriptionQuota.UsedBytes)
+	t.Logf("measured %d bytes, all users paused with original PID and start time %s, export blocked and engine.start rejected (409)", detail.SubscriptionQuota.UsedBytes, process)
 	update := func(limit int64) {
 		t.Helper()
 		current, err := f.store.MemberDetail(ctx, "user", member.Member.ID)
@@ -248,13 +299,18 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		decodeResponse[auth.MemberAllocation](t, f.request("PUT", "/api/v1/members/"+member.Member.ID+"/allocation", edit, true), 200)
 	}
 	update(1 << 30)
-	await("automatic resume", func() bool { e := engine(); return e.Status == "running" && !e.QuotaPaused && pid() != "" && connect() })
-	// Exercise the "keep stopped" action while the runtime is already
-	// stopped by the mask. It must change the intent, not just the process.
+	await("automatic resume", func() bool {
+		e := stable(process, initial.ObservedRevision)
+		return !e.QuotaPaused && !e.QuotaSyncPending && connect()
+	})
+	if singboxE2EProxy(ctx, client, startSingboxE2EEcho(t)) != nil {
+		t.Fatal("original credential did not resume")
+	}
+	// A manual stop must win over subsequent quota changes.
 	update(1)
 	await("pause before manual stop", func() bool {
-		e := engine()
-		return e.Status == "stopped" && e.QuotaPaused && !e.QuotaSyncPending && e.SyncState == "synced" && pid() == ""
+		e := stable(process, initial.ObservedRevision)
+		return e.QuotaPaused && !e.QuotaSyncPending && e.SyncState == "synced" && !connect()
 	})
 	act("engine.stop", "manual-stop")
 	stopped := engine()
@@ -266,14 +322,14 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 			update(1)
 			await("mask while stopped", func() bool {
 				e := engine()
-				return e.ObservedRevision > stopped.ObservedRevision && e.SyncState == "synced" && e.Status == "stopped" && e.QuotaPaused && !e.QuotaSyncPending
+				return e.ObservedRevision == stopped.ObservedRevision && e.SyncState == "synced" && e.Status == "stopped" && e.QuotaPaused && !e.QuotaSyncPending
 			})
 		}
 		masked := engine()
 		update(1 << 30)
 		await("unmask while stopped", func() bool {
 			e := engine()
-			return e.ObservedRevision > masked.ObservedRevision && !e.QuotaPaused && e.ObservedRevision == e.DesiredRevision && e.SyncState == "synced"
+			return e.ObservedRevision == masked.ObservedRevision && !e.QuotaSyncPending && len(e.QuotaPauses) == 0 && !e.QuotaPaused && e.ObservedRevision == e.DesiredRevision && e.SyncState == "synced"
 		})
 		stopped = engine()
 		currentPID, open := pid(), connect()
@@ -306,70 +362,218 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		t.Fatal("second activation restarted the engine or returned the wrong endpoint")
 	}
 	t.Log("second user's unlimited-to-finite change committed without a restart")
-	// Check both fresh connections and whether an existing stream survives
-	// the intentional configuration reload when a different user exceeds quota.
-	err = singboxE2ETunnel(ctx, otherClient, startSingboxE2EEchoWithTimeout(t, 45*time.Second), func(c net.Conn) error {
-		if err := singboxE2ERoundTrip(c); err != nil {
-			return err
-		}
-		update(1)
-		await("partial pause", func() bool {
-			e := engine()
-			return e.ObservedRevision > before.ObservedRevision && e.SyncState == "synced" && e.Status == "running" &&
-				!e.QuotaPaused && !e.QuotaSyncPending && len(e.QuotaPauses) == 1 && e.QuotaPauses[service.ID] == "exhausted"
-		})
-		if connect() || pid() == "" {
-			t.Fatal("partial mask affected the wrong listener")
-		}
-		if err := c.SetDeadline(time.Now().Add(time.Second)); err != nil {
-			return err
-		}
-		t.Logf("partial mask: engine PID changed=%t, existing connection survived=%t", beforePID != pid(), singboxE2ERoundTrip(c) == nil)
-		return nil
-	})
-	if err != nil {
-		t.Fatal(err)
+	original, ok := singboxE2ESubscription(t, f, member.FormatURLs[subscription.Generic])
+	if !ok {
+		t.Fatal("missing original subscription after publish")
 	}
+	if original.Protocol == "vless" {
+		original = quotaTCPClient(t, ctx, binary, original)
+	}
+	upstream := startSingboxE2EEchoWithTimeout(t, 90*time.Second)
+	reconnect := true
+	exerciseSingboxIsolation(t, ctx, original, otherClient, func(paused bool) {
+		if paused && reconnect {
+			lose.Store(true)
+		}
+		if paused {
+			update(1)
+		} else {
+			update(1 << 30)
+		}
+		if paused && reconnect {
+			reconnect = false
+			var seq uint64
+			select {
+			case seq = <-lost:
+			case <-time.After(10 * time.Second):
+				t.Fatal("expected a dropped quota receipt")
+			}
+			stopAgent()
+			await("Agent disconnect", func() bool { return f.gate.AgentHealth(enrollment.ID).ConnectedAt == nil })
+			if connect() || pid() != beforePID || !engine().QuotaSyncPending {
+				t.Fatal("lost result failed to keep local hold or Panel uncertainty")
+			}
+			stopAgent = startSingboxE2EAgent(t, ctx, agent, config)
+			await("read-only quota reconciliation", func() bool { return inspected.Load() == seq })
+			t.Log("interrupted Agent after dropping the quota receipt, reconciled the original sequence by inspection")
+		}
+		await("partial quota transition", func() bool {
+			e := stable(beforePID, before.ObservedRevision)
+			return !e.QuotaPaused && !e.QuotaSyncPending && (e.QuotaPauses[service.ID] == "exhausted") == paused && connect() != paused
+		})
+		if _, ready := singboxE2ESubscription(t, f, member.FormatURLs[subscription.Generic]); ready == paused {
+			t.Fatal("quota export fence")
+		}
+		if paused {
+			held, err := f.store.MemberDetail(ctx, "user", member.Member.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for range 5 {
+				if connect() {
+					t.Fatal("paused TCP listener accepted a connection")
+				}
+			}
+			time.Sleep(1200 * time.Millisecond)
+			after, err := f.store.MemberDetail(ctx, "user", member.Member.ID)
+			if err != nil || after.SubscriptionQuota.UsedBytes != held.SubscriptionQuota.UsedBytes {
+				t.Fatal("charged during quota hold")
+			}
+		}
+	}, upstream)
+	t.Logf("unchanged PID:start_ticks %s and revision %d through all partial holds and releases", beforePID, before.ObservedRevision)
 	otherClient, ok = singboxE2ESubscription(t, f, other.FormatURLs[subscription.Generic])
 	if !ok || otherClient.Port != secondPort || singboxE2EProxy(ctx, otherClient, startSingboxE2EEcho(t)) != nil {
 		t.Fatal("the other user's subscription or proxy stopped working")
 	}
-	t.Log("partial mask: second user can export and authenticate a new proxy connection")
+	t.Log("partial quota hold preserved B export and authentication")
 	act("engine.stop", "finish-test")
 }
 
-// The echo target is loopback. Use a single explicit VLESS outbound so a
+// The echo target is loopback. Use a single explicit outbound so a
 // client's usual private-address bypass cannot accidentally pass the test.
-func dedicatedRealityClient(t *testing.T, ctx context.Context, binary string, node subscription.ClientNode) subscription.ClientNode {
+func quotaTCPClient(t *testing.T, ctx context.Context, binary string, node subscription.ClientNode) subscription.ClientNode {
 	t.Helper()
 	local := subscription.ClientNode{Host: "127.0.0.1", Port: freeSingboxE2EPort(t), Username: "test", Password: auth.Random()}
+	out := map[string]any{"type": node.Protocol, "server": node.Host, "server_port": node.Port}
+	switch node.Protocol {
+	case "vless":
+		out["uuid"], out["flow"], out["network"] = node.UUID, "xtls-rprx-vision", "tcp"
+		out["tls"] = map[string]any{"enabled": true, "server_name": node.ServerName, "utls": map[string]any{"enabled": true, "fingerprint": "chrome"}, "reality": map[string]any{"enabled": true, "public_key": node.PublicKey, "short_id": node.ShortID}}
+	case "shadowsocks":
+		out["method"], out["password"], out["network"] = node.Method, node.Password, "tcp"
+	case "http":
+		out["username"], out["password"] = node.Username, node.Password
+	default:
+		t.Fatal("unexpected TCP client protocol")
+	}
 	config := map[string]any{
 		"inbounds":  []any{map[string]any{"type": "socks", "listen": local.Host, "listen_port": local.Port, "users": []any{map[string]string{"username": local.Username, "password": local.Password}}}},
-		"outbounds": []any{map[string]any{"type": "vless", "server": node.Host, "server_port": node.Port, "uuid": node.UUID, "flow": "xtls-rprx-vision", "network": "tcp", "tls": map[string]any{"enabled": true, "server_name": node.ServerName, "utls": map[string]any{"enabled": true, "fingerprint": "chrome"}, "reality": map[string]any{"enabled": true, "public_key": node.PublicKey, "short_id": node.ShortID}}}},
+		"outbounds": []any{out},
 	}
 	raw, err := json.Marshal(config)
 	if err != nil {
 		t.Fatal(err)
 	}
+	startQuotaClient(t, ctx, binary, raw, local.Port)
+	return local
+}
+
+func startQuotaClient(t *testing.T, ctx context.Context, binary string, raw []byte, port int) {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "client.json")
-	if err = os.WriteFile(path, raw, 0600); err != nil {
+	if err := os.WriteFile(path, raw, 0600); err != nil {
 		t.Fatal(err)
 	}
 	child, stop := context.WithCancel(ctx)
 	cmd := exec.CommandContext(child, binary, "run", "-c", path)
-	if err = cmd.Start(); err != nil {
+	if err := cmd.Start(); err != nil {
 		stop()
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { stop(); _ = cmd.Wait() })
 	for range 40 {
-		c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", local.Port), 100*time.Millisecond)
+		c, err := net.DialTimeout("tcp4", fmt.Sprintf("127.0.0.1:%d", port), 100*time.Millisecond)
 		if err == nil {
 			c.Close()
-			return local
+			return
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	t.Fatal("local sing-box VLESS test client did not start")
-	return local
+	t.Fatal("local sing-box test client did not start")
+}
+
+// Keep two original sockets open without any reconnect code. One transmits
+// continuously while the other remains idle until after the transitions.
+func exerciseSingboxIsolation(t *testing.T, ctx context.Context, a, b subscription.ClientNode, transition func(bool), upstream string) {
+	t.Helper()
+	tunnel := func(client subscription.ClientNode, fn func(net.Conn)) {
+		t.Helper()
+		if err := singboxE2ETunnel(ctx, client, upstream, func(c net.Conn) error {
+			if err := singboxE2ERoundTrip(c); err != nil {
+				return err
+			}
+			if err := c.SetDeadline(time.Time{}); err != nil {
+				return err
+			}
+			fn(c)
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tunnel(b, func(idle net.Conn) {
+		tunnel(b, func(live net.Conn) {
+			done := make(chan struct{})
+			result := make(chan error, 1)
+			count := 0
+			go func() {
+				for {
+					select {
+					case <-done:
+						result <- nil
+						return
+					case <-time.After(50 * time.Millisecond):
+					}
+					if err := live.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+						result <- err
+						return
+					}
+					if err := singboxE2ERoundTrip(live); err != nil {
+						result <- err
+						return
+					}
+					count++
+				}
+			}()
+			defer func() {
+				close(done)
+				if err := <-result; err != nil || count < 2 {
+					t.Errorf("original live connection failed after %d echoes: %v", count, err)
+				}
+				if !t.Failed() {
+					t.Logf("unrelated active socket completed %d echoes, idle socket survived; 3 cycles blocked both active and idle target sockets", count)
+				}
+			}()
+			for cycle := 0; cycle < 3; cycle++ {
+				tunnel(a, func(quiet net.Conn) {
+					tunnel(a, func(old net.Conn) {
+						transition(true)
+						if err := old.SetDeadline(time.Now().Add(time.Second)); err != nil {
+							t.Fatal(err)
+						}
+						if singboxE2ERoundTrip(old) == nil || singboxE2EProxy(ctx, a, upstream) == nil {
+							t.Fatal("held user could still relay")
+						}
+						if err := singboxE2EProxy(ctx, b, upstream); err != nil {
+							t.Fatalf("unrelated user failed to connect: %v", err)
+						}
+						transition(false)
+						if err := singboxE2EProxy(ctx, a, upstream); err != nil {
+							t.Fatalf("existing credential failed on release: %v", err)
+						}
+						if err := old.SetDeadline(time.Now().Add(time.Second)); err != nil {
+							t.Fatal(err)
+						}
+						if singboxE2ERoundTrip(old) == nil {
+							t.Fatal("closed flow revived after release")
+						}
+					})
+					// This target connection never sent a packet while held.
+					if err := quiet.SetDeadline(time.Now().Add(time.Second)); err != nil {
+						t.Fatal(err)
+					}
+					if singboxE2ERoundTrip(quiet) == nil {
+						t.Fatal("idle target connection survived the hold")
+					}
+				})
+			}
+			if err := idle.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			if err := singboxE2ERoundTrip(idle); err != nil {
+				t.Fatalf("idle socket did not survive: %v", err)
+			}
+		})
+	})
 }

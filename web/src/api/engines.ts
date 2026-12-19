@@ -39,6 +39,18 @@ export interface EngineDraft {
   updated_at: string;
 }
 export interface EngineRecord {
+  singbox_admission_capable?: boolean;
+  quota_admission_state?:
+    | 'pausing'
+    | 'blocked'
+    | 'resuming'
+    | 'checking'
+    | 'cleanup_pending'
+    | 'meter_pending'
+    | 'publication_required'
+    | 'error';
+  quota_admission_error?: string;
+  quota_shared_paused?: number;
   quota_pauses?: Record<string, string>;
   quota_paused?: boolean;
   quota_sync_pending?: boolean;
@@ -276,6 +288,10 @@ export function engineSyncError(code: string) {
         engine_binary_unusable: '引擎程序无法执行。',
         engine_meter_counters_remaining:
           '节点仍有残留的 sing-box nftables 计量计数器。核对并处理残留后，重试同步。',
+        engine_admission_unprotected:
+          '节点两次确认拦截缺失，已启用兼容保护，可能重启引擎。请检查节点防火墙。',
+        engine_admission_mismatch: '配额策略与当前配置不一致，请核对引擎和用户授权。',
+        engine_admission_unavailable: '无法确认配额保护，请检查节点权限和计量健康。',
         engine_result_unknown: '执行结果未知，请先核对引擎，再重试同步。',
         task_cancelled: '排队任务已取消，可核对目标后重新同步。',
         deadline_exceeded: '执行超时，请先核对引擎，再重试同步。',
@@ -296,7 +312,12 @@ export function engineTaskStatus(
 }
 
 export function hasQuotaPause(engine: EngineRecord | EngineSummary) {
-  return Boolean(engine.quota_paused || Object.keys(engine.quota_pauses ?? {}).length);
+  return Boolean(
+    engine.quota_admission_state ||
+      engine.quota_shared_paused ||
+      engine.quota_paused ||
+      Object.keys(engine.quota_pauses ?? {}).length,
+  );
 }
 
 function hasPublishedListener(engine: EngineRecord | EngineSummary) {
@@ -310,7 +331,7 @@ export function engineStoppedUnexpectedly(engine: EngineRecord | EngineSummary) 
     engine.ownership === 'managed' &&
     engine.status === 'stopped' &&
     engine.run_intent === 'running' &&
-    !engine.quota_paused &&
+    (!engine.quota_paused || engine.quota_admission_state === 'blocked') &&
     !engine.quota_sync_pending &&
     engine.sync_state !== 'syncing' &&
     !engine.reenrollment_check &&
@@ -333,10 +354,22 @@ export function engineRuntimeStatus(engine: EngineRecord | EngineSummary, online
   if (engine.sync_state === 'syncing') return engineTaskStatus(engine);
   if (engine.ownership === 'managed' && ['stopped', 'running'].includes(engine.status)) {
     if (engine.status === 'stopped' && engine.run_intent === 'stopped') return '管理员已停止';
-    if (engine.quota_sync_pending) return '配额保护待同步';
+    if (engine.quota_admission_state === 'error') return '配额保护异常';
+    if (engine.quota_admission_state === 'publication_required') return '旧版暂停入口待发布';
+    if (engine.quota_admission_state === 'meter_pending') return '已阻断，计量待核对';
+    if (engine.quota_admission_state === 'cleanup_pending') return '已阻断，存量连接待清理';
+    if (engine.quota_admission_state === 'checking') return '正在核对配额保护';
+    if (engine.quota_admission_state === 'resuming') return '正在恢复用户转发';
+    if (engine.quota_sync_pending)
+      return engine.singbox_admission_capable ? '正在同步配额保护' : '配额保护待同步';
+    if (engineStoppedUnexpectedly(engine)) return '进程异常停止，请核对引擎';
+    if (engine.quota_admission_state === 'blocked' && engine.status === 'running') {
+      if (engine.quota_paused) return '运行中，全部入口已暂停';
+      if (engine.quota_shared_paused) return '运行中，已按用户阻断转发';
+      return '运行中，部分入口已暂停';
+    }
     if (engine.quota_paused) return '全部入口因配额暂停';
     if (engine.status === 'running' && hasQuotaPause(engine)) return '运行中，部分入口因配额暂停';
-    if (engineStoppedUnexpectedly(engine)) return '进程异常停止，请核对引擎';
     if (engine.status === 'stopped' && hasPublishedListener(engine) === false) return '无启用入口';
   }
   return engineStatus(engine.status);

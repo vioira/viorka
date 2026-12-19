@@ -79,6 +79,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0033_engine_profile.up.sql` | `engine_profile` 保存当前管理连接协商的单引擎范围，断线、启动恢复和快照恢复时清空 | `nodes` |
 | `0034_agent_rollout.up.sql` | 持久化当前 Agent 升级计划、每个节点的版本与摘要、首批标记、关联任务及心跳和遥测恢复记录。恢复备份时清除计划 | `agent_rollout`、`agent_rollout_members` |
 | `0035_task_attempt_events.up.sql` | 在状态事务内记录每次尝试首次进入派发、接收、执行状态的时间。删除任务时级联清理 | `task_attempt_events`、`tasks` 上的 `task_attempt_transition` 触发器 |
+| `0036_singbox_admission.up.sql` | 协商在线保护能力、加密策略及确认版本、逐入口或授权的临时限制、撤销时的计费状态 | `nodes`、`singbox_admission`、`singbox_admission_blocks`、`singbox_grant_meters` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -91,6 +92,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - `shared_recovery_scans` 保存恢复清单的引擎修订和分页游标。`shared_recovery_orphans` 记录节点上仍然有效或等待修复、且快照中没有的授权。`shared_recovery_jobs` 将逐项撤销和只读清单任务绑定到核对批次、版本及引擎修订。恢复备份时会丢弃上次核对的结果。
 - Xray 的 `shared_grant_quota_cursors` 按授权、意图版本和计数代次记录上下行累计值、用户及采样时间。游标和账户用量同时提交。`quota_subscription_services` 视图仅包含采用端口计量的独享服务，避免对同一共享流量重复扣量。
 - sing-box 的 `singbox_user_jobs` 保存加密批次及核对游标。`singbox_grant_meters` 保存各凭据的计数代次、累计值、已计费增量及尾量结算状态。代次丢失会记录缺测，尾量和额度在同一事务提交。`singbox_meter_collection` 维护尾量轮询时间。
+- `singbox_admission` 每个引擎保存一份单调递增的加密策略、基准修订和最后确认的序号。`singbox_admission_blocks` 在回执前同时保留请求和已确认的限制，旧回执不得覆盖新任务。`held_at_retirement` 保留共享身份退出时的暂停状态，避免迟到尾量重复收费。快照恢复清除节点能力并要求只读核对。
 
 ## 线路探测设置与下发
 

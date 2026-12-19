@@ -87,6 +87,7 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `engine.outbound.ip_mode.v1` | sing-box 和 Xray 按引擎配置本机出站地址族 |
 | `engine.user.xray.v1` | Xray 的 VLESS 个人身份增删与只读核对，协商后完整样本可附用户级上下行累计值 |
 | `engine.user.singbox.v1` | sing-box 的共享授权批次、计量读数及尾量确认 |
+| `engine.singbox.admission.v1` | sing-box 用户暂停、恢复以及按原策略版本只读核对 |
 | `engine.relay.admission.v1` | Linux 托管 Realm 的逐监听准入。目标可携带 `admission_blocked`，仅调整准入时使用 `relay_admission_only` |
 | `engine.relay.probe.v1` | Realm TCP 规则的本机监听与上游拨号探测 |
 | `engine.relay.udp.v1` | Realm 规则使用 `protocol=udp` 转发 Hysteria2 和 TUIC 流量 |
@@ -105,6 +106,10 @@ SOCKS5 与 HTTP 明文代理分别使用 `engine.inbound.socks5.v1` 和 `engine.
 共享 Xray 入站在基础配置中携带 `shared_users=true`。日常开户使用 `engine.user.change`，绑定节点、引擎、已发布修订、服务、授权 ID 与授权版本。`ensure` 携带个人 UUID，`revoke` 撤销单个身份，`inspect` 核对节点账本与运行状态。回执的 `persistence_pending` 表示两者仍需调和。恢复所用 `engine.user.list` 按节点账本代次和游标分页，每页最多 64 个身份；返回服务、授权 ID、版本和状态。个人 UUID 仅通过任务下发和获准的订阅配置交付。
 
 sing-box 的 `engine.singbox.users` 批次绑定基础配置修订。`sync` 最多携带 96 项授权变更，批次 JSON 上限为 56 KiB，每项携带授权意图版本和凭据版本。`inspect` 携带批次 ID，核对已运行的配置，也可根据节点已落盘的撤销围栏完成中断的安全切换。结果确认已生效授权和实际计量基线，或列出安全回滚确认的撤销。活动读数随 Telemetry v3 携带意图版本、凭据版本、引擎修订及计数器代次。`collect` 获取冻结的退役计数器读数，Panel 在用量事务提交后用 `settle` 确认精确读数，Agent 据此清理对象。
+
+`engine.singbox.admission` 是内部白名单任务，不能经通用引擎操作接口提交。命令绑定当前引擎修订、版本、运行意图和递增的 `sequence`。`blocks` 为完整拒绝列表，必须显式传入，空数组表示解除全部限制。独享项携带服务 ID 和分配摘要，共享项携带授权 ID、授权版本和凭据版本。每项带原因，每份策略最多 32 个独享入口和 256 个共享授权，策略与结果分别限制在 56 KiB。地址、端口、套接字和标记均由节点本地解析。
+
+`inspect=true` 仅查询同一策略，摘要按省略查询标志的结构计算。ACK 仅表示接收。结果的节点、资源、任务、尝试、修订、序号和摘要必须匹配。`applied` 携带变更边界计数，`cleanup_pending` 表示已拦截但存量清理尚未完成，`meter_pending` 表示已拦截但缺少边界读数。`absent`、`drift`、`unprotected` 仅供核对，不结算流量。`drift` 可报告较新的 `observed_sequence`，Panel 以更高版本重新调和。`unprotected` 要求节点确实读到已尝试安装的拦截缺失。新策略经事务提交后派发，结果未知时先查询原版本。
 
 SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 Xray 接受 TCP SS 服务。命令携带服务级 `protocol=shadowsocks`、`method` 和 `password`，目标端口为 0，握手与 REALITY 字段为空。此前 VLESS 和 Realm 服务保留原有格式。
 

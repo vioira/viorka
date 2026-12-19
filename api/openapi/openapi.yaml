@@ -2054,6 +2054,21 @@ components:
           description: 最近发布目标的修订号；未发布时为 0
           format: int64
           type: integer
+        quota_admission_error:
+          description: 最近一次在线配额执行错误代码
+          type: string
+        quota_admission_state:
+          description: 在线配额保护的执行状态
+          enum:
+            - pausing
+            - blocked
+            - resuming
+            - checking
+            - cleanup_pending
+            - meter_pending
+            - publication_required
+            - error
+          type: string
         quota_paused:
           description: 全部已启用的代理入口受限，不能直接启动
           type: boolean
@@ -2062,6 +2077,10 @@ components:
             type: string
           description: 按已发布服务 ID 标明配额暂停原因
           type: object
+        quota_shared_paused:
+          description: 节点已确认暂停的共享授权数
+          format: int64
+          type: integer
         quota_sync_pending:
           description: 入口保护变更尚未应用
           type: boolean
@@ -2081,6 +2100,9 @@ components:
           description: 按共享服务统计当前获配身份的确认、待核对数量
           type: object
         shared_users_capable:
+          type: boolean
+        singbox_admission_capable:
+          description: 本次节点能力支持不重启的配额暂停
           type: boolean
         singbox_metering:
           type: boolean
@@ -2183,6 +2205,8 @@ components:
           type:
             - array
             - "null"
+        singbox_admission:
+          $ref: "#/components/schemas/EngineSingboxAdmission"
         singbox_metering:
           type: boolean
         singbox_users:
@@ -2291,12 +2315,28 @@ components:
         published_revision:
           format: int64
           type: integer
+        quota_admission_error:
+          type: string
+        quota_admission_state:
+          enum:
+            - pausing
+            - blocked
+            - resuming
+            - checking
+            - cleanup_pending
+            - meter_pending
+            - publication_required
+            - error
+          type: string
         quota_paused:
           type: boolean
         quota_pauses:
           additionalProperties:
             type: string
           type: object
+        quota_shared_paused:
+          format: int64
+          type: integer
         quota_sync_pending:
           type: boolean
         recovery_slot_available:
@@ -2310,6 +2350,8 @@ components:
         service_count:
           format: int64
           type: integer
+        singbox_admission_capable:
+          type: boolean
         singbox_metering:
           type: boolean
         singbox_users_capable:
@@ -2676,6 +2718,47 @@ components:
         - listen_port
         - target_port
         - enabled
+      type: object
+    EngineSingboxAdmission:
+      additionalProperties: false
+      properties:
+        blocks:
+          items:
+            $ref: "#/components/schemas/EngineSingboxBlock"
+          type:
+            - array
+            - "null"
+        inspect:
+          type: boolean
+        sequence:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - sequence
+        - blocks
+      type: object
+    EngineSingboxBlock:
+      additionalProperties: false
+      properties:
+        assignment:
+          type: string
+        credential_version:
+          format: int64
+          minimum: 0
+          type: integer
+        grant_id:
+          type: string
+        reason:
+          type: string
+        service_id:
+          type: string
+        version:
+          format: int64
+          minimum: 0
+          type: integer
+      required:
+        - reason
       type: object
     EngineSingboxCounter:
       additionalProperties: false

@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -18,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 
@@ -44,9 +46,11 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
 	defer cancel()
-	version, err := exec.CommandContext(ctx, engineBinary, "version").Output()
-	if err != nil || !strings.HasPrefix(string(version), "sing-box version 1.14.5\n") {
-		t.Fatalf("requires official sing-box 1.14.5: %v", err)
+	text, err := exec.CommandContext(ctx, engineBinary, "version").Output()
+	first, _, _ := strings.Cut(string(text), "\n")
+	version, found := strings.CutPrefix(first, "sing-box version ")
+	if err != nil || !found || !v1.EngineVersionSupported("sing-box", version) {
+		t.Fatalf("requires a supported sing-box binary: %v", err)
 	}
 
 	type dispatchRecord struct {
@@ -96,14 +100,14 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	}
 	const engineID = "singbox-e2e"
 	conf := registerSingboxE2EAgent(t, ctx, agent, f, enrollment.Token)
-	seedSingboxE2E(t, engineBinary, engineID)
+	seedSingboxE2E(t, engineBinary, engineID, version)
 	controlDB, err := sql.Open("sqlite", f.dbPath+"?_pragma=busy_timeout(3000)")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer controlDB.Close()
 	if _, err = controlDB.ExecContext(ctx, `INSERT INTO engines(id,node_id,name,version,ownership,status,run_intent,desired_revision,observed_revision)
-		VALUES(?,?,'sing-box','1.14.5','managed','installed','running',1,1)`, engineID, enrollment.ID); err != nil {
+		VALUES(?,?,'sing-box',?,'managed','installed','running',1,1)`, engineID, enrollment.ID, version); err != nil {
 		t.Fatal(err)
 	}
 	stopAgent := startSingboxE2EAgent(t, ctx, agent, conf)
@@ -243,6 +247,113 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	}
 	await("two independent telemetry observations", func() bool { return usage(alice.Member.ID) >= 2048 && usage(bob.Member.ID) >= 2048 })
 	t.Log("one shared batch restarted sing-box once despite the supervisor error and dropped WSS result")
+	baseline := readEngine()
+	if !baseline.SingboxAdmissionCapable {
+		t.Fatal("missing shared quota capability")
+	}
+	restartCount, process := singboxE2ERestarts(t), quotaProcessID(t)
+	if process == "" {
+		t.Fatal("missing shared process identity")
+	}
+	var initialVersion, initialCredential int64
+	if err := controlDB.QueryRowContext(ctx, "SELECT version,credential_version FROM shared_user_grants WHERE user_id=?", alice.Member.ID).Scan(&initialVersion, &initialCredential); err != nil {
+		t.Fatal(err)
+	}
+	changeQuota := func(held bool) {
+		t.Helper()
+		current, err := f.store.MemberDetail(ctx, "user", alice.Member.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		limit := int64(1 << 30)
+		if held {
+			limit = 1
+		}
+		edit := auth.MemberEdit{Version: current.Version, AllocationInput: auth.AllocationInput{RelayQuota: auth.QuotaConfig{ResetDay: 1}, SubscriptionQuota: auth.QuotaConfig{ResetDay: 1, LimitBytes: limit}}}
+		decodeResponse[auth.MemberAllocation](t, f.request("PUT", "/api/v1/members/"+alice.Member.ID+"/allocation", edit, true), 200)
+		await("shared quota decision", func() bool {
+			e, err := f.store.Engine(ctx, "user", engineID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if e.QuotaAdmissionError != "" || e.Status != "running" || e.ObservedRevision != baseline.ObservedRevision || e.DesiredRevision != baseline.DesiredRevision || singboxE2ERestarts(t) != restartCount || quotaProcessID(t) != process {
+				t.Fatalf("unexpected shared quota state: error=%q, status=%s revision=%d restarts=%d", e.QuotaAdmissionError, e.Status, e.ObservedRevision, singboxE2ERestarts(t))
+			}
+			return !e.QuotaSyncPending && (e.QuotaSharedPaused == 1) == held && exportable(alice.Member.ID) != held && exportable(bob.Member.ID)
+		})
+		var valid bool
+		if err := controlDB.QueryRowContext(ctx, "SELECT version=? AND credential_version=? AND desired_present=1 AND observed_present=1 FROM shared_user_grants WHERE user_id=?", initialVersion, initialCredential, alice.Member.ID).Scan(&valid); err != nil || !valid {
+			t.Fatal("temporary hold changed the shared grant")
+		}
+		if held {
+			before := usage(alice.Member.ID)
+			time.Sleep(1250 * time.Millisecond)
+			if usage(alice.Member.ID) != before {
+				t.Fatal("charged for held shared grant")
+			}
+		}
+	}
+	exerciseSingboxIsolation(t, ctx, clients[0], clients[1], changeQuota, startSingboxE2EEchoWithTimeout(t, 90*time.Second))
+	t.Logf("three shared quota cycles at %s, same PID:start_ticks %s, unchanged grants, original credentials and B connections preserved", baseline.Version, process)
+
+	// Separate intentional cold start, outside the connection continuity test.
+	// No Agent or Panel can reinstall the policy before the first user dials.
+	changeQuota(true)
+	stopAgent()
+	singboxE2ESupervisorCommand(t, ctx, "stop")
+	if err := exec.CommandContext(ctx, "/usr/sbin/nft", "delete", "table", "inet", "viorka_singbox_admission").Run(); err != nil {
+		t.Fatal(err)
+	}
+	coldStart := func() {
+		t.Helper()
+		// A supervisor accepting start is not a readiness signal. Probe
+		// from the first dial. Only connection refusal while starting can
+		// be retried for B. Successful A traffic always fails the test.
+		started := time.Now()
+		launch, stop := context.WithTimeout(ctx, 8*time.Second)
+		defer stop()
+		result := make(chan error, 1)
+		go func() { result <- exec.CommandContext(launch, "/usr/bin/systemctl", "start", singboxE2EUnit).Run() }()
+		refusals := 0
+		for {
+			if err := singboxE2EProxy(launch, clients[0], upstream); err == nil {
+				t.Fatal("A forwarded during cold start")
+			}
+			err := singboxE2EProxy(launch, clients[1], upstream)
+			if err == nil {
+				break
+			}
+			if !errors.Is(err, syscall.ECONNREFUSED) || launch.Err() != nil {
+				t.Fatalf("B failed during cold start after %d refusals: %v", refusals, err)
+			}
+			refusals++
+			time.Sleep(10 * time.Millisecond)
+		}
+		latency := time.Since(started)
+		if err := <-result; err != nil {
+			t.Fatal(err)
+		}
+		if singboxE2EProxy(ctx, clients[0], upstream) == nil {
+			t.Fatal("A forwarded once B was ready")
+		}
+		t.Logf("cold start verified A denied throughout, B ready in %v after %d pre-listen refusals", latency, refusals)
+	}
+	coldStart()
+	if err := exec.CommandContext(ctx, "/usr/sbin/nft", "list", "set", "inet", "viorka_singbox_admission", "blocked_marks").Run(); err != nil {
+		t.Fatalf("missing pre-start protection: %v", err)
+	}
+	newProcess := quotaProcessID(t)
+	if newProcess == "" || newProcess == process {
+		t.Fatal("fixture did not perform a cold start")
+	}
+	restartCount, process = singboxE2ERestarts(t), newProcess
+	stopAgent = startSingboxE2EAgent(t, ctx, agent, conf)
+	await("cold-start admission reconciliation", func() bool {
+		e := readEngine()
+		return e.QuotaAdmissionState == "blocked" && exportable(bob.Member.ID) && !exportable(alice.Member.ID)
+	})
+	changeQuota(false)
+	t.Log("intentional cold start restored A's hold before Agent reconnect, B forwarded, release kept the new process")
 	beforeTail := usage(alice.Member.ID)
 	if err := singboxE2EProxy(ctx, clients[0], upstream); err != nil {
 		t.Fatal(err)
@@ -278,10 +389,7 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	if out, err := exec.CommandContext(ctx, "/usr/sbin/nft", "delete", "table", "inet", "viorka_singbox_meter").CombinedOutput(); err != nil {
 		t.Fatalf("remove disposable meter table: %v %s", err, out)
 	}
-	singboxE2ESupervisorCommand(t, ctx, "start")
-	if err = singboxE2EProxy(ctx, clients[1], upstream); err != nil || singboxE2EProxy(ctx, clients[0], upstream) == nil {
-		t.Fatalf("independent cold start failed to preserve the sanitized authorization: %v", err)
-	}
+	coldStart()
 	if out, err := exec.CommandContext(ctx, "/usr/sbin/nft", "list", "table", "inet", "viorka_singbox_meter").CombinedOutput(); err != nil || !bytes.Contains(out, []byte("counter")) {
 		t.Fatalf("pre-start did not restore real counter rules: %v", err)
 	}
@@ -348,9 +456,9 @@ func seedInstalledSingbox(t *testing.T, binary, id, version string) {
 	}
 }
 
-func seedSingboxE2E(t *testing.T, binary, id string) {
+func seedSingboxE2E(t *testing.T, binary, id, version string) {
 	t.Helper()
-	seedInstalledSingbox(t, binary, id, v1.EngineMinimumVersion("sing-box"))
+	seedInstalledSingbox(t, binary, id, version)
 	// The Agent distinguishes container-native supervision from systemd
 	// inside Docker by this socket. The isolated systemctl fixture
 	// handles all service operations, including fault injection.
@@ -464,9 +572,11 @@ func startSingboxE2EEchoWithTimeout(t *testing.T, timeout time.Duration) string 
 			if err != nil {
 				return
 			}
-			_ = conn.SetDeadline(time.Now().Add(timeout))
-			_, _ = io.Copy(conn, conn)
-			conn.Close()
+			go func(c net.Conn) {
+				defer c.Close()
+				_ = c.SetDeadline(time.Now().Add(timeout))
+				_, _ = io.Copy(c, c)
+			}(conn)
 		}
 	}()
 	return l.Addr().String()

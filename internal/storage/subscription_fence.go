@@ -64,6 +64,7 @@ const subscriptionFenceSQL = `WITH sub AS (SELECT * FROM subscriptions WHERE id=
  UNION ALL SELECT json_array('port',a.node_id,a.public_host,a.public_port,a.private_host,a.private_port,a.transport,a.state) FROM port_allocations a
     WHERE a.public_port IN (SELECT CAST(json_extract(path_json,'$.public.port') AS INTEGER) FROM pubs)
  UNION ALL SELECT json_array('quota',q.kind,q.limit_bytes,q.reset_day,q.period_start,q.expires_at,q.used_bytes>=q.limit_bytes) FROM user_quotas q JOIN sub ON sub.user_id=q.user_id
+ UNION ALL SELECT json_array('admission',a.engine_id,a.service_id,a.grant_id,a.requested,a.confirmed) FROM singbox_admission_blocks a WHERE a.engine_id IN (SELECT engine_id FROM relevant)
  UNION ALL SELECT json_array('mask',m.engine_id,m.service_id) FROM quota_service_masks m WHERE m.engine_id IN (SELECT engine_id FROM relevant)
  UNION ALL SELECT json_array('shared',k.engine_id,k.service_id) FROM shared_user_services k WHERE k.engine_id IN (SELECT engine_id FROM relevant)
  UNION ALL SELECT json_array('grant',g.id,g.engine_id,g.service_id,g.version,g.credential_version,g.linked,g.desired_present,g.observed_version,g.observed_revision,g.observed_present,g.restore_pending,g.last_error)

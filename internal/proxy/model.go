@@ -74,45 +74,49 @@ type SharedGrantCount struct {
 }
 
 type Engine struct {
-	QuotaPauses            map[string]string           `json:"quota_pauses,omitempty" doc:"按已发布服务 ID 标明配额暂停原因"`
-	QuotaPaused            bool                        `json:"quota_paused,omitempty" doc:"全部已启用的代理入口受限，不能直接启动"`
-	QuotaSyncPending       bool                        `json:"quota_sync_pending,omitempty" doc:"入口保护变更尚未应用"`
-	RecoverySlotFree       bool                        `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
-	SharedGrants           map[string]SharedGrantCount `json:"shared_grants,omitempty" doc:"按共享服务统计当前获配身份的确认、待核对数量"`
-	SharedUsersCapable     bool                        `json:"shared_users_capable"`
-	SingboxUsersCapable    bool                        `json:"singbox_users_capable"`
-	SingboxMetering        bool                        `json:"singbox_metering"`
-	SingboxMeteringDrained bool                        `json:"singbox_metering_drained"`
-	RealmUDPCapable        bool                        `json:"realm_udp_capable"`
-	CertificateCapable     bool                        `json:"certificate_capable"`
-	SSInboundCapable       bool                        `json:"ss_inbound_capable"`
-	SSOutboundCapable      bool                        `json:"ss_outbound_capable"`
-	OutboundIPModeCapable  bool                        `json:"outbound_ip_mode_capable"`
-	Hysteria2Capable       bool                        `json:"hysteria2_capable"`
-	TUICCapable            bool                        `json:"tuic_capable"`
-	SOCKS5Capable          bool                        `json:"socks5_capable"`
-	HTTPCapable            bool                        `json:"http_capable"`
-	ReenrollmentCheck      string                      `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
-	PublishedRevision      int64                       `json:"published_revision" doc:"最近发布目标的修订号；未发布时为 0"`
-	PublishedDraft         *Draft                      `json:"published_draft" doc:"最近发布的非敏感配置目标；未发布时为 null，与当前草稿独立"`
-	SyncErrorMessage       string                      `json:"sync_error_message"`
-	LastError              string                      `json:"last_error"`
-	SyncState              string                      `json:"sync_state"`
-	BlockedReason          string                      `json:"blocked_reason,omitempty"`
-	ActiveTaskState        string                      `json:"active_task_state" doc:"当前未完成引擎任务的真实状态；没有活动任务时为空"`
-	SyncError              string                      `json:"sync_error"`
-	ObservedAt             string                      `json:"observed_at"`
-	ID                     string                      `json:"id"`
-	NodeID                 string                      `json:"node_id"`
-	Name                   string                      `json:"name"`
-	Version                string                      `json:"version"`
-	Ownership              string                      `json:"ownership"`
-	Status                 string                      `json:"status"`
-	RunIntent              string                      `json:"run_intent"`
-	DesiredRevision        int64                       `json:"desired_revision"`
-	ObservedRevision       int64                       `json:"observed_revision"`
-	ExternalConnectivity   string                      `json:"external_connectivity"`
-	Draft                  Draft                       `json:"draft"`
+	SingboxAdmissionCapable bool                        `json:"singbox_admission_capable,omitempty" doc:"本次节点能力支持不重启的配额暂停"`
+	QuotaSharedPaused       int                         `json:"quota_shared_paused,omitempty" doc:"节点已确认暂停的共享授权数"`
+	QuotaAdmissionState     string                      `json:"quota_admission_state,omitempty" enum:"pausing,blocked,resuming,checking,cleanup_pending,meter_pending,publication_required,error" doc:"在线配额保护的执行状态"`
+	QuotaAdmissionError     string                      `json:"quota_admission_error,omitempty" doc:"最近一次在线配额执行错误代码"`
+	QuotaPauses             map[string]string           `json:"quota_pauses,omitempty" doc:"按已发布服务 ID 标明配额暂停原因"`
+	QuotaPaused             bool                        `json:"quota_paused,omitempty" doc:"全部已启用的代理入口受限，不能直接启动"`
+	QuotaSyncPending        bool                        `json:"quota_sync_pending,omitempty" doc:"入口保护变更尚未应用"`
+	RecoverySlotFree        bool                        `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
+	SharedGrants            map[string]SharedGrantCount `json:"shared_grants,omitempty" doc:"按共享服务统计当前获配身份的确认、待核对数量"`
+	SharedUsersCapable      bool                        `json:"shared_users_capable"`
+	SingboxUsersCapable     bool                        `json:"singbox_users_capable"`
+	SingboxMetering         bool                        `json:"singbox_metering"`
+	SingboxMeteringDrained  bool                        `json:"singbox_metering_drained"`
+	RealmUDPCapable         bool                        `json:"realm_udp_capable"`
+	CertificateCapable      bool                        `json:"certificate_capable"`
+	SSInboundCapable        bool                        `json:"ss_inbound_capable"`
+	SSOutboundCapable       bool                        `json:"ss_outbound_capable"`
+	OutboundIPModeCapable   bool                        `json:"outbound_ip_mode_capable"`
+	Hysteria2Capable        bool                        `json:"hysteria2_capable"`
+	TUICCapable             bool                        `json:"tuic_capable"`
+	SOCKS5Capable           bool                        `json:"socks5_capable"`
+	HTTPCapable             bool                        `json:"http_capable"`
+	ReenrollmentCheck       string                      `json:"reenrollment_check" doc:"重新注册后的核对状态：pending、unsupported、failed 或 mismatch"`
+	PublishedRevision       int64                       `json:"published_revision" doc:"最近发布目标的修订号；未发布时为 0"`
+	PublishedDraft          *Draft                      `json:"published_draft" doc:"最近发布的非敏感配置目标；未发布时为 null，与当前草稿独立"`
+	SyncErrorMessage        string                      `json:"sync_error_message"`
+	LastError               string                      `json:"last_error"`
+	SyncState               string                      `json:"sync_state"`
+	BlockedReason           string                      `json:"blocked_reason,omitempty"`
+	ActiveTaskState         string                      `json:"active_task_state" doc:"当前未完成引擎任务的真实状态；没有活动任务时为空"`
+	SyncError               string                      `json:"sync_error"`
+	ObservedAt              string                      `json:"observed_at"`
+	ID                      string                      `json:"id"`
+	NodeID                  string                      `json:"node_id"`
+	Name                    string                      `json:"name"`
+	Version                 string                      `json:"version"`
+	Ownership               string                      `json:"ownership"`
+	Status                  string                      `json:"status"`
+	RunIntent               string                      `json:"run_intent"`
+	DesiredRevision         int64                       `json:"desired_revision"`
+	ObservedRevision        int64                       `json:"observed_revision"`
+	ExternalConnectivity    string                      `json:"external_connectivity"`
+	Draft                   Draft                       `json:"draft"`
 }
 
 func (e Engine) SupportsPlainProxyInbound(protocol string) bool {

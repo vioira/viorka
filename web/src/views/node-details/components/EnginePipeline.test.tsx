@@ -697,6 +697,32 @@ describe('发布差异', () => {
         </MemoryRouter>,
       );
     }
+    const live = {
+      ...baseEngine,
+      status: 'running',
+      published_draft: published,
+      singbox_admission_capable: true,
+      quota_admission_state: 'blocked' as const,
+      quota_shared_paused: 2,
+    };
+    expect(runtime(live)).toContain('运行中，已按用户阻断转发');
+    expect(runtime(live)).toContain('个共享授权');
+    expect(runtime(live)).toContain('停止引擎');
+    expect(runtime({ ...live, quota_admission_state: 'resuming' })).toContain('正在恢复用户转发');
+    expect(runtime({ ...live, quota_admission_state: 'cleanup_pending' })).toContain(
+      '已阻断，存量连接待清理',
+    );
+    expect(runtime({ ...live, quota_admission_state: 'meter_pending' })).toContain(
+      '已阻断，计量待核对',
+    );
+    expect(runtime({ ...live, quota_admission_state: 'publication_required' })).toContain(
+      '请在维护时段重新发布服务',
+    );
+    expect(runtime({ ...live, quota_admission_state: 'error' })).toContain('配额保护异常');
+    expect(engineRuntimeStatus({ ...live, quota_paused: true })).toBe('运行中，全部入口已暂停');
+    expect(engineRuntimeStatus({ ...live, quota_paused: true, status: 'stopped' })).toContain(
+      '进程异常停止',
+    );
     const html = runtime(paused);
     expect(html).toContain('全部入口因配额暂停');
     expect(html).toContain('保持停止');

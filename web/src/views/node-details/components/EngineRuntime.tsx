@@ -46,7 +46,12 @@ const pauseReasons: Record<string, string> = {
 function runtimeTone(engine: EngineRecord, online: boolean): BadgeTone {
   if (engine.last_error === 'engine_external') return 'warning';
   if (!online) return 'neutral';
-  if (engine.status === 'degraded' || engineStoppedUnexpectedly(engine)) return 'danger';
+  if (
+    engine.quota_admission_state === 'error' ||
+    engine.status === 'degraded' ||
+    engineStoppedUnexpectedly(engine)
+  )
+    return 'danger';
   if (hasQuotaPause(engine)) return 'warning';
   return engine.status === 'running' ? 'success' : 'neutral';
 }
@@ -62,6 +67,15 @@ function QuotaPauses({ engine, admin }: { engine: EngineRecord; admin: boolean }
   return (
     <div className="space-y-1 border-t border-border-subtle pt-2 text-(length:--text-sm) text-text-secondary wrap-anywhere">
       <ul aria-label="配额保护涉及的入口" className="space-y-1">
+        {Boolean(engine.quota_shared_paused) && (
+          <li>
+            已暂停{' '}
+            <span className="font-medium text-foreground tabular-nums">
+              {engine.quota_shared_paused}
+            </span>{' '}
+            个共享授权
+          </li>
+        )}
         {Array.from(groups, ([reason, names]) => (
           <li key={reason}>
             <span className="font-medium text-foreground">{names.join('、')}</span>{' '}
@@ -71,9 +85,19 @@ function QuotaPauses({ engine, admin }: { engine: EngineRecord; admin: boolean }
       </ul>
       <div className="flex flex-wrap gap-x-3 gap-y-1">
         <span>
-          {engine.run_intent === 'stopped'
-            ? '保护解除并同步后，仍需手动启动引擎。'
-            : '保护解除后，将按原运行设置恢复入口。'}
+          {engine.quota_admission_state === 'error'
+            ? engineSyncError(engine.quota_admission_error ?? 'engine_admission_unavailable')
+            : engine.quota_admission_state === 'publication_required'
+              ? '旧版本已移除入口。请在维护时段重新发布服务，发布可能中断现有连接。'
+              : engine.quota_admission_state === 'meter_pending'
+                ? '节点未能读取暂停时的流量，请检查计量健康。'
+                : engine.quota_admission_state === 'cleanup_pending'
+                  ? '节点将重试清理，请检查连接管理权限和计量健康。'
+                  : engine.run_intent === 'stopped'
+                    ? '保护解除并同步后，仍需手动启动引擎。'
+                    : engine.quota_admission_state === 'blocked'
+                      ? '额度恢复并经节点确认后，原凭据可继续使用。'
+                      : '保护解除后，将按原运行设置恢复入口。'}
         </span>
         {admin && (
           <Link

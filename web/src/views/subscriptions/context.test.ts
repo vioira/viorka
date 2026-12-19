@@ -150,6 +150,7 @@ describe('subscription service metadata helpers', () => {
     expect(unavailableReasonLabel('landing_listener_meter_stale')).toContain('计量已过期');
     expect(grantStatusBadge('pending', 'grant_meter_stale', '可导出').label).toBe('等待计量');
     expect(grantStatusBadge('unavailable', 'grant_suspended', '可导出').label).toBe('已暂停');
+    expect(grantStatusBadge('unavailable', 'listener_quota_paused').label).toBe('已暂停');
     expect(grantStatusBadge('pending', 'grant_pending', '可导出').label).toBe('待确认');
   });
 });

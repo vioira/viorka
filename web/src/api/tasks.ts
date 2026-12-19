@@ -16,6 +16,7 @@ export const taskOperations = [
   { value: 'engine.uninstall', label: '卸载引擎' },
   { value: 'engine.inspect', label: '检查引擎' },
   { value: 'engine.recover', label: '核对恢复引擎' },
+  { value: 'engine.singbox.admission', label: '同步配额暂停与恢复' },
   { value: 'engine.singbox.users', label: '同步共享授权' },
   { value: 'node.inspect', label: '检查节点' },
   { value: 'agent.update', label: '更新 Agent' },
