@@ -87,6 +87,22 @@ const render = (value: NodeRecord, admin = false) =>
   );
 
 describe('Agent health', () => {
+  it('only reports dedicated metering for a negotiated session and diagnoses missing permissions', () => {
+    const metering = {
+      ...health,
+      capabilities: ['engine.service.meter.v1'],
+      service_meter: 'permission_denied' as const,
+    };
+    expect(isAgentHealth(metering)).toBe(true);
+    expect(isAgentHealth({ ...metering, service_meter: 'raw error' })).toBe(false);
+    expect(isAgentHealth({ ...metering, capabilities: ['engine.service.activity.v1'] })).toBe(
+      false,
+    );
+    const html = render({ ...node, monitoring: { ...node.monitoring, agent_health: metering } });
+    expect(html).toContain('独享服务计量');
+    expect(html).toContain('NET_ADMIN');
+    expect(render(node)).toContain('未协商，请检查 Agent 版本和遥测设置');
+  });
   it('separates management, backoff and observed services', () => {
     const html = render(node);
     for (const label of [

@@ -13,7 +13,7 @@ type MeterHealth struct {
 	Kind      string     `json:"kind" enum:"subscription,relay"`
 	Required  bool       `json:"required"`
 	State     string     `json:"state" enum:"normal,waiting,expiring,expired,error"`
-	Reason    string     `json:"reason,omitempty" enum:"restore_pending,grant_failed,meter_disabled,counter_gap,invalid_sample,period_changed"`
+	Reason    string     `json:"reason,omitempty" enum:"restore_pending,grant_failed,meter_disabled,counter_gap,invalid_sample,period_changed,permission_denied,unsupported,table_error"`
 	SampledAt *time.Time `json:"sampled_at,omitempty"`
 	ExpiresAt *time.Time `json:"expires_at,omitempty"`
 	UsedBytes string     `json:"used_bytes"`

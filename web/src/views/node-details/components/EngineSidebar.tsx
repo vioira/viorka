@@ -1,5 +1,10 @@
 import type { EngineSummary } from '@/api/engines';
-import { engineNames, engineRuntimeStatus } from '@/api/engines';
+import {
+  engineNames,
+  engineRuntimeStatus,
+  engineStoppedUnexpectedly,
+  hasQuotaPause,
+} from '@/api/engines';
 import type { RelaySummary } from '@/api/relays';
 import { landingRole } from '@/api/relays';
 import { Badge } from '@/components/arc/badge/badge';
@@ -57,8 +62,11 @@ export default function EngineSidebar({
             engine && ['installed', 'running', 'stopped', 'degraded'].includes(engine.status);
           const isRunning =
             online && engine?.last_error !== 'engine_external' && engine?.status === 'running';
-          const isOwnershipConflict = engine?.last_error === 'engine_external';
-          const isDegraded = engine?.status === 'degraded';
+          const isDegraded =
+            engine && (engine.status === 'degraded' || engineStoppedUnexpectedly(engine));
+          const isWarning =
+            engine?.last_error === 'engine_external' ||
+            (engine && online && !isDegraded && hasQuotaPause(engine));
 
           const engineRelays =
             engine && relays
@@ -100,7 +108,7 @@ export default function EngineSidebar({
                 <div className="flex min-w-0 items-center gap-2">
                   <span
                     className={`size-2 shrink-0 rounded-full ${
-                      isOwnershipConflict
+                      isWarning
                         ? 'bg-warning'
                         : !isInstalled
                           ? 'bg-border-strong'
@@ -132,14 +140,14 @@ export default function EngineSidebar({
                 </span>
                 <span
                   className={
-                    isOwnershipConflict
-                      ? 'font-medium text-warning'
+                    isWarning
+                      ? 'font-medium text-(--status-warning-text)'
                       : !isInstalled
                         ? 'text-text-muted'
                         : isRunning
-                          ? 'font-medium text-success'
+                          ? 'font-medium text-(--status-positive-text)'
                           : isDegraded
-                            ? 'font-medium text-danger'
+                            ? 'font-medium text-(--status-negative-text)'
                             : 'text-text-muted'
                   }
                 >

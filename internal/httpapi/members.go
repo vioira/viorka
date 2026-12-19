@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/settings"
 	"github.com/vioira/viorka/internal/subscription"
 )
@@ -40,6 +41,26 @@ type memberWorkbenchRepository interface {
 }
 
 func memberProblem(w http.ResponseWriter, err error) {
+	var meter monitoring.ServiceMeterError
+	if errors.As(err, &meter) {
+		message := map[monitoring.ServiceMeterError]string{
+			monitoring.MeterOffline: "节点离线，无法验证流量计量。请等 Agent 上线后重试。",
+			monitoring.MeterLegacy:  "节点未协商服务流量计量。请升级 Agent 并启用遥测后重试。",
+			monitoring.MeterTimeout: "服务计量超时，请检查节点连接和系统时间后重试。",
+			monitoring.MeterChanged: "服务归属、修订或计数已变化，请刷新并确认配置已应用后重试。",
+			"permission_denied":     "Agent 无权读取服务流量。请检查节点的 nftables 权限，容器需具备 NET_ADMIN（CAP_NET_ADMIN）。",
+			"unsupported":           "节点内核不支持服务计量，请检查 nf_tables 和计数器支持。",
+			"table_error":           "服务计量表异常，请检查节点的 nftables 计数表和 Agent 日志。",
+			"waiting":               "正在等待首次计量，请确认服务已应用并在计量健康中检查读数。",
+			"busy":                  "节点计量繁忙，请稍后重试。",
+		}[meter]
+		if message == "" {
+			meter = monitoring.MeterLegacy
+			message = "无法核实服务流量，请检查节点计量健康后重试。"
+		}
+		fail(w, 409, "service_meter_"+string(meter), message)
+		return
+	}
 	if errors.Is(err, subscription.ErrDedicatedServiceAssigned) {
 		fail(w, 409, "member_conflict", "此代理服务使用服务级凭据，已分配给另一位订阅用户。如需共用入口，请新建服务并勾选「使用个人凭据共享入口」。")
 		return

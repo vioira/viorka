@@ -144,6 +144,10 @@ describe('subscription service metadata helpers', () => {
   });
 
   it('distinguishes meter, pause, and node confirmation states', () => {
+    expect(grantStatusBadge('pending', 'listener_meter_waiting').label).toBe('等待首次计量');
+    expect(grantStatusBadge('unavailable', 'listener_meter_stale').label).toBe('计量已过期');
+    expect(unavailableReasonLabel('listener_meter_waiting')).toContain('本次分配');
+    expect(unavailableReasonLabel('landing_listener_meter_stale')).toContain('计量已过期');
     expect(grantStatusBadge('pending', 'grant_meter_stale', '可导出').label).toBe('等待计量');
     expect(grantStatusBadge('unavailable', 'grant_suspended', '可导出').label).toBe('已暂停');
     expect(grantStatusBadge('pending', 'grant_pending', '可导出').label).toBe('待确认');

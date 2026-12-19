@@ -15,12 +15,14 @@ import (
 	"time"
 
 	"github.com/vioira/viorka/internal/agentupdate"
+	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/migrations"
 	_ "modernc.org/sqlite"
 )
 
 type Store struct {
+	serviceMeters            monitoring.ServiceMeterReader
 	overviewDrafts           draftProjectionCache[overviewDraftStats]
 	serviceCounts            serviceCountsCache
 	subscriptionRenders      subscriptionRenderCache

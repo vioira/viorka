@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import { type AgentHealthSnapshot, serviceMeterLabels } from '@/api/agent-health';
 import { getMeterHealth, type MeterHealthItem, type MeterHealthPage } from '@/api/meter-health';
 import { listTasks } from '@/api/tasks';
 import { Badge } from '@/components/arc/badge/badge';
@@ -31,6 +32,9 @@ const reasons = {
   counter_gap: '计数器不连续，部分用量未知',
   invalid_sample: '读数时间异常，请核对节点时钟',
   period_changed: '账期已切换，等待新基线',
+  permission_denied: serviceMeterLabels.permission_denied,
+  unsupported: serviceMeterLabels.unsupported,
+  table_error: serviceMeterLabels.table_error,
 } as const;
 
 type Snapshot = MeterHealthPage & { receivedAt: number };
@@ -63,7 +67,13 @@ function MeterReading({ item, snapshot }: { item: MeterHealthItem; snapshot?: Sn
   );
 }
 
-function BillingMeters({ nodeID, fullSampledAt }: { nodeID: string; fullSampledAt?: string }) {
+type MeterHealthProps = {
+  nodeID: string;
+  fullSampledAt?: string;
+  serviceMeter?: AgentHealthSnapshot['service_meter'];
+};
+
+function BillingMeters({ nodeID, fullSampledAt, serviceMeter }: MeterHealthProps) {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const { connected, enabled } = useRealtimeConnection();
   const live = connected && enabled;
@@ -95,12 +105,16 @@ function BillingMeters({ nodeID, fullSampledAt }: { nodeID: string; fullSampledA
   });
   const { refresh } = meters;
 
-  const lastSample = useRef(fullSampledAt);
+  const lastSample = useRef({ fullSampledAt, serviceMeter });
   useEffect(() => {
-    if (lastSample.current === fullSampledAt) return;
-    lastSample.current = fullSampledAt;
-    if (fullSampledAt && live) void refresh();
-  }, [fullSampledAt, refresh, live]);
+    if (
+      lastSample.current.fullSampledAt === fullSampledAt &&
+      lastSample.current.serviceMeter === serviceMeter
+    )
+      return;
+    lastSample.current = { fullSampledAt, serviceMeter };
+    if (live) void refresh();
+  }, [fullSampledAt, serviceMeter, refresh, live]);
   // Read once at the next actual warning or expiry boundary. No periodic
   // requests, and no synthetic status changes when the stream is offline.
   useEffect(() => {
@@ -123,6 +137,11 @@ function BillingMeters({ nodeID, fullSampledAt }: { nodeID: string; fullSampledA
           <p className="v-card-description">
             同一账期内读数有效 10 分钟，提前 2 分钟预警。用量按用户和额度类型汇总。
           </p>
+          {serviceMeter && (
+            <p className="text-(length:--text-sm) text-text-secondary wrap-anywhere">
+              独享服务计量 {serviceMeterLabels[serviceMeter]}
+            </p>
+          )}
         </div>
         <Button
           size="sm"
@@ -148,10 +167,10 @@ function BillingMeters({ nodeID, fullSampledAt }: { nodeID: string; fullSampledA
               即将过期 {snapshot.expiring} 项
             </Badge>
           )}
-          {snapshot.expired > 0 && (
+          {(snapshot.expired > 0 || snapshot.affected_users > 0) && (
             <span>
-              已过期 {snapshot.expired} 项，影响 {snapshot.affected_users} 名用户和{' '}
-              {snapshot.affected_lines} 条线路
+              {snapshot.expired > 0 && `已过期 ${snapshot.expired} 项，`}计量保护影响{' '}
+              {snapshot.affected_users} 名用户和 {snapshot.affected_lines} 条线路
             </span>
           )}
         </div>
@@ -338,13 +357,7 @@ function CalibrationHistory({ nodeID }: { nodeID: string }) {
   );
 }
 
-export default function MeterHealth({
-  nodeID,
-  fullSampledAt,
-}: {
-  nodeID: string;
-  fullSampledAt?: string;
-}) {
+export default function MeterHealth(props: MeterHealthProps) {
   const { hash } = useLocation();
   useEffect(() => {
     if (hash !== '#meter-health' && hash !== '#calibration-history') return;
@@ -354,8 +367,8 @@ export default function MeterHealth({
   }, [hash]);
   return (
     <>
-      <BillingMeters nodeID={nodeID} fullSampledAt={fullSampledAt} />
-      <CalibrationHistory nodeID={nodeID} />
+      <BillingMeters {...props} />
+      <CalibrationHistory nodeID={props.nodeID} />
     </>
   );
 }

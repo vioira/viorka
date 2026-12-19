@@ -60,5 +60,20 @@ it('rejects malformed states, counters and dates', () => {
     const items = [{ ...page.items[0], ...override }] as MeterHealthPage['items'];
     expect(() => parseMeterHealth({ ...page, items })).toThrow('计量状态响应无效');
   }
-  expect(() => parseMeterHealth({ ...page, affected_users: 1 })).toThrow('计量状态响应无效');
+  expect(() => parseMeterHealth({ ...page, affected_users: 3 })).toThrow('计量状态响应无效');
+});
+
+it('counts users without an initial reading, even before any samples expire', () => {
+  for (const reason of ['permission_denied', 'unsupported', 'table_error'] as const) {
+    const error = { ...page.items[1], required: true, state: 'error' as const, reason };
+    const result = parseMeterHealth({
+      ...page,
+      items: [page.items[0], error],
+      affected_users: 1,
+      affected_lines: 2,
+    });
+    expect(result.expired).toBe(0);
+    expect(result.items[1].reason).toBe(reason);
+    expect(result.items[1].sampled_at).toBeUndefined();
+  }
 });

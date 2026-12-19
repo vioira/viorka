@@ -69,11 +69,20 @@ export type TelemetryDiagnostics = Record<(typeof counters)[number], number> &
     send_error?: keyof typeof diagnosticErrors;
   };
 
+export const serviceMeterLabels = {
+  ready: '可读取服务流量',
+  waiting: '等待首次计量',
+  permission_denied: '无权读取计数器，请检查 nftables 权限和容器的 NET_ADMIN 能力',
+  unsupported: '内核不支持服务计量，请检查 nf_tables 和计数器支持',
+  table_error: '服务计量表异常，请检查 nftables 计数表和 Agent 日志',
+} as const;
+
 export type AgentHealthSnapshot = {
   connected_at?: string;
   heartbeat_at?: string;
   diagnostics_enabled: boolean;
   capabilities?: string[];
+  service_meter?: keyof typeof serviceMeterLabels;
   diagnostics?: TelemetryDiagnostics;
 };
 
@@ -89,6 +98,10 @@ export function isAgentHealth(value: unknown): value is AgentHealthSnapshot {
       (!Array.isArray(h.capabilities) ||
         h.capabilities.length > 48 ||
         h.capabilities.some((v) => typeof v !== 'string'))) ||
+    (h.service_meter !== undefined &&
+      (typeof h.service_meter !== 'string' ||
+        !Object.hasOwn(serviceMeterLabels, h.service_meter) ||
+        !h.capabilities?.includes('engine.service.meter.v1'))) ||
     (!h.connected_at && (h.heartbeat_at || h.diagnostics_enabled || h.capabilities))
   )
     return false;

@@ -16,6 +16,7 @@ type Point struct {
 	TX     *float64  `json:"tx,omitempty"`
 }
 type AgentHealth struct {
+	ServiceMeter       string                   `json:"service_meter,omitempty"`
 	ConnectedAt        *time.Time               `json:"connected_at,omitempty"`
 	HeartbeatAt        *time.Time               `json:"heartbeat_at,omitempty"`
 	DiagnosticsEnabled bool                     `json:"diagnostics_enabled"`

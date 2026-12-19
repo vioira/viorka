@@ -72,6 +72,7 @@ func (s *Store) nodeMeterHealth(ctx context.Context, actor, node string, limit, 
 	if !exists {
 		return out, auth.ErrNotFound
 	}
+	issue := s.serviceMeterIssue(node)
 	rows, err := tx.QueryContext(ctx, meterHealthQuery, node)
 	if err != nil {
 		return out, err
@@ -101,8 +102,15 @@ func (s *Store) nodeMeterHealth(ctx context.Context, actor, node string, limit, 
 		item.UsedBytes = strconv.FormatInt(used, 10)
 		item.Required = capBytes > 0 || shared && item.Engine == "sing-box"
 		change := classifyMeter(&item, sample, day, clock)
+		missing := !shared && quotaMeterReason(item.Required, sample, day, clock) != ""
+		if missing && issue != "" {
+			item.Reason = issue
+			if item.State == "waiting" {
+				item.State = "error"
+			}
+		}
 		key := binding{line{item.EngineID, item.ServiceID}, item.UserID}
-		if item.State == "expired" && item.Required && !disabled && quotaStatus(capBytes, used, expiry, clock) == "active" {
+		if (item.State == "expired" || missing) && item.Required && !disabled && quotaStatus(capBytes, used, expiry, clock) == "active" {
 			users[item.UserID] = true
 			lines[key.line] = true
 			if entry.service != "" {

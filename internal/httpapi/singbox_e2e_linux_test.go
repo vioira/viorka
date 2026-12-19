@@ -198,13 +198,26 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	if _, ready := singboxE2ESubscription(t, f, alice.FormatURLs[subscription.Generic]); ready {
 		t.Fatal("subscriptions exported before the matching batch observation")
 	}
-	var clients [2]subscription.ClientNode
+	// Wait on the Panel's view. Polling both public links every 100 ms
+	// exhausts their shared source IP budget before a lost reply recovers.
+	exportable := func(id string) bool {
+		member, err := f.store.MemberDetail(ctx, "user", id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return member.Subscription != nil && len(member.Subscription.Services) == 1 && member.Subscription.Services[0].Status == "available"
+	}
 	await("observed batch and both subscriptions", func() bool {
-		var first, second bool
-		clients[0], first = singboxE2ESubscription(t, f, alice.FormatURLs[subscription.Generic])
-		clients[1], second = singboxE2ESubscription(t, f, bob.FormatURLs[subscription.Generic])
-		return first && second
+		return exportable(alice.Member.ID) && exportable(bob.Member.ID)
 	})
+	var clients [2]subscription.ClientNode
+	for i, member := range []subscription.MemberOnboardResponse{alice, bob} {
+		var ready bool
+		clients[i], ready = singboxE2ESubscription(t, f, member.FormatURLs[subscription.Generic])
+		if !ready {
+			t.Fatal("observed shared grant was not exported")
+		}
+	}
 	if singboxE2ERestarts(t)-before != 1 || clients[0].Username == clients[1].Username || clients[0].Password == clients[1].Password {
 		t.Fatal("initial batch restarted more than once or shared personal credentials")
 	}
@@ -278,9 +291,11 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 		var generation string
 		var gap bool
 		err := controlDB.QueryRowContext(ctx, `SELECT generation,gap FROM singbox_grant_meters WHERE user_id=? AND active=1`, bob.Member.ID).Scan(&generation, &gap)
-		_, ready := singboxE2ESubscription(t, f, bob.FormatURLs[subscription.Generic])
-		return err == nil && generation != oldGeneration && gap && ready
+		return err == nil && generation != oldGeneration && gap && exportable(bob.Member.ID)
 	})
+	if _, ready := singboxE2ESubscription(t, f, bob.FormatURLs[subscription.Generic]); !ready {
+		t.Fatal("cold-start generation did not restore subscription export")
+	}
 	if singboxE2ERestarts(t) != before {
 		t.Fatal("confirming a cold-start generation restarted sing-box")
 	}
@@ -306,7 +321,7 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	t.Log("the last grant drained before the opt-out removed the dedicated ruleset")
 }
 
-func seedSingboxE2E(t *testing.T, binary, id string) {
+func seedInstalledSingbox(t *testing.T, binary, id, version string) {
 	t.Helper()
 	const parent = "/var/lib/viorka-engines"
 	if err := os.Mkdir(parent, 0700); err != nil {
@@ -327,10 +342,23 @@ func seedSingboxE2E(t *testing.T, binary, id string) {
 		ID        string           `json:"engine_id"`
 		Installed bool             `json:"installed"`
 		Command   v1.EngineCommand `json:"command"`
-	}{id, true, v1.EngineCommand{Name: "sing-box", Version: v1.EngineMinimumVersion("sing-box"), Revision: 1, RunIntent: "running", Services: []*v1.EngineService{}}})
+	}{id, true, v1.EngineCommand{Name: "sing-box", Version: version, Revision: 1, RunIntent: "running", Services: []*v1.EngineService{}}})
 	if err := os.WriteFile(filepath.Join(dir, "state.json"), state, 0600); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func seedSingboxE2E(t *testing.T, binary, id string) {
+	t.Helper()
+	seedInstalledSingbox(t, binary, id, v1.EngineMinimumVersion("sing-box"))
+	// The Agent distinguishes container-native supervision from systemd
+	// inside Docker by this socket. The isolated systemctl fixture
+	// handles all service operations, including fault injection.
+	manager, err := net.Listen("unix", "/run/systemd/private")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = manager.Close() })
 	unit := []byte(`# Managed exclusively by Viorka Agent
 [Unit]
 Description=Viorka managed sing-box
@@ -420,6 +448,11 @@ func freeSingboxE2EPort(t *testing.T) int {
 
 func startSingboxE2EEcho(t *testing.T) string {
 	t.Helper()
+	return startSingboxE2EEchoWithTimeout(t, time.Second)
+}
+
+func startSingboxE2EEchoWithTimeout(t *testing.T, timeout time.Duration) string {
+	t.Helper()
 	l, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -431,7 +464,7 @@ func startSingboxE2EEcho(t *testing.T) string {
 			if err != nil {
 				return
 			}
-			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			_ = conn.SetDeadline(time.Now().Add(timeout))
 			_, _ = io.Copy(conn, conn)
 			conn.Close()
 		}
@@ -450,6 +483,14 @@ func singboxE2ESubscription(t *testing.T, f *fixture, url string) (subscription.
 	}
 	status, body := res.StatusCode, read(res)
 	if status != http.StatusOK {
+		var problem struct {
+			Code string `json:"code"`
+		}
+		if json.Unmarshal([]byte(body), &problem) != nil ||
+			!(status == http.StatusConflict && problem.Code == "subscription_no_services" ||
+				status == http.StatusForbidden && problem.Code == "subscription_forbidden") {
+			t.Fatalf("unexpected subscription download failure (HTTP %d)", status)
+		}
 		return subscription.ClientNode{}, false
 	}
 	link, err := base64.StdEncoding.DecodeString(strings.TrimSpace(body))
@@ -464,6 +505,10 @@ func singboxE2ESubscription(t *testing.T, f *fixture, url string) (subscription.
 }
 
 func singboxE2EProxy(ctx context.Context, node subscription.ClientNode, target string) error {
+	return singboxE2ETunnel(ctx, node, target, singboxE2ERoundTrip)
+}
+
+func singboxE2ETunnel(ctx context.Context, node subscription.ClientNode, target string, test func(net.Conn) error) error {
 	ctx, cancel := context.WithTimeout(ctx, time.Second)
 	defer cancel()
 	dialer := net.Dialer{Timeout: 400 * time.Millisecond}
@@ -504,12 +549,16 @@ func singboxE2EProxy(ctx context.Context, node subscription.ClientNode, target s
 	if _, err := io.CopyN(io.Discard, c, 6); err != nil {
 		return err
 	}
+	return test(c)
+}
+
+func singboxE2ERoundTrip(c net.Conn) error {
 	payload := bytes.Repeat([]byte("abcdefgh"), 128)
-	if _, err = c.Write(payload); err != nil {
+	if _, err := c.Write(payload); err != nil {
 		return err
 	}
 	echo := make([]byte, len(payload))
-	if _, err = io.ReadFull(c, echo); err != nil {
+	if _, err := io.ReadFull(c, echo); err != nil {
 		return err
 	}
 	if !bytes.Equal(payload, echo) {

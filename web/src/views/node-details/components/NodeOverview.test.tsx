@@ -181,6 +181,24 @@ function renderOverview(
 }
 
 describe('NodeOverview view', () => {
+  it('excludes paused listeners and does not guess the count during a mask change', () => {
+    const data = {
+      history: undefined,
+      engines: [{ ...sampleEngines[0], quota_pauses: { svc: 'exhausted' } }],
+      forbidden: false,
+      loading: false,
+      refresh: vi.fn(),
+    };
+    const partial = renderOverview({}, data);
+    expect(partial).toContain('运行中，部分入口因配额暂停');
+    expect(partial).toContain('3 运行服务');
+    const pending = renderOverview(
+      {},
+      { ...data, engines: [{ ...data.engines[0], quota_sync_pending: true }] },
+    );
+    expect(pending).toContain('配额保护待同步');
+    expect(pending).not.toContain('3 运行服务');
+  });
   it('renders identity copyable endpoints, 4 resource cards, live network stats, interactive engines, billing urgency, and node profile', () => {
     const html = renderOverview();
 

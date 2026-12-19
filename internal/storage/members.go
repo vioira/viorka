@@ -9,39 +9,35 @@ import (
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/subscription"
 )
 
 func (s *Store) UpdateMemberAllocation(ctx context.Context, actor, id string, input auth.MemberEdit) (auth.MemberAllocation, error) {
 	var out auth.MemberAllocation
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
-		return out, err
-	}
-	result, err := tx.ExecContext(ctx, `UPDATE users SET allocation_version=allocation_version+1 WHERE id=? AND role='member' AND disabled=0 AND allocation_version=?`, id, input.Version)
-	if err != nil {
-		return out, err
-	}
-	if n, err := result.RowsAffected(); err != nil {
-		return out, err
-	} else if n != 1 {
-		return out, auth.ErrConflict
-	}
-	if err = s.setMemberAllocationTx(ctx, tx, id, input.AllocationInput); err != nil {
-		return out, err
-	}
-	if err = audit(ctx, tx, actor, "member.allocate", "user", id); err != nil {
-		return out, err
-	}
-	out, err = s.memberAllocationTx(ctx, tx, id, "")
-	if err != nil {
-		return out, err
-	}
-	return out, tx.Commit()
+	err := s.editMeteredMember(ctx, actor, id, func(tx *sql.Tx) error {
+		result, err := tx.ExecContext(ctx, `UPDATE users SET allocation_version=allocation_version+1 WHERE id=? AND role='member' AND disabled=0 AND allocation_version=?`, id, input.Version)
+		if err != nil {
+			return err
+		}
+		if n, err := result.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return auth.ErrConflict
+		}
+		if err = s.setMemberAllocationTx(ctx, tx, id, input.AllocationInput); err != nil {
+			return err
+		}
+		if err = audit(ctx, tx, actor, "member.allocate", "user", id); err != nil {
+			return err
+		}
+		return nil
+	}, func(tx *sql.Tx) error {
+		var err error
+		out, err = s.memberAllocationTx(ctx, tx, id, "")
+		return err
+	}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return out, err
 }
 
 func (s *Store) MemberPortal(ctx context.Context, token string) (auth.MemberPortal, error) {
@@ -323,16 +319,11 @@ func checkMemberDownload(ctx context.Context, tx *sql.Tx, id string) error {
 // Apply account restrictions only to member-facing views. Candidate selection
 // must still be possible while a subscription is paused.
 func applyMemberServiceLimits(v *subscription.ServiceView, disabled, revoked bool, quota auth.MemberQuota) {
-	if v.Status != "available" && v.Reason != grantSuspended && v.Reason != "listener_disabled" {
+	if v.Status != "available" && v.Reason != grantSuspended && v.Reason != "listener_disabled" && v.Reason != "listener_meter_waiting" && v.Reason != "listener_meter_stale" {
 		return
 	}
 	if reason := memberExportRestriction(disabled, revoked, quota); reason != "" {
 		v.Status, v.Reason = "unavailable", reason
-	} else if v.Reason == "listener_disabled" && !v.SharedUsers && quota.LimitBytes > 0 {
-		clock := time.Now().UTC()
-		if v.MeterSampledAt < max(quotaPeriodStart(clock, quota.ResetDay), at(clock.Add(-quotaMeterMaxAge))) {
-			v.Reason = "listener_meter_stale"
-		}
 	}
 }
 

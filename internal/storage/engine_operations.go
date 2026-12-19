@@ -339,6 +339,12 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		}
 	}
 	if a.Operation == "engine.start" {
+		if err = s.engineQuotaState(ctx, tx, &e); err != nil {
+			return scheduler.Task{}, err
+		}
+		if e.QuotaPaused {
+			return scheduler.Task{}, proxy.ErrQuotaPaused
+		}
 		cmd.RunIntent = "running"
 	}
 	if a.Operation == "engine.stop" {

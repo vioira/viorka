@@ -38,6 +38,7 @@ type Repository interface {
 	Reply(context.Context, string, string, v1.TaskReply) error
 }
 type Gateway struct {
+	meters                map[string]*meterSession
 	health                map[string]monitoring.AgentHealth
 	probes                map[string]*probeSession
 	telemetryStatus       map[string]telemetryStatus
@@ -66,6 +67,7 @@ func New(repo Repository, a *auth.Agents) *Gateway {
 	}
 	g := &Gateway{probes: map[string]*probeSession{}, telemetryStatus: map[string]telemetryStatus{}, demandWake: map[string]chan struct{}{}, telemetryNodes: map[string]bool{}, events: events, repo: repo, auth: a, connections: map[string]context.CancelFunc{}, settingsWake: map[string]chan struct{}{}, singboxMeteringChecks: map[string]*singboxMeteringCheck{}, forgetOnDisconnect: map[string]bool{}}
 	g.health = make(map[string]monitoring.AgentHealth)
+	g.meters = make(map[string]*meterSession)
 	g.demands = monitoring.NewDemands(g.notifyDemand)
 	return g
 }
@@ -198,6 +200,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		gate.Lock()
 		g.mu.Lock()
 		delete(g.probes, node)
+		delete(g.meters, node)
 		delete(g.connections, node)
 		delete(g.settingsWake, node)
 		delete(g.demandWake, node)
@@ -366,6 +369,8 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	ack.CertificateManagement = canDispatchCertificates && v1.SupportsCertificateManagement(h)
 	ack.RealityProbe = slices.Contains(h.Capabilities, v1.RealityProbeCapability)
 	telemetryEnabled := g.telemetry != nil && slices.Contains(h.Capabilities, v1.TelemetryCapability) && slices.Contains(h.Capabilities, v1.TelemetryWebSocketCapability)
+	ack.ServiceMeter = telemetryEnabled && h.OS == "linux" && slices.Contains(h.Capabilities, v1.EngineCapability) &&
+		slices.Contains(h.Capabilities, v1.EngineServiceActivityCapability) && slices.Contains(h.Capabilities, v1.EngineServiceMeterCapability)
 	ack.CalibrationErrors = slices.Contains(h.Capabilities, v1.CalibrationErrorsCapability)
 	ack.Diagnostics = telemetryEnabled && slices.Contains(h.Capabilities, v1.DiagnosticsCapability)
 	helloReply := v1.Message("system.hello_ack", node, auth.Random(), ack)
@@ -374,6 +379,15 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	}
 	online = true
 	health := sessionHealth(h, ack, time.Now())
+	var meterRequests <-chan meterCall
+	var meters *meterSession
+	if ack.ServiceMeter {
+		meters = &meterSession{requests: make(chan meterCall, 1), done: ctx.Done()}
+		meterRequests = meters.requests
+		g.mu.Lock()
+		g.meters[node] = meters
+		g.mu.Unlock()
+	}
 	g.publishHealth(node, health)
 	var probeRequests <-chan probeCall
 	var windowProbes probeWindow
@@ -453,6 +467,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 		select {
 		case <-ctx.Done():
 			return
+		case call := <-meterRequests:
+			if err = meters.dispatch(call, node, telemetry.applied, send); err != nil {
+				return
+			}
 		case call := <-probeRequests:
 			if err = windowProbes.dispatch(call, node, send); err != nil {
 				return
@@ -511,6 +529,21 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				return
 			}
 			switch e.Type {
+			case "engine.service_meter_result":
+				if !ack.ServiceMeter || !telemetry.applied {
+					return
+				}
+				if current, _, err := g.auth.Authenticate(ctx, token); err != nil || current != node || ctx.Err() != nil {
+					return
+				}
+				status, valid := meters.receive(e)
+				if !valid {
+					return
+				}
+				if status != "" && health.ServiceMeter != status {
+					health.ServiceMeter = status
+					g.publishHealth(node, health)
+				}
 			case "engine.reality_probe_result":
 				if !ack.RealityProbe || !windowProbes.receive(e) {
 					return
@@ -581,10 +614,16 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				}
 			case "node.heartbeat":
 				var h v1.Heartbeat
-				if v1.Decode(e.Payload, &h) != nil {
+				if v1.Decode(e.Payload, &h) != nil || (ack.ServiceMeter || h.Diagnostics != nil) && v1.ValidateTelemetryJSON(e.Payload, "Heartbeat", false) != nil {
 					return
 				}
-				if h.Diagnostics != nil && (!ack.Diagnostics || !telemetry.applied || v1.ValidateTelemetryJSON(e.Payload, "Heartbeat", false) != nil) {
+				if h.ServiceMeter != "" {
+					if !ack.ServiceMeter || !telemetry.applied {
+						return
+					}
+					health.ServiceMeter = h.ServiceMeter
+				}
+				if h.Diagnostics != nil && (!ack.Diagnostics || !telemetry.applied) {
 					return
 				}
 				if h.CPUCores != nil {

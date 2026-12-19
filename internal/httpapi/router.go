@@ -581,6 +581,8 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "protocol_preset_unsupported", "此协议预设暂不支持节点引用，请选择 TCP + REALITY、其他站点、Chrome 指纹及自动 Short ID")
 	case errors.Is(err, proxy.ErrForbidden):
 		fail(w, 403, "engine_forbidden", "没有此节点的引擎权限，请联系管理员授权")
+	case errors.Is(err, proxy.ErrQuotaPaused):
+		fail(w, 409, "engine_quota_paused", "全部入口因配额保护暂停，请检查用户限额和节点计量健康。保护解除并同步后可恢复运行。")
 	case errors.Is(err, proxy.ErrConfigSharedUsers):
 		fail(w, 409, "engine_config_shared_users", "此引擎的运行配置包含个人凭据，请使用「刷新引擎状态」检查运行情况。")
 	case errors.Is(err, proxy.ErrUnknownGeoCode):

@@ -1,0 +1,21 @@
+{
+  "version": "1.0",
+  "message_id": "sample-1",
+  "type": "engine.service_meter_result",
+  "node_id": "node-test",
+  "sent_at": "2026-12-19T00:00:00Z",
+  "payload": {
+    "status": "ready",
+    "sampled_at": "2026-12-19T00:00:00Z",
+    "samples": [
+      {
+        "engine_id": "eng-test",
+        "service_id": "listener",
+        "revision": 7,
+        "bytes": 0,
+        "counter_epoch": "0123456789abcdef0123456789abcdef"
+      }
+    ]
+  },
+  "correlation_id": "read-1"
+}

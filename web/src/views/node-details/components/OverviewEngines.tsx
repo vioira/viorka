@@ -1,5 +1,11 @@
 import { ArrowRight, ChevronRight } from 'lucide-react';
-import { type EngineSummary, engineNames, engineRuntimeStatus } from '@/api/engines';
+import {
+  type EngineSummary,
+  engineNames,
+  engineRuntimeStatus,
+  engineStoppedUnexpectedly,
+  hasQuotaPause,
+} from '@/api/engines';
 import type { NodeRecord } from '@/api/nodes';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -33,6 +39,7 @@ function buildEngineRows(
       engine &&
         online &&
         !engine.reenrollment_check &&
+        !engine.quota_sync_pending &&
         engine.ownership === 'managed' &&
         engine.last_error !== 'engine_external' &&
         engine.observed_revision === engine.published_revision,
@@ -45,7 +52,10 @@ function buildEngineRows(
           : engine.status === 'stopped'
             ? 0
             : engine.status === 'running'
-              ? engine.published_enabled_services
+              ? Math.max(
+                  0,
+                  engine.published_enabled_services - Object.keys(engine.quota_pauses ?? {}).length,
+                )
               : null;
 
     if (count !== null && installed) {
@@ -57,11 +67,14 @@ function buildEngineRows(
     const isDanger =
       online &&
       !isExternalError &&
-      (engine?.status === 'degraded' || engine?.reenrollment_check === 'failed');
+      (engine?.status === 'degraded' ||
+        engine?.reenrollment_check === 'failed' ||
+        (engine && engineStoppedUnexpectedly(engine)));
     const isWarning =
       isExternalError ||
       (online &&
-        (engine?.sync_state === 'syncing' ||
+        ((engine && hasQuotaPause(engine)) ||
+          engine?.sync_state === 'syncing' ||
           Boolean(engine?.reenrollment_check && engine.reenrollment_check !== 'failed')));
     const isRunning = online && !isWarning && !isDanger && engine?.status === 'running';
 

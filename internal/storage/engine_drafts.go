@@ -93,17 +93,22 @@ func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	return e, err
 }
 func (s *Store) Engines(ctx context.Context, actor, node string) ([]proxy.Engine, error) {
-	if err := engineAccess(ctx, s.db, actor, node, false); err != nil {
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	if err := engineAccess(ctx, tx, actor, node, false); err != nil {
 		return nil, err
 	}
 	var exists bool
-	if err := s.db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?)`, node).Scan(&exists); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE id=?)`, node).Scan(&exists); err != nil {
 		return nil, err
 	}
 	if !exists {
 		return nil, auth.ErrNotFound
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.node_id=? ORDER BY e.name LIMIT 3`, node)
+	rows, err := tx.QueryContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.node_id=? ORDER BY e.name LIMIT 3`, node)
 	if err != nil {
 		return nil, err
 	}
@@ -122,38 +127,46 @@ func (s *Store) Engines(ctx context.Context, actor, node string) ([]proxy.Engine
 		return nil, err
 	}
 	for i := range items {
-		if err = s.readEngineDetails(ctx, &items[i]); err != nil {
+		if err = s.readEngineDetails(ctx, tx, &items[i]); err != nil {
 			return nil, err
 		}
 	}
-	return items, nil
+	return items, tx.Commit()
 }
 func (s *Store) Engine(ctx context.Context, actor, id string) (proxy.Engine, error) {
-	e, err := scanEngine(s.db.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, id))
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
+		return proxy.Engine{}, err
+	}
+	defer tx.Rollback()
+	e, err := scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, id))
 	if err != nil {
 		return e, err
 	}
-	if err = engineAccess(ctx, s.db, actor, e.NodeID, false); err != nil {
+	if err = engineAccess(ctx, tx, actor, e.NodeID, false); err != nil {
 		return proxy.Engine{}, err
 	}
-	if err = s.readEngineDetails(ctx, &e); err != nil {
+	if err = s.readEngineDetails(ctx, tx, &e); err != nil {
 		return proxy.Engine{}, err
 	}
-	return e, nil
+	return e, tx.Commit()
 }
-func (s *Store) readEngineDetails(ctx context.Context, engine *proxy.Engine) error {
-	if err := resolveDraftReferences(ctx, s.db, &engine.Draft); err != nil {
+func (s *Store) readEngineDetails(ctx context.Context, tx *sql.Tx, engine *proxy.Engine) error {
+	if err := resolveDraftReferences(ctx, tx, &engine.Draft); err != nil {
+		return err
+	}
+	if err := s.engineQuotaState(ctx, tx, engine); err != nil {
 		return err
 	}
 	if engine.Name != "xray" && !engine.SingboxMetering {
 		return nil
 	}
 	if engine.Name == "sing-box" && engine.SingboxMetering {
-		return s.readSingboxGrantDetails(ctx, engine)
+		return s.readSingboxGrantDetails(ctx, tx, engine)
 	}
 	// Count only identities attached to a personal subscription. A quota
 	// suspension confirmed by the node is neither an active nor a pending grant.
-	rows, err := s.db.QueryContext(ctx, `SELECT svc.service_id,
+	rows, err := tx.QueryContext(ctx, `SELECT svc.service_id,
  count(CASE WHEN g.desired_present=1 AND g.observed_present=1 AND g.observed_version=g.version AND g.observed_revision=? AND g.restore_pending=0 AND g.last_error='' THEN 1 END),
  count(CASE WHEN g.id IS NOT NULL AND (g.version!=g.observed_version OR g.desired_present!=g.observed_present OR g.observed_revision!=? OR g.restore_pending=1 OR g.last_error!='') THEN 1 END)
  FROM shared_user_services svc LEFT JOIN shared_user_grants g ON g.engine_id=svc.engine_id AND g.service_id=svc.service_id AND g.linked=1
@@ -174,13 +187,13 @@ func (s *Store) readEngineDetails(ctx context.Context, engine *proxy.Engine) err
 	return rows.Err()
 }
 
-func (s *Store) readSingboxGrantDetails(ctx context.Context, engine *proxy.Engine) error {
-	pending, err := singboxGrantsPending(ctx, s.db, engine.ID, "")
+func (s *Store) readSingboxGrantDetails(ctx context.Context, tx *sql.Tx, engine *proxy.Engine) error {
+	pending, err := singboxGrantsPending(ctx, tx, engine.ID, "")
 	if err != nil {
 		return err
 	}
 	engine.SingboxMeteringDrained = !pending
-	rows, err := s.db.QueryContext(ctx, `WITH grant_state AS (
+	rows, err := tx.QueryContext(ctx, `WITH grant_state AS (
 	 SELECT svc.service_id, g.linked=1 AND g.desired_present=1 AS wanted,
 	   g.observed_present=1 AND g.observed_version=g.version AND g.observed_revision=? AND g.restore_pending=0 AND g.last_error='' AS applied,
 	   m.sampled_at>=? AS measured,

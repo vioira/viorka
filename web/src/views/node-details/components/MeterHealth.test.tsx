@@ -30,7 +30,7 @@ const render = () =>
   renderToStaticMarkup(
     <ToastStackProvider>
       <MemoryRouter>
-        <MeterHealth nodeID="node" />
+        <MeterHealth nodeID="node" serviceMeter="permission_denied" />
       </MemoryRouter>
     </ToastStackProvider>,
   );
@@ -38,15 +38,21 @@ const render = () =>
 it('keeps the two lists separate and does not report empty while loading', () => {
   const pending = render();
   expect(pending).toContain('正在加载当前授权和线路计量');
+  expect(pending).toContain('NET_ADMIN');
   expect(pending).not.toContain('暂无流量校准记录');
   loaded = true;
-  meters = [item, { ...item, user_id: 'v', state: 'error', reason: 'counter_gap' }];
+  meters = [
+    item,
+    { ...item, user_id: 'v', state: 'error', reason: 'counter_gap' },
+    { ...item, user_id: 'w', state: 'error', reason: 'table_error' },
+  ];
   const html = render();
   for (const label of [
     '等待首次计量',
     '尚未收到有效读数',
     '计量异常',
     '计数器不连续',
+    '服务计量表异常',
     '订阅 1 KB',
     '重新检查计量',
     '暂无流量校准记录',

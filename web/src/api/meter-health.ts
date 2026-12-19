@@ -9,6 +9,9 @@ const meterReasons = [
   'counter_gap',
   'invalid_sample',
   'period_changed',
+  'permission_denied',
+  'unsupported',
+  'table_error',
 ] as const;
 
 export type MeterHealthItem = {
@@ -63,7 +66,7 @@ export function parseMeterHealth(page: MeterHealthPage): MeterHealthPage {
       (n) => Number.isSafeInteger(n) && n >= 0,
     ) ||
     page.expiring + page.expired > page.total ||
-    page.affected_users > page.expired ||
+    page.affected_users > page.total ||
     !Array.isArray(page.items) ||
     page.items.length > page.total ||
     !page.items.every(validItem)

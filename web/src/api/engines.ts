@@ -39,6 +39,9 @@ export interface EngineDraft {
   updated_at: string;
 }
 export interface EngineRecord {
+  quota_pauses?: Record<string, string>;
+  quota_paused?: boolean;
+  quota_sync_pending?: boolean;
   recovery_slot_available?: boolean;
   outbound_ip_mode_capable?: boolean;
   shared_grants?: Record<
@@ -292,10 +295,31 @@ export function engineTaskStatus(
   return state && taskStates[state] ? `任务${taskStates[state]}` : '任务待确认';
 }
 
-export function engineRuntimeStatus(
-  engine: Omit<EngineRecord, 'draft' | 'published_draft' | 'published_revision'>,
-  online = true,
-) {
+export function hasQuotaPause(engine: EngineRecord | EngineSummary) {
+  return Boolean(engine.quota_paused || Object.keys(engine.quota_pauses ?? {}).length);
+}
+
+function hasPublishedListener(engine: EngineRecord | EngineSummary) {
+  return 'published_enabled_services' in engine
+    ? engine.published_enabled_services > 0
+    : engine.published_draft?.services.some((s) => s.enabled && !s.pending_delete);
+}
+
+export function engineStoppedUnexpectedly(engine: EngineRecord | EngineSummary) {
+  return (
+    engine.ownership === 'managed' &&
+    engine.status === 'stopped' &&
+    engine.run_intent === 'running' &&
+    !engine.quota_paused &&
+    !engine.quota_sync_pending &&
+    engine.sync_state !== 'syncing' &&
+    !engine.reenrollment_check &&
+    engine.observed_revision === engine.published_revision &&
+    hasPublishedListener(engine)
+  );
+}
+
+export function engineRuntimeStatus(engine: EngineRecord | EngineSummary, online = true) {
   if (engine.last_error === 'engine_external') return '归属冲突';
   if (engine.reenrollment_check === 'unsupported') return '待核对，Agent 或平台不支持';
   if (engine.reenrollment_check === 'mismatch') {
@@ -307,6 +331,14 @@ export function engineRuntimeStatus(
   if (engine.reenrollment_check) return engine.active_task_state ? '正在核对引擎' : '等待节点核对';
   if (!online) return '节点离线，状态待确认';
   if (engine.sync_state === 'syncing') return engineTaskStatus(engine);
+  if (engine.ownership === 'managed' && ['stopped', 'running'].includes(engine.status)) {
+    if (engine.status === 'stopped' && engine.run_intent === 'stopped') return '管理员已停止';
+    if (engine.quota_sync_pending) return '配额保护待同步';
+    if (engine.quota_paused) return '全部入口因配额暂停';
+    if (engine.status === 'running' && hasQuotaPause(engine)) return '运行中，部分入口因配额暂停';
+    if (engineStoppedUnexpectedly(engine)) return '进程异常停止，请核对引擎';
+    if (engine.status === 'stopped' && hasPublishedListener(engine) === false) return '无启用入口';
+  }
   return engineStatus(engine.status);
 }
 

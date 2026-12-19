@@ -1,6 +1,7 @@
 import { Play, ScanSearch, Square } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { Link } from 'react-router';
+import { serviceMeterLabels } from '@/api/agent-health';
 import type { Session } from '@/api/auth';
 import {
   canOperateEngine,
@@ -8,11 +9,14 @@ import {
   type EngineRecord,
   engineAction,
   engineRuntimeStatus,
+  engineStoppedUnexpectedly,
   engineSyncError,
+  hasQuotaPause,
   type NodeEngineCatalog,
   type OutboundIPMode,
 } from '@/api/engines';
 import { type EngineRecoveryState, nodeTime } from '@/api/nodes';
+import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { DropdownMenu } from '@/components/arc/dropdown-menu/dropdown-menu';
 import { RadioGroup } from '@/components/arc/radio-group/radio-group';
@@ -26,6 +30,63 @@ import EngineRecovery from './EngineRecovery';
 import EngineVersionOperation from './EngineVersionOperation';
 import SingboxMeteringControl from './SingboxMeteringControl';
 import { singboxMeteringUnavailable } from './SingboxMeteringHelp';
+
+const pauseReasons: Record<string, string> = {
+  member_disabled: '账号已禁用，请核对账号状态',
+  expired: '额度已到期，请核对有效期',
+  exhausted: '流量已用尽，请调整额度或等待下个账期',
+  listener_meter_waiting: '等待本次分配的首次有效计量',
+  listener_meter_stale: '计量已过期，请检查节点连接和本账期读数',
+  permission_denied: serviceMeterLabels.permission_denied,
+  unsupported: serviceMeterLabels.unsupported,
+  table_error: serviceMeterLabels.table_error,
+  resuming: '保护条件已解除，等待节点同步',
+};
+
+function runtimeTone(engine: EngineRecord, online: boolean): BadgeTone {
+  if (engine.last_error === 'engine_external') return 'warning';
+  if (!online) return 'neutral';
+  if (engine.status === 'degraded' || engineStoppedUnexpectedly(engine)) return 'danger';
+  if (hasQuotaPause(engine)) return 'warning';
+  return engine.status === 'running' ? 'success' : 'neutral';
+}
+
+function QuotaPauses({ engine, admin }: { engine: EngineRecord; admin: boolean }) {
+  const services = new Map(engine.published_draft?.services.map((s) => [s.id, s.name]));
+  const groups = new Map<string, string[]>();
+  for (const [id, reason] of Object.entries(engine.quota_pauses ?? {})) {
+    const names = groups.get(reason) ?? [];
+    names.push(services.get(id) || id);
+    groups.set(reason, names);
+  }
+  return (
+    <div className="space-y-1 border-t border-border-subtle pt-2 text-(length:--text-sm) text-text-secondary wrap-anywhere">
+      <ul aria-label="配额保护涉及的入口" className="space-y-1">
+        {Array.from(groups, ([reason, names]) => (
+          <li key={reason}>
+            <span className="font-medium text-foreground">{names.join('、')}</span>{' '}
+            {pauseReasons[reason] ?? '请检查用户额度和服务计量'}
+          </li>
+        ))}
+      </ul>
+      <div className="flex flex-wrap gap-x-3 gap-y-1">
+        <span>
+          {engine.run_intent === 'stopped'
+            ? '保护解除并同步后，仍需手动启动引擎。'
+            : '保护解除后，将按原运行设置恢复入口。'}
+        </span>
+        {admin && (
+          <Link
+            className="text-accent-strong underline focus-visible:underline"
+            to={`/nodes/${encodeURIComponent(engine.node_id)}?tab=health#meter-health`}
+          >
+            查看计量健康
+          </Link>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export default function EngineRuntime({
   engine,
@@ -60,6 +121,10 @@ export default function EngineRuntime({
   const [selected, setSelected] = useState<string | null>(null);
   const [serviceChoice, setServiceChoice] = useState('keep');
   const disabled = !online || !canEdit || dirty || !canOperateEngine(engine);
+  const keepStopped =
+    engine.status === 'stopped' && engine.quota_paused && engine.run_intent === 'running';
+  const stop = engine.status === 'running' || keepStopped;
+  const startBlocked = !stop && engine.quota_paused;
   const upgradeBlock =
     engine.published_revision > engine.observed_revision
       ? '等节点确认发布配置后再升级。'
@@ -134,32 +199,9 @@ export default function EngineRuntime({
         <div className="flex flex-wrap items-center gap-2.5 min-w-0">
           <h2 className="text-(length:--text-base) font-medium tracking-tight">{engine.name}</h2>
 
-          <span
-            className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-(length:--text-xs) font-medium border-[1px] ${
-              engine.last_error === 'engine_external'
-                ? 'bg-surface-raised text-warning border-warning'
-                : online && engine.status === 'running'
-                  ? 'bg-surface-raised text-success border-success/30'
-                  : engine.status === 'degraded'
-                    ? 'bg-surface-raised text-danger border-danger/30'
-                    : 'bg-surface-raised text-text-muted border-border'
-            }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                engine.last_error === 'engine_external'
-                  ? 'bg-warning'
-                  : online && engine.status === 'running'
-                    ? 'bg-success'
-                    : engine.status === 'degraded'
-                      ? 'bg-danger'
-                      : 'bg-text-muted'
-              }`}
-            />
-            <span aria-live="polite">
-              {readOnly ? '历史记录' : engineRuntimeStatus(engine, online)}
-            </span>
-          </span>
+          <Badge size="sm" dot tone={runtimeTone(engine, online && !readOnly)} aria-live="polite">
+            {readOnly ? '历史记录' : engineRuntimeStatus(engine, online)}
+          </Badge>
 
           <span className="px-1.5 py-0.5 rounded bg-surface-raised font-mono text-(length:--text-xs) text-text-secondary border-[1px] border-border tabular-nums">
             {formatSoftwareVersion(engine.version) || '版本未确认'}
@@ -231,18 +273,24 @@ export default function EngineRuntime({
             />
           ) : (
             <EngineOperation
-              title={engine.status === 'running' ? '停止引擎' : '启动引擎'}
-              icon={engine.status === 'running' ? Square : Play}
-              variant={engine.status === 'running' ? 'secondary' : 'primary'}
-              description={`此操作影响 ${engine.draft.services.length} 项服务。停止会中断全部连接，并在后续应用配置及节点重启后保持停止；启动才会恢复运行意愿。`}
-              disabled={disabled || (restricted && engine.status !== 'running')}
+              key={keepStopped ? 'keep-stopped' : stop ? 'stop' : 'start'}
+              title={keepStopped ? '保持停止' : stop ? '停止引擎' : '启动引擎'}
+              icon={stop ? Square : Play}
+              variant={stop ? 'secondary' : 'primary'}
+              confirmVariant={stop ? 'danger' : 'primary'}
+              description={
+                keepStopped
+                  ? '确认后，配额保护解除或节点重启时也不会自动恢复任何入口。'
+                  : stop
+                    ? '停止会中断全部连接。后续应用配置或节点重启时，引擎仍将保持停止。'
+                    : '启动引擎并恢复运行设置。受配额保护的入口仍将暂停。'
+              }
+              disabled={disabled || (restricted && !stop) || !!startBlocked}
+              disabledReason={
+                startBlocked ? '全部入口受配额保护，请等保护解除并同步后再启动。' : undefined
+              }
               run={(key) =>
-                engineAction(
-                  engine,
-                  engine.status === 'running' ? 'engine.stop' : 'engine.start',
-                  key,
-                  session,
-                )
+                engineAction(engine, stop ? 'engine.stop' : 'engine.start', key, session)
               }
               onDone={refresh}
             />
@@ -333,6 +381,10 @@ export default function EngineRuntime({
           </div>
         </div>
       </div>
+
+      {!readOnly && hasQuotaPause(engine) && (
+        <QuotaPauses engine={engine} admin={session.user.role === 'admin'} />
+      )}
 
       {hasOutboundSettings && (
         <EngineOutboundIPMode

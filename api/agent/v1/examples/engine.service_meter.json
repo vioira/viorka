@@ -1,0 +1,16 @@
+{
+  "version": "1.0",
+  "message_id": "read-1",
+  "type": "engine.service_meter",
+  "node_id": "node-test",
+  "sent_at": "2026-12-19T00:00:00Z",
+  "payload": {
+    "targets": [
+      {
+        "engine_id": "eng-test",
+        "service_id": "listener",
+        "revision": 7
+      }
+    ]
+  }
+}

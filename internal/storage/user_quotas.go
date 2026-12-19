@@ -111,8 +111,15 @@ func (s *Store) RecordServiceUsage(ctx context.Context, node string, samples []*
 			if item == nil || item.Bytes == nil || item.CounterEpoch == "" || *item.Bytes > math.MaxInt64 {
 				continue
 			}
-			if err := recordQuotaCounter(ctx, tx, node, item, sample.SampledAt, time.Now()); err != nil {
+			changed, err := recordQuotaCounter(ctx, tx, node, item, sample.SampledAt, time.Now())
+			if err != nil {
 				return err
+			}
+			if changed {
+				change := realtime.Change{Kind: "engines", NodeID: node, EngineID: item.EngineID, QuotaMeterChanged: true}
+				if !slices.Contains(changes, change) {
+					changes = append(changes, change)
+				}
 			}
 		}
 		for _, item := range sample.UserTraffic {
@@ -143,34 +150,34 @@ func (s *Store) RecordServiceUsage(ctx context.Context, node string, samples []*
 	return nil
 }
 
-func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineServiceActivity, sampled, clock time.Time) error {
+func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.TelemetryEngineServiceActivity, sampled, clock time.Time) (bool, error) {
 	var user, kind, assigned, period string
 	var day int
-	var used int64
+	var used, limit int64
 	var chargeable bool
 	when := at(sampled)
-	err := tx.QueryRowContext(ctx, `SELECT b.user_id,b.kind,b.assigned_at,q.reset_day,q.period_start,q.used_bytes,
+	err := tx.QueryRowContext(ctx, `SELECT b.user_id,b.kind,b.assigned_at,q.reset_day,q.period_start,q.used_bytes,q.limit_bytes,
 	(e.status='running' AND e.run_intent='running' AND CAST(json_extract(j.value,'$.enabled') AS INTEGER)=1
 	 AND (b.kind='relay' OR NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=b.engine_id AND m.service_id=b.service_id AND t.revision<=e.observed_revision)))
 	FROM (`+quotaBindings+`) b JOIN engines e ON e.id=b.engine_id JOIN engine_targets t ON t.engine_id=b.engine_id
 	JOIN user_quotas q ON q.user_id=b.user_id AND q.kind=b.kind
 	JOIN json_each(t.public_snapshot,'$.services') j ON json_extract(j.value,'$.id')=b.service_id
 	WHERE e.node_id=? AND b.engine_id=? AND b.service_id=? AND e.observed_revision=? AND e.ownership='managed' AND b.assigned_at<=?
-	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')`, node, item.EngineID, item.ServiceID, item.Revision, when).Scan(&user, &kind, &assigned, &day, &period, &used, &chargeable)
+	AND NOT EXISTS(SELECT 1 FROM subscription_restore_engines z WHERE z.engine_id=e.id AND z.state!='matched')`, node, item.EngineID, item.ServiceID, item.Revision, when).Scan(&user, &kind, &assigned, &day, &period, &used, &limit, &chargeable)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	var prevEpoch, prevSample, prevUser, prevAssignment string
 	var prevTotal int64
 	err = tx.QueryRowContext(ctx, `SELECT counter_epoch,total_bytes,sampled_at,user_id,assigned_at FROM service_quota_cursors WHERE engine_id=? AND service_id=?`, item.EngineID, item.ServiceID).Scan(&prevEpoch, &prevTotal, &prevSample, &prevUser, &prevAssignment)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return err
+		return false, err
 	}
-	if when <= prevSample {
-		return nil
+	if when <= prevSample || sampled.After(clock.Add(time.Minute)) {
+		return false, nil
 	}
 	start := quotaPeriodStart(clock, day)
 	total := int64(*item.Bytes)
@@ -184,7 +191,7 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 			delta = total - prevTotal
 		} else {
 			// A counter must remain monotone within its epoch.
-			return nil
+			return false, nil
 		}
 	}
 	if period < start || delta > 0 {
@@ -194,11 +201,19 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=CASE WHEN period_start<? THEN 0 ELSE upload_bytes END,used_bytes=?,period_start=? WHERE user_id=? AND kind=?`, start, used+min(delta, math.MaxInt64-used), period, user, kind)
 		if err != nil {
-			return err
+			return false, err
 		}
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO service_quota_cursors(engine_id,service_id,user_id,kind,counter_epoch,total_bytes,sampled_at,assigned_at)
-	VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(engine_id,service_id) DO UPDATE SET user_id=excluded.user_id,kind=excluded.kind,counter_epoch=excluded.counter_epoch,total_bytes=excluded.total_bytes,sampled_at=excluded.sampled_at,assigned_at=excluded.assigned_at`, item.EngineID, item.ServiceID, user, kind, item.CounterEpoch, total, when, assigned)
+	// Wake the reconciler on eligibility changes, not on every report.
+	fresh := quotaMeterReason(true, when, day, clock) == ""
+	wasFresh := prevUser == user && prevAssignment == assigned && quotaMeterReason(true, prevSample, day, clock) == ""
+	changed := limit > 0 && (fresh != wasFresh || used < limit && delta >= limit-used)
+	return changed, saveQuotaCursor(ctx, tx, item.EngineID, item.ServiceID, user, kind, item.CounterEpoch, total, when, assigned)
+}
+
+func saveQuotaCursor(ctx context.Context, tx *sql.Tx, engine, service, user, kind, epoch string, total int64, when, assigned string) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO service_quota_cursors(engine_id,service_id,user_id,kind,counter_epoch,total_bytes,sampled_at,assigned_at)
+	VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(engine_id,service_id) DO UPDATE SET user_id=excluded.user_id,kind=excluded.kind,counter_epoch=excluded.counter_epoch,total_bytes=excluded.total_bytes,sampled_at=excluded.sampled_at,assigned_at=excluded.assigned_at`, engine, service, user, kind, epoch, total, when, assigned)
 	return err
 }
 

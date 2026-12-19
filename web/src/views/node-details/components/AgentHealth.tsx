@@ -1,6 +1,16 @@
 import type { ReactNode } from 'react';
-import { diagnosticErrors, diagnosticModes, type TelemetryDiagnostics } from '@/api/agent-health';
-import { type EngineSummary, engineStatus } from '@/api/engines';
+import {
+  diagnosticErrors,
+  diagnosticModes,
+  serviceMeterLabels,
+  type TelemetryDiagnostics,
+} from '@/api/agent-health';
+import {
+  type EngineSummary,
+  engineRuntimeStatus,
+  engineStoppedUnexpectedly,
+  hasQuotaPause,
+} from '@/api/engines';
 import { type NodeRecord, nodeTime } from '@/api/nodes';
 import { telemetryStale } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
@@ -46,7 +56,11 @@ function serviceStatus(engines: EngineSummary[] | null, forbidden: boolean): Sta
   if (!services.length) return ['无托管引擎', 'neutral'];
   if (
     services.some(
-      (e) => e.status === 'degraded' || e.reenrollment_check === 'failed' || e.sync_error,
+      (e) =>
+        e.status === 'degraded' ||
+        engineStoppedUnexpectedly(e) ||
+        e.reenrollment_check === 'failed' ||
+        e.sync_error,
     )
   )
     return ['最近观测异常', 'danger'];
@@ -61,6 +75,8 @@ function serviceStatus(engines: EngineSummary[] | null, forbidden: boolean): Sta
     )
   )
     return ['待核对', 'warning'];
+  if (services.some((e) => e.quota_sync_pending)) return ['配额保护待同步', 'warning'];
+  if (services.some(hasQuotaPause)) return ['存在配额暂停入口', 'warning'];
   const running = services.filter((e) => e.status === 'running');
   if (!running.length) return ['最近未运行', 'neutral'];
   if (running.length !== services.length) return ['部分引擎运行', 'info'];
@@ -250,6 +266,7 @@ function Capabilities({ node }: { node: NodeRecord }) {
   const meters = Object.entries({
     'node.traffic.v1': '节点流量',
     'node.traffic.daily.v1': '每日流量',
+    'engine.service.meter.v1': '独享服务',
     'engine.user.xray.v1': 'Xray 用户',
     'engine.user.singbox.v1': 'sing-box 用户',
   })
@@ -264,6 +281,14 @@ function Capabilities({ node }: { node: NodeRecord }) {
         ['托管引擎', list(engines)],
         ['协议', list(protocols)],
         ['计量', list(meters)],
+        [
+          '独享服务计量',
+          health?.service_meter
+            ? serviceMeterLabels[health.service_meter]
+            : health?.connected_at
+              ? '未协商，请检查 Agent 版本和遥测设置'
+              : '等待连接',
+        ],
         [
           '自更新',
           list(
@@ -365,7 +390,7 @@ export default function AgentHealth({
               ?.filter((e) => e.ownership === 'managed' && e.status !== 'not_installed')
               .map((e) => (
                 <p key={e.id}>
-                  {e.name} {engineStatus(e.status)}
+                  {e.name} {engineRuntimeStatus(e)}
                   <br />
                   {e.observed_at ? nodeTime(e.observed_at) : '尚未观测'}
                 </p>
@@ -398,7 +423,13 @@ export default function AgentHealth({
         )}
         <Capabilities node={node} />
       </div>
-      {admin && <MeterHealth nodeID={node.id} fullSampledAt={t?.full?.sampled_at} />}
+      {admin && (
+        <MeterHealth
+          nodeID={node.id}
+          fullSampledAt={t?.full?.sampled_at}
+          serviceMeter={health?.service_meter}
+        />
+      )}
     </div>
   );
 }

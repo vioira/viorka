@@ -24,6 +24,7 @@ var (
 	ErrConflict                  = errors.New("engine revision conflict")
 	ErrForbidden                 = errors.New("engine access denied")
 	ErrUnavailable               = errors.New("engine capability unavailable")
+	ErrQuotaPaused               = errors.New("all published listeners paused by quota")
 	ErrConfigSharedUsers         = errors.New("engine configuration contains personal credentials")
 	ErrOutboundIPModeUnavailable = errors.New("engine outbound IP mode unavailable")
 	ErrOutboundIPv6Server        = errors.New("IPv6 outbound server incompatible with IPv4-only mode")
@@ -73,6 +74,9 @@ type SharedGrantCount struct {
 }
 
 type Engine struct {
+	QuotaPauses            map[string]string           `json:"quota_pauses,omitempty" doc:"按已发布服务 ID 标明配额暂停原因"`
+	QuotaPaused            bool                        `json:"quota_paused,omitempty" doc:"全部已启用的代理入口受限，不能直接启动"`
+	QuotaSyncPending       bool                        `json:"quota_sync_pending,omitempty" doc:"入口保护变更尚未应用"`
 	RecoverySlotFree       bool                        `json:"recovery_slot_available" doc:"当前面板记录可由已核对的本机托管引擎替换"`
 	SharedGrants           map[string]SharedGrantCount `json:"shared_grants,omitempty" doc:"按共享服务统计当前获配身份的确认、待核对数量"`
 	SharedUsersCapable     bool                        `json:"shared_users_capable"`

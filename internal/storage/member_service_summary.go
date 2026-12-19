@@ -13,7 +13,7 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-type memberServiceCounts struct{ available, pending, attention int }
+type memberServiceCounts struct{ available, pending, waitingForMeter, attention int }
 
 type memberRelayOwner struct{ owner, id string }
 
@@ -45,7 +45,7 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
        coalesce(n.state,''),coalesce(n.shared_users_capable,0),coalesce(n.singbox_users_capable,0),coalesce(e.singbox_metering,0),
        u.disabled,coalesce(g.version,0),coalesce(g.observed_version,0),coalesce(g.observed_revision,0),coalesce(g.desired_present,0),coalesce(g.observed_present,0),coalesce(g.restore_pending,0),coalesce(g.last_error,''),
        coalesce(q.limit_bytes,0),coalesce(q.used_bytes,0),coalesce(q.reset_day,1),coalesce(q.expires_at,''),coalesce(q.period_start,''),
-       coalesce(CASE WHEN e.name='sing-box' THEN (SELECT max(m.sampled_at) FROM singbox_grant_meters m WHERE m.grant_id=g.id AND m.active=1 AND m.credential_version=g.credential_version AND m.intent_version=g.version AND m.base_revision=e.observed_revision)
+       coalesce(CASE WHEN shared.service_id IS NULL THEN c.sampled_at WHEN e.name='sing-box' THEN (SELECT max(m.sampled_at) FROM singbox_grant_meters m WHERE m.grant_id=g.id AND m.active=1 AND m.credential_version=g.credential_version AND m.intent_version=g.version AND m.base_revision=e.observed_revision)
         ELSE (SELECT max(m.sampled_at) FROM shared_grant_quota_cursors m WHERE m.grant_id=g.id AND m.user_id=u.id AND m.version=g.version) END,''),
        l.service_id,l.owner_id,EXISTS(SELECT 1 FROM relay_routes r WHERE r.id=l.service_id AND r.engine_id=e.id AND r.deleted=0 AND r.quota_user_id IS NULL AND r.quota_drain_user_id IS NULL)
     FROM links l JOIN users u ON u.id=l.user_id JOIN users owner ON owner.id=l.owner_id
@@ -55,6 +55,7 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
     LEFT JOIN subscription_restore_engines z ON z.engine_id=e.id LEFT JOIN subscription_restore_endpoints rest ON rest.engine_id=e.id AND rest.service_id=l.service_id
     LEFT JOIN shared_user_services shared ON shared.engine_id=e.id AND shared.service_id=l.service_id
     LEFT JOIN shared_user_grants g ON g.user_id=u.id AND g.engine_id=e.id AND g.service_id=l.service_id AND g.linked=1
+    LEFT JOIN service_quota_cursors c ON c.engine_id=l.engine_id AND c.service_id=l.service_id AND c.user_id=u.id AND c.assigned_at=l.assigned_at AND c.kind='subscription'
     LEFT JOIN user_quotas q ON q.user_id=u.id AND q.kind='subscription'`, args...)
 	if err != nil {
 		return nil, err
@@ -122,6 +123,10 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 			}
 		case target == 0 || ownership != "managed" || status == "not_installed" || !hasSource || reenroll:
 			c.attention++
+		case limit > 0 && sampled == "":
+			c.waitingForMeter++
+		case quotaMeterReason(limit > 0, sampled, resetDay, clock) != "":
+			c.attention++
 		case proof != "":
 			c.available++
 		case recovery != "":
@@ -162,7 +167,7 @@ func (s *Store) memberServiceSummaryTx(ctx context.Context, tx *sql.Tx, subs []s
 	}
 	for sub := range denied {
 		c := counts[sub]
-		counts[sub] = memberServiceCounts{attention: c.available + c.pending + c.attention}
+		counts[sub] = memberServiceCounts{attention: c.available + c.pending + c.waitingForMeter + c.attention}
 	}
 	return counts, nil
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
@@ -194,6 +195,67 @@ func (s *Store) serviceCandidates(ctx context.Context, actor string, offset, lim
 // subscriptionServiceTx returns an explicit state for previously selected
 // services. It never substitutes an unpublished draft or a historic credential.
 func (s *Store) subscriptionServiceTx(ctx context.Context, tx *sql.Tx, owner, subscriptionID string, ref subscription.ServiceRef, invalidated bool) (subscription.ServiceView, *subscription.ClientNode, error) {
+	view, node, err := s.subscriptionEndpointTx(ctx, tx, owner, subscriptionID, ref, invalidated)
+	if err != nil || subscriptionID == "" || view.SharedUsers || view.Engine == "realm" || (view.Status != "available" && view.Reason != "listener_disabled") {
+		return view, node, err
+	}
+	meter, err := dedicatedMeterTx(ctx, tx, subscriptionID, ref)
+	if err != nil {
+		return view, nil, err
+	}
+	view.MeterSampledAt = meter.sampled
+	if reason := quotaMeterReason(meter.finite, meter.sampled, meter.day, time.Now()); reason != "" {
+		view.Status, view.Reason = "unavailable", reason
+		if reason == "listener_meter_waiting" {
+			view.Status = "pending"
+		}
+		return view, nil, nil
+	}
+	return view, node, nil
+}
+
+type dedicatedMeter struct {
+	finite  bool
+	day     int
+	sampled string
+}
+
+// Cache only within the caller's authorized read transaction. Unlinked
+// candidates remain selectable, regardless of another user's meter.
+func dedicatedMeterTx(ctx context.Context, tx *sql.Tx, id string, ref subscription.ServiceRef) (dedicatedMeter, error) {
+	cache := cachedExportReads(ctx, tx)
+	if cache != nil && cache.meters[id] != nil {
+		return cache.meters[id][ref], nil
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT l.node_id,l.engine_id,l.service_id,q.limit_bytes>0,q.reset_day,coalesce(c.sampled_at,'')
+        FROM subscription_service_links l JOIN subscriptions s ON s.id=l.subscription_id
+        JOIN user_quotas q ON q.user_id=s.user_id AND q.kind='subscription'
+        LEFT JOIN service_quota_cursors c ON c.engine_id=l.engine_id AND c.service_id=l.service_id
+            AND c.kind='subscription' AND c.user_id=s.user_id AND c.assigned_at=l.assigned_at
+        WHERE l.subscription_id=? AND l.invalidated=0`, id)
+	if err != nil {
+		return dedicatedMeter{}, err
+	}
+	defer rows.Close()
+	items := make(map[subscription.ServiceRef]dedicatedMeter)
+	for rows.Next() {
+		var k subscription.ServiceRef
+		var m dedicatedMeter
+		if err := rows.Scan(&k.NodeID, &k.EngineID, &k.ServiceID, &m.finite, &m.day, &m.sampled); err != nil {
+			return dedicatedMeter{}, err
+		}
+		items[k] = m
+	}
+	if err := rows.Err(); err != nil {
+		return dedicatedMeter{}, err
+	}
+	if cache != nil {
+		cache.meters[id] = items
+	}
+	return items[ref], nil
+}
+
+func (s *Store) subscriptionEndpointTx(ctx context.Context, tx *sql.Tx, owner, subscriptionID string, ref subscription.ServiceRef, invalidated bool) (subscription.ServiceView, *subscription.ClientNode, error) {
 	view := subscription.ServiceView{EntryType: "direct", ServiceRef: ref, Status: "unavailable", IncompatibleFormats: []string{}}
 
 	e, err := subscriptionEngineTx(ctx, tx, ref)

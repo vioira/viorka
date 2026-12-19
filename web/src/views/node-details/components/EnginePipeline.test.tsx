@@ -3,7 +3,7 @@ import { MemoryRouter } from 'react-router';
 import { describe, expect, it } from 'vitest';
 import type { Session } from '@/api/auth';
 import type { EngineRecord } from '@/api/engines';
-import { canOperateEngine, engineUpgradeVersions } from '@/api/engines';
+import { canOperateEngine, engineRuntimeStatus, engineUpgradeVersions } from '@/api/engines';
 import { defaultRouting, newOutbound } from '@/api/outbounds';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { OutboundIPModeOptions } from './EngineOutboundIPMode';
@@ -672,6 +672,52 @@ describe('发布差异', () => {
   };
   const published = { ...baseEngine.draft, services: [service] };
   const meteringEngine = { ...baseEngine, version: '1.14.5', singbox_users_capable: true };
+
+  it('区分配额保护、管理员停机和进程异常，按发布配置显示受影响入口', () => {
+    const stopped = { ...baseEngine, published_draft: published, status: 'stopped' };
+    const paused = {
+      ...stopped,
+      quota_paused: true,
+      quota_pauses: { svc: 'permission_denied' },
+    };
+    function runtime(engine: EngineRecord, role: Session['user']['role'] = 'admin') {
+      return renderToStaticMarkup(
+        <MemoryRouter>
+          <ToastStackProvider>
+            <EngineRuntime
+              engine={engine}
+              session={{ ...session, user: { ...session.user, role } }}
+              online
+              recoveryState="ready"
+              dirty={false}
+              canEdit
+              refresh={async () => {}}
+            />
+          </ToastStackProvider>
+        </MemoryRouter>,
+      );
+    }
+    const html = runtime(paused);
+    expect(html).toContain('全部入口因配额暂停');
+    expect(html).toContain('保持停止');
+    expect(html).not.toContain('启动引擎');
+    expect(html).toContain('NET_ADMIN');
+    expect(html).toContain('>入口<');
+    expect(html).toContain('/nodes/node-1?tab=health#meter-health');
+    expect(runtime(paused, 'operator')).not.toContain('查看计量健康');
+    const manual = runtime({
+      ...paused,
+      run_intent: 'stopped',
+      quota_pauses: { svc: 'exhausted' },
+    });
+    expect(manual).toContain('管理员已停止');
+    expect(manual).toContain('流量已用尽');
+    expect(manual).toContain('请等保护解除并同步后再启动');
+    expect(manual).not.toContain('保持停止');
+    expect(engineRuntimeStatus(stopped)).toContain('进程异常停止');
+    expect(engineRuntimeStatus({ ...baseEngine, status: 'stopped' })).toBe('无启用入口');
+    expect(engineRuntimeStatus(paused, false)).toContain('节点离线');
+  });
 
   it('只为已安装 sing-box 的管理员显示计量开关，并反映确认后的状态', () => {
     function runtime(engine: EngineRecord, role: Session['user']['role'], online = true) {

@@ -399,9 +399,11 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 			candidate := matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
 				matchesMemberTags(item.Tags, tagIDs, tagMode, filter.Untagged)
 			c := counts[item.SubscriptionID]
-			if item.Disabled || item.SubscriptionRevoked || item.SubscriptionQuota.Status != "active" {
-				c.attention += c.available
+			if memberExportRestriction(item.Disabled, item.SubscriptionRevoked, item.SubscriptionQuota) != "" {
+				c.attention += c.available + c.waitingForMeter
 				c.available = 0
+			} else {
+				c.pending += c.waitingForMeter
 			}
 			item.ServiceAvailable, item.ServicePending, item.ServiceAttention = c.available, c.pending, c.attention
 			item.ServiceTotal = c.available + c.pending + c.attention
@@ -645,91 +647,77 @@ func (s *Store) OnboardMember(ctx context.Context, actor string, req subscriptio
 		return out, err
 	}
 
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
-		return out, err
-	}
 	memberID := auth.Random()
-	res, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,email,role,created_at,allocation_version)
-		SELECT ?,?,?,'member',?,1 WHERE NOT EXISTS(SELECT 1 FROM user_invitations WHERE username=? AND expires_at>?)`,
-		memberID, name, email, now(), name, now())
-	if err != nil {
-		return out, constraint(err)
-	}
-	if n, err := res.RowsAffected(); err != nil {
-		return out, err
-	} else if n != 1 {
-		return out, auth.ErrConflict
-	}
-	if err = s.setMemberAllocationTx(ctx, tx, memberID, alloc); err != nil {
-		return out, err
-	}
-	if len(req.TagIDs) > 0 {
-		if err = setMemberTagsTx(ctx, tx, memberID, req.TagIDs); err != nil {
-			return out, err
-		}
-	}
 	var token string
-	if req.Subscription != nil && req.Subscription.Activate {
-		_, token, err = s.createAndBindMemberSubTx(ctx, tx, actor, memberID, name, subscription.MemberActivateSubscriptionRequest{
-			Name:     req.Subscription.Name,
-			Port:     req.Subscription.Port,
-			RuleIDs:  req.Subscription.RuleIDs,
-			Services: req.Subscription.Services,
-		})
+	err := s.editMeteredMember(ctx, actor, memberID, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `INSERT INTO users(id,username,email,role,created_at,allocation_version)
+		SELECT ?,?,?,'member',?,1 WHERE NOT EXISTS(SELECT 1 FROM user_invitations WHERE username=? AND expires_at>?)`,
+			memberID, name, email, now(), name, now())
 		if err != nil {
-			return out, err
+			return constraint(err)
 		}
-	}
-	if err = audit(ctx, tx, actor, "member.create", "user", memberID); err != nil {
-		return out, err
-	}
-	out, err = s.memberSubscriptionResponseTx(ctx, tx, actor, memberID, token)
+		if n, err := res.RowsAffected(); err != nil {
+			return err
+		} else if n != 1 {
+			return auth.ErrConflict
+		}
+		if err = s.setMemberAllocationTx(ctx, tx, memberID, alloc); err != nil {
+			return err
+		}
+		if len(req.TagIDs) > 0 {
+			if err = setMemberTagsTx(ctx, tx, memberID, req.TagIDs); err != nil {
+				return err
+			}
+		}
+
+		if req.Subscription != nil && req.Subscription.Activate {
+			_, token, err = s.createAndBindMemberSubTx(ctx, tx, actor, memberID, name, subscription.MemberActivateSubscriptionRequest{
+				Name:     req.Subscription.Name,
+				Port:     req.Subscription.Port,
+				RuleIDs:  req.Subscription.RuleIDs,
+				Services: req.Subscription.Services,
+			})
+			if err != nil {
+				return err
+			}
+		}
+		return audit(ctx, tx, actor, "member.create", "user", memberID)
+	}, func(tx *sql.Tx) error {
+		var err error
+		out, err = s.memberSubscriptionResponseTx(ctx, tx, actor, memberID, token)
+		return err
+	}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 	if err != nil {
-		return out, err
-	}
-	if err = s.commitChanges(tx, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"}); err != nil {
-		return out, err
+		return subscription.MemberOnboardResponse{}, err
 	}
 	return out, nil
 }
 
 func (s *Store) ActivateMemberSubscription(ctx context.Context, actor, memberID string, req subscription.MemberActivateSubscriptionRequest) (subscription.MemberOnboardResponse, error) {
 	var out subscription.MemberOnboardResponse
-	tx, err := s.db.BeginTx(ctx, nil)
+	var token string
+	err := s.editMeteredMember(ctx, actor, memberID, func(tx *sql.Tx) error {
+		var username string
+		var disabled bool
+		err := tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member' AND deleted_at=''`, memberID).Scan(&username, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return auth.ErrNotFound
+		}
+		if err != nil {
+			return err
+		}
+		if disabled {
+			return auth.ErrConflict
+		}
+		_, token, err = s.createAndBindMemberSubTx(ctx, tx, actor, memberID, username, req)
+		return err
+	}, func(tx *sql.Tx) error {
+		var err error
+		out, err = s.memberSubscriptionResponseTx(ctx, tx, actor, memberID, token)
+		return err
+	}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
 	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
-		return out, err
-	}
-	var username string
-	var disabled bool
-	err = tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member' AND deleted_at=''`, memberID).Scan(&username, &disabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, auth.ErrNotFound
-	}
-	if err != nil {
-		return out, err
-	}
-	if disabled {
-		return out, auth.ErrConflict
-	}
-	_, token, err := s.createAndBindMemberSubTx(ctx, tx, actor, memberID, username, req)
-	if err != nil {
-		return out, err
-	}
-	out, err = s.memberSubscriptionResponseTx(ctx, tx, actor, memberID, token)
-	if err != nil {
-		return out, err
-	}
-	if err = s.commitChanges(tx, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"}); err != nil {
-		return out, err
+		return subscription.MemberOnboardResponse{}, err
 	}
 	return out, nil
 }
@@ -739,88 +727,83 @@ func (s *Store) AddMemberGrant(ctx context.Context, actor, memberID string, ref 
 	if ref.NodeID == "" || ref.EngineID == "" || ref.ServiceID == "" {
 		return out, subscription.ErrInvalid
 	}
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	if _, err = subscriptionActor(ctx, tx, actor, true); err != nil {
-		return out, err
-	}
-	var username string
-	var disabled bool
-	err = tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member' AND deleted_at=''`, memberID).Scan(&username, &disabled)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, auth.ErrNotFound
-	}
-	if err != nil {
-		return out, err
-	}
-	if disabled {
-		return out, auth.ErrConflict
-	}
-	var subID string
-	err = tx.QueryRowContext(ctx, `SELECT id FROM subscriptions WHERE user_id=?`, memberID).Scan(&subID)
-	if errors.Is(err, sql.ErrNoRows) {
-		_, _, err = s.createAndBindMemberSubTx(ctx, tx, actor, memberID, username, subscription.MemberActivateSubscriptionRequest{
-			Services: []subscription.ServiceRef{ref},
-		})
+	err := s.editMeteredMember(ctx, actor, memberID, func(tx *sql.Tx) error {
+		var username string
+		var disabled bool
+		err := tx.QueryRowContext(ctx, `SELECT username,disabled FROM users WHERE id=? AND role='member' AND deleted_at=''`, memberID).Scan(&username, &disabled)
+		if errors.Is(err, sql.ErrNoRows) {
+			return auth.ErrNotFound
+		}
 		if err != nil {
-			return out, err
+			return err
 		}
-	} else if err != nil {
-		return out, err
-	} else {
-		var owner string
-		if err = tx.QueryRowContext(ctx, `SELECT owner_id FROM subscriptions WHERE id=?`, subID).Scan(&owner); err != nil {
-			return out, err
+		if disabled {
+			return auth.ErrConflict
 		}
-		view, _, err := s.subscriptionServiceTx(ctx, tx, owner, subID, ref, false)
-		if err != nil {
-			return out, err
+		var subID string
+		err = tx.QueryRowContext(ctx, `SELECT id FROM subscriptions WHERE user_id=?`, memberID).Scan(&subID)
+		if errors.Is(err, sql.ErrNoRows) {
+			_, _, err = s.createAndBindMemberSubTx(ctx, tx, actor, memberID, username, subscription.MemberActivateSubscriptionRequest{
+				Services: []subscription.ServiceRef{ref},
+			})
+			if err != nil {
+				return err
+			}
+		} else if err != nil {
+			return err
+		} else {
+			var owner string
+			if err = tx.QueryRowContext(ctx, `SELECT owner_id FROM subscriptions WHERE id=?`, subID).Scan(&owner); err != nil {
+				return err
+			}
+			view, _, err := s.subscriptionServiceTx(ctx, tx, owner, subID, ref, false)
+			if err != nil {
+				return err
+			}
+			if err = validateMemberServiceSelectionTx(ctx, tx, memberID, view); err != nil {
+				return err
+			}
+			var exists bool
+			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_service_links WHERE subscription_id=? AND node_id=? AND engine_id=? AND service_id=? AND invalidated=0)`,
+				subID, ref.NodeID, ref.EngineID, ref.ServiceID).Scan(&exists); err != nil {
+				return err
+			}
+			if !exists {
+				var count, maxPos int
+				if err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(max(position),-1) FROM subscription_service_links WHERE subscription_id=?`, subID).Scan(&count, &maxPos); err != nil {
+					return err
+				}
+				if count >= subscription.MaxServices {
+					return subscription.ErrConflict
+				}
+				if _, err = tx.ExecContext(ctx, `DELETE FROM subscription_service_links WHERE subscription_id=? AND node_id=? AND engine_id=? AND service_id=?`, subID, ref.NodeID, ref.EngineID, ref.ServiceID); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_service_links(subscription_id,node_id,engine_id,service_id,position,invalidated,assigned_at) VALUES(?,?,?,?,?,0,?)`,
+					subID, ref.NodeID, ref.EngineID, ref.ServiceID, maxPos+1, now()); err != nil {
+					return err
+				}
+				if _, err = tx.ExecContext(ctx, `UPDATE subscriptions SET version=version+1,updated_at=? WHERE id=?`, now(), subID); err != nil {
+					return err
+				}
+				if err = validateMemberSubscriptionsTx(ctx, tx, memberID); err != nil {
+					return err
+				}
+				if err = s.syncMemberGrants(ctx, tx); err != nil {
+					return err
+				}
+				if err = audit(ctx, tx, actor, "subscription.update", "subscription", subID); err != nil {
+					return err
+				}
+			}
 		}
-		if err = validateMemberServiceSelectionTx(ctx, tx, memberID, view); err != nil {
-			return out, err
-		}
-		var exists bool
-		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_service_links WHERE subscription_id=? AND node_id=? AND engine_id=? AND service_id=? AND invalidated=0)`,
-			subID, ref.NodeID, ref.EngineID, ref.ServiceID).Scan(&exists); err != nil {
-			return out, err
-		}
-		if !exists {
-			var count, maxPos int
-			if err = tx.QueryRowContext(ctx, `SELECT count(*),coalesce(max(position),-1) FROM subscription_service_links WHERE subscription_id=?`, subID).Scan(&count, &maxPos); err != nil {
-				return out, err
-			}
-			if count >= subscription.MaxServices {
-				return out, subscription.ErrConflict
-			}
-			if _, err = tx.ExecContext(ctx, `DELETE FROM subscription_service_links WHERE subscription_id=? AND node_id=? AND engine_id=? AND service_id=?`, subID, ref.NodeID, ref.EngineID, ref.ServiceID); err != nil {
-				return out, err
-			}
-			if _, err = tx.ExecContext(ctx, `INSERT INTO subscription_service_links(subscription_id,node_id,engine_id,service_id,position,invalidated,assigned_at) VALUES(?,?,?,?,?,0,?)`,
-				subID, ref.NodeID, ref.EngineID, ref.ServiceID, maxPos+1, now()); err != nil {
-				return out, err
-			}
-			if _, err = tx.ExecContext(ctx, `UPDATE subscriptions SET version=version+1,updated_at=? WHERE id=?`, now(), subID); err != nil {
-				return out, err
-			}
-			if err = validateMemberSubscriptionsTx(ctx, tx, memberID); err != nil {
-				return out, err
-			}
-			if err = s.syncMemberGrants(ctx, tx); err != nil {
-				return out, err
-			}
-			if err = audit(ctx, tx, actor, "subscription.update", "subscription", subID); err != nil {
-				return out, err
-			}
-		}
-	}
-	out, err = s.memberDetailTx(ctx, tx, actor, memberID)
-	if err != nil {
-		return out, err
-	}
-	return out, s.commitChanges(tx, realtime.Change{Kind: "engines", NodeID: ref.NodeID, EngineID: ref.EngineID}, realtime.Change{Kind: "tasks", NodeID: ref.NodeID})
+		return nil
+	}, func(tx *sql.Tx) error {
+		var err error
+		out, err = s.memberDetailTx(ctx, tx, actor, memberID)
+		return err
+	}, realtime.Change{Kind: "engines", NodeID: ref.NodeID, EngineID: ref.EngineID}, realtime.Change{Kind: "tasks", NodeID: ref.NodeID})
+	return out, err
 }
 
 func (s *Store) RemoveMemberGrant(ctx context.Context, actor, memberID, engineID, serviceID string) (subscription.MemberDetail, error) {

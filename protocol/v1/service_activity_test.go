@@ -2,6 +2,7 @@ package v1
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -33,6 +34,45 @@ func TestServiceActivityContract(t *testing.T) {
 		mutate(&v)
 		if accept(&v) {
 			t.Error("invalid service activity accepted", v)
+		}
+	}
+}
+
+func TestServiceMeterContract(t *testing.T) {
+	target := &TelemetryServiceMeterTarget{EngineID: "engine", ServiceID: "svc", Revision: 2}
+	q := TelemetryServiceMeterRequest{Targets: []*TelemetryServiceMeterTarget{target}}
+	if !q.Valid() {
+		t.Fatal("valid request rejected")
+	}
+	for _, targets := range [][]*TelemetryServiceMeterTarget{nil, {nil}, {target, target}, {{EngineID: "../etc", ServiceID: "svc", Revision: 1}}, {{EngineID: "engine", ServiceID: "svc"}}} {
+		if (TelemetryServiceMeterRequest{Targets: targets}).Valid() {
+			t.Fatal("invalid meter request accepted")
+		}
+	}
+	const sample = `{"engine_id":"engine","service_id":"svc","revision":2,"counter_epoch":"0123456789abcdef0123456789abcdef","bytes":0}`
+	const pre = `{"status":"ready","sampled_at":"2026-12-19T00:00:00Z","samples":[`
+	const post = `]}`
+	accept := func(raw string) bool {
+		var r TelemetryServiceMeterResult
+		return ValidateTelemetryJSON([]byte(raw), "TelemetryServiceMeterResult", false) == nil && Decode([]byte(raw), &r) == nil && r.Matches(q)
+	}
+	if !accept(pre+sample+post) || !accept(`{"status":"permission_denied","sampled_at":"2026-12-19T00:00:00Z"}`) {
+		t.Fatal("valid result rejected")
+	}
+	for _, raw := range []string{
+		pre + post, pre + sample + "," + sample + post,
+		pre + strings.Replace(sample, `,"bytes":0`, "", 1) + post,
+		pre + strings.Replace(sample, `"bytes":0`, `"bytes":0,"bytes":1`, 1) + post,
+		pre + strings.Replace(sample, `"bytes":0`, `"bytes":9223372036854775808`, 1) + post,
+		pre + strings.Replace(sample, `"revision":2`, `"revision":3`, 1) + post,
+		pre + strings.Replace(sample, `"svc"`, `"other"`, 1) + post,
+		pre + strings.Replace(sample, "0123456789abcdef", "", 1) + post,
+		strings.Replace(pre, "ready", "unsupported", 1) + sample + post,
+		`{"status":"ready","sampled_at":"2026-12-19T00:00:00Z"}`,
+		`{"status":"ready","sampled_at":"2026-12-19T00:00:00Z","secret":"no"}`,
+	} {
+		if accept(raw) {
+			t.Fatal("accepted incomplete or mismatched result", raw)
 		}
 	}
 }

@@ -74,6 +74,7 @@ func setupWithTelemetryStore(t *testing.T, role string, telemetryEnabled bool, w
 	ts.StartTLS()
 	agents := auth.NewAgents(s)
 	gate := gateway.New(s, agents)
+	s.ConfigureServiceMeters(gate)
 	var ingress *monitoring.TelemetryIngress
 	var recorder *monitoring.TelemetryRecorder
 	if telemetryEnabled {

@@ -27,6 +27,14 @@ func TestMeterHealthFreshness(t *testing.T) {
 		if item.State != tc.state {
 			t.Fatalf("%+v => %+v", tc, item)
 		}
+		if stale := quotaMeterReason(true, at(clock.Add(-tc.age)), tc.reset, clock) == "listener_meter_stale"; stale != (tc.state == "expired") {
+			t.Fatalf("quota and diagnostics disagree at %+v", tc)
+		}
+	}
+	for _, sample := range []string{"2026-03-01T00:02:00garbage", at(clock.Add(2 * time.Minute))} {
+		if quotaMeterReason(true, sample, 1, clock) != "listener_meter_stale" || quotaMeterReason(false, sample, 1, clock) != "" {
+			t.Fatal("invalid reading admitted or unlimited service restricted")
+		}
 	}
 	var item inventory.MeterHealth
 	before := clock.Add(-4 * time.Minute)

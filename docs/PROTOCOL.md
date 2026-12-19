@@ -81,6 +81,8 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `engine.profile.sing-box.v1`、`engine.profile.xray.v1`、`engine.profile.realm.v1` | 当前握手声明的单引擎限制，最多一项。仍须协商管理能力。无标签的旧版按已有能力处理 |
 | `engine.recovery.v1` | `engine.recover` 托管引擎配置快照读取 |
 | `engine.endpoints.v1` | 下发已发布公网端点元数据到节点 |
+| `engine.service.activity.v1` | 完整遥测中的托管服务连接和可用的监听器字节读数 |
+| `engine.service.meter.v1` | Linux 独享代理服务即时计量和心跳诊断，由 `system.hello_ack.service_meter` 确认 |
 | `engine.outbound.shadowsocks.v1` | `sing-box` Shadowsocks 共享出口支持 |
 | `engine.outbound.ip_mode.v1` | sing-box 和 Xray 按引擎配置本机出站地址族 |
 | `engine.user.xray.v1` | Xray 的 VLESS 个人身份增删与只读核对，协商后完整样本可附用户级上下行累计值 |
@@ -107,6 +109,12 @@ sing-box 的 `engine.singbox.users` 批次绑定基础配置修订。`sync` 最�
 SS 入站使用独立能力 `engine.inbound.shadowsocks.v1`。仅 sing-box 和 Xray 接受 TCP SS 服务。命令携带服务级 `protocol=shadowsocks`、`method` 和 `password`，目标端口为 0，握手与 REALITY 字段为空。此前 VLESS 和 Realm 服务保留原有格式。
 
 REALITY 握手检测协商 `engine.reality.probe.v1`。Panel 在 hello ACK 返回 `reality_probe=true` 后，可发送 `engine.reality_probe`，Agent 通过 `engine.reality_probe_result` 回传请求消息 ID 对应的结果。两端分别校验目标和数量上限，每个节点最多同时检测四个目标。检测只在当前连接内有效，不写入引擎任务或部署状态。
+
+独享服务计量需要 Linux 托管引擎、服务观测和 WSS 遥测。协商并激活后，`node.heartbeat.service_meter` 报告最近的读取状态，取值为 `ready`、`permission_denied`、`unsupported`、`table_error` 或 `waiting`。心跳不提供计费基线。未协商的会话不发送新字段或新消息。
+
+Panel 通过 [engine.service_meter](../api/agent/v1/examples/engine.service_meter.json) 请求当前节点的 1 至 96 个不同入口。Agent 按本机应用记录核对引擎、服务和修订，只读获取双向合计，按原顺序返回 [engine.service_meter_result](../api/agent/v1/examples/engine.service_meter_result.json)。响应的 `correlation_id` 对应请求的 `message_id`。仅 `ready` 可带样本，每项必须显式携带 `bytes` 和 `counter_epoch`。修订或目标不匹配返回 `revision_mismatch`，繁忙时返回 `busy`。不接受部分成功、缺字段补零或跨会话回包。
+
+每个会话同时处理一个请求，每分钟最多派发 30 次。Agent 读取超时 2 秒，Panel 单节点最多等待 4 秒，单次编辑最多并发读取 4 个节点，总采样超时 5 秒。采样时间允许相对请求和接收时刻各 2 秒偏差，提交前还须在本账期、距当前不超过 8 秒。即时采样不派发引擎任务，也不重置计数器。
 
 ## 任务派发与协议同步
 

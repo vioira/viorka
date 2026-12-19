@@ -22,6 +22,10 @@ func sessionHealth(h v1.Hello, ack v1.HelloAck, now time.Time) monitoring.AgentH
 			result.Capabilities = append(result.Capabilities, name)
 		}
 	}
+	if ack.ServiceMeter {
+		result.Capabilities = append(result.Capabilities, v1.EngineServiceMeterCapability)
+		result.ServiceMeter = v1.ServiceMeterWaiting
+	}
 	if agentupdate.Supported(h) {
 		result.Capabilities = append(result.Capabilities, v1.AgentUpdateCapability)
 		if slices.Contains(h.Capabilities, v1.UpdateDeliveryCapability) {

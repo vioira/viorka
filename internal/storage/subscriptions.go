@@ -137,16 +137,6 @@ func (s *Store) subscriptionServiceViewsTx(ctx context.Context, tx *sql.Tx, id, 
 		if err != nil {
 			return nil, err
 		}
-		// A quota mask can close an enabled listener. Only the current
-		// assignment's reading can explain whether its meter is stale.
-		if view.Reason == "listener_disabled" && !view.SharedUsers {
-			if err = tx.QueryRowContext(ctx, `SELECT coalesce(max(c.sampled_at),'') FROM subscription_service_links l
-				JOIN subscriptions s ON s.id=l.subscription_id JOIN service_quota_cursors c ON c.user_id=s.user_id
-				AND c.engine_id=l.engine_id AND c.service_id=l.service_id AND c.kind='subscription' AND c.assigned_at=l.assigned_at
-				WHERE l.subscription_id=? AND l.engine_id=? AND l.service_id=? AND l.invalidated=0`, id, view.EngineID, view.ServiceID).Scan(&view.MeterSampledAt); err != nil {
-				return nil, err
-			}
-		}
 		views = append(views, view)
 	}
 	return views, nil

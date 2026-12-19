@@ -83,6 +83,7 @@ func (c *subscriptionRenderCache) put(key [32]byte, value subscription.Rendered)
 // transaction. Never attach this context to the Store or a background task.
 type exportReadCacheKey struct{}
 type exportReadCache struct {
+	meters      map[string]map[subscription.ServiceRef]dedicatedMeter
 	tx          *sql.Tx
 	owner       string
 	targets     map[string]engineTarget
@@ -94,7 +95,7 @@ type exportReadCache struct {
 
 func withExportReads(ctx context.Context, tx *sql.Tx, owner string) context.Context {
 	return context.WithValue(ctx, exportReadCacheKey{}, &exportReadCache{
-		tx: tx, owner: owner,
+		tx: tx, owner: owner, meters: make(map[string]map[subscription.ServiceRef]dedicatedMeter),
 		targets:     make(map[string]engineTarget),
 		connections: make(map[string]*engineConnectionSet),
 		exportable:  make(map[string]bool),

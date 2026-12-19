@@ -107,6 +107,7 @@ func TestMemberResourceAllocation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordDedicatedSample(t, s, edit.Services[0], 1000)
 	if _, _, err = createTestMember(ctx, s, "admin", "bob", "bob", v, nil); !errors.Is(err, auth.ErrConflict) {
 		t.Fatalf("shared exclusive relay assignment: %v", err)
 	}
@@ -291,6 +292,7 @@ func TestMemberPortalEnrichedMetadata(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	recordDedicatedSample(t, s, edit.Services[0], 1000)
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); err != nil {
 		t.Fatal(err)
 	}

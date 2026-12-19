@@ -37,3 +37,16 @@ scripts/sharedsingboxtest/e2e.sh /tmp/viorka-panel-e2e.test /tmp/viorka-agent-e2
 ```
 
 双仓测试覆盖共享 SOCKS5 首批双用户一次重启、监管命令返回错误和 WSS 丢回执后的状态核对、实际请求、按人入账、撤销时启动失败的安全回滚、尾量确认、Agent 停止后计量表丢失的冷启动恢复，以及最后一笔尾量确认后关闭设置并清理计量表。
+
+## 独享服务限额与容器权限
+
+使用上节构建的 Linux Panel 测试程序、Agent 和同架构、适用于 Alpine 的 sing-box 可执行文件。按[引擎清单](../../api/agent/v1/engine-releases.json)选择 `musl: true` 的包，校验后将解包的二进制绝对路径设置为 `SING_BOX_MUSL_BIN`。本地需已有 `alpine:3.24` 镜像。脚本依次启动四个临时容器，使用只读根文件系统和临时内存盘，只开放回环网络。它不访问现有 Agent 的配置、数据库和服务目录。
+
+```sh
+scripts/sharedsingboxtest/dedicated.sh /tmp/viorka-panel-e2e.test /tmp/viorka-agent-e2e "$SING_BOX_MUSL_BIN"
+```
+
+[测试](../../internal/httpapi/service_meter_e2e_linux_test.go)预置已安装的引擎和本地托管标识。Agent 从注册开始连接临时 Panel，后续发布、绑定、订阅下载、计量、配额同步和启停走真实调用链。SOCKS5 和 VLESS REALITY 各执行两次，REALITY 使用回环 TLS 目标和独立的 sing-box 客户端。
+
+- Docker 默认权限下验证限额开户与不限量转限额均返回 409，原分配、订阅下载、监听、进程和修订保持不变。再在临时库中模拟旧版遗留的无基线限额分配，核对保护、诊断和启动拦截。
+- 仅保留 `NET_ADMIN` 时验证首次关联与基线同时生效，执行真实回显流量并检查超额后停止分发和监听、拦截无效启动、自动恢复、保持停止及手动启动。第二位用户使用独立入口，验证不限量转限额无需重启，并验证部分暂停后仍可导出和发起新连接。日志记录实际应用暂停配置时进程和既有长连接的变化。

@@ -150,6 +150,7 @@ func Run(cfg config.Config) error {
 	}
 	agents := auth.NewAgents(store)
 	gate := gateway.New(store, agents)
+	store.ConfigureServiceMeters(gate)
 	recorder, err := monitoring.NewTelemetryRecorder(startup, store, time.Now())
 	if err != nil {
 		return err

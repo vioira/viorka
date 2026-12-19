@@ -45,7 +45,8 @@ const unavailableReasons: Record<string, string> = {
   node_offline: '节点 Agent 离线，等待重连并确认授权',
   service_disabled: '管理员已停用入口',
   listener_disabled: '入口已启用，等待节点恢复监听',
-  listener_meter_stale: '监听已暂停，等待节点上报本账期内最近 10 分钟的流量读数',
+  listener_meter_waiting: '等待首次计量，收到本次分配的有效读数后才能导出',
+  listener_meter_stale: '计量已过期，等待节点上报本账期内最近 10 分钟的流量读数',
   service_pending_delete: '入口正在删除，等待节点确认',
   service_missing: '已应用配置中找不到此服务，请核对发布记录',
   service_config_mismatch: '节点配置与已发布入口不一致，请核对后重新发布',
@@ -154,6 +155,8 @@ export function grantStatusBadge(
   if (status === 'available') return { label: availableLabel, tone: 'success' };
   if (reason === 'grant_suspended') return { label: '已暂停', tone: 'danger' };
   if (reason === 'grant_meter_stale') return { label: '等待计量', tone: 'neutral' };
+  if (reason === 'listener_meter_waiting') return { label: '等待首次计量', tone: 'neutral' };
+  if (reason === 'listener_meter_stale') return { label: '计量已过期', tone: 'warning' };
   if (reason === 'grant_withdraw_pending') return { label: '待撤销', tone: 'warning' };
   if (status === 'pending') return { label: pendingLabel, tone: 'warning' };
   return { label: '不可导出', tone: 'danger' };

@@ -14,7 +14,21 @@ import (
 // a current meter, including before the first activation on an older Agent.
 const quotaMeterMaxAge = 10 * time.Minute
 
-func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (map[string]bool, error) {
+func quotaMeterReason(finite bool, sampled string, day int, clock time.Time) string {
+	if !finite {
+		return ""
+	}
+	if sampled == "" {
+		return "listener_meter_waiting"
+	}
+	observed, err := time.Parse(time.RFC3339Nano, sampled)
+	if err != nil || observed.Before(quotaPeriodBoundary(clock, day)) || observed.Before(clock.Add(-quotaMeterMaxAge)) || observed.After(clock.Add(time.Minute)) {
+		return "listener_meter_stale"
+	}
+	return ""
+}
+
+func quotaBindingReasons(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (map[string]string, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT b.service_id,u.disabled,q.limit_bytes,q.used_bytes,q.reset_day,q.period_start,q.expires_at,coalesce(c.sampled_at,'') FROM (
 	 SELECT qb.*,qb.engine_id AS meter_engine,qb.service_id AS meter_service FROM (`+quotaBindings+`) qb
 	 UNION ALL SELECT r.engine_id,r.id,q.user_id,q.assigned_at,'subscription',q.engine_id,q.service_id
@@ -27,7 +41,7 @@ func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock 
 		return nil, err
 	}
 	defer rows.Close()
-	blocked := map[string]bool{}
+	reasons := map[string]string{}
 	for rows.Next() {
 		var id, period, expiry, lastReading string
 		var disabled bool
@@ -40,14 +54,29 @@ func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock 
 		if period < start {
 			used = 0
 		}
-		if disabled || quotaStatus(limit, used, expiry, clock) != "active" || (limit > 0 && lastReading < max(start, at(clock.Add(-quotaMeterMaxAge)))) {
-			blocked[id] = true
+		switch status := quotaStatus(limit, used, expiry, clock); {
+		case disabled:
+			reasons[id] = "member_disabled"
+		case status != "active":
+			reasons[id] = status
+		default:
+			if reason := quotaMeterReason(limit > 0, lastReading, day, clock); reason != "" {
+				reasons[id] = reason
+			}
 		}
 	}
-	if err := rows.Err(); err != nil {
+	return reasons, rows.Err()
+}
+
+func blockedQuotaServices(ctx context.Context, tx *sql.Tx, engine string, clock time.Time) (map[string]bool, error) {
+	reasons, err := quotaBindingReasons(ctx, tx, engine, clock)
+	if err != nil {
 		return nil, err
 	}
-	rows.Close()
+	blocked := make(map[string]bool, len(reasons))
+	for id := range reasons {
+		blocked[id] = true
+	}
 	// Realm only meters its dedicated entry. A member with a matching
 	// landing authorization must also have subscription quota for that path.
 	// Keep shared landing listeners available to their other customers.
@@ -270,5 +299,60 @@ func (s *Store) reconcileQuotaMasks(ctx context.Context, tx *sql.Tx, node string
 			return err
 		}
 	}
+	return nil
+}
+
+func (s *Store) serviceMeterIssue(node string) string {
+	if s.serviceMeters != nil {
+		switch status := s.serviceMeters.AgentHealth(node).ServiceMeter; status {
+		case "permission_denied", "unsupported", "table_error":
+			return status
+		}
+	}
+	return ""
+}
+
+// A manual start uses the already applied command. Count only intended
+// published listeners, ignoring unpublished edits and Realm admission rules.
+// Retain a saved mask until the corresponding unmask has been reconciled.
+func (s *Store) engineQuotaState(ctx context.Context, tx *sql.Tx, e *proxy.Engine) error {
+	if e.PublishedDraft == nil || e.Ownership != "managed" || (e.Name != "sing-box" && e.Name != "xray") {
+		return nil
+	}
+	saved, err := savedQuotaMasks(ctx, tx, e.ID)
+	if err != nil {
+		return err
+	}
+	reasons, err := quotaBindingReasons(ctx, tx, e.ID, time.Now())
+	if err != nil {
+		return err
+	}
+	if len(saved) == 0 && len(reasons) == 0 {
+		return nil
+	}
+	issue := s.serviceMeterIssue(e.NodeID)
+	intended := 0
+	e.QuotaPauses = map[string]string{}
+	for _, svc := range e.PublishedDraft.Services {
+		if !svc.Enabled || svc.PendingDelete {
+			continue
+		}
+		intended++
+		reason := reasons[svc.ID]
+		if reason == "" && !saved[svc.ID] {
+			continue
+		}
+		if (reason != "") != saved[svc.ID] || e.PublishedRevision > e.ObservedRevision {
+			e.QuotaSyncPending = true
+		}
+		if reason == "" {
+			reason = "resuming"
+		}
+		if issue != "" && (reason == "listener_meter_waiting" || reason == "listener_meter_stale") {
+			reason = issue
+		}
+		e.QuotaPauses[svc.ID] = reason
+	}
+	e.QuotaPaused = intended > 0 && len(e.QuotaPauses) == intended
 	return nil
 }

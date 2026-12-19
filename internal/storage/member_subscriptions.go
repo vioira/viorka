@@ -41,23 +41,18 @@ func (s *Store) memberSubscriptionResponseTx(ctx context.Context, tx *sql.Tx, ac
 
 func (s *Store) UpdateMemberSubscription(ctx context.Context, actor, memberID string, edit subscription.Edit) (subscription.MemberDetail, error) {
 	var out subscription.MemberDetail
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return out, err
-	}
-	defer tx.Rollback()
-	id, err := memberSubscriptionID(ctx, tx, actor, memberID)
-	if err != nil {
-		return out, err
-	}
-	if err = s.updateSubscriptionTx(ctx, tx, actor, id, edit); err != nil {
-		return out, err
-	}
-	out, err = s.memberDetailTx(ctx, tx, actor, memberID)
-	if err != nil {
-		return out, err
-	}
-	return out, s.commitChanges(tx, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	err := s.editMeteredMember(ctx, actor, memberID, func(tx *sql.Tx) error {
+		id, err := memberSubscriptionID(ctx, tx, actor, memberID)
+		if err != nil {
+			return err
+		}
+		return s.updateSubscriptionTx(ctx, tx, actor, id, edit)
+	}, func(tx *sql.Tx) error {
+		var err error
+		out, err = s.memberDetailTx(ctx, tx, actor, memberID)
+		return err
+	}, realtime.Change{Kind: "engines"}, realtime.Change{Kind: "tasks"})
+	return out, err
 }
 
 // ClaimRestoredMemberSubscription only applies to an orphaned subscription in
