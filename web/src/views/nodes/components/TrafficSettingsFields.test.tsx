@@ -39,6 +39,18 @@ describe('TrafficSettingsFields', () => {
     });
   });
 
+  it('trims custom IANA names without replacing them with a preset or a UTC offset', () => {
+    const values = trafficValues();
+    expect(trafficSettings({ ...values, timezone: '  Pacific/Chatham ' }).timezone).toBe(
+      'Pacific/Chatham',
+    );
+    expect(trafficSettings({ ...values, timezone: 'Etc/GMT+5' }).timezone).toBe('Etc/GMT+5');
+    for (const timezone of ['', '   ', 'Local', 'custom', '+08:00', 'Unknown/City']) {
+      expect(() => trafficSettings({ ...values, timezone })).toThrow('输入有效的 IANA 时区');
+    }
+    expect(() => trafficSettings({ ...values, day: '32' })).toThrow('重置日期');
+  });
+
   it('renders billing settings and usage preview', () => {
     const html = renderToStaticMarkup(
       <TrafficSettingsFields
@@ -67,6 +79,7 @@ describe('TrafficSettingsFields', () => {
     expect(html).toContain('每月重置日期');
     expect(html).toContain('重置时间');
     expect(html).toContain('计费时区');
+    expect(html).toContain('role="combobox"');
     expect(html).toContain('Asia/Shanghai');
     expect(html).toContain('用量预览');
     expect(html).toContain('50 GB');

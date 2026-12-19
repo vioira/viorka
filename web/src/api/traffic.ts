@@ -1,4 +1,5 @@
 import { parseGbInput } from '@/utils/byte-units';
+import { isTimeZone } from '@/utils/time-zone';
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
 import { parseTask } from './tasks';
@@ -41,8 +42,7 @@ export function isTrafficSettings(v: unknown): v is TrafficSettings {
     !/^(0|[1-9][0-9]{0,18})$/.test(s.quota_bytes) ||
     BigInt(s.quota_bytes) > 9223372036854775807n ||
     typeof s.timezone !== 'string' ||
-    !s.timezone ||
-    s.timezone === 'Local'
+    s.timezone.length > 64
   )
     return false;
   const names = s.interfaces ? s.interfaces.split(',') : [];
@@ -52,12 +52,7 @@ export function isTrafficSettings(v: unknown): v is TrafficSettings {
     names.some((n) => !/^[A-Za-z0-9_.:-]{1,64}$/.test(n))
   )
     return false;
-  try {
-    new Intl.DateTimeFormat('en', { timeZone: s.timezone });
-    return true;
-  } catch {
-    return false;
-  }
+  return isTimeZone(s.timezone);
 }
 export function gbToBytes(value: string): string {
   return parseGbInput(value, 9223372036854775807n).toString();

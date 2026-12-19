@@ -12,8 +12,9 @@ import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
-import { TimeField } from '@/components/date-time-fields';
+import { TimeField, TimeZoneField } from '@/components/date-time-fields';
 import { byteAmount, bytesToGbInput, formatBytes } from '@/utils/byte-units';
+import { invalidTimeZoneMessage, isTimeZone } from '@/utils/time-zone';
 
 export type TrafficValues = {
   interfaces: string;
@@ -61,8 +62,10 @@ export function trafficSettings(
         ? previous.quota_bytes
         : gbToBytes(values.quota),
   };
-  if (!/^\d+$/.test(values.day) || !/^\d{2}:\d{2}$/.test(values.time) || !isTrafficSettings(next))
-    throw new Error('请核对网卡名称、每月 1 到 31 日的重置日期、时间和 IANA 时区。');
+  if (!/^\d+$/.test(values.day) || !/^\d{2}:\d{2}$/.test(values.time) || !isTrafficSettings(next)) {
+    if (!isTimeZone(next.timezone)) throw new Error(invalidTimeZoneMessage);
+    throw new Error('请核对网卡名称、每月 1 到 31 日的重置日期和时间。');
+  }
   return next;
 }
 
@@ -228,8 +231,8 @@ export default function TrafficSettingsFields({
             账期重置周期
           </h2>
 
-          <div className="space-y-4 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 sm:px-5">
-            <div className="grid min-w-0 items-start gap-4 sm:grid-cols-3">
+          <div className="@container space-y-4 rounded-(--radius-surface) border-[1px] border-border bg-surface p-4 sm:px-5">
+            <div className="grid min-w-0 items-start gap-4 @md:grid-cols-2 @xl:grid-cols-[1fr_1fr_minmax(14rem,1fr)]">
               <Input
                 label="每月重置日期"
                 type="number"
@@ -246,17 +249,18 @@ export default function TrafficSettingsFields({
                 value={values.time}
                 onChange={(time) => set('time', time)}
               />
-              <Input
+              <TimeZoneField
                 label="计费时区"
+                className="@md:col-span-2 @xl:col-span-1"
+                disabled={disabled}
                 value={values.timezone}
-                onChange={(e) => set('timezone', e.target.value)}
-                description="例如 UTC、Asia/Shanghai。"
+                onChange={(timezone) => set('timezone', timezone)}
               />
             </div>
 
-            <div className="border-t-[1px] border-border pt-3 text-(length:--text-xs) text-text-secondary tabular-nums">
+            <div className="wrap-anywhere border-t-[1px] border-border pt-3 text-(length:--text-xs) text-text-secondary tabular-nums">
               生效规则：每月 {values.day || '--'} 日 {values.time || '--:--'}（
-              {values.timezone || '未填时区'}）重置周期流量统计。
+              {values.timezone.trim() || '未填时区'}）重置周期流量统计。
             </div>
           </div>
         </section>

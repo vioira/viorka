@@ -1,5 +1,5 @@
 import { Save } from 'lucide-react';
-import { useId, useMemo, useState } from 'react';
+import { useId, useState } from 'react';
 import type { Session } from '@/api/auth';
 import {
   type CertificateScannerStatus,
@@ -12,22 +12,10 @@ import { ApiError } from '@/api/client';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
-import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { TimeField } from '@/components/date-time-fields';
-
-const COMMON_TIMEZONES = [
-  'Asia/Shanghai',
-  'UTC',
-  'Asia/Tokyo',
-  'Asia/Singapore',
-  'Asia/Hong_Kong',
-  'America/Los_Angeles',
-  'America/New_York',
-  'Europe/London',
-  'Europe/Berlin',
-];
+import { TimeField, TimeZoneField } from '@/components/date-time-fields';
+import { invalidTimeZoneMessage, isTimeZone } from '@/utils/time-zone';
 
 export default function ScannerSettingsDialog({
   open,
@@ -79,14 +67,8 @@ export default function ScannerSettingsDialog({
     onClose();
   }
 
-  const timezoneOptions = useMemo(() => {
-    const list = new Set(COMMON_TIMEZONES);
-    if (timezone) list.add(timezone);
-    return [...list].map((item) => ({ value: item, label: item }));
-  }, [timezone]);
-
   async function handleSave() {
-    if (!scanner || !draft || !canManage || stale || saving) return;
+    if (!scanner?.configured || !draft || !canManage || stale || saving) return;
     if (!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(dailyTime)) {
       toast({
         id: 'cert-scanner-validation',
@@ -96,6 +78,11 @@ export default function ScannerSettingsDialog({
       });
       return;
     }
+    const zone = timezone.trim();
+    if (zone !== scanner.timezone && !isTimeZone(zone)) {
+      toast({ id: 'cert-scanner-validation', type: 'error', title: invalidTimeZoneMessage });
+      return;
+    }
     setSaving(true);
     try {
       const updated = await updateCertificateScanner(
@@ -103,7 +90,7 @@ export default function ScannerSettingsDialog({
           revision: draft.revision,
           enabled,
           daily_time: dailyTime,
-          timezone,
+          timezone: zone,
         },
         session,
       );
@@ -156,7 +143,7 @@ export default function ScannerSettingsDialog({
                 type="submit"
                 form={formId}
                 loading={saving}
-                disabled={saving || stale || !draft || !scanner.configured}
+                disabled={saving || stale || !draft || !scanner.configured || !timezone.trim()}
               >
                 <Save size={16} strokeWidth={1.75} aria-hidden="true" />
                 保存定时设置
@@ -224,16 +211,13 @@ export default function ScannerSettingsDialog({
                     onChange={(daily_time) => edit({ daily_time })}
                   />
                 </div>
-                <div>
-                  <Select
-                    label="计划时区"
-                    value={timezone}
-                    options={timezoneOptions}
-                    disabled={!canManage || !scanner.configured || saving}
-                    onValueChange={(timezone) => edit({ timezone })}
-                    description="按该时区计算每日定时槽位与停机补跑判断。"
-                  />
-                </div>
+                <TimeZoneField
+                  label="计划时区"
+                  value={timezone}
+                  disabled={!canManage || !scanner.configured || saving}
+                  onChange={(timezone) => edit({ timezone })}
+                  description="每日扫描与停机补跑均按此时区计算。"
+                />
               </div>
             </form>
 

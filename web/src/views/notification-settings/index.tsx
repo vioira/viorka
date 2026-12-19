@@ -1,5 +1,5 @@
 import { Activity, BellOff, FileText, Plus, Send } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Navigate, useOutletContext } from 'react-router';
 import {
   type AlertChannel,
@@ -17,8 +17,8 @@ import { useAlertSampling } from '@/components/alert-sampling';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
-import { Input } from '@/components/arc/input/input';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
+import { TimeZoneField } from '@/components/date-time-fields';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { PageTabsList } from '@/components/page-tabs';
@@ -27,6 +27,7 @@ import { useServerEvent } from '@/hooks/realtime';
 import { useQueryChoice } from '@/hooks/use-query-choice';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import type { PanelContext } from '@/layouts/PanelContext';
+import { invalidTimeZoneMessage, isTimeZone } from '@/utils/time-zone';
 import ChannelEditor from './components/ChannelEditor';
 import ChannelList from './components/ChannelList';
 import NotificationOverview from './components/NotificationOverview';
@@ -67,6 +68,7 @@ export default function NotificationSettings() {
   return <NotificationWorkspace token={session.csrf_token} />;
 }
 function NotificationWorkspace({ token }: { token: string }) {
+  const zoneFormId = useId();
   const [zoneOpen, setZoneOpen] = useState(false);
   const [templateId, selectTemplate] = useState('default');
   const [data, setData] = useState<AlertSettings | null>(null);
@@ -225,6 +227,8 @@ function NotificationWorkspace({ token }: { token: string }) {
   }
   const c = data?.config;
   const disabled = pending || loading || !c;
+  const timezone = zone.trim();
+  const canSaveZone = !disabled && timezone !== '' && timezone !== c?.timezone;
   const template =
     edit?.kind === 'templates'
       ? edit.value
@@ -582,49 +586,30 @@ function NotificationWorkspace({ token }: { token: string }) {
           description="用于通知消息中的时间。节点账期仍使用节点时区。"
           footer={
             <>
-              <Button variant="secondary" disabled={pending} onClick={() => setZoneOpen(false)}>
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={pending}
+                onClick={() => setZoneOpen(false)}
+              >
                 取消
               </Button>
-              <Button
-                form="notification-timezone"
-                type="submit"
-                disabled={disabled || !zone.trim() || zone.trim() === c?.timezone}
-              >
+              <Button form={zoneFormId} type="submit" disabled={!canSaveZone} loading={submitting}>
                 保存时区
               </Button>
             </>
           }
         >
           <form
-            className="space-y-3"
-            id="notification-timezone"
+            id={zoneFormId}
             onSubmit={(e) => {
               e.preventDefault();
-              if (c) void save({ ...c, timezone: zone.trim() });
+              if (!c || !canSaveZone) return;
+              if (!isTimeZone(timezone)) return error(invalidTimeZoneMessage);
+              void save({ ...c, timezone });
             }}
           >
-            <Input
-              label="IANA 时区"
-              required
-              value={zone}
-              placeholder="Asia/Shanghai"
-              onChange={(e) => setZone(e.target.value)}
-            />
-            <div className="flex flex-wrap gap-2">
-              {['Asia/Shanghai', 'UTC', 'America/New_York'].map((t) => (
-                <Button
-                  key={t}
-                  aria-pressed={zone === t}
-                  type="button"
-                  variant={zone === t ? 'secondary' : 'ghost'}
-                  size="sm"
-                  disabled={pending}
-                  onClick={() => setZone(t)}
-                >
-                  {t}
-                </Button>
-              ))}
-            </div>
+            <TimeZoneField label="IANA 时区" value={zone} disabled={disabled} onChange={setZone} />
           </form>
         </DialogContent>
       </Dialog>

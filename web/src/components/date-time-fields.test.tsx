@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { TimeField } from './date-time-fields';
+import { TimeField, TimeZoneField } from './date-time-fields';
 import QuotaFields, { quotaDraft } from './member-quota-fields';
 
 describe('Arc date and time fields', () => {
@@ -39,5 +39,50 @@ describe('Arc date and time fields', () => {
     expect(late).toContain('23:57');
     expect(late).toMatch(/<button[^>]*disabled=""/);
     expect(late).not.toContain('type="time"');
+  });
+});
+
+describe('TimeZoneField', () => {
+  function field(value: string, disabled = false, description?: string) {
+    return renderToStaticMarkup(
+      <TimeZoneField
+        label="计划时区"
+        value={value}
+        disabled={disabled}
+        description={description}
+        onChange={vi.fn()}
+      />,
+    );
+  }
+
+  it.each(['UTC', 'Asia/Shanghai', 'Asia/Hong_Kong', 'Europe/Berlin', 'America/New_York'])(
+    'shows %s directly in the dropdown',
+    (value) => {
+      const html = field(value);
+      expect(html).toContain('role="combobox"');
+      expect(html).toContain(value);
+      expect(html).not.toContain('自定义 IANA 时区');
+    },
+  );
+
+  it('keeps custom names editable and disables both controls in read-only forms', () => {
+    const value = 'America/Argentina/Buenos_Aires';
+    const html = field(value, false, '每日扫描与停机补跑均按此时区计算。');
+    expect(html).toContain('自定义时区');
+    expect(html).toContain('自定义 IANA 时区');
+    expect(html).toContain(`value="${value}"`);
+    const hintId = html.match(/<button[^>]*aria-describedby="([^"]+)"/)?.[1];
+    expect(html).toContain(`<span id="${hintId}"`);
+    expect(html.match(/<input[^>]*>/)?.[0]).toContain(`aria-describedby="${hintId}"`);
+    const readOnly = field(value, true);
+    expect(readOnly).toMatch(/<button[^>]*disabled=""/);
+    expect(readOnly).toMatch(/<input[^>]*disabled=""/);
+  });
+
+  it('does not present a default or a custom draft before settings load', () => {
+    const html = field('', true);
+    expect(html).toContain('请选择时区');
+    expect(html).not.toContain('UTC');
+    expect(html).not.toContain('自定义 IANA 时区');
   });
 });
