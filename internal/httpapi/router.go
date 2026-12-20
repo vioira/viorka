@@ -28,7 +28,7 @@ import (
 	"github.com/vioira/viorka/internal/settings"
 )
 
-const Version = "0.7.1"
+const Version = "0.7.2"
 
 func releaseStage(version string) string {
 	if _, suffix, ok := strings.Cut(version, "-"); ok {
