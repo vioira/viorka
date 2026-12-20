@@ -5,19 +5,23 @@ import type { ButtonHTMLAttributes, KeyboardEvent } from "react";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
 import { CalendarDays, ChevronDown } from "lucide-react";
-import { Calendar, type CalendarDateMatcher } from "../calendar/calendar";
+import { Calendar, type CalendarDateMatcher, type CalendarPrecision } from "../calendar/calendar";
 import { motionTokens } from "../lib/motion-tokens";
 import { Popover, PopoverContent, PopoverTrigger } from "../popover/popover";
 import styles from "./date-picker.module.css";
 
 export interface DatePickerProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement>, "value" | "onChange"> {
   label: string;
+  hideLabel?: boolean;
+  clearable?: boolean;
+  precision?: CalendarPrecision;
   value?: Date;
   onChange?: (date: Date | undefined) => void;
   description?: string;
   placeholder?: string;
   minDate?: Date;
   maxDate?: Date;
+  today?: Date;
   disabledDates?: CalendarDateMatcher;
   locale?: string;
   format?: Intl.DateTimeFormatOptions;
@@ -43,13 +47,24 @@ const statusRise: Variants = {
   exit: { opacity: 0, y: "-0.3em", filter: `blur(${blur.subtle}px)`, transition: { duration: motionTokens.duration.fast, ease: ease.standard } },
 };
 
-export function DatePicker({ label, value, onChange, description, placeholder = "Select a date", minDate, maxDate, disabledDates, locale = "en-US", format = { month: "short", day: "numeric", year: "numeric" }, showToday, id, className, disabled, ...buttonProps }: DatePickerProps) {
+const formats = {
+  year: { year: "numeric" },
+  month: { year: "numeric", month: "short" },
+  day: { year: "numeric", month: "short", day: "numeric" },
+} satisfies Record<CalendarPrecision, Intl.DateTimeFormatOptions>;
+
+export function DatePicker({
+  label, hideLabel, clearable = true, precision = "day", value, onChange, description,
+  placeholder = "Select a date", minDate, maxDate, today, disabledDates, locale = "en-US",
+  format = formats[precision], showToday, id, className, disabled, ...buttonProps
+}: DatePickerProps) {
   const chinese = /^zh(?:-|$)/i.test(locale);
+  const unit = { year: "年份", month: "月份", day: "日期" }[precision];
   const generatedId = useId();
   const controlId = id ?? generatedId;
   const hintId = description ? `${controlId}-description` : undefined;
   const [open, setOpen] = useState(false);
-  const [month, setMonth] = useState(monthStart(value ?? new Date()));
+  const [month, setMonth] = useState<Date>();
   const popoverRef = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<number | undefined>(undefined);
   const formatter = new Intl.DateTimeFormat(locale, format);
@@ -67,14 +82,14 @@ export function DatePicker({ label, value, onChange, description, placeholder = 
 
   const changeOpen = (next: boolean) => {
     window.clearTimeout(closeTimer.current);
-    if (next) setMonth(monthStart(value ?? new Date()));
+    if (next) setMonth(monthStart(value ?? today ?? new Date()));
     setOpen(next);
   };
   /** Let the footer confirm the pick before returning focus to the field. */
   const selectDate = (date: Date | undefined) => {
     onChange?.(date);
     window.clearTimeout(closeTimer.current);
-    if (reduce || !date) setOpen(false);
+    if (reduce || !date || !clearable) setOpen(false);
     else closeTimer.current = window.setTimeout(() => setOpen(false), duration.standard * 1000);
   };
   const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
@@ -86,7 +101,7 @@ export function DatePicker({ label, value, onChange, description, placeholder = 
   };
 
   return <div className={[styles.field, className].filter(Boolean).join(" ")}>
-    <label className={styles.label} htmlFor={controlId}>{label}</label>
+    <label className={hideLabel ? styles.srOnly : styles.label} htmlFor={controlId}>{label}</label>
     <Popover open={open} onOpenChange={changeOpen}>
       <PopoverTrigger {...buttonProps} id={controlId} type="button" disabled={disabled} aria-describedby={[`${controlId}-value`, hintId, buttonProps["aria-describedby"]].filter(Boolean).join(" ")} className={styles.trigger} onKeyDown={onTriggerKeyDown}>
         <CalendarDays size={16} strokeWidth={1.75} aria-hidden="true" />
@@ -104,22 +119,32 @@ export function DatePicker({ label, value, onChange, description, placeholder = 
       </PopoverTrigger>
       <PopoverContent
         ref={popoverRef}
-        className="w-80 py-3! [@media(height<56rem)]:w-74"
+        className="w-80 scroll-pt-16 pt-0! pb-3! [@media(height<56rem)]:w-74"
+        align={precision === "day" ? "start" : "center"}
         sideOffset={8}
         aria-label={chinese ? `${label}日历` : `${label} calendar`}
         onOpenAutoFocus={(event) => {
-          const day = popoverRef.current?.querySelector<HTMLButtonElement>('[data-present] [data-date][tabindex="0"]');
-          if (day) {
+          const cell = popoverRef.current?.querySelector<HTMLButtonElement>('[data-present] [role="gridcell"][tabindex="0"]');
+          if (cell) {
             event.preventDefault();
-            // Wait for the popover's available height before scrolling the focused day into view.
+            // Wait for the popover's available height before scrolling the focused cell into view.
             requestAnimationFrame(() => {
-              if (popoverRef.current?.dataset.state === "open") day.focus();
+              if (popoverRef.current?.dataset.state === "open") cell.focus();
             });
           }
         }}
       >
-        <Calendar value={value} onChange={selectDate} month={month} onMonthChange={setMonth} minDate={minDate} maxDate={maxDate} disabledDates={disabledDates} locale={locale} showToday={showToday} />
-        <div className={styles.footer}><button type="button" onClick={() => selectDate(undefined)} disabled={!value}>{chinese ? "清除日期" : "Clear"}</button><span className={styles.status}><AnimatePresence initial={false}><motion.span key={time ?? "none"} variants={reduce ? valueFade : statusRise} initial="enter" animate="center" exit="exit">{value ? formatter.format(value) : chinese ? "请选择日期" : "Choose a day"}</motion.span></AnimatePresence></span></div>
+        <Calendar precision={precision} value={value} onChange={selectDate} month={month} onMonthChange={setMonth} minDate={minDate} maxDate={maxDate} today={today} disabledDates={disabledDates} locale={locale} showToday={showToday} />
+        {clearable && <div className={styles.footer}>
+          <button type="button" onClick={() => selectDate(undefined)} disabled={!value}>{chinese ? `清除${unit}` : "Clear"}</button>
+          <span className={styles.status}>
+            <AnimatePresence initial={false}>
+              <motion.span key={time ?? "none"} variants={reduce ? valueFade : statusRise} initial="enter" animate="center" exit="exit">
+                {value ? shown : chinese ? `请选择${unit}` : `Choose a ${precision}`}
+              </motion.span>
+            </AnimatePresence>
+          </span>
+        </div>}
       </PopoverContent>
     </Popover>
     {description && <span id={hintId} className={styles.description}>{description}</span>}

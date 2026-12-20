@@ -11,12 +11,13 @@ import { statusAccessLost } from '@/api/public-status';
 import type { DailyTrafficRecord } from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
-import { Input } from '@/components/arc/input/input';
 import { LineChart } from '@/components/arc/line-chart/line-chart';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { DateField } from '@/components/date-time-fields';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { RefreshButton } from '@/components/refresh-button';
 import { useSharedClock } from '@/hooks/use-clock';
+import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatBytes } from '@/utils/byte-units';
 import { dateFormatter, shiftMonth, type TrafficDay, trafficDays, trafficPoints } from './days';
@@ -125,12 +126,15 @@ export function TrafficChart({
   now: number;
 }) {
   const { calendar } = history;
+  const mobile = useMobileViewport();
   const summary = useMemo(() => trafficDays(history, live, now), [history, live, now]);
   const { days, known, flagged } = summary;
   const points = useMemo(() => trafficPoints(days), [days]);
   const [selected, setSelected] = useState(days.length - 1);
   const index = Math.min(selected, days.length - 1);
   const day = days[index];
+  const chart = useRef<HTMLDivElement>(null);
+  const holdDay = useRef(false);
   return (
     <>
       <div className="flex flex-wrap justify-between gap-x-3 gap-y-1 text-(length:--text-xs) text-text-secondary tabular-nums">
@@ -142,7 +146,7 @@ export function TrafficChart({
           {flagged > 0 && `，${flagged} 天有标记`}
         </span>
       </div>
-      <dl className="grid grid-cols-3 gap-3 border-t border-border py-3 max-[380px]:grid-cols-2 max-[380px]:gap-2 max-[380px]:[&>div:first-child]:col-span-2">
+      <dl className="grid grid-cols-3 gap-3 border-t border-border pt-2 max-[380px]:grid-cols-2 max-[380px]:gap-2 max-[380px]:[&>div:first-child]:col-span-2 sm:pt-3">
         <Amount
           label={known < days.length ? '已知双向合计' : '双向合计'}
           value={summary.total}
@@ -151,29 +155,72 @@ export function TrafficChart({
         <Amount label="下行合计" value={summary.rx} large />
         <Amount label="上行合计" value={summary.tx} large />
       </dl>
-      <LineChart
-        className="rounded-(--radius-control) bg-surface p-2"
-        data={known ? points : []}
-        label="每日上下行流量"
-        series={series}
-        categoryLabel="日期"
-        formatTick={(value) => formatBytes(value)}
-        height={190}
-        curve="linear"
-        emptyLabel="该时段暂无日流量记录"
-        onActiveChange={(at) => {
-          if (at !== null) setSelected(at);
+      <div
+        ref={chart}
+        onPointerMoveCapture={(event) => {
+          if (holdDay.current && event.pointerType === 'mouse') event.stopPropagation();
         }}
-      />
-      <section aria-label="单日流量明细" className="space-y-3 border-t border-border pt-3">
+        onPointerLeave={() => {
+          holdDay.current = false;
+        }}
+        onPointerDownCapture={() => {
+          holdDay.current = false;
+        }}
+      >
+        <LineChart
+          className="rounded-(--radius-control) bg-surface p-2 group-has-[[aria-expanded=true]]/traffic:pointer-events-none"
+          data={known ? points : []}
+          label="每日上下行流量"
+          series={series}
+          categoryLabel="日期"
+          formatTick={(value) => formatBytes(value)}
+          height={mobile ? 140 : 190}
+          curve="linear"
+          emptyLabel="该时段暂无日流量记录"
+          onActiveChange={(at) => {
+            if (at !== null) setSelected(at);
+          }}
+        />
+      </div>
+      <section
+        aria-label="单日流量明细"
+        className="space-y-2 border-t border-border pt-2 sm:space-y-3 sm:pt-3"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-medium">单日明细</h3>
-          <div className="flex items-center gap-2">
+          <div className="flex min-w-14 flex-1 flex-wrap items-baseline gap-x-2">
+            <h3 className="font-medium">单日明细</h3>
+            {day.date === calendar.today && (
+              <span className="text-(length:--text-xs) text-text-secondary">今天</span>
+            )}
+          </div>
+          <div
+            className="flex max-w-full items-center gap-1 max-[380px]:w-full max-[380px]:justify-center"
+            onPointerDownCapture={(event) => {
+              // A click in the calendar portal can expose the plot beneath the pointer.
+              // Ignore incidental hover until the mouse exits or presses the chart.
+              if (event.pointerType !== 'mouse' || !chart.current) return;
+              holdDay.current =
+                event.target instanceof Element &&
+                !!event.target.closest('[data-date]:enabled') &&
+                document.elementsFromPoint(event.clientX, event.clientY).includes(chart.current);
+            }}
+          >
             <Step label="前一天" disabled={index === 0} onClick={() => setSelected(index - 1)} />
-            <span className="font-medium tabular-nums">
-              {day.date}
-              {day.date === calendar.today ? '（今天）' : ''}
-            </span>
+            <DateField
+              className="w-44"
+              label="单日明细日期"
+              hideLabel
+              clearable={false}
+              format={{ year: 'numeric', month: '2-digit', day: '2-digit' }}
+              min={calendar.start}
+              max={calendar.end}
+              today={calendar.today}
+              value={day.date}
+              onChange={(value) => {
+                const at = days.findIndex((item) => item.date === value);
+                if (at >= 0) setSelected(at);
+              }}
+            />
             <Step
               label="后一天"
               next
@@ -191,16 +238,19 @@ export function TrafficChart({
 export default function TrafficHistory(props: TrafficSource & { onAccessLost: () => void }) {
   const { nodeId, scope, live } = props;
   const [query, setQuery] = useState<Query>({ range: '7d' });
-  const [history, setHistory] = useState<DailyTrafficHistory>();
+  const [result, setResult] = useState<{ query: Query; history: DailyTrafficHistory }>();
   const [loading, setLoading] = useState(true);
   const [, report] = useToastFeedback('error', 'node-daily-traffic');
   const close = useEffectEvent(props.onAccessLost);
   const now = useSharedClock(60_000);
   const { range, month } = query;
-  const calendar = history?.calendar;
-  const monthValue = month ?? calendar?.today.slice(0, 7);
+  // Keep the node's calendar bounds while switching ranges, never the wrong range's totals.
+  const calendar = result?.history.calendar;
+  const history =
+    result?.query.range === range && result.query.month === month ? result.history : undefined;
   const earliest = calendar?.earliest.slice(0, 7);
   const latest = calendar?.today.slice(0, 7);
+  const monthValue = month ?? latest;
   const available =
     props.scope === 'public' && props.days < 30 ? ranges.filter((r) => r.value !== '30d') : ranges;
 
@@ -209,9 +259,9 @@ export default function TrafficHistory(props: TrafficSource & { onAccessLost: ()
     const { signal } = controller;
     setLoading(true);
     readDailyTraffic(nodeId, scope, query.range, query.month, signal)
-      .then((result) => {
+      .then((history) => {
         if (signal.aborted) return;
-        setHistory(result);
+        setResult({ query, history });
         report('');
       })
       .catch((cause) => {
@@ -220,7 +270,7 @@ export default function TrafficHistory(props: TrafficSource & { onAccessLost: ()
           statusAccessLost(cause) ||
           (scope === 'public' && cause instanceof ApiError && cause.status === 400)
         ) {
-          setHistory(undefined);
+          setResult(undefined);
           close();
           report('每日流量查询权限或范围已变更，请刷新页面。');
           return;
@@ -247,12 +297,11 @@ export default function TrafficHistory(props: TrafficSource & { onAccessLost: ()
   }, [currentDate]);
 
   function change(next: Query) {
-    setHistory(undefined);
     setLoading(true);
     setQuery(next);
   }
   return (
-    <div className="min-w-0 space-y-3" aria-busy={loading}>
+    <div className="group/traffic min-w-0 space-y-2 sm:space-y-3" aria-busy={loading}>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <SegmentedControl
           label="每日流量查询范围"
@@ -271,29 +320,27 @@ export default function TrafficHistory(props: TrafficSource & { onAccessLost: ()
               disabled={!monthValue || !earliest || monthValue <= earliest}
               onClick={() => monthValue && change({ range, month: shiftMonth(monthValue, -1) })}
             />
-            <div className="w-44 min-w-0">
-              <Input
-                type="month"
-                label="查询月份"
-                hideLabel
-                min={earliest}
-                max={latest}
-                value={monthValue ?? ''}
-                disabled={!calendar}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  if (
-                    value &&
-                    earliest &&
-                    latest &&
-                    value >= earliest &&
-                    value <= latest &&
-                    /^\d{4}-(0[1-9]|1[0-2])$/.test(value)
-                  )
-                    change({ range, month: value });
-                }}
-              />
-            </div>
+            <DateField
+              className="w-44"
+              precision="month"
+              label="查询月份"
+              hideLabel
+              clearable={false}
+              min={earliest}
+              max={latest}
+              value={monthValue ?? ''}
+              disabled={!calendar}
+              onChange={(value) => {
+                if (
+                  value !== monthValue &&
+                  earliest &&
+                  latest &&
+                  value >= earliest &&
+                  value <= latest
+                )
+                  change({ range, month: value });
+              }}
+            />
             <Step
               label="下个月"
               next

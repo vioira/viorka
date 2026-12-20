@@ -2,22 +2,26 @@
 
 import { useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { animate, AnimatePresence, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform } from "motion/react";
-import type { MotionValue, Variants } from "motion/react";
+import { ChevronDown, ChevronLeft, ChevronRight } from "lucide-react";
+import { animate, motion, useMotionValue, useMotionValueEvent, useReducedMotion, useTransform } from "motion/react";
+import type { MotionValue } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import { useToday } from "../lib/use-today";
 import styles from "./calendar.module.css";
 
 export type CalendarDateMatcher = (date: Date) => boolean;
+export type CalendarPrecision = "year" | "month" | "day";
 
 export interface CalendarProps {
+  precision?: CalendarPrecision;
   value?: Date;
   onChange?: (date: Date) => void;
   month?: Date;
   onMonthChange?: (month: Date) => void;
   minDate?: Date;
   maxDate?: Date;
+  /** Override the viewer's local day for calendars in another time zone. */
+  today?: Date;
   disabledDates?: CalendarDateMatcher;
   locale?: string;
   className?: string;
@@ -48,20 +52,17 @@ const serverSnapshot = () => false;
 /** The viewer's local date (lib/use-today.ts, shared with date-range-picker). Re-exported so existing imports from calendar keep working. */
 export { useToday } from "../lib/use-today";
 
-const { duration, ease } = motionTokens;
 /** Months sit side by side on one strip. Rapid clicks retarget the same spring, so the strip never queues or stacks panes. */
 const stripSpring = { ...motionTokens.spring.smooth, restDelta: 0.002 } as const;
 const monthIndex = (date: Date) => date.getFullYear() * 12 + date.getMonth();
 const fromIndex = (index: number) => new Date(Math.floor(index / 12), ((index % 12) + 12) % 12, 1);
 
-/** The title crossfades in place: the old month leaves toward the side the strip travels to while the new one arrives from the other. */
-const titleSlide: Variants = {
-  enter: (direction: number) => ({ opacity: 0, x: direction * 12 }),
-  center: { opacity: 1, x: 0, transition: { duration: duration.standard, ease: ease.enter } },
-  exit: (direction: number) => ({ opacity: 0, x: direction * -12, transition: { duration: motionTokens.duration.fast, ease: ease.standard } }),
+// Each page shows one month, one year or a block of twelve years.
+const pageMonths = { day: 1, month: 12, year: 144 };
+const pageLabels = {
+  zh: { day: ["上个月", "下个月"], month: ["上一年", "下一年"], year: ["前 12 年", "后 12 年"] },
+  en: { day: ["Previous month", "Next month"], month: ["Previous year", "Next year"], year: ["Previous 12 years", "Next 12 years"] },
 };
-/** Reduced motion swaps the title in place, with no travel and no blank frame. */
-const titleFade: Variants = { enter: { opacity: 1, x: 0 }, center: { opacity: 1, x: 0, transition: { duration: 0 } }, exit: { opacity: 0, transition: { duration: 0 } } };
 
 /** One month on the strip. Only the month being navigated to is focusable and exposed; the one sliding past is inert. */
 function MonthPane({ index, position, present, children }: { index: number; position: MotionValue<number>; present: boolean; children: ReactNode }) {
@@ -71,12 +72,14 @@ function MonthPane({ index, position, present, children }: { index: number; posi
 }
 
 export function Calendar({
+  precision = "day",
   value,
   onChange,
   month: controlledMonth,
   onMonthChange,
   minDate,
   maxDate,
+  today: suppliedToday,
   disabledDates,
   locale = "en-US",
   className,
@@ -84,30 +87,28 @@ export function Calendar({
 }: CalendarProps) {
   const titleId = useId();
   const chinese = /^zh(?:-|$)/i.test(locale);
-  const today = useToday();
+  const localToday = useToday();
+  const today = suppliedToday ?? localToday;
   // Motion preference only counts after hydration, so server and client markup agree.
   const hydrated = useSyncExternalStore(subscribeNothing, clientSnapshot, serverSnapshot);
   const reducedMotion = (useReducedMotion() ?? false) && hydrated;
   const [internalMonth, setInternalMonth] = useState(() => (value ? monthStart(value) : undefined));
+  const [view, setView] = useState<CalendarPrecision>(precision);
   const [focusedDate, setFocusedDate] = useState(value);
   const viewportRef = useRef<HTMLDivElement>(null);
-  const focusRequest = useRef<string | null>(null);
+  const focusRequest = useRef(false);
   // Without a value or month the calendar waits for the client's today, then settles on that month once.
   const fallback = value ?? today;
-  const month = controlledMonth ? monthStart(controlledMonth) : internalMonth ?? (fallback && monthStart(fallback));
+  const first = minDate ? monthIndex(minDate) : -Infinity;
+  const last = maxDate ? monthIndex(maxDate) : Infinity;
+  const clamp = (index: number) => Math.max(first, Math.min(last, index));
+  const cursor = controlledMonth ?? internalMonth ?? fallback;
+  const target = cursor ? clamp(monthIndex(cursor)) : 0;
+  const month = cursor && fromIndex(target);
   if (!controlledMonth && !internalMonth && month) setInternalMonth(month);
   const monthTime = month?.getTime();
-  const monthKey = month ? dateKey(month) : "pending";
-  // Direction is read from the month itself, so arrows, keys, Today, and a controlled month all travel the same way.
-  const [shownMonth, setShownMonth] = useState(monthTime);
-  const [direction, setDirection] = useState(0);
-  if (shownMonth !== monthTime) {
-    setShownMonth(monthTime);
-    setDirection(shownMonth === undefined || monthTime === undefined ? 0 : monthTime > shownMonth ? 1 : -1);
-  }
-  const weeks = useMemo(() => (monthTime === undefined ? [] : makeWeeks(new Date(monthTime))), [monthTime]);
+  const weeks = useMemo(() => (view === "day" && monthTime !== undefined ? makeWeeks(new Date(monthTime)) : []), [monthTime, view]);
   // The strip position is measured in months. The panes on either side of it render, plus the month being navigated to.
-  const target = month ? monthIndex(month) : 0;
   const position = useMotionValue(target);
   const [span, setSpan] = useState<[number, number]>([target, target]);
   useMotionValueEvent(position, "change", (value) => {
@@ -120,24 +121,27 @@ export function Calendar({
     if (!ready) return;
     const from = position.get();
     if (from === target) return;
-    // The first month and reduced motion land in place; everything else slides on the strip.
-    if (!placed.current || reducedMotion) { placed.current = true; position.jump(target); return; }
+    // Only animate the strip when days are visible.
+    if (!placed.current || reducedMotion || view !== "day") { placed.current = true; position.jump(target); return; }
     // Long jumps (Today, a year with Shift) start one month away, so the strip never scrolls through the months between.
     if (Math.abs(target - from) > 2) position.jump(target - Math.sign(target - from));
     const controls = animate(position, target, stripSpring);
     return () => controls.stop();
-  }, [ready, target, reducedMotion, position]);
+  }, [ready, target, reducedMotion, position, view]);
   const paneIndexes = Array.from(new Set([span[0], span[1], target])).sort((a, b) => a - b);
   const formatter = useMemo(() => new Intl.DateTimeFormat(locale, { month: "long", year: "numeric" }), [locale]);
+  const shortMonth = useMemo(() => new Intl.DateTimeFormat(locale, { month: "short" }), [locale]);
   const weekdayFormatter = useMemo(() => new Intl.DateTimeFormat(locale, { weekday: "short" }), [locale]);
   const weekdays = useMemo(() => Array.from({ length: 7 }, (_, index) => weekdayFormatter.format(new Date(2024, 0, 7 + index))), [weekdayFormatter]);
   const monthLabel = month ? formatter.format(month) : "";
   const isDisabled = (date: Date) => isBefore(date, minDate) || isAfter(date, maxDate) || Boolean(disabledDates?.(date));
-  const previousMonth = month && addMonths(month, -1);
-  const nextMonth = month && addMonths(month, 1);
-  // While the month is still unknown the controls keep their resting look, so hydration does not flash them dim.
-  const previousDisabled = Boolean(previousMonth && minDate && previousMonth.getTime() < monthStart(minDate).getTime());
-  const nextDisabled = Boolean(nextMonth && maxDate && nextMonth.getTime() > monthStart(maxDate).getTime());
+  const pageSize = pageMonths[view];
+  const pageStart = target - target % pageSize;
+  const previousDisabled = pageStart <= first;
+  const nextDisabled = pageStart + pageSize > last;
+  const [previousLabel, nextLabel] = pageLabels[chinese ? "zh" : "en"][view];
+  const yearLabel = month?.toLocaleDateString(locale, { year: "numeric" });
+  const pageLabel = view === "day" ? monthLabel : view === "month" ? yearLabel : `${pageStart / 12} – ${pageStart / 12 + 11}`;
   const todaySelectable = Boolean(today && !isDisabled(today) && onChange);
   const todayIdle = Boolean(today && sameMonth(month, today) && (!todaySelectable || sameDay(value, today)));
   // Roving tab stop: the day last focused, else the selection, else today, else the first open day of the month.
@@ -147,18 +151,22 @@ export function Calendar({
   })();
 
   const changeMonth = (target: Date) => {
-    const normalized = monthStart(target);
+    const normalized = fromIndex(clamp(monthIndex(target)));
     if (!controlledMonth) setInternalMonth(normalized);
     onMonthChange?.(normalized);
   };
 
-  /** Keyboard focus lands on the new day in the same frame the month starts to slide. */
+  /** Focus follows the single tab stop across pages and changes of precision. */
   useLayoutEffect(() => {
-    const key = focusRequest.current;
-    if (!key) return;
-    const button = viewportRef.current?.querySelector<HTMLButtonElement>(`[data-present] [data-date="${key}"]`);
-    if (button) { focusRequest.current = null; button.focus(); }
+    if (!focusRequest.current) return;
+    focusRequest.current = false;
+    viewportRef.current?.querySelector<HTMLButtonElement>('[data-present] [tabindex="0"]')?.focus();
   });
+
+  const showView = (next: CalendarPrecision) => {
+    focusRequest.current = true;
+    setView(next);
+  };
 
   /** Clamps a keyboard move to the allowed range and steps past blocked days in the direction of travel. */
   const moveFocus = (from: Date, target: Date, step: number) => {
@@ -166,7 +174,7 @@ export function Calendar({
     for (let tries = 0; tries < 42 && isDisabled(next); tries += 1) next = addDays(next, step);
     if (isDisabled(next) || sameDay(next, from)) return;
     setFocusedDate(next);
-    focusRequest.current = dateKey(next);
+    focusRequest.current = true;
     if (!sameMonth(next, month)) changeMonth(next);
   };
 
@@ -201,6 +209,63 @@ export function Calendar({
 
   const cx = (...names: (string | false | undefined)[]) => names.filter(Boolean).join(" ");
 
+  // Browsing the year/month pages only moves the cursor. Commit at the field's precision.
+  const periodSize = view === "year" ? 12 : 1;
+  const choosePeriod = (index: number) => {
+    if (view === precision) return onChange?.(fromIndex(index));
+    changeMonth(fromIndex(index + target % periodSize));
+    if (view === "month" && focusedDate) {
+      setFocusedDate(shiftMonths(focusedDate, index - monthIndex(focusedDate)));
+    }
+    showView(view === "year" ? "month" : "day");
+  };
+
+  const onPeriodKeyDown = (event: KeyboardEvent<HTMLButtonElement>, column: number) => {
+    const offsets: Record<string, number> = {
+      ArrowLeft: -1, ArrowRight: 1, ArrowUp: -3, ArrowDown: 3,
+      Home: -column, End: 2 - column, PageUp: -12, PageDown: 12,
+    };
+    const offset = offsets[event.key];
+    if (offset === undefined) return;
+    event.preventDefault();
+    const next = clamp(target + offset * periodSize);
+    if (next === target) return;
+    focusRequest.current = true;
+    changeMonth(fromIndex(next));
+  };
+
+  const renderPeriods = () => (
+    <div role="grid" aria-label={pageLabel} data-present className={cx("grid grid-rows-4 gap-2", precision === "day" && "absolute inset-0")}>
+      {Array.from({ length: 4 }, (_, row) => (
+        <div key={row} role="row" className="grid grid-cols-3 gap-2">
+          {Array.from({ length: 3 }, (_, column) => {
+            const index = pageStart + (row * 3 + column) * periodSize;
+            const contains = (at: number) => at >= index && at < index + periodSize;
+            const selected = !!value && contains(monthIndex(value));
+            const date = fromIndex(index);
+            return <button
+              key={index}
+              type="button"
+              role="gridcell"
+              aria-selected={selected}
+              tabIndex={contains(target) ? 0 : -1}
+              disabled={index > last || index + periodSize <= first}
+              className={cx(
+                "min-h-(--control-height-md) rounded-(--radius-control) text-(length:--text-sm) font-medium tabular-nums",
+                "disabled:cursor-default disabled:font-normal disabled:text-[color-mix(in_oklab,var(--text-muted)_90%,var(--text-secondary))]",
+                selected ? "bg-(--accent-strong) text-surface-raised" : "enabled:hover:bg-surface-muted",
+              )}
+              onKeyDown={(event) => onPeriodKeyDown(event, column)}
+              onClick={() => choosePeriod(index)}
+            >
+              {view === "year" ? date.getFullYear() : shortMonth.format(date)}
+            </button>;
+          })}
+        </div>
+      ))}
+    </div>
+  );
+
   const renderMonth = (paneMonth: Date, present: boolean) => (
     <div className={styles.grid} role="grid" aria-label={formatter.format(paneMonth)}>
       {makeWeeks(paneMonth).map((week) => <div key={week[0]?.getTime()} className={styles.week} role="row">
@@ -226,27 +291,39 @@ export function Calendar({
     </div>
   );
 
+  const jumpClass = "inline-flex min-h-(--control-height-sm) items-center gap-1 rounded-(--radius-control) px-1 font-medium tabular-nums hover:bg-surface-muted";
   return <section className={cx(styles.calendar, className)} aria-labelledby={titleId}>
-      <div className={styles.header}>
-        <h2 id={titleId} className={styles.heading}>
-          <span className={styles.srOnly}>{monthLabel}</span>
-          <span className={styles.title} aria-hidden="true">
-            <AnimatePresence initial={false} custom={direction}>
-              {month && <motion.span key={monthKey} className={styles.titleRow} custom={direction} variants={reducedMotion || !direction ? titleFade : titleSlide} initial="enter" animate="center" exit="exit">{monthLabel}</motion.span>}
-            </AnimatePresence>
-          </span>
+      <div className={cx(styles.header, "sticky top-0 z-[1] bg-surface-raised pt-3")}>
+        <h2 className={cx(styles.heading, "flex min-h-(--control-height-sm) items-center gap-1 tabular-nums")}>
+          {month && (view === "year" ? pageLabel : <>
+            <button type="button" className={jumpClass} aria-label={chinese ? `选择年份，${yearLabel}` : `Choose year, ${yearLabel}`} onClick={() => showView("year")}>
+              {yearLabel}<ChevronDown size={14} aria-hidden="true" />
+            </button>
+            {view === "day" && <button type="button" className={jumpClass} aria-label={chinese ? `选择月份，${month.getMonth() + 1}月` : `Choose month, ${monthLabel}`} onClick={() => showView("month")}>
+              {shortMonth.format(month)}<ChevronDown size={14} aria-hidden="true" />
+            </button>}
+          </>)}
         </h2>
-        <span className={styles.srOnly} aria-live="polite">{direction ? monthLabel : ""}</span>
+        <span className={styles.srOnly} id={titleId} aria-live="polite">{month && pageLabel}</span>
         <div className={styles.navigation}>
-          {showToday && <button type="button" className={styles.todayButton} aria-disabled={todayIdle || undefined} aria-label={today ? `Today, ${today.toLocaleDateString(locale, { dateStyle: "full" })}` : "Today"} onClick={goToToday}>Today</button>}
-          <button type="button" className={styles.navButton} aria-label={chinese ? "上个月" : "Previous month"} aria-disabled={previousDisabled || undefined} onClick={() => { if (!previousDisabled && previousMonth) changeMonth(previousMonth); }}><ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" /></button>
-          <button type="button" className={styles.navButton} aria-label={chinese ? "下个月" : "Next month"} aria-disabled={nextDisabled || undefined} onClick={() => { if (!nextDisabled && nextMonth) changeMonth(nextMonth); }}><ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" /></button>
+          {showToday && view === "day" && <button type="button" className={styles.todayButton} aria-disabled={todayIdle || undefined} aria-label={today ? `Today, ${today.toLocaleDateString(locale, { dateStyle: "full" })}` : "Today"} onClick={goToToday}>Today</button>}
+          <button type="button" className={styles.navButton} aria-label={previousLabel} aria-disabled={previousDisabled || undefined} onClick={() => { if (!previousDisabled && month) changeMonth(addMonths(month, -pageSize)); }}>
+            <ChevronLeft size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+          <button type="button" className={styles.navButton} aria-label={nextLabel} aria-disabled={nextDisabled || undefined} onClick={() => { if (!nextDisabled && month) changeMonth(addMonths(month, pageSize)); }}>
+            <ChevronRight size={16} strokeWidth={1.75} aria-hidden="true" />
+          </button>
         </div>
       </div>
-      <div className={styles.weekdays} aria-hidden="true">{weekdays.map((day, index) => <span key={`${day}-${index}`}>{day.slice(0, 2)}</span>)}</div>
-      <div className={styles.monthViewport} ref={viewportRef}>
-        {month ? paneIndexes.map((index) => <MonthPane key={index} index={index} position={position} present={index === target}>{renderMonth(fromIndex(index), index === target)}</MonthPane>)
-          : <div className={styles.monthBody} aria-hidden="true"><div className={styles.grid}>{Array.from({ length: 6 }, (_, week) => <div key={week} className={styles.week}>{Array.from({ length: 7 }, (_, day) => <span key={day} className={styles.placeholderDay} />)}</div>)}</div></div>}
+      <div ref={viewportRef} className="relative">
+        {precision === "day" && <>
+          <div className={cx(styles.weekdays, view !== "day" && "invisible")} aria-hidden="true">{weekdays.map((day, index) => <span key={`${day}-${index}`}>{day.slice(0, 2)}</span>)}</div>
+          <div className={styles.monthViewport}>
+            {month && view === "day" ? paneIndexes.map((index) => <MonthPane key={index} index={index} position={position} present={index === target}>{renderMonth(fromIndex(index), index === target)}</MonthPane>)
+              : <div className={styles.monthBody} aria-hidden="true"><div className={styles.grid}>{Array.from({ length: 6 }, (_, week) => <div key={week} className={styles.week}>{Array.from({ length: 7 }, (_, day) => <span key={day} className={styles.placeholderDay} />)}</div>)}</div></div>}
+          </div>
+        </>}
+        {month && view !== "day" && renderPeriods()}
       </div>
     </section>;
 }

@@ -117,4 +117,17 @@ describe('每日流量账本', () => {
     expect(html).toContain('2026-03-09 00:02:00');
     expect(html).toContain('缺报 5 天');
   });
+
+  it('单日明细默认选中查询末日，单日窗口仍可打开日历但不能前后越界', () => {
+    const calendar = { ...history.calendar, start: '2026-03-08', end: '2026-03-08' };
+    const html = renderToStaticMarkup(<TrafficChart history={{ calendar, items: [] }} now={now} />);
+    expect(html).toContain('单日明细日期');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).toContain('2026-03-08 缺报，未计入合计。');
+    expect(html).not.toContain('今天');
+    for (const label of ['前一天', '后一天']) {
+      const button = html.match(new RegExp(`<button[^>]*aria-label="${label}"[^>]*>`))?.[0];
+      expect(button).toContain('disabled=""');
+    }
+  });
 });

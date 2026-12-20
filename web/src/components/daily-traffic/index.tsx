@@ -46,7 +46,7 @@ export default function DailyTrafficDialog({ name, children, tooltip, icon, ...s
       <DialogContent
         title="每日流量"
         description={source.scope === 'public' ? `${name}（公开近 ${source.days} 天）` : name}
-        className="[--dialog-width:800px]"
+        className="h-204! [--dialog-width:800px] sm:h-184!"
       >
         {open && (
           <Suspense fallback={<InitialSkeleton label="正在加载每日流量" lines={8} />}>

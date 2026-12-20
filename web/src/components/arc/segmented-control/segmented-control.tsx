@@ -58,7 +58,7 @@ export default function SegmentedControl({ options, value, onValueChange, label,
     const observer = new ResizeObserver(updateCoverage);
     if (node) {
       observer.observe(node);
-      node.querySelectorAll('button').forEach((button) => observer.observe(button));
+      for (const button of node.querySelectorAll("button")) observer.observe(button);
       node.addEventListener('scroll', updateCoverage, { passive: true });
     }
     return () => {
@@ -98,7 +98,7 @@ export default function SegmentedControl({ options, value, onValueChange, label,
     const button = node?.querySelector<HTMLElement>('[aria-pressed="true"]');
     if (!node || !button || node.scrollWidth <= node.clientWidth) { first.current = false; return; }
     const room = 20, start = button.offsetLeft - room, end = button.offsetLeft + button.offsetWidth + room - node.clientWidth;
-    const left = node.scrollLeft > start ? start : node.scrollLeft < end ? end : node.scrollLeft;
+    const left = node.scrollLeft > start ? start : Math.max(node.scrollLeft, end);
     if (left !== node.scrollLeft) node.scrollTo({ left: Math.max(0, left), behavior: first.current || reduced ? "auto" : "smooth" });
     first.current = false;
   }, [value, reduced]);
@@ -119,7 +119,7 @@ export default function SegmentedControl({ options, value, onValueChange, label,
   return <div className={`${styles.root} ${className ?? ""}`} role="group" aria-label={label}>
     <LayoutGroup id={id}><motion.div ref={track} layoutScroll className={styles.track}>
       {options.map((option, index) => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" data-value={option.value} aria-pressed={value === option.value} tabIndex={index === selectedIndex ? 0 : -1} onClick={() => onValueChange(option.value)} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent ? () => onOptionIntent(option.value) : undefined}>
-        {value === option.value && <motion.span ref={selection} onLayoutAnimationStart={startTracking} onLayoutAnimationComplete={stopTracking} className={styles.selection} layoutId="selection" layoutDependency={value} transition={reduced ? { duration: 0 } : motionTokens.spring.morph} aria-hidden="true" />}
+        {value === option.value && <motion.span ref={selection} onLayoutAnimationStart={startTracking} onLayoutAnimationComplete={stopTracking} className={styles.selection} layoutId={reduced ? undefined : "selection"} layoutDependency={value} transition={motionTokens.spring.morph} aria-hidden="true" />}
         <span className={styles.label}>
           <span className={styles.labelContent}>{option.label}{option.accessory}</span>
           <span className={`${styles.labelContent} ${styles.coveredLabel}`} data-segment-ink aria-hidden="true" inert>{option.label}{option.accessory}</span>

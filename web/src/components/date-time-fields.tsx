@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react';
+import type { CalendarPrecision } from '@/components/arc/calendar/calendar';
 import { DatePicker } from '@/components/arc/date-picker/date-picker';
 import { Input } from '@/components/arc/input/input';
 import { Select } from '@/components/arc/select/select';
@@ -14,15 +15,46 @@ interface FieldProps {
   className?: string;
 }
 
-// Calendar days are independent of the time zone used when the form is saved.
-export function DateField({ value, onChange, placeholder = '请选择日期', ...props }: FieldProps) {
+interface DateFieldProps extends FieldProps {
+  /** Values and bounds use YYYY, YYYY-MM or YYYY-MM-DD at the chosen precision. */
+  precision?: CalendarPrecision;
+  min?: string;
+  max?: string;
+  today?: string;
+  format?: Pick<Intl.DateTimeFormatOptions, 'year' | 'month' | 'day'>;
+  hideLabel?: boolean;
+  clearable?: boolean;
+}
+
+const dateParts = {
+  year: { suffix: '-01-01', placeholder: '请选择年份' },
+  month: { suffix: '-01', placeholder: '请选择月份' },
+  day: { suffix: '', placeholder: '请选择日期' },
+};
+
+export function DateField({
+  value,
+  onChange,
+  precision = 'day',
+  min,
+  max,
+  today,
+  ...props
+}: DateFieldProps) {
+  // Parse at local noon so the civil date never shifts with the browser's UTC offset.
+  const { suffix, placeholder } = dateParts[precision];
+  const parse = (part?: string) => (part ? new Date(`${part}${suffix}T12:00`) : undefined);
   return (
     <DatePicker
+      placeholder={placeholder}
       {...props}
       locale="zh-CN"
-      placeholder={placeholder}
-      value={value ? new Date(`${value}T12:00`) : undefined}
-      onChange={(day) => onChange(day ? localDate(day) : '')}
+      precision={precision}
+      minDate={parse(min)}
+      maxDate={parse(max)}
+      today={parse(today)}
+      value={parse(value)}
+      onChange={(day) => onChange(day ? localDate(day).slice(0, 10 - suffix.length) : '')}
     />
   );
 }

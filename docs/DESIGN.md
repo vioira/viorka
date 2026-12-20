@@ -206,7 +206,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - `dialog`：扩展 `footer?: ReactNode` 固定底栏槽位（自动负责右对齐、12px 间距与窄屏换行），新增 `bare?: boolean` 无框内容模式与 `placement?: "center" | "top"` 顶部锚定布局（供搜索控制台防高度抖动），遮罩绑定 `--dialog-overlay`。
 - `drawer`：扩展 `titleDetail?: string` 副标题与 `footer`，遮罩绑定 `--dialog-overlay`。
 - `select` 透传 `onCloseAutoFocus`，选择自定义时区后将焦点移到输入框，取消选择时仍回到下拉按钮。
-- `calendar` 以日期按钮自身为基准居中绘制选中底色，整格可点击。今天用数字下方的小圆点标识，选中时保留。
+- `calendar` 以日期按钮自身为基准居中绘制选中底色，整格可点击。今天用数字下方的小圆点标识，选中时保留。点击日历标题中的年份或月份可快速跳转。`DateField` 和 `date-picker` 支持年、月、日三种精度，默认精确到日。只有选到目标精度时才写回表单。
 - `date-picker`、`time-picker` 共用 Arc `Popover` 处理抽屉内定位和短屏滚动。时间按小时和分钟分列选择，确认后写回表单。
 - `notification-center`：改造为服务端受控模式（`controlled`, `busy`, `status`, `onRefresh`, `renderEmpty`）并中文化。
 - `line-chart`：通过 `stream-window.ts` 扩展流式实时窗口、显式 `null` 断线（不补零、显示「无采样」）与刷新保持选中点。
@@ -226,7 +226,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 | `page-tabs.tsx` | 吸顶二级导航 `PageTabsList`，自动监听 `#panel-content` 与页面滚动切换吸顶视觉 |
 | `card-kit/` | 卡片列表交互辅助：`shouldHandleCardClick`、`EndpointCopyButton`、`CardGridSkeleton`、`LensStrip`（状态聚合条） |
 | `initial-skeleton.tsx` | 延迟 200ms 渲染骨架屏，消除快速响应时的首屏闪烁 |
-| `date-time-fields.tsx` | `DateField` 与 `TimeField` 分别读写 `YYYY-MM-DD` 和 24 小时制 `HH:mm`。清除日期返回空串，时区转换由业务表单处理。计费、通知和证书扫描统一用 `TimeZoneField` 下拉选择常用时区，选择「自定义时区」后输入 IANA 名称。 |
+| `date-time-fields.tsx` | `DateField` 按精度读写 `YYYY`、`YYYY-MM` 或 `YYYY-MM-DD`，`TimeField` 读写 24 小时制 `HH:mm`。清除日期返回空串，时区转换由业务表单处理。计费、通知和证书扫描统一用 `TimeZoneField` 下拉选择常用时区，选择「自定义时区」后输入 IANA 名称。 |
 | `refresh-button.tsx` | 手动刷新在所有屏宽只显示刷新图标，使用 `label` 指明刷新对象，供读屏和悬停、聚焦提示使用。失败重试和提交任务保留动作文案。 |
 | `AppearanceSwitch.tsx` | 调色板 Popover + 主题切换按钮组合（支持 `hidePaletteOnMobile`） |
 | `glass-dock/` | 移动端底部毛玻璃悬浮导航（支持触摸滑动与 `prefers-reduced-motion` 降级） |
@@ -397,7 +397,8 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **增量流式窗口**：实时网络与资源趋势图由后端维护最多 120 点窗口，前端仅按帧应用增量增删，不自行估算或伪造插值。
 - **固定视觉语义**：
   - 流量折线：上传 `--traffic-upload`，下载 `--traffic-download`。
-  - 节点每日流量共用一个 Arc Dialog。控制台入口放在节点卡片的配额或本月用量和概览的当月流量卡片。公开页启用查询后，入口放在剩余流量条与详情的流量账期卡片。保留原有卡片导航、口径说明和单位切换。日历以节点时区为准，缺报日期保留空位，支持键盘、指针和触控选择单日。
+  - 节点每日流量共用一个 Arc Dialog。控制台入口放在节点卡片的配额或本月用量和概览的当月流量卡片。公开页启用查询后，入口放在剩余流量条与详情的流量账期卡片。保留原有卡片导航、口径说明和单位切换。切换查询范围和加载数据时弹窗高度保持不变，短屏按可用高度收缩，正文独立滚动。按月查询使用月份选择器和前后月按钮，可选范围由服务端返回的节点日历决定。
+  - 单日明细支持点击日期打开日历、前后一天切换和图表选点。日历和按钮仅允许选择本次查询的起止日期及其间各天，以节点时区标记今天。缺报日仍可选择，折线保留空位。键盘、指针和触控选日均只更新明细。
   - 资源用量条（`UsageBar` / `usageColor`）：沿用 5 档语义着色（安全 → 预警 → 危险）。
   - TCP 线路质量（`TCPProbeRow`）：固定 6 级色彩 `--probe-{excellent,good,moderate,elevated,critical,unknown}`，支持键盘方向键 / Home / End 巡检与悬停/触控提示。
   - 实时流（WS / SSE）断开时展示真实连接状态与重同步机制，**不擅自降级为隐式定时轮询**。
