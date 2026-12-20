@@ -35,6 +35,7 @@ import {
 } from '../format';
 import { statusProbePeriod, statusProbeSlots } from '../probe-slots';
 import { nodeCard, resourceGrid, trafficGrid } from './overview-layout';
+import PublicDailyTraffic from './PublicDailyTraffic';
 import PublicNodeLink from './PublicNodeLink';
 
 const segmentCount = 18;
@@ -385,7 +386,7 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
         <Traffic speeds={n.speeds} lifetime={n.lifetime} direction="tx" rate={fresh?.tx} />
         <Traffic speeds={n.speeds} lifetime={n.lifetime} direction="rx" rate={fresh?.rx} />
       </div>
-      <div className="space-y-2 border-t border-border pt-3 text-(length:--text-xs) text-text-secondary">
+      <div className="relative isolate space-y-2 border-t border-border pt-3 text-(length:--text-xs) text-text-secondary">
         <div className="flex flex-wrap items-center justify-between gap-1">
           <span className="inline-flex items-center gap-1.5">
             <Database size={14} />
@@ -397,6 +398,7 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
                   ? bytes(quota > usage ? quota - usage : 0n)
                   : '—'}
             </strong>
+            <PublicDailyTraffic node={n} />
           </span>
           <span>
             {bytes(usage)} / {quota === 0n ? '♾️' : bytes(quota)}

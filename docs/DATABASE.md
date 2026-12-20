@@ -80,6 +80,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0034_agent_rollout.up.sql` | 持久化当前 Agent 升级计划、每个节点的版本与摘要、首批标记、关联任务及心跳和遥测恢复记录。恢复备份时清除计划 | `agent_rollout`、`agent_rollout_members` |
 | `0035_task_attempt_events.up.sql` | 在状态事务内记录每次尝试首次进入派发、接收、执行状态的时间。删除任务时级联清理 | `task_attempt_events`、`tasks` 上的 `task_attempt_transition` 触发器 |
 | `0036_singbox_admission.up.sql` | 协商在线保护能力、加密策略及确认版本、逐入口或授权的临时限制、撤销时的计费状态 | `nodes`、`singbox_admission`、`singbox_admission_blocks`、`singbox_grant_meters` |
+| `0037_public_daily_traffic.up.sql` | 公开页每日流量查询范围，已有发布和新库默认关闭。只允许 0、7、30、90、180、366 | `status_publication.daily_traffic_days` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -105,7 +106,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - `metrics_history` / `metrics_history_old` 与 `tcp_probe_history` / `tcp_probe_history_old` 采用**双周表轮换**（每分区 604,800 秒，按 UTC 周对齐），元数据存于 `metric_history_partitions`。
 - TCP 历史每个分钟桶原子保存最新一轮的最多 30 项结果。每轮的全部结果保存在同一行的 `targets_json` 数组中，两张周表使用相同约束。
 - 实际保留时长为 **7 至 14 天**；轮换时检测时钟回退（`ErrPartitionClockRollback`）。
-- `node_daily_traffic` 按节点与本地计费日持久累计，不随周表裁剪，支持最多 366 天区间查询。
+- `node_daily_traffic` 以节点、注册时间和区间起点标识一条日累计。上下行字节独立保存，重复上报同一版本不重复累加。发生重新注册时，查询将重叠时段归给较新的注册。记录不随周表裁剪。控制台的原始区间查询单次最多 366 天，按月可逐月回看。公开范围仅限制访客查询，不改变保留时间。
 
 ## 事务与一致性快照
 

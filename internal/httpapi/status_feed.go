@@ -59,7 +59,7 @@ func (a *api) loadStatusFeed(ctx context.Context, repo statusRepository) (*statu
 }
 
 func (a *api) buildStatusFeed(ctx context.Context, repo statusRepository, pub inventory.StatusPublication) (*statusFeed, error) {
-	f := &statusFeed{revision: pub.Revision, nodes: map[string]*statusStreamNode{}, page: StatusPage{ShowBilling: pub.ShowBilling, At: time.Now().UTC(), Nodes: []StatusNode{}}}
+	f := &statusFeed{revision: pub.Revision, nodes: map[string]*statusStreamNode{}, page: StatusPage{ShowBilling: pub.ShowBilling, DailyTrafficDays: pub.DailyTrafficDays, At: time.Now().UTC(), Nodes: []StatusNode{}}}
 
 	if a.Settings != nil {
 		settings, err := a.Settings.Get(ctx)

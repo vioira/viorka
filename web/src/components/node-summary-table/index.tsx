@@ -3,12 +3,13 @@ import { memo, type ReactNode, useCallback, useContext, useId, useRef, useState 
 import { Link } from 'react-router';
 import { nodeEngineLabel, nodeTime } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
-import type { TCPProbe, TCPProbeSummary } from '@/api/telemetry';
+import type { DailyTrafficRecord, TCPProbe, TCPProbeSummary } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { CardGridSkeleton, EndpointCopyButton, shouldHandleCardClick } from '@/components/card-kit';
 import { CountryFlag } from '@/components/country-flag';
+import DailyTrafficDialog from '@/components/daily-traffic';
 import EmptyStates, { type EmptyStatesProps } from '@/components/empty-states';
 import { NodeOSLabel } from '@/components/node-os-icon';
 import { UsageBar } from '@/components/usage/UsageBar';
@@ -67,6 +68,7 @@ export type SummaryNode = {
   trafficUnlimited?: boolean;
   trafficQuotaPercent?: number | null;
   trafficQuotaSummary?: string;
+  dailyTraffic?: DailyTrafficRecord | null;
   trafficUploadLabel?: string;
   trafficDownloadLabel?: string;
   monthlyTrafficLabel?: string;
@@ -607,50 +609,32 @@ const NodeCard = memo(function NodeCard({
               </div>
 
               <div className="shrink-0">
-                {node.trafficUnlimited ? (
-                  <Tooltip
-                    content={
-                      node.monthlyTrafficLabel
+                <DailyTrafficDialog
+                  scope="console"
+                  nodeId={node.id}
+                  name={displayName}
+                  live={node.dailyTraffic}
+                  tooltip={
+                    node.trafficUnlimited
+                      ? node.monthlyTrafficLabel
                         ? `无限流量，本月已用 ${node.monthlyTrafficLabel}`
                         : '无限流量'
-                    }
-                    openOnClick
-                  >
-                    <button
-                      type="button"
-                      data-card-interactive="1"
-                      onClick={(event) => event.stopPropagation()}
-                      className="cursor-help border-0 bg-transparent p-0 text-(length:--text-xs) text-text-muted hover:text-text-secondary"
-                    >
-                      {node.monthlyTrafficLabel ? `本月 ${node.monthlyTrafficLabel}` : '♾️'}
-                    </button>
-                  </Tooltip>
-                ) : node.trafficQuotaPercent != null ? (
-                  node.trafficQuotaSummary ? (
-                    <Tooltip content={node.trafficQuotaSummary} openOnClick>
-                      <button
-                        type="button"
-                        data-card-interactive="1"
-                        onClick={(event) => event.stopPropagation()}
-                        className="cursor-help border-0 bg-transparent p-0 text-(length:--text-xs) font-medium tabular-nums"
-                        style={{ color: usageColor(node.trafficQuotaPercent) }}
-                      >
-                        <span className="sr-only">计费流量占配额 </span>
-                        配额 {node.trafficQuotaPercent}%
-                      </button>
-                    </Tooltip>
-                  ) : (
-                    <span
-                      className="font-medium tabular-nums"
-                      style={{ color: usageColor(node.trafficQuotaPercent) }}
-                    >
+                      : node.trafficQuotaSummary
+                  }
+                >
+                  {!node.trafficUnlimited && node.trafficQuotaPercent != null ? (
+                    <span style={{ color: usageColor(node.trafficQuotaPercent) }}>
                       <span className="sr-only">计费流量占配额 </span>
                       配额 {node.trafficQuotaPercent}%
                     </span>
-                  )
-                ) : node.monthlyTrafficLabel ? (
-                  <span className="text-text-muted">本月 {node.monthlyTrafficLabel}</span>
-                ) : null}
+                  ) : node.monthlyTrafficLabel ? (
+                    <span>本月 {node.monthlyTrafficLabel}</span>
+                  ) : node.trafficUnlimited ? (
+                    '♾️'
+                  ) : (
+                    '每日流量'
+                  )}
+                </DailyTrafficDialog>
               </div>
             </div>
 

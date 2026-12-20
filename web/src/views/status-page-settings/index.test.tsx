@@ -210,11 +210,11 @@ describe('StatusPageSettings views', () => {
           dirty={true}
           publicUrl="https://local.vioira.com:8143/"
           viewMode="preview"
-          showBilling={true}
+          visibility={{ show_billing: true, daily_traffic_days: 90 }}
           loading={false}
           busy={false}
           onModeChange={vi.fn()}
-          onShowBillingChange={vi.fn()}
+          onVisibilityChange={vi.fn()}
           onReload={vi.fn()}
           onRequestDisable={vi.fn()}
         />
@@ -231,6 +231,9 @@ describe('StatusPageSettings views', () => {
     expect(html).not.toContain('>重新读取<');
     expect(html).toContain('关闭公开页');
     expect(html).toContain('公开节点价格、租期与到期日');
+    expect(html).toContain('允许访客查询每日流量');
+    expect(html).toContain('每日流量查询范围');
+    expect(html).toContain('近 90 天');
     expect(html).toContain('max-lg:flex-row-reverse');
   });
 
@@ -243,11 +246,11 @@ describe('StatusPageSettings views', () => {
           dirty={false}
           publicUrl="https://local.vioira.com:8143/"
           viewMode="edit"
-          showBilling={false}
+          visibility={{ show_billing: false, daily_traffic_days: 0 }}
           loading={false}
           busy={false}
           onModeChange={vi.fn()}
-          onShowBillingChange={vi.fn()}
+          onVisibilityChange={vi.fn()}
           onReload={vi.fn()}
           onRequestDisable={vi.fn()}
         />
@@ -257,6 +260,8 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('当前未对外开放');
     expect(html).not.toContain('关闭公开页');
     expect(html).not.toContain('在新标签页打开公开状态页');
+    expect(html).toContain('允许访客查询每日流量');
+    expect(html).not.toContain('每日流量查询范围');
     expect(html).toContain('公开节点价格、租期与到期日');
   });
 });

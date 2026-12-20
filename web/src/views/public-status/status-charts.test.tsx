@@ -30,6 +30,7 @@ import {
   summaryActionButton,
   summaryGrid,
 } from './components/overview-layout';
+import PublicDailyTraffic, { PublicDailyTrafficDays } from './components/PublicDailyTraffic';
 import { PublicNodeSwitcherMenu } from './components/PublicNodeSwitcher';
 import PublicStatusTable from './components/PublicStatusTable';
 import PublicTCPProbes from './components/PublicTCPProbes';
@@ -232,6 +233,24 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).toContain('最近 10 分钟');
     expect(html).not.toContain('刷新历史');
     expect(render('disabled')).toContain('实时推送已关闭');
+  });
+
+  it('只有已授权的公开卡片与账期面板显示每日流量入口', () => {
+    const render = (days: 0 | 7) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <PublicDailyTrafficDays.Provider value={days}>
+            <NodeCard node={node} now={now} snapshotAt={new Date(now).toISOString()} />
+            <DetailWorkspace node={node} rates={rates} now={now} />
+          </PublicDailyTrafficDays.Provider>
+        </MemoryRouter>,
+      );
+    expect(renderToStaticMarkup(<PublicDailyTraffic node={node} />)).toBe('');
+    expect(render(0)).not.toContain('的每日流量');
+    const enabled = render(7);
+    expect(enabled.split(`查看${node.alias}的每日流量`)).toHaveLength(3);
+    expect(enabled).toContain('完整字节');
+    expect(enabled).not.toContain('每日上下行流量');
   });
 
   it('节点卡片按有读数的已结束色块等权计算丢包率', () => {

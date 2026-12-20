@@ -112,7 +112,7 @@ export default function NodeMonitoring({
         currentCharts={charts}
         trends={snapshot?.metric_trends}
       />
-      {focus !== 'network' && telemetry && snapshot && (
+      {focus !== 'system' && telemetry && snapshot && (
         <TelemetryMonitoring key={id} snapshot={snapshot} telemetry={telemetry} now={now} />
       )}
     </section>

@@ -19,6 +19,7 @@ import NodeStatusDetailSkeleton, {
   NodeMetaSkeleton,
   NodeSwitcherSkeleton,
 } from './components/NodeStatusDetailSkeleton';
+import { PublicDailyTrafficDays } from './components/PublicDailyTraffic';
 import PublicNodeSwitcher from './components/PublicNodeSwitcher';
 import StatusOverview from './components/StatusOverview';
 import StatusOverviewSkeleton from './components/StatusOverviewSkeleton';
@@ -334,75 +335,79 @@ function StatusView({ nodeId }: { nodeId?: string }) {
         )}
       </header>
 
-      {page ? (
-        nodeId ? (
-          selected ? (
-            <NodeStatusDetail
-              key={selected.id}
-              node={selected}
-              rates={page.rates}
-              showBilling={page.show_billing !== false}
-              snapshotState={cached ? (loading ? 'syncing' : 'cached') : 'ready'}
-              streamState={!page.live ? 'disabled' : streamConnected ? 'connected' : 'disconnected'}
-              snapshotAt={page.at}
-              now={now}
-            />
-          ) : (
-            <section className="v-card">
-              <EmptyStates
-                variant="not-found"
-                title="该节点未公开"
-                description="节点不存在或已从公开状态页撤回。"
-                action={
-                  <Link
-                    to={backTo}
-                    state={back.state}
-                    className="inline-flex min-h-(--control-height-md) items-center rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-4 text-(length:--text-sm) font-medium text-foreground hover:bg-surface-muted"
-                  >
-                    返回节点状态
-                  </Link>
+      <PublicDailyTrafficDays.Provider value={cached ? 0 : (page?.daily_traffic_days ?? 0)}>
+        {page ? (
+          nodeId ? (
+            selected ? (
+              <NodeStatusDetail
+                key={selected.id}
+                node={selected}
+                rates={page.rates}
+                showBilling={page.show_billing !== false}
+                snapshotState={cached ? (loading ? 'syncing' : 'cached') : 'ready'}
+                streamState={
+                  !page.live ? 'disabled' : streamConnected ? 'connected' : 'disconnected'
                 }
+                snapshotAt={page.at}
+                now={now}
               />
-            </section>
+            ) : (
+              <section className="v-card">
+                <EmptyStates
+                  variant="not-found"
+                  title="该节点未公开"
+                  description="节点不存在或已从公开状态页撤回。"
+                  action={
+                    <Link
+                      to={backTo}
+                      state={back.state}
+                      className="inline-flex min-h-(--control-height-md) items-center rounded-(--radius-control) border-[1px] border-border bg-surface-raised px-4 text-(length:--text-sm) font-medium text-foreground hover:bg-surface-muted"
+                    >
+                      返回节点状态
+                    </Link>
+                  }
+                />
+              </section>
+            )
+          ) : (
+            <StatusOverview
+              page={page}
+              now={now}
+              cached={cached}
+              connected={streamConnected}
+              loading={loading}
+            />
           )
+        ) : absent ? (
+          <section className="v-card">
+            <EmptyStates
+              variant="not-found"
+              title={nodeId ? '该节点未公开' : '状态页未开放'}
+              description={
+                nodeId
+                  ? '节点不存在或已从公开状态页撤回。'
+                  : '管理员尚未开放公开状态页，或当前已暂时关闭访问。'
+              }
+            />
+          </section>
+        ) : loading && !nodeId ? (
+          <StatusOverviewSkeleton table={params.get('view') === 'table'} now={now} />
+        ) : loading ? (
+          <NodeStatusDetailSkeleton />
         ) : (
-          <StatusOverview
-            page={page}
-            now={now}
-            cached={cached}
-            connected={streamConnected}
-            loading={loading}
-          />
-        )
-      ) : absent ? (
-        <section className="v-card">
-          <EmptyStates
-            variant="not-found"
-            title={nodeId ? '该节点未公开' : '状态页未开放'}
-            description={
-              nodeId
-                ? '节点不存在或已从公开状态页撤回。'
-                : '管理员尚未开放公开状态页，或当前已暂时关闭访问。'
-            }
-          />
-        </section>
-      ) : loading && !nodeId ? (
-        <StatusOverviewSkeleton table={params.get('view') === 'table'} now={now} />
-      ) : loading ? (
-        <NodeStatusDetailSkeleton />
-      ) : (
-        <section className="v-card">
-          <EmptyStates
-            variant="unknown"
-            title="节点状态尚未读取"
-            action={
-              <Button type="button" variant="secondary" onClick={refreshStatus}>
-                重新读取状态
-              </Button>
-            }
-          />
-        </section>
-      )}
+          <section className="v-card">
+            <EmptyStates
+              variant="unknown"
+              title="节点状态尚未读取"
+              action={
+                <Button type="button" variant="secondary" onClick={refreshStatus}>
+                  重新读取状态
+                </Button>
+              }
+            />
+          </section>
+        )}
+      </PublicDailyTrafficDays.Provider>
     </main>
   );
 }

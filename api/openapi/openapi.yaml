@@ -1864,6 +1864,8 @@ components:
     DailyTrafficResponse:
       additionalProperties: false
       properties:
+        calendar:
+          $ref: "#/components/schemas/TrafficCalendar"
         items:
           items:
             $ref: "#/components/schemas/TelemetryDailyTraffic"
@@ -8852,6 +8854,21 @@ components:
         - sampled_at
         - quality
       type: object
+    StatusDailyTrafficResponse:
+      additionalProperties: false
+      properties:
+        calendar:
+          $ref: "#/components/schemas/TrafficCalendar"
+        items:
+          items:
+            $ref: "#/components/schemas/StatusDailyTraffic"
+          type:
+            - array
+            - "null"
+      required:
+        - items
+        - calendar
+      type: object
     StatusDirectoryNode:
       additionalProperties: false
       properties:
@@ -9219,6 +9236,16 @@ components:
         at:
           format: date-time
           type: string
+        daily_traffic_days:
+          enum:
+            - 0
+            - 7
+            - 30
+            - 90
+            - 180
+            - 366
+          format: int64
+          type: integer
         live:
           type: boolean
         nodes:
@@ -9234,6 +9261,7 @@ components:
         title:
           type: string
       required:
+        - daily_traffic_days
         - show_billing
         - at
         - nodes
@@ -9261,6 +9289,17 @@ components:
     StatusPublication:
       additionalProperties: false
       properties:
+        daily_traffic_days:
+          description: 可公开查询的最近自然日数，含今天。0 关闭日流量历史。
+          enum:
+            - 0
+            - 7
+            - 30
+            - 90
+            - 180
+            - 366
+          format: int64
+          type: integer
         enabled:
           type: boolean
         nodes:
@@ -9277,6 +9316,7 @@ components:
         show_billing:
           type: boolean
       required:
+        - daily_traffic_days
         - show_billing
         - revision
         - enabled
@@ -10848,6 +10888,37 @@ components:
         - id
         - name
         - owner_name
+      type: object
+    TrafficCalendar:
+      additionalProperties: false
+      properties:
+        billing_mode:
+          enum:
+            - both
+            - inbound
+            - outbound
+          type: string
+        earliest:
+          format: date
+          type: string
+        end:
+          format: date
+          type: string
+        start:
+          format: date
+          type: string
+        timezone:
+          type: string
+        today:
+          format: date
+          type: string
+      required:
+        - start
+        - end
+        - today
+        - earliest
+        - timezone
+        - billing_mode
       type: object
     TrafficCalibration:
       additionalProperties: false
@@ -19851,7 +19922,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes/{id}/traffic/daily:
     get:
-      description: Daily traffic intervals intersecting [start,end), ordered by day_start. Omit both bounds to read today. UTC RFC3339 bounds must be paired and span at most 366 days. Counters are decimal strings. Missing days are omitted, never synthesized as zero.
+      description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. Without range, return intervals intersecting [start,end) or the current interval if both are omitted. RFC3339 bounds must be paired and span at most 366 days.
       operationId: nodeDailyTraffic
       parameters:
         - in: path
@@ -19868,6 +19939,20 @@ paths:
           name: end
           schema:
             format: date-time
+            type: string
+        - in: query
+          name: range
+          schema:
+            enum:
+              - 7d
+              - 30d
+              - month
+            type: string
+        - description: Only for range=month. Defaults to the current month.
+          in: query
+          name: month
+          schema:
+            pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
             type: string
       responses:
         "200":
@@ -23961,6 +24046,68 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/StatusHistory"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+  /api/v1/status/nodes/{id}/traffic/daily:
+    get:
+      description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. Requires a published node and enabled access. Months are clipped to the configured lookback including today. Data may precede publication.
+      operationId: publicStatusDailyTraffic
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: range
+          required: true
+          schema:
+            enum:
+              - 7d
+              - 30d
+              - month
+            type: string
+        - description: Only for range=month. Defaults to the current month.
+          in: query
+          name: month
+          schema:
+            pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/StatusDailyTrafficResponse"
           description: OK
         "400":
           content:

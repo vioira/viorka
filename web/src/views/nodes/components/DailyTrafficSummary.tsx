@@ -1,6 +1,7 @@
 import { nodeTime } from '@/api/nodes';
 import type { TelemetrySnapshot } from '@/api/telemetry';
 import { billableTraffic } from '@/api/traffic';
+import { qualityNotes } from '@/components/daily-traffic/days';
 import { formatBytes } from '@/utils/byte-units';
 
 export default function DailyTrafficSummary({
@@ -26,15 +27,7 @@ export default function DailyTrafficSummary({
     (stale ||
       now - Date.parse(daily.sampled_at) >
         ((settings?.http_report_seconds ?? 60) + (settings?.collection_seconds ?? 5) + 15) * 1000);
-  const quality = daily
-    ? [
-        daily.quality & 2 ? '跨日边界按时间估算' : '',
-        daily.quality & 4 ? '统计网卡已变化' : '',
-        daily.quality & 8 ? '历史补报存在缺口' : '',
-      ]
-        .filter(Boolean)
-        .join('，')
-    : '';
+  const quality = daily ? qualityNotes(daily.quality).join('，') : '';
   return (
     <section className="space-y-4 border-b border-border pb-6" aria-label="今日流量">
       <div className="flex flex-wrap items-center justify-between gap-3">

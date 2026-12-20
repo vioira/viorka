@@ -37,14 +37,14 @@ func (s *Store) StatusVersion(ctx context.Context) (revision, categories int64, 
 func (s *Store) StatusPublication(ctx context.Context) (inventory.StatusPublication, error) {
 	p := inventory.StatusPublication{Nodes: []inventory.PublishedNode{}}
 	// Read the revision and all its members in the same statement.
-	rows, err := s.db.QueryContext(ctx, `SELECT p.revision,p.enabled,p.show_billing,n.node_id,n.alias FROM status_publication p LEFT JOIN status_nodes n ON 1=1 WHERE p.id=1 ORDER BY n.position`)
+	rows, err := s.db.QueryContext(ctx, `SELECT p.revision,p.enabled,p.show_billing,p.daily_traffic_days,n.node_id,n.alias FROM status_publication p LEFT JOIN status_nodes n ON 1=1 WHERE p.id=1 ORDER BY n.position`)
 	if err != nil {
 		return p, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id, alias sql.NullString
-		if err = rows.Scan(&p.Revision, &p.Enabled, &p.ShowBilling, &id, &alias); err != nil {
+		if err = rows.Scan(&p.Revision, &p.Enabled, &p.ShowBilling, &p.DailyTrafficDays, &id, &alias); err != nil {
 			return p, err
 		}
 		if id.Valid {
@@ -62,7 +62,7 @@ func (s *Store) SaveStatusPublication(ctx context.Context, actor string, p inven
 		return err
 	}
 	defer tx.Rollback()
-	result, err := tx.ExecContext(ctx, "UPDATE status_publication SET enabled=?,show_billing=?,revision=revision+1 WHERE id=1 AND revision=?", p.Enabled, p.ShowBilling, p.Revision)
+	result, err := tx.ExecContext(ctx, "UPDATE status_publication SET enabled=?,show_billing=?,daily_traffic_days=?,revision=revision+1 WHERE id=1 AND revision=?", p.Enabled, p.ShowBilling, p.DailyTrafficDays, p.Revision)
 	if err != nil {
 		return err
 	}
@@ -198,12 +198,13 @@ func (s *Store) StatusNodeData(ctx context.Context, entries []inventory.Publishe
 
 // Check publication membership while reading the effective probe configuration
 // so history cache hits never need to load the entire public directory.
-func (s *Store) PublicHistoryProbes(ctx context.Context, id string, publication int64) (*v1.TelemetryTCPProbeSettings, error) {
-	row := s.db.QueryRowContext(ctx, "SELECT n.id,"+telemetrySettingsColumns+` FROM nodes n
+func (s *Store) PublicHistorySettings(ctx context.Context, id string, publication int64) (v1.TelemetrySettings, int, error) {
+	var days int
+	row := s.db.QueryRowContext(ctx, "SELECT p.daily_traffic_days,"+telemetrySettingsColumns+` FROM nodes n
  JOIN status_nodes sn ON sn.node_id=n.id JOIN status_publication p ON p.id=1 AND p.enabled=1
  LEFT JOIN node_telemetry_settings t ON t.node_id=n.id WHERE n.id=? AND p.revision=?`, id, publication)
-	cfg, err := scanTelemetrySettings(row, &id)
-	return cfg.TcpProbe, err
+	cfg, err := scanTelemetrySettings(row, &days)
+	return cfg.TelemetrySettings, days, err
 }
 
 func (s *Store) StatusRates(ctx context.Context) (inventory.ExchangeRates, error) {

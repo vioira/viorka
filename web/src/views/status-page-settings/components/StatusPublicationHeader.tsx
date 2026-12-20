@@ -1,8 +1,10 @@
 import { ExternalLink, EyeOff, Globe } from 'lucide-react';
+import { dailyTrafficRanges, type StatusVisibility } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { RefreshButton } from '@/components/refresh-button';
 
@@ -14,11 +16,11 @@ export interface StatusPublicationHeaderProps {
   dirty: boolean;
   publicUrl: string;
   viewMode: StatusViewMode;
-  showBilling: boolean;
+  visibility: StatusVisibility;
   loading: boolean;
   busy: boolean;
   onModeChange: (nextMode: StatusViewMode) => void;
-  onShowBillingChange: (checked: boolean) => void;
+  onVisibilityChange: (visibility: StatusVisibility) => void;
   onReload: () => void;
   onRequestDisable: () => void;
 }
@@ -29,11 +31,11 @@ export default function StatusPublicationHeader({
   dirty,
   publicUrl,
   viewMode,
-  showBilling,
+  visibility,
   loading,
   busy,
   onModeChange,
-  onShowBillingChange,
+  onVisibilityChange,
   onReload,
   onRequestDisable,
 }: StatusPublicationHeaderProps) {
@@ -159,12 +161,53 @@ export default function StatusPublicationHeader({
         <div className="flex shrink-0 items-center border-t-[1px] border-border-subtle pt-2.5 lg:border-t-0 lg:pt-0">
           <Switch
             label="公开节点价格、租期与到期日"
-            checked={showBilling}
-            onCheckedChange={onShowBillingChange}
+            checked={visibility.show_billing}
+            onCheckedChange={(checked) =>
+              onVisibilityChange({ ...visibility, show_billing: checked })
+            }
             disabled={busy}
             className="max-lg:flex! max-lg:min-h-11! max-lg:w-full max-lg:flex-row-reverse max-lg:justify-between max-lg:text-left"
           />
         </div>
+      </div>
+      <div className="flex flex-col gap-2 border-t border-border-subtle pt-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+        <div className="min-w-0 space-y-1">
+          <Switch
+            label="允许访客查询每日流量"
+            checked={visibility.daily_traffic_days > 0}
+            disabled={busy}
+            onCheckedChange={(checked) =>
+              onVisibilityChange({ ...visibility, daily_traffic_days: checked ? 7 : 0 })
+            }
+            className="max-sm:flex! max-sm:min-h-11! max-sm:w-full max-sm:flex-row-reverse max-sm:justify-between max-sm:text-left"
+          />
+          <p className="text-(length:--text-xs) text-text-secondary">
+            按节点时区计算，含今天。范围内的上下行流量可能包含发布前的记录。
+          </p>
+        </div>
+        {visibility.daily_traffic_days > 0 && (
+          <div className="flex shrink-0 items-center justify-between gap-3">
+            <span className="text-(length:--text-sm) text-text-secondary" aria-hidden="true">
+              查询范围
+            </span>
+            <div className="w-36">
+              <Select
+                label="每日流量查询范围"
+                hideLabel
+                disabled={busy}
+                value={String(visibility.daily_traffic_days)}
+                options={dailyTrafficRanges.map((days) => ({
+                  value: String(days),
+                  label: `近 ${days} 天`,
+                }))}
+                onValueChange={(value) => {
+                  const days = dailyTrafficRanges.find((days) => String(days) === value);
+                  if (days) onVisibilityChange({ ...visibility, daily_traffic_days: days });
+                }}
+              />
+            </div>
+          </div>
+        )}
       </div>
     </section>
   );

@@ -43,11 +43,19 @@ func TestStatusCategoryTransactionAndSnapshot(t *testing.T) {
 	if err = s.SaveCategories(ctx, "admin", c); err != nil {
 		t.Fatal(err)
 	}
-	p := inventory.StatusPublication{Revision: 1, Enabled: true, Nodes: []inventory.PublishedNode{{ID: id, Alias: "Published"}}}
+	initial, err := s.StatusPublication(ctx)
+	if err != nil || initial.DailyTrafficDays != 0 {
+		t.Fatal("daily lookback should start disabled", initial, err)
+	}
+	if _, err := s.db.ExecContext(ctx, "UPDATE status_publication SET daily_traffic_days=8 WHERE id=1"); err == nil {
+		t.Fatal("database accepted an invalid public lookback")
+	}
+	p := inventory.StatusPublication{Revision: 1, Enabled: true, DailyTrafficDays: 90, Nodes: []inventory.PublishedNode{{ID: id, Alias: "Published"}}}
 	if err = s.SaveStatusPublication(ctx, "admin", p); err != nil {
 		t.Fatal(err)
 	}
 	p.Revision = 2
+	p.DailyTrafficDays = 7
 	p.Nodes = append(p.Nodes, inventory.PublishedNode{ID: "absent", Alias: "Absent"})
 	if err = s.SaveStatusPublication(ctx, "admin", p); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatal(err)
@@ -65,8 +73,14 @@ func TestStatusCategoryTransactionAndSnapshot(t *testing.T) {
 	}
 	defer restored.Close()
 	out, err := restored.StatusPublication(ctx)
-	if err != nil || !out.Enabled || out.Revision != 2 || len(out.Nodes) != 1 || out.Nodes[0].ID != id {
+	if err != nil || !out.Enabled || out.Revision != 2 || out.DailyTrafficDays != 90 || len(out.Nodes) != 1 || out.Nodes[0].ID != id {
 		t.Fatal(out, err)
+	}
+	if _, days, err := restored.PublicHistorySettings(ctx, id, out.Revision); err != nil || days != 90 {
+		t.Fatal("published history settings", days, err)
+	}
+	if _, _, err := restored.PublicHistorySettings(ctx, id, out.Revision-1); !errors.Is(err, auth.ErrNotFound) {
+		t.Fatal("read previous publication", err)
 	}
 	n, err = restored.Node(ctx, id)
 	if err != nil || len(n.Categories) != 1 || n.Categories[0].Name != "Renamed" {

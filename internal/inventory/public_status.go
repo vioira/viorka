@@ -29,10 +29,11 @@ type PublishedNode struct {
 	Alias string `json:"alias" maxLength:"96"`
 }
 type StatusPublication struct {
-	ShowBilling bool            `json:"show_billing"`
-	Revision    int64           `json:"revision" minimum:"1"`
-	Enabled     bool            `json:"enabled"`
-	Nodes       []PublishedNode `json:"nodes" maxItems:"128"`
+	DailyTrafficDays int             `json:"daily_traffic_days" enum:"0,7,30,90,180,366" doc:"可公开查询的最近自然日数，含今天。0 关闭日流量历史。"`
+	ShowBilling      bool            `json:"show_billing"`
+	Revision         int64           `json:"revision" minimum:"1"`
+	Enabled          bool            `json:"enabled"`
+	Nodes            []PublishedNode `json:"nodes" maxItems:"128"`
 }
 type TrafficLifetime struct {
 	Start   time.Time `json:"start"`
@@ -69,6 +70,11 @@ func statusName(s string, max int) bool {
 	return len(s) > 0 && len([]rune(s)) <= max && s == strings.TrimSpace(s) && !strings.ContainsAny(s, "\r\n\t\x00")
 }
 func (p StatusPublication) Validate() error {
+	switch p.DailyTrafficDays {
+	case 0, 7, 30, 90, 180, 366:
+	default:
+		return auth.ErrInvalid
+	}
 	if p.Revision < 1 || p.Nodes == nil || len(p.Nodes) > 128 || p.Enabled && len(p.Nodes) == 0 {
 		return auth.ErrInvalid
 	}

@@ -54,6 +54,8 @@ describe('nodes refactored views', () => {
                 cpu: 20,
                 memory: 40,
                 traffic: 5,
+                trafficQuotaPercent: 0,
+                trafficQuotaSummary: '本月计费流量 5 GB / 配额 3 TB',
                 trafficUploadLabel: '2.0 GB',
                 trafficDownloadLabel: '3.0 GB',
               },
@@ -68,6 +70,10 @@ describe('nodes refactored views', () => {
     expect(html).toContain('BGP');
     expect(html).toContain('+1');
     expect(html).toContain('行内编辑');
+    expect(html).toContain('查看东京-01的每日流量');
+    expect(html).toContain('aria-description="本月计费流量 5 GB / 配额 3 TB"');
+    expect(html).toContain('配额 0%');
+    expect(html).not.toContain('每日上下行流量');
     expect(html).toContain('data-card="node"');
     expect(html).toContain('data-selected="true"');
     expect(html).toContain('data-clickable="true"');
@@ -138,6 +144,8 @@ describe('nodes refactored views', () => {
                 disk: 42,
                 diskTotalLabel: '40.0 GB',
                 traffic: 0.013,
+                trafficUnlimited: true,
+                monthlyTrafficLabel: '154 GB',
                 trafficUploadLabel: '7.8 MB',
                 trafficDownloadLabel: '5.5 MB',
                 tcpProbes: {
@@ -170,6 +178,9 @@ describe('nodes refactored views', () => {
     expect(html).toContain('10%');
     expect(html).toContain('浙江移动');
     expect(html).toContain('69 ms');
+    expect(html).toContain('查看sg-edge-01的每日流量');
+    expect(html).toContain('aria-description="无限流量，本月已用 154 GB"');
+    expect(html).toContain('本月 154 GB');
     expect(html).not.toContain('>无<');
   });
 

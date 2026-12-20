@@ -101,15 +101,15 @@ export type TelemetryFull = Observation & {
 };
 export type TelemetryIP = Observation & { ipv4?: string; ipv6?: string };
 export type TelemetryPoint = LivePoint & { sample_sequence: string };
-export type DailyTraffic = {
+export type DailyTrafficRecord = {
   day_start: string;
   day_end: string;
   rx_bytes: string;
   tx_bytes: string;
   sampled_at: string;
-  revision: number;
   quality: number;
 };
+export type DailyTraffic = DailyTrafficRecord & { revision: number };
 export type TelemetrySnapshot = {
   last_probe?: { sampled_at: string; count: number; failed: number; expired: boolean };
   daily_traffic?: DailyTraffic | null;
@@ -343,7 +343,7 @@ function full(v: unknown) {
 function ip(v: unknown) {
   return observation(v) && optional(v, ['ipv4', 'ipv6'], (v) => text(v, 45));
 }
-export function isDailyTraffic(v: unknown): v is DailyTraffic {
+export function isDailyTrafficRecord(v: unknown): v is DailyTrafficRecord {
   return (
     record(v) &&
     date(v.day_start) &&
@@ -354,8 +354,12 @@ export function isDailyTraffic(v: unknown): v is DailyTraffic {
     Date.parse(v.sampled_at) <= Date.parse(v.day_end) &&
     decimalCounter(v.rx_bytes) &&
     decimalCounter(v.tx_bytes) &&
-    bounded(v.revision, 1, Number.MAX_SAFE_INTEGER) &&
     bounded(v.quality, 0, 15)
+  );
+}
+export function isDailyTraffic(v: unknown): v is DailyTraffic {
+  return (
+    isDailyTrafficRecord(v) && 'revision' in v && bounded(v.revision, 1, Number.MAX_SAFE_INTEGER)
   );
 }
 export function isTelemetrySnapshot(v: unknown): v is TelemetrySnapshot {

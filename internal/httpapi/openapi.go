@@ -501,10 +501,21 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 503)
 		op.Description = "按日记录起始日期归组，范围包含今日。统计当前在线或离线的已注册节点，不拆分日累计；缺报为 null，部分上报保留已知累计并标记 partial。当前日超过 5 分钟未更新、历史日未结束采样及非零质量标记均为 partial。字节数为十进制字符串。"
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Required: true, Schema: &huma.Schema{Type: "string", Enum: []any{"day", "week", "month"}}}, &huma.Param{Name: "timezone", In: "query", Schema: &huma.Schema{Type: "string", Default: "UTC"}, Description: "IANA 时区，默认 UTC"})
-	case "nodeDailyTraffic":
+	case "nodeDailyTraffic", "publicStatusDailyTraffic":
 		errors = append(errors, 400, 404, 503)
-		op.Description = "Daily traffic intervals intersecting [start,end), ordered by day_start. Omit both bounds to read today. UTC RFC3339 bounds must be paired and span at most 366 days. Counters are decimal strings. Missing days are omitted, never synthesized as zero."
-		op.Parameters = append(op.Parameters, &huma.Param{Name: "start", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}}, &huma.Param{Name: "end", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
+		public := op.OperationID == "publicStatusDailyTraffic"
+		op.Description = "Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted."
+		if public {
+			errors = append(errors, 429)
+			op.Description += " Requires a published node and enabled access. Months are clipped to the configured lookback including today. Data may precede publication."
+		} else {
+			op.Description += " Without range, return intervals intersecting [start,end) or the current interval if both are omitted. RFC3339 bounds must be paired and span at most 366 days."
+			op.Parameters = append(op.Parameters, &huma.Param{Name: "start", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}}, &huma.Param{Name: "end", In: "query", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
+		}
+		op.Parameters = append(op.Parameters,
+			&huma.Param{Name: "range", In: "query", Required: public, Schema: &huma.Schema{Type: "string", Enum: []any{"7d", "30d", "month"}}},
+			&huma.Param{Name: "month", In: "query", Description: "Only for range=month. Defaults to the current month.", Schema: &huma.Schema{Type: "string", Pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"}},
+		)
 	case "nodeTCPProbeHistory":
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters,

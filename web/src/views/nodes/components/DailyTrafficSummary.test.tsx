@@ -31,6 +31,7 @@ it('shows persisted daily counters and billing mode', () => {
     <DailyTrafficSummary telemetry={telemetry} now={now} stale={false} />,
   );
   expect(html).toContain('10 GB');
+  expect(html).toContain('采样不完整');
   expect(html).not.toContain('今日数据不完整');
   expect(html).toContain('跨日边界按时间估算');
   expect(html).toContain('已更新');
@@ -111,6 +112,8 @@ it.each([
           snapshot={{ received_at: at, stale: false, history: [] }}
           telemetry={{
             ...telemetry,
+            // Exercise the legacy monthly flag independently of daily quality bits.
+            daily_traffic: null,
             fast_received_at: at,
             fast: {
               sampled_at: at,

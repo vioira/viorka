@@ -245,6 +245,7 @@ export function nodeDailyTraffic(node: ListedNode, now: number) {
       ? { both: '双向计费', inbound: '仅入站计费', outbound: '仅出站计费' }[mode]
       : undefined) ?? '双向计费';
   return {
+    dailyTraffic: daily,
     traffic: daily ? Number(BigInt(daily.rx_bytes) + BigInt(daily.tx_bytes)) / GB : null,
     trafficUnlimited: metrics?.quota_bytes === '0',
     trafficQuotaPercent: quotaPercent,

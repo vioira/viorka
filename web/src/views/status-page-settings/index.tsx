@@ -10,6 +10,7 @@ import {
   publishStatus,
   readPublication,
   type StatusPage,
+  type StatusVisibility,
 } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
@@ -45,12 +46,19 @@ type PendingAction = 'publish' | 'save-draft' | 'disable' | null;
 
 const subscribeNoop = () => () => {};
 
+function visibilityOf(publication?: Publication): StatusVisibility {
+  return {
+    show_billing: Boolean(publication?.show_billing),
+    daily_traffic_days: publication?.daily_traffic_days ?? 0,
+  };
+}
+
 export default function StatusPageSettings() {
   const session = useOutletContext<Session>();
   const admin = session.user.role === 'admin';
   const [nodes, setNodes] = useState<NodeRecord[]>([]);
   const [saved, setSaved] = useState<Publication | null>(null);
-  const [showBilling, setShowBilling] = useState(false);
+  const [visibility, setVisibility] = useState(() => visibilityOf());
   const [draftNodes, setDraftNodes] = useState<DraftNode[]>([]);
   const [loading, setLoading] = useState(admin);
   const [loadError, setLoadError] = useState('');
@@ -93,7 +101,7 @@ export default function StatusPageSettings() {
       .then(([publication, nodeList]) => {
         if (controller.signal.aborted) return;
         setSaved(publication);
-        setShowBilling(Boolean(publication.show_billing));
+        setVisibility(visibilityOf(publication));
         setDraftNodes(fromPublicationNodes(publication.nodes));
         setNodes(nodeList);
         previewSeqRef.current += 1;
@@ -130,13 +138,15 @@ export default function StatusPageSettings() {
         : { dirty: false, added: 0, removed: 0, renamed: 0, reordered: false },
     [saved, draftNodes],
   );
-  const billingChanged = saved !== null && Boolean(saved.show_billing) !== showBilling;
-  const dirty = changeSummary.dirty || billingChanged;
+  const billingChanged = saved !== null && Boolean(saved.show_billing) !== visibility.show_billing;
+  const dailyChanged =
+    saved !== null && (saved.daily_traffic_days ?? 0) !== visibility.daily_traffic_days;
+  const dirty = changeSummary.dirty || billingChanged || dailyChanged;
   const invalidCount = useMemo(() => countInvalidDraftNodes(draftNodes), [draftNodes]);
   const hasErrors = invalidCount > 0;
   const draftSignature = useMemo(
-    () => JSON.stringify([draftNodes, showBilling]),
-    [draftNodes, showBilling],
+    () => JSON.stringify([draftNodes, visibility]),
+    [draftNodes, visibility],
   );
   const busy = pendingAction !== null || loading;
 
@@ -168,7 +178,7 @@ export default function StatusPageSettings() {
   }, [draftNodes]);
 
   const loadPreview = useCallback(
-    async (targetNodes: DraftNode[], signature: string, targetShowBilling: boolean) => {
+    async (targetNodes: DraftNode[], options: StatusVisibility) => {
       if (!saved || targetNodes.length === 0 || countInvalidDraftNodes(targetNodes) > 0) return;
       const seq = ++previewSeqRef.current;
       setPreviewLoading(true);
@@ -177,14 +187,14 @@ export default function StatusPageSettings() {
         const page = await previewStatus(
           {
             revision: saved.revision,
-            show_billing: targetShowBilling,
+            ...options,
             enabled: true,
             nodes: toPublicationNodes(targetNodes),
           },
           session.csrf_token,
         );
         if (previewSeqRef.current !== seq) return;
-        setPreviewState({ signature, page });
+        setPreviewState({ signature: JSON.stringify([targetNodes, options]), page });
         error('');
       } catch (cause) {
         if (previewSeqRef.current !== seq) return;
@@ -210,14 +220,14 @@ export default function StatusPageSettings() {
       draftNodes.length > 0 &&
       (!previewState || previewState.signature !== draftSignature)
     ) {
-      await loadPreview(draftNodes, draftSignature, showBilling);
+      await loadPreview(draftNodes, visibility);
     }
   }
 
-  function handleShowBillingChange(nextShowBilling: boolean) {
-    setShowBilling(nextShowBilling);
+  function handleVisibilityChange(next: StatusVisibility) {
+    setVisibility(next);
     if (viewMode === 'preview' && draftNodes.length > 0 && !hasErrors) {
-      void loadPreview(draftNodes, JSON.stringify([draftNodes, nextShowBilling]), nextShowBilling);
+      void loadPreview(draftNodes, next);
     }
   }
 
@@ -403,7 +413,14 @@ export default function StatusPageSettings() {
     !hasErrors &&
     (!saved.enabled || dirty);
 
-  const diffDescription = [formatChangeSummary(changeSummary), billingChanged && '调整费用公开范围']
+  const diffDescription = [
+    formatChangeSummary(changeSummary),
+    billingChanged && '调整费用公开范围',
+    dailyChanged &&
+      (visibility.daily_traffic_days
+        ? `公开近 ${visibility.daily_traffic_days} 天的每日流量`
+        : '关闭每日流量查询'),
+  ]
     .filter(Boolean)
     .join('，');
   const statusBarHint = hasErrors
@@ -428,11 +445,11 @@ export default function StatusPageSettings() {
         dirty={dirty}
         publicUrl={publicUrl}
         viewMode={viewMode}
-        showBilling={showBilling}
+        visibility={visibility}
         loading={loading}
         busy={busy}
         onModeChange={(nextMode) => void handleModeChange(nextMode)}
-        onShowBillingChange={handleShowBillingChange}
+        onVisibilityChange={handleVisibilityChange}
         onReload={() => {
           if (dirty) setConfirmReloadOpen(true);
           else triggerReload();
@@ -510,7 +527,7 @@ export default function StatusPageSettings() {
                 size="sm"
                 loading={previewLoading}
                 disabled={busy || previewLoading || draftNodes.length === 0 || hasErrors}
-                onClick={() => void loadPreview(draftNodes, draftSignature, showBilling)}
+                onClick={() => void loadPreview(draftNodes, visibility)}
               />
               <Button
                 type="button"
@@ -555,7 +572,7 @@ export default function StatusPageSettings() {
                     type="button"
                     variant="secondary"
                     disabled={hasErrors}
-                    onClick={() => void loadPreview(draftNodes, draftSignature, showBilling)}
+                    onClick={() => void loadPreview(draftNodes, visibility)}
                   >
                     重试预览
                   </Button>
@@ -601,18 +618,14 @@ export default function StatusPageSettings() {
               disabled={busy}
               onClick={() => {
                 const nextNodes = fromPublicationNodes(saved.nodes);
-                const nextShowBilling = Boolean(saved.show_billing);
+                const nextVisibility = visibilityOf(saved);
                 previewSeqRef.current += 1;
                 setDraftNodes(nextNodes);
-                setShowBilling(nextShowBilling);
+                setVisibility(nextVisibility);
                 setPreviewState(null);
                 setPreviewLoading(false);
                 if (viewMode === 'preview' && nextNodes.length > 0) {
-                  void loadPreview(
-                    nextNodes,
-                    JSON.stringify([nextNodes, nextShowBilling]),
-                    nextShowBilling,
-                  );
+                  void loadPreview(nextNodes, nextVisibility);
                 }
               }}
             >
@@ -629,7 +642,7 @@ export default function StatusPageSettings() {
                 void persist(
                   {
                     revision: saved.revision,
-                    show_billing: showBilling,
+                    ...visibility,
                     enabled: false,
                     nodes: toPublicationNodes(draftNodes),
                   },
@@ -650,7 +663,7 @@ export default function StatusPageSettings() {
               void persist(
                 {
                   revision: saved.revision,
-                  show_billing: showBilling,
+                  ...visibility,
                   enabled: true,
                   nodes: toPublicationNodes(draftNodes),
                 },
@@ -719,7 +732,7 @@ export default function StatusPageSettings() {
                   void persist(
                     {
                       revision: saved.revision,
-                      show_billing: saved.show_billing,
+                      ...visibilityOf(saved),
                       enabled: false,
                       nodes: saved.nodes,
                     },

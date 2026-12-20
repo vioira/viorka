@@ -143,7 +143,7 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return errors.New("invalid task attempt history in snapshot")
 	}
 	var publication, category int64
-	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1 AND show_billing IN (0,1)`).Scan(&publication, &category); e != nil {
+	if e = db.QueryRowContext(ctx, `SELECT revision,category_revision FROM status_publication WHERE id=1 AND show_billing IN (0,1) AND daily_traffic_days IN (0,7,30,90,180,366)`).Scan(&publication, &category); e != nil {
 		return fmt.Errorf("invalid status publication: %w", e)
 	}
 	if e := validateSnapshotAlerts(ctx, db); e != nil {

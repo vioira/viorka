@@ -60,6 +60,15 @@ type StatusDailyTraffic struct {
 	SampledAt time.Time `json:"sampled_at"`
 	Quality   uint64    `json:"quality"`
 }
+
+func statusDailyRecord(d *v1.TelemetryDailyTraffic) StatusDailyTraffic {
+	return StatusDailyTraffic{
+		DayStart: d.DayStart, DayEnd: d.DayEnd,
+		RXBytes: d.RXBytes, TXBytes: d.TXBytes,
+		SampledAt: d.SampledAt, Quality: d.Quality,
+	}
+}
+
 type StatusProbePoint struct {
 	At   time.Time `json:"at"`
 	Ping float64   `json:"ping"`
@@ -193,11 +202,8 @@ func projectStatusNode(source statusNodeSource, snapshot monitoring.LiveSnapshot
 	var batch *v1.TelemetryTCPProbeBatch
 	if t := snapshot.Telemetry; t != nil {
 		if d := t.DailyTraffic; d != nil {
-			out.Daily = &StatusDailyTraffic{
-				DayStart: d.DayStart, DayEnd: d.DayEnd,
-				RXBytes: d.RXBytes, TXBytes: d.TXBytes,
-				SampledAt: d.SampledAt, Quality: d.Quality,
-			}
+			daily := statusDailyRecord(d)
+			out.Daily = &daily
 		}
 		if ip := t.PublicIP; ip != nil && (out.IPAt == nil || !ip.SampledAt.Before(*out.IPAt)) {
 			out.IPv4, out.IPv6, out.IPAt = ip.Ipv4 != "", ip.Ipv6 != "", &ip.SampledAt

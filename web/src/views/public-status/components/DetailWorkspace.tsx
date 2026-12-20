@@ -5,6 +5,7 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
+import { qualityNotes } from '@/components/daily-traffic/days';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
 import {
   bytes,
@@ -28,6 +29,7 @@ import {
   trafficStats,
   workspaceGrid,
 } from './detail-layout';
+import PublicDailyTraffic from './PublicDailyTraffic';
 
 const billingLabels: Record<string, string> = {
   both: '双向计费（RX + TX）',
@@ -88,15 +90,7 @@ export default function DetailWorkspace({
     node.daily && now >= Date.parse(node.daily.day_start) && now < Date.parse(node.daily.day_end)
       ? node.daily
       : null;
-  const dailyQualityText = daily
-    ? [
-        daily.quality & 2 ? '跨日按时间估算' : '',
-        daily.quality & 4 ? '统计口径变化' : '',
-        daily.quality & 8 ? '存在历史缺口' : '',
-      ]
-        .filter(Boolean)
-        .join('，')
-    : '';
+  const dailyQualityText = daily ? qualityNotes(daily.quality).join('，') : '';
   const hasCaveats = Boolean(qualityText || dailyQualityText || node.lifetime?.partial);
 
   const formatVolume = (value: string | number | bigint | null | undefined) =>
@@ -129,18 +123,19 @@ export default function DetailWorkspace({
       className={workspaceGrid}
       aria-label="流量账期与节点资产"
     >
-      <article className={trafficCard}>
+      <article className={`${trafficCard} relative isolate`}>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="v-card-title">流量与账期</h2>
+              <PublicDailyTraffic node={node} />
               <Badge tone="neutral">
                 {fast?.billing_mode
                   ? (billingLabels[fast.billing_mode] ?? '计费设置未知')
                   : '计费设置未知'}
               </Badge>
             </div>
-            <div className="flex flex-wrap items-center gap-1.5">
+            <div className="relative z-[2] flex flex-wrap items-center gap-1.5">
               {hasCaveats && (
                 <Popover>
                   <PopoverTrigger asChild>

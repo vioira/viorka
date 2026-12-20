@@ -26,15 +26,16 @@ type statusRepository interface {
 	AssignCategories(context.Context, string, inventory.CategoryAssignment) error
 	StatusNodeData(context.Context, []inventory.PublishedNode, time.Time) (map[string]inventory.StatusNodeData, error)
 	StatusLifetimes(context.Context, []string, time.Time) (map[string]*inventory.TrafficLifetime, error)
-	PublicHistoryProbes(context.Context, string, int64) (*v1.TelemetryTCPProbeSettings, error)
+	PublicHistorySettings(context.Context, string, int64) (v1.TelemetrySettings, int, error)
 }
 type StatusPage struct {
-	Title       string                  `json:"title,omitempty"`
-	ShowBilling bool                    `json:"show_billing"`
-	At          time.Time               `json:"at"`
-	Nodes       []StatusNode            `json:"nodes"`
-	Rates       inventory.ExchangeRates `json:"rates"`
-	Live        bool                    `json:"live"`
+	DailyTrafficDays int                     `json:"daily_traffic_days" enum:"0,7,30,90,180,366"`
+	Title            string                  `json:"title,omitempty"`
+	ShowBilling      bool                    `json:"show_billing"`
+	At               time.Time               `json:"at"`
+	Nodes            []StatusNode            `json:"nodes"`
+	Rates            inventory.ExchangeRates `json:"rates"`
+	Live             bool                    `json:"live"`
 }
 
 // overview projects the shared snapshot without mutating the node-detail feed.
@@ -60,7 +61,7 @@ type historyCacheKey struct {
 	node        string
 	duration    time.Duration
 	publication int64
-	probes      string
+	variant     string
 }
 type historyCacheEntry struct {
 	at   time.Time
@@ -216,7 +217,8 @@ func (a *api) registerPublicStatus(routes routeRegistry) {
 		writeJSON(w, 200, nodes)
 	}))
 	routes.handle("GET /api/v1/status/events", "publicStatusEvents", "", 200, nil, nil, guard(func(w http.ResponseWriter, r *http.Request) { a.statusEvents(w, r, repo) }))
-	routes.handle("GET /api/v1/status/nodes/{id}/history", "publicStatusHistory", "", 200, nil, StatusHistory{}, guard(func(w http.ResponseWriter, r *http.Request) { a.statusHistory(w, r, repo) }))
+	routes.handle("GET /api/v1/status/nodes/{id}/history", "publicStatusHistory", "", 200, nil, StatusHistory{}, guard(a.statusHistory(repo, a.statusMetricsHistory)))
+	routes.handle("GET /api/v1/status/nodes/{id}/traffic/daily", "publicStatusDailyTraffic", "", 200, nil, StatusDailyTrafficResponse{}, guard(a.statusHistory(repo, a.statusDailyTraffic)))
 }
 func statusSaved(w http.ResponseWriter, err error) {
 	if err != nil {
@@ -297,35 +299,59 @@ type StatusHistory struct {
 	Period int                     `json:"probe_period"`
 }
 
-func (a *api) statusHistory(w http.ResponseWriter, r *http.Request, repo statusRepository) {
-	select {
-	case a.status.historySlots <- struct{}{}:
-		defer func() { <-a.status.historySlots }()
-	default:
-		fail(w, 429, "history_limit", "历史查询繁忙，请稍后重试")
-		return
+type statusHistoryReader func(*http.Request, int64, v1.TelemetrySettings, int) ([]byte, error)
+
+func (a *api) statusHistory(repo statusRepository, read statusHistoryReader) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case a.status.historySlots <- struct{}{}:
+			defer func() { <-a.status.historySlots }()
+		default:
+			fail(w, 429, "history_limit", "历史查询繁忙，请稍后重试")
+			return
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+		defer cancel()
+		publication, _, on, err := repo.StatusVersion(ctx)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		if !on {
+			problem(w, auth.ErrNotFound)
+			return
+		}
+		settings, days, err := repo.PublicHistorySettings(ctx, r.PathValue("id"), publication)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		body, err := read(r.WithContext(ctx), publication, settings, days)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		rev, _, enabled, err := repo.StatusVersion(ctx)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		if !enabled || rev != publication {
+			problem(w, auth.ErrNotFound)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		_, _ = w.Write(body)
 	}
-	ctx := r.Context()
-	publication, _, on, err := repo.StatusVersion(ctx)
-	if err != nil {
-		problem(w, err)
-		return
-	}
-	if !on {
-		problem(w, auth.ErrNotFound)
-		return
-	}
-	id := r.PathValue("id")
-	probes, err := repo.PublicHistoryProbes(ctx, id, publication)
-	if err != nil {
-		problem(w, err)
-		return
-	}
+}
+
+func (a *api) statusMetricsHistory(r *http.Request, publication int64, settings v1.TelemetrySettings, _ int) ([]byte, error) {
+	ctx, id := r.Context(), r.PathValue("id")
+	probes := settings.TcpProbe
 	duration, period, probe := time.Hour, 30, 60
 	for key, values := range r.URL.Query() {
 		if key != "range" || len(values) != 1 {
-			problem(w, auth.ErrInvalid)
-			return
+			return nil, auth.ErrInvalid
 		}
 	}
 	switch r.URL.Query().Get("range") {
@@ -339,18 +365,15 @@ func (a *api) statusHistory(w http.ResponseWriter, r *http.Request, repo statusR
 	case "7d":
 		duration, period, probe = 168*time.Hour, 5040, 3600
 	default:
-		problem(w, auth.ErrInvalid)
-		return
+		return nil, auth.ErrInvalid
 	}
 	if a.History == nil || a.TCPHistory == nil {
-		problem(w, proxy.ErrUnavailable)
-		return
+		return nil, proxy.ErrUnavailable
 	}
 	now := time.Now().UTC()
 	config, err := json.Marshal(probes)
 	if err != nil {
-		problem(w, err)
-		return
+		return nil, err
 	}
 	key := historyCacheKey{id, duration, publication, string(config)}
 	body := a.status.history.get(key, now)
@@ -359,31 +382,18 @@ func (a *api) statusHistory(w http.ResponseWriter, r *http.Request, repo statusR
 		start := end.Add(-duration)
 		buckets, err := a.History.MetricHistory(ctx, id, start, end, period)
 		if err != nil {
-			problem(w, err)
-			return
+			return nil, err
 		}
 		_, charts := monitoring.NewMetricTrendWindows(buckets, start, end)
 		history, err := a.TCPHistory.TCPProbeHistory(ctx, id, configuredTCPProbeTargets(probes), now.Add(-duration), now, now, probe)
 		if err != nil {
-			problem(w, err)
-			return
+			return nil, err
 		}
 		body, err = json.Marshal(StatusHistory{charts, statusLines(probes, history, nil), now.Add(-duration), now, probe})
 		if err != nil {
-			problem(w, err)
-			return
+			return nil, err
 		}
 		a.status.history.put(key, now, body)
 	}
-	rev, _, enabled, err := repo.StatusVersion(ctx)
-	if err != nil {
-		problem(w, err)
-		return
-	}
-	if !enabled || rev != publication {
-		problem(w, auth.ErrNotFound)
-		return
-	}
-	w.Header().Set("Content-Type", "application/json; charset=utf-8")
-	_, _ = w.Write(body)
+	return body, nil
 }

@@ -22,6 +22,7 @@ import { Button } from '@/components/arc/button/button';
 import { Sparkline } from '@/components/arc/sparkline/sparkline';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
+import DailyTrafficDialog from '@/components/daily-traffic';
 import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
@@ -37,6 +38,7 @@ function Resource({
   color,
   value,
   context,
+  renderTrigger,
   action,
   children,
 }: {
@@ -45,19 +47,23 @@ function Resource({
   color: string;
   value?: ReactNode;
   context?: ReactNode;
+  renderTrigger?: (icon: ReactNode) => ReactNode;
   action?: ReactNode;
   children: ReactNode;
 }) {
+  const icon = <Icon size={18} aria-hidden="true" style={{ color }} />;
   return (
     <section
       aria-label={label}
-      className="v-card grid grid-rows-[auto_auto_1fr] gap-2 wrap-anywhere max-sm:p-3! sm:gap-4"
+      className={`v-card grid grid-rows-[auto_auto_1fr] gap-2 wrap-anywhere max-sm:p-3! sm:gap-4 ${renderTrigger ? 'relative isolate' : ''}`}
     >
-      <div className="flex h-6 items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-(length:--text-sm) font-medium">
-          <Icon size={18} aria-hidden="true" style={{ color }} />
-          {label}
-        </h2>
+      <div className="flex h-6 items-center justify-between gap-1 sm:gap-2">
+        <div className="flex items-center gap-1 sm:gap-2">
+          {renderTrigger ? renderTrigger(icon) : icon}
+          <h2 className="text-(length:--text-sm) font-medium whitespace-nowrap max-[380px]:text-(length:--text-xs)">
+            {label}
+          </h2>
+        </div>
         {action}
       </div>
       {value !== undefined && (
@@ -245,10 +251,14 @@ export function OverviewResourceBudgets({
 }
 
 export default function OverviewResources({
+  nodeId,
+  nodeName,
   telemetry,
   cpuPoints,
   memoryPoints,
 }: {
+  nodeId: string;
+  nodeName: string;
   telemetry?: TelemetrySnapshot;
   cpuPoints: HistoryPoint[];
   memoryPoints: HistoryPoint[];
@@ -332,6 +342,16 @@ export default function OverviewResources({
       </Resource>
       <Resource
         label="当月流量"
+        renderTrigger={(icon) => (
+          <DailyTrafficDialog
+            icon={icon}
+            key={nodeId}
+            scope="console"
+            nodeId={nodeId}
+            name={nodeName}
+            live={telemetry?.daily_traffic}
+          />
+        )}
         icon={ChartNoAxesColumn}
         color={`var(--${usageTone(ratio)})`}
         value={used === undefined ? '未知' : undefined}
@@ -350,7 +370,7 @@ export default function OverviewResources({
           <Tooltip openOnClick content={trafficDetails}>
             <Button
               variant="ghost"
-              className="max-sm:-mr-2 max-sm:size-11 max-sm:px-0!"
+              className="relative z-[2] max-sm:-mr-2 max-sm:size-11 max-sm:px-0!"
               aria-label={
                 traffic?.quality.length ? '查看流量采集异常与计费信息' : '查看流量计费信息'
               }

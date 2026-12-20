@@ -1,13 +1,19 @@
 import { ApiError, apiRequest } from './client';
 import { isMetricTrends, type MetricTrends, mergeMetricTrends } from './metric-trends';
+import type { DailyTrafficRecord } from './telemetry';
 
 export type Category = { id: string; kind: 'group' | 'tag'; name: string; shared: boolean };
 export type Catalog = { revision: number; items: Category[] };
 export type PublishedNode = { id: string; alias: string };
-export type Publication = {
+export const dailyTrafficRanges = [7, 30, 90, 180, 366] as const;
+export type DailyTrafficDays = 0 | (typeof dailyTrafficRanges)[number];
+export type StatusVisibility = {
+  show_billing: boolean;
+  daily_traffic_days: DailyTrafficDays;
+};
+export type Publication = Partial<StatusVisibility> & {
   revision: number;
   enabled: boolean;
-  show_billing?: boolean;
   nodes: PublishedNode[];
 };
 export type ProbePoint = { at: string; ping: number; loss: number };
@@ -27,14 +33,7 @@ export type StatusDiskIO = {
   util_percent?: number;
   quality: string[];
 };
-export type StatusDailyTraffic = {
-  day_start: string;
-  day_end: string;
-  rx_bytes: string;
-  tx_bytes: string;
-  sampled_at: string;
-  quality: number;
-};
+export type StatusDailyTraffic = DailyTrafficRecord;
 export type StatusNode = PublishedNode & {
   cpu_cores?: number;
   online: boolean;
@@ -99,9 +98,8 @@ export type StatusDirectoryNode = Pick<
   StatusNode,
   'id' | 'alias' | 'online' | 'kind' | 'group' | 'country' | 'subdivision' | 'city'
 >;
-export type StatusPage = {
+export type StatusPage = Partial<StatusVisibility> & {
   title?: string;
-  show_billing?: boolean;
   at: string;
   live: boolean;
   nodes: StatusNode[];

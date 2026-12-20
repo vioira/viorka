@@ -190,6 +190,8 @@ export default function NodeOverview({
       />
 
       <OverviewResources
+        nodeId={node.id}
+        nodeName={node.name}
         now={now}
         telemetry={telemetry}
         cpuPoints={history?.points ?? []}
