@@ -5,7 +5,9 @@ import type { Session } from '@/api/auth';
 import type { NodeRecord } from '@/api/nodes';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import StatusNodePool from './components/StatusNodePool';
-import StatusPublicationHeader from './components/StatusPublicationHeader';
+import StatusPublicationHeader, {
+  StatusVisibilityControls,
+} from './components/StatusPublicationHeader';
 import StatusPublishedEditor from './components/StatusPublishedEditor';
 import StatusPageSettings from './index';
 
@@ -201,7 +203,7 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('min-h-9 items-center');
   });
 
-  it('renders StatusPublicationHeader with unified access bar, responsive action buttons, and billing toggle', () => {
+  it('发布栏保留访问与发布操作，将低频设置收进同一个入口', () => {
     const html = renderToStaticMarkup(
       <ToastStackProvider>
         <StatusPublicationHeader
@@ -230,11 +232,12 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('aria-label="重新读取配置"');
     expect(html).not.toContain('>重新读取<');
     expect(html).toContain('关闭公开页');
-    expect(html).toContain('公开节点价格、租期与到期日');
-    expect(html).toContain('允许访客查询每日流量');
-    expect(html).toContain('每日流量查询范围');
-    expect(html).toContain('近 90 天');
-    expect(html).toContain('max-lg:flex-row-reverse');
+    expect(html).toContain('公开设置');
+    expect(html).toContain('aria-haspopup="dialog"');
+    expect(html).not.toContain('role="switch"');
+    expect(html).not.toContain('每日流量查询范围');
+    expect(html).not.toContain('近 90 天');
+    expect(html).not.toContain('发布前的记录');
   });
 
   it('renders StatusPublicationHeader disabled state without public url bar or close action', () => {
@@ -260,8 +263,31 @@ describe('StatusPageSettings views', () => {
     expect(html).toContain('当前未对外开放');
     expect(html).not.toContain('关闭公开页');
     expect(html).not.toContain('在新标签页打开公开状态页');
-    expect(html).toContain('允许访客查询每日流量');
+    expect(html).toContain('公开设置');
+    expect(html).not.toContain('role="switch"');
     expect(html).not.toContain('每日流量查询范围');
-    expect(html).toContain('公开节点价格、租期与到期日');
+  });
+
+  it('公开设置回显草稿，仅在启用每日流量查询时显示范围', () => {
+    const render = (days: 0 | 90, busy = false) =>
+      renderToStaticMarkup(
+        <StatusVisibilityControls
+          visibility={{ show_billing: true, daily_traffic_days: days }}
+          busy={busy}
+          onVisibilityChange={vi.fn()}
+        />,
+      );
+    const disabled = render(0);
+    expect(disabled).toContain('公开节点价格、租期与到期日');
+    expect(disabled).toContain('允许访客查询每日流量');
+    expect(disabled.match(/aria-checked="true"/g)).toHaveLength(1);
+    expect(disabled).not.toContain('每日流量查询范围');
+    const enabled = render(90);
+    expect(enabled.match(/aria-checked="true"/g)).toHaveLength(2);
+    expect(enabled).toContain('每日流量查询范围');
+    expect(enabled).toContain('近 90 天');
+    expect(enabled).toContain('发布后生效');
+    expect(enabled).toContain('发布前的记录');
+    expect(render(90, true).match(/<button[^>]* disabled=""/g)).toHaveLength(3);
   });
 });

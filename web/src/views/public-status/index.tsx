@@ -14,6 +14,7 @@ import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import { NodeOSLabel } from '@/components/node-os-icon';
 import { listReturnTarget } from '@/hooks/use-list-return';
+import { version } from '../../../package.json';
 import NodeStatusDetail from './components/NodeStatusDetail';
 import NodeStatusDetailSkeleton, {
   NodeMetaSkeleton,
@@ -194,7 +195,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
   return (
     <main
       data-public-status={cached || (!page && loading) ? 'pending' : 'ready'}
-      className={`mx-auto min-h-svh ${nodeId ? 'max-w-[88rem]' : 'max-w-[112rem]'} space-y-3 bg-background px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] text-foreground sm:space-y-5 sm:px-6 sm:py-6 lg:px-8`}
+      className={`mx-auto min-h-svh ${nodeId ? 'max-w-[88rem]' : 'flex max-w-[112rem] flex-col'} space-y-3 bg-background px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] text-foreground sm:space-y-5 sm:px-6 sm:py-6 lg:px-8`}
     >
       <header
         id="status-overview"
@@ -408,6 +409,23 @@ function StatusView({ nodeId }: { nodeId?: string }) {
           </section>
         )}
       </PublicDailyTrafficDays.Provider>
+
+      {!nodeId && (
+        <footer className="mt-auto text-center text-(length:--text-xs) text-text-secondary">
+          Powered by{' '}
+          <Tooltip content={`v${version}`} contentClassName="tabular-nums">
+            <a
+              href="https://github.com/vioira/viorka"
+              target="_blank"
+              rel="noopener noreferrer"
+              aria-label="Viorka（在新标签页打开 GitHub 仓库）"
+              className="inline-flex min-h-(--control-height-md) min-w-11 items-center justify-center rounded-(--tooltip-radius) font-medium text-foreground underline-offset-4 hover:underline focus-visible:underline"
+            >
+              Viorka
+            </a>
+          </Tooltip>
+        </footer>
+      )}
     </main>
   );
 }

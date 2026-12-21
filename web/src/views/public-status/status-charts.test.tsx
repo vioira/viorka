@@ -253,6 +253,27 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(enabled).not.toContain('每日上下行流量');
   });
 
+  it('账期面板的每日流量按钮独立于用量条、图例、统计口径和单位切换', () => {
+    if (!node.fast) throw new Error('缺少账期流量采样');
+    const html = renderToStaticMarkup(
+      <PublicDailyTrafficDays.Provider value={7}>
+        <DetailWorkspace
+          node={{ ...node, fast: { ...node.fast, traffic_quality: ['partial'] } }}
+          rates={rates}
+          now={now}
+        />
+      </PublicDailyTrafficDays.Provider>,
+    );
+    expect(html).toContain(`aria-label="查看${node.alias}的每日流量"`);
+    expect(html).toContain('>每日流量</span>');
+    expect(html).not.toContain('after:inset-0');
+    expect(html).toContain('查看流量统计口径说明');
+    expect(html).toContain('完整字节');
+    expect(html).toContain('本期计费用量分类');
+    expect(html).toContain('aria-label="下行（RX）,');
+    expect(html).toContain('aria-label="上行（TX）,');
+  });
+
   it('节点卡片按有读数的已结束色块等权计算丢包率', () => {
     const snapshotAt = new Date(now).toISOString();
     const latest = { at: snapshotAt, ping: 28, loss: 0 };
@@ -761,6 +782,18 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).not.toContain('>刷新状态<');
     expect(html).toContain('href="/overview"');
     expect(html).toContain('aria-label="进入控制台"');
+  });
+
+  it('仅公开首页的卡片和表格视图在页脚链接到 Viorka 仓库', () => {
+    for (const url of ['/', '/?view=table']) {
+      const html = renderPendingStatus(url);
+      const footer = html.match(/<footer\b[^>]*>(.*?)<\/footer>/)?.[1];
+      expect(footer).toMatch(/^Powered by <a [^>]*>Viorka<\/a>$/);
+      expect(footer).toContain('href="https://github.com/vioira/viorka"');
+      expect(footer).toContain('target="_blank"');
+      expect(footer).toContain('rel="noopener noreferrer"');
+    }
+    expect(renderPendingStatus('/status/n1')).not.toContain('Powered by');
   });
 
   it('直接打开详情时按体征、流量、资产和观测布局占位，保留顶栏操作', () => {

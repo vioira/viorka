@@ -38,7 +38,7 @@ function Resource({
   color,
   value,
   context,
-  renderTrigger,
+  info,
   action,
   children,
 }: {
@@ -47,24 +47,29 @@ function Resource({
   color: string;
   value?: ReactNode;
   context?: ReactNode;
-  renderTrigger?: (icon: ReactNode) => ReactNode;
+  info?: ReactNode;
   action?: ReactNode;
   children: ReactNode;
 }) {
-  const icon = <Icon size={18} aria-hidden="true" style={{ color }} />;
   return (
     <section
       aria-label={label}
-      className={`v-card grid grid-rows-[auto_auto_1fr] gap-2 wrap-anywhere max-sm:p-3! sm:gap-4 ${renderTrigger ? 'relative isolate' : ''}`}
+      className="v-card grid grid-rows-[auto_auto_1fr] gap-2 wrap-anywhere max-sm:p-3! sm:gap-4"
     >
-      <div className="flex h-6 items-center justify-between gap-1 sm:gap-2">
-        <div className="flex items-center gap-1 sm:gap-2">
-          {renderTrigger ? renderTrigger(icon) : icon}
-          <h2 className="text-(length:--text-sm) font-medium whitespace-nowrap max-[380px]:text-(length:--text-xs)">
+      <div className="@container/resource flex h-6 items-center justify-between">
+        <div className="flex items-center">
+          <h2 className="flex items-center gap-1 text-(length:--text-sm) font-medium whitespace-nowrap max-[380px]:text-(length:--text-xs) sm:gap-2">
+            <Icon
+              size={18}
+              aria-hidden="true"
+              style={{ color }}
+              className={info ? '@max-[11rem]/resource:hidden' : undefined}
+            />
             {label}
           </h2>
+          {info}
         </div>
-        {action}
+        {action && <div className="-mr-2">{action}</div>}
       </div>
       {value !== undefined && (
         <div className="space-y-1">
@@ -342,16 +347,15 @@ export default function OverviewResources({
       </Resource>
       <Resource
         label="当月流量"
-        renderTrigger={(icon) => (
+        action={
           <DailyTrafficDialog
-            icon={icon}
             key={nodeId}
             scope="console"
             nodeId={nodeId}
             name={nodeName}
             live={telemetry?.daily_traffic}
           />
-        )}
+        }
         icon={ChartNoAxesColumn}
         color={`var(--${usageTone(ratio)})`}
         value={used === undefined ? '未知' : undefined}
@@ -366,11 +370,12 @@ export default function OverviewResources({
             '额度未知'
           )
         }
-        action={
+        info={
           <Tooltip openOnClick content={trafficDetails}>
             <Button
               variant="ghost"
-              className="relative z-[2] max-sm:-mr-2 max-sm:size-11 max-sm:px-0!"
+              size="sm"
+              className="size-(--control-height-sm) px-0! @max-[11rem]/resource:order-first @max-[11rem]/resource:-ml-2"
               aria-label={
                 traffic?.quality.length ? '查看流量采集异常与计费信息' : '查看流量计费信息'
               }

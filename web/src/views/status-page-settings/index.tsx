@@ -415,7 +415,8 @@ export default function StatusPageSettings() {
 
   const diffDescription = [
     formatChangeSummary(changeSummary),
-    billingChanged && '调整费用公开范围',
+    billingChanged &&
+      (visibility.show_billing ? '公开价格、租期与到期日' : '隐藏价格、租期与到期日'),
     dailyChanged &&
       (visibility.daily_traffic_days
         ? `公开近 ${visibility.daily_traffic_days} 天的每日流量`
@@ -775,7 +776,7 @@ export default function StatusPageSettings() {
       >
         <DialogContent
           title="放弃未保存的编排修改？"
-          description="离开后，当前对公开节点、顺序与别名的修改不会保存。"
+          description="离开后，对节点、顺序、别名和公开设置的修改不会保存。"
           footer={
             <>
               <Button

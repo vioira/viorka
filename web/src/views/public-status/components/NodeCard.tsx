@@ -398,7 +398,7 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
                   ? bytes(quota > usage ? quota - usage : 0n)
                   : '—'}
             </strong>
-            <PublicDailyTraffic node={n} />
+            <PublicDailyTraffic node={n} remainingStrip />
           </span>
           <span>
             {bytes(usage)} / {quota === 0n ? '♾️' : bytes(quota)}

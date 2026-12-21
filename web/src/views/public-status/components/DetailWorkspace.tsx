@@ -123,19 +123,19 @@ export default function DetailWorkspace({
       className={workspaceGrid}
       aria-label="流量账期与节点资产"
     >
-      <article className={`${trafficCard} relative isolate`}>
+      <article className={trafficCard}>
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="v-card-title">流量与账期</h2>
-              <PublicDailyTraffic node={node} />
               <Badge tone="neutral">
                 {fast?.billing_mode
                   ? (billingLabels[fast.billing_mode] ?? '计费设置未知')
                   : '计费设置未知'}
               </Badge>
             </div>
-            <div className="relative z-[2] flex flex-wrap items-center gap-1.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <PublicDailyTraffic node={node} />
               {hasCaveats && (
                 <Popover>
                   <PopoverTrigger asChild>
@@ -143,9 +143,9 @@ export default function DetailWorkspace({
                       variant="ghost"
                       size="sm"
                       aria-label="查看流量统计口径说明"
-                      className="text-warning"
+                      className="px-2! text-warning"
                     >
-                      <CircleAlert size={14} aria-hidden="true" />
+                      <CircleAlert size={14} aria-hidden="true" className="max-[380px]:hidden" />
                       <span>口径说明</span>
                     </Button>
                   </PopoverTrigger>
@@ -163,10 +163,11 @@ export default function DetailWorkspace({
               <Button
                 variant="ghost"
                 size="sm"
+                className="px-2!"
                 aria-pressed={exact}
                 onClick={() => setExact((v) => !v)}
               >
-                <Hash size={14} aria-hidden="true" />
+                <Hash size={14} aria-hidden="true" className="max-[380px]:hidden" />
                 <span>{exact ? '易读单位' : '完整字节'}</span>
               </Button>
             </div>
