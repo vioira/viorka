@@ -3,17 +3,28 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip';
 import { AnimatePresence, motion, useReducedMotion } from 'motion/react';
 import type { ReactElement, ReactNode } from 'react';
-import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react';
 import { motionTokens } from '../lib/motion-tokens';
 import styles from './tooltip.module.css';
 
 export interface TooltipProps {
   content: ReactNode;
   contentClassName?: string;
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
   openOnClick?: boolean;
   anchorOffset?: number;
   children: ReactElement;
   side?: 'top' | 'bottom' | 'left' | 'right';
+  sideOffset?: number;
 }
 
 const DELAY = 250;
@@ -130,20 +141,32 @@ export function Tooltip({
   contentClassName = '',
   children,
   side = 'top',
+  sideOffset = 8,
+  open: openProp,
+  onOpenChange,
   openOnClick = false,
   anchorOffset,
 }: TooltipProps) {
   const insideProvider = useContext(TooltipProviderContext);
   // Controlled so the instant flag lands in the same render that mounts the content (Radix reports uncontrolled changes a frame late).
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = openProp ?? internalOpen;
+  function setOpen(next: boolean) {
+    if (openProp === undefined) setInternalOpen(next);
+    onOpenChange?.(next);
+  }
   const [instant, setInstant] = useState(false);
-  const contentRef = useRef<HTMLDivElement>(null);
   const [contentWidth, setContentWidth] = useState(0);
-  useLayoutEffect(() => {
-    if (anchorOffset === undefined || !open) return;
-    // Center the bubble over a point within a wide trigger, retaining collision handling.
-    setContentWidth(contentRef.current?.offsetWidth ?? 0);
-  }, [anchorOffset, content, open]);
+  // The portal can mount after the trigger's layout effect. Measure when the
+  // bubble attaches, then only when its size changes as the reading moves.
+  const measureContent = useCallback((node: HTMLDivElement | null) => {
+    if (!node) return;
+    const measure = () => setContentWidth(node.offsetWidth);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
   useEffect(() => {
     if (!open) return;
     warmth.opened();
@@ -165,7 +188,7 @@ export function Tooltip({
             ? (event) => {
                 event.preventDefault();
                 setInstant(true);
-                setOpen((current) => !current);
+                setOpen(!open);
               }
             : undefined
         }
@@ -174,11 +197,11 @@ export function Tooltip({
       </TooltipPrimitive.Trigger>
       <TooltipPrimitive.Portal>
         <TooltipPrimitive.Content
-          ref={contentRef}
+          ref={anchorOffset === undefined ? undefined : measureContent}
           className={`${styles.tooltip} ${contentClassName}`}
           data-instant={instant || undefined}
           side={side}
-          sideOffset={8}
+          sideOffset={sideOffset}
           align={anchorOffset === undefined ? 'center' : 'start'}
           alignOffset={anchorOffset === undefined ? 0 : anchorOffset - contentWidth / 2}
           collisionPadding={12}

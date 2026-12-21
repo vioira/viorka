@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { nodeTime } from '@/api/nodes';
 import type { ProbeExtrema } from '@/api/tcp-probe-history';
 import type { TCPProbe } from '@/api/telemetry';
@@ -107,15 +107,19 @@ export const TCPProbeRow = memo(function TCPProbeRow({
                 )}
               </span>
             </div>
-            <Timeline
-              slots={slots}
-              name={name}
-              metric={key}
-              label={label}
-              unit={unit}
-              period={period}
-              loaded={loaded}
-            />
+            {slots.length ? (
+              <Timeline
+                slots={slots}
+                name={name}
+                metric={key}
+                label={label}
+                unit={unit}
+                period={period}
+                loaded={loaded}
+              />
+            ) : (
+              <div className="h-(--control-height-md)" />
+            )}
           </div>
         );
       })}
@@ -141,7 +145,7 @@ const TimelineMarks = memo(function TimelineMarks({
           <span
             key={bucket}
             data-selected={selected === index || undefined}
-            className="min-w-0 flex-1 group-data-[tcp-active=true]/tcp-timeline:[&:not([data-selected=true])]:opacity-(--probe-inactive-opacity) data-[selected=true]:relative data-[selected=true]:z-10 data-[selected=true]:scale-110 motion-reduce:data-[selected=true]:scale-100"
+            className="min-w-0 flex-1 group-data-[tcp-active=true]/tcp-timeline:[&:not([data-selected=true])]:opacity-(--probe-inactive-opacity) data-[selected=true]:relative data-[selected=true]:z-10 data-[selected=true]:scale-110 pointer-coarse:motion-safe:data-[selected=true]:scale-y-150 motion-reduce:data-[selected=true]:scale-100"
             style={{ background: `var(--probe-${color})` }}
           />
         );
@@ -169,10 +173,25 @@ function Timeline({
 }) {
   const [selected, setSelected] = useState<number>();
   const [width, setWidth] = useState(0);
-  const [hovered, setHovered] = useState(false);
-  const [focused, setFocused] = useState(false);
+  const [pointer, setPointer] = useState<'hover' | 'touch'>();
+  const [open, setOpen] = useState(false);
+  const touchId = useRef<number | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const rectRef = useRef<{ left: number; width: number } | null>(null);
-  const active = hovered || focused;
+  const measure = useCallback((trigger: HTMLButtonElement) => {
+    const rect = trigger.getBoundingClientRect();
+    rectRef.current = rect;
+    setWidth(rect.width);
+    return rect;
+  }, []);
+  useEffect(() => {
+    const trigger = triggerRef.current;
+    if (!open || !trigger) return;
+    const observer = new ResizeObserver(() => measure(trigger));
+    observer.observe(trigger);
+    return () => observer.disconnect();
+  }, [open, measure]);
+  const active = pointer === 'hover' || open;
   const displayed = slots;
   const colors = useMemo(
     () =>
@@ -182,22 +201,17 @@ function Timeline({
   const selectedIndex = displayed.findIndex((slot) => slot.start === selected);
   const index = selectedIndex < 0 ? displayed.length - 1 : selectedIndex;
   const slot = displayed[index];
-  if (!slot) return <div className="h-(--control-height-md)" />;
   const { start: bucket, point } = slot;
   const range = rangeText(slot.extrema, metric);
   const bucketLabel = `${nodeTime(new Date(bucket * 1000).toISOString())} 至 ${nodeTime(new Date(slot.end * 1000).toISOString())}`;
   const format = period >= 3600 ? dateTimeFormat : timeFormat;
   const timeLabel = `${format.format(bucket * 1000)} - ${format.format(slot.end * 1000)}`;
   const selectAt = (event: React.PointerEvent<HTMLButtonElement>, refreshRect: boolean) => {
-    let rect = rectRef.current;
-    if (refreshRect || !rect?.width) {
-      const box = event.currentTarget.getBoundingClientRect();
-      rect = { left: box.left, width: box.width };
-      rectRef.current = rect;
-    }
+    if (event.pointerType === 'touch' && event.pointerId !== touchId.current) return;
+    const rect =
+      refreshRect || !rectRef.current?.width ? measure(event.currentTarget) : rectRef.current;
     if (!rect.width) return;
-    setWidth((prev) => (prev === rect.width ? prev : rect.width));
-    setHovered(true);
+    setPointer(event.pointerType === 'touch' ? 'touch' : 'hover');
     const nextStart =
       displayed[
         Math.max(
@@ -210,6 +224,11 @@ function Timeline({
       ].start;
     setSelected((prev) => (prev === nextStart ? prev : nextStart));
   };
+  const cancelTouch = (event: React.PointerEvent<HTMLButtonElement>) => {
+    if (event.pointerId !== touchId.current) return;
+    touchId.current = null;
+    setOpen(false);
+  };
   return (
     <div
       className="group/tcp-timeline relative min-w-0"
@@ -217,7 +236,13 @@ function Timeline({
       data-tcp-active={active || undefined}
     >
       <Tooltip
-        openOnClick
+        open={open}
+        onOpenChange={(next) => {
+          // Radix requests dismissal on a second press of the same trigger.
+          if (touchId.current === null) setOpen(next);
+        }}
+        sideOffset={pointer === 'touch' ? 32 : undefined}
+        contentClassName={pointer === 'touch' ? 'pointer-events-none' : undefined}
         anchorOffset={((width + 4) * (index + 0.5)) / displayed.length - 2}
         content={
           <div className="flex flex-wrap items-baseline gap-x-3 tabular-nums">
@@ -234,24 +259,50 @@ function Timeline({
         }
       >
         <Button
+          ref={triggerRef}
+          type="button"
           variant="ghost"
-          className="w-full min-w-0 bg-transparent! in-[.status-node-card]:h-4! in-[.status-node-card]:min-h-4! max-sm:in-[.status-node-card]:min-h-10! in-[.status-node-card]:p-0!"
+          className="w-full min-w-0 touch-pan-y touch-pinch-zoom select-none bg-transparent! in-[.status-node-card]:h-4! in-[.status-node-card]:min-h-4! max-sm:in-[.status-node-card]:min-h-10! pointer-coarse:in-[.status-node-card]:min-h-10! in-[.status-node-card]:p-0!"
           onFocus={(event) => {
-            setWidth(event.currentTarget.getBoundingClientRect().width);
-            setFocused(event.currentTarget.matches(':focus-visible'));
+            measure(event.currentTarget);
+            if (event.currentTarget.matches(':focus-visible')) {
+              setPointer(undefined);
+              setOpen(true);
+            }
           }}
-          onBlur={() => setFocused(false)}
           onPointerEnter={(event) => selectAt(event, true)}
-          onPointerLeave={() => setHovered(false)}
+          onPointerLeave={(event) => {
+            if (event.pointerType !== 'touch') setPointer(undefined);
+          }}
           onPointerMove={(event) => selectAt(event, false)}
-          onPointerDown={(event) => selectAt(event, true)}
+          onPointerDown={(event) => {
+            if (event.pointerType === 'touch') {
+              if (!event.isPrimary) return;
+              touchId.current = event.pointerId;
+              event.currentTarget.setPointerCapture(event.pointerId);
+              setOpen(true);
+            }
+            selectAt(event, true);
+          }}
+          onPointerUp={(event) => {
+            if (event.pointerId !== touchId.current) return;
+            selectAt(event, false);
+            touchId.current = null;
+          }}
+          onPointerCancel={cancelTouch}
+          onLostPointerCapture={cancelTouch}
+          onClick={(event) => {
+            // A tap can also synthesize a click after pointerup. Keep its reading pinned.
+            event.preventDefault();
+            setOpen(event.detail > 0 || !open);
+          }}
           onKeyDown={(event) => {
             if (event.key === 'Escape') {
-              setHovered(false);
-              setFocused(false);
+              setPointer(undefined);
+              setOpen(false);
             }
             if (!['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(event.key)) return;
-            setFocused(true);
+            setOpen(true);
             event.preventDefault();
             setSelected(
               displayed[
