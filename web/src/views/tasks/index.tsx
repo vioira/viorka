@@ -1,13 +1,13 @@
-import { ChevronDown, Eye, X } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Eye, FunnelX } from 'lucide-react';
+import { useEffect, useMemo, useRef } from 'react';
 import { useOutletContext, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { type TaskQueryFilters, taskFilters, taskOperations } from '@/api/tasks';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
-import { Input } from '@/components/arc/input/input';
 import { Select } from '@/components/arc/select/select';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
+import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import HistoryCleanupSettings from '@/components/history-cleanup-settings';
 import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import Pagination from '@/components/pagination';
@@ -22,6 +22,9 @@ import { isTaskID, TASK_WINDOWS, type TaskWindow, useTasks } from './use-tasks';
 
 const VALID_STATES = new Set(taskFilters.map((f) => f.value));
 const VALID_OPERATIONS = new Set<string>(taskOperations.map((item) => item.value));
+const CLEARED_FILTERS = { state: null, node: null, op: null, window: null };
+const filterSelectClass =
+  'border-text-muted/85! bg-(--input-background)! hover:bg-surface-muted! data-[state=open]:bg-surface-muted!';
 
 const WINDOW_LABELS: Record<TaskWindow, string> = {
   all: '全部时间',
@@ -65,29 +68,31 @@ export default function TasksPage() {
 
   const filters: TaskQueryFilters = { node_id: urlNode, operation: urlOp, q: urlQ.trim() };
 
-  const hasAnyFilter =
-    urlState !== 'all' ||
-    Boolean(urlNode || urlOp || urlWindow !== 'all' || urlQ.trim() || searchInput.trim());
+  const filterCount = [urlState !== 'all', urlNode, urlOp, urlWindow !== 'all'].filter(
+    Boolean,
+  ).length;
+  const hasAnyFilter = filterCount > 0 || Boolean(urlQ.trim() || searchInput.trim());
 
   const tasks = useTasks(urlState, pageIndex, pageSize, filters, urlWindow);
+  const canReturnToFirstPage = pageIndex > 1 && tasks.pageFailed;
 
   function handleWindowChange(next: string) {
     const chosen = TASK_WINDOWS.find((item) => item === next) ?? 'all';
     setUrlWindow(chosen);
   }
 
-  function clearAllFilters() {
-    discardSearchDraft();
-    write(1, pageSize, { state: null, node: null, op: null, window: null, q: null });
+  function clearFilters() {
+    write(1, pageSize, CLEARED_FILTERS);
   }
+
+  function showAllTasks() {
+    discardSearchDraft();
+    write(1, pageSize, { ...CLEARED_FILTERS, q: null });
+  }
+
   const selected = params.get('task') ?? '';
   const open = isTaskID(selected);
-  const taskInput = useRef<HTMLInputElement>(null);
-  const lookupTrigger = useRef<HTMLButtonElement>(null);
-  const [lookupExpanded, setLookupExpanded] = useState(false);
-  useEffect(() => {
-    if (lookupExpanded) taskInput.current?.focus();
-  }, [lookupExpanded]);
+  const search = useRef<HTMLInputElement>(null);
   useEffect(() => {
     if (selected && !open) {
       toast({ id: 'task-id', type: 'error', title: '任务链接无效，请核对任务 ID。' });
@@ -103,143 +108,103 @@ export default function TasksPage() {
     <>
       <TaskMetrics summary={tasks.summary} stale={tasks.summaryStale} />
       <div className="space-y-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-2 max-sm:w-full">
-            <Button
-              ref={lookupTrigger}
-              type="button"
-              variant="secondary"
-              aria-expanded={lookupExpanded}
-              aria-controls="task-lookup"
-              className="mr-auto px-3! sm:hidden!"
-              onClick={() => setLookupExpanded((shown) => !shown)}
-            >
-              按 ID 打开
-              <ChevronDown
-                size={16}
-                aria-hidden="true"
-                className={lookupExpanded ? 'rotate-180' : undefined}
-              />
-            </Button>
-            <form
-              id="task-lookup"
-              className={`grid w-full min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 max-sm:order-last sm:w-76 ${lookupExpanded ? '' : 'max-sm:hidden'}`}
-              onKeyDown={(event) => {
-                if (
-                  event.key !== 'Escape' ||
-                  event.nativeEvent.isComposing ||
-                  !lookupTrigger.current?.offsetWidth
-                )
-                  return;
-                setLookupExpanded(false);
-                lookupTrigger.current.focus();
-              }}
-              onSubmit={(event) => {
-                event.preventDefault();
-                const id = taskInput.current?.value.trim() ?? '';
-                if (!isTaskID(id)) {
-                  toast({ id: 'task-id', type: 'error', title: '请输入有效的完整任务 ID。' });
-                  taskInput.current?.focus();
-                  return;
-                }
-                trigger.current = taskInput.current;
-                setSelected(id);
-              }}
-            >
-              <Input
-                ref={taskInput}
-                className="border-text-muted! placeholder:text-text-secondary! focus:border-accent-strong!"
-                label="完整任务 ID"
-                hideLabel
-                placeholder="完整任务 ID"
-                autoComplete="off"
-                spellCheck={false}
-                onChange={() => dismiss('task-id')}
-              />
-              <Button type="submit" variant="secondary" className="border-text-muted!">
-                <span className="sm:hidden">打开任务</span>
-                <span className="max-sm:hidden">按 ID 打开</span>
-              </Button>
-            </form>
+        <div
+          role="group"
+          aria-label="任务搜索与筛选"
+          className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-2 xl:grid-cols-[minmax(0,1fr)_max(40rem,50%)_auto]"
+        >
+          <div className="grid min-w-0 grid-flow-col grid-cols-[minmax(0,1fr)] gap-2 max-sm:col-span-full [&_:has(>input)]:border-text-muted/85! [&_:has(>input:focus)]:border-(--accent-strong)!">
+            <FilterSearch
+              ref={search}
+              label="搜索任务 ID、节点或操作"
+              hideLabel
+              placeholder="搜索任务 ID、节点或操作…"
+              compactPlaceholder="任务 ID、节点或操作"
+              className="placeholder:text-text-secondary!"
+              autoComplete="off"
+              spellCheck={false}
+              value={searchInput}
+              onValueChange={setSearchInput}
+            />
+            {filterCount > 0 && (
+              <Tooltip content="清除筛选">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="size-(--control-height-md) border-text-muted/85! px-0! max-sm:hidden!"
+                  aria-label="清除筛选"
+                  onClick={(event) => {
+                    clearFilters();
+                    if (event.detail === 0) search.current?.focus();
+                  }}
+                >
+                  <FunnelX size={16} strokeWidth={1.75} aria-hidden="true" />
+                </Button>
+              </Tooltip>
+            )}
+          </div>
+          <div className="min-w-0 text-foreground sm:grid sm:grid-cols-[1fr_1.25fr_minmax(12rem,1.5fr)_minmax(8rem,1fr)] sm:gap-2 sm:max-xl:col-span-full sm:max-xl:row-start-2 [&>button]:border-text-muted/85!">
+            <MobileFilters title="筛选任务" count={filterCount} onReset={clearFilters}>
+              {(inDrawer) => (
+                <>
+                  <Select
+                    label="筛选任务状态"
+                    className={filterSelectClass}
+                    hideLabel={!inDrawer}
+                    options={taskFilters}
+                    value={urlState}
+                    onValueChange={(value) =>
+                      write(1, pageSize, { state: value === 'all' ? null : value })
+                    }
+                  />
+                  <TaskNodeFilter
+                    hideLabel={!inDrawer}
+                    value={urlNode}
+                    name={tasks.page?.items.find((task) => task.node_id === urlNode)?.node_name}
+                    onValueChange={(value) => write(1, pageSize, { node: value || null })}
+                  />
+                  <Select
+                    label="按操作筛选"
+                    className={filterSelectClass}
+                    hideLabel={!inDrawer}
+                    value={urlOp || 'all'}
+                    options={operationOptions}
+                    onValueChange={(value) =>
+                      write(1, pageSize, { op: value === 'all' ? null : value })
+                    }
+                  />
+                  <Select
+                    label="按时间窗口筛选"
+                    className={filterSelectClass}
+                    hideLabel={!inDrawer}
+                    value={urlWindow}
+                    options={windowOptions}
+                    onValueChange={handleWindowChange}
+                  />
+                </>
+              )}
+            </MobileFilters>
+          </div>
+          <div className="flex items-center justify-end gap-2 xl:ml-2 [&>button]:border-text-muted/85!">
             {session.user.role === 'admin' && (
               <HistoryCleanupSettings scope="tasks" session={session} />
             )}
-            {pageIndex > 1 && tasks.pageFailed && (
+            <RefreshButton label="刷新任务" loading={tasks.loading} onClick={tasks.refresh} />
+          </div>
+        </div>
+        {((!!tasks.page && tasks.stale) || canReturnToFirstPage) && (
+          <div className="flex flex-wrap items-center gap-2">
+            {!!tasks.page && (
+              <p role="status" className="text-(length:--text-xs) text-text-secondary">
+                尚未同步最新状态
+              </p>
+            )}
+            {canReturnToFirstPage && (
               <Button variant="secondary" onClick={() => write(1, pageSize)}>
                 返回第一页
               </Button>
             )}
-            {hasAnyFilter && (
-              <Button variant="secondary" disabled={tasks.loading} onClick={clearAllFilters}>
-                <X size={16} aria-hidden="true" />
-                清除筛选
-              </Button>
-            )}
-            <RefreshButton
-              label="刷新任务"
-              loading={tasks.loading}
-              disabled={tasks.loading}
-              onClick={tasks.refresh}
-            />
           </div>
-        </div>
-        <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-2 sm:grid-cols-2 lg:grid-cols-[minmax(0,1fr)_144px_168px_172px_144px]">
-          <div className="min-w-0 sm:col-span-2 lg:col-span-1">
-            <FilterSearch
-              label="搜索任务 ID、节点或操作"
-              hideLabel
-              placeholder="搜索任务 ID、节点或操作…"
-              compactPlaceholder="ID、节点或操作"
-              value={searchInput}
-              onValueChange={setSearchInput}
-            />
-          </div>
-          <MobileFilters
-            title="筛选任务"
-            count={[urlState !== 'all', urlNode, urlOp, urlWindow !== 'all'].filter(Boolean).length}
-            onReset={() => write(1, pageSize, { state: null, node: null, op: null, window: null })}
-          >
-            {(inDrawer) => (
-              <>
-                <Select
-                  label="筛选任务状态"
-                  hideLabel={!inDrawer}
-                  options={taskFilters}
-                  value={urlState}
-                  onValueChange={(value) =>
-                    write(1, pageSize, { state: value === 'all' ? null : value })
-                  }
-                />
-                <TaskNodeFilter
-                  hideLabel={!inDrawer}
-                  value={urlNode}
-                  name={tasks.page?.items.find((task) => task.node_id === urlNode)?.node_name}
-                  onValueChange={(value) => write(1, pageSize, { node: value || null })}
-                />
-                <Select
-                  label="按操作筛选"
-                  hideLabel={!inDrawer}
-                  value={urlOp || 'all'}
-                  options={operationOptions}
-                  onValueChange={(value) =>
-                    write(1, pageSize, { op: value === 'all' ? null : value })
-                  }
-                />
-                <Select
-                  label="按时间窗口筛选"
-                  hideLabel={!inDrawer}
-                  value={urlWindow}
-                  options={windowOptions}
-                  onValueChange={handleWindowChange}
-                />
-              </>
-            )}
-          </MobileFilters>
-        </div>
-        {!!tasks.page && tasks.stale && (
-          <p role="status" className="text-(length:--text-xs) text-text-secondary">
-            尚未同步最新状态
-          </p>
         )}
       </div>
       <TaskTable
@@ -248,20 +213,20 @@ export default function TasksPage() {
         loaded={!!tasks.page}
         state={urlState}
         hasFilter={hasAnyFilter}
-        onClearFilter={clearAllFilters}
+        onClearFilter={showAllTasks}
         onOpen={(id, element) => {
           trigger.current = element;
           setSelected(id);
         }}
       />
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {hasAnyFilter && (
-          <Button variant="secondary" disabled={tasks.loading} onClick={clearAllFilters}>
-            <Eye size={16} aria-hidden="true" />
-            查看全部任务
-          </Button>
-        )}
-        {!!tasks.page && (
+      {tasks.page && (
+        <div className="flex flex-wrap items-center justify-end gap-3">
+          {hasAnyFilter && tasks.page.items.length > 0 && (
+            <Button variant="secondary" disabled={tasks.loading} onClick={showAllTasks}>
+              <Eye size={16} aria-hidden="true" />
+              查看全部任务
+            </Button>
+          )}
           <Pagination
             label="任务分页"
             page={pageIndex}
@@ -271,8 +236,8 @@ export default function TasksPage() {
             onPageChange={(index) => write(index)}
             busy={tasks.loading || tasks.pageFailed}
           />
-        )}
-      </div>
+        </div>
+      )}
       <Drawer
         open={open}
         onOpenChange={(v) => {

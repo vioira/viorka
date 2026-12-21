@@ -28,8 +28,10 @@ func TestHistoryCleanup(t *testing.T) {
 		!logs.Policy.Enabled || logs.Policy.RetentionDays != 180 || logs.NextRun == nil || logs.NextRun.Hour() != 3 || logs.Policy.Kinds[0] != "system" {
 		t.Fatal(tasks, logs)
 	}
-	nowTime := *tasks.NextRun
-	cutoff := nowTime.AddDate(0, 0, -90)
+	// The database template may predate the hour in which the policy is
+	// saved. Always preview in an earlier slot to exercise that rollover.
+	previewTime := tasks.NextRun.Add(-time.Hour)
+	cutoff := previewTime.AddDate(0, 0, -tasks.Policy.RetentionDays)
 	exec := func(q string, args ...any) {
 		t.Helper()
 		if _, err := s.db.Exec(q, args...); err != nil {
@@ -50,7 +52,7 @@ func TestHistoryCleanup(t *testing.T) {
 	old := cutoff.Add(-time.Hour)
 	insert("inspect-a", "node.inspect", "succeeded", "", old)
 	insert("inspect-b", "node.inspect", "succeeded", "", old)
-	insert("inspect-boundary", "node.inspect", "succeeded", "", cutoff)
+	insert("inspect-preview-boundary", "node.inspect", "succeeded", "", cutoff)
 	insert("inspect-live", "node.inspect", "running", "", old)
 	insert("old-update", "agent.update", "failed", "update_failed", old)
 	insert("unknown-update", "agent.update", "failed", "update_result_unknown", old.Add(time.Minute))
@@ -65,7 +67,7 @@ func TestHistoryCleanup(t *testing.T) {
 			t.Fatalf("preview %+v, want %d/%d: %v", v, expired, eligible, err)
 		}
 	}
-	preview(settings.TaskHistory, p, nowTime, 4, 4)
+	preview(settings.TaskHistory, p, previewTime, 4, 4)
 	p.Kinds = []string{"node.inspect"}
 	p.States = []string{"succeeded"}
 	for _, c := range []struct {
@@ -73,7 +75,7 @@ func TestHistoryCleanup(t *testing.T) {
 		want  int64
 	}{{0, 2}, {1, 2}, {2, 1}, {3, 0}, {512, 0}} {
 		p.KeepCount = c.floor
-		preview(settings.TaskHistory, p, nowTime, 2, c.want)
+		preview(settings.TaskHistory, p, previewTime, 2, c.want)
 	}
 	count("SELECT count(*) FROM tasks", 9)
 	p.KeepCount = 2
@@ -84,12 +86,12 @@ func TestHistoryCleanup(t *testing.T) {
 	if _, err = s.SaveCleanupPolicy(ctx, "admin", settings.TaskHistory, p); !errors.Is(err, auth.ErrConflict) {
 		t.Fatal(err)
 	}
-	if err = s.cleanupBatch(ctx, settings.TaskHistory, tasks, nowTime); err != nil {
+	if err = s.cleanupBatch(ctx, settings.TaskHistory, tasks, *tasks.NextRun); err != nil {
 		t.Fatal(err)
 	}
 	count("SELECT count(*) FROM tasks", 9)
 	// Identical slots and stale revisions must not run twice.
-	nowTime = *saved.NextRun
+	nowTime := *saved.NextRun
 	var group sync.WaitGroup
 	for range 2 {
 		group.Go(func() {
@@ -112,9 +114,13 @@ func TestHistoryCleanup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The preview boundary has expired, but the execution boundary must survive.
+	insert("inspect-boundary", "node.inspect", "succeeded", "", saved.NextRun.AddDate(0, 0, -saved.Policy.RetentionDays))
+	preview(settings.TaskHistory, saved.Policy, *saved.NextRun, 4, 4)
 	if err = s.runDueCleanup(ctx, settings.TaskHistory, *saved.NextRun); err != nil {
 		t.Fatal(err)
 	}
+	count("SELECT count(*) FROM tasks WHERE id='inspect-preview-boundary'", 0)
 	count("SELECT count(*) FROM tasks WHERE id IN ('engine','inspect-boundary','inspect-live','latest-update','unknown-update')", 5)
 	count("SELECT count(*) FROM tasks", 5)
 
