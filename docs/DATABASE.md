@@ -81,6 +81,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0035_task_attempt_events.up.sql` | 在状态事务内记录每次尝试首次进入派发、接收、执行状态的时间。删除任务时级联清理 | `task_attempt_events`、`tasks` 上的 `task_attempt_transition` 触发器 |
 | `0036_singbox_admission.up.sql` | 协商在线保护能力、加密策略及确认版本、逐入口或授权的临时限制、撤销时的计费状态 | `nodes`、`singbox_admission`、`singbox_admission_blocks`、`singbox_grant_meters` |
 | `0037_public_daily_traffic.up.sql` | 公开页每日流量查询范围，已有发布和新库默认关闭。只允许 0、7、30、90、180、366 | `status_publication.daily_traffic_days` |
+| `0038_subscription_node_cleanup.up.sql` | 清除已删除节点遗留的服务关联，递增受影响的订阅版本并更新修改时间 | `subscriptions`、`subscription_service_links` |
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 
@@ -88,6 +89,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 
 - `subscriptions.user_id` 唯一定位接收人，`owner_id` 是负责维护订阅和导出节点的管理者。未开通个人订阅的成员没有订阅行。下载令牌的哈希和密文成对创建、轮换和清除。
 - `subscription_service_links.assigned_at` 记录服务关联建立的时间。轮换下载链接、编辑规则或调整顺序时，既有服务关联的计量基线继续有效。
+- 节点删除与解除该节点的全部订阅关联在同一事务中完成。每份受影响的订阅在事务内只递增一次版本。旧备份升级时清理节点已不存在的关联，当前版本的快照校验会拒绝此类残留。
 - `shared_user_services` 记录引擎内服务的共享身份模式。`shared_user_grants` 对用户、引擎与服务组合施加唯一约束，保存稳定授权 ID、递增的授权意图版本和节点最近确认的状态。独立的 `credential_version` 在创建凭据时从 1 开始，仅在凭据替换时推进。个人 UUID 用 `.engine-key` 加密，AAD 为 `engine-v1:shared-grant:<grant_id>`。
 - 共享服务的期望变更与 `shared_user_jobs` 和任务在事务中提交。领取任务时绑定目标引擎修订，结果按节点、引擎、授权、尝试次数及修订核对。恢复快照会隔离授权，手工轮换后由节点报告当前版本，再应用新的凭据。
 - `shared_recovery_scans` 保存恢复清单的引擎修订和分页游标。`shared_recovery_orphans` 记录节点上仍然有效或等待修复、且快照中没有的授权。`shared_recovery_jobs` 将逐项撤销和只读清单任务绑定到核对批次、版本及引擎修订。恢复备份时会丢弃上次核对的结果。

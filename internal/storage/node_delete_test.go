@@ -13,6 +13,7 @@ import (
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/subscription"
 )
 
 func deletionStore(t *testing.T) *Store {
@@ -134,16 +135,24 @@ func TestDeleteNodeRejectsActiveTasks(t *testing.T) {
 }
 
 func TestDeleteNodeAuditFailureRollsBack(t *testing.T) {
-	s := deletionStore(t)
+	ctx := t.Context()
+	s, edit := publishedSubscriptionFixture(t)
+	sub, _, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := s.db.Exec(`CREATE TRIGGER fail_delete_audit BEFORE INSERT ON audit_logs WHEN NEW.action='node.delete' BEGIN SELECT RAISE(ABORT,'test failure'); END`); err != nil {
 		t.Fatal(err)
 	}
-	ctx := context.Background()
-	if err := s.DeleteNode(ctx, "admin", "target"); err == nil {
-		t.Fatal("audit failure ignored")
+	if err := s.DeleteNode(ctx, "admin", "node"); err == nil || !strings.Contains(err.Error(), "test failure") {
+		t.Fatal("expected audit failure", err)
 	}
-	if _, err := s.Node(ctx, "target"); err != nil {
+	if _, err := s.Node(ctx, "node"); err != nil {
 		t.Fatal("failed transaction deleted node", err)
+	}
+	got, err := s.Subscription(ctx, "admin", sub.ID)
+	if err != nil || got.Version != sub.Version || len(got.Services) != 1 || got.Services[0].Status != "available" {
+		t.Fatal("failed transaction changed subscription", got, err)
 	}
 }
 
@@ -178,7 +187,11 @@ func TestRetireOfflineNodeWithSharedService(t *testing.T) {
 	ctx := t.Context()
 	f := publishedSharedDispatch(t)
 	s := f.store
-	sub, err := f.enroll(ctx, "alice")
+	alice, err := f.enroll(ctx, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bob, err := f.enroll(ctx, "bob")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,15 +211,17 @@ func TestRetireOfflineNodeWithSharedService(t *testing.T) {
 	if err = s.RetireOfflineNodes(ctx, "admin", []string{"node"}); !errors.Is(err, auth.ErrNotFound) {
 		t.Fatal("repeat retirement", err)
 	}
-	for _, table := range []string{"engines", "engine_operations", "engine_targets", "engine_port_reservations", "shared_user_grants", "shared_user_jobs", "config_revisions", "tasks"} {
+	for _, table := range []string{"engines", "engine_operations", "engine_targets", "engine_port_reservations", "shared_user_grants", "shared_user_jobs", "config_revisions", "tasks", "subscription_service_links"} {
 		var count int
 		if err = s.db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&count); err != nil || count != 0 {
 			t.Fatalf("%s still has %d rows: %v", table, count, err)
 		}
 	}
-	var invalidated bool
-	if err = s.db.QueryRowContext(ctx, `SELECT invalidated FROM subscription_service_links WHERE subscription_id=?`, sub).Scan(&invalidated); err != nil || !invalidated {
-		t.Fatal("shared subscription selection was not invalidated", err)
+	for _, id := range []string{alice, bob} {
+		sub, err := s.Subscription(ctx, "admin", id)
+		if err != nil || sub.Version != 2 || len(sub.Services) != 0 {
+			t.Fatal("expected an empty subscription for each shared user", sub, err)
+		}
 	}
 	var count int
 	if err = s.db.QueryRowContext(ctx, `SELECT count(*) FROM engine_recovery_metadata WHERE engine_id='xray'`).Scan(&count); err != nil || count != 1 {
@@ -253,12 +268,25 @@ func TestRetireOfflineNodeStateGuard(t *testing.T) {
 
 func TestRetireOfflineNodeRelayDependencies(t *testing.T) {
 	ctx := t.Context()
-	s, route, _ := relayFixture(t)
+	s, route, edit := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", route.ID, reviewRelay(route, "publish"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	replyRelay(t, s, task.ID, 1, "running")
+	route, err = s.RelayRoute(ctx, "admin", route.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	passPublicProbe(t, s, route)
+	edit.Services = []subscription.ServiceRef{
+		{NodeID: "other", EngineID: "realm", ServiceID: route.ID},
+		{NodeID: "node", EngineID: "sing", ServiceID: "two"},
+	}
+	sub, token, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err = s.ManagementDisconnected(ctx, "node"); err != nil {
 		t.Fatal(err)
 	}
@@ -267,6 +295,9 @@ func TestRetireOfflineNodeRelayDependencies(t *testing.T) {
 	}
 	if err = s.RetireOfflineNodes(ctx, "admin", []string{"node"}); !errors.Is(err, inventory.ErrNodeRelayLanding) {
 		t.Fatal("removed a landing used by another node", err)
+	}
+	if got, err := s.Subscription(ctx, "admin", sub.ID); err != nil || got.Version != sub.Version || len(got.Services) != 2 {
+		t.Fatal("blocked removal changed subscription", got, err)
 	}
 	if err = s.ManagementDisconnected(ctx, "other"); err != nil {
 		t.Fatal(err)
@@ -296,6 +327,14 @@ func TestRetireOfflineNodeRelayDependencies(t *testing.T) {
 	if e, err := s.Engine(ctx, "admin", "sing"); err != nil || e.Status != "running" {
 		t.Fatal("retiring entry affected the landing", err)
 	}
+	got, err := s.Subscription(ctx, "admin", sub.ID)
+	if err != nil || got.Version != sub.Version+1 || len(got.Services) != 1 || got.Services[0].ServiceRef != edit.Services[1] {
+		t.Fatal("expected only the other node's direct service", got, err)
+	}
+	result, err := s.FetchSubscription(ctx, token, "clash-verge", "")
+	if err != nil || !strings.Contains(string(result.Body), "node / two") || strings.Contains(string(result.Body), "relay.example") {
+		t.Fatal("original link did not export the remaining service", err)
+	}
 	if err = s.RetireOfflineNodes(ctx, "admin", []string{"node"}); err != nil {
 		t.Fatal("landing still blocked after removing entry", err)
 	}
@@ -305,6 +344,10 @@ func TestRetireOfflineNodesRelayCycle(t *testing.T) {
 	ctx := t.Context()
 	s := engineFixture(t)
 	group := []string{"node", "other"}
+	sub, _, err := createTestSub(ctx, s, "admin", subscription.Edit{Name: "relay", Port: 7890, RuleIDs: []string{"mihomo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// Each node runs a Realm entry that forwards to the other node's Xray.
 	if _, err := s.db.ExecContext(ctx, `
 		UPDATE nodes SET state='offline',agent_management_connected=0;
@@ -317,6 +360,10 @@ func TestRetireOfflineNodesRelayCycle(t *testing.T) {
 			SELECT r.id,e.node_id,'engine.apply',r.id,'succeeded','now','now' FROM relay_routes r JOIN engines e ON e.id=r.engine_id;
 		INSERT INTO relay_publications(route_id,revision,draft_version,path_json,task_id,operation,request_key)
 			SELECT id,1,1,draft_json,id,'publish',id FROM relay_routes`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO subscription_service_links(subscription_id,node_id,engine_id,service_id,position,assigned_at)
+		VALUES(?,'node','realm','forward',0,?), (?,'other','other-realm','reverse',1,?)`, sub.ID, now(), sub.ID, now()); err != nil {
 		t.Fatal(err)
 	}
 	checkGroup := func(nodes, publications, audits int) {
@@ -363,6 +410,9 @@ func TestRetireOfflineNodesRelayCycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkGroup(0, 0, 2)
+	if got, err := s.Subscription(ctx, "admin", sub.ID); err != nil || len(got.Services) != 0 || got.Version != sub.Version+1 {
+		t.Fatal("retiring both nodes must update the subscription once", got, err)
+	}
 	if _, err := s.Node(ctx, "outside"); err != nil {
 		t.Fatal("retirement affected an unselected node", err)
 	}

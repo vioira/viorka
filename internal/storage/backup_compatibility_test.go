@@ -42,12 +42,31 @@ func TestLegacyBackupUpgrade(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	const orphan = `INSERT INTO subscription_service_links(subscription_id,node_id,engine_id,service_id,position,invalidated,assigned_at)
+		VALUES('sub','deleted','engine','service',0,1,'now')`
+	if _, err = db.Exec(`INSERT INTO users(id,username,password_hash,role,created_at) VALUES
+		('admin','admin','hash','admin','now'),('member','member',NULL,'member','now');
+		INSERT INTO subscriptions(id,user_id,owner_id,name,mihomo_port,created_at,updated_at)
+		VALUES('sub','member','admin','sub',7890,'now','now');` + orphan); err != nil {
+		t.Fatal(err)
+	}
 	db.Close()
 	if err = ValidateBackupSnapshot(t.Context(), path); err != nil {
 		t.Fatal(err)
 	}
 	if err = ValidateSnapshot(t.Context(), path); err != nil {
 		t.Fatal(err)
+	}
+	db, err = snapshotDB(path, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec(orphan); err != nil {
+		t.Fatal(err)
+	}
+	if err = ValidateSnapshot(t.Context(), path); err == nil || !strings.Contains(err.Error(), "missing node") {
+		t.Fatal("current snapshot accepted a deleted node reference", err)
 	}
 }
 

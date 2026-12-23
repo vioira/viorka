@@ -209,6 +209,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"metric_list_scope", TestMetricListScopeAndCurrentDays},
 		{"node_assets", TestNodeAssetsPersistAndRestore},
 		{"node_assets_concurrency", TestConcurrentNodeBillingEdits},
+		{"subscription_node_deletion", TestSubscriptionNodeDeletionRemovesSelections},
+		{"subscription_node_cleanup_migration", TestSubscriptionNodeCleanupMigration},
 		{"retire_offline_shared_service", TestRetireOfflineNodeWithSharedService},
 		{"retire_offline_relay_dependencies", TestRetireOfflineNodeRelayDependencies},
 		{"retire_offline_relay_cycle", TestRetireOfflineNodesRelayCycle},

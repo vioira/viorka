@@ -19,7 +19,7 @@ export function NodeRemovalNotice({
     <div className="space-y-2 text-(length:--text-xs) text-text-secondary">
       <p>
         面板将移除节点和托管服务，删除注册令牌、Agent
-        凭据、端口映射、任务及监控历史。相关订阅不再分发这些服务。审计记录保留，远端服务不会停止。
+        凭据、端口映射、任务及监控历史。相关服务和中转入口也将从订阅中移除。审计记录保留，远端服务不会停止。
       </p>
       {stale ? (
         <p>节点状态已变化，请关闭弹窗并核对连接状态。</p>

@@ -202,6 +202,14 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if !validPersonalIndex {
 		return errors.New("invalid personal subscription ownership in snapshot")
 	}
+	var missingSubscriptionNode bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_service_links l
+		WHERE NOT EXISTS(SELECT 1 FROM nodes n WHERE n.id=l.node_id))`).Scan(&missingSubscriptionNode); e != nil {
+		return fmt.Errorf("validate subscription nodes: %w", e)
+	}
+	if missingSubscriptionNode {
+		return errors.New("subscription references a missing node in snapshot")
+	}
 	var validFetchCoverage bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_fetch_coverage WHERE id=1 AND complete_since>=0)`).Scan(&validFetchCoverage); e != nil {
 		return fmt.Errorf("validate snapshot subscription fetch coverage: %w", e)

@@ -346,7 +346,9 @@ func (s *Store) deleteNodes(ctx context.Context, actor string, ids []string, ret
 	}
 	defer tx.Rollback()
 	// Serialize the state and dependency checks with reconnects and task creation.
-	for _, id := range ids {
+	nodeArgs := make([]any, len(ids))
+	for i, id := range ids {
+		nodeArgs[i] = id
 		var state string
 		var connected bool
 		err = tx.QueryRowContext(ctx, `UPDATE nodes SET state=state WHERE id=? RETURNING state,agent_management_connected`, id).Scan(&state, &connected)
@@ -364,10 +366,13 @@ func (s *Store) deleteNodes(ctx context.Context, actor string, ids []string, ret
 		if err = activeAdmin(ctx, tx, actor); err != nil {
 			return err
 		}
-		if err = detachRetiredRelays(ctx, tx, ids); err != nil {
+		if err = detachRetiredRelays(ctx, tx, nodeArgs); err != nil {
 			return err
 		}
 	} else if err = checkNodeDependencies(ctx, tx, ids[0]); err != nil {
+		return err
+	}
+	if err = removeNodeSubscriptionLinks(ctx, tx, nodeArgs); err != nil {
 		return err
 	}
 
@@ -380,9 +385,7 @@ func (s *Store) deleteNodes(ctx context.Context, actor string, ids []string, ret
 		}
 		alertChanged = alertChanged || changed
 		changes = append(changes, realtime.Change{Kind: "nodes", NodeID: id, AgentSessionChanged: true})
-		if retireOffline {
-			changes = append(changes, realtime.Change{Kind: "engines", NodeID: id})
-		}
+		changes = append(changes, realtime.Change{Kind: "engines", NodeID: id})
 	}
 	if retireOffline {
 		changes = append(changes, certChanged(""))
@@ -393,12 +396,20 @@ func (s *Store) deleteNodes(ctx context.Context, actor string, ids []string, ret
 	return s.commitChanges(tx, changes...)
 }
 
-func detachRetiredRelays(ctx context.Context, tx *sql.Tx, ids []string) error {
-	args := make([]any, len(ids))
-	for i, id := range ids {
-		args[i] = id
+func removeNodeSubscriptionLinks(ctx context.Context, tx *sql.Tx, nodeArgs []any) error {
+	// Advance each affected subscription once, even when several of its
+	// services or relay entries are removed together. Keep other assignments intact.
+	where := ` WHERE node_id IN (` + placeholders(len(nodeArgs)) + `)`
+	if _, err := tx.ExecContext(ctx, `UPDATE subscriptions SET version=version+1,updated_at=?
+		WHERE id IN (SELECT subscription_id FROM subscription_service_links`+where+`)`, append([]any{now()}, nodeArgs...)...); err != nil {
+		return err
 	}
-	engines := `SELECT id FROM engines WHERE node_id IN (` + placeholders(len(ids)) + `)`
+	_, err := tx.ExecContext(ctx, `DELETE FROM subscription_service_links`+where, nodeArgs...)
+	return err
+}
+
+func detachRetiredRelays(ctx context.Context, tx *sql.Tx, args []any) error {
+	engines := `SELECT id FROM engines WHERE node_id IN (` + placeholders(len(args)) + `)`
 	// Remove only the selected entries' publications before deleting their tasks.
 	// An outside entry's draft, target or last working path blocks the whole group.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM relay_routes WHERE engine_id IN (`+engines+`)`, args...); err != nil {
@@ -420,9 +431,6 @@ func (s *Store) deleteNodeRecords(ctx context.Context, tx *sql.Tx, actor, id str
 	}
 	// Remove operation references before the node cascades its managed engines.
 	if _, err := tx.ExecContext(ctx, `DELETE FROM engine_operations WHERE engine_id IN (SELECT id FROM engines WHERE node_id=?)`, id); err != nil {
-		return false, err
-	}
-	if _, err := tx.ExecContext(ctx, `UPDATE subscription_service_links SET invalidated=1 WHERE node_id=?`, id); err != nil {
 		return false, err
 	}
 	if _, err := tx.ExecContext(ctx, `UPDATE status_publication SET revision=revision+1 WHERE id=1 AND EXISTS(SELECT 1 FROM status_nodes WHERE node_id=?)`, id); err != nil {

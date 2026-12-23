@@ -12,6 +12,7 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
+	"github.com/vioira/viorka/migrations"
 )
 
 func publishedSubscriptionFixture(t *testing.T) (*Store, subscription.Edit) {
@@ -380,22 +381,91 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 	}
 }
 
-func TestSubscriptionNodeDeletionPermanentlyInvalidatesSelections(t *testing.T) {
-	ctx := context.Background()
+func TestSubscriptionNodeDeletionRemovesSelections(t *testing.T) {
+	ctx := t.Context()
 	s, edit := publishedSubscriptionFixture(t)
+	edit.Services = append(edit.Services, subscription.ServiceRef{NodeID: "node", EngineID: "sing", ServiceID: "two"})
 	item, token, err := createTestSub(ctx, s, "admin", edit)
 	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err = s.DeleteNode(ctx, "admin", "node"); err != nil {
 		t.Fatal(err)
 	}
-	var invalidated bool
-	if err = s.db.QueryRow(`SELECT invalidated FROM subscription_service_links WHERE subscription_id=?`, item.ID).Scan(&invalidated); err != nil || !invalidated {
-		t.Fatalf("node deletion did not tombstone selection: %v", err)
+	detail, err := s.MemberDetail(ctx, "admin", item.UserID)
+	if err != nil || detail.Subscription == nil || detail.Subscription.Version != item.Version+1 || len(detail.Subscription.Services) != 0 {
+		t.Fatalf("deleted services still in subscription or version not advanced once: %+v %v", detail.Subscription, err)
+	}
+	portal, err := s.MemberPortal(ctx, token)
+	if err != nil || portal.Subscription == nil || len(portal.Subscription.Services) != 0 {
+		t.Fatalf("portal after node deletion: %+v %v", portal.Subscription, err)
+	}
+	page, err := s.Members(ctx, "admin", subscription.MemberListQuery{Limit: 10})
+	if err != nil || len(page.Items) != 1 || page.Items[0].ServiceTotal != 0 || page.Items[0].ServiceAttention != 0 {
+		t.Fatalf("deleted services counted in member list: %+v %v", page.Items, err)
+	}
+	edit.Version = item.Version
+	if _, err = s.UpdateMemberSubscription(ctx, "admin", item.UserID, edit); !errors.Is(err, subscription.ErrConflict) {
+		t.Fatalf("stale edit after node deletion: %v", err)
 	}
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); !errors.Is(err, subscription.ErrNoServices) {
 		t.Fatalf("deleted node still exported: %v", err)
+	}
+}
+
+func TestSubscriptionNodeCleanupMigration(t *testing.T) {
+	ctx := t.Context()
+	s, edit := publishedSubscriptionFixture(t)
+	item, token, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit.Services[0].ServiceID = "two"
+	unaffected, _, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A previous node deletion left two selections. A separate service on
+	// an existing node was removed and must still allow explicit re-selection.
+	const assigned = "2026-01-01T00:00:00.000000000Z"
+	if _, err = s.db.ExecContext(ctx, `UPDATE subscription_service_links SET assigned_at=? WHERE subscription_id=?`, assigned, item.ID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.db.ExecContext(ctx, `INSERT INTO subscription_service_links(subscription_id,node_id,engine_id,service_id,position,invalidated,assigned_at) VALUES
+		(?,'gone','old','one',1,1,?), (?,'gone','old','two',2,1,?), (?,'other','removed','three',3,1,?)`,
+		item.ID, assigned, item.ID, assigned, item.ID, assigned); err != nil {
+		t.Fatal(err)
+	}
+	files, prefix := migrations.Files, ""
+	if s.postgres {
+		files, prefix = migrations.PostgresFiles, "postgres/"
+	}
+	cleanup, err := files.ReadFile(prefix + "0038_subscription_node_cleanup.up.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err = s.db.ExecContext(ctx, string(cleanup)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := s.Subscription(ctx, "admin", item.ID)
+	if err != nil || got.Version != item.Version+1 || len(got.Services) != 2 ||
+		got.Services[0].Status != "available" || got.Services[1].NodeID != "other" || got.Services[1].Status != "invalid" {
+		t.Fatal("incorrect migrated selections", got, err)
+	}
+	var baseline string
+	if err = s.db.QueryRowContext(ctx, `SELECT assigned_at FROM subscription_service_links WHERE subscription_id=? AND node_id='node'`, item.ID).Scan(&baseline); err != nil || baseline != assigned {
+		t.Fatal("surviving assignment changed", baseline, err)
+	}
+	if other, err := s.Subscription(ctx, "admin", unaffected.ID); err != nil || !reflect.DeepEqual(other, unaffected) {
+		t.Fatal("unrelated subscription changed", other, err)
+	}
+	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); err != nil {
+		t.Fatal("migration broke the existing download link", err)
 	}
 }
 
