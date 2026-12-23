@@ -21,6 +21,7 @@ import { CountryFlag } from '@/components/country-flag';
 import { NodeOSIcon } from '@/components/node-os-icon';
 import { TCPProbeRow } from '@/components/tcp-probe-row';
 import { MB } from '@/utils/byte-units';
+import { rentalPrice } from '@/utils/node-assets';
 import { interpolatedUsageColor } from '@/utils/usage-tone';
 import {
   bytes,
@@ -477,15 +478,12 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
           ) : (
             showBilling && (
               <Badge
-                tone={n.price == null ? 'neutral' : 'success'}
+                tone="success"
                 outline
                 icon={<CircleDollarSign aria-hidden />}
+                className="max-w-full"
               >
-                {n.price == null
-                  ? '价格未登记'
-                  : Number(n.price) === 0
-                    ? '免费'
-                    : `${n.price} ${n.currency} / ${n.months === 1 ? '月' : `${n.months} 个月`}`}
+                <span className="whitespace-normal wrap-anywhere">{rentalPrice(n)}</span>
               </Badge>
             )
           )}

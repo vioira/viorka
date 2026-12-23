@@ -1,11 +1,47 @@
 import { billingPeriods, type NodeBilling } from '@/api/node-billing';
 import type { NodeRecord } from '@/api/nodes';
 
+const currencySymbols: Readonly<Record<string, string>> = {
+  CNY: '¥',
+  USD: '$',
+  EUR: '€',
+  JPY: 'JP¥',
+};
+const periodUnits: Readonly<Record<number, string>> = billingPeriods;
+
+export function rentalAmount(price: string | number, currency: string) {
+  // Keep the original decimal string exact. Only calculated amounts need rounding.
+  const amount =
+    typeof price === 'number'
+      ? price.toLocaleString('zh-CN', { maximumFractionDigits: currency === 'JPY' ? 0 : 2 })
+      : price.includes('.')
+        ? price.replace(/\.?0+$/, '')
+        : price;
+  return `${currencySymbols[currency] ?? currency}${amount}`;
+}
+
+export function rentalPrice({
+  price,
+  currency,
+  months,
+}: {
+  price: string | number | null;
+  currency: string;
+  months: number | null;
+}) {
+  if (price == null || Number(price) === 0) return '免费';
+  const amount = rentalAmount(price, currency);
+  if (!months) return amount;
+  return `${amount} / ${periodUnits[months] ?? `${months} 个月`}`;
+}
+
 export function nodeCost(billing?: NodeBilling) {
   if (!billing) return '尚未读取';
-  if (billing.price && Number(billing.price) === 0) return '免费';
-  if (!billing.price || !billing.currency || !billing.period_months) return '价格未登记';
-  return `${billing.price} ${billing.currency} / ${billingPeriods[billing.period_months]}`;
+  return rentalPrice({
+    price: billing.price ?? null,
+    currency: billing.currency ?? '',
+    months: billing.period_months ?? null,
+  });
 }
 
 export function nodeUptime(node: NodeRecord | null, now: number) {

@@ -4,6 +4,7 @@ import type { OverviewThroughput, OverviewTraffic } from '@/api/overview';
 import { Badge } from '@/components/arc/badge/badge';
 import { LineChart } from '@/components/arc/line-chart/line-chart';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar } from '@/components/usage/UsageBar';
@@ -169,12 +170,7 @@ export function TrafficPanel({
                       <span className="w-4 text-center text-(length:--text-xs) font-medium text-text-muted tabular-nums">
                         {index + 1}
                       </span>
-                      {node.country_code ? (
-                        <span
-                          className={`fi fi-${node.country_code.toLowerCase()} shrink-0`}
-                          aria-hidden="true"
-                        />
-                      ) : null}
+                      <CountryFlag code={node.country_code} standalone />
                       <span className="truncate text-(length:--text-sm) font-medium">
                         {node.name}
                       </span>

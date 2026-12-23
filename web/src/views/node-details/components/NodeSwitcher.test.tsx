@@ -61,6 +61,23 @@ describe('NodeSwitcher helpers', () => {
 });
 
 describe('NodeSwitcher rendering', () => {
+  it('shows the full region in the trigger and matches either region code', () => {
+    const node = makeNode({ location: { country_code: 'HK', subdivision: '香港', city: '' } });
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ToastStackProvider>
+          <NodeSwitcher node={node} missing={false} />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('title="中国香港"');
+    expect(html).toContain('>中国香港</span>');
+    expect(html).toMatch(/aria-label="切换节点，当前[^"]+，中国香港"/);
+    for (const query of ['香港', '中国香港', 'HK', 'cnhk']) {
+      expect(filterSwitcherNodes([node], query)).toEqual([node]);
+    }
+  });
+
   it('renders unified listbox options and highlights the pending target distinctly', () => {
     const xn = makeNode({ id: 'n-1', name: 'xn', state: 'online' });
     const niu = makeNode({

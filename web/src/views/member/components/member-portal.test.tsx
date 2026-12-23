@@ -182,6 +182,24 @@ describe('member portal redesigned components', () => {
     expect(html).toContain('全部地区');
   });
 
+  it('uses the same region names for directory filters and standalone flags', () => {
+    const portal = makePortal();
+    if (!portal.subscription) throw new Error('missing subscription');
+    const [first, second] = portal.subscription.services;
+    first.node_country_code = 'TW';
+    second.node_country_code = 'HK';
+    const html = renderToStaticMarkup(
+      <ToastStackProvider>
+        <ServiceDirectoryCard data={portal} token={'a'.repeat(64)} selectedFormat="auto" />
+      </ToastStackProvider>,
+    );
+    for (const name of ['中国台湾', '中国香港']) {
+      expect(html).toContain(`>${name}</span>`);
+      expect(html).toContain(`alt="${name}"`);
+      expect(html).toContain(`title="${name}"`);
+    }
+  });
+
   it('shows the failed transport check for a selected Realm route without offering credentials', () => {
     const portal = makePortal();
     if (!portal.subscription) throw new Error('missing subscription');

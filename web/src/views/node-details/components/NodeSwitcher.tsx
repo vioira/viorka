@@ -10,6 +10,7 @@ import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
+import { formatRegionCode } from '@/utils/ip-region';
 
 function stateDotClass(state?: string): string {
   if (state === 'online') return 'bg-success';
@@ -42,7 +43,7 @@ export function filterSwitcherNodes(items: NodeRecord[], query: string): NodeRec
       item.id.toLowerCase().includes(keyword) ||
       nodeKind(item.kind).toLowerCase().includes(keyword) ||
       region.toLowerCase().includes(keyword) ||
-      (item.location?.country_code ?? '').toLowerCase().includes(keyword) ||
+      formatRegionCode(item.location?.country_code).toLowerCase().includes(keyword) ||
       (item.domain ?? '').toLowerCase().includes(keyword) ||
       categories.toLowerCase().includes(keyword)
     );
@@ -460,7 +461,7 @@ export default function NodeSwitcher({
               </span>
               {region && (
                 <span
-                  className="hidden min-w-0 shrink items-center text-(length:--text-xs) text-text-secondary sm:inline-flex"
+                  className="hidden min-w-0 max-w-1/2 shrink-0 items-center text-(length:--text-xs) text-text-secondary sm:inline-flex"
                   title={region}
                 >
                   <CountryFlag code={node?.location?.country_code} className="mr-1 shrink-0" />

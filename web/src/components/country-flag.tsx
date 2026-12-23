@@ -1,3 +1,5 @@
+import { formatIPRegion } from '@/utils/ip-region';
+
 const flags = import.meta.glob<string>('/node_modules/flag-icons/flags/4x3/??.svg', {
   eager: true,
   import: 'default',
@@ -16,6 +18,7 @@ export function CountryFlag({
   const country = code.trim().toLowerCase();
   const src =
     /^[a-z]{2}$/.test(country) && flags[`/node_modules/flag-icons/flags/4x3/${country}.svg`];
+  const name = standalone ? formatIPRegion(country) : undefined;
   return src ? (
     <img
       width={20}
@@ -23,7 +26,8 @@ export function CountryFlag({
       src={src}
       loading="lazy"
       decoding="async"
-      alt={standalone ? country.toUpperCase() : ''}
+      alt={name ?? ''}
+      title={name}
       className={`inline-block shrink-0 align-middle ${className}`}
     />
   ) : null;

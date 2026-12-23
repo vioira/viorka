@@ -35,6 +35,17 @@ function makeNode(overrides: Partial<NodeRecord> = {}): NodeRecord {
 }
 
 describe('status-publication helpers', () => {
+  it('finds the same region in the node pool and published list', () => {
+    const node = makeNode({
+      name: 'edge',
+      location: { country_code: 'MO', subdivision: '', city: 'Macau' },
+    });
+    for (const query of ['中国澳门', '澳门', 'MO', 'cnmo']) {
+      expect(matchesPoolFilter(node, query, 'all', new Set())).toBe(true);
+      expect(matchesDraftSearch({ id: node.id, alias: '边缘' }, node, query)).toBe(true);
+    }
+  });
+
   it('validates aliases matching backend statusName rules', () => {
     expect(validateAlias('Tokyo Edge')).toBe('');
     expect(validateAlias('')).toBe('请输入公开别名');

@@ -306,7 +306,7 @@ function NodeIdentity({
   return (
     <div className="min-w-0 flex-1 space-y-1">
       <div className="flex flex-wrap items-center gap-1.5">
-        <CountryFlag code={node?.location?.country_code} />
+        <CountryFlag code={node?.location?.country_code} standalone />
         <NodeOSIcon os={node?.inventory?.os_name || node?.os || ''} />
         <span
           className="min-w-0 truncate font-medium text-foreground"

@@ -1,6 +1,7 @@
 import { nodeKind, nodeRegion } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
 import type { ListedNode } from '@/hooks/use-nodes';
+import { formatIPRegion, formatRegionCode } from '@/utils/ip-region';
 
 export type NodeViewMode = 'cards' | 'grouped' | 'table';
 export type NodeSortKey =
@@ -286,6 +287,7 @@ export function matchesNodeFilters(
       node.name,
       nodeKind(node.kind),
       nodeRegion(node.location),
+      formatRegionCode(node.location?.country_code),
       node.inventory?.os_name || node.os,
       node.inventory?.public_ipv4 || '',
       node.inventory?.public_ipv6 || '',
@@ -318,8 +320,6 @@ const ENGINE_DISPLAY: Record<string, string> = {
   xray: 'Xray',
   realm: 'Realm',
 };
-
-const regionDisplay = new Intl.DisplayNames(['zh-CN'], { type: 'region' });
 
 export function countNodeFacets(
   nodes: ListedNode[],
@@ -394,7 +394,7 @@ export function countNodeFacets(
   counts.countries = [...countryMap.entries()]
     .map(([code, count]) => ({
       code,
-      label: regionDisplay.of(code) ?? code,
+      label: formatIPRegion(code),
       count,
     }))
     .sort((a, b) => b.count - a.count || a.label.localeCompare(b.label, 'zh-CN'));

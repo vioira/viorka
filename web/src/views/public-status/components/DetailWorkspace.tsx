@@ -7,10 +7,12 @@ import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popove
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import { qualityNotes } from '@/components/daily-traffic/days';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
+import { rentalAmount, rentalPrice } from '@/utils/node-assets';
 import {
   bytes,
   exactBytes,
-  monthlyCNY,
+  formatCNY,
+  periodPriceCNY,
   periodUsage,
   renew,
   rentalPeriodProgress,
@@ -48,10 +50,6 @@ const trafficQualityLabels: Record<string, string> = {
   persist_failed: '本地保存失败',
   unknown: '未知',
 };
-
-function formatCurrency(amount: number, currency: string) {
-  return amount.toLocaleString('zh-CN', { style: 'currency', currency });
-}
 
 export function hasUsageMeter(fast: StatusNode['fast'], now: number) {
   return fast?.quota != null && periodUsage(fast, now) !== null;
@@ -99,22 +97,14 @@ export default function DetailWorkspace({
   const remainingDays =
     node.expires && now > 0 ? Math.ceil((Date.parse(node.expires) - now) / 86400000) : null;
   const remainingCNY = rentalValue(node, rates, now);
-  const monthlyEstimate = monthlyCNY(node, rates);
+  const periodCNY = periodPriceCNY(node, rates);
   const periodProgress = rentalPeriodProgress(node.expires, node.months, now);
-  const canToggleCNY =
-    node.currency !== 'CNY' &&
-    node.price != null &&
-    Number(node.price) > 0 &&
-    monthlyEstimate !== null;
+  const canToggleCNY = node.currency !== 'CNY' && periodCNY !== null && periodCNY > 0;
   const showCNY = canToggleCNY && currencyMode === 'cny';
-  const fxDate =
-    node.currency !== 'CNY'
-      ? (rates.quotes?.[node.currency]?.date ?? rates.quotes?.CNY?.date ?? rates.day)
-      : '';
-
-  const periodTotalNative = node.price != null ? Number(node.price) : null;
-  const periodTotalCNY =
-    monthlyEstimate !== null && node.months ? monthlyEstimate * node.months : null;
+  const fxDate = canToggleCNY
+    ? (rates.quotes?.[node.currency]?.date ?? rates.quotes?.CNY?.date ?? rates.day)
+    : '';
+  const period = showCNY ? { price: periodCNY, currency: 'CNY', months: node.months } : node;
 
   return (
     <section
@@ -296,24 +286,16 @@ export default function DetailWorkspace({
               <div className="min-w-0 space-y-1">
                 <span className="text-(length:--text-xs) text-text-secondary">周期资费</span>
                 <p className="text-(length:--text-xl) font-medium text-foreground wrap-anywhere">
-                  {node.price == null
-                    ? '价格未登记'
-                    : Number(node.price) === 0
-                      ? '免费'
-                      : showCNY && periodTotalCNY !== null
-                        ? `${formatCurrency(periodTotalCNY, 'CNY')} / ${node.months === 1 ? '月' : `${node.months} 个月`}`
-                        : `${formatCurrency(periodTotalNative ?? 0, node.currency || 'CNY')} / ${node.months === 1 ? '月' : `${node.months} 个月`}`}
+                  {rentalPrice(period)}
                 </p>
               </div>
-              {monthlyEstimate !== null && (
-                <div className="text-right">
+              {Number(period.price) > 0 && period.months && (
+                <div className="min-w-0 text-right wrap-anywhere">
                   <span className="block text-(length:--text-xs) text-text-secondary">
                     折合月付参考
                   </span>
                   <span className="text-(length:--text-sm) font-medium text-foreground">
-                    {showCNY || node.currency === 'CNY'
-                      ? `${formatCurrency(monthlyEstimate, 'CNY')} / 月`
-                      : `${formatCurrency((periodTotalNative ?? 0) / (node.months ?? 1), node.currency)} / 月`}
+                    {rentalAmount(Number(period.price) / period.months, period.currency)} / 月
                   </span>
                 </div>
               )}
@@ -351,10 +333,8 @@ export default function DetailWorkspace({
 
             <p className="text-(length:--text-xs) text-text-secondary">
               {remainingCNY !== null
-                ? `剩余租期估值 ${formatCurrency(remainingCNY, 'CNY')}${fxDate ? `（汇率 ${fxDate}）` : ''}`
-                : node.price == null && !node.expires
-                  ? '未登记周期资费与到期时间，当前不计入公开资产估值。'
-                  : '当前缺少完整估值参数，未折算剩余租期金额。'}
+                ? `剩余租期估值 ${formatCNY(remainingCNY)}${fxDate ? `（汇率 ${fxDate}）` : ''}`
+                : '当前缺少完整估值参数，未折算剩余租期金额。'}
             </p>
           </div>
         )}

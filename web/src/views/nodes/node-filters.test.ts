@@ -86,6 +86,25 @@ const nodes: ListedNode[] = [
 ];
 
 describe('node filters', () => {
+  it.each([
+    ['HK', '中国香港'],
+    ['TW', '中国台湾'],
+    ['MO', '中国澳门'],
+  ])('uses the full label for %s and keeps the original filter key', (code, label) => {
+    const node = {
+      ...nodes[0],
+      name: 'edge',
+      location: { country_code: code, subdivision: '', city: '' },
+    };
+    expect(countNodeFacets([node], [], now).countries).toEqual([{ code, label, count: 1 }]);
+    for (const query of [label, code, `cn${code}`]) {
+      expect(matchesNodeFilters(node, { ...defaultNodeFilters, query, country: code }, now)).toBe(
+        true,
+      );
+    }
+    expect(matchesNodeFilters(node, { ...defaultNodeFilters, country: 'CN' }, now)).toBe(false);
+  });
+
   it('round-trips non-default filter parameters in URLSearchParams', () => {
     const state = {
       ...defaultNodeFilters,

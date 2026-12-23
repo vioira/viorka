@@ -1,5 +1,6 @@
 import { type NodeRecord, nodeRegion } from '@/api/nodes';
 import type { Category, Publication, PublishedNode } from '@/api/public-status';
+import { formatRegionCode } from '@/utils/ip-region';
 
 export const MAX_PUBLISHED_NODES = 128;
 export const MAX_ALIAS_LENGTH = 96;
@@ -254,7 +255,7 @@ export function matchesPoolFilter(
     node.name,
     node.id,
     nodeRegion(node.location),
-    node.location?.country_code ?? '',
+    formatRegionCode(node.location?.country_code),
     ...(node.categories ?? []).map((c) => c.name),
   ];
   return fields.some((value) => value.toLocaleLowerCase().includes(q));
@@ -272,6 +273,7 @@ export function matchesDraftSearch(
     entry.id,
     node?.name ?? '',
     nodeRegion(node?.location),
+    formatRegionCode(node?.location?.country_code),
     ...(node?.categories ?? []).map((c) => c.name),
   ];
   return fields.some((value) => value.toLocaleLowerCase().includes(q));

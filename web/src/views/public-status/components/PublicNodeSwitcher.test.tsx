@@ -54,6 +54,12 @@ describe('PublicNodeSwitcher helpers', () => {
     expect(resolveInitialPublicNodeIndex(nodes, 'missing')).toBe(0);
     expect(resolveInitialPublicNodeIndex([], 'n-2')).toBe(-1);
   });
+  it('matches both original and displayed region codes', () => {
+    const hk = makePublicNode({ country: 'HK', city: '' });
+    for (const query of ['HK', 'cnhk', '中国香港']) {
+      expect(filterPublicNodes([hk], query, false)).toEqual([hk]);
+    }
+  });
 });
 
 describe('PublicNodeSwitcher rendering', () => {

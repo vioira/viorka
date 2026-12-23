@@ -29,6 +29,7 @@ import {
   resourceGrid,
   summaryActionButton,
   summaryGrid,
+  summaryValue,
 } from './components/overview-layout';
 import PublicDailyTraffic, { PublicDailyTrafficDays } from './components/PublicDailyTraffic';
 import { PublicNodeSwitcherMenu } from './components/PublicNodeSwitcher';
@@ -460,9 +461,101 @@ describe('公开节点状态详情与 8 图表复用', () => {
         />
       </MemoryRouter>,
     );
-    expect(unregisteredHtml).toContain('价格未登记');
-    expect(unregisteredHtml).toContain('未登记周期资费与到期时间');
+    expect(unregisteredHtml).toContain('免费');
+    expect(unregisteredHtml).toContain('剩余租期估值 ¥0.00');
+    expect(unregisteredHtml).not.toMatch(/汇率|切换显示币种|折合月付参考|未登记周期资费/);
     expect(unregisteredHtml).toContain('♾️');
+  });
+
+  it.each([
+    ['99.99', '¥99.99', '入门'],
+    ['100', '¥100.00', '标准'],
+    ['1000', '¥1,000.00', '顶级'],
+    ['10000', '¥10,000.00', '富佬'],
+  ])('剩余租期估值 %s 元与未配置价格的节点合计后分档', (price, amount, grade) => {
+    const nodes = [
+      { ...node, price, currency: 'CNY', months: 12, expires: '2027-11-25T12:00:00Z' },
+      { ...node, id: 'n2', price: null, currency: '', months: null, expires: null },
+    ];
+    const page = { at: new Date(now).toISOString(), live: true, rates, nodes };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <StatusOverview page={page} now={now} />
+      </MemoryRouter>,
+    );
+    const summary = html.split('</article>').find((part) => part.includes('资产概览'));
+    expect(summary).toContain(summaryValue);
+    expect(summary).toContain(amount);
+    expect(summary).toContain(grade);
+    expect(html).toContain(`¥${price} / 年`);
+    expect(html).toContain('免费');
+    expect(html).not.toMatch(/未计入|部分节点估值|12\s*个月|价格未登记/);
+  });
+
+  it('区分全部免费、估值缺失和未公开费用', () => {
+    const free = { ...node, price: null, currency: '', months: null, expires: null };
+    const paid = { ...node, id: 'n2', price: '120', months: 12 };
+    const render = (nodes: StatusNode[], showBilling = true) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <StatusOverview
+            page={{
+              at: new Date(now).toISOString(),
+              live: true,
+              rates: { day: '', quotes: null },
+              nodes,
+              show_billing: showBilling,
+            }}
+            now={now}
+          />
+        </MemoryRouter>,
+      );
+    const allFree = render([free]);
+    expect(allFree).toContain('¥0.00');
+    expect(allFree).toContain('入门');
+    expect(allFree).not.toMatch(/未计入|部分节点估值|汇率日期/);
+    const unknown = render([paid]);
+    expect(unknown).toContain('暂无法估值');
+    expect(unknown).toContain('$120 / 年');
+    expect(unknown).not.toMatch(/入门|免费|¥0.00/);
+    expect(render([free, paid])).toContain('部分节点估值');
+    expect(render([free, paid], false)).not.toMatch(/资产概览|免费|\$120|续费提醒/);
+  });
+
+  it('混合币种按折算后的合计分档，仅显示实际使用的汇率日期', () => {
+    const expires = '2027-11-25T12:00:00Z';
+    const nodes = [
+      { ...node, price: '120', months: 12, expires },
+      { ...node, id: 'n2', price: '136', currency: 'CNY', months: 12, expires },
+      { ...node, id: 'n3', price: '0', currency: 'EUR', months: 12, expires },
+    ];
+    const page = {
+      at: new Date(now).toISOString(),
+      live: true,
+      rates: { ...rates, quotes: { ...rates.quotes, EUR: { date: '2026-11-24', rate: 0.85 } } },
+      nodes,
+    };
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <StatusOverview page={page} now={now} />
+      </MemoryRouter>,
+    );
+    const summary = html.split('</article>').find((part) => part.includes('资产概览'));
+    expect(summary).toContain('¥1,000.00');
+    expect(summary).toContain('顶级');
+    expect(summary).toContain('2026-11-25');
+    expect(summary).not.toContain('2026-11-24');
+  });
+
+  it('节点详情使用符号和年、月单位', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <DetailWorkspace node={{ ...node, price: '120', months: 12 }} rates={rates} now={now} />
+      </MemoryRouter>,
+    );
+    expect(html).toContain('$120 / 年');
+    expect(html).toContain('$10 / 月');
+    expect(html).not.toMatch(/12\s*个月|US\$/);
   });
 
   it.each([
@@ -506,7 +599,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(pending).toContain('href="/status/n1"');
     expect(pending).toContain('等待同步');
     expect(pending).not.toContain('aria-label="续费提醒');
-    expect(pending).not.toMatch(/10 USD|剩余 25 天|永不过期|价格未登记|¥/);
+    expect(pending).not.toMatch(/\$10|剩余 25 天|永不过期|免费|入门|¥/);
     const confirmed = render(false);
     expect(confirmed).toContain('aria-label="续费提醒（0）"');
     const triggers = confirmed.match(/<button[^>]*aria-label="(?:分级依据|续费提醒[^"]*)"[^>]*>/g);
@@ -516,7 +609,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     if (url === '/') {
       expect(pending).toContain('>快照<');
       expect(confirmed).toContain('>实时<');
-      expect(confirmed).toContain('10 USD');
+      expect(confirmed).toContain('$10 / 月');
     }
   });
 
@@ -546,6 +639,32 @@ describe('公开节点状态详情与 8 图表复用', () => {
       nodes: { d: { online: true }, a: { online: false } },
     });
     expect(cardOrder(updated)).toEqual(['d', 'c', 'b', 'a']);
+  });
+
+  it.each([
+    ['/?country=TW', 'TW'],
+    ['/?view=table&country=HK', 'HK'],
+    ['/?q=cnmo', 'MO'],
+    ['/?q=中国台湾', 'TW'],
+  ])('公开地区显示新代码，按原地区参数或显示名称搜索 %s', (url, expected) => {
+    const nodes = ['TW', 'HK', 'MO', 'CN'].map((country) => ({
+      ...node,
+      id: country,
+      country,
+      alias: `节点-${country}`,
+    }));
+    const html = renderToStaticMarkup(
+      <MemoryRouter initialEntries={[url]}>
+        <ToastStackProvider>
+          <StatusOverview
+            page={{ at: new Date(now).toISOString(), live: true, rates, nodes }}
+            now={now}
+          />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    for (const code of ['CNTW', 'CNHK', 'CNMO', 'CN']) expect(html).toContain(`>${code}<`);
+    for (const item of nodes) expect(html.includes(item.alias)).toBe(item.country === expected);
   });
 
   it('紧凑表格按 URL 筛选未知地区并保留页面排序', () => {
@@ -750,6 +869,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).toContain('inert=""');
     for (const layout of [
       summaryGrid(true),
+      summaryValue,
       bandwidthValue,
       bandwidthRates,
       filterToolbar,
@@ -811,7 +931,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     ]) {
       expect(html).toContain(layout);
     }
-    expect(html).not.toMatch(/租用与费用|价格未登记|等待 CPU 采样|尚未配置探测线路/);
+    expect(html).not.toMatch(/租用与费用|免费|等待 CPU 采样|尚未配置探测线路/);
     expect(html).not.toContain(summaryGrid(true));
     expect(html).toContain('aria-label="刷新状态"');
     expect(html).not.toContain('>刷新状态<');
@@ -840,7 +960,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(placeholder).toContain(environmentGrid);
     expect(placeholder).toContain(observationToolbar);
     expect(placeholder.includes('租用与费用')).toBe(showBilling);
-    expect(placeholder).not.toMatch(/<button|<a |价格未登记|永不过期|电信直连|暂停显示/);
+    expect(placeholder).not.toMatch(/<button|<a |免费|永不过期|电信直连|暂停显示/);
   });
 
   it('同步失败时保留缓存体征和离线提示，移除占位且不显示未确认的数据', () => {

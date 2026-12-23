@@ -12,6 +12,7 @@ import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { CountryFlag } from '@/components/country-flag';
 import { FilterSearch } from '@/components/mobile-filters';
+import { formatIPRegion } from '@/utils/ip-region';
 import {
   type BillingFilter,
   clearNodeFilters,
@@ -207,11 +208,9 @@ export default function NodeFilterBar({
     });
   }
   if (filters.country !== 'all') {
-    const label =
-      counts.countries.find((c) => c.code === filters.country)?.label ?? filters.country;
     chips.push({
       key: 'country',
-      label: `地区：${label}`,
+      label: `地区：${formatIPRegion(filters.country)}`,
       onRemove: () => onChange({ ...filters, country: 'all' }),
     });
   }

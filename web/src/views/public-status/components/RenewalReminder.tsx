@@ -3,15 +3,8 @@ import type { StatusNode } from '@/api/public-status';
 import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
+import { rentalPrice } from '@/utils/node-assets';
 import { summaryActionButton } from './overview-layout';
-
-function priceLabel(node: StatusNode) {
-  if (node.price == null) return '价格未登记';
-  if (Number(node.price) === 0) return '免费';
-  const price = `${node.price} ${node.currency}`;
-  if (!node.months) return price;
-  return `${price} / ${node.months === 1 ? '月' : `${node.months} 个月`}`;
-}
 
 export default function RenewalReminder({ nodes, now }: { nodes: StatusNode[]; now: number }) {
   const due = nodes
@@ -84,7 +77,7 @@ export default function RenewalReminder({ nodes, now }: { nodes: StatusNode[]; n
                           ? `${days} 天后到期`
                           : new Date(node.expires).toLocaleDateString()}
                       </time>
-                      <span>{priceLabel(node)}</span>
+                      <span>{rentalPrice(node)}</span>
                     </div>
                   </div>
                   <Badge size="sm" tone="danger" className="shrink-0">

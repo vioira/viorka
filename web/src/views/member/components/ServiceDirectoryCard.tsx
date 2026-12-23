@@ -18,7 +18,7 @@ import GrantConnectionActions from '@/components/engine-connections/GrantConnect
 import { FilterSearch } from '@/components/mobile-filters';
 import { endpointText } from '@/components/proxy/relay-meta';
 import { formatBytes } from '@/utils/byte-units';
-import { formatIPRegion } from '@/utils/ip-region';
+import { formatIPRegion, formatRegionCode } from '@/utils/ip-region';
 import type { PortalFormatKey } from '@/utils/subscription-import';
 import {
   connectivityLabel,
@@ -181,35 +181,25 @@ export default function ServiceDirectoryCard({
       if (activeTypeTab !== 'all' && entry.kind !== activeTypeTab) return false;
       const status = entryStatusMeta(entry);
       if (onlyAttention && status.available) return false;
-      if (activeCountry !== 'all') {
-        const entryCountry =
-          (entry.kind === 'relay' ? entry.relay.node_country_code : entry.service.node_country_code)
-            ?.trim()
-            .toUpperCase() ?? '';
-        if (entryCountry !== activeCountry) return false;
-      }
+      const item = entry.kind === 'relay' ? entry.relay : entry.service;
+      const entryCountry = item.node_country_code?.trim().toUpperCase();
+      if (activeCountry !== 'all' && entryCountry !== activeCountry) return false;
       if (!q) return true;
-      const haystack =
-        entry.kind === 'direct'
-          ? [
-              entry.service.name,
-              entry.service.id,
-              entry.service.node_name,
-              entry.service.landing_name,
-              entry.service.protocol,
-              protocolLabel(entry.service.protocol),
-              entry.service.public_host,
-            ]
-          : [
-              entry.relay.name,
-              entry.relay.id,
-              entry.relay.node_name,
-              entry.relay.landing_name,
-              entry.relay.landing_node_name,
-              entry.relay.protocol,
-              protocolLabel(entry.relay.protocol),
-              entry.relay.public_host,
-            ];
+      const haystack = [
+        item.name,
+        item.id,
+        item.node_name,
+        item.landing_name,
+        item.protocol,
+        protocolLabel(item.protocol),
+        item.public_host,
+      ];
+      if (entryCountry) haystack.push(formatIPRegion(entryCountry), formatRegionCode(entryCountry));
+      if (entry.kind === 'relay') {
+        const landing = entry.relay.landing_country_code;
+        haystack.push(entry.relay.landing_node_name);
+        if (landing) haystack.push(formatIPRegion(landing), formatRegionCode(landing));
+      }
       return haystack.filter(Boolean).join(' ').toLowerCase().includes(q);
     });
   }, [activeCountry, activeTypeTab, allEntries, onlyAttention, query]);
@@ -430,7 +420,7 @@ export default function ServiceDirectoryCard({
                   >
                     <span className="mt-0.5 inline-flex h-5 w-5 shrink-0 items-center justify-center">
                       {countryCode ? (
-                        <CountryFlag code={countryCode} />
+                        <CountryFlag code={countryCode} standalone />
                       ) : (
                         <Globe
                           size={15}
@@ -479,7 +469,7 @@ export default function ServiceDirectoryCard({
                                   aria-hidden="true"
                                 />
                                 {isRelay && entry.relay.landing_country_code && (
-                                  <CountryFlag code={entry.relay.landing_country_code} />
+                                  <CountryFlag code={entry.relay.landing_country_code} standalone />
                                 )}
                                 <span>{landingLabel}</span>
                               </>

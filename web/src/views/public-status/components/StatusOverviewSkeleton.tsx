@@ -9,6 +9,7 @@ import {
   resourceGrid,
   summaryCard,
   summaryGrid,
+  summaryValue,
   trafficGrid,
 } from './overview-layout';
 import PublicStatusTable from './PublicStatusTable';
@@ -31,7 +32,7 @@ function SummarySkeleton() {
             className={
               item === 'bandwidth'
                 ? `flex gap-1 ${bandwidthValue}`
-                : 'flex flex-wrap gap-x-2 text-(length:--text-2xl) leading-tight'
+                : `flex flex-wrap gap-x-2 ${item === 'online' ? 'text-(length:--text-2xl) leading-tight' : summaryValue}`
             }
           >
             <TextBar className={value} />
@@ -51,15 +52,15 @@ function SummarySkeleton() {
           ) : (
             <div className="flex flex-wrap items-end justify-between gap-1">
               {item === 'billing' ? (
-                <TextBar className="w-32 max-w-full" />
+                <TextBar className="w-26 max-w-full @min-[10rem]:w-32" />
               ) : (
                 <div className="flex flex-wrap gap-x-2">
                   {['up', 'down'].map((direction) => (
-                    <TextBar key={direction} className="w-16 sm:w-21" />
+                    <TextBar key={direction} className="w-13 sm:w-21" />
                   ))}
                 </div>
               )}
-              <TextBar className={item === 'billing' ? 'w-14' : 'w-6'} />
+              <TextBar className="ml-auto w-6" />
             </div>
           )}
         </div>

@@ -2,6 +2,8 @@
 export const overviewLayout = 'space-y-3 sm:space-y-4';
 export const summaryCard =
   'relative min-w-0 min-h-[100px] sm:min-h-28 flex flex-col justify-between gap-2 rounded-(--radius-surface) border border-border bg-surface p-3 sm:p-4 tabular-nums';
+export const summaryValue =
+  'text-(length:--text-lg) leading-tight @min-[8rem]:text-(length:--text-xl) @min-[10rem]:text-(length:--text-2xl)';
 // The hover surface fits the heading, with a larger transparent touch target.
 export const summaryActionButton =
   'size-5! min-h-0! rounded-full! p-0! after:absolute after:size-10';

@@ -242,6 +242,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **图标库**：唯一矢量图标库为 `lucide-react`，推荐 `strokeWidth={1.75}`。
   - 标准尺寸：`16px`（按钮、顶栏与主要操作，主力尺寸）、`14px`（行内辅标、徽章、表单内、复制钮）、`15px`（紧凑列表与 OS 图标）、`12px`（极小状态指示/趋势箭头）、`20px`（`GlassDock` 与侧栏大图标）。
   - 辅助图标：`flag-icons` 4:3 国旗（`20×15`）；`web/src/assets/os-icons/` 26 个系统图标（`15×15`，深色下按需反色）。
+  - 地区名称统一使用「中国香港」「中国台湾」「中国澳门」，有更具体的地名时保留，如「中国台湾 台北」。公开页地区短码依次显示为 `CNHK`、`CNTW`、`CNMO`。图标、接口和筛选链接沿用 `HK`、`TW`、`MO`。
 - **状态插画**（`web/public/image/states/{light,dark}/`）：
   - 统一 `320×216` 透明背景 1px 细线平面 SVG，无渐变、无阴影、无自动循环动画。
   - 支持 12 种场景：`empty`、`no-results`、`offline`、`not-found`、`bad-gateway`、`success`、`error`、`forbidden`、`maintenance`、`pending`、`partial`、`unconfigured`。

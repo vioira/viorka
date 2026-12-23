@@ -22,6 +22,7 @@ import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { focusSwitcher, useSwitcherList } from '@/hooks/use-switcher-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import { formatRegionCode } from '@/utils/ip-region';
 import { statusNodeKind, statusRegion } from '../format';
 import { useOverviewCache } from '../overview-cache';
 
@@ -46,7 +47,7 @@ export function filterPublicNodes(
       item.alias.toLowerCase().includes(keyword) ||
       item.group.toLowerCase().includes(keyword) ||
       statusRegion(item).toLowerCase().includes(keyword) ||
-      item.country.toLowerCase().includes(keyword)
+      formatRegionCode(item.country).toLowerCase().includes(keyword)
     );
   });
 }
@@ -457,7 +458,7 @@ export function PublicNodeSwitcherMenu({
                 </span>
                 {region && (
                   <span
-                    className="hidden min-w-0 shrink items-center text-(length:--text-xs) text-text-secondary sm:inline-flex"
+                    className="hidden min-w-0 max-w-1/2 shrink-0 items-center text-(length:--text-xs) text-text-secondary sm:inline-flex"
                     title={region}
                   >
                     <CountryFlag code={current.country} className="mr-1 shrink-0" />

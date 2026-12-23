@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { StatusNode } from '@/api/public-status';
-import { periodUsage, rentalValue } from './format';
+import { formatRegionCode } from '@/utils/ip-region';
+import { periodPriceCNY, periodUsage, rentalValue, statusRegion } from './format';
 
 const asset = {
   price: '60',
@@ -18,6 +19,25 @@ describe('公开指标口径', () => {
     expect(rentalValue(asset, rates, middle)).toBe(240);
     expect(rentalValue(asset, { day: '', quotes: null }, middle)).toBeNull();
     expect(rentalValue({ ...asset, price: '0', expires: null }, rates, middle)).toBe(0);
+  });
+  it('免费节点估值为零，付费节点缺少到期日或汇率时保留未知状态', () => {
+    const missingRates = { day: '', quotes: null };
+    const free = { ...asset, price: null, currency: '', months: null, expires: null };
+    expect(periodPriceCNY(free, missingRates)).toBe(0);
+    expect(rentalValue(free, missingRates, 0)).toBe(0);
+    expect(rentalValue({ ...asset, expires: null }, rates, 0)).toBeNull();
+    expect(rentalValue(asset, missingRates, 0)).toBeNull();
+    expect(rentalValue(asset, missingRates, Date.parse(asset.expires ?? ''))).toBe(0);
+  });
+  it.each([
+    ['TW', 'CNTW', '台北', '中国台湾 台北'],
+    ['HK', 'CNHK', '香港', '中国香港'],
+    ['MO', 'CNMO', '澳门', '中国澳门'],
+    ['CN', 'CN', '广州', '中国广州'],
+    ['JP', 'JP', '东京', '日本东京'],
+  ])('公开地区 %s 的显示代码与地名', (country, code, city, name) => {
+    expect(formatRegionCode(country)).toBe(code);
+    expect(statusRegion({ country, city })).toBe(name);
   });
   it('月账期流量保留精度与未知状态', () => {
     const f = {

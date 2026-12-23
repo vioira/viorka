@@ -181,6 +181,13 @@ function renderOverview(
 }
 
 describe('NodeOverview view', () => {
+  it('shows the full node region without repeating the city alias', () => {
+    const location = { country_code: 'HK', subdivision: '香港', city: 'Hong Kong' };
+    const html = renderOverview({ node: { ...sampleNode, location } });
+    expect(html).toContain('>中国香港</span>');
+    expect(html).not.toContain('中国香港 Hong Kong');
+  });
+
   it('excludes paused listeners and does not guess the count during a mask change', () => {
     const data = {
       history: undefined,
@@ -244,7 +251,7 @@ describe('NodeOverview view', () => {
 
     // Billing with urgency badge (5 days remaining) and admin edit button
     expect(html).toContain('费用与续期');
-    expect(html).toContain('$12.00');
+    expect(html).toContain('>$12<');
     expect(html).toContain('剩余 5 天');
     expect(html).toContain('编辑账期');
 
@@ -258,19 +265,28 @@ describe('NodeOverview view', () => {
     expect(html).toContain('版本管理');
   });
 
-  it.each([
-    [{ price: '0.00', currency: 'USD', period_months: 12 }, '免费'],
-    [{}, '价格未登记'],
-  ] as const)('shows %o as %s without estimates and preserves expiry', (fee, label) => {
-    const billing = { revision: 2, expires_at: sampleNode.billing?.expires_at, ...fee };
+  it('uses the annual unit in both the price and the settlement description', () => {
+    const billing = { revision: 2, price: '120', currency: 'USD', period_months: 12 } as const;
     const html = renderOverview({ node: { ...sampleNode, billing } });
-
-    expect(html).toContain(label);
-    expect(html).not.toContain('$0.00');
-    expect(html).not.toContain('/ 一年');
-    expect(html).not.toContain('个月结算一次');
-    expect(html).toContain('剩余 5 天');
+    expect(html).toContain('>$120<');
+    expect(html).toContain('/ 年');
+    expect(html).toContain('每年结算一次');
+    expect(html).not.toMatch(/12\s*个月/);
   });
+
+  it.each([{ price: '0.00', currency: 'USD', period_months: 12 }, {}] as const)(
+    'shows %o as free without estimates and preserves expiry',
+    (fee) => {
+      const billing = { revision: 2, expires_at: sampleNode.billing?.expires_at, ...fee };
+      const html = renderOverview({ node: { ...sampleNode, billing } });
+
+      expect(html).toContain('免费');
+      expect(html).not.toContain('$0');
+      expect(html).not.toContain('/ 年');
+      expect(html).not.toContain('结算一次');
+      expect(html).toContain('剩余 5 天');
+    },
+  );
 
   it('hides admin-only edit and configure shortcuts for non-admin users', () => {
     const html = renderOverview({ admin: false });

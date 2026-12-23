@@ -194,7 +194,7 @@ export default function CreateRegistrationToken({
                 onChange={(event) => setName(event.target.value)}
                 required
                 maxLength={128}
-                placeholder="例如香港节点部署"
+                placeholder="例如中国香港节点部署"
               />
               <Input
                 label="节点名称前缀（可选）"

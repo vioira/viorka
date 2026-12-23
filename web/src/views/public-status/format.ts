@@ -22,32 +22,26 @@ function previousPeriod(end: number, months: number) {
   d.setUTCDate(Math.min(day, last));
   return d.getTime();
 }
+export const formatCNY = new Intl.NumberFormat('zh-CN', { style: 'currency', currency: 'CNY' })
+  .format;
+
+export function periodPriceCNY(n: StatusNode, rates: StatusPage['rates']): number | null {
+  const price = Number(n.price ?? 0);
+  if (price === 0 || n.currency === 'CNY') return price;
+  const cny = rates.quotes?.CNY?.rate;
+  const source = n.currency === 'USD' ? 1 : rates.quotes?.[n.currency]?.rate;
+  return cny && source ? price * (cny / source) : null;
+}
+
 export function rentalValue(n: StatusNode, rates: StatusPage['rates'], now: number): number | null {
-  if ((n.price !== null && Number(n.price) === 0) || (n.expires && Date.parse(n.expires) <= now))
-    return 0;
-  if (n.price === null || !n.months || !n.expires) return null;
-  const end = Date.parse(n.expires),
-    start = previousPeriod(end, n.months);
-  let rate = 1;
-  if (n.currency !== 'CNY') {
-    const cny = rates.quotes?.CNY?.rate,
-      source = n.currency === 'USD' ? 1 : rates.quotes?.[n.currency]?.rate;
-    if (!cny || !source) return null;
-    rate = cny / source;
-  }
-  return (Number(n.price) * rate * (end - now)) / (end - start);
+  const price = periodPriceCNY(n, rates);
+  const end = n.expires ? Date.parse(n.expires) : null;
+  if (price === 0 || (end !== null && end <= now)) return 0;
+  if (price === null || !n.months || end === null) return null;
+  const start = previousPeriod(end, n.months);
+  return (price * (end - now)) / (end - start);
 }
-export function monthlyCNY(n: StatusNode, rates: StatusPage['rates']): number | null {
-  if (n.price === null || Number(n.price) === 0 || !n.months) return null;
-  let rate = 1;
-  if (n.currency !== 'CNY') {
-    const cny = rates.quotes?.CNY?.rate,
-      source = n.currency === 'USD' ? 1 : rates.quotes?.[n.currency]?.rate;
-    if (!cny || !source) return null;
-    rate = cny / source;
-  }
-  return (Number(n.price) * rate) / n.months;
-}
+
 export function periodUsage(f: StatusNode['fast'], now: number) {
   if (!f?.billing_mode || !f.period_end || Date.parse(f.period_end) <= now) return null;
   const rx = f.billing_mode === 'outbound' ? '0' : f.period_rx,

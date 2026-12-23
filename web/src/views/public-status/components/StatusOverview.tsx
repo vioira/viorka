@@ -11,7 +11,8 @@ import EmptyStates from '@/components/empty-states';
 import { FilterSearch, MobileFilters } from '@/components/mobile-filters';
 import { useMobileViewport } from '@/hooks/use-mobile-viewport';
 import { GB, MB, TB } from '@/utils/byte-units';
-import { bytes, rentalValue, speed, statusFullFresh } from '../format';
+import { formatIPRegion, formatRegionCode } from '@/utils/ip-region';
+import { bytes, formatCNY, rentalValue, speed, statusFullFresh } from '../format';
 import { useOverviewCache } from '../overview-cache';
 import { TrafficSource } from './NodeCard';
 import {
@@ -23,6 +24,7 @@ import {
   summaryActionButton,
   summaryCard,
   summaryGrid,
+  summaryValue,
 } from './overview-layout';
 import PublicStatusTable from './PublicStatusTable';
 import RenewalReminder from './RenewalReminder';
@@ -51,6 +53,59 @@ function total<T>(items: T[], read: (v: T) => number | null) {
   return { value, count };
 }
 
+const assetTiers = [
+  { min: 10000, label: '富佬' },
+  { min: 1000, label: '顶级' },
+  { min: 100, label: '标准' },
+  { min: 0, label: '入门' },
+];
+const assetTierGuide = assetTiers.slice().reverse();
+
+function AssetStat({
+  nodes,
+  rates,
+  now,
+}: {
+  nodes: StatusNode[];
+  rates: StatusPage['rates'];
+  now: number;
+}) {
+  const dates = new Set<string>();
+  const { value, count } = total(nodes, (node) => {
+    const remaining = rentalValue(node, rates, now);
+    if (remaining && node.currency !== 'CNY') {
+      for (const currency of ['CNY', node.currency]) {
+        const date = rates.quotes?.[currency]?.date;
+        if (date) dates.add(date);
+      }
+    }
+    return remaining;
+  });
+  const amount = Math.round(value * 100) / 100;
+  const tier = assetTiers.find(({ min }) => count > 0 && amount >= min);
+  const status = count < nodes.length ? (count ? '部分节点估值' : '暂无法估值') : '';
+  const rateDates = [...dates].sort().join('、');
+  return (
+    <Stat
+      label="资产概览"
+      action={<RenewalReminder nodes={nodes} now={now} />}
+      formatted={formatCNY(amount)}
+      known={count > 0}
+      context={
+        rateDates ? (
+          <>
+            {status && `${status}，`}汇率
+            <span className="sr-only @min-[10rem]:not-sr-only">日期</span> {rateDates}
+          </>
+        ) : (
+          status || '剩余租期估值'
+        )
+      }
+      grade={tier?.label ?? ''}
+    />
+  );
+}
+
 function Summary({
   showBilling,
   nodes,
@@ -70,22 +125,6 @@ function Summary({
   const measured = nodes.flatMap((n) => (n.lifetime ? [n.lifetime] : []));
   const inbound = measured.reduce((v, n) => v + BigInt(n.rx), 0n),
     outbound = measured.reduce((v, n) => v + BigInt(n.tx), 0n);
-  const value = total(nodes, (n) => rentalValue(n, rates, now));
-  const dates = new Set<string>();
-  for (const n of nodes) {
-    if (
-      !n.price ||
-      Number(n.price) === 0 ||
-      n.currency === 'CNY' ||
-      !n.expires ||
-      Date.parse(n.expires) <= now
-    )
-      continue;
-    for (const c of ['CNY', n.currency]) {
-      const date = rates.quotes?.[c]?.date;
-      if (date) dates.add(date);
-    }
-  }
   const online = nodes.filter((n) => n.online).length;
   const amount = inbound + outbound;
   return (
@@ -114,7 +153,7 @@ function Summary({
           rx={rx}
           fresh={fresh.length}
           count={nodes.length}
-          showBilling={Boolean(showBilling)}
+          showBilling={showBilling === true}
         />
         <Stat
           label="累计流量"
@@ -139,29 +178,7 @@ function Summary({
         {showBilling === 'pending' ? (
           <Stat label="资产概览" formatted="" known={false} context="等待同步" grade="" />
         ) : (
-          showBilling && (
-            <Stat
-              label="资产概览"
-              action={<RenewalReminder nodes={nodes} now={now} />}
-              formatted={value.value.toLocaleString('zh-CN', {
-                style: 'currency',
-                currency: 'CNY',
-              })}
-              known={value.count > 0}
-              context={dates.size ? `汇率日期 ${[...dates].sort().join('、')}` : '剩余租期估值'}
-              grade={
-                !nodes.length
-                  ? '暂无读数'
-                  : value.count < nodes.length
-                    ? `${nodes.length - value.count} 台未计入`
-                    : value.value >= 10000
-                      ? '万元及以上'
-                      : value.value >= 1000
-                        ? '千元及以上'
-                        : '千元以下'
-              }
-            />
-          )
+          showBilling && <AssetStat nodes={nodes} rates={rates} now={now} />
         )}
       </div>
     </section>
@@ -217,7 +234,7 @@ function BandwidthStat({
             <PopoverContent
               align="end"
               aria-label="汇总分级"
-              className="space-y-2 text-(length:--text-sm)"
+              className="space-y-2 text-(length:--text-sm) tabular-nums"
             >
               <h2 className="font-medium">汇总分级</h2>
               <p>实时带宽为上下行之和。0 B/s 为空闲，低于 1 MB/s 为轻载，达到 1 MB/s 为活跃。</p>
@@ -226,10 +243,20 @@ function BandwidthStat({
                   当前 {count} 台节点中有 {fresh} 台提供有效带宽读数。
                 </p>
               )}
-              <p>
-                累计流量以 100 GB 和 1 TB 为中度、重度起点。
-                {showBilling && '剩余租期估值按 1,000 元和 10,000 元分档。'}
-              </p>
+              <p>累计流量以 100 GB 和 1 TB 为中度、重度起点。</p>
+              {showBilling && (
+                <>
+                  <p>剩余租期按人民币估值，未配置价格按免费计算。</p>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-(length:--text-xs)">
+                    {assetTierGuide.map(({ min, label }) => (
+                      <div key={min} className="flex justify-between gap-1">
+                        <dt className="font-medium">{label}</dt>
+                        <dd className="text-text-secondary">¥{min.toLocaleString('zh-CN')} 起</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              )}
             </PopoverContent>
           </Popover>
         </div>
@@ -284,12 +311,12 @@ function Stat({
   grade: string;
 }) {
   return (
-    <article className={summaryCard}>
+    <article className={`${summaryCard} @container`}>
       <div className="flex items-center justify-between gap-1 text-(length:--text-xs) font-medium text-text-secondary">
         <span>{label}</span>
         {action && <span className="flex h-[1lh] items-center">{action}</span>}
       </div>
-      <strong className="wrap-anywhere text-(length:--text-2xl) font-medium leading-tight">
+      <strong className={`wrap-anywhere font-medium ${summaryValue}`}>
         {known ? formatted.split(' ')[0] : '—'}{' '}
         <small className="text-(length:--text-sm) font-medium text-text-secondary">
           {known ? formatted.split(' ').slice(1).join(' ') : ''}
@@ -306,7 +333,7 @@ function Stat({
             ))}
           </span>
         )}
-        <strong className="font-medium text-(--accent-strong)">{grade}</strong>
+        <strong className="ml-auto font-medium text-(--accent-strong)">{grade}</strong>
       </div>
     </article>
   );
@@ -458,9 +485,15 @@ export default function StatusOverview({
       if (country !== null && n.country !== country) return false;
       if (abnormalOnly && !isAbnormalStatusNode(n, now)) return false;
       if (effectiveQuery) {
-        const hay =
-          `${n.alias} ${n.group} ${n.country} ${n.subdivision ?? ''} ${n.city ?? ''}`.toLowerCase();
-        if (!hay.includes(effectiveQuery)) return false;
+        const fields = [
+          n.alias,
+          n.group,
+          formatRegionCode(n.country),
+          formatIPRegion(n.country),
+          n.subdivision,
+          n.city,
+        ];
+        if (!fields.join(' ').toLowerCase().includes(effectiveQuery)) return false;
       }
       return true;
     });
@@ -541,11 +574,12 @@ export default function StatusOverview({
               : 'shrink-0 max-sm:min-h-11'
           }
           variant={country === code ? 'secondary' : 'ghost'}
+          title={formatIPRegion(code)}
           aria-pressed={country === code}
           onClick={() => updateUrlParams({ country: country === code ? null : code })}
         >
           <CountryFlag code={code} />
-          <span>{code || '未知地区'}</span>
+          <span>{formatRegionCode(code) || '未知地区'}</span>
           <small
             className={`text-(length:--text-xs) tabular-nums ${inlineCountries ? 'text-text-secondary' : 'rounded-(--radius-control) bg-surface-raised px-1.5'}`}
           >

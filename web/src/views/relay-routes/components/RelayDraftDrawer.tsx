@@ -450,7 +450,7 @@ export default function RelayDraftDrawer({
               label="线路名称"
               required
               maxLength={128}
-              placeholder={suggestedName || '例如：香港入口 至 日本落地'}
+              placeholder={suggestedName || '例如中国香港入口至日本落地'}
               value={effectiveName}
               onChange={(e) => {
                 setNameTouched(true);

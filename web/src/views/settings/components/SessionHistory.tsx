@@ -21,7 +21,7 @@ import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
-import { sessionCountryCode, sessionRegion } from '@/utils/ip-region';
+import { formatRegionCode, sessionCountryCode, sessionRegion } from '@/utils/ip-region';
 import EndSessionsDialog from './EndSessionsDialog';
 import SessionDetails, { device, time } from './SessionDetails';
 
@@ -219,6 +219,8 @@ export default function SessionHistory() {
         record.latest_location,
         sessionRegion(record.first_location),
         sessionRegion(record.latest_location),
+        formatRegionCode(sessionCountryCode(record.first_location)),
+        formatRegionCode(sessionCountryCode(record.latest_location)),
         device(record.user_agent),
       ].some((value) => value.toLocaleLowerCase().includes(search)),
     )

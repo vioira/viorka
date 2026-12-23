@@ -7,6 +7,7 @@ import {
   nodeExpiryCompact,
   nodeLastSeenCompact,
   nodeUptime,
+  rentalPrice,
 } from './node-assets';
 
 describe('node rental and host observations', () => {
@@ -20,10 +21,10 @@ describe('node rental and host observations', () => {
     expect(nodeUptime({ ...host, uptime_seconds: undefined }, now)).toBe('暂无数据');
     expect(nodeUptime({ ...host, uptime_seconds: 0 }, now)).toBe('0 秒');
   });
-  it('distinguishes unread billing from an unregistered price', () => {
+  it('treats an unset price as free only after reading billing', () => {
     expect(nodeCost()).toBe('尚未读取');
-    expect(nodeCost({ revision: 1 })).toBe('价格未登记');
-    expect(nodeCost({ revision: 1, expires_at: time })).toBe('价格未登记');
+    expect(nodeCost({ revision: 1 })).toBe('免费');
+    expect(nodeCost({ revision: 1, expires_at: time })).toBe('免费');
   });
   it('shows zero prices as free regardless of currency or billing period', () => {
     expect(nodeCost({ revision: 1, price: '0', currency: 'USD', period_months: 1 })).toBe('免费');
@@ -32,16 +33,21 @@ describe('node rental and host observations', () => {
     );
     expect(nodeCost({ revision: 1, price: '0', currency: 'JPY', period_months: 60 })).toBe('免费');
   });
-  it('keeps the original price and period for paid nodes', () => {
-    expect(nodeCost({ revision: 1, price: '0.01', currency: 'EUR', period_months: 3 })).toBe(
-      '0.01 EUR / 季',
-    );
-    expect(nodeCost({ revision: 2, price: '120', currency: 'CNY', period_months: 12 })).toBe(
-      '120 CNY / 一年',
-    );
-    expect(nodeCost({ revision: 2, price: '240', currency: 'CNY', period_months: 24 })).toBe(
-      '240 CNY / 两年',
-    );
+  it.each([
+    ['29.00', 'CNY', 1, '¥29 / 月'],
+    ['40', 'CNY', 3, '¥40 / 季'],
+    ['0.01', 'EUR', 6, '€0.01 / 半年'],
+    ['120', 'USD', 12, '$120 / 年'],
+    ['240.50', 'USD', 24, '$240.5 / 两年'],
+    ['700', 'JPY', 36, 'JP¥700 / 三年'],
+    ['29.01', 'CNY', 48, '¥29.01 / 四年'],
+    ['9007199254740993.99', 'EUR', 60, '€9007199254740993.99 / 五年'],
+  ] as const)('formats %s %s for a %i-month term', (price, currency, months, expected) => {
+    expect(nodeCost({ revision: 1, price, currency, period_months: months })).toBe(expected);
+  });
+  it('rounds converted prices without inventing a missing period', () => {
+    expect(rentalPrice({ price: 15.987, currency: 'CNY', months: 12 })).toBe('¥15.99 / 年');
+    expect(rentalPrice({ price: '29', currency: 'CNY', months: null })).toBe('¥29');
   });
   it('shows expiry and last seen independently of price', () => {
     expect(nodeExpiry(undefined, now)).toBe('尚未读取');
