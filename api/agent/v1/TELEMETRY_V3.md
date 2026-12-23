@@ -48,6 +48,13 @@ Counters survive a reconnect within a run. The Panel records heartbeat arrival
 using its own clock and discards the snapshot on disconnect. Only bounded
 fields and enumerated errors are allowed. Raw log messages are excluded.
 
+`ip_at` records completion of the public address check. The Agent sets
+`ip_error` if the worker fails or neither address family yields an address.
+An IPv4-only or IPv6-only observation retains the other family's
+`ipv6_unavailable` or `ipv4_unavailable` code in the sample. Older Agents
+may set `ip_error` for either missing family. A receiver may explain that flag
+with a fresh single-family sample from the same check.
+
 ## Sampling and validation
 
 C is an integer 1–60 (default 30), R 30–180 (default 60), W 1–5 (default 2).

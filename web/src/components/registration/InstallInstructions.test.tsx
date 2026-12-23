@@ -28,7 +28,7 @@ describe('registration instructions', () => {
       <InstallInstructions key="renew" enrollment={enrollment} reenrollNode={enrollment.id} />,
     ],
     ['batch', <InstallInstructions key="batch" registration enrollment={batch} />],
-  ])('conceals secrets and shows one command for %s', (_, instructions) => {
+  ])('conceals secrets and shows one command for %s', (scenario, instructions) => {
     const html = renderToStaticMarkup(<ToastStackProvider>{instructions}</ToastStackProvider>);
     expect(html).not.toContain('节点操作系统');
     expect(html).not.toContain(enrollment.token);
@@ -40,6 +40,7 @@ describe('registration instructions', () => {
     expect(html).toContain('自动识别系统和架构');
     expect(html).toContain('PowerShell');
     expect(html).toContain('终端历史');
+    expect(html.includes('nf_conntrack')).toBe(scenario !== 'replacement');
     expect(html.match(/aria-label="复制安装命令"/g)).toHaveLength(1);
     expect(html).toMatch(/aria-label="复制安装命令"[^>]*disabled/);
   });

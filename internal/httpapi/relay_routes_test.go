@@ -1,6 +1,21 @@
 package httpapi
 
-import "testing"
+import (
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/vioira/viorka/internal/proxy"
+)
+
+func TestRelayAdmissionProblemPointsToAgentHealth(t *testing.T) {
+	w := httptest.NewRecorder()
+	problem(w, proxy.ErrRelayAdmissionUnavailable)
+	resp := decodeResponse[ErrorResponse](t, w.Result(), 409)
+	if resp.Code != "relay_admission_unavailable" || !strings.Contains(resp.Message, "Agent 健康") || !strings.Contains(resp.Message, "nf_conntrack") {
+		t.Fatalf("missing admission diagnostics: %+v", resp)
+	}
+}
 
 func TestRelayResourceAuthorization(t *testing.T) {
 	f := setup(t, "operator")

@@ -31,7 +31,7 @@ func TestAgentHealthIndependentFromMetrics(t *testing.T) {
 	defer c.CloseNow()
 	send(tWriter{t, c}, v1.Message("system.hello", node, auth.Random(), v1.Hello{OS: "linux", Arch: "amd64", ProtocolVersions: []string{v1.Version}, Capabilities: []string{
 		v1.TelemetryCapability, v1.TelemetryWebSocketCapability, v1.DiagnosticsCapability, v1.CalibrationErrorsCapability,
-		v1.EngineCapability, v1.EngineServiceActivityCapability, v1.EngineServiceMeterCapability, v1.AgentUpdateCapability, "secret-unknown-capability",
+		v1.EngineCapability, v1.EngineRelayAdmissionCapability, v1.EngineServiceActivityCapability, v1.EngineServiceMeterCapability, v1.AgentUpdateCapability, "secret-unknown-capability",
 	}}))
 	var ack v1.HelloAck
 	if e := receive(t, c); e.Type != "system.hello_ack" || v1.Decode(e.Payload, &ack) != nil || !ack.Diagnostics || !ack.CalibrationErrors || !ack.ServiceMeter {
@@ -53,6 +53,7 @@ func TestAgentHealthIndependentFromMetrics(t *testing.T) {
 		t.Fatalf("unexpected health baseline %+v", first)
 	}
 	if slices.Contains(first.Capabilities, "secret-unknown-capability") || !slices.Contains(first.Capabilities, v1.AgentUpdateCapability) ||
+		!slices.Contains(first.Capabilities, v1.EngineRelayAdmissionCapability) ||
 		!slices.Contains(first.Capabilities, v1.EngineServiceMeterCapability) || first.ServiceMeter != v1.ServiceMeterWaiting {
 		t.Fatal("unfiltered capabilities", first.Capabilities)
 	}

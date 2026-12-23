@@ -21,8 +21,31 @@ import { useEngineSummaries } from '../use-overview-data';
 import MeterHealth from './MeterHealth';
 
 type Status = [string, BadgeTone];
+type DetailRow = [label: string, value: ReactNode, hint?: string];
+const collectionError: Status = ['采集异常', 'warning'];
 
-function monitoringStatus(node: NodeRecord, now: number): Status {
+function publicIPStatus(node: NodeRecord, now: number): Status | undefined {
+  const telemetry = node.monitoring?.telemetry;
+  const ip = telemetry?.public_ip;
+  const d = node.monitoring?.agent_health?.diagnostics;
+  const failure = d?.ip_error ? collectionError : undefined;
+  if (!telemetry || !ip || !d?.ip_at) return failure;
+  if (telemetryStale(telemetry, 'public_ip', now)) return failure ?? ['采样过期', 'warning'];
+
+  // Older Agents flag either missing family. Only explain that flag with the
+  // matching observation, not a previous 10-minute sample still in the cache.
+  // Inventory can share a 5-minute observation and the IP worker has 24 seconds.
+  const ageAtCompletion = d.ip_at - Math.floor(Date.parse(ip.sampled_at) / 1000);
+  if (!Number.isFinite(ageAtCompletion) || ageAtCompletion < 0 || ageAtCompletion > 300 + 24)
+    return failure;
+  if (!ip.ipv4 && !ip.ipv6) return ['IPv4 和 IPv6 均未采集到', 'warning'];
+  if (ip.ipv4 && ip.ipv6) return failure ?? ['IPv4 和 IPv6', 'success'];
+  const missing = ip.ipv4 ? 'ipv6_unavailable' : 'ipv4_unavailable';
+  if (ip.errors.length !== 1 || ip.errors[0] !== missing) return failure;
+  return [ip.ipv4 ? '仅采集到 IPv4' : '仅采集到 IPv6', 'info'];
+}
+
+function monitoringStatus(node: NodeRecord, now: number, ipStatus?: Status): Status {
   const snapshot = node.monitoring;
   const d = snapshot?.agent_health?.diagnostics;
   if (snapshot?.telemetry_control?.reporting_paused) return ['暂停上报', 'warning'];
@@ -36,7 +59,7 @@ function monitoringStatus(node: NodeRecord, now: number): Status {
   if (
     d?.fast_error ||
     d?.full_error ||
-    d?.ip_error ||
+    ipStatus?.[1] === 'warning' ||
     d?.probe_error ||
     snapshot.telemetry.fast.errors.length
   )
@@ -112,18 +135,19 @@ function StatusColumn({
   );
 }
 
-function Details({ title, rows }: { title: string; rows: [string, ReactNode][] }) {
+function Details({ title, rows }: { title: string; rows: DetailRow[] }) {
   return (
     <section className="v-card min-w-0 space-y-3">
       <h2 className="v-card-title">{title}</h2>
       <dl className="divide-y divide-border-subtle text-(length:--text-sm)">
-        {rows.map(([label, value]) => (
+        {rows.map(([label, value, hint]) => (
           <div
             key={label}
             className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 py-2 last:pb-0"
           >
             <dt className="text-text-secondary">{label}</dt>
-            <dd className="min-w-0 text-right wrap-anywhere">{value}</dd>
+            <dd className="ml-auto min-w-0 text-right wrap-anywhere">{value}</dd>
+            {hint && <dd className="basis-full text-text-secondary wrap-anywhere">{hint}</dd>}
           </div>
         ))}
       </dl>
@@ -132,12 +156,12 @@ function Details({ title, rows }: { title: string; rows: [string, ReactNode][] }
 }
 
 const time = (at?: number) => (at ? nodeTime(new Date(at * 1000).toISOString()) : '尚无记录');
-function collection(at?: number, failed?: boolean) {
+function collection(at: number | undefined, label?: Status | false) {
   return (
     <span className="inline-flex flex-wrap items-center justify-end gap-2">
-      {failed && (
-        <Badge tone="warning" size="sm">
-          异常
+      {label && (
+        <Badge tone={label[1]} size="sm">
+          {label[0]}
         </Badge>
       )}
       {time(at)}
@@ -145,7 +169,17 @@ function collection(at?: number, failed?: boolean) {
   );
 }
 
-function Diagnostics({ d, node, now }: { d: TelemetryDiagnostics; node: NodeRecord; now: number }) {
+function Diagnostics({
+  d,
+  node,
+  now,
+  ipStatus,
+}: {
+  d: TelemetryDiagnostics;
+  node: NodeRecord;
+  now: number;
+  ipStatus?: Status;
+}) {
   const exceeded = d.estimated_report_bytes > d.report_budget_bytes;
   const telemetry = node.monitoring?.telemetry;
   const traffic = telemetry?.fast?.traffic;
@@ -156,10 +190,10 @@ function Diagnostics({ d, node, now }: { d: TelemetryDiagnostics; node: NodeReco
       <Details
         title="监控采集"
         rows={[
-          ['快速采集', collection(d.fast_at, d.fast_error)],
-          ['完整采集', collection(d.full_at, d.full_error)],
-          ['公网地址', collection(d.ip_at, d.ip_error)],
-          ['线路探测', collection(d.probe_at, d.probe_error)],
+          ['快速采集', collection(d.fast_at, d.fast_error && collectionError)],
+          ['完整采集', collection(d.full_at, d.full_error && collectionError)],
+          ['公网地址', collection(d.ip_at, ipStatus)],
+          ['线路探测', collection(d.probe_at, d.probe_error && collectionError)],
         ]}
       />
       <Details
@@ -243,7 +277,28 @@ function Diagnostics({ d, node, now }: { d: TelemetryDiagnostics; node: NodeReco
   );
 }
 
-function Capabilities({ node }: { node: NodeRecord }) {
+function relayAdmissionRows(node: NodeRecord, live: boolean): DetailRow[] {
+  if (!node.engine_capable || (node.engine_profile && node.engine_profile !== 'realm')) return [];
+  const label = '中转逐线路准入';
+  const health = node.monitoring?.agent_health;
+  if (!health?.connected_at) return [[label, '等待连接']];
+  if (!health.capabilities?.includes('engine.manage.v9')) return [[label, '未协商 Realm 管理能力']];
+  const ready = health.capabilities.includes('engine.relay.admission.v1');
+  const current = live && node.state === 'online';
+  const badge = (
+    <Badge tone={current ? (ready ? 'success' : 'warning') : 'neutral'} size="sm">
+      {!current && '上次'}
+      {ready ? '已协商' : '未协商'}
+    </Badge>
+  );
+  const hint =
+    !ready && current
+      ? '请检查入口 Agent 版本、nf_conntrack、nftables 和 CAP_NET_ADMIN 权限，修复后重启 Agent。'
+      : undefined;
+  return [[label, badge, hint]];
+}
+
+function Capabilities({ node, live }: { node: NodeRecord; live: boolean }) {
   const health = node.monitoring?.agent_health;
   const has = (key: string) => health?.capabilities?.includes(key);
   const engines =
@@ -284,6 +339,7 @@ function Capabilities({ node }: { node: NodeRecord }) {
       rows={[
         ['托管引擎', list(engines)],
         ['协议', list(protocols)],
+        ...relayAdmissionRows(node, live),
         ['计量', list(meters)],
         [
           '独享服务计量',
@@ -325,6 +381,7 @@ export default function AgentHealth({
   const health = node.monitoring?.agent_health;
   const d = health?.diagnostics;
   const t = node.monitoring?.telemetry;
+  const ipStatus = publicIPStatus(node, now);
   const active = health?.connected_at;
   const management: Status = !health
     ? ['未知', 'neutral']
@@ -374,7 +431,7 @@ export default function AgentHealth({
                 .join(' / ')}
             </p>
           </StatusColumn>
-          <StatusColumn title="监控数据" status={monitoringStatus(node, now)}>
+          <StatusColumn title="监控数据" status={monitoringStatus(node, now, ipStatus)}>
             <p>快速采样 {nodeTime(t?.fast?.sampled_at ?? '')}</p>
             <p>完整采样 {nodeTime(t?.full?.sampled_at ?? '')}</p>
             {d?.send_error && (
@@ -410,7 +467,7 @@ export default function AgentHealth({
       )}
       <div className="grid min-w-0 gap-6 md:grid-cols-2">
         {d ? (
-          <Diagnostics d={d} node={node} now={now} />
+          <Diagnostics d={d} node={node} now={now} ipStatus={ipStatus} />
         ) : (
           <section className="v-card space-y-3">
             <h2 className="v-card-title">运行诊断</h2>
@@ -425,7 +482,7 @@ export default function AgentHealth({
             </p>
           </section>
         )}
-        <Capabilities node={node} />
+        <Capabilities node={node} live={stream === 'live'} />
       </div>
       {admin && (
         <MeterHealth

@@ -572,7 +572,7 @@ func problem(w http.ResponseWriter, err error) {
 	case errors.Is(err, proxy.ErrRelayAdmissionPending):
 		fail(w, 409, "relay_admission_pending", "入口节点尚未确认上一项变更，请核对 Realm 运行状态后重新分配线路。")
 	case errors.Is(err, proxy.ErrRelayAdmissionUnavailable):
-		fail(w, 409, "relay_admission_unavailable", "入口 Agent 缺少逐线路准入能力，请升级 Agent 并检查节点防火墙权限后重新分配。")
+		fail(w, 409, "relay_admission_unavailable", "入口 Agent 未协商逐线路准入。请查看入口节点的「Agent 健康」，核对 nf_conntrack 和防火墙权限后重新分配。")
 	case errors.Is(err, proxy.ErrRealmUDPUnavailable):
 		fail(w, 409, "realm_udp_unavailable", "入口节点缺少 Realm UDP 转发能力，请检查 Agent 版本和节点 UDP 配置")
 	case errors.Is(err, proxy.ErrRelayRule):

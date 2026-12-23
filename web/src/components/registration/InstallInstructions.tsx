@@ -149,6 +149,9 @@ function CommandControls(props: CommandProps) {
             PowerShell。
           </p>
         )}
+        {!props.uninstall && !props.reenrollNode && (mode === 'auto' || mode === 'realm') && (
+          <p>在支持 Realm 的 Linux 宿主机上，新安装会尝试加载 nf_conntrack 并配置开机加载。</p>
+        )}
         {!props.uninstall && (
           <p>
             命令含{props.registration ? '批量' : '一次性'}注册令牌，可能保存在终端历史中，请勿分享。
