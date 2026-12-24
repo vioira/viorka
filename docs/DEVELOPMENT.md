@@ -109,6 +109,8 @@ agent_binary_dir=$(mktemp -d)
 - Linux 联调通过该二进制的 `version --engine-mode` 识别运行环境。支持托管时测试 REALITY 往返和 Realm 配置，纯探针环境验证 REALITY 不可用、引擎管理关闭和管理连接重连。Linux 资源检查仍按系统执行。FreeBSD、macOS 和 Windows 使用纯探针配置。
 - 长稳测试还需显式设置 `VIORKA_TEST_SOAK_DURATION` 与 `VIORKA_TEST_SOAK_OUTPUT`。
 
+在 Panel 根目录运行 `./scripts/test_container_update.sh` 可验证无 init 容器更新。需要 Go、Python 3、OpenSSL 3、Docker 和相邻的 Agent 仓库（可通过 `VIORKA_AGENT_DIR` 指定）。脚本使用临时 Ed25519 密钥构建测试版本，在无外网的临时 Linux 容器中以回环 HTTPS 服务提供测试发行包。真实 Panel 和 Agent 通过 WSS 完成任务交接，核验签名和摘要错误、自动升级、启动失败回滚、回滚后的手动升级及节点身份保留。测试不需要发布密钥或生产节点。
+
 ## CI 与发布流水线
 
 ### CI（`.github/workflows/ci.yml`）

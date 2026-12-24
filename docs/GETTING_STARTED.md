@@ -130,6 +130,8 @@ Panel 依据管理连接握手结果展示引擎管理能力。在线且已握�
 
 使用 procd 的 OpenWrt / NWRT ARM64、AMD64 节点可在纯探针模式下使用面板升级。旧版直启服务（包括 v0.5.1 和 v0.6.0）可直接迁移到支持 procd 签名更新的发行版。下载并核验配套的新版官方安装器后，在节点上以 root 执行一次 `sh install.sh install`。沿用原配置和身份，无需注册令牌。下载需要代理时，可附加 `--github-proxy=<HTTPS 前缀>`。
 
+无 init 容器和 PRoot 节点若使用 v0.6.4、v0.6.5 等直启版本，也需要用 v0.6.6 或更高版本的官方安装器和签名版 Agent 原地更新一次。运行环境需能识别为容器并支持 pidfd 和 POSIX 文件锁。容器整体重启后需显式启动服务。
+
 重连后在「Agent 健康」确认支持签名升级，再到「设置 → Agent 与运行」开启自动更新。自动更新默认关闭，已是最新版时也可开启。手动升级需要节点在线、有更高的可用稳定版且没有在途更新任务。FreeBSD、macOS、Windows、ARM32、MIPS、DSM 和前台运行的探针继续使用安装器更新。设备和空间要求见 [Agent 安装说明](https://github.com/vioira/viorka-agent/blob/main/packaging/README.md)。
 
 ### 批量自动注册
