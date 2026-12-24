@@ -143,6 +143,7 @@ export default function NodeTasks({ id, session }: { id: string; session: Sessio
                   blockedReason={task.blocked_reason}
                   diagnostic={task.diagnostic}
                   updateDiagnostic={task.update_diagnostic}
+                  relayProbe={task.relay_probe}
                 />
               ),
             },

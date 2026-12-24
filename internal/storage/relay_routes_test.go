@@ -861,7 +861,8 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 	}
 }
 
-func TestRelayPeriodicProbeUsesCurrentGrantAndCooldown(t *testing.T) {
+func scheduledRelayFixture(t *testing.T) (*Store, proxy.RelayRoute) {
+	t.Helper()
 	ctx := t.Context()
 	s, r, _ := relayFixture(t)
 	task, err := s.PublishRelay(ctx, "admin", r.ID, reviewRelay(r, "publish"))
@@ -881,13 +882,19 @@ func TestRelayPeriodicProbeUsesCurrentGrantAndCooldown(t *testing.T) {
 	if _, err = s.db.Exec(`UPDATE config_revisions SET created_at=? WHERE resource_id='realm'`, at(time.Now().Add(-31*time.Minute))); err != nil {
 		t.Fatal(err)
 	}
+	return s, r
+}
+
+func TestRelayPeriodicProbeUsesCurrentGrantAndCooldown(t *testing.T) {
+	ctx := t.Context()
+	s, r := scheduledRelayFixture(t)
 	for i := 0; i < 2; i++ {
-		if err = s.ScheduleRelayProbes(ctx, time.Now()); err != nil {
+		if err := s.ScheduleRelayProbes(ctx, time.Now()); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var n int
-	if err = s.db.QueryRow(`SELECT count(*) FROM relay_probe_tasks WHERE route_id=?`, r.ID).Scan(&n); err != nil || n != 1 {
+	if err := s.db.QueryRow(`SELECT count(*) FROM relay_probe_tasks WHERE route_id=?`, r.ID).Scan(&n); err != nil || n != 1 {
 		t.Fatal("periodic check was not enqueued exactly once", n, err)
 	}
 }

@@ -5653,6 +5653,8 @@ components:
           type: string
         operation_name:
           type: string
+        relay_probe:
+          $ref: "#/components/schemas/TaskRelayProbe"
         state:
           type: string
         updated_at:
@@ -9757,6 +9759,24 @@ components:
         - items
         - total
       type: object
+    TaskRelayProbe:
+      additionalProperties: false
+      properties:
+        dial:
+          type: string
+        listen:
+          type: string
+        source:
+          description: legacy_auto is inferred from pre-upgrade scheduling metadata. legacy has no confirmed source.
+          enum:
+            - auto
+            - manual
+            - legacy
+            - legacy_auto
+          type: string
+      required:
+        - source
+      type: object
     TaskRequest:
       additionalProperties: false
       properties:
@@ -9815,6 +9835,8 @@ components:
         operation_name:
           description: Human-readable Chinese task type; unknown operations retain their code
           type: string
+        relay_probe:
+          $ref: "#/components/schemas/TaskRelayProbe"
         result: {}
         state:
           type: string
@@ -19439,7 +19461,7 @@ paths:
       summary: Recheck sing-box shared users capability
   /api/v1/nodes/{id}/tasks:
     get:
-      description: "Minimum role: viewer. Newest first by creation time and ID descending. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      description: "Minimum role: viewer. Newest first by creation time and ID descending. Omits pending and fully successful automatic relay probes. Use listTasks with node_id and operation=relay.probe for complete probe history. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listNodeTasks
       parameters:
         - in: path
@@ -25966,7 +25988,7 @@ paths:
       summary: Restore a previous template version
   /api/v1/tasks:
     get:
-      description: "Minimum role: viewer. Instance-wide tasks, newest first by created_at and ID descending. Unknown/repeated query parameters and invalid filters return 400. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      description: "Minimum role: viewer. Instance-wide tasks, newest first by created_at and ID descending. By default, pending automatic relay probes and those with both checks passed are omitted before pagination. Relay probes retain operation engine.inspect and include relay_probe metadata. Unknown/repeated query parameters and invalid filters return 400. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listTasks
       parameters:
         - in: query
@@ -25990,7 +26012,7 @@ paths:
           schema:
             maxLength: 128
             type: string
-        - description: Filter tasks by exact operation key
+        - description: Filter by operation. relay.probe includes all relay probes, including healthy and pending automatic checks. engine.inspect excludes relay probes.
           in: query
           name: operation
           schema:

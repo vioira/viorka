@@ -14,7 +14,7 @@ import (
 )
 
 func dropTaskAttemptSchema(postgres bool) string {
-	const later = "ALTER TABLE status_publication DROP COLUMN daily_traffic_days; DROP TABLE singbox_admission_blocks; DROP TABLE singbox_admission; ALTER TABLE nodes DROP COLUMN singbox_admission_capable; ALTER TABLE singbox_grant_meters DROP COLUMN held_at_retirement;"
+	const later = "DROP INDEX tasks_visible_created_id; ALTER TABLE tasks DROP COLUMN relay_probe_source; ALTER TABLE status_publication DROP COLUMN daily_traffic_days; DROP TABLE singbox_admission_blocks; DROP TABLE singbox_admission; ALTER TABLE nodes DROP COLUMN singbox_admission_capable; ALTER TABLE singbox_grant_meters DROP COLUMN held_at_retirement;"
 	if postgres {
 		return later + "DROP TRIGGER task_attempt_transition ON tasks; DROP FUNCTION record_task_attempt_transition(); DROP TABLE task_attempt_events;"
 	}

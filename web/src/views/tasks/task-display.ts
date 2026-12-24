@@ -2,6 +2,7 @@ import { engineNames, engineStatus, engineSyncError } from '@/api/engines';
 import { engineStages, updateFailureNote } from '@/api/task-diagnostics';
 import type { TaskRecord } from '@/api/tasks';
 import { decimalCounter } from '@/api/telemetry';
+import { probeStageLabel } from '@/components/proxy/relay-meta';
 
 function calibrationValues(value: unknown) {
   if (!value || typeof value !== 'object') return;
@@ -74,9 +75,13 @@ export function taskDuration(task: Pick<TaskRecord, 'state' | 'created_at' | 'up
 export function taskNote(
   task: Pick<
     TaskRecord,
-    'blocked_reason' | 'state' | 'error_code' | 'diagnostic' | 'update_diagnostic'
+    'blocked_reason' | 'state' | 'error_code' | 'diagnostic' | 'update_diagnostic' | 'relay_probe'
   >,
 ) {
+  if (task.state === 'succeeded' && task.relay_probe) {
+    const { listen, dial } = task.relay_probe;
+    return `入口监听${probeStageLabel(listen)}，上游拨号${probeStageLabel(dial)}`;
+  }
   if (task.state === 'queued' && task.blocked_reason === 'engine_profile_mismatch')
     return '当前单引擎模式不支持此任务。请恢复匹配的运行模式并重连，或取消排队任务。';
   if (task.state === 'queued' && task.blocked_reason === 'engine_unavailable')

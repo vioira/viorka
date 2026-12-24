@@ -90,13 +90,14 @@ type OverviewMemberSummary struct {
 }
 
 type OverviewTaskItem struct {
-	ID            string `json:"id"`
-	NodeID        string `json:"node_id"`
-	NodeName      string `json:"node_name"`
-	Operation     string `json:"operation"`
-	OperationName string `json:"operation_name"`
-	State         string `json:"state"`
-	UpdatedAt     string `json:"updated_at"`
+	RelayProbe    *scheduler.TaskRelayProbe `json:"relay_probe,omitempty"`
+	ID            string                    `json:"id"`
+	NodeID        string                    `json:"node_id"`
+	NodeName      string                    `json:"node_name"`
+	Operation     string                    `json:"operation"`
+	OperationName string                    `json:"operation_name"`
+	State         string                    `json:"state"`
+	UpdatedAt     string                    `json:"updated_at"`
 }
 
 type OverviewAuditItem struct {

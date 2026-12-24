@@ -1,5 +1,28 @@
 import { ApiError } from './client';
 
+export type TaskRelayProbe = {
+  source: 'manual' | 'auto' | 'legacy' | 'legacy_auto';
+  listen?: string;
+  dial?: string;
+};
+
+export function validTaskProbe(operation: string, probe?: TaskRelayProbe) {
+  return (
+    probe === undefined ||
+    (operation === 'engine.inspect' &&
+      !!probe &&
+      ['manual', 'auto', 'legacy', 'legacy_auto'].includes(probe.source) &&
+      (probe.listen === undefined || typeof probe.listen === 'string') &&
+      (probe.dial === undefined || typeof probe.dial === 'string'))
+  );
+}
+
+export function relayProbeIssue(state: string, probe?: TaskRelayProbe) {
+  if (state !== 'succeeded' || !probe) return;
+  if (!probe.listen || !probe.dial) return '结果未知';
+  if (probe.listen !== 'passed' || probe.dial !== 'passed') return '探测异常';
+}
+
 export const engineStages: Record<string, string> = {
   prepare: '准备执行',
   verify_binary: '验证引擎程序',

@@ -20,7 +20,15 @@ type TaskAttemptEvent struct {
 	RecordedAt string `json:"recorded_at"`
 }
 
+// TaskRelayProbe describes the check separately from the engine.inspect wire operation.
+type TaskRelayProbe struct {
+	Source string `json:"source" enum:"auto,manual,legacy,legacy_auto" doc:"legacy_auto is inferred from pre-upgrade scheduling metadata. legacy has no confirmed source."`
+	Listen string `json:"listen,omitempty"`
+	Dial   string `json:"dial,omitempty"`
+}
+
 type Task struct {
+	RelayProbe      *TaskRelayProbe       `json:"relay_probe,omitempty"`
 	AttemptEvents   []TaskAttemptEvent    `json:"attempt_events,omitempty"`
 	InspectEngineID string                `json:"inspect_engine_id,omitempty"`
 	BlockedReason   string                `json:"blocked_reason,omitempty"`

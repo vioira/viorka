@@ -16,8 +16,8 @@ export function taskStats(stats: TaskSummary) {
 export function taskRows(page: TaskPage) {
   return {
     total: page.total,
-    items: page.items.map((t) =>
-      pick(
+    items: page.items.map((t) => ({
+      ...pick(
         t,
         'id',
         'node_id',
@@ -31,7 +31,8 @@ export function taskRows(page: TaskPage) {
         'error_code',
         'blocked_reason',
       ),
-    ),
+      relay_probe: t.relay_probe && pick(t.relay_probe, 'source', 'listen', 'dial'),
+    })),
   };
 }
 
@@ -96,9 +97,19 @@ export function overviewStats(stats: Overview): Overview {
         pick(m, 'id', 'username', 'used_bytes', 'limit_bytes', 'status', 'kind'),
       ),
     },
-    recent_tasks: stats.recent_tasks?.map((t) =>
-      pick(t, 'id', 'node_id', 'node_name', 'operation', 'operation_name', 'state', 'updated_at'),
-    ),
+    recent_tasks: stats.recent_tasks?.map((t) => ({
+      ...pick(
+        t,
+        'id',
+        'node_id',
+        'node_name',
+        'operation',
+        'operation_name',
+        'state',
+        'updated_at',
+      ),
+      relay_probe: t.relay_probe && pick(t.relay_probe, 'source', 'listen', 'dial'),
+    })),
     recent_audit: stats.recent_audit?.map((a) =>
       pick(
         a,

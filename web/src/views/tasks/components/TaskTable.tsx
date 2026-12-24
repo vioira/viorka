@@ -83,6 +83,7 @@ export default function TaskTable({
           blockedReason={task.blocked_reason}
           diagnostic={task.diagnostic}
           updateDiagnostic={task.update_diagnostic}
+          relayProbe={task.relay_probe}
         />
       ),
     },

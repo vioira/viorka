@@ -160,6 +160,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"relay_draft", TestRelayKeepsUnpublishedManualRule},
 		{"relay_grants", TestRelayCleanupAfterLandingGrantLoss},
 		{"relay_probe", TestRelayProbeCapabilityRevisionAndTransientFailure},
+		{"relay_probe_tasks", TestRelayProbeTaskVisibility},
+		{"relay_probe_migration", TestRelayProbeTaskMigration},
 		{"relay_mapping", TestRelayConcurrentPublicMappingClaims},
 		{"relay_nat", TestRelayProviderMappingAcceptsMatchingWildcard},
 		{"relay_review", TestRelayPublishReviewsCurrentInstanceWithoutRewritingRoute},

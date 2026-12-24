@@ -1,5 +1,10 @@
 import { taskStates } from '@/api/node-tasks';
-import type { EngineDiagnostic, UpdateDiagnostic } from '@/api/task-diagnostics';
+import {
+  type EngineDiagnostic,
+  relayProbeIssue,
+  type TaskRelayProbe,
+  type UpdateDiagnostic,
+} from '@/api/task-diagnostics';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { taskNote } from '../task-display';
 
@@ -9,15 +14,19 @@ export default function TaskStatus({
   blockedReason,
   diagnostic,
   updateDiagnostic,
+  relayProbe,
 }: {
   state: string;
   errorCode: string;
   blockedReason?: string;
   diagnostic?: EngineDiagnostic;
   updateDiagnostic?: UpdateDiagnostic;
+  relayProbe?: TaskRelayProbe;
 }) {
-  const tone =
-    state === 'succeeded'
+  const issue = relayProbeIssue(state, relayProbe);
+  const tone = issue
+    ? 'text-(--status-negative-text)'
+    : state === 'succeeded'
       ? 'text-(--status-positive-text)'
       : state === 'failed'
         ? 'text-(--status-negative-text) cursor-help'
@@ -43,7 +52,8 @@ export default function TaskStatus({
   const status = (
     <span className={`inline-flex items-center gap-2 whitespace-nowrap ${tone}`}>
       <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-current" />
-      {blocked ??
+      {issue ??
+        blocked ??
         (state === 'failed' && errorCode ? updateErrors[errorCode] : undefined) ??
         taskStates[state] ??
         '未知状态'}

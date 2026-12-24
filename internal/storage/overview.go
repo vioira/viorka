@@ -18,6 +18,7 @@ import (
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/proxy"
+	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -465,8 +466,8 @@ func (s *Store) overviewAgentsAndBilling(ctx context.Context, nowTime time.Time,
 }
 
 func (s *Store) overviewRecentTasks(ctx context.Context, out *inventory.Overview) error {
-	rows, err := s.reader().QueryContext(ctx, `SELECT t.id, t.node_id, n.name, t.task_type, t.state, t.updated_at
- FROM tasks t JOIN nodes n ON n.id=t.node_id
+	rows, err := s.reader().QueryContext(ctx, `SELECT t.id, t.node_id, n.name, t.task_type, t.state, t.updated_at,`+relayProbeColumns+`
+ FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE `+visibleTask+`
  ORDER BY t.updated_at DESC, t.id DESC LIMIT 5`)
 	if err != nil {
 		return err
@@ -474,8 +475,12 @@ func (s *Store) overviewRecentTasks(ctx context.Context, out *inventory.Overview
 	defer rows.Close()
 	for rows.Next() {
 		var item inventory.OverviewTaskItem
-		if err = rows.Scan(&item.ID, &item.NodeID, &item.NodeName, &item.Operation, &item.State, &item.UpdatedAt); err != nil {
+		var probe scheduler.TaskRelayProbe
+		if err = rows.Scan(&item.ID, &item.NodeID, &item.NodeName, &item.Operation, &item.State, &item.UpdatedAt, &probe.Source, &probe.Listen, &probe.Dial); err != nil {
 			return err
+		}
+		if probe.Source != "" {
+			item.RelayProbe = &probe
 		}
 		out.RecentTasks = append(out.RecentTasks, item)
 	}

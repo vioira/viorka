@@ -35,6 +35,11 @@ it('uses one search field for a task ID and offers only the relevant clear actio
   expect(html).toContain('aria-label="刷新任务"');
 });
 
+it('separates relay history from ordinary engine inspections', () => {
+  expect(renderTasks('?op=relay.probe')).toContain('中转线路探测');
+  expect(renderTasks('?op=engine.inspect')).toContain('检查引擎');
+});
+
 it('retains filter controls and refresh for viewers without exposing cleanup settings', () => {
   const html = renderTasks('?state=failed&node=n1&op=node.inspect&window=30d', 'viewer');
   expect(html).toContain('aria-label="清除筛选"');

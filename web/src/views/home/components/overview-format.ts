@@ -1,3 +1,4 @@
+import { relayProbeIssue, type TaskRelayProbe } from '@/api/task-diagnostics';
 import type { BadgeTone } from '@/components/arc/badge/badge';
 
 export function protocolMeta(protocol: string): { label: string; color: string } {
@@ -44,7 +45,12 @@ export function clientFormatLabel(format: string): string {
   }
 }
 
-export function taskStateMeta(state: string): { label: string; tone: BadgeTone } {
+export function taskStateMeta(
+  state: string,
+  probe?: TaskRelayProbe,
+): { label: string; tone: BadgeTone } {
+  const issue = relayProbeIssue(state, probe);
+  if (issue) return { label: issue, tone: 'danger' };
   switch (state) {
     case 'succeeded':
       return { label: '成功', tone: 'success' };

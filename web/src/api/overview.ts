@@ -1,3 +1,4 @@
+import type { TaskRelayProbe } from './task-diagnostics';
 import type { TaskSummary } from './tasks';
 
 export type OverviewAttentionCategory = 'node' | 'service' | 'lifecycle' | 'member';
@@ -83,6 +84,7 @@ export type OverviewMemberSummary = {
 };
 
 export type OverviewTaskItem = {
+  relay_probe?: TaskRelayProbe;
   id: string;
   node_id: string;
   node_name: string;

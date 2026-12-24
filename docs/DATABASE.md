@@ -82,6 +82,9 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0036_singbox_admission.up.sql` | 协商在线保护能力、加密策略及确认版本、逐入口或授权的临时限制、撤销时的计费状态 | `nodes`、`singbox_admission`、`singbox_admission_blocks`、`singbox_grant_meters` |
 | `0037_public_daily_traffic.up.sql` | 公开页每日流量查询范围，已有发布和新库默认关闭。只允许 0、7、30、90、180、366 | `status_publication.daily_traffic_days` |
 | `0038_subscription_node_cleanup.up.sql` | 清除已删除节点遗留的服务关联，递增受影响的订阅版本并更新修改时间 | `subscriptions`、`subscription_service_links` |
+| `0039_relay_probe_tasks.up.sql` | 记录中转探测来源，建立默认可见任务的分页索引 | `tasks` |
+
+中转探测的 `tasks.relay_probe_source` 由 Panel 在创建任务的事务中写入，值为 `manual` 或 `auto`。升级时按 `relay_probe_tasks` 关联历史记录。请求键符合旧调度器的 64 位小写十六进制格式、请求者为发布人、距发布和上次探测均已满 30 分钟时标为 `legacy_auto`。其余历史探测标为 `legacy`，普通任务留空。历史推断仅影响默认列表展示，完整回执和任务状态保持不变。
 
 安装和升级任务根据节点架构与 musl 能力选包，将具体版本与安装包 SHA-256 保存在 `engine_operations.command_encrypted` 中。节点确认成功后更新 `engines.version`。
 

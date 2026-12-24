@@ -1,6 +1,9 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it } from 'vitest';
 import type { TaskRecord } from '@/api/tasks';
+import { taskRows } from '@/hooks/snapshot-models';
+import { taskNote } from '../task-display';
+import TaskStatus from './TaskStatus';
 import TaskTimeline from './TaskTimeline';
 
 const task = {
@@ -18,6 +21,26 @@ const task = {
 function render(overrides: Partial<TaskRecord> = {}) {
   return renderToStaticMarkup(<TaskTimeline task={{ ...task, ...overrides }} />);
 }
+it.each([
+  ['passed', 'timeout', '入口监听通过，上游拨号连接超时', '探测异常'],
+  ['refused', 'passed', '入口监听连接被拒绝，上游拨号通过', '探测异常'],
+  ['passed', undefined, '入口监听通过，上游拨号未知', '结果未知'],
+  ['passed', 'passed', '入口监听通过，上游拨号通过', '已完成'],
+])('explains a completed check with listen %s and dial %s', (listen, dial, note, status) => {
+  const probe = { source: 'auto' as const, listen, dial, private_field: 'hidden' };
+  const item = { ...task, state: 'succeeded', operation: 'engine.inspect', relay_probe: probe };
+  const row = taskRows({ items: [item], total: 1 }).items[0];
+  expect(row.relay_probe).not.toHaveProperty('private_field');
+  expect(taskNote(row)).toBe(note);
+  expect(
+    renderToStaticMarkup(
+      <TaskStatus state={row.state} errorCode="" relayProbe={row.relay_probe} />,
+    ),
+  ).toContain(status);
+  const timeline = render(item);
+  expect(timeline).toContain(note);
+  if (status !== '已完成') expect(timeline).not.toContain('确认成功');
+});
 it('shows real attempt timestamps, leaving unreported transitions out', () => {
   const pending = render();
   expect(pending).toContain('创建任务并入队');

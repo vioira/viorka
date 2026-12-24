@@ -8,6 +8,11 @@ import (
 )
 
 func TestTaskResponseOperationNames(t *testing.T) {
+	probe := &scheduler.TaskRelayProbe{Source: "auto", Listen: "passed", Dial: "timeout"}
+	got := taskResponse(scheduler.Task{Operation: "engine.inspect", State: "succeeded", RelayProbe: probe})
+	if got.OperationName != "中转线路探测" || got.Operation != "engine.inspect" || got.RelayProbe != probe || got.State != "succeeded" {
+		t.Fatalf("unexpected probe response: %+v", got)
+	}
 	for operation, name := range map[string]string{
 		"node.inspect":      "检查节点",
 		"traffic.calibrate": "校准节点流量",

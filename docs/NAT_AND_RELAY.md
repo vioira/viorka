@@ -68,6 +68,8 @@ NAT VPS 通常同时具备共享公网 IP、服务商分配的有限公私端口
 - 定时触发：后台每分钟执行 `ScheduleRelayProbes`，至多选取 8 条距离上次探测或发布超过 30 分钟的线路。
 - 网关派发携带 `relay_probe` 的 `engine.inspect` 任务至入口节点（不创建新配置修订）；Agent 对照本机托管配置分别回报 `listen`（`passed|timeout|refused|unreachable`）与上游 `dial`（`passed|dns|timeout|refused|unreachable`）。
 
+[任务中心](TASK_CENTER.md#中转线路探测)默认只展示异常的自动探测。按操作筛选「中转线路探测」可查看全部探测记录。
+
 ### 2. Panel 侧公网探测（`internal/relayprobe`）
 
 - 后台 `RunRelayPublicProbes` 在引擎、任务、权限或恢复状态提交后重算可执行探测的最早到期时间。对应 Realm 成功应用并运行后，调度器按到期时间领取工作，使用 30 秒持久租约处理中断恢复。管理员也可通过 `POST /api/v1/relays/{id}/public-probe` 手动重测。

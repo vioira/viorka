@@ -3,8 +3,10 @@ import { ApiError, apiRequest } from './client';
 import {
   type EngineDiagnostic,
   parseEngineDiagnostic,
+  type TaskRelayProbe,
   type UpdateDiagnostic,
   updateDiagnosticFromResult,
+  validTaskProbe,
 } from './task-diagnostics';
 
 export const taskOperations = [
@@ -15,6 +17,7 @@ export const taskOperations = [
   { value: 'engine.stop', label: '停止引擎' },
   { value: 'engine.uninstall', label: '卸载引擎' },
   { value: 'engine.inspect', label: '检查引擎' },
+  { value: 'relay.probe', label: '中转线路探测' },
   { value: 'engine.recover', label: '核对恢复引擎' },
   { value: 'engine.singbox.admission', label: '同步配额暂停与恢复' },
   { value: 'engine.singbox.users', label: '同步共享授权' },
@@ -40,6 +43,7 @@ export type TaskAttemptEvent = {
   recorded_at: string;
 };
 export type TaskRecord = {
+  relay_probe?: TaskRelayProbe;
   agent_update?: {
     source: 'auto' | 'manual' | 'rollout';
     from: string;
@@ -120,6 +124,7 @@ export function parseTask(value: unknown): TaskRecord {
     !task.node_id ||
     !task.operation ||
     !task.operation_name ||
+    !validTaskProbe(task.operation, task.relay_probe) ||
     !task.idempotency_key ||
     !count(task.attempt) ||
     (task.attempt_events !== undefined && !validAttemptEvents(task.attempt_events, task.attempt)) ||

@@ -10,7 +10,7 @@ export default function TaskMetrics({
   stale: boolean;
 }) {
   const metrics = [
-    { label: '近 24 小时任务', value: summary?.total, context: '按创建时间统计，重试不重复计数' },
+    { label: '近 24 小时任务', value: summary?.total, context: '含自动探测，重试不重复计数' },
     {
       label: '成功率',
       value: summary?.success_rate,

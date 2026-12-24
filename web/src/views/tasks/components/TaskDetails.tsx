@@ -234,6 +234,7 @@ export default function TaskDetails({
             blockedReason={task.blocked_reason}
             diagnostic={task.diagnostic}
             updateDiagnostic={task.update_diagnostic}
+            relayProbe={task.relay_probe}
           />
         ) : (
           <p className="text-text-secondary">任务尚未读取</p>
@@ -259,6 +260,21 @@ export default function TaskDetails({
         <dd className="wrap-anywhere font-mono">{id}</dd>
         <dt className="text-text-secondary">任务类型</dt>
         <dd>{task?.operation_name ?? '未知'}</dd>
+        {task?.relay_probe && (
+          <>
+            <dt className="text-text-secondary">触发方式</dt>
+            <dd>
+              {
+                {
+                  auto: '自动探测',
+                  manual: '手动探测',
+                  legacy_auto: '自动探测（根据历史记录推断）',
+                  legacy: '历史记录未注明',
+                }[task.relay_probe.source]
+              }
+            </dd>
+          </>
+        )}
         {inspected && (
           <>
             <dt className="text-text-secondary">检查时状态</dt>

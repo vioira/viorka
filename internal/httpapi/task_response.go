@@ -9,6 +9,7 @@ import (
 
 // TaskResponse keeps display names in the REST boundary, separate from dispatch operations.
 type TaskResponse struct {
+	RelayProbe      *scheduler.TaskRelayProbe    `json:"relay_probe,omitempty"`
 	AttemptEvents   []scheduler.TaskAttemptEvent `json:"attempt_events,omitempty" doc:"Panel-recorded dispatch, acceptance and running transitions for task details"`
 	InspectEngineID string                       `json:"inspect_engine_id,omitempty" doc:"Bound engine for a separate read-only inspection after an unknown outcome"`
 	BlockedReason   string                       `json:"blocked_reason,omitempty"`
@@ -50,6 +51,7 @@ func taskResponse(task scheduler.Task) TaskResponse {
 		}
 	}
 	return TaskResponse{
+		RelayProbe:      task.RelayProbe,
 		AttemptEvents:   task.AttemptEvents,
 		InspectEngineID: task.InspectEngineID,
 		BlockedReason:   task.BlockedReason, AgentUpdate: task.AgentUpdate, ID: task.ID,
@@ -65,7 +67,7 @@ func taskResponse(task scheduler.Task) TaskResponse {
 		CreatedAt:      task.CreatedAt,
 		UpdatedAt:      task.UpdatedAt,
 		ErrorCode:      task.ErrorCode,
-		OperationName:  taskOperationName(task.Operation),
+		OperationName:  taskOperationName(task.Operation, task.RelayProbe),
 	}
 }
 
@@ -77,7 +79,7 @@ func taskResponses(tasks []scheduler.Task) []TaskResponse {
 	return items
 }
 
-func taskOperationName(operation string) string {
+func taskOperationName(operation string, probe *scheduler.TaskRelayProbe) string {
 	switch operation {
 	case "agent.update":
 		return "更新 Agent"
@@ -98,6 +100,9 @@ func taskOperationName(operation string) string {
 	case "engine.apply":
 		return "应用引擎配置"
 	case "engine.inspect":
+		if probe != nil {
+			return "中转线路探测"
+		}
 		return "检查引擎"
 	case "engine.recover":
 		return "核对可恢复的托管引擎"

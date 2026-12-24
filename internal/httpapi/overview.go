@@ -89,7 +89,8 @@ func (a *api) readOverviewStats(ctx context.Context, actor string) (inventory.Ov
 		return result, err
 	}
 	for i := range result.RecentTasks {
-		result.RecentTasks[i].OperationName = taskOperationName(result.RecentTasks[i].Operation)
+		task := &result.RecentTasks[i]
+		task.OperationName = taskOperationName(task.Operation, task.RelayProbe)
 	}
 	for i := range result.RecentAudit {
 		result.RecentAudit[i].ActionLabel = audit.ActionLabel(result.RecentAudit[i].Action)

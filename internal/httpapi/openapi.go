@@ -375,11 +375,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Parameters = append(op.Parameters,
 			&huma.Param{Name: "state", In: "query", Schema: &huma.Schema{Type: "string", Default: "all", Enum: []any{"all", "queued", "dispatched", "accepted", "running", "succeeded", "failed", "cancelled", "rolled_back"}}},
 			&huma.Param{Name: "node_id", In: "query", Description: "Filter tasks by node ID", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
-			&huma.Param{Name: "operation", In: "query", Description: "Filter tasks by exact operation key", Schema: &huma.Schema{Type: "string"}},
+			&huma.Param{Name: "operation", In: "query", Description: "Filter by operation. relay.probe includes all relay probes, including healthy and pending automatic checks. engine.inspect excludes relay probes.", Schema: &huma.Schema{Type: "string"}},
 			&huma.Param{Name: "q", In: "query", Description: "Case-insensitive search across task ID, node ID, node name and operation", Schema: &huma.Schema{Type: "string", MaxLength: &length}},
 			&huma.Param{Name: "since", In: "query", Description: "Inclusive RFC3339 lower bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}},
 			&huma.Param{Name: "until", In: "query", Description: "Inclusive RFC3339 upper bound on created_at", Schema: &huma.Schema{Type: "string", Format: "date-time"}})
-		op.Description += "Instance-wide tasks, newest first by created_at and ID descending. Unknown/repeated query parameters and invalid filters return 400."
+		op.Description += "Instance-wide tasks, newest first by created_at and ID descending. By default, pending automatic relay probes and those with both checks passed are omitted before pagination. Relay probes retain operation engine.inspect and include relay_probe metadata. Unknown/repeated query parameters and invalid filters return 400."
 	case "taskSummary":
 		errors = append(errors, 400)
 		op.Description += "Counts tasks created within the returned UTC 24-hour window. Retries count as one task. success_rate is succeeded/(succeeded+failed)*100, null without completed outcomes. active counts all queued/dispatched/accepted/running tasks regardless of creation time. Rejects query parameters."
@@ -563,7 +563,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		}
 		if id == "listNodeTasks" {
 			errors = append(errors, 404)
-			op.Description += "Newest first by creation time and ID descending."
+			op.Description += "Newest first by creation time and ID descending. Omits pending and fully successful automatic relay probes. Use listTasks with node_id and operation=relay.probe for complete probe history."
 		}
 		errors = append(errors, 400)
 

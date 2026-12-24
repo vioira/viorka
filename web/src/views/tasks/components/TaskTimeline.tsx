@@ -1,3 +1,4 @@
+import { relayProbeIssue } from '@/api/task-diagnostics';
 import type { TaskAttemptEvent, TaskRecord } from '@/api/tasks';
 import { taskDuration, taskFinished, taskNote } from '../task-display';
 import TaskTime from './TaskTime';
@@ -9,6 +10,8 @@ const phaseLabels: Record<TaskAttemptEvent['state'], string> = {
 };
 
 function terminalLabel(task: TaskRecord) {
+  const issue = relayProbeIssue(task.state, task.relay_probe);
+  if (issue) return issue;
   if (task.state === 'cancelled') return '已取消';
   if (task.state === 'rolled_back' || task.error_code === 'update_rolled_back') return '已回滚';
   if (

@@ -3,11 +3,14 @@ import { ApiError, apiRequest } from './client';
 import {
   type EngineDiagnostic,
   parseEngineDiagnostic,
+  type TaskRelayProbe,
   type UpdateDiagnostic,
   updateDiagnosticFromResult,
+  validTaskProbe,
 } from './task-diagnostics';
 
 export type NodeTask = {
+  relay_probe?: TaskRelayProbe;
   node_name?: string;
   id: string;
   created_at: string;
@@ -41,6 +44,7 @@ export function parseTask(value: unknown, nodeId: string): NodeTask {
     task.node_id !== nodeId ||
     !task.id ||
     !task.operation_name ||
+    !validTaskProbe(task.operation, task.relay_probe) ||
     !['id', 'node_id', 'operation', 'operation_name', 'state', 'error_code', 'deadline_at'].every(
       (key) => typeof (task as unknown as Record<string, unknown>)[key] === 'string',
     ) ||

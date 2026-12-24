@@ -464,7 +464,7 @@ func (s *Store) Tasks(ctx context.Context, node string, limit int, after string)
 			return nil, err
 		}
 	}
-	query := `SELECT ` + taskColumns + ` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=?`
+	query := `SELECT ` + taskColumns + ` FROM tasks t JOIN nodes n ON n.id=t.node_id WHERE t.node_id=? AND ` + visibleTask
 	args := []any{node}
 	if after != "" {
 		query += " AND (t.created_at,t.id)<(?,?)"
@@ -486,17 +486,34 @@ func (s *Store) Tasks(ctx context.Context, node string, limit int, after string)
 	return items, rows.Err()
 }
 
+// Keep this predicate identical to tasks_visible_created_id. An Agent can
+// successfully report an unreachable port. Missing results stay visible.
+const visibleTask = `CASE
+  WHEN t.relay_probe_source NOT IN ('auto','legacy_auto') THEN 1
+  WHEN t.state IN ('queued','dispatched','accepted','running') THEN 0
+  WHEN t.state='succeeded' AND json_extract(t.result_json,'$.engine.relay_probe.listen')='passed'
+    AND json_extract(t.result_json,'$.engine.relay_probe.dial')='passed' THEN 0
+  ELSE 1 END=1`
+
+const relayProbeColumns = `t.relay_probe_source,
+ CASE WHEN t.relay_probe_source<>'' AND t.state='succeeded' THEN coalesce(json_extract(t.result_json,'$.engine.relay_probe.listen'),'') ELSE '' END,
+ CASE WHEN t.relay_probe_source<>'' AND t.state='succeeded' THEN coalesce(json_extract(t.result_json,'$.engine.relay_probe.dial'),'') ELSE '' END`
+
 // Only the typed Agent release target is selected from payload_json. Other payloads and arbitrary last_error text
 // are never exposed. The error code is restricted to known scheduler/protocol codes.
-const taskColumns = `t.id,t.node_id,t.task_type,t.idempotency_key,t.state,t.attempt,coalesce(t.deadline_at,''),t.result_json,n.name,t.max_attempts,t.created_at,t.updated_at,coalesce(t.last_error,''),CASE WHEN t.task_type='agent.update' THEN t.payload_json END`
+const taskColumns = `t.id,t.node_id,t.task_type,t.idempotency_key,t.state,t.attempt,coalesce(t.deadline_at,''),t.result_json,n.name,t.max_attempts,t.created_at,t.updated_at,coalesce(t.last_error,''),CASE WHEN t.task_type='agent.update' THEN t.payload_json END,` + relayProbeColumns
 
 func scanTask(row interface{ Scan(...any) error }) (scheduler.Task, error) {
 	var task scheduler.Task
 	var result, updatePayload sql.NullString
 	var lastError string
-	err := row.Scan(&task.ID, &task.NodeID, &task.Operation, &task.IdempotencyKey, &task.State, &task.Attempt, &task.DeadlineAt, &result, &task.NodeName, &task.MaxAttempts, &task.CreatedAt, &task.UpdatedAt, &lastError, &updatePayload)
+	var probe scheduler.TaskRelayProbe
+	err := row.Scan(&task.ID, &task.NodeID, &task.Operation, &task.IdempotencyKey, &task.State, &task.Attempt, &task.DeadlineAt, &result, &task.NodeName, &task.MaxAttempts, &task.CreatedAt, &task.UpdatedAt, &lastError, &updatePayload, &probe.Source, &probe.Listen, &probe.Dial)
 	if err != nil {
 		return task, err
+	}
+	if probe.Source != "" {
+		task.RelayProbe = &probe
 	}
 	if task.State == "queued" && (lastError == "waiting_certificate_staging" || lastError == "engine_profile_mismatch" || lastError == "engine_unavailable") {
 		task.BlockedReason = lastError
@@ -562,12 +579,21 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state s
 		query += " AND t.node_id=?"
 		args = append(args, clean.NodeID)
 	}
-	if clean.Operation != "" {
+	switch clean.Operation {
+	case "relay.probe":
+		// Explicitly requesting probes includes the full diagnostic history.
+		query += " AND t.relay_probe_source<>''"
+	case "engine.inspect":
+		query += " AND t.task_type='engine.inspect' AND t.relay_probe_source=''"
+	case "":
+		query += " AND " + visibleTask
+	default:
 		query += " AND t.task_type=?"
 		args = append(args, clean.Operation)
 	}
 	if clean.Query != "" {
-		query += " AND lower(t.id||' '||t.node_id||' '||n.name||' '||t.task_type) LIKE ? ESCAPE '!'"
+		query += ` AND lower(t.id||' '||t.node_id||' '||n.name||' '||
+			CASE WHEN t.relay_probe_source<>'' THEN 'relay.probe 中转线路探测' ELSE t.task_type END) LIKE ? ESCAPE '!'`
 		args = append(args, escapeLikeTerm(clean.Query))
 	}
 	if clean.Since != "" {
@@ -585,13 +611,13 @@ func (s *Store) TaskPageFiltered(ctx context.Context, limit, offset int, state s
 	if state == "all" && clean == (scheduler.TaskFilter{}) {
 		// The unscoped list has no node predicate and every task references a
 		// node (ON DELETE CASCADE). Skip joins while counting and paging IDs.
-		countSQL = "SELECT count(*) FROM tasks"
+		countSQL = "SELECT count(*) FROM tasks t WHERE " + visibleTask
 		join := " CROSS JOIN " // Keep the tasks_created_id page outermost on SQLite.
 		if s.postgres {
 			join = " JOIN "
 		}
 		pageSQL = "SELECT " + taskColumns + `
-			FROM (SELECT id FROM tasks ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?) p` +
+			FROM (SELECT id FROM tasks t WHERE ` + visibleTask + ` ORDER BY created_at DESC,id DESC LIMIT ? OFFSET ?) p` +
 			join + "tasks t ON t.id=p.id" + join + "nodes n ON n.id=t.node_id ORDER BY t.created_at DESC,t.id DESC"
 	} else {
 		countSQL = "SELECT count(*)"

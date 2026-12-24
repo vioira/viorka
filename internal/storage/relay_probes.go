@@ -16,6 +16,10 @@ import (
 )
 
 func (s *Store) ProbeRelay(ctx context.Context, actor, id string, input proxy.RelayAction) (scheduler.Task, error) {
+	return s.probeRelay(ctx, actor, id, input, "manual")
+}
+
+func (s *Store) probeRelay(ctx context.Context, actor, id string, input proxy.RelayAction, source string) (scheduler.Task, error) {
 	var empty scheduler.Task
 	if !proxy.ValidID(input.RequestKey) || input.Version < 1 {
 		return empty, proxy.ErrInvalid
@@ -91,6 +95,9 @@ func (s *Store) ProbeRelay(ctx context.Context, actor, id string, input proxy.Re
 	if _, err = tx.ExecContext(ctx, `INSERT INTO relay_probe_tasks(task_id,route_id,revision,requested_by,request_key) VALUES(?,?,?,?,?)`, task, id, input.Version, actor, input.RequestKey); err != nil {
 		return empty, err
 	}
+	if _, err = tx.ExecContext(ctx, `UPDATE tasks SET relay_probe_source=? WHERE id=?`, source, task); err != nil {
+		return empty, err
+	}
 	if err = audit(ctx, tx, actor, "relay.probe", "relay", id); err != nil {
 		return empty, err
 	}
@@ -156,7 +163,7 @@ func (s *Store) ScheduleRelayProbes(ctx context.Context, nowTime time.Time) erro
 	for _, d := range items {
 		// A temporarily ineligible route must not starve later IDs on every tick.
 		s.relayProbeCursor.Store(&d.id)
-		_, err = s.ProbeRelay(ctx, d.actor, d.id, proxy.RelayAction{Version: d.revision, RequestKey: auth.Random()})
+		_, err = s.probeRelay(ctx, d.actor, d.id, proxy.RelayAction{Version: d.revision, RequestKey: auth.Random()}, "auto")
 		if err != nil && !errors.Is(err, proxy.ErrRelayRevision) && !errors.Is(err, proxy.ErrConflict) && !errors.Is(err, proxy.ErrUnavailable) && !errors.Is(err, proxy.ErrForbidden) && !errors.Is(err, subscription.ErrForbidden) && !errors.Is(err, auth.ErrNotFound) {
 			return err
 		}

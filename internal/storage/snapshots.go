@@ -126,12 +126,20 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	}
 	var indexes int
 	if e = db.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type='index' AND
-		((tbl_name='tasks' AND name IN ('tasks_created_id','tasks_state_created_id')) OR
+		((tbl_name='tasks' AND name IN ('tasks_created_id','tasks_state_created_id','tasks_visible_created_id')) OR
 		 (tbl_name='nodes' AND name='nodes_online_seen') OR (tbl_name='audit_logs' AND name='audit_logs_created_id'))`).Scan(&indexes); e != nil {
 		return fmt.Errorf("validate scheduler indexes: %w", e)
 	}
-	if indexes != 4 {
+	if indexes != 5 {
 		return errors.New("missing scheduler index in snapshot")
+	}
+	var invalidProbe bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_probe_tasks p JOIN tasks t ON t.id=p.task_id
+		WHERE t.task_type!='engine.inspect' OR t.relay_probe_source NOT IN ('auto','manual','legacy','legacy_auto'))`).Scan(&invalidProbe); e != nil {
+		return fmt.Errorf("validate relay probe tasks: %w", e)
+	}
+	if invalidProbe {
+		return errors.New("invalid relay probe task in snapshot")
 	}
 	var invalidAttempts bool
 	if e = db.QueryRowContext(ctx, `SELECT NOT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='tasks' AND name='task_attempt_transition')

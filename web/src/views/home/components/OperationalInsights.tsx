@@ -464,7 +464,7 @@ export function OperationalInsights({
           ) : (
             <ul className="space-y-2">
               {recentTasks.map((task) => {
-                const status = taskStateMeta(task.state);
+                const status = taskStateMeta(task.state, task.relay_probe);
                 return (
                   <li
                     key={task.id}
