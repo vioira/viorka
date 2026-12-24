@@ -4,6 +4,7 @@ import (
 	"errors"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
+	"math"
 	"testing"
 	"time"
 
@@ -125,6 +126,8 @@ func TestMemberQuotaEnforcement(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT used_bytes FROM user_quotas WHERE kind='relay'`).Scan(&relayUsed); err != nil || relayUsed != 112 {
 		t.Fatalf("restricted entry bytes=%d: %v", relayUsed, err)
 	}
+	assertTrafficBytes(t, s, "viewer", "relay", trafficBytes{undirected: 112}, 10)
+	assertTrafficBytes(t, s, "viewer", "subscription", trafficBytes{undirected: 20}, 0)
 	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
 		t.Fatal("relay cutoff disturbed subscription", d, err)
 	}
@@ -195,6 +198,8 @@ func TestDualQuotaCounters(t *testing.T) {
 	record("other", "realm", r.ID, 229, 3)
 	record("other", "realm", r.ID, 229, 3)
 	check(38, 29)
+	assertTrafficBytes(t, s, "member", "subscription", trafficBytes{undirected: 38}, 0)
+	assertTrafficBytes(t, s, "member", "relay", trafficBytes{undirected: 29}, 0)
 	for _, tc := range []struct {
 		subLimit, relayLimit int64
 		landing, entry       bool
@@ -271,6 +276,7 @@ func TestSharedGrantQuotaMeters(t *testing.T) {
 		}
 	}
 	exec(`UPDATE engines SET desired_revision=1,observed_revision=1 WHERE id='xray'`)
+	exec(`UPDATE member_traffic_coverage SET enabled_at_ms=?`, start.Add(-time.Hour).UnixMilli())
 	exec(`UPDATE users SET role='member',password_hash=NULL WHERE id IN ('viewer','operator')`)
 	exec(`INSERT INTO shared_user_services(engine_id,service_id) VALUES('xray','one')`)
 	exec(`INSERT INTO user_quotas(user_id,kind,limit_bytes,reset_day,period_start) VALUES('viewer','subscription',500,31,'2026-01-31'),('operator','subscription',500,31,'2026-01-31')`)
@@ -319,6 +325,7 @@ func TestSharedGrantQuotaMeters(t *testing.T) {
 	eligible("ga", "viewer", start, false, false) // the previous period cannot authorize this month
 	report("node", "ga", first, 1, 100, 130, start)
 	used("viewer", 0)
+	assertNoTraffic(t, s, "viewer")
 	eligible("ga", "viewer", start, true, true)
 	eligible("ga", "operator", start, false, false)
 	report("node", "gb", first, 1, 0, 0, start)
@@ -348,6 +355,24 @@ func TestSharedGrantQuotaMeters(t *testing.T) {
 	exec(`UPDATE shared_user_grants SET restore_pending=1 WHERE id='ga'`)
 	report("node", "ga", second, 2, 12, 18, start.Add(9*time.Second))
 	used("viewer", 38)
+	assertTrafficBytes(t, s, "viewer", "subscription", trafficBytes{upload: 14, download: 24}, 10)
+	assertTrafficBytes(t, s, "operator", "subscription", trafficBytes{upload: 2, download: 3}, 0)
+	// The existing quota logic fills upload first, then the remaining download.
+	exec(`UPDATE user_quotas SET limit_bytes=0,used_bytes=? WHERE user_id='operator'`, int64(math.MaxInt64-4))
+	report("node", "gb", first, 1, 5, 14, start.Add(10*time.Second))
+	used("operator", math.MaxInt64)
+	assertTrafficBytes(t, s, "operator", "subscription", trafficBytes{upload: 5, download: 4}, 0)
+	report("node", "gb", first, 1, 7, 15, start.Add(11*time.Second))
+	used("operator", math.MaxInt64)
+	assertTrafficBytes(t, s, "operator", "subscription", trafficBytes{upload: 5, download: 4}, 0)
+	// Reset the quota, then establish a new baseline without inventing usage.
+	nextPeriod := start.AddDate(0, 1, 3)
+	report("node", "gb", first, 1, 300, 400, nextPeriod)
+	used("operator", 0)
+	assertTrafficBytes(t, s, "operator", "subscription", trafficBytes{upload: 5, download: 4}, 0)
+	report("node", "gb", first, 1, 301, 409, nextPeriod.Add(time.Minute))
+	used("operator", 10)
+	assertTrafficBytes(t, s, "operator", "subscription", trafficBytes{upload: 6, download: 13}, 0)
 }
 
 func TestRealmAdmissionIsolation(t *testing.T) {

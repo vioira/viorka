@@ -1,5 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MemberPortal } from '@/api/members';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { subscriptionAvailability } from '../portal-utils';
@@ -77,7 +77,12 @@ function makePortal(overrides: Partial<MemberPortal> = {}): MemberPortal {
 
 describe('member portal redesigned components', () => {
   it('hides unused relay quota switcher when no exclusive relays are assigned', () => {
-    const html = renderToStaticMarkup(<QuotaCockpitCard data={makePortal()} />);
+    const readTraffic = vi.fn();
+    const html = renderToStaticMarkup(
+      <QuotaCockpitCard data={makePortal()} readTraffic={readTraffic} onAccessLost={vi.fn()} />,
+    );
+    expect(html).toContain('查看流量，订阅额度');
+    expect(readTraffic).not.toHaveBeenCalled();
     expect(html).toContain('订阅额度');
     expect(html).toContain('剩余 400 GB');
     expect(html).toContain('400 GB');
@@ -103,7 +108,9 @@ describe('member portal redesigned components', () => {
         },
       ],
     });
-    const html = renderToStaticMarkup(<QuotaCockpitCard data={portal} />);
+    const html = renderToStaticMarkup(
+      <QuotaCockpitCard data={portal} readTraffic={vi.fn()} onAccessLost={vi.fn()} />,
+    );
     expect(html).toContain('订阅额度');
     expect(html).toContain('独享中转');
   });

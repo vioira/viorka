@@ -42,6 +42,15 @@ func (s *Store) RotateTelemetryHistory(ctx context.Context, now time.Time) error
 	if _, err := tx.ExecContext(ctx, `DELETE FROM metrics_history_replay WHERE bucket_start<?`, now.Add(-168*time.Hour).Unix()-300); err != nil {
 		return err
 	}
+	// Bound work on the single writer even after a long downtime. Queries
+	// apply the cutoff independently of this once-per-minute cleanup.
+	if !rollback {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM member_traffic_hourly WHERE (user_id,kind,hour_start) IN
+			(SELECT user_id,kind,hour_start FROM member_traffic_hourly WHERE hour_start<? ORDER BY hour_start LIMIT 1000)`,
+			memberTrafficCutoff(now)); err != nil {
+			return fmt.Errorf("expire member traffic: %w", err)
+		}
+	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}

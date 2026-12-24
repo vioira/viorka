@@ -11,6 +11,16 @@ export function useMemberPortal(token: string | undefined) {
   const active = useRef<AbortController | null>(null);
   const [, reportError] = useToastFeedback('error');
 
+  const invalidate = useCallback(() => {
+    active.current?.abort();
+    active.current = null;
+    setData(undefined);
+    setLoading(false);
+    setInvalidLink(true);
+    setFailed(false);
+    reportError('');
+  }, [reportError]);
+
   const refresh = useCallback(async () => {
     if (!token) return;
     active.current?.abort();
@@ -28,10 +38,8 @@ export function useMemberPortal(token: string | undefined) {
       }
     } catch (e) {
       if (controller.signal.aborted) return;
-      if (e instanceof ApiError && (e.status === 404 || e.status === 403)) {
-        setData(undefined);
-        setInvalidLink(true);
-        setFailed(false);
+      if (e instanceof ApiError && (e.status === 404 || e.status === 403 || e.status === 401)) {
+        invalidate();
       } else {
         setFailed(true);
         reportError('无法读取订阅状态，请检查网络后刷新状态。');
@@ -42,12 +50,12 @@ export function useMemberPortal(token: string | undefined) {
         setLoading(false);
       }
     }
-  }, [reportError, token]);
+  }, [invalidate, reportError, token]);
 
   useEffect(() => {
     void refresh();
     return () => active.current?.abort();
   }, [refresh]);
 
-  return { data, invalidLink, failed, loading, refresh };
+  return { data, invalidLink, failed, loading, refresh, invalidate };
 }

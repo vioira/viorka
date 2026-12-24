@@ -34,6 +34,7 @@ func TestSnapshotPreservesAccountRetirements(t *testing.T) {
 		INSERT INTO engine_node_grants(user_id,node_id,can_export) VALUES('operator','node',1);
 		INSERT INTO member_tags(id,name,created_at) VALUES('tag','tag','now');
 		INSERT INTO member_tag_bindings(user_id,tag_id,created_at) VALUES('former-member','tag','now');
+		INSERT INTO member_traffic_hourly SELECT id,'subscription',1800000000,1,2,3,0,0,1,0,0,1800000010,0 FROM users WHERE role='member';
 		UPDATE subscriptions SET owner_id='operator' WHERE user_id='surviving-member'`)
 	if err != nil {
 		t.Fatal(err)
@@ -54,6 +55,7 @@ func TestSnapshotPreservesAccountRetirements(t *testing.T) {
 	if err := s.DeleteDisabledMember(ctx, "admin", "former-member", 2); err != nil {
 		t.Fatal(err)
 	}
+	assertNoTraffic(t, s, "former-member")
 	// Reuse the freed name for another existing identity with its own password
 	// and passkey. A username-based filter would damage either this user or the
 	// historical operator, depending on which backup was restored.
@@ -111,6 +113,8 @@ func TestSnapshotPreservesAccountRetirements(t *testing.T) {
 	check(db, `SELECT count(*) FROM passkeys WHERE user_id='operator'`, 0)
 	check(db, `SELECT count(*) FROM engine_node_grants WHERE user_id='operator'`, 0)
 	check(db, `SELECT count(*) FROM member_tag_bindings WHERE user_id='former-member'`, 0)
+	check(db, `SELECT count(*) FROM member_traffic_hourly WHERE user_id='former-member'`, 0)
+	check(db, `SELECT count(*) FROM member_traffic_hourly WHERE user_id='surviving-member'`, 1)
 	check(db, `SELECT count(*) FROM subscriptions WHERE user_id='former-member'`, 0)
 	check(db, `SELECT count(*) FROM subscriptions WHERE user_id='surviving-member' AND owner_id='operator' AND token_hash IS NULL AND token_encrypted=''`, 1)
 	check(db, `SELECT count(*) FROM shared_user_grants WHERE user_id IN ('former-member','surviving-member') AND linked=0 AND desired_present=0 AND credential_encrypted='' AND restore_pending=0 AND last_error='verify_restored_version'`, 2)

@@ -156,6 +156,9 @@ function MemberPage({ memberId }: { memberId: string }) {
           setMissing(true);
           return;
         }
+        if (error instanceof ApiError && (error.status === 401 || error.status === 403)) {
+          setMember(null);
+        }
         toast({
           id: `member-detail-${memberId}`,
           type: 'error',

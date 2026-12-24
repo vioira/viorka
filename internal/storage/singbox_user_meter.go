@@ -41,8 +41,8 @@ func observeSingboxGrant(ctx context.Context, tx *sql.Tx, engine string, revisio
 		return auth.ErrConflict
 	}
 	var currentMeter singboxMeterPosition
-	err = tx.QueryRowContext(ctx, `SELECT generation,intent_version,credential_version FROM singbox_grant_meters
- WHERE engine_id=? AND grant_id=? AND service_id=? AND active=1`, engine, state.GrantID, state.ServiceID).Scan(&currentMeter.generation, &currentMeter.intent, &currentMeter.credential)
+	err = tx.QueryRowContext(ctx, `SELECT generation,intent_version,credential_version,sampled_at FROM singbox_grant_meters
+ WHERE engine_id=? AND grant_id=? AND service_id=? AND active=1`, engine, state.GrantID, state.ServiceID).Scan(&currentMeter.generation, &currentMeter.intent, &currentMeter.credential, &currentMeter.sampledAt)
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
@@ -64,6 +64,10 @@ func observeSingboxGrant(ctx context.Context, tx *sql.Tx, engine string, revisio
  WHERE engine_id=? AND grant_id=? AND active=1`,
 			retired, retired, engine, state.GrantID); err != nil {
 			return err
+		} else if !retired {
+			if err := markSingboxTrafficGap(ctx, tx, user, currentMeter.sampledAt, clock); err != nil {
+				return err
+			}
 		}
 	}
 	if m := state.Meter; m != nil && (currentMeter.generation != m.Generation || currentMeter.credential != state.CredentialVersion) {
@@ -126,15 +130,21 @@ func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item 
 		if _, err = tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET active=0,gap=1 WHERE grant_id=? AND active=1`, item.GrantID); err != nil {
 			return err
 		}
+		if err := markSingboxTrafficGap(ctx, tx, p.user, p.sampledAt, sampled); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `INSERT INTO singbox_grant_meters(engine_id,service_id,grant_id,user_id,credential_version,intent_version,base_revision,generation,uplink,downlink,sampled_at,gap)
  VALUES(?,?,?,?,?,?,?,?,?,?,?,1)`, item.EngineID, item.ServiceID, item.GrantID, p.user, sample.CredentialVersion, item.Version, *item.EngineRevision, sample.Generation, sample.Uplink, sample.Downlink, when)
 		return err
 	}
 	if sample.Uplink < uint64(p.up) || sample.Downlink < uint64(p.down) {
+		if err := markSingboxTrafficGap(ctx, tx, p.user, p.sampledAt, sampled); err != nil {
+			return err
+		}
 		_, err = tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET gap=1 WHERE grant_id=? AND active=1`, item.GrantID)
 		return err
 	}
-	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, when, clock, changed)
+	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, sampled, clock, continuousCounter, changed)
 	if err != nil {
 		return err
 	}
@@ -142,7 +152,11 @@ func recordSingboxGrantUsage(ctx context.Context, tx *sql.Tx, node string, item 
 	return err
 }
 
-func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition, sample *v1.EngineSingboxCounter, when string, clock time.Time, changed *bool) (int64, error) {
+func markSingboxTrafficGap(ctx context.Context, tx *sql.Tx, user, previous string, sampled time.Time) error {
+	return recordMemberTrafficTx(ctx, tx, user, "subscription", previous, sampled, sampled, missingCounter, trafficBytes{})
+}
+
+func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition, sample *v1.EngineSingboxCounter, sampled, clock time.Time, source trafficSource, changed *bool) (int64, error) {
 	var used, limit int64
 	var period string
 	var day int
@@ -151,8 +165,10 @@ func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition,
 		return 0, err
 	}
 	start := quotaPeriodStart(clock, day)
+	when := at(sampled)
 	var delta, up int64
-	if !p.held && when >= start && p.sampledAt >= start {
+	billable := !p.held && when >= start && p.sampledAt >= start
+	if billable {
 		up = int64(sample.Uplink) - p.up
 		down := int64(sample.Downlink) - p.down
 		delta = up + min(down, math.MaxInt64-up)
@@ -161,11 +177,18 @@ func chargeSingboxDelta(ctx context.Context, tx *sql.Tx, p singboxMeterPosition,
 		cutoff := max(start, at(clock.Add(-quotaMeterMaxAge)))
 		*changed = p.sampledAt < cutoff && when >= cutoff || used < limit && delta >= limit-used || period < start
 	}
+	if period < start {
+		used = 0
+	}
+	charged, upload := min(delta, math.MaxInt64-used), min(up, math.MaxInt64-used)
 	if period < start || delta > 0 {
-		if period < start {
-			used = 0
+		if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=(CASE WHEN period_start<? THEN 0 ELSE upload_bytes END)+?,used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, start, upload, used+charged, start, p.user); err != nil {
+			return 0, err
 		}
-		if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=(CASE WHEN period_start<? THEN 0 ELSE upload_bytes END)+?,used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, start, min(up, math.MaxInt64-used), used+min(delta, math.MaxInt64-used), start, p.user); err != nil {
+	}
+	if billable && (delta == 0 || charged > 0) {
+		charge := trafficBytes{upload: upload, download: charged - upload}
+		if err := recordMemberTrafficTx(ctx, tx, p.user, "subscription", p.sampledAt, sampled, clock, source, charge); err != nil {
 			return 0, err
 		}
 	}
@@ -193,6 +216,11 @@ func finalizeSingboxTail(ctx context.Context, tx *sql.Tx, engine string, sample 
 		return nil
 	}
 	when := at(clock)
+	if sample.Missing || sample.Uplink < uint64(p.up) || sample.Downlink < uint64(p.down) {
+		if err := markSingboxTrafficGap(ctx, tx, p.user, p.sampledAt, clock); err != nil {
+			return err
+		}
+	}
 	if sample.Missing {
 		_, err = tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET final=1,missing=1,gap=1 WHERE grant_id=? AND credential_version=? AND generation=?`, sample.GrantID, sample.CredentialVersion, sample.Generation)
 		return err
@@ -204,7 +232,7 @@ func finalizeSingboxTail(ctx context.Context, tx *sql.Tx, engine string, sample 
 			sample.Uplink, sample.Downlink, when, sample.GrantID, sample.CredentialVersion, sample.Generation)
 		return err
 	}
-	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, when, clock, nil)
+	accounted, err := chargeSingboxDelta(ctx, tx, p, sample, clock, clock, retiredCounter, nil)
 	if err != nil {
 		return err
 	}
@@ -218,10 +246,10 @@ func finalizeSingboxTail(ctx context.Context, tx *sql.Tx, engine string, sample 
 // may close with a new epoch. Record the gap without guessing a byte delta.
 func finalizeUnobservedSingboxEpoch(ctx context.Context, tx *sql.Tx, engine string, sample *v1.EngineSingboxCounter, clock time.Time) error {
 	var p singboxMeterPosition
-	err := tx.QueryRowContext(ctx, `SELECT user_id,generation,intent_version,base_revision FROM singbox_grant_meters
+	err := tx.QueryRowContext(ctx, `SELECT user_id,generation,intent_version,base_revision,sampled_at FROM singbox_grant_meters
  WHERE engine_id=? AND service_id=? AND grant_id=? AND credential_version=? AND retired=1 AND final=0
  AND (SELECT count(*) FROM singbox_grant_meters WHERE grant_id=? AND credential_version=? AND retired=1 AND final=0)=1`,
-		engine, sample.ServiceID, sample.GrantID, sample.CredentialVersion, sample.GrantID, sample.CredentialVersion).Scan(&p.user, &p.generation, &p.intent, &p.base)
+		engine, sample.ServiceID, sample.GrantID, sample.CredentialVersion, sample.GrantID, sample.CredentialVersion).Scan(&p.user, &p.generation, &p.intent, &p.base, &p.sampledAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return auth.ErrConflict
 	}
@@ -229,6 +257,9 @@ func finalizeUnobservedSingboxEpoch(ctx context.Context, tx *sql.Tx, engine stri
 		return err
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE singbox_grant_meters SET retired=0,gap=1 WHERE grant_id=? AND credential_version=? AND generation=?`, sample.GrantID, sample.CredentialVersion, p.generation); err != nil {
+		return err
+	}
+	if err := markSingboxTrafficGap(ctx, tx, p.user, p.sampledAt, clock); err != nil {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO singbox_grant_meters(engine_id,service_id,grant_id,user_id,credential_version,intent_version,base_revision,generation,uplink,downlink,sampled_at,active,retired,final,gap,missing)

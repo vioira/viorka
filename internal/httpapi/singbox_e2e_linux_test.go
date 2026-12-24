@@ -246,6 +246,8 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 		return used
 	}
 	await("two independent telemetry observations", func() bool { return usage(alice.Member.ID) >= 2048 && usage(bob.Member.ID) >= 2048 })
+	assertMeterHistory(t, controlDB, alice.Member.ID, "subscription", true)
+	assertMeterHistory(t, controlDB, bob.Member.ID, "subscription", true)
 	t.Log("one shared batch restarted sing-box once despite the supervisor error and dropped WSS result")
 	baseline := readEngine()
 	if !baseline.SingboxAdmissionCapable {
@@ -380,6 +382,7 @@ func TestSingboxSharedAcrossRepositories(t *testing.T) {
 	if _, ready := singboxE2ESubscription(t, f, alice.FormatURLs[subscription.Generic]); ready {
 		t.Fatal("revoked credentials were exported during rollback")
 	}
+	assertMeterHistory(t, controlDB, alice.Member.ID, "subscription", true)
 	var oldGeneration string
 	if err := controlDB.QueryRowContext(ctx, `SELECT generation FROM singbox_grant_meters WHERE user_id=? AND active=1`, bob.Member.ID).Scan(&oldGeneration); err != nil {
 		t.Fatal(err)

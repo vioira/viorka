@@ -1,6 +1,7 @@
 import { Ban, Copy, KeyRound, Plus, QrCode, ShieldAlert, Tag, Trash2, X } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
+import { getMemberTraffic, type ReadMemberTraffic } from '@/api/member-traffic';
 import {
   activateMemberSubscription,
   changeMemberSubscriptionLink,
@@ -46,6 +47,7 @@ import QuotaFields, {
   quotaStatus,
 } from '@/components/member-quota-fields';
 import MemberQuotaMeter from '@/components/member-quota-meter';
+import MemberTrafficDialog from '@/components/member-traffic';
 import { endpointText, relayStatusLabel } from '@/components/proxy/relay-meta';
 import { RefreshButton } from '@/components/refresh-button';
 import SubscriptionImportButton from '@/components/subscription-import-button';
@@ -139,6 +141,10 @@ export default function MemberWorkspace({
   }
 
   // Quota editing state
+  const readTraffic = useCallback<ReadMemberTraffic>(
+    (query, signal) => getMemberTraffic(member.id, query, signal),
+    [member.id],
+  );
   const [quotaVersion, setQuotaVersion] = useState<number | null>(null);
   const editingQuota = quotaVersion !== null;
   const [subQuotaDraft, setSubQuotaDraft] = useState(() => quotaDraft(member.subscription_quota));
@@ -1138,6 +1144,12 @@ export default function MemberWorkspace({
                       <dd className="text-foreground">暂停落地授权与依赖中转</dd>
                     </div>
                   </dl>
+                  <MemberTrafficDialog
+                    name={member.username}
+                    initialKind="subscription"
+                    read={readTraffic}
+                    onAccessLost={onReloadList}
+                  />
                 </section>
 
                 <section className="space-y-3 rounded-(--radius-control) border-[1px] border-border bg-background p-4">
@@ -1179,6 +1191,12 @@ export default function MemberWorkspace({
                       <dd className="text-foreground">仅暂停中转入口，保留直连</dd>
                     </div>
                   </dl>
+                  <MemberTrafficDialog
+                    name={member.username}
+                    initialKind="relay"
+                    read={readTraffic}
+                    onAccessLost={onReloadList}
+                  />
                 </section>
               </div>
             )}

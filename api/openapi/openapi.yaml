@@ -4402,6 +4402,165 @@ components:
       required:
         - tag_ids
       type: object
+    MemberTraffic:
+      additionalProperties: false
+      properties:
+        available_from:
+          format: date-time
+          type: string
+        available_kinds:
+          items:
+            type: string
+          maxItems: 2
+          minItems: 1
+          type: array
+        delayed_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        download_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        end:
+          format: date-time
+          type: string
+        estimated_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        granularity:
+          enum:
+            - day
+            - hour
+          type: string
+        items:
+          items:
+            $ref: "#/components/schemas/MemberTrafficItem"
+          maxItems: 31
+          minItems: 1
+          type: array
+        kind:
+          enum:
+            - subscription
+            - relay
+          type: string
+        server_time:
+          format: date-time
+          type: string
+        start:
+          format: date-time
+          type: string
+        total_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        tz:
+          enum:
+            - UTC
+            - Asia/Shanghai
+          type: string
+        undirected_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        upload_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+      required:
+        - kind
+        - granularity
+        - tz
+        - start
+        - end
+        - server_time
+        - available_from
+        - available_kinds
+        - items
+        - total_bytes
+        - upload_bytes
+        - download_bytes
+        - undirected_bytes
+        - estimated_bytes
+        - delayed_bytes
+      type: object
+    MemberTrafficItem:
+      additionalProperties: false
+      properties:
+        current:
+          type: boolean
+        delayed_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        download_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        elapsed_hours:
+          format: int64
+          maximum: 24
+          minimum: 0
+          type: integer
+        end:
+          format: date-time
+          type: string
+        estimated_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        has_estimate:
+          type: boolean
+        has_gap:
+          type: boolean
+        observed_hours:
+          format: int64
+          maximum: 24
+          minimum: 0
+          type: integer
+        start:
+          format: date-time
+          type: string
+        total_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        undirected_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+        upload_bytes:
+          pattern: ^[0-9]{1,22}$
+          type:
+            - string
+            - "null"
+      required:
+        - start
+        - end
+        - current
+        - has_gap
+        - has_estimate
+        - observed_hours
+        - elapsed_hours
+        - total_bytes
+        - upload_bytes
+        - download_bytes
+        - undirected_bytes
+        - estimated_bytes
+        - delayed_bytes
+      type: object
     MeterHealth:
       additionalProperties: false
       properties:
@@ -16988,6 +17147,101 @@ paths:
       security:
         - cookieAuth: []
       summary: Replace the tags assigned to an ordinary member
+  /api/v1/members/{id}/traffic:
+    get:
+      description: "Minimum role: admin. Returns one quota's hourly or daily billed usage within the last 2160 UTC hours, including the current hour. The calendar uses the requested timezone. End times are exclusive. Decimal byte strings are null without a reading. Estimated and delayed bytes are subsets of the total. Elapsed hours exclude the current hour. Responses are private and no-store."
+      operationId: getMemberTraffic
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+        - in: query
+          name: kind
+          schema:
+            default: subscription
+            enum:
+              - subscription
+              - relay
+            type: string
+        - in: query
+          name: granularity
+          schema:
+            default: day
+            enum:
+              - day
+              - hour
+            type: string
+        - in: query
+          name: tz
+          schema:
+            default: UTC
+            enum:
+              - UTC
+              - Asia/Shanghai
+            type: string
+        - description: Daily queries only. Defaults to 7d.
+          in: query
+          name: range
+          schema:
+            enum:
+              - 7d
+              - 30d
+              - month
+            type: string
+        - description: Only with range=month. Defaults to the current month.
+          in: query
+          name: month
+          schema:
+            pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+            type: string
+        - description: Required for hourly queries only.
+          in: query
+          name: date
+          schema:
+            format: date
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberTraffic"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      security:
+        - cookieAuth: []
+      summary: Read a subscription member’s traffic history
   /api/v1/node-categories:
     get:
       description: "Minimum role: viewer. "
@@ -24485,6 +24739,101 @@ paths:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Service Unavailable
       summary: Read the member portal by subscription token
+  /api/v1/subscription-links/{token}/portal/traffic:
+    get:
+      description: Only the active bearer token identifies the member. Disabled members and revoked links return 404. Quota expiry or exhaustion does not block this read. Returns one quota's hourly or daily billed usage within the last 2160 UTC hours, including the current hour. The calendar uses the requested timezone. End times are exclusive. Decimal byte strings are null without a reading. Estimated and delayed bytes are subsets of the total. Elapsed hours exclude the current hour. Responses are private and no-store.
+      operationId: getPortalTraffic
+      parameters:
+        - description: Secret subscription bearer token. Keep the full URL private.
+          in: path
+          name: token
+          required: true
+          schema:
+            pattern: ^[0-9a-f]{64}$
+            type: string
+        - in: query
+          name: kind
+          schema:
+            default: subscription
+            enum:
+              - subscription
+              - relay
+            type: string
+        - in: query
+          name: granularity
+          schema:
+            default: day
+            enum:
+              - day
+              - hour
+            type: string
+        - in: query
+          name: tz
+          schema:
+            default: UTC
+            enum:
+              - UTC
+              - Asia/Shanghai
+            type: string
+        - description: Daily queries only. Defaults to 7d.
+          in: query
+          name: range
+          schema:
+            enum:
+              - 7d
+              - 30d
+              - month
+            type: string
+        - description: Only with range=month. Defaults to the current month.
+          in: query
+          name: month
+          schema:
+            pattern: ^[0-9]{4}-(0[1-9]|1[0-2])$
+            type: string
+        - description: Required for hourly queries only.
+          in: query
+          name: date
+          schema:
+            format: date
+            type: string
+      responses:
+        "200":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MemberTraffic"
+          description: OK
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
+        "404":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Not Found
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+        "503":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Service Unavailable
+      summary: Read personal traffic history using a subscription token
   /api/v1/subscription-recovery:
     get:
       description: "Minimum role: operator.  The total counts all accessible records matching the request filters. Pages past the end return an empty items array."

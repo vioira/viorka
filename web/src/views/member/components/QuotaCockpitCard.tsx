@@ -1,14 +1,18 @@
 import { useState } from 'react';
+import type { ReadMemberTraffic } from '@/api/member-traffic';
 import type { MemberPortal, UserQuota } from '@/api/members';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { quotaStatus } from '@/components/member-quota-fields';
 import MemberQuotaMeter from '@/components/member-quota-meter';
+import MemberTrafficDialog from '@/components/member-traffic';
 import { formatBytes } from '@/utils/byte-units';
 import { computeExpiryDays, computeNextReset } from '../portal-utils';
 
 export interface QuotaCockpitCardProps {
   data: MemberPortal;
+  readTraffic: ReadMemberTraffic;
+  onAccessLost: () => void;
 }
 
 function quotaPercent(quota: UserQuota): number {
@@ -16,7 +20,11 @@ function quotaPercent(quota: UserQuota): number {
   return Math.min(100, Math.round((quota.used_bytes / quota.limit_bytes) * 100));
 }
 
-export default function QuotaCockpitCard({ data }: QuotaCockpitCardProps) {
+export default function QuotaCockpitCard({
+  data,
+  readTraffic,
+  onAccessLost,
+}: QuotaCockpitCardProps) {
   const hasRelays = data.relay_routes.length > 0;
   const [selectedTab, setSelectedTab] = useState<'subscription' | 'relay'>('subscription');
   const activeTab = hasRelays ? selectedTab : 'subscription';
@@ -117,6 +125,12 @@ export default function QuotaCockpitCard({ data }: QuotaCockpitCardProps) {
             </p>
           </div>
         </div>
+        <MemberTrafficDialog
+          name={data.username}
+          initialKind={activeTab}
+          read={readTraffic}
+          onAccessLost={onAccessLost}
+        />
       </div>
 
       {topConsumers.length > 0 ? (

@@ -17,6 +17,7 @@ type memberWorkbenchRepository interface {
 	DeleteDisabledMember(context.Context, string, string, int64) error
 	Members(context.Context, string, subscription.MemberListQuery) (subscription.MemberList, error)
 	MemberDetail(context.Context, string, string) (subscription.MemberDetail, error)
+	MemberTraffic(context.Context, string, string, subscription.MemberTrafficQuery) (subscription.MemberTraffic, error)
 	OnboardMember(context.Context, string, subscription.MemberOnboardRequest) (subscription.MemberOnboardResponse, error)
 	ActivateMemberSubscription(context.Context, string, string, subscription.MemberActivateSubscriptionRequest) (subscription.MemberOnboardResponse, error)
 	AddMemberGrant(context.Context, string, string, subscription.ServiceRef) (subscription.MemberDetail, error)
@@ -176,6 +177,20 @@ func (a *api) registerMembers(routes routeRegistry) {
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		writeJSON(w, 200, detail)
+	}))
+
+	routes.handle("GET /api/v1/members/{id}/traffic", "getMemberTraffic", "admin", 200, nil, subscription.MemberTraffic{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		repo, ok := workbench(w)
+		if !ok {
+			return
+		}
+		var out subscription.MemberTraffic
+		q, err := memberTrafficQuery(r)
+		if err == nil {
+			out, err = repo.MemberTraffic(r.Context(), s.User.ID, r.PathValue("id"), q)
+		}
+		a.writeMemberTraffic(w, r, out, err)
 	}))
 
 	routes.handle("PATCH /api/v1/members/{id}", "updateMemberProfile", "admin", 200, subscription.MemberProfileRequest{}, subscription.MemberDetail{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {

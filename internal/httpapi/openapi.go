@@ -254,6 +254,20 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 			op.Description += "Authenticated portal requests write a redacted access record with format link and are excluded from download counts. "
 		}
 		op.Description += "Returns one authorized client URI for the member after checking subscription quota, owner permissions and applied credentials. For an assigned Realm route, the engine and service IDs identify the entry engine and route. The relay quota and verified serving path are also checked. Responses are private and no-store."
+	case "getMemberTraffic", "getPortalTraffic":
+		errors = append(errors, 400, 404)
+		if id == "getPortalTraffic" {
+			errors = append(errors, 429, 503)
+			op.Description += "Only the active bearer token identifies the member. Disabled members and revoked links return 404. Quota expiry or exhaustion does not block this read. "
+		}
+		op.Description += "Returns one quota's hourly or daily billed usage within the last 2160 UTC hours, including the current hour. The calendar uses the requested timezone. End times are exclusive. Decimal byte strings are null without a reading. Estimated and delayed bytes are subsets of the total. Elapsed hours exclude the current hour. Responses are private and no-store."
+		op.Parameters = append(op.Parameters,
+			&huma.Param{Name: "kind", In: "query", Schema: &huma.Schema{Type: "string", Default: "subscription", Enum: []any{"subscription", "relay"}}},
+			&huma.Param{Name: "granularity", In: "query", Schema: &huma.Schema{Type: "string", Default: "day", Enum: []any{"day", "hour"}}},
+			&huma.Param{Name: "tz", In: "query", Schema: &huma.Schema{Type: "string", Default: "UTC", Enum: []any{"UTC", "Asia/Shanghai"}}},
+			&huma.Param{Name: "range", In: "query", Description: "Daily queries only. Defaults to 7d.", Schema: &huma.Schema{Type: "string", Enum: []any{"7d", "30d", "month"}}},
+			&huma.Param{Name: "month", In: "query", Description: "Only with range=month. Defaults to the current month.", Schema: &huma.Schema{Type: "string", Pattern: "^[0-9]{4}-(0[1-9]|1[0-2])$"}},
+			&huma.Param{Name: "date", In: "query", Description: "Required for hourly queries only.", Schema: &huma.Schema{Type: "string", Format: "date"}})
 	case "getMemberPortal":
 		errors = append(errors, 400, 404, 409, 429, 503)
 		op.Description += "Reads the member's subscription links, quotas and assigned service status using the path token. Revoked or rotated links and disabled members return 404. Quota expiration and exhaustion remain visible in the snapshot. Responses are no-store."
@@ -614,6 +628,8 @@ func operationSummary(id string) string {
 		"listProxyServices":               "List proxy services and associated relay routes",
 		"getMemberGrantLink":              "Export a member's service connection link",
 		"getPortalGrantLink":              "Export a service connection link using the member's subscription token",
+		"getMemberTraffic":                "Read a subscription member’s traffic history",
+		"getPortalTraffic":                "Read personal traffic history using a subscription token",
 		"listProxyServiceGrants":          "List members authorized on a proxy service",
 		"listMembers":                     "List ordinary members and personal subscription summaries",
 		"listMemberTags":                  "List member tags and bound member counts",

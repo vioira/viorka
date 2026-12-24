@@ -194,12 +194,25 @@ func TestSingboxSharedTailSettlement(t *testing.T) {
 	if err := s.Reply(ctx, "node", "task.result", singboxFixtureReply(d, &v1.EngineSingboxBatchResult{State: "collected", Counters: []*v1.EngineSingboxCounter{&wrong}})); !errors.Is(err, auth.ErrConflict) {
 		t.Fatalf("tail with mismatched service accepted: %v", err)
 	}
+	// A failed history write must leave both the tail receipt and usage replayable.
+	liveQuotaSQL(t, s, `ALTER TABLE member_traffic_hourly RENAME TO unavailable_traffic`)
+	if err := s.Reply(ctx, "node", "task.result", singboxFixtureReply(d, &v1.EngineSingboxBatchResult{State: "collected", Counters: []*v1.EngineSingboxCounter{tail}})); err == nil {
+		t.Fatal("history failure accepted a final receipt")
+	}
+	liveQuotaSQL(t, s, `ALTER TABLE unavailable_traffic RENAME TO member_traffic_hourly`)
+	var before int64
+	var final bool
+	if err := s.db.QueryRowContext(ctx, `SELECT used_bytes,(SELECT final FROM singbox_grant_meters WHERE grant_id='alice' AND generation=?) FROM user_quotas WHERE user_id='viewer' AND kind='subscription'`, replacement).Scan(&before, &final); err != nil || before != 155 || final {
+		t.Fatal("failed tail advanced quota or receipt", before, final, err)
+	}
+	assertTrafficBytes(t, s, "viewer", "subscription", trafficBytes{upload: 102, download: 53}, 0)
 	apply(d, "collected", nil, []*v1.EngineSingboxCounter{tail})
 	apply(d, "collected", nil, []*v1.EngineSingboxCounter{tail})
 	var used, settled int
 	if err := s.db.QueryRowContext(ctx, `SELECT used_bytes,(SELECT count(*) FROM singbox_grant_meters WHERE settled=1) FROM user_quotas WHERE user_id='viewer' AND kind='subscription'`).Scan(&used, &settled); err != nil || used != 160 || settled != 0 {
 		t.Fatalf("usage=%d settled=%d before ack: %v", used, settled, err)
 	}
+	assertTrafficBytes(t, s, "viewer", "subscription", trafficBytes{upload: 104, download: 56}, 5)
 	d = claimSingboxFixture(t, s, "settle")
 	if len(d.Engine.SingboxUsers.Settled) != 1 || *d.Engine.SingboxUsers.Settled[0] != *tail {
 		t.Fatal("settlement does not confirm the exact committed tail")
