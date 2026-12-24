@@ -459,6 +459,22 @@ components:
           type: integer
         enabled:
           type: boolean
+        exclude_categories:
+          description: Exclude members of any of these groups or tags from all-node or category scope.
+          items:
+            type: string
+          maxItems: 64
+          type:
+            - array
+            - "null"
+        exclude_nodes:
+          description: Node IDs excluded from all-node or category scope.
+          items:
+            type: string
+          maxItems: 512
+          type:
+            - array
+            - "null"
         id:
           type: string
         metric:
@@ -486,6 +502,7 @@ components:
         nodes:
           items:
             type: string
+          maxItems: 512
           type:
             - array
             - "null"
@@ -8024,6 +8041,20 @@ components:
           items:
             type: string
           maxItems: 64
+          type:
+            - array
+            - "null"
+        exclude_categories:
+          items:
+            type: string
+          maxItems: 64
+          type:
+            - array
+            - "null"
+        exclude_nodes:
+          items:
+            type: string
+          maxItems: 512
           type:
             - array
             - "null"

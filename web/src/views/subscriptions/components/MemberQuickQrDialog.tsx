@@ -7,6 +7,7 @@ import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
 import QRCode from '@/components/lazy-qr-code';
+import { useDialogFocus } from './useDialogFocus';
 
 interface Props {
   member: { id: string; username: string } | null;
@@ -15,6 +16,7 @@ interface Props {
 
 export default function MemberQuickQrDialog({ member, onClose }: Props) {
   const { toast } = useToastStack();
+  const dialogFocus = useDialogFocus();
   const [url, setUrl] = useState('');
   const [loading, setLoading] = useState(false);
   const abortRef = useRef<AbortController | null>(null);
@@ -50,6 +52,7 @@ export default function MemberQuickQrDialog({ member, onClose }: Props) {
     <Dialog open={member !== null} onOpenChange={(next) => !next && onClose()}>
       {member && (
         <DialogContent
+          {...dialogFocus}
           title={`${member.username} 个人订阅链接`}
           description="客户端扫码导入或复制自动识别链接，浏览器打开可查看额度门户。"
           footer={

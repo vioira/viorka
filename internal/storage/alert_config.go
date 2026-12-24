@@ -5,7 +5,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"slices"
 	"time"
 
@@ -217,42 +216,31 @@ func (s *Store) SaveAlertSettings(ctx context.Context, actor string, edit alerts
 		priorRules[r.ID] = r
 	}
 	var delay int
-	validatedNodes := map[string]bool{}
 	nowMS := time.Now().UnixMilli()
 	for i, r := range c.Rules {
 		p, exists := priorRules[r.ID]
 		if r.ID == alerts.Builtin && r.Enabled {
 			delay = r.WindowMinutes
 		}
-		if exists && p.SameCondition(r) {
-			delete(priorRules, r.ID)
+		if e = validateAlertScope(ctx, tx, r, p); e != nil {
+			return e
+		}
+		c.Rules[i].Since = nowMS
+		if !exists || !p.SameBaseCondition(r) {
+			continue
+		}
+		delete(priorRules, r.ID)
+		if p.SameCondition(r) {
 			c.Rules[i].Since = p.Since
-		} else {
-			c.Rules[i].Since = nowMS
+			continue
 		}
-		for _, category := range r.Categories {
-			if slices.Contains(p.Categories, category) {
-				continue
-			}
-			var present bool
-			if e = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM node_categories WHERE id=?)", category).Scan(&present); e != nil {
-				return e
-			}
-			if !present {
-				return auth.ErrInvalid
-			}
+		// Adding exceptions leaves the existing windows valid. If a node can
+		// re-enter, don't evaluate samples collected while it was excluded.
+		if !removedExclusion(p.ExcludeNodes, r.ExcludeNodes) && !removedExclusion(p.ExcludeCategories, r.ExcludeCategories) {
+			c.Rules[i].Since = p.Since
 		}
-		for _, node := range r.Nodes {
-			if validatedNodes[node] || slices.Contains(p.Nodes, node) {
-				continue
-			}
-			var present int
-			if e = tx.QueryRowContext(ctx, "SELECT 1 FROM nodes WHERE id=?", node).Scan(&present); errors.Is(e, sql.ErrNoRows) {
-				return auth.ErrInvalid
-			} else if e != nil {
-				return e
-			}
-			validatedNodes[node] = true
+		if e = pruneRuleAlertStates(ctx, tx, r); e != nil {
+			return e
 		}
 	}
 	for id := range priorRules {
@@ -302,6 +290,10 @@ func removeAlertNode(ctx context.Context, tx *sql.Tx, node string) (bool, error)
 	changed := false
 	for i := range cfg.Rules {
 		r := &cfg.Rules[i]
+		if idx := slices.Index(r.ExcludeNodes, node); idx >= 0 {
+			r.ExcludeNodes = slices.Delete(r.ExcludeNodes, idx, idx+1)
+			changed = true
+		}
 		idx := slices.Index(r.Nodes, node)
 		if idx < 0 {
 			continue

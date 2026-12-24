@@ -15,7 +15,14 @@ const risk: SamplingRisk = {
   suggested_minutes: 2,
 };
 const draft: SamplingCheck = {
-  rule: { metric: 'disk', window_minutes: 1, nodes: [], categories: ['edge'] },
+  rule: {
+    metric: 'disk',
+    window_minutes: 1,
+    nodes: [],
+    categories: ['edge'],
+    exclude_nodes: ['lab'],
+    exclude_categories: ['maintenance'],
+  },
 };
 
 it('distinguishes a tight boundary, a short window and a probe snapshot gap', () => {

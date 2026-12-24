@@ -16,12 +16,23 @@ func TestAlertSettingsAdminAndValidation(t *testing.T) {
 	expectStatus(t, f.request("GET", path, nil, false), 401)
 	v := decodeResponse[alerts.View](t, f.request("GET", path, nil, true), 200)
 	edit := alerts.Edit{Config: v.Config}
+	edit.Config.Rules[0].ExcludeNodes = []string{"unknown"}
+	expectStatus(t, f.request("PUT", path, edit, true), 400)
+	id, _ := f.enroll()
+	edit.Config.Rules[0].ExcludeNodes = []string{id}
+	edit.Config.Rules[0].ExcludeCategories = []string{"unknown"}
+	expectStatus(t, f.request("PUT", path, edit, true), 400)
+	edit.Config.Rules[0].ExcludeCategories = nil
 	edit.Config.Timezone = "invalid/zone"
 	expectStatus(t, f.request("PUT", path, edit, true), 400)
 	edit.Config.Timezone = "Asia/Shanghai"
 	saved := decodeResponse[alerts.View](t, f.request("PUT", path, edit, true), 200)
-	if saved.Config.Revision != 2 {
+	if saved.Config.Revision != 2 || !slices.Equal(saved.Config.Rules[0].ExcludeNodes, []string{id}) {
 		t.Fatal(saved)
+	}
+	status := decodeResponse[alerts.StatusPage](t, f.request("GET", path+"/rules/node-offline/status", nil, true), 200)
+	if status.Total != 0 || len(status.Items) != 0 {
+		t.Fatal(status)
 	}
 	expectStatus(t, f.request("PUT", path, edit, true), 409)
 	expectStatus(t, f.request("POST", path+"/channels/missing/test", nil, true), 404)
@@ -112,6 +123,18 @@ func TestAlertSamplingPermissionsAndTransport(t *testing.T) {
 	if frame.Status != 200 || got.Total != 1 || !slices.Equal(got.Items, want.Items) {
 		t.Fatal(frame)
 	}
+	draft.Rule.ExcludeNodes = []string{id}
+	msg.ID = "excluded"
+	msg.Params.Body, err = json.Marshal(draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	browserSend(t, c, msg)
+	frame = browserReceive(t, c, "", msg.ID)
+	decodeBrowserData(t, frame, &got)
+	if frame.Status != 200 || got.Total != 0 || len(got.Items) != 0 {
+		t.Fatal(frame)
+	}
 	for _, invalid := range []any{
 		map[string]any{}, map[string]any{"rule": draft.Rule, "node": map[string]any{}},
 		map[string]any{"node": map[string]any{"id": id, "collection_seconds": 61, "http_report_seconds": 30, "wss_report_seconds": 1}},
@@ -129,7 +152,7 @@ func TestAlertSamplingPermissionsAndTransport(t *testing.T) {
 		expectStatus(t, g.request("POST", path, draft, true), 403)
 		conn := browserTestSocket(t, g)
 		browserSend(t, conn, msg)
-		if res := browserReceive(t, conn, "", "check"); res.Status != 403 {
+		if res := browserReceive(t, conn, "", msg.ID); res.Status != 403 {
 			t.Fatal(res)
 		}
 	}

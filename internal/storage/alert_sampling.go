@@ -56,8 +56,7 @@ func (s *Store) CheckAlertSampling(ctx context.Context, q alerts.SamplingCheck, 
 		return out, nil
 	}
 
-	draft := q.Rule
-	r := alerts.Rule{Metric: draft.Metric, WindowMinutes: draft.WindowMinutes, Nodes: draft.Nodes, Categories: draft.Categories}
+	r := q.Rule.AsRule()
 	scope, args := alertNodeScope(r)
 	// A single ordered read including nodes without explicit telemetry settings.
 	// Only the requested page of warnings is retained.

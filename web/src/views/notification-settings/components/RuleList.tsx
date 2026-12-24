@@ -106,7 +106,7 @@ export default function RuleList({
               sortable: false,
               key: 'scope',
               label: '服务器范围',
-              render: (_, { rule }) => ruleScope(rule),
+              render: (_, { rule }) => <span className="tabular-nums">{ruleScope(rule)}</span>,
             },
             {
               sortable: false,

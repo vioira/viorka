@@ -25,21 +25,23 @@ const (
 )
 
 type Rule struct {
-	Since         int64    `json:"effective_ms,omitempty"`
-	ID            string   `json:"id"`
-	Name          string   `json:"name"`
-	Metric        string   `json:"metric" enum:"cpu,memory,disk,upload,download,offline,monthly,probe_latency,probe_loss"`
-	Mode          string   `json:"mode" enum:"average,all,duration,gb,percent"`
-	Threshold     float64  `json:"threshold"`
-	ThresholdBase int      `json:"threshold_base,omitempty" enum:"1024" doc:"For MB/s and GB thresholds, 1024 uses binary multiples. Omission preserves the legacy decimal threshold."`
-	WindowMinutes int      `json:"window_minutes"`
-	RepeatMinutes int      `json:"repeat_minutes"`
-	Enabled       bool     `json:"enabled"`
-	Recovery      bool     `json:"recovery"`
-	Categories    []string `json:"categories,omitempty" maxItems:"64"`
-	Nodes         []string `json:"nodes"`
-	Channels      []string `json:"channels"`
-	Template      string   `json:"template"`
+	Since             int64    `json:"effective_ms,omitempty"`
+	ID                string   `json:"id"`
+	Name              string   `json:"name"`
+	Metric            string   `json:"metric" enum:"cpu,memory,disk,upload,download,offline,monthly,probe_latency,probe_loss"`
+	Mode              string   `json:"mode" enum:"average,all,duration,gb,percent"`
+	Threshold         float64  `json:"threshold"`
+	ThresholdBase     int      `json:"threshold_base,omitempty" enum:"1024" doc:"For MB/s and GB thresholds, 1024 uses binary multiples. Omission preserves the legacy decimal threshold."`
+	WindowMinutes     int      `json:"window_minutes"`
+	RepeatMinutes     int      `json:"repeat_minutes"`
+	Enabled           bool     `json:"enabled"`
+	Recovery          bool     `json:"recovery"`
+	Categories        []string `json:"categories,omitempty" maxItems:"64"`
+	Nodes             []string `json:"nodes" maxItems:"512"`
+	ExcludeNodes      []string `json:"exclude_nodes,omitempty" maxItems:"512" doc:"Node IDs excluded from all-node or category scope."`
+	ExcludeCategories []string `json:"exclude_categories,omitempty" maxItems:"64" doc:"Exclude members of any of these groups or tags from all-node or category scope."`
+	Channels          []string `json:"channels"`
+	Template          string   `json:"template"`
 }
 type Channel struct {
 	SystemEvents bool   `json:"system_events,omitempty"`
@@ -118,16 +120,44 @@ func (c Channel) ValidSecret(v string) bool {
 	}
 }
 func (r Rule) Applies(node string, categories ...string) bool {
-	if !r.Enabled {
+	if !r.Enabled || slices.Contains(r.ExcludeNodes, node) {
 		return false
 	}
-	if len(r.Categories) > 0 {
-		return slices.ContainsFunc(categories, func(id string) bool { return slices.Contains(r.Categories, id) })
+	if len(r.Nodes) > 0 {
+		return slices.Contains(r.Nodes, node)
 	}
-	return len(r.Nodes) == 0 || slices.Contains(r.Nodes, node)
+	if len(r.Categories) == 0 && len(r.ExcludeCategories) == 0 {
+		return true
+	}
+	match := len(r.Categories) == 0
+	for _, id := range categories {
+		if slices.Contains(r.ExcludeCategories, id) {
+			return false
+		}
+		match = match || slices.Contains(r.Categories, id)
+	}
+	return match
 }
+
+func (r Rule) validScope() bool {
+	if len(r.Nodes) > 0 {
+		return len(r.Categories) == 0 && len(r.ExcludeNodes) == 0 && len(r.ExcludeCategories) == 0 &&
+			len(r.Nodes) <= 512 && unique(r.Nodes, nil)
+	}
+	return len(r.Categories) <= 64 && len(r.ExcludeCategories) <= 64 && len(r.ExcludeNodes) <= 512 &&
+		unique(r.Categories, nil) && unique(r.ExcludeCategories, nil) && unique(r.ExcludeNodes, nil)
+}
+
+// SameBaseCondition compares the trigger and positive scope before exclusions.
+func (r Rule) SameBaseCondition(other Rule) bool {
+	return r.Enabled == other.Enabled && r.Metric == other.Metric && r.Mode == other.Mode &&
+		r.WindowMinutes == other.WindowMinutes && r.Threshold == other.Threshold && r.ThresholdBase == other.ThresholdBase &&
+		slices.Equal(r.Nodes, other.Nodes) && slices.Equal(r.Categories, other.Categories)
+}
+
 func (r Rule) SameCondition(other Rule) bool {
-	return r.Enabled == other.Enabled && r.Metric == other.Metric && r.Mode == other.Mode && r.WindowMinutes == other.WindowMinutes && r.Threshold == other.Threshold && r.ThresholdBase == other.ThresholdBase && slices.Equal(r.Nodes, other.Nodes) && slices.Equal(r.Categories, other.Categories)
+	return slices.Equal(r.ExcludeNodes, other.ExcludeNodes) && slices.Equal(r.ExcludeCategories, other.ExcludeCategories) &&
+		r.SameBaseCondition(other)
 }
 
 func (r Rule) thresholdByteFactor() int64 {
@@ -209,7 +239,7 @@ func (c Config) Validate() error {
 		templates[t.ID] = true
 	}
 	for _, r := range c.Rules {
-		if r.Nodes == nil || r.Channels == nil || !named(r.ID, r.Name) || rules[r.ID] || !templates[r.Template] || len(r.Nodes) > 0 && len(r.Categories) > 0 || len(r.Categories) > 64 || !unique(r.Categories, nil) || len(r.Nodes) > 512 || !unique(r.Nodes, nil) || !unique(r.Channels, channels) || r.RepeatMinutes < 0 || r.RepeatMinutes > 43200 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) || r.Threshold < 0 || r.Threshold > 1e12 {
+		if r.Nodes == nil || !r.validScope() || r.Channels == nil || !named(r.ID, r.Name) || rules[r.ID] || !templates[r.Template] || !unique(r.Channels, channels) || r.RepeatMinutes < 0 || r.RepeatMinutes > 43200 || math.IsNaN(r.Threshold) || math.IsInf(r.Threshold, 0) || r.Threshold < 0 || r.Threshold > 1e12 {
 			return auth.ErrInvalid
 		}
 		if r.ThresholdBase != 0 && (r.ThresholdBase != 1024 || r.thresholdByteFactor() == 0) {

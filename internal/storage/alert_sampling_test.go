@@ -52,6 +52,11 @@ func TestAlertSamplingPreview(t *testing.T) {
 	check(0, 2, "a", 60)
 	check(1, 2, "b", 180)
 	check(2, 2, "", 0)
+	draft.ExcludeNodes = []string{"a"}
+	check(0, 1, "b", 180)
+	draft.ExcludeCategories = []string{"edge"}
+	check(0, 0, "", 0)
+	draft.ExcludeNodes, draft.ExcludeCategories = nil, nil
 	draft.WindowMinutes = 2
 	check(0, 1, "b", 180)
 	draft.Nodes = []string{"a"}
@@ -59,6 +64,9 @@ func TestAlertSamplingPreview(t *testing.T) {
 	draft.Nodes = nil
 	draft.Categories = []string{"edge"}
 	check(0, 1, "b", 180)
+	draft.ExcludeNodes = []string{"b"}
+	check(0, 0, "", 0)
+	draft.ExcludeNodes = nil
 	draft.Metric = "cpu"
 	check(0, 0, "", 0)
 
@@ -70,7 +78,10 @@ func TestAlertSamplingPreview(t *testing.T) {
 	disabled, other := r, r
 	disabled.ID, disabled.Enabled = "disabled", false
 	other.ID, other.Nodes, other.Categories = "other", []string{"a"}, nil
-	v.Config.Rules = append(v.Config.Rules, r, disabled, other)
+	excluded, excludedTag := r, r
+	excluded.ID, excluded.ExcludeNodes = "excluded", []string{"b"}
+	excludedTag.ID, excludedTag.Categories, excludedTag.ExcludeCategories = "excluded-tag", nil, []string{"edge"}
+	v.Config.Rules = append(v.Config.Rules, r, disabled, other, excluded, excludedTag)
 	if err = s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: v.Config}); err != nil {
 		t.Fatal(err)
 	}

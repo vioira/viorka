@@ -23,10 +23,19 @@ type SamplingCheck struct {
 }
 
 type SamplingRule struct {
-	Metric        string   `json:"metric" enum:"cpu,memory,upload,download,disk,probe_latency,probe_loss"`
-	WindowMinutes int      `json:"window_minutes" minimum:"1" maximum:"60"`
-	Nodes         []string `json:"nodes,omitempty" maxItems:"512"`
-	Categories    []string `json:"categories,omitempty" maxItems:"64"`
+	Metric            string   `json:"metric" enum:"cpu,memory,upload,download,disk,probe_latency,probe_loss"`
+	WindowMinutes     int      `json:"window_minutes" minimum:"1" maximum:"60"`
+	Nodes             []string `json:"nodes,omitempty" maxItems:"512"`
+	Categories        []string `json:"categories,omitempty" maxItems:"64"`
+	ExcludeNodes      []string `json:"exclude_nodes,omitempty" maxItems:"512"`
+	ExcludeCategories []string `json:"exclude_categories,omitempty" maxItems:"64"`
+}
+
+func (r SamplingRule) AsRule() Rule {
+	return Rule{
+		Metric: r.Metric, WindowMinutes: r.WindowMinutes, Nodes: r.Nodes, Categories: r.Categories,
+		ExcludeNodes: r.ExcludeNodes, ExcludeCategories: r.ExcludeCategories,
+	}
 }
 
 type SamplingNode struct {
@@ -52,10 +61,8 @@ func (q SamplingCheck) Validate() error {
 		}
 		return nil
 	}
-	r := q.Rule
-	if samplingSeconds(r.Metric, v1.DefaultTelemetrySettings()) == 0 || r.WindowMinutes < 1 || r.WindowMinutes > 60 ||
-		len(r.Nodes) > 0 && len(r.Categories) > 0 || len(r.Nodes) > 512 || len(r.Categories) > 64 ||
-		!unique(r.Nodes, nil) || !unique(r.Categories, nil) {
+	r := q.Rule.AsRule()
+	if samplingSeconds(r.Metric, v1.DefaultTelemetrySettings()) == 0 || r.WindowMinutes < 1 || r.WindowMinutes > 60 || !r.validScope() {
 		return auth.ErrInvalid
 	}
 	return nil

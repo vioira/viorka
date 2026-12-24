@@ -25,6 +25,8 @@ export interface AlertRule {
   recovery: boolean;
   nodes: string[];
   categories?: string[];
+  exclude_nodes?: string[];
+  exclude_categories?: string[];
   channels: string[];
   template: string;
 }
@@ -134,7 +136,17 @@ export const getAlertRuleStatus = (
   });
 
 export type SamplingCheck =
-  | { rule: Pick<AlertRule, 'metric' | 'window_minutes' | 'nodes' | 'categories'> }
+  | {
+      rule: Pick<
+        AlertRule,
+        | 'metric'
+        | 'window_minutes'
+        | 'nodes'
+        | 'categories'
+        | 'exclude_nodes'
+        | 'exclude_categories'
+      >;
+    }
   | {
       node: {
         id: string;

@@ -236,9 +236,12 @@ function NotificationWorkspace({ token }: { token: string }) {
   function saveRule(r: AlertRule) {
     if (!c || disabled) return;
     const commit = () => void save({ ...c, rules: replace(c.rules, r) });
-    const { metric, window_minutes, nodes, categories } = r;
+    const { metric, window_minutes, nodes, categories, exclude_nodes, exclude_categories } = r;
     if (!r.enabled || metric === 'offline' || metric === 'monthly') return commit();
-    sampling.check({ rule: { metric, window_minutes, nodes, categories } }, commit);
+    sampling.check(
+      { rule: { metric, window_minutes, nodes, categories, exclude_nodes, exclude_categories } },
+      commit,
+    );
   }
   function create() {
     if (!c) return;
@@ -504,13 +507,19 @@ function NotificationWorkspace({ token }: { token: string }) {
           </>
         )}
       </Tabs>
+      {edit?.kind === 'rules' && c && (
+        <RuleEditor
+          key={edit.value.id}
+          initial={edit.value}
+          config={c}
+          pending={pending}
+          cancel={() => open(null)}
+          restoreFocus={restoreFocus}
+          save={saveRule}
+        />
+      )}
       <Drawer
-        open={
-          !!status ||
-          edit?.kind === 'rules' ||
-          edit?.kind === 'channels' ||
-          edit?.kind === 'silences'
-        }
+        open={!!status || edit?.kind === 'channels' || edit?.kind === 'silences'}
         onOpenChange={(v) => {
           if (!v && !pending) {
             inspect(null);
@@ -534,16 +543,6 @@ function NotificationWorkspace({ token }: { token: string }) {
           }
         >
           {status && <RuleStatus key={status.id} id={status.id} />}
-          {edit?.kind === 'rules' && c && (
-            <RuleEditor
-              key={edit.value.id}
-              initial={edit.value}
-              config={c}
-              pending={pending}
-              cancel={() => open(null)}
-              save={saveRule}
-            />
-          )}
           {edit?.kind === 'silences' && c && (
             <SilenceEditor
               key={edit.value.id}

@@ -144,6 +144,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"engine_outbound_ip_mode_stop", TestOutboundIPModeLegacyStop},
 		{"engine_outbound_ip_mode_shared", TestOutboundIPModeSharedUsers},
 		{"alert_node_scope_deletion", TestDeletingFinalAlertNodeDoesNotBroadenRule},
+		{"alert_offline_exclusions", TestOfflineAlertExclusions},
+		{"alert_metric_exclusions", TestMetricAlertExclusions},
 		{"alert_sampling", TestAlertSamplingPreview},
 		{"relay_export_fence", TestSubscriptionFenceTracksRelayMeterAssignmentAndLastAppliedPath},
 		{"alert_concurrent_channels", TestBlockedChannelDoesNotDelayOtherChannels},

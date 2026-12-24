@@ -1,14 +1,13 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useId, useState } from 'react';
 import { type AlertConfig, type AlertRule, type Metric, metricLabels } from '@/api/alerts';
-import { listAllNodes, type NodeRecord } from '@/api/nodes';
-import { type Category, readCatalog } from '@/api/public-status';
 import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
+import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
+import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import { MultiSelect } from '@/components/arc/multi-select/multi-select';
 import { Select } from '@/components/arc/select/select';
-import { useToastFeedback } from '@/hooks/use-toast-feedback';
-import { trafficThreshold } from './rule-condition';
+import RuleScopePicker, { useRuleOptions } from './RuleScopePicker';
+import { type Scope, scopedRule, scopeOf, trafficThreshold } from './rule-condition';
 
 export function newRule(): AlertRule {
   return {
@@ -49,53 +48,21 @@ export default function RuleEditor({
   pending,
   save,
   cancel,
+  restoreFocus,
 }: {
   initial: AlertRule;
   config: AlertConfig;
   pending: boolean;
   save: (r: AlertRule) => void;
   cancel: () => void;
+  restoreFocus: (event: Event) => void;
 }) {
+  const formId = useId();
+  const [discard, setDiscard] = useState(false);
   const [r, set] = useState(initial);
-  const [scope, setScope] = useState(
-    r.categories?.length ? 'category' : r.nodes.length ? 'some' : 'all',
-  );
-  const some = scope === 'some';
-  const [categories, setCategories] = useState<Category[] | null>(null);
-  const [nodes, setNodes] = useState<NodeRecord[] | null>(null);
-  const request = useRef<AbortController | null>(null);
-  const [loadingNodes, setLoadingNodes] = useState(false);
-  const [, report] = useToastFeedback('error', 'notifications-nodes');
-  const loadNodes = useCallback(async () => {
-    request.current?.abort();
-    const ctl = new AbortController();
-    request.current = ctl;
-    setLoadingNodes(true);
-    try {
-      const next = await listAllNodes(ctl.signal, false);
-      if (!ctl.signal.aborted) setNodes(next);
-    } catch (e) {
-      if (!ctl.signal.aborted) report((e as Error).message);
-    } finally {
-      if (!ctl.signal.aborted) setLoadingNodes(false);
-    }
-  }, [report]);
-  useEffect(() => {
-    if (some) void loadNodes();
-    return () => request.current?.abort();
-  }, [some, loadNodes]);
-  useEffect(() => {
-    if (scope !== 'category') return;
-    const ctl = new AbortController();
-    void readCatalog(ctl.signal)
-      .then((c) => {
-        if (!ctl.signal.aborted) setCategories(c.items);
-      })
-      .catch((e) => {
-        if (!ctl.signal.aborted) report(e.message);
-      });
-    return () => ctl.abort();
-  }, [scope, report]);
+  const initialScope = scopeOf(initial);
+  const [scope, setScope] = useState<Scope>(initialScope);
+  const options = useRuleOptions(scope, r);
   const patch = (v: Partial<AlertRule>) => set((old) => ({ ...old, ...v }));
   const offline = r.metric === 'offline',
     monthly = r.metric === 'monthly',
@@ -103,20 +70,6 @@ export default function RuleEditor({
   const traffic = trafficThreshold(r);
   const unit = traffic?.unit ?? (r.metric === 'probe_latency' ? 'ms' : '%');
   const threshold = r.threshold * (traffic?.scale ?? 1);
-  const nodeOptions = (nodes ?? []).map((n) => ({ value: n.id, label: n.name }));
-  const availableNodes = new Set(nodeOptions.map((n) => n.value));
-  for (const id of r.nodes) {
-    if (!availableNodes.has(id))
-      nodeOptions.push({ value: id, label: nodes ? `已移除的服务器 ${id}` : id });
-  }
-  const categoryOptions = (categories ?? []).map((c) => ({
-    value: c.id,
-    label: (c.kind === 'group' ? '分组 / ' : '标签 / ') + c.name,
-  }));
-  for (const id of r.categories ?? []) {
-    if (!categoryOptions.some((option) => option.value === id))
-      categoryOptions.push({ value: id, label: categories ? '已移除的分组或标签' : id });
-  }
   const channelOptions = [
     { value: 'in-app', label: '仅站内通知' },
     ...config.channels.map((ch) => ({ value: `channel:${ch.id}`, label: ch.name })),
@@ -128,22 +81,28 @@ export default function RuleEditor({
       label: initial.channels.map((id) => names.get(id) ?? id).join('、'),
     });
   }
-  const scopeIncomplete =
-    (some && (!nodes || !r.nodes.length)) ||
-    (scope === 'category' && (!categories || !r.categories?.length));
-  return (
+  const draft = scopedRule(r, scope);
+  function requestClose() {
+    if (pending) return;
+    if (
+      scope !== initialScope ||
+      JSON.stringify(draft) !== JSON.stringify(scopedRule(initial, initialScope))
+    )
+      setDiscard(true);
+    else cancel();
+  }
+  const form = (
     <form
+      id={formId}
       onSubmit={(e) => {
         e.preventDefault();
-        if (scopeIncomplete || pending) return;
-        save({
-          ...r,
-          nodes: some ? r.nodes : [],
-          categories: scope === 'category' ? r.categories : [],
-        });
+        if (draft && options.ready && !pending) save(draft);
       }}
     >
-      <fieldset disabled={pending} className="min-w-0 space-y-5">
+      <fieldset
+        disabled={pending}
+        className="min-w-0 space-y-5 [&_label]:text-foreground! [&_[id$=-description]]:text-text-secondary! [&_input]:border-text-muted! [&_input:focus]:border-(--accent-strong)! [&_[role=combobox]]:border-text-muted!"
+      >
         <Input
           required
           maxLength={100}
@@ -151,7 +110,7 @@ export default function RuleEditor({
           value={r.name}
           onChange={(e) => patch({ name: e.target.value })}
         />
-        <div className="grid gap-4 md:grid-cols-2">
+        <div className="grid items-start gap-4 tabular-nums md:grid-cols-2">
           <Select
             label="监控项"
             value={r.metric}
@@ -239,46 +198,26 @@ export default function RuleEditor({
             some: '指定服务器',
             category: '按节点分组或标签',
           })}
-          onValueChange={setScope}
+          onValueChange={(value) => setScope(value as Scope)}
         />
-        {scope === 'category' && (
-          <MultiSelect
-            label="匹配任一分组或标签"
-            value={r.categories ?? []}
-            disabled={!categories || pending}
-            options={categoryOptions}
-            onValueChange={(categories) => patch({ categories })}
+        {scope !== 'all' && (
+          <RuleScopePicker
+            key={scope}
+            mode={scope}
+            options={options}
+            rule={r}
+            disabled={pending}
+            onChange={patch}
           />
         )}
-        {some && (
-          <div className="space-y-2">
-            <MultiSelect
-              label="服务器"
-              value={r.nodes}
-              options={nodeOptions}
-              disabled={pending || !nodes || !nodeOptions.length}
-              placeholder={
-                !nodes
-                  ? loadingNodes
-                    ? '正在读取服务器…'
-                    : '服务器尚未读取'
-                  : nodeOptions.length
-                    ? '选择服务器'
-                    : '暂无服务器'
-              }
-              onValueChange={(nodes) => patch({ nodes })}
-            />
-            {!loadingNodes && !nodes && (
-              <Button
-                type="button"
-                variant="secondary"
-                disabled={pending}
-                onClick={() => void loadNodes()}
-              >
-                重新读取服务器
-              </Button>
-            )}
-          </div>
+        {scope !== 'some' && (
+          <RuleScopePicker
+            mode="exclude"
+            options={options}
+            rule={r}
+            disabled={pending}
+            onChange={patch}
+          />
         )}
         <Select
           label="通知渠道"
@@ -304,25 +243,65 @@ export default function RuleEditor({
           options={config.templates.map((t) => ({ value: t.id, label: t.name }))}
           onValueChange={(template) => patch({ template })}
         />
-        <Checkbox
-          label="启用规则"
-          checked={r.enabled}
-          onCheckedChange={(v) => patch({ enabled: v === true })}
-        />
-        <Checkbox
-          label="恢复时发送通知"
-          checked={r.recovery}
-          onCheckedChange={(v) => patch({ recovery: v === true })}
-        />
-        <div className="flex flex-wrap gap-2">
-          <Button type="submit" loading={pending} disabled={scopeIncomplete}>
-            保存规则
-          </Button>
-          <Button type="button" variant="secondary" onClick={cancel}>
-            取消
-          </Button>
+        <div className="flex flex-wrap gap-x-4 gap-y-2">
+          <Checkbox
+            label="启用规则"
+            checked={r.enabled}
+            onCheckedChange={(v) => patch({ enabled: v === true })}
+          />
+          <Checkbox
+            label="恢复时发送通知"
+            checked={r.recovery}
+            onCheckedChange={(v) => patch({ recovery: v === true })}
+          />
         </div>
       </fieldset>
     </form>
+  );
+  return (
+    <Drawer
+      open
+      onOpenChange={(open) => {
+        if (!open) requestClose();
+      }}
+    >
+      <DrawerContent
+        title={config.rules.some((rule) => rule.id === initial.id) ? '编辑规则' : '添加规则'}
+        onCloseAutoFocus={restoreFocus}
+        footer={
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button type="button" variant="secondary" disabled={pending} onClick={requestClose}>
+              取消
+            </Button>
+            <Button
+              type="submit"
+              form={formId}
+              loading={pending}
+              disabled={!draft || !options.ready}
+            >
+              保存规则
+            </Button>
+          </div>
+        }
+      >
+        {form}
+        <Dialog open={discard} onOpenChange={setDiscard}>
+          <DialogContent
+            title="放弃规则修改？"
+            description="关闭后将丢弃这条告警规则尚未保存的修改。"
+            footer={
+              <>
+                <Button variant="secondary" onClick={() => setDiscard(false)}>
+                  继续编辑
+                </Button>
+                <Button variant="danger" onClick={cancel}>
+                  放弃修改
+                </Button>
+              </>
+            }
+          />
+        </Dialog>
+      </DrawerContent>
+    </Drawer>
   );
 }

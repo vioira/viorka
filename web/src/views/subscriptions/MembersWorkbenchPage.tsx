@@ -582,6 +582,7 @@ export default function MembersWorkbenchPage() {
               const canCopyLink =
                 item.has_subscription && !item.subscription_revoked && !item.disabled;
               const isItemBusy = busyMemberId === item.id;
+              const actionDisabled = !verified || (busyMemberId !== null && !isItemBusy);
 
               return (
                 <article
@@ -714,25 +715,47 @@ export default function MembersWorkbenchPage() {
                   </div>
 
                   {/* Card Footer */}
-                  <div
-                    className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t-[1px] border-border-subtle pt-3"
-                    data-card-interactive="1"
-                  >
-                    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 text-(length:--text-xs) tabular-nums text-text-secondary">
-                      <span>
-                        {item.has_subscription
-                          ? `服务 ${item.service_available}/${item.service_total} 可导出`
-                          : '尚未开通订阅'}
-                      </span>
-                      {item.relay_count > 0 && <span>独享中转 {item.relay_count}</span>}
-                      <span>
-                        {item.last_access
-                          ? `拉取 ${new Date(item.last_access.at).toLocaleDateString()}`
-                          : '暂无拉取'}
-                      </span>
-                    </div>
+                  <footer className="@container mt-4 space-y-3" data-card-interactive="1">
+                    <dl className="grid grid-cols-[1fr_auto_1fr] gap-2 text-(length:--text-xs) tabular-nums text-text-secondary">
+                      <div className="space-y-1">
+                        <dt>可导出服务</dt>
+                        <dd className="text-(length:--text-sm) font-medium text-foreground">
+                          {item.has_subscription ? (
+                            <>
+                              {item.service_available}
+                              <span className="ml-1 font-normal text-text-secondary">
+                                / {item.service_total}
+                              </span>
+                            </>
+                          ) : (
+                            '未开通'
+                          )}
+                        </dd>
+                      </div>
+                      <div className="space-y-1 text-center">
+                        <dt>独享中转</dt>
+                        <dd className="text-(length:--text-sm) font-medium text-foreground">
+                          {item.relay_count}
+                        </dd>
+                      </div>
+                      <div className="space-y-1 text-right">
+                        <dt>最近拉取</dt>
+                        <dd className="text-(length:--text-sm)">
+                          {item.last_access ? (
+                            <time
+                              dateTime={item.last_access.at}
+                              className="font-medium text-foreground"
+                            >
+                              {new Date(item.last_access.at).toLocaleDateString('zh-CN')}
+                            </time>
+                          ) : (
+                            '暂无记录'
+                          )}
+                        </dd>
+                      </div>
+                    </dl>
 
-                    <div className="flex shrink-0 items-center gap-1">
+                    <div className="flex items-center gap-2 border-t-[1px] border-border-subtle pt-3">
                       {canCopyLink ? (
                         <>
                           <Button
@@ -740,22 +763,24 @@ export default function MembersWorkbenchPage() {
                             size="sm"
                             variant="ghost"
                             loading={isItemBusy}
-                            disabled={!verified || busyMemberId !== null}
+                            disabled={actionDisabled}
                             aria-label={`复制 ${item.username} 的个人订阅链接`}
                             onClick={() => void quickCopyLink(item)}
                           >
-                            <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
-                            <span className="hidden sm:inline">链接</span>
+                            <Copy size={16} strokeWidth={1.75} aria-hidden="true" />
+                            复制链接
                           </Button>
                           <Button
                             type="button"
                             size="sm"
                             variant="ghost"
                             disabled={!verified}
+                            aria-haspopup="dialog"
                             aria-label={`查看 ${item.username} 的订阅二维码`}
                             onClick={() => setQrMember({ id: item.id, username: item.username })}
                           >
-                            <QrCode size={14} strokeWidth={1.75} aria-hidden="true" />
+                            <QrCode size={16} strokeWidth={1.75} aria-hidden="true" />
+                            <span className="hidden @min-[19rem]:inline">二维码</span>
                           </Button>
                         </>
                       ) : !item.has_subscription && !item.disabled ? (
@@ -763,8 +788,10 @@ export default function MembersWorkbenchPage() {
                           type="button"
                           size="sm"
                           variant="secondary"
+                          className="enabled:border-text-muted/85!"
                           loading={isItemBusy}
-                          disabled={!verified || busyMemberId !== null}
+                          disabled={actionDisabled}
+                          aria-label={`为 ${item.username} 开通订阅`}
                           onClick={() => void quickActivateSubscription(item)}
                         >
                           <Plus size={13} strokeWidth={1.75} aria-hidden="true" />
@@ -775,13 +802,15 @@ export default function MembersWorkbenchPage() {
                         type="button"
                         size="sm"
                         variant="secondary"
+                        className="ml-auto border-text-muted/85!"
+                        aria-label={`配置 ${item.username} 的订阅`}
                         onClick={() => openMemberDetail(item)}
                       >
                         配置
                         <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
                       </Button>
                     </div>
-                  </div>
+                  </footer>
                 </article>
               );
             })}

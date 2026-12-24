@@ -25,7 +25,7 @@
 - `method` 必须在服务端 `browserOperations` 白名单内；服务端进程内直接调用对应的已注册处理器，完整复用角色检查、节点引擎授权、字段校验、审计来源 IP、并发版本冲突与幂等语义。
 - 证书列表、详情、授权、目标版本、版本吊销、节点核对和扫描器均有对应的白名单操作。上传、预览及提交 PEM 经 REST。分发和核对的进度通过 `certificate.updated` 刷新，扫描及到期告警通过 `certificate.scan.completed`、`certificate.alerts.updated` 刷新。
 - 命令面板使用 `searchEntities`（REST 对应 `GET /api/v1/search?q=…`）检索可见节点、服务、中转及成员，每类最多八项。成员检索限管理员。
-- 任务中心使用 `listNodeOptions`（REST 对应 `GET /api/v1/node-options`）按名称或 ID 分页检索节点。参数 `query` 支持 `q`、`pageIndex`、`pageSize`，每页最多 20 项，仅返回节点名称、ID 和匹配总数。
+- 任务中心和告警规则的服务器选择器使用 `listNodeOptions`（REST 对应 `GET /api/v1/node-options`）按名称或 ID 分页检索节点。参数 `query` 支持 `q`、`pageIndex`、`pageSize`，每页最多 20 项，仅返回节点名称、ID 和匹配总数。
 - 管理员可用 `checkAlertSampling` 检查告警窗口与节点采样周期。该操作只读，与 `POST /api/v1/settings/notifications/sampling` 共用校验和分页。
 - 管理员订阅 `{"kind":"alert.delivery","all":true}` 接收渠道投递状态失效事件。通知页也监听可能引起入队的证书变更、扫描完成和证书告警事件，重新读取通知设置中的投递和队列状态。
 - 失败响应的 `data` 为标准 `{"code","message"}` 错误对象；任务响应中的 `202` 表示已受理。无服务引用的证书可以设置目标版本，此时响应中下发节点数为零。
