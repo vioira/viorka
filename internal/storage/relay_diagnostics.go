@@ -311,7 +311,7 @@ func (read *relayReader) resolve(ctx context.Context, d *relayDiagnostic, forExp
 	}
 	node.Relay = true
 	node.ServiceRef = subscription.ServiceRef{NodeID: r.EntryNode, EngineID: pub.EngineID, ServiceID: id}
-	node.Host, node.Port, node.Name = pub.Public.Host, pub.Public.Port, r.EntryName+" / "+pub.Name
+	node.Host, node.Port, node.Name = pub.Public.Host, pub.Public.Port, pub.Name
 	return r, &node, nil
 }
 

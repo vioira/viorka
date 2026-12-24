@@ -15,6 +15,7 @@ import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
+import { serviceNameIssue, suggestedServiceName } from '@/components/proxy/service-names';
 import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
 import PortPicker from './PortPicker';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
@@ -79,6 +80,7 @@ export function referenceService(
   preset: ProtocolPreset,
   nodeName: string,
   engine = 'xray',
+  nodeCountryCode?: string,
 ): EngineService {
   const split = preset.config.target.lastIndexOf(':');
   const vless = preset.config.protocol === 'vless';
@@ -94,7 +96,7 @@ export function referenceService(
     port_override: undefined,
     target_override: undefined,
     sni_override: undefined,
-    name: `${nodeName}-${preset.config.name}`,
+    name: suggestedServiceName(nodeName, preset.config.name, nodeCountryCode),
     listen_port: preset.config.port,
     server_name: preset.config.server_name,
     target_host: !vless ? '' : preset.config.target.slice(0, split).replace(/^\[|\]$/g, ''),
@@ -112,6 +114,7 @@ export default function PresetServiceEditor({
   administrator,
   editing,
   nodeName,
+  nodeCountryCode,
   returnFocus,
   onDirtyChange,
   onClose,
@@ -126,6 +129,7 @@ export default function PresetServiceEditor({
   capabilities: InboundCapabilities;
   editing: boolean;
   nodeName: string;
+  nodeCountryCode?: string;
   returnFocus: () => void;
   onDirtyChange: (dirty: boolean) => void;
   onClose: () => void;
@@ -252,6 +256,12 @@ export default function PresetServiceEditor({
           onSubmit={(event) => {
             event.preventDefault();
             if (!ready || !preset || !sharedChoiceValid) return;
+            const name = value.name.trim();
+            const nameIssue = serviceNameIssue(name, '服务名称');
+            if (nameIssue) {
+              toast({ id: 'engine-service-validation', type: 'error', title: nameIssue });
+              return;
+            }
             if (quic) {
               if (certSource === 'panel') {
                 if (!certificateReady) {
@@ -284,7 +294,6 @@ export default function PresetServiceEditor({
             }
             const split = target.lastIndexOf(':');
             if (
-              !value.name.trim() ||
               !value.listen_host.trim() ||
               listenPort < 1 ||
               listenPort > 65535 ||
@@ -304,7 +313,7 @@ export default function PresetServiceEditor({
               shared_users: sharedUsers || undefined,
               certificate_source: quic ? certSource : undefined,
               certificate_id: quic ? (value.certificate_id ?? '').trim() : undefined,
-              name: value.name.trim(),
+              name,
               listen_host: value.listen_host.trim(),
               server_name: serverName,
               port_override: port ? listenPort : undefined,
@@ -326,7 +335,7 @@ export default function PresetServiceEditor({
               selectionIssue={selectionIssue}
               onSelect={(next) => {
                 setPreset(next);
-                const referenced = referenceService(value, next, nodeName, engine);
+                const referenced = referenceService(value, next, nodeName, engine, nodeCountryCode);
                 const plain = isPlainProxy(next.config.protocol);
                 setValue({
                   ...referenced,
@@ -398,16 +407,20 @@ export default function PresetServiceEditor({
                   onCheckedChange={(checked) => setSharedPreference(checked === true)}
                 />
               ))}
-            <Input
-              label="服务名称"
-              value={value.name}
-              maxLength={128}
-              disabled={!ready}
-              onChange={(event) => {
-                setFollowPresetName(false);
-                setValue({ ...value, name: event.target.value });
-              }}
-            />
+            <div className="[&_label]:text-text-secondary!">
+              <Input
+                label="服务名称"
+                className="text-ellipsis focus:text-clip enabled:border-text-muted! enabled:focus:border-(--accent-strong)!"
+                value={value.name}
+                title={value.name}
+                maxLength={128}
+                disabled={!ready}
+                onChange={(event) => {
+                  setFollowPresetName(false);
+                  setValue({ ...value, name: event.target.value });
+                }}
+              />
+            </div>
 
             <div className="grid min-w-0 gap-3.5 min-[480px]:grid-cols-[minmax(0,1fr)_minmax(0,0.68fr)]">
               <Input

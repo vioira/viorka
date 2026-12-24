@@ -40,7 +40,7 @@ func TestSubscriptionTemplateImpactAndRestore(t *testing.T) {
 		t.Fatal(err)
 	}
 	change := subscription.TemplateEdit{Name: current.Name, Body: current.Body, Format: current.Format, Version: current.Version, ExpectedReferences: current.References, Confirm: true,
-		Script: `if (config.includes("example.net") || config.includes("example.com")) throw "unmasked"; if (!config.includes("node / one") || !config.includes("node-1.example.invalid")) throw "missing representative node"; return config + "# " + context.params.test + "\n";`}
+		Script: `if (config.includes("example.net") || config.includes("example.com")) throw "unmasked"; if (context.nodes[0].name !== "one" || !config.includes("node-1.example.invalid")) throw "missing representative node"; return config + "# " + context.params.test + "\n";`}
 	check, err := s.CompareSubscriptionTemplate(ctx, "admin", "mihomo", sub.ID, change, subscription.TemplateRequest{Params: map[string]string{"test": "test-diff"}})
 	if err != nil || check.BeforeInvalid || check.AfterInvalid || !check.Changed || check.Before != "" || check.After != "# test-diff\n" || check.Services != 1 {
 		t.Fatalf("comparison: %+v %v", check, err)

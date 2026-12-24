@@ -3,7 +3,6 @@ package storage
 import (
 	"encoding/json"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -58,6 +57,11 @@ func TestSubscriptionDirectExportDiagnostics(t *testing.T) {
 	draft = saveEngine(t, s, "sing", draft)
 	change := actionEngine(t, s, "sing", "disable-direct", "engine.apply", draft.Version)
 	check("available", "", "one", "example.net", 443)
+	link, err := s.MemberGrantLink(ctx, "admin", sub.UserID, "sing", "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkConnectionLinkName(t, link, "one")
 	replyEngine(t, s, change, "running")
 	check("unavailable", "service_disabled", "Tokyo", "example.net", 443)
 	draft = engineAt(t, s, "sing").Draft
@@ -71,9 +75,10 @@ func TestSubscriptionDirectExportDiagnostics(t *testing.T) {
 		t.Fatal("disabled service exported a link", err)
 	}
 	result, err := s.FetchSubscription(ctx, token, "client", "mihomo")
-	if err != nil || strings.Contains(string(result.Body), "Tokyo") || !strings.Contains(string(result.Body), "node / two") {
+	if err != nil {
 		t.Fatal("disabled service affected other selections", err)
 	}
+	checkClashProxyNames(t, result.Body, "two")
 	draft.Services[0].Name, draft.Services[0].Enabled = "Tokyo", true
 	draft.Services[0].PublicHost, draft.Services[0].PublicPort = "", 0
 	draft = saveEngine(t, s, "sing", draft)
@@ -153,9 +158,10 @@ func TestSubscriptionDirectIncompletePublication(t *testing.T) {
 	}
 	check("service_credentials_incomplete", true)
 	result, err := s.FetchSubscription(ctx, token, "client", "mihomo")
-	if err != nil || strings.Contains(string(result.Body), "node / one") || !strings.Contains(string(result.Body), "node / two") {
+	if err != nil {
 		t.Fatal("incomplete service affected independent export", err)
 	}
+	checkClashProxyNames(t, result.Body, "two")
 	if _, err = s.db.ExecContext(ctx, `DELETE FROM engine_targets WHERE engine_id='sing'`); err != nil {
 		t.Fatal(err)
 	}

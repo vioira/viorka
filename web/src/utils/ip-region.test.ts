@@ -1,5 +1,19 @@
 import { expect, it } from 'vitest';
-import { formatIPRegion, formatRegionCode, sessionRegion } from './ip-region';
+import { countryFlagEmoji, formatIPRegion, formatRegionCode, sessionRegion } from './ip-region';
+
+it.each([
+  ['JP', '🇯🇵'],
+  [' hk ', '🇭🇰'],
+  ['MO', '🇲🇴'],
+  ['TW', '🇹🇼'],
+  ['CNHK', ''],
+  ['XX', ''],
+  ['ZZ', ''],
+  ['', ''],
+  [undefined, ''],
+])('根据原始地区代码 %s 生成旗帜，未知地区留空', (code, flag) => {
+  expect(countryFlagEmoji(code)).toBe(flag);
+});
 
 it.each([
   ['US', '美国'],

@@ -14,6 +14,14 @@ export function formatRegionCode(countryCode = '') {
   return regionLabels[code] ? `CN${code}` : code;
 }
 
+export function countryFlagEmoji(countryCode = '') {
+  const code = countryCode.trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(code) || code === 'ZZ' || regionNames.of(code) === code) return '';
+  // Regional indicator symbols start at U+1F1E6 for A.
+  const offset = 0x1f1e6 - 'A'.charCodeAt(0);
+  return String.fromCodePoint(offset + code.charCodeAt(0), offset + code.charCodeAt(1));
+}
+
 export function formatIPRegion(countryCode = '', region = ''): string {
   const code = countryCode.trim().toUpperCase();
   if (!/^[A-Z]{2}$/.test(code)) return '地区未知';

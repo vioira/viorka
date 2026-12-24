@@ -74,6 +74,8 @@ sing-box 的共享开户与按用户计量默认关闭。节点具备 `engine.us
 
 ## 协议预设
 
+在「添加服务」中选择协议配置后，控制台用节点旗帜、节点名、`-` 和下拉框中的完整配置名生成服务名称，例如 `🇯🇵甲骨文AMD-VLESS+REALITY+8443`。地区未知时省略旗帜，节点名开头已有旗帜时沿用原旗帜。切换配置会更新建议名称，手动改名后或编辑已有服务时保留原输入。服务名称最多 128 个 UTF-8 字节。
+
 实现位于 `internal/proxy/presets.go`、`internal/storage/protocol_presets.go` 与 `internal/httpapi/protocol_presets.go`：
 
 - `GET /api/v1/protocol-presets` 列出共享 SOCKS5、HTTP、VLESS、Shadowsocks（SS）、Hysteria2 和 TUIC v5 协议预设，`GET /api/v1/protocol-presets/{id}` 读取详情。管理员或 `operator` 可通过 `POST /api/v1/protocol-presets` 创建。SS 预设保存 TCP 端口与加密方式，可在协商了 `engine.inbound.shadowsocks.v1` 的 sing-box 和 Xray 节点直接部署。Panel 单独生成服务密码或 SS 2022 定长密钥，通过加密目标下发；应用确认后可导出 `ss://` 直连链接。协议类型在创建时确定。服务引用兼容的 VLESS 预设后继承 `port`、`server_name`、`target` 与 `short_ids`，监听端口可独立覆盖。修改握手目标或选择其他证书域名时，服务草稿成对保存 `target_override` 与 `sni_override`。恢复协议配置会清除这两个覆盖值。旧草稿的独立 SNI 仍按原规则解析。

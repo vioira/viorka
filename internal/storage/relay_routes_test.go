@@ -157,6 +157,25 @@ func TestRelayPublicationAndWithdrawal(t *testing.T) {
 		if !strings.Contains(string(body), "relay.example") || strings.Contains(string(body), "example.net") {
 			t.Fatalf("relay selection rendered incorrect endpoint for %s", format)
 		}
+		name := r.Published.Name
+		switch format {
+		case subscription.Mihomo, subscription.Stash:
+			checkClashProxyNames(t, body, name)
+		case subscription.Shadowrocket, subscription.Generic:
+			checkConnectionLinkName(t, strings.TrimSpace(string(body)), name)
+		case subscription.SingBox:
+			if !strings.Contains(string(body), `"tag": "`+name+`"`) {
+				t.Fatal("incorrect sing-box relay tag")
+			}
+		case subscription.Loon, subscription.Surge:
+			if !strings.Contains("\n"+string(body), "\n"+name+" = ") {
+				t.Fatalf("incorrect %s relay name", format)
+			}
+		case subscription.QuantumultX:
+			if !strings.HasSuffix(strings.TrimSpace(string(body)), ", tag="+name) {
+				t.Fatal("incorrect Quantumult X relay tag")
+			}
+		}
 	}
 	if _, err = s.db.Exec(`UPDATE engines SET status='stopped' WHERE id='sing'`); err != nil {
 		t.Fatal(err)
@@ -805,6 +824,7 @@ func TestRelayFailedSwitchUsesOnlyConfirmedRollback(t *testing.T) {
 				t.Fatal(err)
 			}
 			next := r.Draft.RelayEdit
+			next.Name = "备用入口"
 			next.LandingServiceID = "two"
 
 			draft, err := s.SaveRelay(ctx, "admin", r.ID, next)
@@ -1139,6 +1159,8 @@ func TestRelayLandingProtocols(t *testing.T) {
 				if err != nil || len(links) != 2 {
 					t.Fatal("expected direct and relay SS endpoints", err)
 				}
+				checkConnectionLinkName(t, links[0], svc.Name)
+				checkConnectionLinkName(t, links[1], edit.Name)
 				directNode, err := subscription.ParseClientLink(links[0])
 				if err != nil {
 					t.Fatal(err)

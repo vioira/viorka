@@ -161,6 +161,7 @@ func TestMemberLandingRelayExport(t *testing.T) {
 			t.Fatal("unexpected admin relay export", err)
 		}
 		if wantErr == nil {
+			checkConnectionLinkName(t, self, r.Published.Name)
 			n, err := subscription.ParseClientLink(self)
 			if err != nil || n.Host != "relay.example" || n.Port != r.Draft.Public.Port {
 				t.Fatal("wrong assigned entry", err)
@@ -170,9 +171,14 @@ func TestMemberLandingRelayExport(t *testing.T) {
 	checkDownload := func(relayed bool) {
 		t.Helper()
 		res, err := s.FetchSubscription(ctx, token, "clash-verge/v2", "")
-		if err != nil || !strings.Contains(string(res.Body), "node / one") || strings.Contains(string(res.Body), "relay.example") != relayed {
+		if err != nil || strings.Contains(string(res.Body), "relay.example") != relayed {
 			t.Fatal("incorrect direct/relay export", err)
 		}
+		want := []string{"one"}
+		if relayed {
+			want = append(want, r.Published.Name)
+		}
+		checkClashProxyNames(t, res.Body, want...)
 	}
 	check(subscription.ErrNoServices)
 	checkDownload(false)

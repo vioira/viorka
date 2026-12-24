@@ -14,6 +14,7 @@ import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RelayChainStrip from '@/components/proxy/RelayChainStrip';
 import { endpointText } from '@/components/proxy/relay-meta';
+import { serviceNameIssue, suggestedRelayName } from '@/components/proxy/service-names';
 import PortPicker from '@/views/node-details/components/PortPicker';
 import RelayLandingPicker from './RelayLandingPicker';
 import { useRelayDraftSources } from './use-relay-draft-sources';
@@ -40,8 +41,7 @@ export default function RelayDraftDrawer({
   const formId = useId();
   const draft = route?.draft;
 
-  const [name, setName] = useState(draft?.name ?? '');
-  const [nameTouched, setNameTouched] = useState(Boolean(draft?.name));
+  const [nameOverride, setNameOverride] = useState(draft?.name);
   const [source, setSource] = useState({ engine, service });
   const [entry, setEntry] = useState(draft?.engine_id ?? initialEntry);
   const [host, setHost] = useState<string | null>(draft?.public.host ?? null);
@@ -83,50 +83,64 @@ export default function RelayDraftDrawer({
       ? landing
       : null;
 
-  const suggestedName =
-    selected && currentLanding ? `${selected.name} 至 ${currentLanding.landing_name}` : '';
-  const effectiveName = nameTouched ? name : name || suggestedName;
   const entryAllowsUdp = !selected || Boolean(selected.udp_capable);
   const incompatibleLanding = !entryAllowsUdp && isQuicProtocol(currentLanding?.landing_protocol);
-  const portPoolNodeId = currentLanding && !incompatibleLanding ? selected?.node_id : undefined;
-  const [natNodeId, setNatNodeId] = useState<string>();
+  const entryNodeId = selected?.node_id;
+  const [entryInfo, setEntryInfo] = useState<{ id: string; nat?: boolean; countryCode?: string }>();
   useEffect(() => {
-    setNatNodeId(undefined);
-    if (!portPoolNodeId) return;
+    if (!entryNodeId) return;
     const controller = new AbortController();
     const { signal } = controller;
-    void getNode(portPoolNodeId, signal).then(
+    void getNode(entryNodeId, signal).then(
       (node) => {
-        if (!signal.aborted && node.kind === 'nat') setNatNodeId(node.id);
+        if (signal.aborted) return;
+        setEntryInfo({
+          id: node.id,
+          nat: node.kind === 'nat',
+          countryCode: node.location?.country_code,
+        });
       },
       (error: unknown) => {
-        if (!signal.aborted)
-          toast({
-            id: 'relay-entry-node-kind',
-            type: 'error',
-            title: '未能确认入口节点类型',
-            description: error instanceof Error ? error.message : undefined,
-          });
+        if (signal.aborted) return;
+        setEntryInfo({ id: entryNodeId });
+        toast({
+          id: 'relay-entry-node',
+          type: 'error',
+          title: '未能读取入口节点信息',
+          description: error instanceof Error ? error.message : undefined,
+        });
       },
     );
     return () => controller.abort();
-  }, [portPoolNodeId, toast]);
+  }, [entryNodeId, toast]);
+  const entryNode = entryInfo?.id === entryNodeId ? entryInfo : undefined;
+  const awaitingEntry = nameOverride === undefined && !!entryNodeId && !entryNode;
+  const suggestedName =
+    selected && currentLanding && entryNode
+      ? suggestedRelayName(currentLanding.landing_name, selected.name, entryNode.countryCode)
+      : '';
+  const effectiveName = nameOverride ?? suggestedName;
   const disabled =
     saving ||
     loading ||
     needsRetry ||
     !selected ||
     !currentLanding ||
+    awaitingEntry ||
     !!conflict ||
     incompatibleLanding;
 
   async function save(review: boolean) {
     if (disabled || !selected || !currentLanding) return;
     const trimmedName = effectiveName.trim();
+    const nameIssue = serviceNameIssue(trimmedName, '线路名称');
+    if (nameIssue) {
+      toast({ id: 'relay-validation', type: 'error', title: nameIssue });
+      return;
+    }
     const numericPort = Number(port);
     const numericListenPort = Number(effectiveListenPort);
     if (
-      !trimmedName ||
       !publicHost.trim() ||
       !effectiveListenHost.trim() ||
       numericPort < 1 ||
@@ -138,7 +152,7 @@ export default function RelayDraftDrawer({
         id: 'relay-validation',
         type: 'error',
         title: '请补全线路参数',
-        description: '线路名称、公网地址、监听地址与 1 至 65535 端口均为必填项。',
+        description: '公网地址、监听地址与 1 至 65535 端口均为必填项。',
       });
       return;
     }
@@ -306,10 +320,10 @@ export default function RelayDraftDrawer({
                 setHost(null);
               }}
             />
-            {portPoolNodeId && portPoolNodeId === natNodeId && currentLanding && (
+            {entryNode?.nat && currentLanding && !incompatibleLanding && (
               <PortPicker
-                key={portPoolNodeId}
-                node={portPoolNodeId}
+                key={entryNode.id}
+                node={entryNode.id}
                 transport={isQuicProtocol(currentLanding.landing_protocol) ? 'udp' : 'tcp'}
                 onPick={(mapping) => {
                   setHost(mapping.public_host);
@@ -391,7 +405,7 @@ export default function RelayDraftDrawer({
           {/* Section 2: Landing Proxy Service */}
           <section
             aria-label="落地代理服务"
-            className="grid min-w-0 gap-3 border-t-[1px] border-border-subtle pt-5"
+            className="grid min-w-0 grid-cols-1 gap-3 border-t-[1px] border-border-subtle pt-5"
           >
             <div className="flex flex-wrap items-baseline justify-between gap-2">
               <h3 className="text-(length:--text-sm) font-medium text-foreground">落地代理服务</h3>
@@ -444,18 +458,21 @@ export default function RelayDraftDrawer({
           {/* Section 3: Route Name */}
           <section
             aria-label="线路标识"
-            className="grid min-w-0 gap-3 border-t-[1px] border-border-subtle pt-5"
+            className="grid min-w-0 gap-3 border-t-[1px] border-border-subtle pt-5 [&_label]:text-text-secondary!"
           >
             <Input
               label="线路名称"
+              className="text-ellipsis border-text-muted! placeholder:text-text-secondary! focus:border-(--accent-strong)! focus:text-clip"
               required
               maxLength={128}
-              placeholder={suggestedName || '例如中国香港入口至日本落地'}
+              placeholder={
+                awaitingEntry
+                  ? '正在读取入口节点…'
+                  : suggestedName || '选择入口节点和落地服务后自动生成'
+              }
               value={effectiveName}
-              onChange={(e) => {
-                setNameTouched(true);
-                setName(e.target.value);
-              }}
+              title={effectiveName}
+              onChange={(e) => setNameOverride(e.target.value)}
             />
           </section>
 

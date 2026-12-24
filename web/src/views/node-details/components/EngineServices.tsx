@@ -31,6 +31,7 @@ export default function EngineServices({
   nodeId,
   publicHost,
   nodeName,
+  nodeCountryCode,
   showPortPool,
   online,
   engineCapable,
@@ -43,6 +44,7 @@ export default function EngineServices({
   nodeId: string;
   publicHost: string;
   nodeName: string;
+  nodeCountryCode?: string;
   showPortPool: boolean;
   online: boolean;
   engineCapable?: boolean;
@@ -375,6 +377,7 @@ export default function EngineServices({
                     catalog={canDeploy ? catalog : undefined}
                     publicHost={publicHost}
                     nodeName={nodeName}
+                    nodeCountryCode={nodeCountryCode}
                     showPortPool={showPortPool}
                     session={session}
                     online={canDeploy}

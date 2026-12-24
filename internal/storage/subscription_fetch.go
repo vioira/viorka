@@ -398,7 +398,6 @@ func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner st
 			direct[landingKey{n.EngineID, n.ServiceID}] = i
 		}
 	}
-	relayed := make(map[int]bool)
 	for _, route := range ids {
 		r, node, err := s.relayDetailTx(ctx, tx, owner, route, true)
 		if errors.Is(err, proxy.ErrForbidden) || errors.Is(err, subscription.ErrForbidden) {
@@ -418,10 +417,6 @@ func (s *Store) appendMemberRelays(ctx context.Context, tx *sql.Tx, id, owner st
 			continue
 		}
 		nodes = append(nodes, *node)
-		relayed[i] = true
-	}
-	for i := range relayed {
-		nodes[i].Name += "（直连）"
 	}
 	return nodes, nil
 }
@@ -434,6 +429,5 @@ func bindMemberRelay(relay *subscription.ClientNode, landing subscription.Client
 	if relay.SharedUsers {
 		relay.UUID, relay.Username, relay.Password = landing.UUID, landing.Username, landing.Password
 	}
-	relay.Name += "（中转）"
 	return true
 }

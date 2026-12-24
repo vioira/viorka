@@ -158,6 +158,7 @@ function NodePage({ id }: { id: string }) {
                 visible={tab === 'engines'}
                 nodeId={id}
                 nodeName={node.name}
+                nodeCountryCode={node.location?.country_code}
                 showPortPool={node.kind === 'nat'}
                 publicHost={defaultPublicHost(node)}
                 online={node.state === 'online'}

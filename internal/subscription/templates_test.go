@@ -119,10 +119,12 @@ func TestTemplateNodeMetadataAndGroups(t *testing.T) {
 	second := nodes[0]
 	second.Country = "US"
 	second.Relay = true
+	second.Name = "自定义 / 入口"
 	nodes = append(nodes, second)
-	template := Template{Format: SingBox, NodeName: "{country} {protocol} {route}", Body: `{"outbounds":[{{proxies}}],"selected":{{proxy_names|country=US|relay=true}},"empty":{{proxy_names|group=absent}}}`,
+	template := Template{Format: SingBox, NodeName: "{name} {country} {protocol} {route}", Body: `{"outbounds":[{{proxies}}],"selected":{{proxy_names|country=US|relay=true}},"empty":{{proxy_names|group=absent}}}`,
 		Script: `if(!context.nodes.every(n=>Object.keys(n).sort().join(",")==="country,group,name,protocol,region,relay")) throw Error();
- if(context.nodes[0].name !== "JP vless 直连" || context.nodes[1].group!=="示例分组" || context.nodes[1].region!=="Tokyo" || !context.nodes[1].relay) throw Error();
+ if(context.nodes[0].name !== "示例节点 JP vless 直连" || context.nodes[1].name !== "自定义 / 入口 US vless 中转") throw Error();
+ if(context.nodes[1].group!=="示例分组" || context.nodes[1].region!=="Tokyo" || !context.nodes[1].relay) throw Error();
  const data=JSON.parse(config);if(data.selected.length!==1 || data.selected[0]!==context.nodes[1].name || data.outbounds[1].tag!==data.selected[0] || data.empty.length) throw Error(); return config;`}
 	if _, err := RenderTemplate(t.Context(), template, 7890, nodes, TemplateRequest{}); err != nil {
 		t.Fatal(err)

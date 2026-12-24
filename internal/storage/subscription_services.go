@@ -93,7 +93,7 @@ func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscript
 		return subscription.ServiceView{}, subscription.ClientNode{}, err
 	}
 	node.ServiceRef = subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
-	node.Name, node.Engine, node.EngineVersion = e.NodeName+" / "+c.Name, e.Name, e.Version
+	node.Name, node.Engine, node.EngineVersion = c.Name, e.Name, e.Version
 	view := subscription.ServiceView{EntryType: "direct", ServiceRef: node.ServiceRef, NodeName: e.NodeName, Engine: e.Name, Protocol: node.Protocol, ServiceName: c.Name, Status: "available", PublicHost: node.Host, PublicPort: node.Port}
 	view.RuntimeStatus, view.NodeOffline, view.ExternalConnectivity = c.RuntimeStatus, e.Offline, c.ExternalConnectivity
 	describeSubscriptionFormats(&view, node)

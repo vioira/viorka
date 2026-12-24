@@ -67,6 +67,7 @@ export default function EnginePanel({
   catalog,
   publicHost,
   nodeName,
+  nodeCountryCode,
   showPortPool,
   active,
   session,
@@ -85,6 +86,7 @@ export default function EnginePanel({
   catalog?: NodeEngineCatalog;
   publicHost: string;
   nodeName: string;
+  nodeCountryCode?: string;
   showPortPool: boolean;
   active: boolean;
   session: Session;
@@ -658,6 +660,7 @@ export default function EnginePanel({
           administrator={session.user.role === 'admin'}
           capabilities={engine}
           nodeName={nodeName}
+          nodeCountryCode={nodeCountryCode}
           key={selected.id}
           service={selected}
           engine={engine.name}

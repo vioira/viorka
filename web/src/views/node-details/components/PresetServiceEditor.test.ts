@@ -40,6 +40,14 @@ const service: EngineService = {
 };
 
 describe('protocol reference', () => {
+  it('按节点地区和所选协议配置的完整名称命名，切换配置时保留原始节点名', () => {
+    const selected = { ...preset, config: { ...preset.config, name: 'VLESS+REALITY+8443' } };
+    const first = referenceService(service, selected, '甲骨文AMD', 'sing-box', 'JP');
+    expect(first.name).toBe('🇯🇵甲骨文AMD-VLESS+REALITY+8443');
+    const next = referenceService(first, preset, '甲骨文AMD', 'sing-box', 'JP');
+    expect(next.name).toBe('🇯🇵甲骨文AMD-VLESS 443');
+  });
+
   it('inherits shared configuration while preserving node address, mapping and state', () => {
     expect(referenceService(service, preset, '香港节点')).toEqual({
       ...service,

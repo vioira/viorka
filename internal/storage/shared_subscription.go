@@ -156,7 +156,7 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 					ep.serverKey = wire.Password
 				}
 			}
-			ep.node.Name = e.NodeName + " / " + selected.Name
+			ep.node.Name = selected.Name
 			ep.node.Host, ep.node.Port, ep.node.ServerName = v.PublicHost, v.PublicPort, wire.ServerName
 			ep.listen = proxy.Endpoint{Host: wire.ListenHost, Port: int(wire.ListenPort)}
 			ep.revision = engine.ObservedRevision

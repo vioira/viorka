@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"bytes"
 	"context"
 	"errors"
 	"strings"
@@ -165,9 +164,10 @@ func TestServiceMeterAssignmentAndProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	mixed, err := s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || bytes.Contains(mixed.Body, []byte(" / one")) || !bytes.Contains(mixed.Body, []byte(" / two")) {
+	if err != nil {
 		t.Fatalf("cache included a stale service or excluded a fresh one: %v", err)
 	}
+	checkClashProxyNames(t, mixed.Body, "two")
 	engine := engineAt(t, s, "sing")
 	if engine.QuotaPaused || engine.QuotaPauses["one"] != "listener_meter_stale" || !engine.QuotaSyncPending {
 		t.Fatal("partial pause not reported")

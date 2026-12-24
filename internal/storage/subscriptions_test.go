@@ -3,9 +3,11 @@ package storage
 import (
 	"context"
 	"errors"
+	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,7 +15,36 @@ import (
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/subscription"
 	"github.com/vioira/viorka/migrations"
+	"gopkg.in/yaml.v3"
 )
+
+func checkClashProxyNames(t *testing.T, body []byte, want ...string) {
+	t.Helper()
+	var config struct {
+		Proxies []struct{ Name string }
+	}
+	if err := yaml.Unmarshal(body, &config); err != nil {
+		t.Fatal("invalid subscription YAML", err)
+	}
+	got := make([]string, len(config.Proxies))
+	for i, p := range config.Proxies {
+		got[i] = p.Name
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("exported proxy names = %q, want %q", got, want)
+	}
+}
+
+func checkConnectionLinkName(t *testing.T, link, want string) {
+	t.Helper()
+	u, err := url.Parse(link)
+	if err != nil {
+		t.Fatal("invalid connection link")
+	}
+	if u.Fragment != want {
+		t.Fatalf("connection link name = %q, want %q", u.Fragment, want)
+	}
+}
 
 func publishedSubscriptionFixture(t *testing.T) (*Store, subscription.Edit) {
 	t.Helper()
@@ -39,9 +70,10 @@ func TestSubscriptionTokenRulesAndBoundedAccess(t *testing.T) {
 		t.Fatal("unrelated operator could read link", err)
 	}
 	result, err := s.FetchSubscription(ctx, token, "clash-verge/v2", "")
-	if err != nil || !strings.Contains(string(result.Body), "node / one") || strings.Contains(string(result.Body), "node / two") {
-		t.Fatalf("wrong selected services: %s %v", result.Body, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkClashProxyNames(t, result.Body, "one")
 	if _, recovered, err := s.SubscriptionLink(ctx, "admin", item.ID); err != nil || recovered != token {
 		t.Fatal("could not read original link", err)
 	}
@@ -289,9 +321,10 @@ func TestSubscriptionRetainsPublishedServicesWhenStopped(t *testing.T) {
 	stopped := actionEngine(t, s, "sing", "stop-for-subscription", "engine.stop", 0)
 	replyEngine(t, s, stopped, "stopped")
 	result, err := s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || !strings.Contains(string(result.Body), "node / one") {
-		t.Fatalf("stopping the engine removed its published service: %s %v", result.Body, err)
+	if err != nil {
+		t.Fatal("stopping the engine removed its published service", err)
 	}
+	checkClashProxyNames(t, result.Body, "one")
 }
 
 func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
@@ -310,14 +343,16 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 	draft := saveEngine(t, s, "sing", engine.Draft)
 	dispatch := actionEngine(t, s, "sing", "delete-one", "engine.apply", draft.Version)
 	before, err := s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || !strings.Contains(string(before.Body), "node / one") {
+	if err != nil {
 		t.Fatal("unconfirmed deletion changed output", err)
 	}
+	checkClashProxyNames(t, before.Body, "one", "two")
 	replyEngine(t, s, dispatch, "running")
 	after, err := s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || strings.Contains(string(after.Body), "node / one") || !strings.Contains(string(after.Body), "node / two") {
-		t.Fatalf("confirmed deletion not applied: %s %v", after.Body, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkClashProxyNames(t, after.Body, "two")
 	got, err := s.Subscription(ctx, "admin", item.ID)
 	if err != nil || got.Services[0].Status != "invalid" || got.Services[1].Status != "available" {
 		t.Fatalf("wrong service status: %+v %v", got.Services, err)
@@ -332,9 +367,10 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 	recreated := actionEngine(t, s, "sing", "recreate-one", "engine.apply", draft.Version)
 	replyEngine(t, s, recreated, "running")
 	after, err = s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || strings.Contains(string(after.Body), "node / one") || !strings.Contains(string(after.Body), "node / two") {
-		t.Fatalf("recreated service inherited an invalid selection: %s %v", after.Body, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	checkClashProxyNames(t, after.Body, "two")
 	edit.Version = got.Version
 	edit.Reselect = []subscription.ServiceRef{edit.Services[0]}
 	updated, _, err := s.SaveSubscription(ctx, "admin", item.ID, edit)
@@ -346,9 +382,10 @@ func TestSubscriptionConfirmedDeletionAndRestore(t *testing.T) {
 		t.Fatalf("a valid selection was incorrectly accepted as a re-selection: %v", err)
 	}
 	after, err = s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || !strings.Contains(string(after.Body), "node / one") || !strings.Contains(string(after.Body), "node / two") {
-		t.Fatalf("explicitly selected service was not exported: %s %v", after.Body, err)
+	if err != nil {
+		t.Fatal("explicitly selected service was not exported", err)
 	}
+	checkClashProxyNames(t, after.Body, "one", "two")
 
 	path := filepath.Join(t.TempDir(), "snapshot.db")
 	if err = s.Backup(ctx, path); err != nil {

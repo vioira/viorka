@@ -24,9 +24,10 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 		t.Fatal(err)
 	}
 	svc := sampleService("shared", 8443)
+	svc.Name = "🇯🇵甲骨文AMD-VLESS+REALITY+8443"
 	svc.SharedUsers = true
 	draft := saveEngine(t, s, "xray", proxy.Draft{Services: []proxy.Service{svc}})
-	views, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, "shared")
+	views, _, err := s.SubscriptionCandidates(ctx, "admin", 0, 20, svc.Name)
 	if err != nil || len(views) != 1 || views[0].Status != "pending" || views[0].Reason != "service_unpublished" {
 		t.Fatal(views, err)
 	}
@@ -117,6 +118,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 		if err != nil || self != link {
 			t.Fatal("management and portal links differ", err)
 		}
+		checkConnectionLinkName(t, link, svc.Name)
 		node, err := subscription.ParseClientLink(link)
 		if err != nil || node.UUID != recipient.uuid || node.Host != a[0].Host || node.Port != a[0].Port {
 			t.Fatal("wrong personal connection for shared listener", err)
@@ -194,7 +196,8 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := s.SaveRelay(ctx, "admin", "", proxy.RelayEdit{Name: "relay", EngineID: "realm", LandingEngineID: "xray", LandingServiceID: svc.ID, LandingRevision: landing.LandingRevision, Public: proxy.Endpoint{Host: "relay.example", Port: 30443}, Listen: proxy.Endpoint{Host: "10.0.0.8", Port: 10043}})
+	routeName := svc.Name + "→🇨🇳广州联通中转"
+	r, err := s.SaveRelay(ctx, "admin", "", proxy.RelayEdit{Name: routeName, EngineID: "realm", LandingEngineID: "xray", LandingServiceID: svc.ID, LandingRevision: landing.LandingRevision, Public: proxy.Endpoint{Host: "relay.example", Port: 30443}, Listen: proxy.Endpoint{Host: "10.0.0.8", Port: 10043}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,6 +226,7 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkConnectionLinkName(t, single, routeName)
 	parsed, err := subscription.ParseClientLink(single)
 	if err != nil || parsed.UUID != a[0].UUID || parsed.Host != after[1].Host || parsed.Port != after[1].Port || parsed.PublicKey != after[1].PublicKey {
 		t.Fatal("single relay link differs from the member's subscribed route", err)
@@ -247,8 +251,11 @@ func TestPersonalSharedServiceDistribution(t *testing.T) {
 			if err != nil || strings.Count(string(out.Body), a[0].UUID) != 2 || !strings.Contains(string(out.Body), after[1].Host) || strings.Contains(string(out.Body), b[0].UUID) {
 				t.Fatalf("%s did not receive its direct and relay nodes: %v", request.ua, err)
 			}
-			if request.mihomo && strings.Count(string(out.Body), `"support-x25519mlkem768":true`) != 2 {
-				t.Fatal("Mihomo template omitted the REALITY handshake option")
+			if request.mihomo {
+				checkClashProxyNames(t, out.Body, svc.Name, routeName)
+				if strings.Count(string(out.Body), `"support-x25519mlkem768":true`) != 2 {
+					t.Fatal("Mihomo template omitted the REALITY handshake option")
+				}
 			}
 		}
 		for _, ua := range []string{"sing-box/1.14.4", "sing-box"} {

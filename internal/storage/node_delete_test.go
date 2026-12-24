@@ -332,9 +332,10 @@ func TestRetireOfflineNodeRelayDependencies(t *testing.T) {
 		t.Fatal("expected only the other node's direct service", got, err)
 	}
 	result, err := s.FetchSubscription(ctx, token, "clash-verge", "")
-	if err != nil || !strings.Contains(string(result.Body), "node / two") || strings.Contains(string(result.Body), "relay.example") {
+	if err != nil || strings.Contains(string(result.Body), "relay.example") {
 		t.Fatal("original link did not export the remaining service", err)
 	}
+	checkClashProxyNames(t, result.Body, "two")
 	if err = s.RetireOfflineNodes(ctx, "admin", []string{"node"}); err != nil {
 		t.Fatal("landing still blocked after removing entry", err)
 	}
