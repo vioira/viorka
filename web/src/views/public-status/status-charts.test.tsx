@@ -33,6 +33,7 @@ import {
 } from './components/overview-layout';
 import PublicDailyTraffic, { PublicDailyTrafficDays } from './components/PublicDailyTraffic';
 import { PublicNodeSwitcherMenu } from './components/PublicNodeSwitcher';
+import PublicNodeTags, { publicTagColor } from './components/PublicNodeTags';
 import PublicStatusTable from './components/PublicStatusTable';
 import PublicTCPProbes from './components/PublicTCPProbes';
 import StatusOverview from './components/StatusOverview';
@@ -695,6 +696,70 @@ describe('公开节点状态详情与 8 图表复用', () => {
     );
     for (const code of ['CNTW', 'CNHK', 'CNMO', 'CN']) expect(html).toContain(`>${code}<`);
     for (const item of nodes) expect(html.includes(item.alias)).toBe(item.country === expected);
+  });
+
+  describe('公开标签快捷筛选', () => {
+    const label = 'A+B & #1, 家宽';
+    const page: StatusPage = {
+      at: new Date(now).toISOString(),
+      live: true,
+      rates,
+      nodes: [
+        { ...node, tags: [label, '', label, '纳泰云'] },
+        { ...node, id: 'n2', alias: 'Tokyo B', tags: [label], online: false },
+        { ...node, id: 'n3', alias: 'Tokyo C', tags: [`${label} Plus`] },
+        { ...node, id: 'n4', alias: 'HK Edge', tags: [label], country: 'HK' },
+      ],
+    };
+    const render = (filters: Record<string, string>, preview = false) =>
+      renderToStaticMarkup(
+        <MemoryRouter initialEntries={[`/?${new URLSearchParams(filters)}`]}>
+          <ToastStackProvider>
+            <StatusOverview page={page} now={now} preview={preview} />
+          </ToastStackProvider>
+        </MemoryRouter>,
+      );
+    const ids = (html: string) =>
+      Array.from(html.matchAll(/data-node-id="([^"]+)"/g), (match) => match[1]);
+
+    it('按名称分配分类色，同名标签只展示一次，费用不参与筛选', () => {
+      const colors = ['家宽', '纳泰云', '三网精品'].map(publicTagColor);
+      expect(colors).toEqual(['sky', 'violet', 'amber']);
+      const html = render({ tag: '纳泰云' });
+      expect(ids(html)).toEqual(['n1']);
+      expect(html.match(/aria-label="按标签/g)).toHaveLength(2);
+      expect(html).toMatch(/aria-pressed="true"[^>]*aria-label="按标签“纳泰云”筛选"/);
+      expect(html).toContain('aria-label="清除标签筛选“纳泰云”"');
+      expect(html).toContain('$10 / 月');
+    });
+
+    it.each(['cards', 'table'])('%s 精确匹配标签并叠加地区、分组、搜索和异常条件', (view) => {
+      const filters = { view, tag: label, group: node.group, country: 'JP', q: 'Tokyo' };
+      expect(ids(render(filters))).toEqual(['n1', 'n2']);
+      expect(ids(render({ ...filters, abnormal: '1' }))).toEqual(['n2']);
+      expect(ids(render({ view, q: '家宽', country: 'JP' }))).toEqual(['n1', 'n3', 'n2']);
+      const empty = render({ view, tag: '已撤下' });
+      expect(empty).toContain('清除标签筛选“已撤下”');
+      expect(empty).toContain('重置筛选');
+      expect(ids(empty)).toEqual([]);
+    });
+
+    it('详情链接仅替换来源标签，特殊字符按一个参数编码', () => {
+      const html = renderToStaticMarkup(
+        <MemoryRouter>
+          <PublicNodeTags tags={[label]} listSearch="?country=JP&tag=old&sort=name" />
+        </MemoryRouter>,
+      );
+      const href = html.match(/href="([^"]+)"/)?.[1]?.replaceAll('&amp;', '&');
+      expect(href).toBe(`/?${new URLSearchParams({ country: 'JP', tag: label, sort: 'name' })}`);
+    });
+
+    it('编排预览不读取控制台的标签参数，也不启用节点跳转', () => {
+      const html = render({ tag: '纳泰云' }, true);
+      expect(ids(html)).toHaveLength(4);
+      expect(html).toContain('按标签“纳泰云”筛选');
+      expect(html).not.toMatch(/清除标签筛选|href="\/status\//);
+    });
   });
 
   it('紧凑表格按 URL 筛选未知地区并保留页面排序', () => {

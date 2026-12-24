@@ -26,6 +26,7 @@ import {
   summaryGrid,
   summaryValue,
 } from './overview-layout';
+import { ActiveTagFilter, PublicTagFilter } from './PublicNodeTags';
 import PublicStatusTable from './PublicStatusTable';
 import RenewalReminder from './RenewalReminder';
 import StatusCardGrid from './StatusCardGrid';
@@ -360,6 +361,7 @@ export default function StatusOverview({
   const [searchParams, setSearchParams] = useSearchParams();
   const [localState, setLocalState] = useState<{
     group: string | null;
+    tag: string | null;
     country: string | null;
     sort: string;
     query: string;
@@ -367,6 +369,7 @@ export default function StatusOverview({
     view: 'cards' | 'table';
   }>({
     group: null,
+    tag: null,
     country: null,
     sort: 'default',
     query: '',
@@ -375,6 +378,7 @@ export default function StatusOverview({
   });
 
   const group = preview ? localState.group : searchParams.get('group') || null;
+  const tag = preview ? localState.tag : searchParams.get('tag') || null;
   const country = preview ? localState.country : searchParams.get('country');
   const rawSort = preview ? localState.sort : (searchParams.get('sort') ?? 'default');
   const sort = VALID_SORTS.has(rawSort) ? rawSort : 'default';
@@ -392,26 +396,9 @@ export default function StatusOverview({
   }, [urlQuery]);
 
   const updateUrlParams = useCallback(
-    (
-      patch: Partial<{
-        group: string | null;
-        country: string | null;
-        sort: string;
-        query: string;
-        abnormal: boolean;
-        view: 'cards' | 'table';
-      }>,
-    ) => {
+    (patch: Partial<typeof localState>) => {
       if (preview) {
-        setLocalState((prev) => ({
-          ...prev,
-          ...(patch.group !== undefined ? { group: patch.group } : {}),
-          ...(patch.country !== undefined ? { country: patch.country } : {}),
-          ...(patch.sort !== undefined ? { sort: patch.sort } : {}),
-          ...(patch.query !== undefined ? { query: patch.query } : {}),
-          ...(patch.abnormal !== undefined ? { abnormal: patch.abnormal } : {}),
-          ...(patch.view !== undefined ? { view: patch.view } : {}),
-        }));
+        setLocalState((prev) => ({ ...prev, ...patch }));
         return;
       }
       setSearchParams(
@@ -420,6 +407,10 @@ export default function StatusOverview({
           if (patch.group !== undefined) {
             if (patch.group) next.set('group', patch.group);
             else next.delete('group');
+          }
+          if (patch.tag !== undefined) {
+            if (patch.tag) next.set('tag', patch.tag);
+            else next.delete('tag');
           }
           if (patch.country !== undefined) {
             if (patch.country !== null) next.set('country', patch.country);
@@ -450,6 +441,14 @@ export default function StatusOverview({
     [preview, setSearchParams],
   );
 
+  const tagFilter = useMemo(
+    () => ({
+      selected: tag,
+      toggle: (label: string) => updateUrlParams({ tag: label === tag ? null : label }),
+    }),
+    [tag, updateUrlParams],
+  );
+
   useEffect(() => {
     if (preview) return;
     if (queryInput === urlQuery) return;
@@ -470,15 +469,19 @@ export default function StatusOverview({
     }
   }, [preview, currentSearch]);
 
+  const taggedNodes = useMemo(
+    () => (tag === null ? page.nodes : page.nodes.filter((n) => n.tags.includes(tag))),
+    [page.nodes, tag],
+  );
   const abnormalCount = useMemo(
-    () => page.nodes.filter((n) => isAbnormalStatusNode(n, now)).length,
-    [page.nodes, now],
+    () => taggedNodes.filter((n) => isAbnormalStatusNode(n, now)).length,
+    [taggedNodes, now],
   );
 
   const effectiveQuery = preview ? queryInput.trim().toLowerCase() : urlQuery.trim().toLowerCase();
 
   const { countries, nodes } = useMemo(() => {
-    const grouped = page.nodes.filter((n) => group === null || n.group === group);
+    const grouped = taggedNodes.filter((n) => group === null || n.group === group);
     const nextCountries = new Map<string, number>();
     for (const n of grouped) nextCountries.set(n.country, (nextCountries.get(n.country) ?? 0) + 1);
     const nextNodes = grouped.filter((n) => {
@@ -488,6 +491,7 @@ export default function StatusOverview({
         const fields = [
           n.alias,
           n.group,
+          ...n.tags,
           formatRegionCode(n.country),
           formatIPRegion(n.country),
           n.subdivision,
@@ -515,7 +519,7 @@ export default function StatusOverview({
           (b.expires ? Date.parse(b.expires) : Infinity),
       );
     return { countries: nextCountries, nodes: nextNodes };
-  }, [page.nodes, group, country, abnormalOnly, effectiveQuery, sort, now, expiryOrder]);
+  }, [taggedNodes, group, country, abnormalOnly, effectiveQuery, sort, now, expiryOrder]);
 
   useLayoutEffect(() => {
     if (preview || !cache || cached) return;
@@ -530,7 +534,7 @@ export default function StatusOverview({
   const showGroups = groups.length > 0 || group !== null;
 
   const hasFilters = Boolean(
-    group !== null || country !== null || abnormalOnly || queryInput.trim(),
+    group !== null || tag !== null || country !== null || abnormalOnly || queryInput.trim(),
   );
 
   const groupControls = showGroups && (
@@ -558,35 +562,37 @@ export default function StatusOverview({
   );
   const table = view === 'table' && nodes.length > 0;
   const inlineCountries = table && !mobile;
-  const countryControls = countries.size > 0 && (
-    <div
-      aria-label="地区筛选"
-      role="group"
-      className={inlineCountries ? 'flex flex-wrap items-center gap-1' : countryBar}
-    >
-      {[...countries].map(([code, count]) => (
-        <Button
-          key={code}
-          size="sm"
-          className={
-            inlineCountries
-              ? 'shrink-0 px-2! aria-pressed:border-accent! aria-pressed:bg-(--table-row-selected)!'
-              : 'shrink-0 max-sm:min-h-11'
-          }
-          variant={country === code ? 'secondary' : 'ghost'}
-          title={formatIPRegion(code)}
-          aria-pressed={country === code}
-          onClick={() => updateUrlParams({ country: country === code ? null : code })}
-        >
-          <CountryFlag code={code} />
-          <span>{formatRegionCode(code) || '未知地区'}</span>
-          <small
-            className={`text-(length:--text-xs) tabular-nums ${inlineCountries ? 'text-text-secondary' : 'rounded-(--radius-control) bg-surface-raised px-1.5'}`}
+  const activeTag = tag && (
+    <ActiveTagFilter label={tag} onClear={() => updateUrlParams({ tag: null })} />
+  );
+  const countryControls = (countries.size > 0 || (!mobile && activeTag)) && (
+    <div className={inlineCountries ? 'flex flex-wrap items-center gap-1' : countryBar}>
+      {!mobile && activeTag}
+      <div role="group" aria-label="地区筛选" className="contents">
+        {[...countries].map(([code, count]) => (
+          <Button
+            key={code}
+            size="sm"
+            className={
+              inlineCountries
+                ? 'shrink-0 px-2! aria-pressed:border-accent! aria-pressed:bg-(--table-row-selected)!'
+                : 'shrink-0 max-sm:min-h-11'
+            }
+            variant={country === code ? 'secondary' : 'ghost'}
+            title={formatIPRegion(code)}
+            aria-pressed={country === code}
+            onClick={() => updateUrlParams({ country: country === code ? null : code })}
           >
-            {count}
-          </small>
-        </Button>
-      ))}
+            <CountryFlag code={code} />
+            <span>{formatRegionCode(code) || '未知地区'}</span>
+            <small
+              className={`text-(length:--text-xs) tabular-nums ${inlineCountries ? 'text-text-secondary' : 'rounded-(--radius-control) bg-surface-raised px-1.5'}`}
+            >
+              {count}
+            </small>
+          </Button>
+        ))}
+      </div>
     </div>
   );
 
@@ -620,8 +626,8 @@ export default function StatusOverview({
                 <FilterSearch
                   label="搜索公开节点"
                   hideLabel
-                  placeholder="搜索节点别名或地区"
-                  compactPlaceholder="节点别名或地区"
+                  placeholder="节点/地区/标签"
+                  compactPlaceholder="搜索节点"
                   value={queryInput}
                   onValueChange={(val) => {
                     setQueryInput(val);
@@ -661,9 +667,13 @@ export default function StatusOverview({
               <MobileFilters
                 title="筛选与排序节点"
                 count={
-                  [group !== null, country !== null, sort !== 'default'].filter(Boolean).length
+                  [group !== null, tag !== null, country !== null, sort !== 'default'].filter(
+                    Boolean,
+                  ).length
                 }
-                onReset={() => updateUrlParams({ group: null, country: null, sort: 'default' })}
+                onReset={() =>
+                  updateUrlParams({ group: null, tag: null, country: null, sort: 'default' })
+                }
               >
                 {(inDrawer) => (
                   <>
@@ -685,6 +695,12 @@ export default function StatusOverview({
                       <div className="grid gap-2">
                         <h3 className="text-(length:--text-sm) font-medium">公开分组</h3>
                         {groupControls}
+                      </div>
+                    )}
+                    {inDrawer && activeTag && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-(length:--text-sm) font-medium">标签</h3>
+                        {activeTag}
                       </div>
                     )}
                     {inDrawer && countryControls && (
@@ -712,6 +728,7 @@ export default function StatusOverview({
           </div>
         </div>
         {!mobile && !table && countryControls}
+        {mobile && activeTag}
       </div>
       {nodes.length ? (
         table ? (
@@ -725,15 +742,17 @@ export default function StatusOverview({
           />
         ) : (
           <TrafficSource value={connected ? '实时' : '快照'}>
-            <StatusCardGrid
-              nodes={nodes}
-              showBilling={showBilling}
-              now={now}
-              snapshotAt={page.at}
-              preview={preview}
-              cached={cached}
-              syncing={cached && loading}
-            />
+            <PublicTagFilter value={tagFilter}>
+              <StatusCardGrid
+                nodes={nodes}
+                showBilling={showBilling}
+                now={now}
+                snapshotAt={page.at}
+                preview={preview}
+                cached={cached}
+                syncing={cached && loading}
+              />
+            </PublicTagFilter>
           </TrafficSource>
         )
       ) : (
@@ -743,14 +762,20 @@ export default function StatusOverview({
             headingLevel={preview ? 3 : 2}
             compact={preview}
             title="当前筛选范围内没有公开节点"
-            description="切换分组或地区，或重置筛选以查看全部公开节点。"
+            description="调整筛选条件，或重置筛选以查看全部公开节点。"
             action={
               hasFilters && (
                 <Button
                   variant="secondary"
                   onClick={() => {
                     setQueryInput('');
-                    updateUrlParams({ group: null, country: null, query: '', abnormal: false });
+                    updateUrlParams({
+                      group: null,
+                      tag: null,
+                      country: null,
+                      query: '',
+                      abnormal: false,
+                    });
                   }}
                 >
                   重置筛选

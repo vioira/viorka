@@ -40,6 +40,7 @@ import { statusProbePeriod, statusProbeSlots } from '../probe-slots';
 import { nodeCard, resourceGrid, trafficGrid } from './overview-layout';
 import PublicDailyTraffic from './PublicDailyTraffic';
 import PublicNodeLink from './PublicNodeLink';
+import PublicNodeTags from './PublicNodeTags';
 
 const segmentCount = 18;
 const trafficColors = Array.from({ length: segmentCount }, (_, index) =>
@@ -468,19 +469,17 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
             </div>
           )}
         </dl>
-        <div className="flex flex-wrap items-center gap-1.5">
-          {Array.from(new Set(n.tags.filter(Boolean))).map((label) => (
-            <Badge key={label} className="max-w-full" title={label}>
-              <span className="whitespace-normal wrap-anywhere">{label}</span>
-            </Badge>
-          ))}
+        <div className="flex flex-wrap items-center gap-2">
+          <PublicNodeTags tags={n.tags} />
+          {/* Separate keys let the confirmed badge start at its full width on the first frame. */}
           {showBilling === 'pending' ? (
-            <Badge outline icon={<CircleDollarSign aria-hidden />}>
+            <Badge key="billing-pending" outline icon={<CircleDollarSign aria-hidden />}>
               —
             </Badge>
           ) : (
             showBilling && (
               <Badge
+                key="billing-confirmed"
                 tone="success"
                 outline
                 icon={<CircleDollarSign aria-hidden />}

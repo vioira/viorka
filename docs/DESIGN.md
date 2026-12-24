@@ -80,6 +80,7 @@ Viorka 采用 4 套定制语义调色板（各自成对提供浅/深模式），
 | **控件绑定** | `--button-primary-{background,foreground,shadow}`, `--button-secondary-{background,hover}`, `--input-{background,border,label-foreground,focus-border,focus-shadow,invalid-border,invalid-shadow}`, `--switch-{on,thumb-on,track,track-hover,thumb,thumb-shadow}`, `--control-{track,track-hover,thumb,thumb-shadow}` | 按钮、输入框、开关及表单控件统一外观 |
 | **导航与列表** | `--navigation-{foreground,hover,active-shadow}`, `--nav-selected`, `--nav-selected-text`, `--table-row-{background,hover,selected,selected-border}`, `--segmented-{background,border}`, `--tooltip-{background,foreground,border}`, `--dialog-overlay`, `--scrollbar-{thumb,thumb-hover,track}` | 侧栏、移动管理菜单、表格行、分段器、浮层与滚动条 |
 | **状态语义** | `--success`, `--warning`, `--danger`, `--info` 及对应 `*-muted` 与 `--status-{positive,warning,negative,information}-text` | 在线/预警/错误/信息徽章、状态条与语义文字 |
+| **分类标签** | `--tone-{sky,teal,violet,rose,amber}` | Arc `Badge` 的分类色，跟随全局主题 |
 | **数据可视化** | `--series-1`, `--traffic-{upload,download}`, `--usage-track`, `--usage-fill`, `--metric-{cpu,memory,swap,load_one,load_five,load_fifteen,disk,disk_read,disk_write,rx,tx,tcp_sockets,udp_sockets,processes}` | 折线图、Sparkline、流量趋势与资源指标色系 |
 | **代码与探针** | `--syntax-{string,number,keyword,property}`, `--probe-inactive-opacity`, `--probe-{excellent,good,moderate,elevated,critical,unknown}` | 配置/JSON 语法高亮与 TCP 线路 6 级质量条 |
 
@@ -212,6 +213,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - `line-chart`：通过 `stream-window.ts` 扩展流式实时窗口、显式 `null` 断线（不补零、显示「无采样」）与刷新保持选中点。
 - `sortable-data-table`：扩展 `emptyContent`、`busy`、`showSkeleton`、`minWidth`、`onRowClick` 与中文排序播报。启用 `compact` 时，工具栏、表头和连续数据行共用一个表面，行间用 1px 分隔线。
 - `usage-meter`：支持无限额度模式与中文化。
+- `badge` 仅在文字或图标切换后播放宽度过渡。首次渲染时，徽章随字体加载直接调整宽度，避免短标签临时折行。
 - `metric-card`：扩展 `renderChange` 槽位，支持将状态胶囊包装为独立交互链接。
 
 ### 4.2 共享业务组件（`web/src/components/`）
@@ -314,6 +316,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **定位**：面向访客的高密度只读监控展示页，无需鉴权即可浏览，顶栏保留后台控制台入口（`/overview`，未登录自动跳转 `/login`），通过公开 SSE `/api/v1/status/events` 获取增量更新并在页面隐藏时自动断流省资源。`/status` 重定向至 `/`。
 - **双宽度画布**：
   - 列表页 `/` 最大宽度为 `max-w-[112rem]`。顶栏显示 Viorka 标志、面板名称和刷新操作。小于 `640px` 时，外观切换和控制台入口归入「更多操作」。主体依次为两列起的汇总卡、筛选和排序、节点卡片或紧凑表格。无公开节点时隐藏汇总与筛选，使用 `.v-card` + `EmptyStates`。离线节点卡片使用 `bg-(--danger-muted) border-danger`。
+  - 公开节点的同名标签在卡片和详情页保持同色，使用浅色底、同色系文字和小圆角，不带图标和可见描边。点击卡片标签可按名称筛选，每次选中一个标签。选中的标签带下划线，可再次点击或在筛选栏中清除。费用徽章保留独立的货币图标和展示样式。
   - 仅首页 `/` 底部居中显示「Powered by Viorka」。Viorka 链接在新标签页打开项目 GitHub 仓库，悬停或键盘聚焦时显示构建版本号。短页页脚靠近视口底部，长页页脚随内容滚动。
   - 紧凑表格复用 `DataTable`。桌面端地区筛选和「选择列」共用工具栏，横向滚动时固定节点列。容器宽度不超过 `620px` 时，同一行按可见字段排为两列或三列。访客可点击整行或通过节点链接打开详情，编排预览禁用跳转。过期读数标注「上次」，点按状态可查看采样时间。
   - 详情页 `/status/:nodeId` 最大宽度为 `max-w-[88rem]`。手机顶行保留返回、节点切换、复制、刷新和更多操作。切换器直接显示节点名，保留页面唯一的 `<h1>` 供读屏器识别。在线状态、数据来源、采样时间和元信息紧随其后。

@@ -52,8 +52,12 @@ export function Badge({ tone = "neutral", size = "md", icon, dot = false, color,
   const content = useRef<HTMLSpanElement>(null);
   // Width stays auto at rest. Only a new label or icon springs it from the old size to the new one; passive reflows (a font swap, a hidden parent) follow instantly.
   const width = useMotionValue<number | "auto">("auto");
-  const changedAt = useRef(0);
-  useLayoutEffect(() => { changedAt.current = performance.now(); }, [text, glyphKey]);
+  // A font swap just after mount is a passive resize, not a label change.
+  const lastChange = useRef({ text, glyphKey, at: -Infinity });
+  useLayoutEffect(() => {
+    if (lastChange.current.text === text && lastChange.current.glyphKey === glyphKey) return;
+    lastChange.current = { text, glyphKey, at: performance.now() };
+  }, [text, glyphKey]);
   useEffect(() => {
     const node = content.current;
     if (!node || typeof ResizeObserver === "undefined") return;
@@ -67,7 +71,7 @@ export function Badge({ tone = "neutral", size = "md", icon, dot = false, color,
       const from = typeof current === "number" ? current : last;
       last = next;
       controls?.stop();
-      if (reduce || from === undefined || from === next || performance.now() - changedAt.current > 120) return settle();
+      if (reduce || from === undefined || from === next || performance.now() - lastChange.current.at > 120) return settle();
       // Pin the old width before this frame paints, then spring to the new one.
       if (body.current) body.current.style.width = `${from}px`;
       controls = animate(width, [from, next], { ...motionTokens.spring.morph, onComplete: settle });

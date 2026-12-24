@@ -24,6 +24,7 @@ import NodeStatusDetailSkeleton, {
 } from './components/NodeStatusDetailSkeleton';
 import { PublicDailyTrafficDays } from './components/PublicDailyTraffic';
 import PublicNodeSwitcher from './components/PublicNodeSwitcher';
+import PublicNodeTags from './components/PublicNodeTags';
 import StatusOverview from './components/StatusOverview';
 import StatusOverviewSkeleton from './components/StatusOverviewSkeleton';
 import {
@@ -198,7 +199,6 @@ function StatusView({ nodeId }: { nodeId?: string }) {
 
   const selected = nodeId ? page?.nodes.find((n) => n.id === nodeId) : undefined;
   const loadingDetail = nodeId && !page && loading && !absent;
-  const uniqueTags = selected ? Array.from(new Set(selected.tags.filter(Boolean))) : [];
   const pageTitle = page?.title?.trim() || 'Viorka';
 
   useEffect(() => {
@@ -311,11 +311,10 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                       {selected.group}
                     </Badge>
                   )}
-                  {uniqueTags.map((label) => (
-                    <Badge key={label} outline className="max-w-full" title={label}>
-                      <span className="whitespace-normal wrap-anywhere">{label}</span>
-                    </Badge>
-                  ))}
+                  <PublicNodeTags
+                    tags={selected.tags}
+                    listSearch={back.state?.restoreList.search ?? ''}
+                  />
                 </div>
               )}
             </div>
