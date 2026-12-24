@@ -20,6 +20,8 @@ FreeBSD、macOS 和 Windows 纯探针沿用同一套主机遥测、TCP/ICMP 探�
 - 节点建连且同时协商 `node.telemetry.v3` 和 `node.telemetry.wss.v1` 后，Panel 立即下发 `node.telemetry.ready`（携带 `session_generation`、监控设置、TCP 探测目标、日流量配置、激活确认与慢速运行时长标志），等待最多 30 秒接收 `node.settings.v3_result`；协商 `node.telemetry.activation.v1` 时回复 `node.telemetry.activated`。
 - `GET /api/v1/nodes` 的每个节点通过可选的 `metrics` 返回列表指标摘要，列表订阅使用相同结构。摘要包含资源用量、账期流量和选中的 TCP 探测结果。只需节点资料时可传 `metrics=false`，服务端会跳过指标读取。遥测设置、设备明细及完整监控快照可通过 `GET /api/v1/nodes/{id}/metrics` 获取。
 - 管理员通过 `PUT /api/v1/nodes/{id}/telemetry-settings` 调整上报周期、WSS 间隔、网卡过滤及账期流量配置；状态通过 `GET /api/v1/nodes/{id}/telemetry-settings/status` 观测。
+- 节点概览和指标页优先显示面板接收快速指标的时间 `fast_received_at`，无快速指标时使用 `full_received_at`。时间明细同时列出节点的原始采样时间。历史图表、样本过期判断和账期边界沿用原有规则。
+- Panel 通过当前 WSS 会话中匹配的设置和实时租约回执估算时钟偏差。往返耗时不超过 2 秒时，取 Agent 的 `sent_at` 减去 Panel 发出请求和收到回执的时间中点。绝对值达到 5 秒才返回 `telemetry_control.clock_skew_seconds`，按秒取整，正值表示节点时钟较快。新测量恢复正常、90 秒未获有效测量或会话结束时清除。该提示仅供诊断，排队和补传的样本不参与估算。
 
 ## Agent 健康
 
@@ -56,6 +58,7 @@ FreeBSD、macOS 和 Windows 纯探针沿用同一套主机遥测、TCP/ICMP 探�
 内存、Swap、磁盘容量、流量与额度按字节传输和存储，流量也按字节累计。网络和磁盘 I/O 速率按字节/秒。界面按 1024 进位显示 B、KB、MB、GB、TB，速率附加 `/s`。例如 1024 MB = 1 GB，2,048,000 MB = 1.953125 TB，显示时舍入为 2 TB。流量额度与校准表单按同一进位换算成整数字节，已有额度按原字节值回填。
 
 - **月度账期设置**：在节点监控设置中配置 `reset_day`、`reset_hour`、`reset_minute`、`timezone`（IANA 时区）、`billing_mode`（`both` / `outbound` / `inbound`）、`quota_bytes` 与网卡白名单；Agent 在本地 `traffic.dat` 持久累计并上报账期用量。
+- **账期用量与缺口**。发生 `identity_changed`、`counter_reset` 等情况时，仍按计费方向展示已记录的字节数，并提示统计不完整。总览排行中的这类配额用量标记为估算，不触发总览配额提醒。缺少必要方向的计数时保留未知状态。
 - **日流量账本（`node.traffic.daily.v1`）**。Agent 读取所选网卡的 RX 和 TX 计数器，按采样增量累计下行和上行。日区间按节点配置时区的自然日划分，跨日增量按时间分配。月账期重置和人工校准不改变日账本。Panel 持久化到 `node_daily_traffic` 后才在 `node.metrics.receipt` 中返回 `daily_traffic_acks`。
 - **入库与去重**。同一节点按 Agent 注册时间和日区间起点保存累计值。相同修订、相同内容的重报会再次确认，不重复计数。常规更新要求修订递增、区间终点不变、上下行字节和采样时间不回退、已有质量位不丢失。同一次注册的区间不能重叠。重新注册后保留旧账本，查询重叠区间时只取较新注册的记录。
 - **日流量对账**。协商 `node.traffic.daily.reconcile.v1` 后，某一天累计回退时，Panel 对该日的接收、发送字节分别取较大值并随回执下发。Agent 立即保存校准后的日账本，其他采样照常接收。旧 Agent 仍使用原有的严格确认规则。

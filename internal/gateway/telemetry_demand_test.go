@@ -35,8 +35,12 @@ func TestTelemetryDemandRenewalGraceAndReceipt(t *testing.T) {
 	}
 	result := v1.Message("node.metrics.demand_result", "node", "reply", v1.TelemetryDemandResult{SessionGeneration: "generation", DemandRevision: 1, LeaseID: command.LeaseID, State: "applied", Mode: "realtime"})
 	result.CorrelationID = messages[0].MessageID
+	result.SentAt = now.Add(-9500 * time.Millisecond)
 	if err := s.demandResult(result, now.Add(time.Second)); err != nil || s.demand.mode != "realtime" {
 		t.Fatal("mode receipt", err)
+	}
+	if s.clockSkewSeconds != -10 {
+		t.Fatalf("clock offset = %d, want -10 seconds", s.clockSkewSeconds)
 	}
 	push(2, time.Time{}, now.Add(29*time.Second))
 	if len(messages) != 1 {
@@ -46,7 +50,8 @@ func TestTelemetryDemandRenewalGraceAndReceipt(t *testing.T) {
 	if len(messages) != 2 || s.demand.revision != 2 {
 		t.Fatal("renewal")
 	}
-	if err := s.demandResult(result, now.Add(31*time.Second)); err != nil || s.demand.mode != "pending" {
+	result.SentAt = now.Add(31 * time.Second)
+	if err := s.demandResult(result, now.Add(31*time.Second)); err != nil || s.demand.mode != "pending" || s.clockSkewSeconds != -10 {
 		t.Fatal("old receipt regressed new command")
 	}
 	grace := now.Add(65 * time.Second)
@@ -78,6 +83,42 @@ func TestTelemetryDemandRenewalGraceAndReceipt(t *testing.T) {
 	if len(messages) != 4 {
 		t.Fatal("acknowledged disable repeated")
 	}
+}
+
+func TestTelemetryClockSkew(t *testing.T) {
+	g := New(nil, nil)
+	t.Cleanup(g.Close)
+	g.ConfigureTelemetry(monitoring.NewTelemetryIngress(nil))
+	s := &telemetrySession{applied: true}
+	check := func(want int64) {
+		t.Helper()
+		g.publishTelemetryStatus("node", s)
+		for _, projection := range []metricProjection{metricDetail, metricStatus} {
+			got, err := g.readMetrics("node", monitoring.Cursor{}, projection, time.Now(), nil)
+			if err != nil || got.TelemetryControl == nil || got.TelemetryControl.ClockSkewSeconds != want {
+				t.Fatalf("projection %d clock, want %d: %+v, %v", projection, want, got.TelemetryControl, err)
+			}
+		}
+	}
+	sent := time.Now()
+	mid := sent.Add(100 * time.Millisecond)
+	received := sent.Add(200 * time.Millisecond)
+	s.observeClock(sent, mid.Add(5*time.Second), received)
+	check(5)
+	until := s.clockSkewUntil
+	s.observeClock(sent, mid, sent.Add(3*time.Second))
+	s.observeClock(sent, time.Time{}, received)
+	s.observeClock(sent, mid, sent.Add(-time.Millisecond))
+	if !s.clockSkewUntil.Equal(until) {
+		t.Fatal("unreliable timing refreshed the diagnostic")
+	}
+	check(5)
+	s.observeClock(sent, mid.Add(-5*time.Second+time.Millisecond), received)
+	check(0)
+	s.observeClock(sent, mid.Add(-9700*time.Millisecond), received)
+	check(-10)
+	s.clockSkewUntil = time.Now().Add(-time.Second)
+	check(0)
 }
 
 func TestTelemetryDemandAdmissionDeadline(t *testing.T) {

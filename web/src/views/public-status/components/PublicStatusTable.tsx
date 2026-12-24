@@ -122,7 +122,10 @@ function StatusCell({ row }: { row: PublicStatusTableRow }) {
         <p className="font-medium wrap-anywhere">{node.alias}</p>
         {staleFast && (
           <div className="space-y-1">
-            <p className="text-text-secondary">快速采样 {staleFast}</p>
+            <p className="text-text-secondary">面板接收快速指标 {staleFast}</p>
+            {node.fast && (
+              <p className="text-text-secondary">节点快速采样 {stamp(node.fast.sampled_at)}</p>
+            )}
             <p>
               CPU {percent(node.fast?.cpu)}，内存 {percent(row.ram)}
             </p>
@@ -133,7 +136,10 @@ function StatusCell({ row }: { row: PublicStatusTableRow }) {
         )}
         {staleSlow && (
           <div className="space-y-1">
-            <p className="text-text-secondary">磁盘与负载采样 {staleSlow}</p>
+            <p className="text-text-secondary">面板接收完整指标 {staleSlow}</p>
+            {node.full && (
+              <p className="text-text-secondary">节点完整采样 {stamp(node.full.sampled_at)}</p>
+            )}
             <p>
               磁盘 {percent(row.disk)}，负载 {fixed(node.full?.load1)}
             </p>
@@ -226,6 +232,9 @@ function TrafficCell({ node, now }: { node: StatusNode; now: number }) {
         '无记录'
       ) : null}
       {usage == null && node.lifetime?.partial && <div>记录不完整</div>}
+      {usage != null && !!node.fast?.traffic_quality?.length && (
+        <div className="text-(--status-warning-text)">本期统计不完整</div>
+      )}
     </div>
   );
 }
@@ -266,9 +275,17 @@ export default function PublicStatusTable({
           id: node.id,
           node,
           staleFast:
-            fast && (!node.online || !statusFastFresh(node, now)) ? stamp(fast.sampled_at) : null,
+            fast && (!node.online || !statusFastFresh(node, now))
+              ? fast.received_at
+                ? stamp(fast.received_at)
+                : '未记录'
+              : null,
           staleSlow:
-            full && (!node.online || !statusFullFresh(node, now)) ? stamp(full.sampled_at) : null,
+            full && (!node.online || !statusFullFresh(node, now))
+              ? full.received_at
+                ? stamp(full.received_at)
+                : '未记录'
+              : null,
           ram,
           disk,
         };

@@ -39,9 +39,9 @@ function getPool(intervalMs: number): ClockPool {
 function subscribePool(intervalMs: number, listener: () => void): () => void {
   wireVisibility();
   const pool = getPool(intervalMs);
-  pool.now = Date.now();
   pool.listeners.add(listener);
   if (pool.timer === null) {
+    pool.now = Date.now();
     pool.timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       notifyPool(pool);
@@ -69,10 +69,8 @@ export function useSharedClock(intervalMs: number, active = true): number {
     },
     [intervalMs, active],
   );
-  const getSnapshot = useCallback(() => {
-    const pool = getPool(intervalMs);
-    if (pool.listeners.size === 0) pool.now = Date.now();
-    return pool.now;
-  }, [intervalMs]);
+  // React may read repeatedly before subscribing, or while a mounted tab is
+  // inactive. Reading the snapshot must not advance the clock.
+  const getSnapshot = useCallback(() => getPool(intervalMs).now, [intervalMs]);
   return useSyncExternalStore(subscribe, getSnapshot, () => 0);
 }

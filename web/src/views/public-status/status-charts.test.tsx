@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter, Outlet, Route, Routes } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { MetricTrends } from '@/api/metric-trends';
 import { nodeTime } from '@/api/nodes';
 import { applyStatusDelta, type StatusNode, type StatusPage } from '@/api/public-status';
@@ -76,6 +76,7 @@ const node: StatusNode = {
   },
   fast: {
     sampled_at: '2026-11-25T11:59:50Z',
+    received_at: '2026-11-25T11:59:58Z',
     expires_at: '2026-11-25T12:05:00Z',
     cpu: 24.5,
     ram_used: '2000000000',
@@ -95,6 +96,7 @@ const node: StatusNode = {
   },
   full: {
     sampled_at: '2026-11-25T11:59:00Z',
+    received_at: '2026-11-25T11:59:09Z',
     expires_at: '2026-11-25T12:02:00Z',
     stale: false,
     load1: 0.42,
@@ -269,10 +271,38 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(html).toContain('>每日流量</span>');
     expect(html).not.toContain('after:inset-0');
     expect(html).toContain('查看流量统计口径说明');
+    expect(html).toContain('>统计不完整</span>');
     expect(html).toContain('完整字节');
     expect(html).toContain('本期计费用量分类');
     expect(html).toContain('aria-label="下行（RX）,');
     expect(html).toContain('aria-label="上行（TX）,');
+  });
+
+  it('网卡身份变化仍显示无限额度节点已记录的双向计费用量，缺测不补零', () => {
+    if (!node.fast) throw new Error('缺少账期流量采样');
+    const fast = {
+      ...node.fast,
+      traffic_quality: ['identity_changed'],
+      quota: '0',
+      period_rx: '9305371',
+      period_tx: '3939981',
+    };
+    const render = (value: StatusNode['fast']) =>
+      renderToStaticMarkup(
+        <DetailWorkspace node={{ ...node, fast: value }} rates={rates} now={now} />,
+      );
+    const html = render(fast);
+    expect(html).toContain('已用 12.6 MB');
+    expect(html).toContain('无限额度');
+    expect(html).toContain('统计不完整');
+    expect(render({ ...fast, period_rx: '0', period_tx: '0' })).toContain('已用 0 B');
+    const missing = render({ ...fast, period_tx: null });
+    expect(missing).not.toContain('本期计费用量分类');
+    expect(missing).toContain('>未知</strong>');
+    expect(missing).toContain('网卡身份变化');
+    const noQuota = render({ ...fast, quota: null });
+    expect(noQuota).toContain('12.6 MB');
+    expect(noQuota).toContain('额度未知');
   });
 
   it('节点卡片按有读数的已结束色块等权计算丢包率', () => {
@@ -785,6 +815,7 @@ describe('公开节点状态详情与 8 图表复用', () => {
       );
       expect(html).toContain('磁盘采样已过期');
       expect(html).toContain('负载采样已过期，上次 0.42');
+      expect(html).toContain(stamp('2026-11-25T11:59:09Z'));
       expect(html).toContain('24.5%');
       expect(html).not.toContain('负载 0.42 / 4 核');
     }
@@ -861,6 +892,44 @@ describe('公开节点状态详情与 8 图表复用', () => {
       </MemoryRouter>,
     );
   }
+
+  it('详情按快速指标接收时间计时，单独显示和清除时钟偏差', () => {
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(now);
+    try {
+      const cache = new OverviewCache();
+      const page = {
+        at: new Date(now).toISOString(),
+        live: true,
+        rates,
+        nodes: [{ ...node, clock_skew_seconds: -9 }],
+      };
+      const render = (value: StatusPage) => {
+        cache.save(value);
+        return renderPendingStatus('/status/n1', cache);
+      };
+      const html = render(page);
+      expect(html).toContain('接收 2 秒前');
+      expect(html).toContain('节点时钟比面板慢约 9 秒');
+      const corrected = applyStatusDelta(page, {
+        at: page.at,
+        nodes: { n1: { clock_skew_seconds: null } },
+      });
+      expect(render(corrected)).not.toContain('节点时钟比面板');
+      expect(render(corrected)).toContain('接收 2 秒前');
+      expect(render({ ...page, nodes: [{ ...node, fast: null }] })).toContain('接收 51 秒前');
+      expect(render({ ...page, nodes: [{ ...node, fast: null, full: null }] })).toContain(
+        '等待采样',
+      );
+      if (!node.fast) throw new Error('缺少快速采样');
+      const legacy = { ...node, fast: { ...node.fast, received_at: undefined } };
+      expect(render({ ...page, nodes: [legacy] })).toContain('接收时间未知');
+      expect(render({ ...page, nodes: [{ ...page.nodes[0], online: false }] })).not.toContain(
+        '节点时钟比面板',
+      );
+    } finally {
+      clock.mockRestore();
+    }
+  });
 
   it('首页首屏按汇总、筛选和节点布局预留空间，不显示空态或虚构节点', () => {
     const html = renderPendingStatus('/');

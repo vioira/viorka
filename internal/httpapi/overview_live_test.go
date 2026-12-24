@@ -108,6 +108,14 @@ func TestOverviewLiveThroughputUsesFreshCompleteNodes(t *testing.T) {
 }
 
 func TestOverviewTrafficQuotaSettingsFreshnessAndEstimation(t *testing.T) {
+	for _, quality := range [][]string{{"boundary_estimated"}, {"identity_changed", "counter_reset"}} {
+		t.Run(strings.Join(quality, "+"), func(t *testing.T) {
+			testOverviewEstimatedQuota(t, quality)
+		})
+	}
+}
+
+func testOverviewEstimatedQuota(t *testing.T, quality []string) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC)
 	f, a, ingress := overviewLiveFixture(t, now)
 	node, _ := f.enroll()
@@ -145,11 +153,15 @@ func TestOverviewTrafficQuotaSettingsFreshnessAndEstimation(t *testing.T) {
 	sample.Errors = sample.Errors[:len(sample.Errors)-1]
 	sample.Traffic = &v1.TelemetryTraffic{
 		MonthStart: month, PeriodEnd: expires, FilterRevision: sample.FilterRevision,
-		RXBytes: &rx, TXBytes: &tx, Quality: []string{"boundary_estimated"},
+		RXBytes: &rx, TXBytes: &tx, Quality: quality,
 	}
 	receiveOverviewFast(t, ingress, node, settings, sample, now)
 	if data := check(now, "100", "105", true); !data.NextChange.Equal(expires) {
 		t.Errorf("traffic next change = %v, want %v", data.NextChange, expires)
+	}
+	var live inventory.Overview
+	if err := a.overviewLive(t.Context(), &live, now); err != nil || len(live.Attention) != 0 {
+		t.Fatalf("estimated quota must not trigger attention: %+v, %v", live.Attention, err)
 	}
 	check(expires, "100", "", false)
 	flow.QuotaBytes = "200"

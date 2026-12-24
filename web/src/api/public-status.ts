@@ -36,6 +36,7 @@ export type StatusDiskIO = {
 export type StatusDailyTraffic = DailyTrafficRecord;
 export type StatusNode = PublishedNode & {
   cpu_cores?: number;
+  clock_skew_seconds?: number | null;
   online: boolean;
   kind?: string;
   country: string;
@@ -59,6 +60,7 @@ export type StatusNode = PublishedNode & {
   daily?: StatusDailyTraffic | null;
   fast: {
     sampled_at: string;
+    received_at?: string;
     expires_at: string;
     cpu: number | null;
     ram_used: string | null;
@@ -79,6 +81,7 @@ export type StatusNode = PublishedNode & {
   } | null;
   full: {
     sampled_at: string;
+    received_at?: string;
     expires_at: string;
     stale: boolean;
     load1: number | null;

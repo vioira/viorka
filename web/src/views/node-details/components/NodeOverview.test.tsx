@@ -181,6 +181,36 @@ function renderOverview(
 }
 
 describe('NodeOverview view', () => {
+  it('labels the panel receipt separately from an ahead node clock', () => {
+    const monitoring = sampleNode.monitoring;
+    const telemetry = monitoring?.telemetry;
+    if (!monitoring || !telemetry?.fast) throw new Error('missing fast sample');
+    const received = '2026-12-04T07:59:40Z';
+    const node = {
+      ...sampleNode,
+      monitoring: {
+        ...monitoring,
+        telemetry: { ...telemetry, fast_received_at: received },
+        telemetry_control: {
+          mode: 'realtime' as const,
+          references: 1,
+          lease_remaining_seconds: 60,
+          clock_skew_seconds: 15,
+        },
+      },
+    };
+    const html = renderOverview({ node });
+    const time = new Intl.DateTimeFormat('zh-CN', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hourCycle: 'h23',
+    }).format(new Date(received));
+    expect(html).toContain(`面板接收 ${time}`);
+    expect(html).toContain('节点时钟比面板快约 15 秒');
+    expect(renderOverview({ node: { ...node, state: 'offline' } })).not.toContain('节点时钟比面板');
+  });
+
   it('shows the full node region without repeating the city alias', () => {
     const location = { country_code: 'HK', subdivision: '香港', city: 'Hong Kong' };
     const html = renderOverview({ node: { ...sampleNode, location } });

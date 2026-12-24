@@ -18,6 +18,7 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { CountryFlag } from '@/components/country-flag';
+import { NodeClockSkew } from '@/components/node-clock-skew';
 import { NodeOSIcon } from '@/components/node-os-icon';
 import { TCPProbeRow } from '@/components/tcp-probe-row';
 import { MB } from '@/utils/byte-units';
@@ -33,6 +34,7 @@ import {
   stamp,
   statusFastFresh,
   statusFullFresh,
+  statusSampleTimes,
 } from '../format';
 import { statusProbePeriod, statusProbeSlots } from '../probe-slots';
 import { nodeCard, resourceGrid, trafficGrid } from './overview-layout';
@@ -236,8 +238,6 @@ const NodeCard = memo(function NodeCard({
   link = true,
   deferredHeight,
 }: PublicNodeCardProps) {
-  const f = n.fast,
-    d = n.full;
   return (
     <article
       data-node-id={n.id}
@@ -296,13 +296,13 @@ const NodeCard = memo(function NodeCard({
             </PopoverTrigger>
             <PopoverContent>
               <p className="wrap-anywhere">{n.os || '系统未知'}</p>
-              <dl className="space-y-2 text-(length:--text-sm)">
+              {n.online && <NodeClockSkew seconds={n.clock_skew_seconds} />}
+              <dl className="space-y-2 text-(length:--text-sm) tabular-nums">
                 {[
-                  ['快速采样', f?.sampled_at],
-                  ['磁盘与负载', d?.sampled_at],
+                  ...statusSampleTimes(n),
                   ['地址族观测', n.ip_at],
                   ['运行时长采样', n.uptime_at],
-                  ['流量账期结束', f?.period_end],
+                  ['流量账期结束', n.fast?.period_end],
                   ...(showBilling === true ? [['租用到期', n.expires]] : []),
                 ].map(([label, date]) => (
                   <div key={label}>
@@ -401,7 +401,10 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
             </strong>
             <PublicDailyTraffic node={n} remainingStrip />
           </span>
-          <span>
+          <span className="tabular-nums">
+            {usage !== null && !!f?.traffic_quality?.length && (
+              <span className="text-(--status-warning-text)">统计不完整 </span>
+            )}
             {bytes(usage)} / {quota === 0n ? '♾️' : bytes(quota)}
           </span>
         </div>

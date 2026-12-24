@@ -49,6 +49,13 @@ describe('公开指标口径', () => {
     expect(periodUsage(f, 0)).toBe(9007199254740993n);
     expect(periodUsage({ ...f, billing_mode: 'both' }, 0)).toBe(9007199254741003n);
     expect(periodUsage({ ...f, period_tx: null }, 0)).toBeNull();
+    expect(periodUsage({ ...f, period_rx: null, traffic_quality: ['identity_changed'] }, 0)).toBe(
+      9007199254740993n,
+    );
+    expect(periodUsage({ ...f, billing_mode: 'inbound', period_tx: null }, 0)).toBe(10n);
+    expect(periodUsage({ ...f, billing_mode: 'both', period_tx: null }, 0)).toBeNull();
+    expect(periodUsage({ ...f, period_start: '2026-12-01T00:00:00Z' }, 0)).toBeNull();
+    expect(periodUsage({ ...f, period_end: 'invalid' }, 0)).toBeNull();
     expect(periodUsage(f, Date.parse(f.period_end ?? ''))).toBeNull();
   });
 });

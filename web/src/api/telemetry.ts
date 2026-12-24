@@ -131,6 +131,7 @@ export type TelemetrySnapshot = {
   points: TelemetryPoint[];
 };
 export type TelemetryControl = {
+  clock_skew_seconds?: number;
   probe_status?: { source: 'global' | 'node' | 'local'; count: number };
   reporting_paused?: boolean;
   pending_revision?: number;
@@ -419,6 +420,7 @@ export function isTelemetryControl(v: unknown): v is TelemetryControl {
   return (
     record(v) &&
     ['http', 'pending', 'realtime', 'degraded'].includes(String(v.mode)) &&
+    (v.clock_skew_seconds === undefined || Number.isSafeInteger(v.clock_skew_seconds)) &&
     (v.probe_status === undefined ||
       (record(v.probe_status) &&
         (v.probe_status.source === 'global' ||
@@ -431,6 +433,11 @@ export function isTelemetryControl(v: unknown): v is TelemetryControl {
     bounded(v.lease_remaining_seconds, 0, 90)
   );
 }
+export function telemetryReceivedAt(s: TelemetrySnapshot | undefined, group: 'fast' | 'full') {
+  const at = s?.[group] && s[`${group}_received_at`];
+  return at && Date.parse(at) > 0 ? at : undefined;
+}
+
 export function telemetryStale(
   s: TelemetrySnapshot,
   group: 'fast' | 'full' | 'public_ip',

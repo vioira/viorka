@@ -12,6 +12,7 @@ import (
 
 type StatusFast struct {
 	SampledAt      time.Time  `json:"sampled_at"`
+	ReceivedAt     *time.Time `json:"received_at,omitempty"`
 	ExpiresAt      time.Time  `json:"expires_at"`
 	CPU            *float64   `json:"cpu"`
 	RAMUsed        *string    `json:"ram_used"`
@@ -42,6 +43,7 @@ type StatusDiskIO struct {
 type StatusFull struct {
 	ExpiresAt     time.Time     `json:"expires_at"`
 	SampledAt     time.Time     `json:"sampled_at"`
+	ReceivedAt    *time.Time    `json:"received_at,omitempty"`
 	Stale         bool          `json:"stale"`
 	Load1         *float64      `json:"load1"`
 	Load5         *float64      `json:"load5"`
@@ -86,9 +88,10 @@ type StatusSpeed struct {
 	TX *float64  `json:"tx"`
 }
 type StatusNode struct {
-	overviewLines []StatusLine
-	MetricTrends  monitoring.MetricTrends `json:"metric_trends,omitempty"`
-	CPUCores      *int                    `json:"cpu_cores,omitempty" minimum:"1" maximum:"65536"`
+	overviewLines    []StatusLine
+	ClockSkewSeconds int64                   `json:"clock_skew_seconds,omitempty" doc:"Estimated node clock offset from the panel in seconds. Positive means ahead. Only reported for significant deviations."`
+	MetricTrends     monitoring.MetricTrends `json:"metric_trends,omitempty"`
+	CPUCores         *int                    `json:"cpu_cores,omitempty" minimum:"1" maximum:"65536"`
 	inventory.PublishedNode
 	Online      bool                       `json:"online"`
 	Kind        string                     `json:"kind"`
@@ -199,6 +202,9 @@ func newStatusNodeSource(entry inventory.PublishedNode, data inventory.StatusNod
 
 func projectStatusNode(source statusNodeSource, snapshot monitoring.LiveSnapshot) StatusNode {
 	out := source.base
+	if control := snapshot.TelemetryControl; control != nil {
+		out.ClockSkewSeconds = control.ClockSkewSeconds
+	}
 	var batch *v1.TelemetryTCPProbeBatch
 	if t := snapshot.Telemetry; t != nil {
 		if d := t.DailyTraffic; d != nil {
@@ -211,6 +217,9 @@ func projectStatusNode(source statusNodeSource, snapshot monitoring.LiveSnapshot
 		if f := t.Fast; f != nil {
 			summary := monitoring.Summarize(snapshot.Snapshot)
 			fast := &StatusFast{SampledAt: f.SampledAt, ExpiresAt: summary.ExpiresAt, CPU: summary.CPU}
+			if !t.FastReceivedAt.IsZero() {
+				fast.ReceivedAt = new(t.FastReceivedAt)
+			}
 			if summary.Memory != nil {
 				fast.RAMUsed, fast.RAMTotal = f.RamUsed, f.RamTotal
 			}
@@ -251,9 +260,8 @@ func projectStatusNode(source statusNodeSource, snapshot monitoring.LiveSnapshot
 				fast.PeriodStart = &tr.MonthStart
 				fast.PeriodEnd = &tr.PeriodEnd
 				fast.TrafficQuality = slices.Clone(tr.Quality)
-				if len(tr.Quality) == 0 {
-					fast.PeriodRX, fast.PeriodTX = tr.RXBytes, tr.TXBytes
-				}
+				// Quality flags describe coverage. Unknown observations carry nil counters.
+				fast.PeriodRX, fast.PeriodTX = tr.RXBytes, tr.TXBytes
 			}
 			out.Fast = fast
 		}
@@ -262,6 +270,9 @@ func projectStatusNode(source statusNodeSource, snapshot monitoring.LiveSnapshot
 				SampledAt: f.SampledAt, ExpiresAt: t.FullExpiresAt, Stale: t.FullStale,
 				Load1: f.Load1, Load5: f.Load5, Load15: f.Load15,
 				DiskUsed: f.DiskUsed, DiskAvailable: f.DiskAvailable, DiskTotal: f.DiskTotal,
+			}
+			if !t.FullReceivedAt.IsZero() {
+				full.ReceivedAt = new(t.FullReceivedAt)
 			}
 			if !slices.Contains(f.Errors, "processes_unavailable") {
 				full.Processes = f.Processes

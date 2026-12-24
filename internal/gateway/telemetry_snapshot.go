@@ -10,11 +10,12 @@ import (
 )
 
 type telemetryStatus struct {
-	probeStatus     *v1.TelemetryProbeStatus
-	paused          bool
-	pendingRevision uint64
-	mode            string
-	expires         time.Time
+	clockSkewSeconds int64
+	probeStatus      *v1.TelemetryProbeStatus
+	paused           bool
+	pendingRevision  uint64
+	mode             string
+	expires          time.Time
 }
 
 func (g *Gateway) publishTelemetryStatus(node string, t *telemetrySession) {
@@ -22,6 +23,9 @@ func (g *Gateway) publishTelemetryStatus(node string, t *telemetrySession) {
 		return
 	}
 	status := telemetryStatus{probeStatus: t.probeStatus, mode: t.demand.mode, paused: t.reportingPaused}
+	if t.clockSkewSeconds != 0 && time.Now().Before(t.clockSkewUntil) {
+		status.clockSkewSeconds = t.clockSkewSeconds
+	}
 	if t.demand.pending != "" {
 		status.pendingRevision = t.demand.revision
 	}
@@ -169,6 +173,7 @@ func (g *Gateway) readMetrics(node string, cursor monitoring.Cursor, projection 
 	}
 	scope := g.demands.State(node)
 	control := &monitoring.TelemetryControlStatus{Mode: mode, ReportingPaused: status.paused, PendingRevision: status.pendingRevision, References: scope.References}
+	control.ClockSkewSeconds = status.clockSkewSeconds
 	if projection == metricDetail && status.probeStatus != nil {
 		report := *status.probeStatus
 		control.ProbeStatus = &report

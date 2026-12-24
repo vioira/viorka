@@ -111,10 +111,9 @@ func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime b
 		now.Before(start) || !now.Before(end) {
 		return out
 	}
-	estimated := len(traffic.Quality) == 1 && traffic.Quality[0] == "boundary_estimated"
-	if len(traffic.Quality) != 0 && !estimated {
-		return out
-	}
+	// Keep measured totals visible in the ranking. A gap still prevents this
+	// reading from driving a quota warning.
+	estimated := len(traffic.Quality) != 0
 	var used uint64
 	if applied.BillingMode != "outbound" {
 		used += *traffic.RXBytes

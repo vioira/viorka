@@ -28,6 +28,9 @@ func (g *Gateway) ConfigureTelemetry(ingress *monitoring.TelemetryIngress) {
 }
 
 type telemetrySession struct {
+	settingsSentAt                   time.Time
+	clockSkewUntil                   time.Time
+	clockSkewSeconds                 int64
 	probeStatusEnabled               bool
 	probeStatus                      *v1.TelemetryProbeStatus
 	reportingPaused                  bool
@@ -150,10 +153,12 @@ func (t *telemetrySession) push(ctx context.Context, send func(v1.Envelope) erro
 	}
 	t.settings = settings
 	t.pending = message.MessageID
+	t.settingsSentAt = message.SentAt
 	t.pendingAt = time.Now()
 	return nil
 }
 func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
+	received := time.Now()
 	if e.Revision != nil || e.CorrelationID == "" || v1.ValidateTelemetryJSON(e.Payload, "TelemetrySettingsResult", false) != nil {
 		return v1.ErrTelemetryPayload
 	}
@@ -197,8 +202,25 @@ func (t *telemetrySession) result(ctx context.Context, e v1.Envelope) error {
 		return err
 	}
 	t.probeStatus = result.ProbeStatus
+	t.observeClock(t.settingsSentAt, e.SentAt, received)
 	t.applied = true
 	return nil
+}
+
+// Only correlated control replies bracket the Agent's timestamp. Metrics can
+// be queued or replayed, so their sampling delay is not a clock measurement.
+func (t *telemetrySession) observeClock(sent, agent, received time.Time) {
+	rtt := received.Sub(sent)
+	if sent.IsZero() || agent.IsZero() || rtt < 0 || rtt > 2*time.Second {
+		return
+	}
+	// With a short round trip the midpoint's uncertainty is at most one second.
+	offset := agent.Sub(sent.Add(rtt / 2))
+	t.clockSkewSeconds = 0
+	if offset.Abs() >= 5*time.Second {
+		t.clockSkewSeconds = int64(offset.Round(time.Second) / time.Second)
+		t.clockSkewUntil = received.Add(90 * time.Second)
+	}
 }
 
 // A cache entry belongs only to this connection and exact bearer. Store

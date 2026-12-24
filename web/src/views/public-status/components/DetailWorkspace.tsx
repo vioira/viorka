@@ -8,6 +8,7 @@ import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import { qualityNotes } from '@/components/daily-traffic/days';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
 import { rentalAmount, rentalPrice } from '@/utils/node-assets';
+import { trafficQualityText } from '@/utils/traffic-quality';
 import {
   bytes,
   exactBytes,
@@ -39,18 +40,6 @@ const billingLabels: Record<string, string> = {
   inbound: '仅下行计费（RX）',
 };
 
-const trafficQualityLabels: Record<string, string> = {
-  baseline: '刚建立基线',
-  partial: '采样不完整',
-  counter_reset: '计数器已重置',
-  identity_changed: '网卡身份变化',
-  period_gap: '存在采集间隔',
-  boundary_estimated: '周期边界存在未计入流量',
-  mixed_filter: '网卡过滤规则已变化',
-  persist_failed: '本地保存失败',
-  unknown: '未知',
-};
-
 export function hasUsageMeter(fast: StatusNode['fast'], now: number) {
   return fast?.quota != null && periodUsage(fast, now) !== null;
 }
@@ -70,6 +59,7 @@ export default function DetailWorkspace({
   const [currencyMode, setCurrencyMode] = useState<'native' | 'cny'>('native');
 
   const fast = node.fast;
+  const usage = periodUsage(fast, now);
   const freshFull = statusFullFresh(node, now) ? node.full : null;
   const quota = fast?.quota != null ? BigInt(fast.quota) : undefined;
   const meterSegments = [
@@ -81,9 +71,8 @@ export default function DetailWorkspace({
       : []),
   ];
 
-  const qualityText = fast?.traffic_quality?.length
-    ? fast.traffic_quality.map((q) => trafficQualityLabels[q] ?? q).join('，')
-    : '';
+  const qualityText = trafficQualityText(fast?.traffic_quality);
+  const incomplete = !!qualityText && usage !== null;
   const daily =
     node.daily && now >= Date.parse(node.daily.day_start) && now < Date.parse(node.daily.day_end)
       ? node.daily
@@ -132,16 +121,22 @@ export default function DetailWorkspace({
                     <Button
                       variant="ghost"
                       size="sm"
-                      aria-label="查看流量统计口径说明"
-                      className="px-2! text-warning"
+                      aria-label={
+                        incomplete ? '本期统计不完整，查看流量统计口径说明' : '查看流量统计口径说明'
+                      }
+                      className="px-2! text-(--status-warning-text)!"
                     >
                       <CircleAlert size={14} aria-hidden="true" className="max-[380px]:hidden" />
-                      <span>口径说明</span>
+                      <span>{incomplete ? '统计不完整' : '口径说明'}</span>
                     </Button>
                   </PopoverTrigger>
                   <PopoverContent align="end" aria-label="流量统计口径说明">
                     <div className="space-y-2 text-(length:--text-xs) text-text-secondary">
-                      {qualityText && <p>本期统计：{qualityText}</p>}
+                      {qualityText && (
+                        <p>
+                          {qualityText}。{incomplete && '本期用量仅包含已记录的流量。'}
+                        </p>
+                      )}
                       {dailyQualityText && <p>今日流量：{dailyQualityText}</p>}
                       {node.lifetime?.partial && (
                         <p>累计账本：包含重注册、历史缺口或尚未结束的当日采样</p>
@@ -163,7 +158,7 @@ export default function DetailWorkspace({
             </div>
           </div>
 
-          {hasUsageMeter(fast, now) ? (
+          {quota !== undefined && usage !== null ? (
             <UsageMeter
               label="本期计费用量"
               segments={meterSegments}
@@ -176,7 +171,9 @@ export default function DetailWorkspace({
             <div className="space-y-1.5 tabular-nums">
               <div className="flex flex-wrap items-baseline gap-2">
                 <span className="text-(length:--text-sm) text-text-secondary">本期计费用量</span>
-                <strong className="text-(length:--text-xl) font-medium">未知</strong>
+                <strong className="text-(length:--text-xl) font-medium wrap-anywhere">
+                  {usage !== null ? formatVolume(usage) : '未知'}
+                </strong>
                 <span className="text-(length:--text-xs) text-text-secondary">
                   {quota === undefined
                     ? '额度未知'
@@ -185,9 +182,11 @@ export default function DetailWorkspace({
                       : `额度 ${formatBytes(quota.toString())}`}
                 </span>
               </div>
-              <p className="text-(length:--text-xs) text-text-secondary">
-                {qualityText || '等待有效账期流量数据'}
-              </p>
+              {usage === null && (
+                <p className="text-(length:--text-xs) text-text-secondary">
+                  {qualityText || '等待有效账期流量数据'}
+                </p>
+              )}
             </div>
           )}
         </div>

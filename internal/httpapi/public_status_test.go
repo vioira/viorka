@@ -237,6 +237,44 @@ func TestStatusLinesKeepAddressesPrivate(t *testing.T) {
 	}
 }
 
+func TestStatusNodeKeepsGroupReceiptTimesAndKnownCounters(t *testing.T) {
+	now := time.Now().UTC()
+	live := &monitoring.TelemetryLiveSnapshot{}
+	live.MetricsReceivedAt = now
+	live.FastReceivedAt = now.Add(-2 * time.Second)
+	live.FullReceivedAt = now.Add(-37 * time.Second)
+	live.Fast = &monitoring.TelemetryFastView{SampledAt: now.Add(-13 * time.Second)}
+	live.Full = &monitoring.TelemetryFullView{SampledAt: now.Add(-48 * time.Second)}
+	live.Fast.Traffic = &monitoring.TelemetryTrafficView{
+		RXBytes: new("9007199254740993"), TXBytes: new("0"), Quality: []string{"identity_changed", "counter_reset"},
+	}
+	snapshot := monitoring.LiveSnapshot{Snapshot: monitoring.Snapshot{
+		Telemetry: live, TelemetryControl: &monitoring.TelemetryControlStatus{ClockSkewSeconds: -10},
+	}}
+	project := func() StatusNode { return projectStatusNode(statusNodeSource{}, snapshot) }
+	node := project()
+	if node.Fast.ReceivedAt == nil || !node.Fast.ReceivedAt.Equal(live.FastReceivedAt) ||
+		node.Full.ReceivedAt == nil || !node.Full.ReceivedAt.Equal(live.FullReceivedAt) ||
+		!node.Fast.SampledAt.Equal(live.Fast.SampledAt) || !node.Full.SampledAt.Equal(live.Full.SampledAt) {
+		t.Fatalf("incorrect group times: %+v, %+v", node.Fast, node.Full)
+	}
+	if node.Fast.PeriodRX == nil || *node.Fast.PeriodRX != "9007199254740993" ||
+		node.Fast.PeriodTX == nil || *node.Fast.PeriodTX != "0" || !slices.Equal(node.Fast.TrafficQuality, live.Fast.Traffic.Quality) {
+		t.Fatalf("missing flagged counters: %+v", node.Fast)
+	}
+	snapshot.TelemetryControl.ClockSkewSeconds = 0
+	patch, err := statusNodePatch(node, project())
+	if err != nil || len(patch) != 1 || string(patch["clock_skew_seconds"]) != "null" {
+		t.Fatalf("clock correction should clear only the warning: %v, %v", patch, err)
+	}
+	live.Fast.Traffic = &monitoring.TelemetryTrafficView{Quality: []string{"unknown"}}
+	live.FastReceivedAt, live.FullReceivedAt = time.Time{}, time.Time{}
+	missing := project()
+	if missing.Fast.PeriodRX != nil || missing.Fast.PeriodTX != nil || missing.Fast.ReceivedAt != nil || missing.Full.ReceivedAt != nil {
+		t.Fatal("missing counters or receive times were invented")
+	}
+}
+
 func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 	f := setupConfigured(t, "admin", true)
 	id, key := f.enroll()
@@ -262,14 +300,18 @@ func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 	dayStart := now.Truncate(24 * time.Hour)
 	batch := fixture.Payload
 	batch.NodeID = id
-	batch.Fast[0].SampledAt = now
+	batch.Fast[0].SampledAt = now.Add(-13 * time.Second)
 	swapTotal, swapUsed := uint64(2000), uint64(128)
 	tcpInuse, udpInuse, procs := uint64(64), uint64(12), uint64(118)
 	batch.Fast[0].SwapTotal = &swapTotal
 	batch.Fast[0].SwapUsed = &swapUsed
 	batch.Fast[0].TcpInuse = &tcpInuse
 	batch.Fast[0].UdpInuse = &udpInuse
-	batch.Fast[0].Errors = slices.DeleteFunc(batch.Fast[0].Errors, func(code string) bool { return code == "sockets_unavailable" })
+	batch.Fast[0].Errors = slices.DeleteFunc(batch.Fast[0].Errors, func(code string) bool { return code == "sockets_unavailable" || code == "traffic_unavailable" })
+	batch.Fast[0].Traffic = &v1.TelemetryTraffic{
+		MonthStart: now.Add(-24 * time.Hour), PeriodEnd: now.Add(24 * time.Hour), FilterRevision: batch.Fast[0].FilterRevision,
+		RXBytes: new(uint64(9305371)), TXBytes: new(uint64(3939981)), Quality: []string{"identity_changed"},
+	}
 	batch.Fast[0].Interfaces[0].Name = "eth0-secret"
 	rxRate := 1250.0
 	batch.Fast[0].Interfaces[0].RXBytesPerSecond = &rxRate
@@ -292,6 +334,7 @@ func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 		Revision: settings.Settings.Revision, AppliedRevision: settings.Settings.Revision, State: "applied",
 	})
 	applied.CorrelationID = ready.MessageID
+	applied.SentAt = now.Add(-10 * time.Second)
 	cores := uint64(4)
 	send(tWriter{t, ws}, v1.Message("node.heartbeat", id, auth.Random(), v1.Heartbeat{CPUCores: &cores}))
 	send(tWriter{t, ws}, applied)
@@ -340,6 +383,14 @@ func TestStatusNodeIncludesPublicSpecsAndRedactsSecrets(t *testing.T) {
 	}
 	if node.Fast.RX == nil || *node.Fast.RX != rxRate || node.Fast.TX != nil {
 		t.Fatalf("expected only RX bandwidth: %+v", node.Fast)
+	}
+	if node.Fast.PeriodRX == nil || *node.Fast.PeriodRX != "9305371" || node.Fast.PeriodTX == nil || *node.Fast.PeriodTX != "3939981" ||
+		!slices.Equal(node.Fast.TrafficQuality, []string{"identity_changed"}) {
+		t.Fatalf("flagged traffic was not published: %+v", node.Fast)
+	}
+	if node.Fast.ReceivedAt == nil || node.Fast.ReceivedAt.Before(now) || !node.Fast.SampledAt.Equal(batch.Fast[0].SampledAt) ||
+		node.Full.ReceivedAt == nil || node.Full.ReceivedAt.Before(now) || node.ClockSkewSeconds > -9 || node.ClockSkewSeconds < -11 {
+		t.Fatalf("public receipt times %v and %v, clock offset %ds", node.Fast.ReceivedAt, node.Full.ReceivedAt, node.ClockSkewSeconds)
 	}
 	wantExpiry := now.Add(time.Duration(max(uint64(90), 3*settings.Settings.HttpReportSeconds)) * time.Second)
 	if !node.Full.ExpiresAt.Equal(wantExpiry) {
@@ -464,7 +515,7 @@ func TestPublicVisitorsShareDemandAndReceiveWSSDelta(t *testing.T) {
 		patch := delta.Nodes[id]
 		if fast, ok := patch["fast"]; ok {
 			var value StatusFast
-			if err := json.Unmarshal(fast, &value); err != nil || value.CPU == nil || *value.CPU != 12.5 {
+			if err := json.Unmarshal(fast, &value); err != nil || value.CPU == nil || *value.CPU != 12.5 || value.ReceivedAt == nil || value.ReceivedAt.Before(second.SampledAt) {
 				t.Fatalf("unexpected fast metrics: %s", fast)
 			}
 			gotFast = true

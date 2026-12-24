@@ -43,10 +43,12 @@ export function rentalValue(n: StatusNode, rates: StatusPage['rates'], now: numb
 }
 
 export function periodUsage(f: StatusNode['fast'], now: number) {
-  if (!f?.billing_mode || !f.period_end || Date.parse(f.period_end) <= now) return null;
+  if (!f?.period_end || !(Date.parse(f.period_end) > now)) return null;
+  if (f.period_start && !(Date.parse(f.period_start) <= now)) return null;
+  if (!['both', 'inbound', 'outbound'].includes(f.billing_mode)) return null;
   const rx = f.billing_mode === 'outbound' ? '0' : f.period_rx,
     tx = f.billing_mode === 'inbound' ? '0' : f.period_tx;
-  return rx === null || tx === null ? null : BigInt(rx) + BigInt(tx);
+  return rx == null || tx == null ? null : BigInt(rx) + BigInt(tx);
 }
 export const fixed = (n: number | null | undefined) => (n == null ? '—' : n.toFixed(2));
 export const cardClass = 'min-w-0 rounded-(--radius-panel) border border-border bg-surface p-5';
@@ -66,6 +68,15 @@ export function statusFastFresh(node: StatusNode, now: number) {
 
 export function statusFullFresh(node: StatusNode, now: number) {
   return Boolean(node.full && !node.full.stale && Date.parse(node.full.expires_at) > now);
+}
+
+export function statusSampleTimes(node: StatusNode) {
+  return [
+    ['面板接收快速指标', node.fast?.received_at],
+    ['节点快速采样', node.fast?.sampled_at],
+    ['面板接收完整指标', node.full?.received_at],
+    ['节点完整采样', node.full?.sampled_at],
+  ] as const;
 }
 
 export function statusUptime(node: StatusNode, now: number) {

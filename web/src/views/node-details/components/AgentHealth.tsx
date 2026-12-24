@@ -12,9 +12,10 @@ import {
   hasQuotaPause,
 } from '@/api/engines';
 import { type NodeRecord, nodeTime } from '@/api/nodes';
-import { telemetryStale } from '@/api/telemetry';
+import { telemetryReceivedAt, telemetryStale } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { NodeClockSkew } from '@/components/node-clock-skew';
 import { RefreshButton } from '@/components/refresh-button';
 import { formatBytes } from '@/utils/byte-units';
 import { useEngineSummaries } from '../use-overview-data';
@@ -432,8 +433,13 @@ export default function AgentHealth({
             </p>
           </StatusColumn>
           <StatusColumn title="监控数据" status={monitoringStatus(node, now, ipStatus)}>
-            <p>快速采样 {nodeTime(t?.fast?.sampled_at ?? '')}</p>
-            <p>完整采样 {nodeTime(t?.full?.sampled_at ?? '')}</p>
+            {active && (
+              <NodeClockSkew seconds={node.monitoring?.telemetry_control?.clock_skew_seconds} />
+            )}
+            <p>面板接收快速指标 {nodeTime(telemetryReceivedAt(t, 'fast') ?? '')}</p>
+            <p>节点快速采样 {nodeTime(t?.fast?.sampled_at ?? '')}</p>
+            <p>面板接收完整指标 {nodeTime(telemetryReceivedAt(t, 'full') ?? '')}</p>
+            <p>节点完整采样 {nodeTime(t?.full?.sampled_at ?? '')}</p>
             {d?.send_error && (
               <p className="text-(--status-warning-text)">
                 {diagnosticErrors[d.send_error]}，待补传 {d.pending_samples} 条

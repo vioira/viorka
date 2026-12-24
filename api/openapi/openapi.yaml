@@ -8969,6 +8969,9 @@ components:
           type:
             - string
             - "null"
+        received_at:
+          format: date-time
+          type: string
         rx:
           format: double
           type:
@@ -9047,6 +9050,9 @@ components:
             - "null"
         processes:
           type: string
+        received_at:
+          format: date-time
+          type: string
         sampled_at:
           format: date-time
           type: string
@@ -9124,6 +9130,10 @@ components:
           type: string
         city:
           type: string
+        clock_skew_seconds:
+          description: Estimated node clock offset from the panel in seconds. Positive means ahead. Only reported for significant deviations.
+          format: int64
+          type: integer
         country:
           type: string
         cpu_cores:
@@ -9874,6 +9884,10 @@ components:
     TelemetryControlStatus:
       additionalProperties: false
       properties:
+        clock_skew_seconds:
+          description: Estimated node clock offset from the panel in seconds. Positive means ahead. Only reported for significant deviations.
+          format: int64
+          type: integer
         lease_remaining_seconds:
           format: int64
           minimum: 0

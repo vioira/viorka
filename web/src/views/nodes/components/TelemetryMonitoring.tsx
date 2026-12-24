@@ -12,19 +12,9 @@ import { Switch } from '@/components/arc/switch/switch';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import DataTable, { type DataColumn } from '@/components/data-table';
 import { byteAmount, formatByteRate, formatBytes } from '@/utils/byte-units';
+import { trafficQualityText } from '@/utils/traffic-quality';
 import DailyTrafficSummary from './DailyTrafficSummary';
 
-const qualities: Record<string, string> = {
-  baseline: '刚建立基线',
-  partial: '采样不完整',
-  counter_reset: '计数器已重置',
-  identity_changed: '网卡身份变化',
-  period_gap: '存在采集间隔',
-  boundary_estimated: '周期边界存在未计入流量',
-  mixed_filter: '网卡过滤规则已变化',
-  persist_failed: '本地保存失败',
-  unknown: '未知',
-};
 function deviceColumns<T extends Record<string, unknown>>(
   columns: DataColumn<T>[],
 ): DataColumn<T>[] {
@@ -67,8 +57,7 @@ export default function TelemetryMonitoring({
     ? billableTraffic(traffic?.rx_bytes, traffic?.tx_bytes, billing.billing_mode)
     : undefined;
   const quota = BigInt(billing.quota_bytes);
-  const quality = (values?: string[]) =>
-    values?.length ? values.map((q) => qualities[q] ?? q).join('，') : '未报告异常';
+  const quality = (values?: string[]) => trafficQualityText(values) || '未报告异常';
   const interfaces = fast?.errors.includes('network_unavailable') ? undefined : fast?.interfaces;
   const visibleInterfaces =
     interfaces?.filter(

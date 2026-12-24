@@ -8,11 +8,25 @@ import {
   isTelemetryControl,
   isTelemetrySnapshot,
   type TelemetrySnapshot,
+  telemetryReceivedAt,
   telemetryStale,
 } from './telemetry';
 
 const at = '2026-01-01T00:00:00Z';
 const time = Date.parse(at);
+it('keeps receipt time separate from sample time and validates signed clock offsets', () => {
+  const sample = telemetry();
+  const received = '2026-01-01T00:00:11Z';
+  sample.fast_received_at = received;
+  expect(telemetryReceivedAt(sample, 'fast')).toBe(received);
+  expect(telemetryReceivedAt({ ...sample, fast: undefined }, 'fast')).toBeUndefined();
+  sample.full_received_at = '0001-01-01T00:00:00Z';
+  expect(telemetryReceivedAt(sample, 'full')).toBeUndefined();
+  const control = { mode: 'realtime', references: 1, lease_remaining_seconds: 60 };
+  expect(isTelemetryControl({ ...control, clock_skew_seconds: -9 })).toBe(true);
+  expect(isTelemetryControl({ ...control, clock_skew_seconds: '9' })).toBe(false);
+  expect(isTelemetryControl({ ...control, clock_skew_seconds: 1.5 })).toBe(false);
+});
 it('keeps an absent probe report distinct from a confirmed zero and validates round counts', () => {
   const control = { mode: 'http', references: 0, lease_remaining_seconds: 0 };
   expect(isTelemetryControl(control)).toBe(true);
@@ -101,6 +115,28 @@ function snapshot(t = telemetry()): LiveSnapshot {
 }
 const frame = (s: LiveSnapshot) => ({ reset: false, items: { n: s }, removed_ids: [] });
 describe('telemetry REST and WebSocket contract', () => {
+  it('updates the clock warning on a control-only frame without advancing samples', () => {
+    const sample = snapshot();
+    if (!sample.telemetry_control) throw new Error('missing control');
+    const offset = {
+      ...sample,
+      telemetry_control: { ...sample.telemetry_control, clock_skew_seconds: -10 },
+    };
+    const old = mergeMetricFrame({}, parseMetricFrame(JSON.stringify(frame(offset))));
+    expect(old.n.telemetry_control?.clock_skew_seconds).toBe(-10);
+    const next = snapshot();
+    next.reset = false;
+    if (!next.telemetry) throw new Error('missing telemetry');
+    next.telemetry.reset = false;
+    delete next.telemetry.fast;
+    delete next.telemetry.full;
+    next.telemetry.points = [];
+    const cleared = mergeMetricFrame(old, parseMetricFrame(JSON.stringify(frame(next))));
+    expect(cleared.n.telemetry_control?.clock_skew_seconds).toBeUndefined();
+    expect(cleared.n.telemetry?.fast?.sampled_at).toBe(at);
+    expect(cleared.n.telemetry?.fast_received_at).toBe(at);
+  });
+
   it('accepts exact decimal counters, C greater than R, and empty negotiation snapshots', () => {
     expect(isMonitoringSnapshot(snapshot())).toBe(true);
     expect(

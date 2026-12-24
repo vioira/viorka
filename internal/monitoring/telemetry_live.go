@@ -491,6 +491,7 @@ func (r *TelemetryRecorder) watermarks(node, run string) ([3]uint64, int64) {
 // Control status reports acknowledgment separately from viewer demand and data
 // freshness. A viewer reference is never evidence that realtime is applied.
 type TelemetryControlStatus struct {
+	ClockSkewSeconds      int64                    `json:"clock_skew_seconds,omitempty" doc:"Estimated node clock offset from the panel in seconds. Positive means ahead. Only reported for significant deviations."`
 	ProbeStatus           *v1.TelemetryProbeStatus `json:"probe_status,omitempty"`
 	ReportingPaused       bool                     `json:"reporting_paused,omitempty"`
 	PendingRevision       uint64                   `json:"pending_revision,omitempty"`

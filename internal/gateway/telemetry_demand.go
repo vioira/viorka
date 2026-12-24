@@ -101,6 +101,7 @@ func (t *telemetrySession) demandResult(e v1.Envelope, now time.Time) error {
 		d.mode = "degraded"
 	} else {
 		d.mode = result.Mode
+		t.observeClock(d.sentAt, e.SentAt, now)
 	}
 	return nil
 }

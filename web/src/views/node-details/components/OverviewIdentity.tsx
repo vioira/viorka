@@ -8,13 +8,14 @@ import {
   nodeTime,
   originMigrationLabels,
 } from '@/api/nodes';
-import { telemetryStale } from '@/api/telemetry';
+import { telemetryReceivedAt, telemetryStale } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import { useCopyFeedback } from '@/components/arc/lib/use-copy-feedback';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { CountryFlag } from '@/components/country-flag';
+import { NodeClockSkew } from '@/components/node-clock-skew';
 import { NodeOSLabel } from '@/components/node-os-icon';
 import { RefreshButton } from '@/components/refresh-button';
 import { nodeUptimeParts } from '@/utils/node-assets';
@@ -51,6 +52,9 @@ export default function OverviewIdentity({
   const control = node.monitoring?.telemetry_control;
   const fastSampledAt = telemetry?.fast?.sampled_at;
   const fullSampledAt = telemetry?.full?.sampled_at;
+  const fastReceivedAt = telemetryReceivedAt(telemetry, 'fast');
+  const fullReceivedAt = telemetryReceivedAt(telemetry, 'full');
+  const receivedAt = fastSampledAt ? fastReceivedAt : fullReceivedAt;
   const fastStale =
     node.state !== 'online' || !telemetry || telemetryStale(telemetry, 'fast', now, control);
   const fullStale =
@@ -98,11 +102,12 @@ export default function OverviewIdentity({
     });
   }
 
-  const freshnessLabel = fastSampledAt
-    ? fastStale
-      ? `最近采样 ${timeFormat.format(new Date(fastSampledAt))}`
-      : `更新于 ${timeFormat.format(new Date(fastSampledAt))}`
-    : '等待采样';
+  const stale = fastSampledAt ? fastStale : fullStale;
+  const freshnessLabel = receivedAt
+    ? `面板接收 ${timeFormat.format(new Date(receivedAt))}`
+    : fastSampledAt || fullSampledAt
+      ? '接收时间未知'
+      : '等待采样';
 
   return (
     <section aria-label="节点状态与快捷信息" className="v-card space-y-3">
@@ -112,6 +117,7 @@ export default function OverviewIdentity({
             管理连接{nodeState(node.state)}
           </Badge>
           <Badge tone="neutral">{nodeKind(node.kind)}</Badge>
+          {node.state === 'online' && <NodeClockSkew seconds={control?.clock_skew_seconds} />}
           {engineCapability && <Badge tone="neutral">{engineCapability}</Badge>}
           {node.origin_migration && (
             <Badge tone={node.origin_migration === 'confirmed' ? 'success' : 'warning'} pill>
@@ -125,9 +131,9 @@ export default function OverviewIdentity({
             <PopoverTrigger asChild>
               <button
                 type="button"
-                aria-label="查看采样时间详情"
+                aria-label={`查看采样时间详情，${freshnessLabel}`}
                 className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2.5 text-(length:--text-xs) tabular-nums transition-colors duration-(--duration-fast) hover:bg-surface-muted ${
-                  fastSampledAt && fastStale
+                  receivedAt && stale
                     ? 'text-(--status-warning-text)'
                     : 'text-text-secondary hover:text-foreground'
                 }`}
@@ -143,40 +149,32 @@ export default function OverviewIdentity({
             >
               <p className="font-medium text-foreground">采样与同步时间</p>
               <dl className="divide-y-[1px] divide-border-subtle">
-                <div className="flex items-baseline justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
-                  <dt className="shrink-0 text-text-secondary">最后在线</dt>
-                  <dd className="text-right text-foreground tabular-nums">
-                    {nodeTime(node.last_seen_at)}
-                  </dd>
-                </div>
-                <div className="flex items-baseline justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
-                  <dt className="shrink-0 text-text-secondary">快速指标</dt>
-                  <dd className="text-right tabular-nums">
-                    <span className="text-foreground">
-                      {fastSampledAt ? nodeTime(fastSampledAt) : '尚未上报'}
-                    </span>
-                    {fastSampledAt && fastStale && (
-                      <span className="ml-1.5 text-(--status-warning-text)">已过期</span>
-                    )}
-                  </dd>
-                </div>
-                <div className="flex items-baseline justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
-                  <dt className="shrink-0 text-text-secondary">完整指标</dt>
-                  <dd className="text-right tabular-nums">
-                    <span className="text-foreground">
-                      {fullSampledAt ? nodeTime(fullSampledAt) : '尚未上报'}
-                    </span>
-                    {fullSampledAt && fullStale && (
-                      <span className="ml-1.5 text-(--status-warning-text)">已过期</span>
-                    )}
-                  </dd>
-                </div>
-                <div className="flex items-baseline justify-between gap-3 py-1.5 first:pt-0 last:pb-0">
-                  <dt className="shrink-0 text-text-secondary">资产上报</dt>
-                  <dd className="text-right text-foreground tabular-nums">
-                    {node.inventory?.sampled_at ? nodeTime(node.inventory.sampled_at) : '尚未上报'}
-                  </dd>
-                </div>
+                {(
+                  [
+                    ['最后在线', nodeTime(node.last_seen_at)],
+                    ['面板接收快速指标', nodeTime(fastReceivedAt ?? '')],
+                    ['节点快速采样', nodeTime(fastSampledAt ?? ''), fastSampledAt && fastStale],
+                    ['面板接收完整指标', nodeTime(fullReceivedAt ?? '')],
+                    ['节点完整采样', nodeTime(fullSampledAt ?? ''), fullSampledAt && fullStale],
+                    [
+                      '资产上报',
+                      node.inventory?.sampled_at ? nodeTime(node.inventory.sampled_at) : '尚未上报',
+                    ],
+                  ] as const
+                ).map(([label, value, expired]) => (
+                  <div
+                    key={label}
+                    className="flex items-baseline justify-between gap-3 py-1.5 first:pt-0 last:pb-0"
+                  >
+                    <dt className="shrink-0 text-text-secondary">{label}</dt>
+                    <dd className="text-right text-foreground tabular-nums">
+                      {value}
+                      {expired && (
+                        <span className="ml-1.5 text-(--status-warning-text)">已过期</span>
+                      )}
+                    </dd>
+                  </div>
+                ))}
               </dl>
             </PopoverContent>
           </Popover>

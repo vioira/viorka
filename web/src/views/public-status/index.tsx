@@ -12,7 +12,9 @@ import { ToolbarIconButton } from '@/components/arc/toolbar-icon-button/toolbar-
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { CountryFlag } from '@/components/country-flag';
 import EmptyStates from '@/components/empty-states';
+import { NodeClockSkew } from '@/components/node-clock-skew';
 import { NodeOSLabel } from '@/components/node-os-icon';
+import { useSharedClock } from '@/hooks/use-clock';
 import { listReturnTarget } from '@/hooks/use-list-return';
 import { version } from '../../../package.json';
 import NodeStatusDetail from './components/NodeStatusDetail';
@@ -24,7 +26,13 @@ import { PublicDailyTrafficDays } from './components/PublicDailyTraffic';
 import PublicNodeSwitcher from './components/PublicNodeSwitcher';
 import StatusOverview from './components/StatusOverview';
 import StatusOverviewSkeleton from './components/StatusOverviewSkeleton';
-import { stamp, statusFastFresh, statusNodeKind, statusRegion, statusRelativeTime } from './format';
+import {
+  stamp,
+  statusNodeKind,
+  statusRegion,
+  statusRelativeTime,
+  statusSampleTimes,
+} from './format';
 import { useStatusFeed } from './use-status-feed';
 
 function RefreshStatusButton({ loading, onClick }: { loading: boolean; onClick: () => void }) {
@@ -123,31 +131,36 @@ function StreamStatusIndicator({
 }
 
 function SampleFreshnessPopover({ node, now }: { node: StatusNode; now: number }) {
-  const freshFast = statusFastFresh(node, now) ? node.fast : null;
-  const latestSampleAt = freshFast?.sampled_at ?? node.fast?.sampled_at ?? node.full?.sampled_at;
+  const sample = node.fast ?? node.full;
+  const receivedAt = sample?.received_at;
+  // Keep the seconds display ticking between SSE frames without rerendering the charts.
+  const tick = useSharedClock(1000, !!receivedAt && now - Date.parse(receivedAt) < 60_000);
+  const label =
+    receivedAt && Date.parse(receivedAt) > 0
+      ? `接收 ${statusRelativeTime(receivedAt, Math.max(now, tick))}`
+      : sample
+        ? '接收时间未知'
+        : '等待采样';
 
   return (
     <Popover>
       <PopoverTrigger asChild>
-        <Button variant="secondary" size="sm" aria-label="查看各采集组采样时间明细">
+        <Button variant="secondary" size="sm" aria-label={`查看各采集组采样时间明细，${label}`}>
           <Clock size={14} aria-hidden="true" />
-          <span className="tabular-nums">
-            {latestSampleAt ? `采样 ${statusRelativeTime(latestSampleAt, now)}` : '采样时间'}
-          </span>
+          <span className="tabular-nums">{label}</span>
         </Button>
       </PopoverTrigger>
       <PopoverContent align="end" aria-label="采样时间明细">
         <dl className="space-y-2 text-(length:--text-xs) tabular-nums">
           {[
-            ['快速采样', freshFast?.sampled_at ?? node.fast?.sampled_at],
-            ['磁盘与负载', node.full?.sampled_at],
+            ...statusSampleTimes(node),
             ['地址族观测', node.ip_at],
             ['运行时长采样', node.uptime_at],
             ['最后在线', node.last_seen_at],
           ].map(([label, date]) => (
             <div key={label} className="flex items-center justify-between gap-4">
-              <dt className="text-text-secondary">{label}</dt>
-              <dd>{date ? stamp(date) : '未记录'}</dd>
+              <dt className="shrink-0 text-text-secondary">{label}</dt>
+              <dd className="text-right">{date ? stamp(date) : '未记录'}</dd>
             </div>
           ))}
         </dl>
@@ -289,6 +302,7 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                     <NodeOSLabel os={selected.os} />
                     {selected.arch && <span className="shrink-0">({selected.arch})</span>}
                   </span>
+                  {selected.online && <NodeClockSkew seconds={selected.clock_skew_seconds} />}
                   {selected.group && (
                     <Badge
                       className="max-w-full whitespace-normal! leading-normal!"
