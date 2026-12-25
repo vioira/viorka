@@ -39,7 +39,7 @@ import EngineConnectionsDialog from '@/components/engine-connections';
 import { FilterSearch } from '@/components/mobile-filters';
 import { NodeStatusLink } from '@/components/node-status';
 import Pagination from '@/components/pagination';
-import { needsRelayPublication, nodeEnginePath } from '@/components/proxy/relay-meta';
+import { nodeEnginePath } from '@/components/proxy/relay-meta';
 import { RefreshButton } from '@/components/refresh-button';
 import { useRealtimeConnection } from '@/hooks/realtime';
 import { useSessionSnapshots } from '@/hooks/session-snapshots-context';
@@ -143,6 +143,7 @@ function ServiceWorkspace() {
   const [adding, setAdding] = useState(false);
   const [relayDraftTarget, setRelayDraftTarget] = useState<ServiceRow | null>(null);
   const [relayReview, setRelayReview] = useState<RelaySummary | null>(null);
+  const showServiceDetails = !relayDraftTarget && !relayReview;
   const [connections, setConnections] = useState<Connection[] | null>(null);
   const [connectionNode, setConnectionNode] = useState('');
   const [connectionEngine, setConnectionEngine] = useState('');
@@ -256,8 +257,10 @@ function ServiceWorkspace() {
   }
 
   function startAddRelay(row: ServiceRow) {
-    focusRef.current =
-      document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (!selected) {
+      focusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     setRelayDraftTarget(row);
   }
 
@@ -824,9 +827,9 @@ function ServiceWorkspace() {
       />
 
       <ServiceInspectorDrawer
-        service={relayDraftTarget ? null : selected}
+        service={showServiceDetails ? selected : null}
         refreshingServiceId={
-          !relayDraftTarget && connected && list.invalidatedByWrite ? selectedId : null
+          showServiceDetails && connected && list.invalidatedByWrite ? selectedId : null
         }
         tab={params.get('tab') === 'grants' ? 'grants' : 'overview'}
         onTabChange={(tab) => selected && openInspector(selected, tab)}
@@ -853,7 +856,7 @@ function ServiceWorkspace() {
           onClose={() => setRelayDraftTarget(null)}
           onSaved={(saved, shouldReview) => {
             setRelayDraftTarget(null);
-            if (shouldReview && needsRelayPublication(saved)) setRelayReview(saved);
+            if (shouldReview) setRelayReview(saved);
             refresh();
           }}
         />

@@ -95,7 +95,7 @@ function PublishReview({
     >
       <DialogContent
         title="审查线路发布"
-        description={path.name}
+        description={`${path.name}（草稿 v${path.version}）`}
         className="[--dialog-width:580px]"
         onCloseAutoFocus={(e) => {
           e.preventDefault();

@@ -21,11 +21,7 @@ import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EngineConnectionsDialog from '@/components/engine-connections';
-import {
-  needsRelayPublication,
-  proxyServicePath,
-  summarizeServiceRelays,
-} from '@/components/proxy/relay-meta';
+import { proxyServicePath, summarizeServiceRelays } from '@/components/proxy/relay-meta';
 import RelayDiagnostics from '@/views/relay-routes/components/RelayDiagnostics';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
@@ -295,8 +291,9 @@ export default function EnginePanel({
     () => (!realm && relaysLoaded ? summarizeServiceRelays(relays, engine.id) : null),
     [realm, relaysLoaded, relays, engine.id],
   );
+  const showRelayDetails = !relayDraftContext && !relayReview;
   const { data: inspectedRelay, reload: reloadInspected } = useRelayDetail(
-    active && realm ? relayInspectId : null,
+    active && realm && showRelayDetails ? relayInspectId : null,
   );
   const relayRemoval = relayRemovalId ? relays.find((r) => r.id === relayRemovalId) : undefined;
   useEffect(() => {
@@ -688,7 +685,7 @@ export default function EnginePanel({
 
       {/* Landing Service Attached Relays Drawer */}
       <Drawer
-        open={!realm && relayDrawerService !== null && relayDraftContext === null}
+        open={!realm && relayDrawerService !== null && showRelayDetails}
         onOpenChange={(open) => {
           if (!open) setRelayDrawerServiceId(null);
         }}
@@ -736,7 +733,7 @@ export default function EnginePanel({
       {realm && (
         <RelayDiagnostics
           key={inspectedRelay?.id ?? 'closed'}
-          route={relayDraftContext ? null : inspectedRelay}
+          route={inspectedRelay}
           onClose={() => setRelayInspectId(null)}
           onChange={async () => {
             await Promise.all([refreshAll(), reloadInspected()]);
@@ -779,7 +776,7 @@ export default function EnginePanel({
           onClose={() => setRelayDraftContext(null)}
           onSaved={(saved, shouldReview) => {
             setRelayDraftContext(null);
-            if (shouldReview && needsRelayPublication(saved)) setRelayReview(saved);
+            if (shouldReview) setRelayReview(saved);
             if (realm) setRelayInspectId(saved.id);
             void refreshAll();
           }}

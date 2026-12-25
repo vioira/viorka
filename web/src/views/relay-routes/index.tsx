@@ -111,6 +111,7 @@ function RelayWorkspace() {
   const creatingFromQuery =
     canManage &&
     (params.get('create') === '1' || Boolean(preselectLandingEngine && preselectLandingService));
+  const draftOpen = !reviewRoute && (creatingFromQuery || editRoute !== null);
 
   const {
     data,
@@ -133,7 +134,10 @@ function RelayWorkspace() {
       setEditRoute(null);
     },
   );
-  const { data: selectedRoute, reload: reloadDetail } = useRelayDetail(selectedRouteId);
+  // Keep the URL selection, but read fresh diagnostics only when returning to the drawer.
+  const { data: selectedRoute, reload: reloadDetail } = useRelayDetail(
+    draftOpen || reviewRoute ? null : selectedRouteId,
+  );
   async function reload() {
     await Promise.all([reloadList(), reloadDetail()]);
   }
@@ -162,17 +166,17 @@ function RelayWorkspace() {
     );
   }
 
-  function openRoute(routeId: string, clearFilters = false) {
-    rememberFocus();
+  function openRoute(routeId: string, afterCreate = false) {
+    if (!afterCreate) rememberFocus();
     const next = new URLSearchParams(params);
-    if (clearFilters)
+    if (afterCreate)
       for (const key of ['q', 'status', 'filterEntry', 'filterLanding']) next.delete(key);
     next.set('route', routeId);
     next.delete('create');
     next.delete('landing');
     next.delete('service');
     next.delete('entry');
-    setParams(next);
+    setParams(next, { replace: afterCreate });
   }
 
   function closeRoute() {
@@ -596,22 +600,16 @@ function RelayWorkspace() {
 
       <RelayDiagnostics
         key={selectedRoute?.id ?? 'closed'}
-        route={editRoute ? null : selectedRoute}
+        route={selectedRoute}
         onClose={closeRoute}
         onChange={reload}
         onDeleted={reloadList}
-        onEdit={(target) => {
-          rememberFocus();
-          setEditRoute(target);
-        }}
-        onPublish={(target) => {
-          rememberFocus();
-          setReviewRoute(target);
-        }}
+        onEdit={setEditRoute}
+        onPublish={setReviewRoute}
         returnFocus={returnFocus}
       />
 
-      {(creatingFromQuery || editRoute) && (
+      {draftOpen && (
         <RelayDraftDrawer
           key={
             editRoute?.id ??
@@ -624,8 +622,8 @@ function RelayWorkspace() {
           returnFocus={returnFocus}
           onSaved={(saved, shouldReview) => {
             setEditRoute(null);
-            if (shouldReview && needsRelayPublication(saved)) setReviewRoute(saved);
-            openRoute(saved.id, true);
+            if (shouldReview) setReviewRoute(saved);
+            if (!editRoute) openRoute(saved.id, true);
             void reloadList();
           }}
           onClose={() => {

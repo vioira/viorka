@@ -205,12 +205,12 @@ export function TrafficPanel({
                         </p>
                       )}
                     </div>
-                    <div className="flex shrink-0 items-center justify-between gap-2 sm:w-40 sm:justify-end">
+                    <div className="flex shrink-0 items-center justify-between gap-2 sm:min-w-44 sm:justify-end">
                       <div className="text-(length:--text-xs) tabular-nums sm:text-right">
                         <p className="text-(length:--text-sm) font-medium">
                           {formatTraffic(totalBytes)}
                         </p>
-                        <p className="text-text-muted">
+                        <p className="whitespace-nowrap text-text-secondary">
                           ↓ {formatTraffic(node.rx_bytes)} / ↑ {formatTraffic(node.tx_bytes)}
                         </p>
                       </div>

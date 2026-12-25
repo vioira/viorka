@@ -13,7 +13,7 @@ import { Select } from '@/components/arc/select/select';
 import { Switch } from '@/components/arc/switch/switch';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import RelayChainStrip from '@/components/proxy/RelayChainStrip';
-import { endpointText } from '@/components/proxy/relay-meta';
+import { endpointText, needsRelayPublication } from '@/components/proxy/relay-meta';
 import { serviceNameIssue, suggestedRelayName } from '@/components/proxy/service-names';
 import PortPicker from '@/views/node-details/components/PortPicker';
 import RelayLandingPicker from './RelayLandingPicker';
@@ -172,8 +172,10 @@ export default function RelayDraftDrawer({
         },
         session,
       );
-      toast({ type: 'success', title: '已保存线路草稿' });
-      onSaved(result, review);
+      const shouldReview =
+        review && result.can_manage && !result.cleanup_only && needsRelayPublication(result);
+      if (!shouldReview) toast({ type: 'success', title: '已保存线路草稿' });
+      onSaved(result, shouldReview);
     } catch (err) {
       if (err instanceof ApiError && err.status === 409) void reload();
       toast({
