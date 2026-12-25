@@ -47,6 +47,18 @@ for protocol in ('socks5', 'http'):
                          dict(protocol='shadowsocks', method='aes-128-gcm')):
         assert not service_schema.is_valid(dict(plain, **incompatible))
 
+for proto in ('hysteria2', 'tuic'):
+    quic = dict(protocol=proto, id='quic', name='QUIC', enabled=True, listen_host='127.0.0.1',
+                listen_port=443, target_port=0, target_host='', server_name='edge.example', private_key='',
+                uuid='12345678-1234-4234-8234-123456789012' if proto == 'tuic' else '',
+                short_ids=[], password='fixture', certificate_id='cert_edge', certificate_source='panel',
+                certificate_version=1, certificate_sha256='a' * 64)
+    service_schema.validate(quic)
+    for field in ('certificate_id', 'certificate_source', 'certificate_version', 'certificate_sha256'):
+        assert not service_schema.is_valid({k: v for k, v in quic.items() if k != field})
+    assert not service_schema.is_valid(dict(quic, certificate_source='local'))
+    assert not service_schema.is_valid(dict(quic, certificate_id='edge'))
+
 udp = dict(protocol='udp', id='relay', name='QUIC relay', enabled=True, listen_host='127.0.0.1',
            listen_port=8443, target_host='edge.example', target_port=443, server_name='', uuid='',
            private_key='', short_ids=[])

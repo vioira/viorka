@@ -168,6 +168,8 @@ export function presetCards(page: Page<ProtocolPreset>) {
         'server_name',
         'fingerprint',
         'certificate',
+        'certificate_id',
+        'certificate_domains',
       ),
       shortIdCount: config.short_ids?.length,
       supportedEngines: ['sing-box', 'xray'].filter((engine) => reference_issues?.[engine] === ''),

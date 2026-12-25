@@ -68,6 +68,7 @@ func canonicalCommand(c v1.EngineCommand) string {
 type presetReference struct {
 	id, node, name, state, engine, intent, status, draft string
 	revision, draftVersion                               int64
+	certificateCapable                                   bool
 }
 
 func presetServiceImpact(prior, next proxy.Service) proxy.PresetServiceImpact {
@@ -109,6 +110,32 @@ func validatePresetTarget(ctx context.Context, tx *sql.Tx, t engineTarget, previ
 	return "", nil
 }
 
+// A draft may use different service names or SNIs from the published target.
+// Check both against the same granted version without staging it during preview.
+func presetCertificateVersion(ctx context.Context, tx *sql.Tx, r presetReference, id string, c proxy.PresetConfig, draft, published []proxy.Service) (int64, string, error) {
+	if !r.certificateCapable {
+		return 0, "", proxy.CertUnsupported
+	}
+	version, fingerprint, leaf, err := nodeCertificateVersion(ctx, tx, r.node, c.CertificateID)
+	if err != nil {
+		return 0, "", err
+	}
+	for _, services := range [][]proxy.Service{draft, published} {
+		for _, svc := range services {
+			if svc.PresetID != id || svc.PendingDelete {
+				continue
+			}
+			if leaf.VerifyHostname(svc.ServerName) != nil {
+				return 0, "", proxy.CertSNIMismatch
+			}
+			if err := proxy.ValidatePresetCertificate(c, proxy.ResolvePreset(svc, c)); err != nil {
+				return 0, "", err
+			}
+		}
+	}
+	return version, fingerprint, nil
+}
+
 func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string, edit proxy.PresetEdit) (proxy.PresetPreview, []engineTarget, error) {
 	preview := proxy.PresetPreview{Impacts: []proxy.PresetImpact{}}
 	if err := presetAccess(ctx, tx, actor, true); err != nil {
@@ -138,6 +165,9 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 	if err = proxy.ValidatePreset(c); err != nil {
 		return preview, nil, err
 	}
+	if err = bindPresetCertificate(ctx, tx, &c, p.Config); err != nil {
+		return preview, nil, err
+	}
 	var duplicate bool
 	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM protocol_presets WHERE name=? AND id!=?)`, c.Name, id).Scan(&duplicate); err != nil {
 		return preview, nil, err
@@ -148,14 +178,14 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 	preview.Before = p.Config
 	preview.Config = c
 	// Bound the atomic batch. Never silently truncate a confirmation scope.
-	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.state,e.name,e.run_intent,e.status,e.desired_revision,coalesce(d.services_json,'[]'),coalesce(d.version,0) FROM engines e JOIN nodes n ON n.id=e.node_id LEFT JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN engine_targets t ON t.engine_id=e.id WHERE EXISTS(SELECT 1 FROM json_each(d.services_json) j WHERE json_extract(j.value,'$.preset_id')=?) OR EXISTS(SELECT 1 FROM json_each(t.public_snapshot,'$.services') j WHERE json_extract(j.value,'$.preset_id')=?) ORDER BY e.node_id,e.id LIMIT 501`, id, id)
+	rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,n.name,n.state,e.name,e.run_intent,e.status,e.desired_revision,coalesce(d.services_json,'[]'),coalesce(d.version,0),n.certificate_capable FROM engines e JOIN nodes n ON n.id=e.node_id LEFT JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN engine_targets t ON t.engine_id=e.id WHERE EXISTS(SELECT 1 FROM json_each(d.services_json) j WHERE json_extract(j.value,'$.preset_id')=?) OR EXISTS(SELECT 1 FROM json_each(t.public_snapshot,'$.services') j WHERE json_extract(j.value,'$.preset_id')=?) ORDER BY e.node_id,e.id LIMIT 501`, id, id)
 	if err != nil {
 		return preview, nil, err
 	}
 	refs := []presetReference{}
 	for rows.Next() {
 		var r presetReference
-		if err = rows.Scan(&r.id, &r.node, &r.name, &r.state, &r.engine, &r.intent, &r.status, &r.revision, &r.draft, &r.draftVersion); err != nil {
+		if err = rows.Scan(&r.id, &r.node, &r.name, &r.state, &r.engine, &r.intent, &r.status, &r.revision, &r.draft, &r.draftVersion, &r.certificateCapable); err != nil {
 			break
 		}
 		refs = append(refs, r)
@@ -220,6 +250,24 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 			impact.RunIntent = active.RunIntent
 			fence = append(fence, digestJSON(active))
 		}
+		var certVersion int64
+		var fingerprint string
+		if c.CertificateID != "" {
+			certVersion, fingerprint, err = presetCertificateVersion(ctx, tx, r, id, c, draft.Services, t.Draft.Services)
+			if err != nil {
+				var certErr proxy.CertificateError
+				switch {
+				case errors.As(err, &certErr):
+					impact.Issue = certErr.Message()
+				case errors.Is(err, proxy.ErrConflict):
+					impact.Issue = "节点证书状态待核对，请完成证书同步后重试。"
+				default:
+					return preview, nil, err
+				}
+				impact.BlocksSave = true
+			}
+			fence = append(fence, digestJSON([]any{certVersion, fingerprint}))
+		}
 		beforeCommand := canonicalCommand(t.Command)
 		previous := slices.Clone(t.Command.Services)
 		referenced := false
@@ -254,6 +302,9 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 					commandService.Method, commandService.Password = next.Method, cred.Password
 					t.Credentials[service.ID] = cred
 				}
+				if c.CertificateID != "" && !impact.BlocksSave && commandService.CertificateID != c.CertificateID {
+					pinPanelCertificate(&commandService, c.CertificateID, certVersion, fingerprint)
+				}
 				commandService.ListenPort = uint64(next.ListenPort)
 				commandService.ServerName = next.ServerName
 				commandService.TargetHost = next.TargetHost
@@ -275,7 +326,7 @@ func (s *Store) previewPreset(ctx context.Context, tx *sql.Tx, actor, id string,
 				}
 			}
 		}
-		if !impact.DraftOnly {
+		if !impact.DraftOnly && !impact.BlocksSave {
 			impact.Changed = beforeCommand != canonicalCommand(t.Command) || proxy.PresetReferenceIssue(r.engine, c) != proxy.PresetReferenceIssue(r.engine, p.Config)
 			if issue := proxy.PresetReferenceIssue(r.engine, c); issue != "" {
 				impact.Issue = issue
@@ -346,6 +397,16 @@ func (s *Store) UpdateProtocolPreset(ctx context.Context, actor, id string, edit
 		}
 		if _, err = tx.ExecContext(ctx, `UPDATE engine_operations SET active=0 WHERE engine_id=? AND task_id IN (SELECT id FROM tasks WHERE state='cancelled')`, t.ID); err != nil {
 			return proxy.PresetDetail{}, err
+		}
+		if preview.Config.CertificateID != preview.Before.CertificateID {
+			for _, wire := range t.Command.Services {
+				if wire.CertificateID == preview.Config.CertificateID {
+					if err = reservePanelCertificate(ctx, tx, t.Node, wire); err != nil {
+						return proxy.PresetDetail{}, err
+					}
+					break
+				}
+			}
 		}
 		if err = s.writeTarget(ctx, tx, t, true); err != nil {
 			return proxy.PresetDetail{}, err

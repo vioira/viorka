@@ -18,20 +18,22 @@ var ErrPresetUnsupported = errors.New("protocol preset cannot be referenced by t
 
 // PresetConfig contains reusable, non-secret configuration, never node credentials.
 type PresetConfig struct {
-	Name        string   `json:"name"`
-	Protocol    string   `json:"protocol" enum:"vless,shadowsocks,hysteria2,tuic,socks5,http"`
-	Method      string   `json:"method,omitempty" doc:"Shadowsocks encryption method. Required for Shadowsocks presets only."`
-	Port        int      `json:"port" minimum:"1" maximum:"65535"`
-	Transport   string   `json:"transport"`
-	Security    string   `json:"security"`
-	Site        string   `json:"site"`
-	Target      string   `json:"target" doc:"External REALITY host and decimal port. Use a DNS hostname, full dotted-decimal IPv4, or bracketed IPv6."`
-	ShortIDs    []string `json:"short_ids"`
-	Fingerprint string   `json:"fingerprint"`
-	Certificate string   `json:"certificate"`
-	ServerName  string   `json:"server_name" doc:"DNS hostname for SNI. Required for external REALITY targets."`
-	CDNHost     string   `json:"cdn_host"`
-	Path        string   `json:"path"`
+	Name               string   `json:"name"`
+	Protocol           string   `json:"protocol" enum:"vless,shadowsocks,hysteria2,tuic,socks5,http"`
+	Method             string   `json:"method,omitempty" doc:"Shadowsocks encryption method. Required for Shadowsocks presets only."`
+	Port               int      `json:"port" minimum:"1" maximum:"65535"`
+	Transport          string   `json:"transport"`
+	Security           string   `json:"security"`
+	Site               string   `json:"site"`
+	Target             string   `json:"target" doc:"External REALITY host and decimal port. Use a DNS hostname, full dotted-decimal IPv4, or bracketed IPv6."`
+	ShortIDs           []string `json:"short_ids"`
+	Fingerprint        string   `json:"fingerprint"`
+	Certificate        string   `json:"certificate"`
+	CertificateID      string   `json:"certificate_id,omitempty" doc:"Optional panel certificate binding for Hysteria2 and TUIC. Without a binding, each service selects a granted certificate."`
+	CertificateDomains []string `json:"certificate_domains,omitempty" readOnly:"true" doc:"Server-derived DNS scope of the bound certificate. A replacement cannot expand it."`
+	ServerName         string   `json:"server_name" doc:"DNS hostname for external REALITY targets. QUIC presets leave this empty, as their SNI belongs to each service."`
+	CDNHost            string   `json:"cdn_host"`
+	Path               string   `json:"path"`
 }
 type Preset struct {
 	ID              string            `json:"id"`
@@ -52,11 +54,17 @@ func ValidatePreset(p PresetConfig) error {
 	if len(p.Name) < 1 || len(p.Name) > 128 || strings.TrimSpace(p.Name) != p.Name || strings.IndexFunc(p.Name, unicode.IsControl) >= 0 || p.Port < 1 || p.Port > 65535 {
 		return ErrInvalid
 	}
+	if p.ServerName != "" && (!validEndpointHost(p.ServerName) || net.ParseIP(p.ServerName) != nil) {
+		return ErrInvalid
+	}
 	if v1.IsQUICInbound(p.Protocol) {
-		if p.Transport != "quic" || p.Security != "tls" || !validEndpointHost(p.ServerName) || net.ParseIP(p.ServerName) != nil || p.Method != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.CDNHost != "" || p.Path != "" {
+		if p.Transport != "quic" || p.Security != "tls" || p.ServerName != "" || p.CertificateID != "" && !v1.ValidCertificateID(p.CertificateID) || p.Method != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.CDNHost != "" || p.Path != "" {
 			return ErrInvalid
 		}
 		return nil
+	}
+	if p.CertificateID != "" || len(p.CertificateDomains) != 0 {
+		return ErrInvalid
 	}
 	if p.Protocol == "shadowsocks" || v1.IsPlainProxyInbound(p.Protocol) {
 		if !validProxyMethod(p.Protocol, p.Method) || p.Transport != "tcp" || p.Security != "" || p.Site != "" || p.Target != "" || len(p.ShortIDs) != 0 || p.Fingerprint != "" || p.Certificate != "" || p.ServerName != "" || p.CDNHost != "" || p.Path != "" {
@@ -79,9 +87,6 @@ func ValidatePreset(p PresetConfig) error {
 	switch p.Fingerprint {
 	case "chrome", "firefox", "safari", "edge", "randomized":
 	default:
-		return ErrInvalid
-	}
-	if p.ServerName != "" && (!validEndpointHost(p.ServerName) || net.ParseIP(p.ServerName) != nil) {
 		return ErrInvalid
 	}
 	if p.Security == "reality" {
@@ -191,9 +196,16 @@ func ResolvePreset(service Service, c PresetConfig) Service {
 	if service.PortOverride != nil {
 		service.ListenPort = *service.PortOverride
 	}
-	service.ServerName = c.ServerName
-	if service.SNIOverride != nil {
-		service.ServerName = *service.SNIOverride
+	if v1.IsQUICInbound(c.Protocol) {
+		// A QUIC service owns its concrete SNI, even when the certificate is shared.
+		if c.CertificateID != "" {
+			service.CertificateID = c.CertificateID
+		}
+	} else {
+		service.ServerName = c.ServerName
+		if service.SNIOverride != nil {
+			service.ServerName = *service.SNIOverride
+		}
 	}
 	target := c.Target
 	if service.TargetOverride != nil {

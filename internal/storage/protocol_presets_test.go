@@ -333,18 +333,202 @@ func TestShadowsocksPresetDeployment(t *testing.T) {
 	}
 }
 
+func quicMaterial(domains ...string) proxy.CertificateMaterial {
+	return proxy.CertificateMaterial{
+		Meta: proxy.CertificateVersionMeta{
+			LeafSHA256: strings.Repeat("a", 64), Domains: domains,
+			NotBefore: at(time.Now().Add(-time.Hour)), NotAfter: at(time.Now().Add(time.Hour)),
+		},
+		Leaf: &x509.Certificate{DNSNames: domains}, Chain: []byte("test-chain"),
+		Key: []byte("test-key"), ContentSHA256: strings.Repeat("b", 64),
+	}
+}
+
+func quicCertificate(t *testing.T, s *Store, name string, nodes []string, domains ...string) string {
+	t.Helper()
+	c, err := s.CreateCertificate(t.Context(), "admin", name, nodes, quicMaterial(domains...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c.Certificate.ID
+}
+
+func stageQUICCertificate(t *testing.T, s *Store, id string) {
+	t.Helper()
+	ctx := t.Context()
+	stage, err := s.ClaimCertificate(ctx, "node")
+	if err != nil || stage == nil || stage.CertificateSync == nil || stage.CertificateSync.CertificateID != id {
+		t.Fatal("missing panel certificate stage", err)
+	}
+	reply := v1.TaskReply{TaskID: stage.TaskID, ResourceID: id, Attempt: *stage.Attempt, State: "succeeded", CertificateSyncResult: &v1.CertificateSyncResult{CertificateID: id, StagedVersion: stage.CertificateSync.Version, Engines: []*v1.CertificateSyncEngineResult{}}}
+	if err = s.Reply(ctx, "node", "task.result", reply); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func inspectQUICCertificate(t *testing.T, s *Store, dispatch *v1.TaskDispatch, serviceID string) {
+	t.Helper()
+	ctx := t.Context()
+	for _, svc := range dispatch.Engine.Services {
+		if svc.ID != serviceID {
+			continue
+		}
+		check, err := s.ClaimCertificate(ctx, "node")
+		if err != nil || check == nil || check.CertificateInspect == nil {
+			t.Fatal("missing inspection after publish", err)
+		}
+		id, version, fp := svc.CertificateID, *svc.CertificateVersion, svc.CertificateSHA256
+		service := &v1.CertificateInspectService{ConfiguredLeafSHA256: fp, ServiceID: svc.ID, ConfiguredVersion: version, Sni: svc.ServerName, ObservedLeafSHA256: fp, HandshakeVerified: true}
+		evidence := &v1.CertificateInspection{CertificateID: id, StagedVersions: []uint64{version}, StagedMaterials: []*v1.CertificateStagedMaterial{{Version: version, LeafSHA256: fp}}, Engines: []*v1.CertificateInspectEngine{{EngineID: dispatch.ResourceID, Name: dispatch.Engine.Name, Revision: dispatch.Engine.Revision, Status: "running", Services: []*v1.CertificateInspectService{service}}}}
+		reply := v1.TaskReply{TaskID: check.TaskID, ResourceID: id, Attempt: *check.Attempt, State: "succeeded", CertificateInspectResult: &v1.CertificateInspectResult{Certificates: []*v1.CertificateInspection{evidence}}}
+		if err = s.Reply(ctx, "node", "task.result", reply); err != nil {
+			t.Fatal(err)
+		}
+		return
+	}
+	t.Fatalf("missing service %s", serviceID)
+}
+
+func TestQUICServiceSNI(t *testing.T) {
+	for _, protocol := range []string{"hysteria2", "tuic"} {
+		t.Run(protocol, func(t *testing.T) {
+			ctx := t.Context()
+			s := engineFixture(t)
+			if _, err := s.db.Exec(`UPDATE nodes SET hysteria2_capable=1,tuic_capable=1,certificate_capable=1;
+				INSERT INTO engines(id,node_id,name,version,ownership,status) VALUES('remote','other','sing-box','1.14.5','managed','installed')`); err != nil {
+				t.Fatal(err)
+			}
+			p, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{
+				Name: "Shared", Protocol: protocol, Transport: "quic", Security: "tls", Port: 36443,
+			})
+			if err != nil || !p.Referenceable {
+				t.Fatal("cannot create reusable preset", err)
+			}
+			osaka, tokyo := "osaka.jp.example", "tokyo.jp.example"
+			osakaID := quicCertificate(t, s, "Osaka", []string{"node"}, "*.jp.example", "jp.example")
+			tokyoID := quicCertificate(t, s, "Tokyo", []string{"other"}, tokyo)
+			svc := proxy.Service{
+				ID: "udp", Name: "Japan", Protocol: protocol, Enabled: true, PresetID: p.ID,
+				ListenHost: "::", ListenPort: p.Config.Port, PublicHost: "203.0.113.10", PublicPort: 41234,
+				CertificateSource: "panel", CertificateID: osakaID,
+			}
+			save := func(engine string, service proxy.Service) (proxy.Draft, error) {
+				return proxy.New(s).SaveDraft(ctx, "admin", engine, proxy.Draft{Services: []proxy.Service{service}})
+			}
+			if _, err = save("sing", svc); !errors.Is(err, proxy.ErrInvalid) {
+				t.Fatal("accepted missing service SNI", err)
+			}
+			svc.ServerName = "a.b.jp.example"
+			if _, err = save("sing", svc); !errors.Is(err, proxy.CertSNIMismatch) {
+				t.Fatal("accepted nested prefix", err)
+			}
+			svc.ServerName = osaka
+			d, err := save("sing", svc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.reviewedAction(ctx, "admin", "sing", proxy.Action{
+				Operation: "engine.apply", DraftVersion: d.Version, Confirm: true, IdempotencyKey: "publish",
+			}); err != nil {
+				t.Fatal(err)
+			}
+			stageQUICCertificate(t, s, osakaID)
+			task, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, true)
+			if err != nil || task == nil || len(task.Engine.Services) != 1 || task.Engine.Services[0].ServerName != osaka {
+				t.Fatal("missing service SNI on the wire", err)
+			}
+			replyEngine(t, s, task, "running")
+			inspectQUICCertificate(t, s, task, svc.ID)
+			links, err := s.EngineConnections(ctx, "admin", "sing")
+			if err != nil || len(links) != 1 || !strings.Contains(links[0].URL, "203.0.113.10:41234") || !strings.Contains(links[0].URL, "sni="+osaka) {
+				t.Fatal("public endpoint or SNI lost in export", err)
+			}
+			_, token, err := createTestSub(ctx, s, "admin", subscription.Edit{
+				Name: "Japan", Port: 7890, RuleIDs: []string{"mihomo", "sing-box"},
+				Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: svc.ID}},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, format := range []string{subscription.Mihomo, subscription.SingBox} {
+				download, err := s.FetchSubscription(ctx, token, "", format)
+				if err != nil || !strings.Contains(string(download.Body), osaka) {
+					t.Fatalf("%s subscription missing service SNI: %v", format, err)
+				}
+			}
+
+			svc.CertificateID, svc.PublicHost = tokyoID, "198.51.100.20"
+			if _, err := save("remote", svc); !errors.Is(err, proxy.CertSNIMismatch) {
+				t.Fatal("accepted mismatched service SNI", err)
+			}
+			svc.ServerName = tokyo
+			if _, err := save("remote", svc); err != nil {
+				t.Fatal(err)
+			}
+			preview := editPreset(t, s, p.ID, func(c *proxy.PresetConfig) { c.Name = "Shared QUIC" })
+			if len(preview.Impacts) != 2 {
+				t.Fatal("missing node in preview")
+			}
+			for _, impact := range preview.Impacts {
+				if impact.Changed || impact.BlocksSave || len(impact.Services) != 1 || impact.Services[0].BeforeSNI != impact.Services[0].AfterSNI {
+					t.Fatal("preset replaced service SNI", impact)
+				}
+			}
+			if e := engineAt(t, s, "sing"); e.DesiredRevision != 1 || e.Draft.Services[0].ServerName != osaka {
+				t.Fatal("preset rename redeployed the service")
+			}
+			if e := engineAt(t, s, "remote"); e.Draft.Services[0].ServerName != tokyo {
+				t.Fatal("lost service SNI")
+			}
+			detail, err := s.ProtocolPreset(ctx, "admin", p.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+			edit.Config.CertificateID = osakaID
+			preview, err = s.PreviewProtocolPreset(ctx, "admin", p.ID, edit)
+			if err != nil || len(preview.Impacts) != 2 {
+				t.Fatal(preview, err)
+			}
+			for _, impact := range preview.Impacts {
+				if impact.BlocksSave != (impact.EngineID == "remote") || impact.BlocksSave && impact.Issue != proxy.CertNotGranted.Message() {
+					t.Fatal("missing authorization check", impact)
+				}
+			}
+			edit.Confirmation = preview.Confirmation
+			if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); !errors.Is(err, proxy.ErrPresetBlocked) {
+				t.Fatal("bound unauthorized certificate", err)
+			}
+			if _, err = s.SetCertificateGrants(ctx, "admin", osakaID, []string{"node", "other"}); err != nil {
+				t.Fatal(err)
+			}
+			editPreset(t, s, p.ID, func(c *proxy.PresetConfig) { c.CertificateID = osakaID })
+			if e := engineAt(t, s, "remote"); e.Draft.Services[0].CertificateID != osakaID || e.Draft.Services[0].ServerName != tokyo {
+				t.Fatal("draft did not inherit certificate or lost SNI")
+			}
+			if err = s.DeleteCertificate(ctx, "admin", tokyoID); err != nil {
+				t.Fatal("obsolete draft binding prevented deletion", err)
+			}
+		})
+	}
+}
+
 func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 	for _, tc := range []struct{ engine, protocol string }{{"sing", "tuic"}, {"sing", "hysteria2"}, {"xray", "hysteria2"}} {
 		t.Run(tc.engine+"-"+tc.protocol, func(t *testing.T) {
 			s := engineFixture(t)
 			ctx := context.Background()
-			p, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Protocol: tc.protocol, Name: "QUIC", Transport: "quic", Security: "tls", Port: 443, ServerName: "service.example"})
+			if _, err := s.db.Exec("UPDATE nodes SET certificate_capable=1 WHERE id='node'"); err != nil {
+				t.Fatal(err)
+			}
+			original := quicCertificate(t, s, "Original", []string{"node"}, "service.example")
+			p, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Protocol: tc.protocol, Name: "QUIC", Transport: "quic", Security: "tls", Port: 443, CertificateID: original})
 			if err != nil || !p.Referenceable || p.ReferenceIssues["realm"] == "" || (p.ReferenceIssues["xray"] == "") != (tc.protocol == "hysteria2") {
 				t.Fatal("invalid preset compatibility", err)
 			}
 			svc := sampleService("quic", 443)
 			svc.PresetID = p.ID
-			svc.CertificateID = "edge"
+			svc.CertificateSource, svc.CertificateID, svc.ServerName = "panel", original, "service.example"
 			mixed := proxy.Draft{Services: []proxy.Service{sampleService("tcp", 443), svc}}
 			if _, err = s.SaveEngineDraft(ctx, "admin", tc.engine, mixed); !errors.Is(err, proxy.ErrQUICUnavailable) {
 				t.Fatal("missing capability", err)
@@ -369,22 +553,24 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			stageQUICCertificate(t, s, original)
 			wrong := v1.TUICCapability
 			if tc.protocol == "tuic" {
 				wrong = v1.Hysteria2Capability
 			}
-			if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, wrong}, false); err != nil || d != nil {
+			if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, wrong}, true); err != nil || d != nil {
 				t.Fatal("dispatched to incompatible session", err)
 			}
-			d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, false)
+			d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, true)
 			if err != nil || d == nil || d.TaskID != task.ID || d.Engine.Validate("engine.apply") != nil {
 				t.Fatal("missing QUIC dispatch", err)
 			}
 			wire := d.Engine.Services[1]
-			if wire.Protocol != tc.protocol || wire.CertificateID != "edge" || wire.Password == "" {
+			if wire.Protocol != tc.protocol || wire.CertificateID != original || wire.CertificateVersion == nil || *wire.CertificateVersion != 1 || wire.CertificateSource != "panel" || wire.Password == "" {
 				t.Fatal("invalid typed command")
 			}
 			replyEngine(t, s, d, "running")
+			inspectQUICCertificate(t, s, d, svc.ID)
 			connections, err := s.EngineConnections(ctx, "admin", tc.engine)
 			if err != nil || len(connections) != 2 {
 				t.Fatal("missing mixed exports", err)
@@ -409,13 +595,13 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if err != nil || len(landings) != 2 || landings[0].Protocol != tc.protocol || landings[1].ServiceID != "tcp" {
 				t.Fatal("invalid relay landing", err)
 			}
-			// Updating the shared SNI must preserve both credentials and the node-local certificate.
+			// A replacement must be staged before applying, with the same concrete SNI and credentials.
 			detail, err := s.ProtocolPreset(ctx, "admin", p.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
 			edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
-			edit.Config.ServerName = "next.example"
+			edit.Config.CertificateID = quicCertificate(t, s, "Renewed", []string{"node"}, "service.example")
 			preview, err := s.PreviewProtocolPreset(ctx, "admin", p.ID, edit)
 			if err != nil {
 				t.Fatal(err)
@@ -424,14 +610,20 @@ func TestQUICPresetMixedEngineDeployment(t *testing.T) {
 			if _, err = s.UpdateProtocolPreset(ctx, "admin", p.ID, edit); err != nil {
 				t.Fatal(err)
 			}
-			next, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, false)
+			if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, true); err != nil || d != nil {
+				t.Fatal("sent before staging", err)
+			}
+			stageQUICCertificate(t, s, edit.Config.CertificateID)
+			next, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability, v1.Hysteria2Capability, v1.TUICCapability}, true)
 			if err != nil || next == nil {
 				t.Fatal("missing updated target", err)
 			}
 			after := next.Engine.Services[1]
-			if after.ServerName != edit.Config.ServerName || after.Password != wire.Password || after.Uuid != wire.Uuid || after.CertificateID != "edge" {
+			if after.ServerName != wire.ServerName || after.Password != wire.Password || after.Uuid != wire.Uuid || after.CertificateID != edit.Config.CertificateID || after.CertificateSource != "panel" || after.CertificateVersion == nil || next.Engine.Validate("engine.apply") != nil {
 				t.Fatal("update lost QUIC service identity")
 			}
+			replyEngine(t, s, next, "running")
+			inspectQUICCertificate(t, s, next, svc.ID)
 		})
 	}
 }
@@ -599,31 +791,74 @@ func TestPresetUpdatePinnedCertificateSAN(t *testing.T) {
 	if _, err := s.db.Exec("UPDATE nodes SET hysteria2_capable=1,certificate_capable=1 WHERE id='node'"); err != nil {
 		t.Fatal(err)
 	}
-	material := proxy.CertificateMaterial{Meta: proxy.CertificateVersionMeta{LeafSHA256: strings.Repeat("a", 64), Domains: []string{"edge.example"}, NotBefore: at(time.Now().Add(-time.Hour)), NotAfter: at(time.Now().Add(24 * time.Hour))}, Leaf: &x509.Certificate{DNSNames: []string{"edge.example"}}, Chain: []byte("test-chain"), Key: []byte("test-key"), ContentSHA256: strings.Repeat("b", 64)}
-	cert, err := s.CreateCertificate(ctx, "admin", "Edge", []string{"node"}, material)
-	if err != nil {
-		t.Fatal(err)
+	create := func(name string, domains ...string) string {
+		return quicCertificate(t, s, name, []string{"node"}, domains...)
 	}
-	preset, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Name: "QUIC", Protocol: "hysteria2", Transport: "quic", Security: "tls", Port: 4242, ServerName: "edge.example"})
-	if err != nil {
-		t.Fatal(err)
+	original := create("Original", "*.jp.example", "jp.example")
+	preset, err := s.CreateProtocolPreset(ctx, "admin", proxy.PresetConfig{Name: "QUIC", Protocol: "hysteria2", Transport: "quic", Security: "tls", Port: 4242, CertificateID: original, CertificateDomains: []string{"fake.example"}})
+	if err != nil || strings.Join(preset.Config.CertificateDomains, ",") != "*.jp.example,jp.example" {
+		t.Fatal("scope must come from certificate", preset, err)
 	}
-	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{{ID: "quic", Name: "edge", Enabled: true, ListenHost: "::", PresetID: preset.ID, CertificateSource: "panel", CertificateID: cert.Certificate.ID}}})
-	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: "quic-apply"}); err != nil {
-		t.Fatal(err)
+	if err = s.DeleteCertificate(ctx, "admin", original); !errors.Is(err, proxy.CertInUse) {
+		t.Fatal("deleted bound certificate", err)
+	}
+	unused, err := s.ListCertificates(ctx, "admin", proxy.ListCertificatesParams{Status: "unreferenced"})
+	if err != nil || unused.Total != 0 {
+		t.Fatal("listed a bound certificate as unused", err)
+	}
+	if _, err = s.PreviewCertificateVersion(ctx, "admin", original, 1, quicMaterial("*.jp.example", "another.example")); !errors.Is(err, proxy.CertPresetDomains) {
+		t.Fatal("renewal bypassed domain scope", err)
 	}
 	detail, err := s.ProtocolPreset(ctx, "admin", preset.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
 	edit := proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
-	edit.Config.ServerName = "different.example"
-	preview, err := s.PreviewProtocolPreset(ctx, "admin", preset.ID, edit)
-	if err != nil || len(preview.Impacts) != 1 || preview.Impacts[0].Issue != proxy.CertSNIMismatch.Message() || !preview.Impacts[0].BlocksSave {
-		t.Fatal(preview, err)
+	for _, id := range []string{"", create("Unrelated", "elsewhere.example"), create("Broader", "jp.example", "*.jp.example", "*.other.example"), create("Deep", "*.edge.jp.example")} {
+		edit.Config.CertificateID = id
+		edit.Config.CertificateDomains = []string{"*.example", "*.other.example"}
+		if _, err = s.PreviewProtocolPreset(ctx, "admin", preset.ID, edit); !errors.Is(err, proxy.CertPresetDomains) {
+			t.Fatal("allowed unrelated or cleared default certificate", id, err)
+		}
 	}
-	edit.Confirmation = preview.Confirmation
-	if _, err = s.UpdateProtocolPreset(ctx, "admin", preset.ID, edit); !errors.Is(err, proxy.ErrPresetBlocked) {
-		t.Fatal("saved SNI outside pinned certificate SAN", err)
+	onlyEdge := create("Edge", "edge.jp.example")
+	onlyRoot := create("Root", "jp.example")
+	svc := proxy.Service{ID: "quic", Name: "edge", Enabled: true, ListenHost: "::", PresetID: preset.ID, Protocol: "hysteria2", ListenPort: 4242, CertificateSource: "panel", CertificateID: onlyEdge, ServerName: "edge.jp.example"}
+	if _, err = proxy.New(s).SaveDraft(ctx, "admin", "sing", proxy.Draft{Services: []proxy.Service{svc}}); !errors.Is(err, proxy.CertPresetBinding) {
+		t.Fatal("bypassed bound certificate", err)
+	}
+	svc.CertificateID = original
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{svc}})
+	if _, err = s.reviewedAction(ctx, "admin", "sing", proxy.Action{Operation: "engine.apply", DraftVersion: draft.Version, Confirm: true, IdempotencyKey: "quic-apply"}); err != nil {
+		t.Fatal(err)
+	}
+	draft.Services[0].ServerName = "jp.example"
+	draft = saveEngine(t, s, "sing", draft)
+	// A single-name replacement must cover both the draft and published service.
+	for _, id := range []string{onlyRoot, onlyEdge} {
+		edit.Config.CertificateID = id
+		preview, err := s.PreviewProtocolPreset(ctx, "admin", preset.ID, edit)
+		if err != nil || len(preview.Impacts) != 1 || preview.Impacts[0].Issue != proxy.CertSNIMismatch.Message() || !preview.Impacts[0].BlocksSave {
+			t.Fatal(preview, err)
+		}
+		edit.Confirmation = preview.Confirmation
+		if _, err = s.UpdateProtocolPreset(ctx, "admin", preset.ID, edit); !errors.Is(err, proxy.ErrPresetBlocked) {
+			t.Fatal("saved replacement missing service domain", err)
+		}
+	}
+	draft.Services[0].ServerName = "edge.jp.example"
+	saveEngine(t, s, "sing", draft)
+	preview := editPreset(t, s, preset.ID, func(c *proxy.PresetConfig) { c.CertificateID = onlyEdge })
+	if len(preview.Config.CertificateDomains) != 1 || preview.Config.CertificateDomains[0] != "edge.jp.example" {
+		t.Fatal("scope was not narrowed", preview.Config)
+	}
+	detail, err = s.ProtocolPreset(ctx, "admin", preset.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	edit = proxy.PresetEdit{Config: detail.Config, BaseDigest: detail.Digest}
+	edit.Config.CertificateID = original
+	if _, err = s.PreviewProtocolPreset(ctx, "admin", preset.ID, edit); !errors.Is(err, proxy.CertPresetDomains) {
+		t.Fatal("single name widened to wildcard", err)
 	}
 }

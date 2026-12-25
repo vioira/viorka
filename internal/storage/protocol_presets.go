@@ -95,6 +95,61 @@ func (s *Store) ProtocolPresets(ctx context.Context, actor string, q proxy.Prese
 	}
 	return items, total, rows.Err()
 }
+
+// A renewal or rollback must not bypass the scope captured when the preset
+// was bound, even if it has no services yet.
+func checkPresetCertificateDomains(ctx context.Context, tx *sql.Tx, id string, names []string) error {
+	rows, err := tx.QueryContext(ctx, "SELECT config_json FROM protocol_presets WHERE json_extract(config_json,'$.certificate_id')=?", id)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	domains := proxy.CertificateDNSNames(names)
+	for rows.Next() {
+		var raw string
+		var c proxy.PresetConfig
+		if err := rows.Scan(&raw); err != nil {
+			return err
+		}
+		if err := json.Unmarshal([]byte(raw), &c); err != nil {
+			return err
+		}
+		if !proxy.CertificateDomainsWithin(domains, c.CertificateDomains) {
+			return proxy.CertPresetDomains
+		}
+	}
+	return rows.Err()
+}
+
+// Bind the target version's public DNS scope, never a client-supplied list or
+// the latest upload awaiting deployment. The stored scope survives expiry.
+func bindPresetCertificate(ctx context.Context, tx *sql.Tx, c *proxy.PresetConfig, before proxy.PresetConfig) error {
+	c.CertificateDomains = nil
+	if c.CertificateID == "" {
+		if before.CertificateID != "" {
+			return proxy.CertPresetDomains
+		}
+		return nil
+	}
+	var version int64
+	if err := tx.QueryRowContext(ctx, "SELECT target_version FROM certificates WHERE id=?", c.CertificateID).Scan(&version); err != nil {
+		return certNotFound(err)
+	}
+	_, _, leaf, err := certificateVersionFor(ctx, tx, c.CertificateID, version)
+	if err != nil {
+		return err
+	}
+	names := proxy.CertificateDNSNames(leaf.DNSNames)
+	if len(names) == 0 {
+		return proxy.CertChain
+	}
+	if before.CertificateID != "" && !proxy.CertificateDomainsWithin(names, before.CertificateDomains) {
+		return proxy.CertPresetDomains
+	}
+	c.CertificateDomains = names
+	return nil
+}
+
 func (s *Store) CreateProtocolPreset(ctx context.Context, actor string, c proxy.PresetConfig) (proxy.Preset, error) {
 	return s.createPreset(ctx, actor, "", "", c)
 }
@@ -121,6 +176,9 @@ func (s *Store) createPreset(ctx context.Context, actor, source, name string, c 
 		action = "protocol_preset.copy"
 	}
 	if err := proxy.ValidatePreset(c); err != nil {
+		return proxy.Preset{}, err
+	}
+	if err := bindPresetCertificate(ctx, tx, &c, proxy.PresetConfig{}); err != nil {
 		return proxy.Preset{}, err
 	}
 	if c.ShortIDs == nil {

@@ -5,6 +5,7 @@ import {
   createProtocolPreset,
   getProtocolPreset,
   isPlainProxy,
+  isQuicProtocol,
   type PresetImpactPreview,
   previewProtocolPreset,
   updateProtocolPreset,
@@ -13,6 +14,7 @@ import { Badge } from '@/components/arc/badge/badge';
 import { Button } from '@/components/arc/button/button';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import InitialSkeleton from '@/components/initial-skeleton';
+import { usePanelCertificates } from '@/components/proxy/PanelCertificateField';
 import ProxyWorkbench from '@/components/proxy/ProxyWorkbench';
 import { RefreshButton } from '@/components/refresh-button';
 import { useDocumentTitle } from '@/hooks/use-document-title';
@@ -79,6 +81,14 @@ export default function NewProtocolPresetPage() {
 
   const value = useMemo(() => presetConfig(formValue, shortIDs), [formValue, shortIDs]);
   const issue = validatePresetDraft(formValue, shortIDs);
+  const certificates = usePanelCertificates(
+    isQuicProtocol(formValue.protocol),
+    undefined,
+    formValue.certificate_domains,
+  );
+  const certificateReady =
+    !value.certificate_id ||
+    (certificates.verified && certificates.items?.some((c) => c.id === value.certificate_id));
 
   const load = useCallback(async () => {
     if (!presetId) return;
@@ -118,13 +128,15 @@ export default function NewProtocolPresetPage() {
 
   const referenceable =
     !issue &&
+    Boolean(certificateReady) &&
     (value.protocol !== 'vless' ||
       (value.transport === 'tcp' &&
         value.security === 'reality' &&
         value.site === 'external' &&
         value.fingerprint === 'chrome' &&
         (!presetId || value.short_ids.length > 0 || savedHasShortIDs)));
-  const statusLabel = issue ? '参数待完善' : referenceable ? '可节点引用' : '仅保存预设';
+  const statusLabel =
+    issue || !certificateReady ? '参数待完善' : referenceable ? '可节点引用' : '仅保存预设';
 
   const dirty = serializePresetState(formValue, shortIDs) !== baseline;
 
@@ -175,7 +187,11 @@ export default function NewProtocolPresetPage() {
     try {
       await updateProtocolPreset(
         presetId,
-        { config: impact.config, base_digest: digest, confirmation: impact.confirmation },
+        {
+          config: { ...impact.config, certificate_domains: undefined },
+          base_digest: digest,
+          confirmation: impact.confirmation,
+        },
         session,
       );
       setBaseline(serializePresetState(formValue, shortIDs));
@@ -203,7 +219,7 @@ export default function NewProtocolPresetPage() {
   }
 
   async function save(form: HTMLFormElement) {
-    if (locked.current || formDisabled) return;
+    if (locked.current || formDisabled || !certificateReady) return;
     if (issue) {
       setAttempted(true);
       const field = form.elements.namedItem(issue.field);
@@ -283,7 +299,7 @@ export default function NewProtocolPresetPage() {
       saveLabel={presetId ? '预览影响并保存' : '创建协议配置'}
       saveButtonRef={saveButton}
       busy={saving}
-      disabled={formDisabled}
+      disabled={formDisabled || !certificateReady}
       dirty={dirty && !saving}
       backLabel="返回协议配置"
       onClose={() => void returnToList()}
@@ -358,6 +374,7 @@ export default function NewProtocolPresetPage() {
               <PresetFields
                 csrfToken={canManage ? session.csrf_token : ''}
                 editing={Boolean(presetId)}
+                certificates={certificates}
                 value={formValue}
                 invalidField={attempted ? issue?.field : undefined}
                 invalidMessage={attempted ? issue?.message : undefined}

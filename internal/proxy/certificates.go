@@ -7,6 +7,7 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
+	"net"
 	"slices"
 	"strings"
 	"time"
@@ -29,6 +30,8 @@ const (
 	CertReadonly         CertificateError = "certificate_source_readonly"
 	CertInUse            CertificateError = "certificate_in_use"
 	CertNotGranted       CertificateError = "certificate_node_not_granted"
+	CertPresetDomains    CertificateError = "certificate_preset_domains"
+	CertPresetBinding    CertificateError = "certificate_preset_binding"
 	CertSNIMismatch      CertificateError = "certificate_sni_mismatch"
 	CertGrantInUse       CertificateError = "certificate_grant_in_use"
 	CertUnsupported      CertificateError = "certificate_capability_unsupported"
@@ -157,6 +160,53 @@ func ParseCertificate(chain, key string, now time.Time, roots *x509.CertPool) (C
 	return m, nil
 }
 
+// CertificateDNSNames returns selectable DNS SANs, excluding addresses and malformed patterns.
+func CertificateDNSNames(domains []string) []string {
+	names := make([]string, 0, len(domains))
+	for _, domain := range domains {
+		domain = strings.ToLower(domain)
+		host := strings.TrimPrefix(domain, "*.")
+		if len(domain) <= 253 && validEndpointHost(host) && net.ParseIP(host) == nil {
+			names = append(names, domain)
+		}
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
+}
+
+// A wildcard is contained only by the same wildcard. An exact name can also
+// be covered by a wildcard for its immediate parent.
+func CertificateDomainsWithin(names, allowed []string) bool {
+	if len(names) == 0 || len(allowed) == 0 {
+		return false
+	}
+	scope := &x509.Certificate{DNSNames: allowed}
+	for _, name := range names {
+		if strings.HasPrefix(name, "*.") {
+			if !slices.Contains(allowed, name) {
+				return false
+			}
+		} else if scope.VerifyHostname(name) != nil {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidatePresetCertificate checks the preset scope separately from the node's actual version.
+func ValidatePresetCertificate(p PresetConfig, service Service) error {
+	if p.CertificateID == "" {
+		return nil
+	}
+	if service.CertificateID != p.CertificateID {
+		return CertPresetBinding
+	}
+	if (&x509.Certificate{DNSNames: p.CertificateDomains}).VerifyHostname(service.ServerName) != nil {
+		return CertSNIMismatch
+	}
+	return nil
+}
+
 func (e CertificateError) Message() string {
 	switch e {
 	case CertInvalid:
@@ -169,6 +219,10 @@ func (e CertificateError) Message() string {
 		return "此证书版本已吊销，请部署有效的替代版本。"
 	case CertChain:
 		return "请提供含 DNS SAN 的服务器证书及其完整受信任证书链。"
+	case CertPresetDomains:
+		return "新证书的域名须在原证书覆盖范围内，不能取消已绑定的默认证书。"
+	case CertPresetBinding:
+		return "此服务须使用协议配置绑定的面板证书，请刷新配置后重试。"
 	case CertSNIMismatch:
 		return "证书未覆盖此服务的 SNI，请选择匹配的证书。"
 	case CertNotGranted:
@@ -184,7 +238,7 @@ func (e CertificateError) Message() string {
 	case CertReadonly:
 		return "目录证书由扫描器管理，请更新源目录。"
 	case CertInUse:
-		return "证书仍被服务引用，请先移除草稿和发布配置中的引用。"
+		return "证书仍被协议配置或服务引用，请先更换证书或移除引用。"
 	case CertGrantInUse:
 		return "节点上的服务仍引用此证书，请先移除引用。"
 	case CertUnsupported:

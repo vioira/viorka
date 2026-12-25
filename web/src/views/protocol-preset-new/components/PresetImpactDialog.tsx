@@ -18,6 +18,8 @@ const fieldNames: Record<keyof PresetConfig, string> = {
   short_ids: 'Short ID',
   fingerprint: '客户端指纹',
   certificate: '源站证书',
+  certificate_id: '默认域名证书',
+  certificate_domains: '证书覆盖域名',
   server_name: '默认 SNI',
   cdn_host: 'CDN 主机名',
   path: '传输路径',
@@ -226,9 +228,9 @@ export default function PresetImpactDialog({
                               {(preview.config.protocol === 'vless' ||
                                 preview.config.transport === 'quic') && (
                                 <span className="break-all">
-                                  SNI {service.before_sni || '未设置'} →{' '}
-                                  {service.after_sni || '未设置'}（
-                                  {service.sni_overridden ? '节点独立覆盖' : '继承'}）
+                                  {preview.config.transport === 'quic'
+                                    ? `服务 SNI ${service.after_sni}`
+                                    : `SNI ${service.before_sni || '未设置'} → ${service.after_sni || '未设置'}（${service.sni_overridden ? '服务自定义' : '继承'}）`}
                                 </span>
                               )}
                             </div>

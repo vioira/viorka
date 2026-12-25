@@ -28,16 +28,8 @@ import (
 
 const quotaSNI = "quota.example.test"
 
-func setupQuotaTLS(t *testing.T) {
+func setupQuotaTLS(t *testing.T) proxy.CertificateMaterial {
 	t.Helper()
-	const root = "/etc/viorka-agent/certificates"
-	if err := os.Mkdir(root, 0700); err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "fixture")
-	if err := os.Mkdir(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -51,12 +43,24 @@ func setupQuotaTLS(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, block := range map[string]*pem.Block{"fullchain.pem": {Type: "CERTIFICATE", Bytes: cert}, "privkey.pem": {Type: "PRIVATE KEY", Bytes: private}} {
-		if err := os.WriteFile(filepath.Join(dir, name), pem.EncodeToMemory(block), 0600); err != nil {
-			t.Fatal(err)
-		}
+	chain := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: private})
+	roots := x509.NewCertPool()
+	if !roots.AppendCertsFromPEM(chain) {
+		t.Fatal("invalid fixture certificate")
 	}
-	t.Setenv("SSL_CERT_FILE", filepath.Join(dir, "fullchain.pem"))
+	material, err := proxy.ParseCertificate(string(chain), string(keyPEM), time.Now(), roots)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Set the test trust anchor before starting the Agent. Its certificate
+	// and private key arrive later via the normal panel sync task.
+	ca := filepath.Join(t.TempDir(), "quota.pem")
+	if err = os.WriteFile(ca, chain, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SSL_CERT_FILE", ca)
+	return material
 }
 
 func quotaUDPPort(t *testing.T) int {

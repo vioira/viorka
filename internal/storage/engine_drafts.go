@@ -267,6 +267,9 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		if proxy.PresetReferenceIssue(e.Name, p.Config) != "" {
 			return proxy.Draft{}, proxy.ErrPresetUnsupported
 		}
+		if err = proxy.ValidatePresetCertificate(p.Config, service); err != nil {
+			return proxy.Draft{}, err
+		}
 		d.Services[i] = proxy.ResolvePreset(service, p.Config)
 	}
 	for _, svc := range d.Services {

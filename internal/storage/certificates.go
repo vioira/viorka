@@ -171,7 +171,9 @@ type certDraftRef struct {
 func certificateDrafts(ctx context.Context, tx *sql.Tx, id string) ([]certDraftRef, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT e.node_id,e.id,json_extract(j.value,'$.id'),json_extract(j.value,'$.server_name'),d.version
  FROM engine_drafts d JOIN engines e ON e.id=d.engine_id CROSS JOIN json_each(d.services_json) j
- WHERE json_extract(j.value,'$.certificate_source')='panel' AND json_extract(j.value,'$.certificate_id')=?
+ LEFT JOIN protocol_presets p ON p.id=json_extract(j.value,'$.preset_id')
+ WHERE json_extract(j.value,'$.certificate_source')='panel'
+ AND coalesce(json_extract(p.config_json,'$.certificate_id'),json_extract(j.value,'$.certificate_id'))=?
  UNION SELECT e.node_id,e.id,json_extract(j.value,'$.id'),json_extract(j.value,'$.server_name'),o.revision
  FROM engine_operations o JOIN engines e ON e.id=o.engine_id JOIN tasks t ON t.id=o.task_id CROSS JOIN json_each(o.public_snapshot,'$.services') j
  WHERE o.operation='engine.apply' AND o.requires_certificate=1 AND e.status!='not_installed' AND `+currentInstallationOperation+`
@@ -229,6 +231,9 @@ func (s *Store) certPreview(ctx context.Context, tx *sql.Tx, id string, base int
 	}
 	if manual && base != out.BaseVersion {
 		return out, proxy.CertStale
+	}
+	if err = checkPresetCertificateDomains(ctx, tx, id, m.Meta.Domains); err != nil {
+		return out, err
 	}
 	draft, err := certificateDrafts(ctx, tx, id)
 	if err != nil {
@@ -460,7 +465,11 @@ func (s *Store) DeleteCertificate(ctx context.Context, actor, id string) error {
 	if err != nil {
 		return err
 	}
-	if len(draft)+len(refs) > 0 {
+	var bound bool
+	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM protocol_presets WHERE json_extract(config_json,'$.certificate_id')=?)`, id).Scan(&bound); err != nil {
+		return err
+	}
+	if bound || len(draft)+len(refs) > 0 {
 		return proxy.CertInUse
 	}
 	res, err := tx.ExecContext(ctx, "DELETE FROM certificates WHERE id=?", id)

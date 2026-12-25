@@ -6,6 +6,7 @@ import type { EngineRecord } from '@/api/engines';
 import {
   getProtocolPreset,
   isPlainProxy,
+  isQuicProtocol,
   listProtocolPresets,
   type ProtocolPreset,
   protocolLabel,
@@ -47,7 +48,9 @@ export function presetIssue(
       (p === 'hysteria2' && !capabilities?.hysteria2_capable) ||
       (p === 'tuic' && !capabilities?.tuic_capable)
     )
-      return '节点未声明此 UDP 入站能力，请检查 Agent 版本及本地证书目录';
+      return '节点未声明此 UDP 入站能力，请检查 Agent 版本';
+    if (isQuicProtocol(p) && !capabilities?.certificate_capable)
+      return '节点不支持面板证书，请更新 Agent 并检查证书存储权限';
   }
   return preset.reference_issues?.[engine] ?? '尚未确认当前引擎兼容性，请刷新协议配置';
 }

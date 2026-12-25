@@ -53,7 +53,7 @@ func readCertRow(row interface{ Scan(...any) error }) (proxy.CertificateSummary,
 	return c, nil
 }
 
-// Read the published service snapshot; a matching ID in an old local-certificate service is unrelated.
+// Read published service references separately from unpublished drafts.
 func certificateServices(ctx context.Context, tx *sql.Tx, id, actor string, admin bool) ([]proxy.CertificateServiceDeployment, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT n.id,n.name,n.state,n.certificate_capable,e.id,e.name,e.status,e.run_intent,
  coalesce(d.version,0)>CAST(coalesce(json_extract(t.public_snapshot,'$.version'),'0') AS BIGINT),
@@ -171,7 +171,7 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 	if f.Limit == 0 {
 		f.Limit = 50
 	}
-	if f.Limit < 1 || f.Limit > 100 {
+	if f.Limit < 1 || f.Limit > 100 || f.Status == "available" && f.NodeID == "" || f.Status == "preset" && f.NodeID != "" {
 		return out, auth.ErrInvalid
 	}
 	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
@@ -192,7 +192,9 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 	after := ""
 	for {
 		rows, err := tx.QueryContext(ctx, certificateSelect+` WHERE c.id>? AND (?='' OR c.source=?)
- AND (?='' OR EXISTS(SELECT 1 FROM certificate_node_grants g WHERE g.node_id=? AND g.certificate_id=c.id)) ORDER BY c.id LIMIT 100`, admin, actor, after, f.Source, f.Source, f.NodeID, f.NodeID)
+ AND (?='' OR EXISTS(SELECT 1 FROM certificate_node_grants g WHERE g.node_id=? AND g.certificate_id=c.id))
+ AND (?!='unreferenced' OR NOT EXISTS(SELECT 1 FROM protocol_presets p WHERE json_extract(p.config_json,'$.certificate_id')=c.id))
+ ORDER BY c.id LIMIT 100`, admin, actor, after, f.Source, f.Source, f.NodeID, f.NodeID, f.Status)
 		if err != nil {
 			return out, err
 		}
@@ -212,21 +214,27 @@ func (s *Store) ListCertificates(ctx context.Context, actor string, f proxy.List
 		}
 		for _, c := range batch {
 			after = c.ID
-			if f.SNI != "" && f.NodeID != "" {
-				version, _, err := availableCertificate(ctx, tx, f.NodeID, c.ID, f.SNI)
-				if errors.Is(err, proxy.CertExpired) || errors.Is(err, proxy.CertRevoked) || errors.Is(err, proxy.CertSNIMismatch) || errors.Is(err, proxy.ErrConflict) {
+			if f.Status == "preset" || f.NodeID != "" && (f.Status == "available" || f.SNI != "") {
+				var leaf *x509.Certificate
+				var version int64
+				if f.Status == "preset" {
+					version, _, leaf, err = certificateVersionFor(ctx, tx, c.ID, c.TargetVersion)
+				} else {
+					version, _, leaf, err = nodeCertificateVersion(ctx, tx, f.NodeID, c.ID)
+				}
+				if errors.Is(err, proxy.CertExpired) || errors.Is(err, proxy.CertRevoked) || errors.Is(err, proxy.ErrConflict) {
 					continue
 				}
 				if err != nil {
 					return out, err
 				}
+				c.Domains = proxy.CertificateDNSNames(leaf.DNSNames)
+				if len(c.Domains) == 0 || f.SNI != "" && leaf.VerifyHostname(f.SNI) != nil {
+					continue
+				}
 				c.TargetVersion = version
 				if version != c.LatestVersion {
-					var domains string
-					if err = tx.QueryRowContext(ctx, `SELECT leaf_sha256,san_json,issuer,not_before,not_after FROM certificate_versions WHERE certificate_id=? AND version=?`, c.ID, version).Scan(&c.LatestFingerprint, &domains, &c.Issuer, &c.NotBefore, &c.NotAfter); err != nil {
-						return out, err
-					}
-					if err = json.Unmarshal([]byte(domains), &c.Domains); err != nil {
+					if err = tx.QueryRowContext(ctx, `SELECT leaf_sha256,issuer,not_before,not_after FROM certificate_versions WHERE certificate_id=? AND version=?`, c.ID, version).Scan(&c.LatestFingerprint, &c.Issuer, &c.NotBefore, &c.NotAfter); err != nil {
 						return out, err
 					}
 					expires, err := time.Parse(time.RFC3339Nano, c.NotAfter)
@@ -345,20 +353,25 @@ func certNotFound(err error) error {
 	return err
 }
 
-func availableCertificate(ctx context.Context, tx *sql.Tx, node, id, sni string) (int64, string, error) {
+// A saved renewal can have different SANs from the version a node will actually use.
+func nodeCertificateVersion(ctx context.Context, tx *sql.Tx, node, id string) (int64, string, *x509.Certificate, error) {
 	var version int64
 	var state string
 	err := tx.QueryRowContext(ctx, `SELECT coalesce(d.desired_version,c.target_version),coalesce(d.state,'') FROM certificates c JOIN certificate_node_grants g ON g.certificate_id=c.id AND g.node_id=? LEFT JOIN certificate_deployments d ON d.node_id=g.node_id AND d.certificate_id=c.id WHERE c.id=?`, node, id).Scan(&version, &state)
 	if errors.Is(err, sql.ErrNoRows) {
-		return 0, "", proxy.CertNotGranted
+		return 0, "", nil, proxy.CertNotGranted
 	}
 	if err != nil {
-		return 0, "", err
+		return 0, "", nil, err
 	}
 	if state == "restore_pending" {
-		return 0, "", proxy.ErrConflict
+		return 0, "", nil, proxy.ErrConflict
 	}
-	_, fingerprint, leaf, err := certificateVersionFor(ctx, tx, id, version)
+	return certificateVersionFor(ctx, tx, id, version)
+}
+
+func availableCertificate(ctx context.Context, tx *sql.Tx, node, id, sni string) (int64, string, error) {
+	version, fingerprint, leaf, err := nodeCertificateVersion(ctx, tx, node, id)
 	if err != nil {
 		return 0, "", err
 	}

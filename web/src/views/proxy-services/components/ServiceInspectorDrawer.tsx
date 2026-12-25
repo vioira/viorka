@@ -332,12 +332,16 @@ export default function ServiceInspectorDrawer({
                           !isPlainProxy(row.service.protocol) && (
                             <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                               <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
-                                SNI 策略
+                                {isQuicProtocol(row.service.protocol)
+                                  ? '证书域名（SNI）'
+                                  : 'SNI 策略'}
                               </dt>
                               <dd className="text-(length:--text-xs) text-foreground text-right wrap-anywhere">
-                                {row.service.sni_override
-                                  ? `节点独立覆盖（${row.service.sni_override}）`
-                                  : '继承预设默认值'}
+                                {isQuicProtocol(row.service.protocol)
+                                  ? row.service.server_name
+                                  : row.service.sni_override
+                                    ? `服务自定义（${row.service.sni_override}）`
+                                    : '继承预设默认值'}
                               </dd>
                             </div>
                           )}

@@ -583,7 +583,7 @@ func problem(w http.ResponseWriter, err error) {
 		return
 	}
 	switch {
-	case errors.Is(err, proxy.CertUnsupported), errors.Is(err, proxy.CertMissing), errors.Is(err, proxy.CertExpired), errors.Is(err, proxy.CertRevoked), errors.Is(err, proxy.CertSNIMismatch), errors.Is(err, proxy.CertNotGranted):
+	case errors.Is(err, proxy.CertPresetBinding), errors.Is(err, proxy.CertPresetDomains), errors.Is(err, proxy.CertUnsupported), errors.Is(err, proxy.CertMissing), errors.Is(err, proxy.CertExpired), errors.Is(err, proxy.CertRevoked), errors.Is(err, proxy.CertSNIMismatch), errors.Is(err, proxy.CertNotGranted):
 		certificateProblem(w, err)
 	case errors.Is(err, proxy.ErrRelayApplied):
 		fail(w, 409, "relay_already_applied", "该草稿已应用，请刷新线路查看验证状态")

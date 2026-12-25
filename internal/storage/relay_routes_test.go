@@ -1020,7 +1020,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 		t.Run(protocol, func(t *testing.T) {
 			ctx := t.Context()
 			s, initial, sub := relayFixture(t)
-			caps := []string{v1.EngineCapability, v1.ShadowsocksInboundCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability, v1.Hysteria2Capability, v1.TUICCapability}
+			caps := []string{v1.EngineCapability, v1.ShadowsocksInboundCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability, v1.Hysteria2Capability, v1.TUICCapability, v1.CertificateCapability}
 			if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
 				t.Fatal(err)
 			}
@@ -1032,7 +1032,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 			if protocol == "shadowsocks" {
 				svc.Method = "2022-blake3-aes-128-gcm"
 			} else if v1.IsQUICInbound(protocol) {
-				svc.CertificateID, svc.ServerName = "edge", "cert.example"
+				svc.CertificateSource, svc.CertificateID, svc.ServerName = "panel", quicCertificate(t, s, "Landing", []string{"node"}, "cert.example"), "cert.example"
 			}
 			e.Draft.Services = append(e.Draft.Services, svc)
 			d := saveEngine(t, s, e.ID, e.Draft)
@@ -1042,11 +1042,17 @@ func TestRelayLandingProtocols(t *testing.T) {
 				if _, err := s.reviewedAction(ctx, "admin", e.ID, apply); err != nil {
 					t.Fatal(err)
 				}
-				dispatch, err := s.ClaimEngineCapabilities(ctx, e.NodeID, caps, false)
+				if v1.IsQUICInbound(protocol) && apply.RotateServiceID == "" {
+					stageQUICCertificate(t, s, svc.CertificateID)
+				}
+				dispatch, err := s.ClaimEngineCapabilities(ctx, e.NodeID, caps, true)
 				if err != nil || dispatch == nil {
 					t.Fatal("missing landing dispatch", err)
 				}
 				replyEngine(t, s, dispatch, "running")
+				if v1.IsQUICInbound(protocol) {
+					inspectQUICCertificate(t, s, dispatch, svc.ID)
+				}
 			}
 			applyLanding()
 			list, _, err := s.RelayLandings(ctx, "admin", 0, 20, protocol)

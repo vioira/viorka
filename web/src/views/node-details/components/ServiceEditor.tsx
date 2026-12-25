@@ -6,7 +6,7 @@ import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
-import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
+import CertificateSelector, { useServiceCertificate } from './CertificateSelector';
 import PortPicker from './PortPicker';
 
 type ServiceValidationErrors = Partial<Record<keyof EngineService, string>>;
@@ -15,11 +15,8 @@ function validateServiceFields(
   value: EngineService,
   opts: {
     realm: boolean;
-    quic: boolean;
     needsTarget: boolean;
     needsServerName: boolean;
-    certSource: 'local' | 'panel';
-    certificateReady: boolean;
   },
 ): ServiceValidationErrors {
   const errors: ServiceValidationErrors = {};
@@ -54,16 +51,6 @@ function validateServiceFields(
   }
   if ((hasPublicHost && value.public_port <= 0) || value.public_port > 65535) {
     errors.public_port = '公网端口须为 1 至 65535 的整数（与公网地址成对填写）。';
-  }
-  if (opts.quic) {
-    if (opts.certSource === 'panel' && !opts.certificateReady) {
-      errors.certificate_id = '请选择覆盖当前 SNI 且授权到此节点的面板证书。';
-    } else if (
-      opts.certSource === 'local' &&
-      !/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')
-    ) {
-      errors.certificate_id = '节点本地证书标识须为 1 至 64 位字母、数字、下划线或连字符。';
-    }
   }
   return errors;
 }
@@ -116,18 +103,14 @@ export default function ServiceEditor({
   const quic = isQuicProtocol(service.protocol);
   const simpleTCP = service.protocol === 'shadowsocks' || isPlainProxy(service.protocol);
   const needsTarget = !simpleTCP && !quic;
-  const needsServerName = !realm && !simpleTCP;
-  const certSource: 'local' | 'panel' =
-    value.certificate_source ??
-    (!certificateCapable || (editing && value.certificate_id) ? 'local' : 'panel');
-  const needsPanelCertificate = quic && certSource === 'panel';
-  const candidates = useCertificateCandidates(
+  const needsServerName = !realm && !simpleTCP && !quic;
+  const candidates = useServiceCertificate(
     nodeId,
-    value.server_name,
-    certificateCapable && needsPanelCertificate,
+    quic && certificateCapable,
     value.certificate_id,
+    value.server_name,
   );
-  const certificateReady = !needsPanelCertificate || candidates.selected;
+  const certificateReady = !quic || candidates.ready;
   const fields: {
     key: keyof EngineService;
     label: string;
@@ -185,7 +168,7 @@ export default function ServiceEditor({
             <Button type="button" variant="ghost" onClick={onClose}>
               取消
             </Button>
-            <Button type="submit" variant="secondary" form={formId}>
+            <Button type="submit" variant="secondary" form={formId} disabled={!certificateReady}>
               {editing ? '更新草稿' : '加入草稿'}
             </Button>
           </>
@@ -197,17 +180,14 @@ export default function ServiceEditor({
           noValidate
           onSubmit={(event) => {
             event.preventDefault();
+            if (!certificateReady) return;
             const errors = validateServiceFields(value, {
               realm,
-              quic,
               needsTarget,
               needsServerName,
-              certSource,
-              certificateReady: Boolean(certificateReady),
             });
             if (Object.keys(errors).length > 0) {
               flushSync(() => setFieldErrors(errors));
-              // A disabled certificate selector exposes a focusable error with recovery guidance.
               const first = event.currentTarget.querySelector<HTMLElement>(
                 '[aria-invalid="true"]:not(:disabled), [role="alert"][tabindex="-1"]',
               );
@@ -218,8 +198,9 @@ export default function ServiceEditor({
               ...value,
               ...(quic
                 ? {
-                    certificate_source: certSource,
-                    certificate_id: (value.certificate_id ?? '').trim(),
+                    certificate_source: 'panel' as const,
+                    sni_override: undefined,
+                    server_name: candidates.serverName,
                   }
                 : {}),
             });
@@ -288,15 +269,10 @@ export default function ServiceEditor({
             <div className="border-t border-border-subtle pt-4">
               <CertificateSelector
                 candidates={candidates}
-                serverName={value.server_name}
                 certificateCapable={certificateCapable}
-                source={certSource}
-                certificateId={value.certificate_id ?? ''}
-                error={fieldErrors.certificate_id}
-                onChange={({ certificate_source, certificate_id }) => {
-                  clearFieldError(['certificate_id']);
-                  setValue((old) => ({ ...old, certificate_source, certificate_id }));
-                }}
+                onChange={(certificate_id, server_name) =>
+                  setValue((old) => ({ ...old, certificate_id, server_name }))
+                }
               />
             </div>
           )}

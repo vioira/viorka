@@ -12,12 +12,19 @@ import (
 
 func TestCertificateWebRoutes(t *testing.T) {
 	f := setup(t, "admin")
+	node, _ := f.enroll()
 	cases := []struct {
 		method, path, body string
 		status             int
 		want               string
 	}{
 		{"GET", "?source=manual&status=expiring&query=edge", "", 200, `"items":[]`},
+		{"GET", "?status=available&node_id=" + node, "", 200, `"items":[]`},
+		{"GET", "?status=preset", "", 200, `"items":[]`},
+		{"GET", "?status=preset&node_id=" + node, "", 400, "invalid"},
+		{"GET", "?status=available", "", 400, "invalid"},
+		{"GET", "?status=available&node_id=", "", 400, "invalid"},
+		{"GET", "?status=available&node_id=" + node + "&sni=*.example", "", 400, "invalid"},
 		{"GET", "?source=invalid", "", 400, "invalid"},
 		{"GET", "/scanner", "", 200, `"configured":false`},
 		{"GET", "/missing", "", 404, "certificate_not_found"},
@@ -57,6 +64,9 @@ func TestCertificateWebRoutes(t *testing.T) {
 		status int
 	}{
 		{"listCertificates", browserParams{Query: map[string]string{"pageIndex": "1", "pageSize": "10"}}, 200},
+		{"listCertificates", browserParams{Query: map[string]string{"status": "available", "node_id": node}}, 200},
+		{"listCertificates", browserParams{Query: map[string]string{"status": "available"}}, 400},
+		{"listCertificates", browserParams{Query: map[string]string{"status": "preset"}}, 200},
 		{"getCertificateScanner", browserParams{}, 200},
 		{"runCertificateScan", browserParams{}, 400},
 		{"reconcileCertificateNode", browserParams{ID: "missing", NodeID: "node", Body: json.RawMessage(`{}`)}, 404},

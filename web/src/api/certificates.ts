@@ -245,7 +245,7 @@ export interface ListCertificatesParams {
   pageSize?: number;
   pageIndex?: number;
   source?: CertificateSource | '';
-  status?: 'issue' | 'expiring' | 'unreferenced' | '';
+  status?: 'issue' | 'expiring' | 'unreferenced' | 'available' | 'preset' | '';
   query?: string;
   node_id?: string;
   sni?: string;

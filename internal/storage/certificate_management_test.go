@@ -16,6 +16,83 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+func TestAvailableNodeCertificates(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	if _, err := s.db.Exec("UPDATE nodes SET certificate_capable=1 WHERE id='node'"); err != nil {
+		t.Fatal(err)
+	}
+	m := proxy.CertificateMaterial{Meta: proxy.CertificateVersionMeta{
+		LeafSHA256: strings.Repeat("a", 64), Domains: []string{"edge.example", "*.jp.example"},
+		NotBefore: at(time.Now().Add(-time.Hour)), NotAfter: at(time.Now().Add(time.Hour)),
+	}, Chain: []byte("test-chain"), Key: []byte("test-key"), ContentSHA256: strings.Repeat("b", 64)}
+	m.Leaf = &x509.Certificate{DNSNames: m.Meta.Domains}
+	created, err := s.CreateCertificate(ctx, "admin", "Edge", []string{"node"}, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := created.Certificate.ID
+	if _, err := s.CreateCertificate(ctx, "admin", "Not granted", nil, m); err != nil {
+		t.Fatal(err)
+	}
+	f := proxy.ListCertificatesParams{NodeID: "node", Status: "available"}
+	if _, err := s.ListCertificates(ctx, "viewer", f); !errors.Is(err, proxy.ErrForbidden) {
+		t.Fatal("missing node permission check", err)
+	}
+	check := func(sni string, count int) {
+		t.Helper()
+		f.SNI = sni
+		list, err := s.ListCertificates(ctx, "admin", f)
+		if err != nil || list.Total != count || len(list.Items) != count {
+			t.Fatalf("sni %q: got %+v, %v", sni, list, err)
+		}
+		if count == 1 {
+			c := list.Items[0]
+			if c.ID != id || c.TargetVersion != 1 || strings.Join(c.Domains, ",") != "*.jp.example,edge.example" {
+				t.Fatal("wrong candidate version", c)
+			}
+		}
+	}
+	check("", 1)
+	m.ContentSHA256 = strings.Repeat("c", 64)
+	m.Meta.Domains = []string{"future.example"}
+	m.Chain = []byte("future-chain")
+	m.Meta.LeafSHA256 = strings.Repeat("d", 64)
+	m.Leaf = &x509.Certificate{DNSNames: m.Meta.Domains}
+	preview, err := s.PreviewCertificateVersion(ctx, "admin", id, 1, m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview.Unchanged || preview.NextVersion != 2 {
+		t.Fatal("renewal test did not create a new version")
+	}
+	if _, err := s.UploadCertificateVersion(ctx, "admin", id, 1, preview.Confirmation, false, m); err != nil {
+		t.Fatal(err)
+	}
+	check("", 1)
+	check("osaka.jp.example", 1)
+	check("future.example", 0)
+	presets, err := s.ListCertificates(ctx, "admin", proxy.ListCertificatesParams{Status: "preset"})
+	if err != nil || presets.Total != 2 || len(presets.Items) != 2 {
+		t.Fatal("preset picker must include all valid targets", presets, err)
+	}
+	for _, c := range presets.Items {
+		if c.TargetVersion != 1 || c.ID == id && c.LatestVersion != 2 || strings.Join(c.Domains, ",") != "*.jp.example,edge.example" {
+			t.Fatal("preset selector used an undeployed version", c)
+		}
+	}
+	check("a.b.jp.example", 0)
+	m.Meta.NotAfter = at(time.Now().Add(-time.Minute))
+	if _, err := s.CreateCertificate(ctx, "admin", "Expired", []string{"node"}, m); err != nil {
+		t.Fatal(err)
+	}
+	check("", 1)
+	if _, err := s.RevokeCertificateVersion(ctx, "admin", id, 1); err != nil {
+		t.Fatal(err)
+	}
+	check("", 0)
+}
+
 func TestCertificateManagement(t *testing.T) {
 	s := engineFixture(t)
 	ctx := t.Context()

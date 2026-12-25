@@ -1,265 +1,191 @@
-import { ExternalLink } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
-import { Link } from 'react-router';
-import {
-  type CertificateSummary,
-  certificateSourceLabel,
-  formatCalendarDate,
-  listCertificates,
-} from '@/api/certificates';
-import { readAllPages } from '@/api/pagination';
+import { useId, useState } from 'react';
 import { Input } from '@/components/arc/input/input';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
-import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
-import { RefreshButton } from '@/components/refresh-button';
-import { useServerEvent } from '@/hooks/realtime';
+import PanelCertificateField, {
+  coversServerName,
+  serviceDomains,
+  usePanelCertificates,
+} from '@/components/proxy/PanelCertificateField';
+import { validDNSHost } from '@/utils/endpoint-host';
 
-export function useCertificateCandidates(
+export function concreteServerName(pattern: string, prefix: string) {
+  if (!pattern.startsWith('*.')) return pattern;
+  const name = prefix + pattern.slice(1);
+  return !prefix.includes('.') && validDNSHost(name) ? name.toLowerCase() : '';
+}
+
+export function serviceCertificateName(domains: string[], serverName: string) {
+  if (domains.length === 1 && !domains[0].startsWith('*.')) return domains[0];
+  return coversServerName(domains, serverName) ? serverName.toLowerCase() : '';
+}
+
+export function useServiceCertificate(
   nodeId: string,
-  serverName: string,
   enabled: boolean,
   certificateId: string | undefined,
+  serverName: string,
+  scope?: string[],
 ) {
-  const { toast } = useToastStack();
-  const [result, setResult] = useState<{
-    nodeId: string;
-    sni: string;
-    items: CertificateSummary[];
-    verified: boolean;
-  } | null>(null);
-  const [loading, setLoading] = useState(false);
-  const abortRef = useRef<AbortController | null>(null);
+  const candidates = usePanelCertificates(enabled, nodeId);
+  const certificate = candidates.items?.find((cert) => cert.id === certificateId);
+  const domains = serviceDomains(certificate?.domains ?? [], scope);
+  const name = serviceCertificateName(domains, serverName);
+  return {
+    ...candidates,
+    certificateId,
+    certificate,
+    domains,
+    serverName: name,
+    ready: candidates.verified && !!name,
+  };
+}
 
-  const trimmedSni = serverName.trim();
-
-  const loadCandidates = useCallback(async () => {
-    if (!enabled || !nodeId || !trimmedSni) {
-      abortRef.current?.abort();
-      setResult(null);
-      setLoading(false);
-      return;
-    }
-    abortRef.current?.abort();
-    const abort = new AbortController();
-    abortRef.current = abort;
-    setLoading(true);
-    try {
-      const candidates = await readAllPages(
-        100,
-        (pageIndex, pageSize) =>
-          listCertificates({ node_id: nodeId, sni: trimmedSni, pageIndex, pageSize }, abort.signal),
-        (cert) => cert.id,
-      );
-      if (abort.signal.aborted) return;
-      setResult({ nodeId, sni: trimmedSni, items: candidates, verified: true });
-    } catch (error) {
-      if (!abort.signal.aborted) {
-        setResult((previous) => previous && { ...previous, verified: false });
-        toast({
-          id: `cert-selector-${nodeId}`,
-          type: 'error',
-          title: '未能读取可用证书',
-          description: error instanceof Error ? error.message : '请刷新候选证书后重试。',
-        });
-      }
-    } finally {
-      if (!abort.signal.aborted) setLoading(false);
-    }
-  }, [enabled, nodeId, trimmedSni, toast]);
-
-  useEffect(() => {
-    void loadCandidates();
-    return () => abortRef.current?.abort();
-  }, [loadCandidates]);
-
-  useServerEvent(
-    (event) => {
-      if (
-        enabled &&
-        (event.type === 'ready' ||
-          (event.type === 'change' &&
-            (event.change.kind === 'certificate.updated' ||
-              event.change.kind === 'certificate.scan.completed')))
-      )
-        void loadCandidates();
-    },
-    enabled
-      ? [
-          { kind: 'certificate.updated', all: true },
-          { kind: 'certificate.scan.completed', all: true },
-        ]
-      : [],
+function CertificateDomain({
+  domains,
+  serverName,
+  disabled,
+  onChange,
+}: {
+  domains: string[];
+  serverName: string;
+  disabled: boolean;
+  onChange: (name: string) => void;
+}) {
+  const id = useId();
+  const [pattern, setPattern] = useState(
+    () =>
+      domains.find((name) => name === serverName) ??
+      domains.find(
+        (name) => name.startsWith('*.') && (!serverName || coversServerName([name], serverName)),
+      ) ??
+      '',
   );
-
-  const items =
-    enabled && result?.nodeId === nodeId && result.sni === trimmedSni ? result.items : null;
-  const verified = Boolean(items && !loading && result?.verified);
-  const selected = verified && items?.some((item) => item.id === certificateId) === true;
-  return { items, loading, verified, selected, loadCandidates };
+  const [prefix, setPrefix] = useState(() =>
+    pattern.startsWith('*.') && serverName ? serverName.split('.')[0] : '',
+  );
+  const wildcard = pattern.startsWith('*.');
+  const suffix = pattern.slice(1);
+  const invalid = wildcard && !!prefix && !concreteServerName(pattern, prefix);
+  const label = '证书域名（SNI）';
+  if (domains.length === 1 && !wildcard)
+    return <Input label={label} value={domains[0]} readOnly className="font-mono" />;
+  return (
+    <div className="min-w-0 space-y-2">
+      {domains.length > 1 && (
+        <Select
+          label={label}
+          value={pattern}
+          disabled={disabled}
+          placeholder="选择证书覆盖的域名"
+          options={domains.map((name) => ({ value: name, label: name }))}
+          onValueChange={(name) => {
+            if (!domains.includes(name)) return;
+            setPattern(name);
+            onChange(concreteServerName(name, prefix));
+          }}
+        />
+      )}
+      {wildcard && (
+        <>
+          {domains.length === 1 && (
+            <label
+              htmlFor={id}
+              className="block text-(length:--text-sm) font-medium text-foreground"
+            >
+              {label}
+            </label>
+          )}
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <Input
+                id={id}
+                label="子域名前缀"
+                hideLabel
+                disabled={disabled}
+                value={prefix}
+                required
+                autoComplete="off"
+                autoCapitalize="none"
+                spellCheck={false}
+                placeholder="子域名前缀"
+                aria-invalid={invalid || undefined}
+                aria-describedby={`${id}-suffix ${id}-hint`}
+                className="font-mono"
+                onChange={(event) => {
+                  const next = event.target.value;
+                  setPrefix(next);
+                  onChange(concreteServerName(pattern, next));
+                }}
+              />
+            </div>
+            <span
+              id={`${id}-suffix`}
+              className="max-w-[55%] font-mono text-(length:--text-sm) text-foreground wrap-anywhere"
+            >
+              {suffix}
+            </span>
+          </div>
+          <p
+            id={`${id}-hint`}
+            className={`text-(length:--text-xs) wrap-anywhere ${invalid ? 'text-danger' : 'text-text-secondary'}`}
+          >
+            {invalid
+              ? `前缀限 1 至 ${Math.min(63, 253 - suffix.length)} 位字母、数字或连字符，首尾不能是连字符。`
+              : serverName
+                ? `完整域名 ${serverName}`
+                : '只需填写一级子域名前缀，例如 osaka。'}
+          </p>
+        </>
+      )}
+    </div>
+  );
 }
 
 export default function CertificateSelector({
   candidates,
-  serverName,
+  bound = false,
   certificateCapable,
-  source,
-  certificateId,
   disabled = false,
-  error,
   onChange,
 }: {
-  candidates: ReturnType<typeof useCertificateCandidates>;
-  serverName: string;
+  candidates: ReturnType<typeof useServiceCertificate>;
+  bound?: boolean;
   certificateCapable: boolean;
-  source: 'local' | 'panel';
-  certificateId: string;
   disabled?: boolean;
-  error?: string;
-  onChange: (next: { certificate_source: 'local' | 'panel'; certificate_id: string }) => void;
+  onChange: (certificateId: string, serverName: string) => void;
 }) {
-  const fieldId = useId();
-  const hintId = `${fieldId}-description`;
-  const errorId = `${fieldId}-error`;
-  const { items, loading, verified, loadCandidates } = candidates;
-  const trimmedSni = serverName.trim();
-  const effectiveSource = certificateCapable ? source : 'local';
-  if (!certificateCapable) {
+  const { certificateId, certificate, domains, serverName, verified } = candidates;
+  if (!certificateCapable)
     return (
-      <Input
-        name="certificate_id"
-        label="节点证书标识"
-        error={error}
-        description="当前节点 Agent 尚未支持面板证书，继续填写节点本地证书目录名（例如 edge），升级后可切换为面板证书。"
-        className="font-mono"
-        value={source === 'panel' ? '' : certificateId}
-        maxLength={64}
-        disabled={disabled}
-        onChange={(event) =>
-          onChange({ certificate_source: 'local', certificate_id: event.target.value })
-        }
-      />
+      <p className="text-(length:--text-sm) text-text-secondary">
+        节点不支持面板证书，请更新 Agent 并检查证书存储权限。
+      </p>
     );
-  }
-
-  const options = (items ?? []).map((cert) => ({
-    value: cert.id,
-    label: `${cert.name}（v${cert.target_version}，${certificateSourceLabel(cert.source)}，到期 ${formatCalendarDate(cert.not_after)}）`,
-  }));
-  const selectedExists = options.some((item) => item.value === certificateId);
-  const selectOptions =
-    effectiveSource === 'panel' && certificateId && !selectedExists && items !== null
-      ? [
-          ...options,
-          {
-            value: certificateId,
-            label: `${certificateId}（当前不再匹配 SNI 或未授权此节点）`,
-            disabled: true,
-          },
-        ]
-      : options;
-
   return (
-    <div className="min-w-0 space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <fieldset disabled={disabled} className="min-w-0">
-          <SegmentedControl
-            label="选择证书来源"
-            value={effectiveSource}
-            onValueChange={(next) => {
-              const nextSource = next as 'local' | 'panel';
-              onChange({
-                certificate_source: nextSource,
-                certificate_id: nextSource === effectiveSource ? certificateId : '',
-              });
-            }}
-            options={[
-              { value: 'panel', label: '面板证书' },
-              { value: 'local', label: '节点本地证书' },
-            ]}
+    <div className="min-w-0 space-y-4">
+      <PanelCertificateField
+        mode={bound ? 'bound' : 'service'}
+        candidates={candidates}
+        certificateId={certificateId}
+        disabled={disabled}
+        onChange={(cert) => {
+          if (cert && !bound) onChange(cert.id, serviceCertificateName(cert.domains, serverName));
+        }}
+      />
+      {certificate &&
+        (domains.length ? (
+          <CertificateDomain
+            key={`${certificate.id}:${domains.join(',')}`}
+            domains={domains}
+            serverName={serverName}
+            disabled={disabled || !verified}
+            onChange={(name) => onChange(certificate.id, name)}
           />
-        </fieldset>
-        <Link
-          target="_blank"
-          rel="noopener"
-          aria-label="管理证书（在新标签页打开）"
-          to="/proxy/certificates"
-          className="inline-flex items-center gap-1 text-(length:--text-xs) text-accent hover:underline"
-        >
-          管理证书
-          <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
-        </Link>
-      </div>
-
-      {effectiveSource === 'local' ? (
-        <Input
-          name="certificate_id"
-          label="节点证书标识"
-          error={error}
-          description="填写节点本地证书目录名（例如 edge）。"
-          className="font-mono"
-          value={certificateId}
-          maxLength={64}
-          disabled={disabled}
-          onChange={(event) =>
-            onChange({ certificate_source: 'local', certificate_id: event.target.value })
-          }
-        />
-      ) : (
-        <div className="min-w-0 space-y-2">
-          <div className="flex items-end gap-2">
-            <div className="min-w-0 flex-1">
-              <Select
-                name="certificate_id"
-                label="选择面板证书"
-                id={fieldId}
-                aria-invalid={error ? true : undefined}
-                aria-describedby={error ? `${hintId} ${errorId}` : hintId}
-                placeholder={
-                  !trimmedSni
-                    ? '请先确定服务 SNI'
-                    : loading
-                      ? '正在读取可用证书...'
-                      : items === null
-                        ? '可用证书尚未读取'
-                        : options.length === 0
-                          ? '暂无匹配证书'
-                          : '请选择覆盖当前 SNI 的证书'
-                }
-                value={certificateId}
-                options={selectOptions}
-                disabled={disabled || !verified || !items?.length}
-                onValueChange={(next) =>
-                  onChange({ certificate_source: 'panel', certificate_id: next })
-                }
-              />
-            </div>
-            <RefreshButton
-              label="刷新候选证书"
-              loading={loading}
-              disabled={disabled || loading || !trimmedSni}
-              onClick={() => void loadCandidates()}
-            />
-          </div>
-          {error && (
-            <p
-              id={errorId}
-              role="alert"
-              tabIndex={-1}
-              className="text-(length:--text-xs) text-danger"
-            >
-              {error}
-            </p>
-          )}
-          <p id={hintId} className="text-(length:--text-xs) text-text-secondary">
-            {!trimmedSni
-              ? '填写或选择含 SNI 的协议配置后，将仅列出覆盖该 SNI 且授权到此节点的证书。'
-              : items !== null && options.length === 0
-                ? `当前没有同时覆盖 ${trimmedSni} 且授权给此节点的有效证书，请先在证书管理上传并授权。`
-                : `仅列出覆盖 ${trimmedSni} 且已获准分发至此节点的证书，续期时无需修改预设或服务。`}
+        ) : (
+          <p className="text-(length:--text-xs) text-text-secondary">
+            此节点的证书版本未覆盖协议配置中的域名，请先同步证书。
           </p>
-        </div>
-      )}
+        ))}
     </div>
   );
 }

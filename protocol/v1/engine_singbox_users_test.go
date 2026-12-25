@@ -17,8 +17,8 @@ func TestSingboxSharedServiceCredentials(t *testing.T) {
 		grant EngineSingboxGrantChange
 	}{
 		{"VLESS", EngineService{ServerName: "example.com", TargetHost: "example.com", TargetPort: 443, PrivateKey: strings.Repeat("A", 43), ShortIds: []string{"0102"}}, EngineSingboxGrantChange{Uuid: uuid}},
-		{"Hysteria2", EngineService{Protocol: "hysteria2", CertificateID: "site", ServerName: "example.com"}, EngineSingboxGrantChange{Password: "grant-password"}},
-		{"TUIC", EngineService{Protocol: "tuic", CertificateID: "site", ServerName: "example.com"}, EngineSingboxGrantChange{Uuid: uuid, Password: "grant-password"}},
+		{"Hysteria2", EngineService{Protocol: "hysteria2", ServerName: "example.com"}, EngineSingboxGrantChange{Password: "grant-password"}},
+		{"TUIC", EngineService{Protocol: "tuic", ServerName: "example.com"}, EngineSingboxGrantChange{Uuid: uuid, Password: "grant-password"}},
 		{"SOCKS5", EngineService{Protocol: "socks5"}, EngineSingboxGrantChange{Username: "alice", Password: "grant-password"}},
 		{"HTTP", EngineService{Protocol: "http"}, EngineSingboxGrantChange{Username: "alice", Password: "grant-password"}},
 		{"SS", EngineService{Protocol: "shadowsocks", Method: "aes-128-gcm"}, EngineSingboxGrantChange{Password: "grant-password"}},
@@ -27,6 +27,11 @@ func TestSingboxSharedServiceCredentials(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			svc := tt.svc
+			if IsQUICInbound(svc.Protocol) {
+				version := uint64(1)
+				svc.CertificateID, svc.CertificateSource = "cert_site", "panel"
+				svc.CertificateVersion, svc.CertificateSHA256 = &version, strings.Repeat("a", 64)
+			}
 			svc.ID, svc.Name, svc.ListenHost, svc.ListenPort, svc.Enabled = "service", "Service", "127.0.0.1", 4000, true
 			svc.SharedUsers = true
 			cmd := EngineCommand{Name: "sing-box", Version: EngineMinimumVersion("sing-box"), Revision: 1, RunIntent: "running", SingboxMetering: true, Services: []*EngineService{&svc}}

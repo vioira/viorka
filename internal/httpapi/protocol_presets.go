@@ -148,7 +148,10 @@ func (a *api) registerProtocolPresets(routes routeRegistry) {
 }
 
 func presetProblem(w http.ResponseWriter, err error) {
+	var certErr proxy.CertificateError
 	switch {
+	case errors.As(err, &certErr):
+		certificateProblem(w, certErr)
 	case errors.Is(err, proxy.ErrPresetBlocked):
 		fail(w, 409, "protocol_preset_blocked", "引用服务校验失败，请按预览中的提示修正后重试")
 	case errors.Is(err, proxy.ErrPresetInUse):

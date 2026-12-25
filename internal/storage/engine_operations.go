@@ -443,6 +443,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				}
 				shortIDs = p.Config.ShortIDs
 				v = proxy.ResolvePreset(v, p.Config)
+				if err = proxy.ValidatePresetCertificate(p.Config, v); err != nil {
+					return scheduler.Task{}, err
+				}
 				e.Draft.Services[i] = v
 			}
 			if v.ID == a.RotateServiceID {

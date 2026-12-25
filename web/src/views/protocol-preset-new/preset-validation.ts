@@ -33,7 +33,8 @@ export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): Pres
       security: quic ? 'tls' : '',
       site: '',
       target: '',
-      server_name: quic ? draft.server_name : '',
+      certificate_id: quic ? draft.certificate_id : undefined,
+      server_name: '',
       short_ids: [],
       fingerprint: '',
       certificate: '',
@@ -43,6 +44,8 @@ export function presetConfig(draft: PresetDraft, shortIDs: ShortIDField[]): Pres
   }
   return {
     ...draft,
+    certificate_id: undefined,
+    certificate_domains: undefined,
     method: undefined,
     port: Number(draft.port),
     short_ids: shortIDs.map(({ value }) => value.trim().toLowerCase()).filter(Boolean),
@@ -61,9 +64,9 @@ export function validatePresetDraft(draft: PresetDraft, shortIDs: ShortIDField[]
     return { field: 'port', message: '默认端口须为 1 至 65535 的十进制整数。' };
   if (isPlainProxy(draft.protocol)) return undefined;
   if (isQuicProtocol(draft.protocol))
-    return validDNSHost(draft.server_name)
+    return !draft.certificate_id || /^cert_[A-Za-z0-9_-]{1,59}$/.test(draft.certificate_id)
       ? undefined
-      : { field: 'server_name', message: '请填写节点证书覆盖的域名。' };
+      : { field: 'certificate_id', message: '请选择有效的面板证书。' };
   if (draft.protocol === 'shadowsocks') {
     return shadowsocksMethods.includes(draft.method ?? '')
       ? undefined

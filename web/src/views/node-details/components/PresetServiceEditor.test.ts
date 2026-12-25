@@ -176,32 +176,63 @@ it('requires the matching node capability before referencing TUIC', () => {
     reference_issues: { 'sing-box': '', xray: 'TUIC v5 仅支持 sing-box 引擎' },
   };
   expect(presetIssue(tuic, 'sing-box', { hysteria2_capable: true })).toContain('UDP');
-  expect(presetIssue(tuic, 'sing-box', { tuic_capable: true })).toBe('');
+  expect(presetIssue(tuic, 'sing-box', { tuic_capable: true })).toContain('面板证书');
+  expect(presetIssue(tuic, 'sing-box', { tuic_capable: true, certificate_capable: true })).toBe('');
   expect(presetIssue(tuic, 'xray', { tuic_capable: true })).toContain('sing-box');
 });
 
-it('preserves panel certificate reference when switching between QUIC presets', () => {
-  const next = referenceService(
-    { ...service, certificate_source: 'panel', certificate_id: 'cert_dir_edge' },
-    {
+it.each(['hysteria2', 'tuic'] as const)(
+  'keeps the service SNI for the same certificate in %s',
+  (protocol) => {
+    const chosen: ProtocolPreset = {
       ...preset,
       config: {
         ...preset.config,
-        protocol: 'tuic',
+        protocol,
         transport: 'quic',
         security: 'tls',
-        port: 8443,
         target: '',
-        server_name: 'tuic.edge.example.com',
+        server_name: '',
       },
-    },
-    'node',
-  );
-  expect(next.protocol).toBe('tuic');
-  expect(next.certificate_source).toBe('panel');
-  expect(next.certificate_id).toBe('cert_dir_edge');
-  expect(next.server_name).toBe('tuic.edge.example.com');
-});
+    };
+    const previous: EngineService = {
+      ...service,
+      protocol: 'tuic',
+      certificate_id: 'cert_tokyo',
+      certificate_source: 'panel',
+      server_name: 'jp.example',
+    };
+    const next = referenceService(previous, chosen, 'node', 'sing-box');
+    expect(next).toMatchObject({
+      protocol,
+      certificate_id: 'cert_tokyo',
+      certificate_source: 'panel',
+      server_name: 'jp.example',
+      sni_override: undefined,
+    });
+    const bound = {
+      ...chosen,
+      config: { ...chosen.config, certificate_id: 'cert_edge', certificate_domains: ['*.example'] },
+    };
+    const switched = referenceService(next, bound, 'node', 'sing-box');
+    expect(switched).toMatchObject({
+      protocol,
+      certificate_source: 'panel',
+      certificate_id: 'cert_edge',
+      server_name: '',
+      sni_override: undefined,
+    });
+    const fromReality = referenceService(
+      { ...service, sni_override: 'sni.example' },
+      bound,
+      'node',
+      'sing-box',
+    );
+    expect(fromReality.sni_override).toBeUndefined();
+    expect(fromReality.server_name).toBe('');
+    expect(referenceService(next, preset, 'node').certificate_id).toBeUndefined();
+  },
+);
 
 it.each(['socks5', 'http'] as const)(
   'checks the %s capability and clears incompatible protocol fields',

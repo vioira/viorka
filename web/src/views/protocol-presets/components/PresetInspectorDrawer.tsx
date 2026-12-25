@@ -121,8 +121,12 @@ export default function PresetInspectorDrawer({
                 </div>
                 {config.transport === 'quic' ? (
                   <div className="flex justify-between gap-3 px-3.5 py-2.5">
-                    <dt>证书域名（SNI）</dt>
-                    <dd>{config.server_name}</dd>
+                    <dt className="shrink-0 text-(length:--text-xs) text-text-secondary">
+                      默认域名证书
+                    </dt>
+                    <dd className="text-right text-(length:--text-xs) wrap-anywhere">
+                      {config.certificate_domains?.join('、') || '在服务中选择'}
+                    </dd>
                   </div>
                 ) : config.protocol === 'shadowsocks' || isPlainProxy(config.protocol) ? (
                   <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">

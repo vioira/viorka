@@ -163,7 +163,17 @@ SOCKS5 提供 TCP CONNECT。HTTP 代理支持普通 HTTP 请求，也支持通�
 
 ## Hysteria2 与 TUIC v5
 
-在协议配置中填写默认 UDP 端口及证书域名（SNI）。节点协商 `engine.certificate.v1` 后，可以为服务选择覆盖该 SNI、已获节点授权的面板证书。原有服务也可继续使用本地证书标识。
+在协议配置中填写默认 UDP 端口，可选一张面板证书作为「默认域名证书」。模板不保存 SNI。未绑定默认证书时，各服务从所在节点已获授权的有效面板证书中选择。绑定后，所有引用该模板的服务都使用这张证书，管理员须先向使用它的节点授权。节点须具备对应的 UDP 入站能力和 `engine.certificate.v1` 能力。
+
+服务的「证书域名（SNI）」取自证书的 DNS SAN，保存为服务的 `server_name`。
+
+- 只有一个具体域名时自动填入，只读显示。
+- 证书覆盖 `*.example.com` 时，只填写一级前缀，例如 `osaka`。固定后缀为 `.example.com`，最终域名是 `osaka.example.com`。
+- 覆盖多个域名时先选择其中一项。只有证书另行覆盖 `example.com` 时，才能直接选择这个根域。
+
+绑定证书时，Panel 从证书目标版本读取并保存允许的域名范围。已绑定的配置不能清空证书。更换证书时，新范围须等于或小于原范围，还须覆盖所有引用服务的实际域名，包括草稿和已发布服务。证书续期、目录导入和版本回滚同样受范围约束。换证保留各服务的域名和凭据，需要同步的节点先暂存证书再应用目标。
+
+接口 `GET /api/v1/certificates?status=preset` 返回可供模板选择的有效目标证书。`GET /api/v1/certificates?status=available&node_id=<节点 ID>` 按节点获授权的实际目标版本返回证书，可用 `sni` 进一步筛选。尚未部署的续期版本不会改变候选域名。保存草稿和应用时，Panel 会再次核验证书授权、有效性和域名覆盖范围。
 
 管理员可在「证书管理」上传证书链和私钥，也可配置 `VIORKA_CERTIFICATES_DIR`，按一级子目录导入。手动续期先预览已发布服务的影响范围，再选择保存或部署。相同内容跳过重复轮换。离线节点在重连后核对目标，停止的引擎维持停止。部署结果按服务展示握手指纹和版本；握手失败时，Agent 尝试恢复仍有效且未撤销的旧版本。
 
@@ -171,6 +181,4 @@ SOCKS5 提供 TCP CONNECT。HTTP 代理支持普通 HTTP 请求，也支持通�
 
 目录导入接受证书子目录中的相对链接。使用 Certbot 时将扫描根指定为 `live`，支持指向同名 `../../archive/<lineage>/fullchainN.pem` 和 `privkeyN.pem` 的链接。扫描令牌可用于续期钩子，权限限于触发固定目录扫描，结果详情由管理员在扫描历史中查看。
 
-默认目录为 `/etc/viorka-agent/certificates`，可在 Agent 进程本地通过 `VIORKA_ENGINE_TLS_DIR` 指定其他绝对目录。每个证书标识对应一个子目录，例如 `edge`。将可信证书链保存为 `edge/fullchain.pem`，配对私钥保存为 `edge/privkey.pem`（0600）。目录由管理员管理，禁止组或其他用户写入，证书与私钥使用常规文件。首次配置后重新连接 Agent，使 Panel 取得 UDP 入站能力。签发与续期由节点管理员负责。
-
-NAT 节点登记实际的公网 UDP 映射。连接地址可以是 IP，客户端仍按预设 SNI 验证证书。Hysteria2 由 sing-box 或 Xray 承载，TUIC v5 使用 sing-box。成功应用后有导出权限的用户可获得直连链接。每个服务独立生成密码，TUIC 另带 UUID。公网 UDP 可达性需要从节点外验证。两种协议均可直连，也可通过具备 `engine.relay.udp.v1` 能力的 Realm 入口中转。中转须通过公网 QUIC 探测后才可加入[客户端订阅](SUBSCRIPTIONS.md)。
+NAT 节点登记实际的公网 UDP 映射。公网入口和证书域名独立设置，连接地址可以是 IP。直连链接和订阅使用服务生效的 SNI 验证证书。Hysteria2 由 sing-box 或 Xray 承载，TUIC v5 使用 sing-box。成功应用后有导出权限的用户可获得直连链接。每个服务独立生成密码，TUIC 另带 UUID。公网 UDP 可达性需要从节点外验证。两种协议均可直连，也可通过具备 `engine.relay.udp.v1` 能力的 Realm 入口中转。中转须通过公网 QUIC 探测后才可加入[客户端订阅](SUBSCRIPTIONS.md)。

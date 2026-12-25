@@ -123,9 +123,7 @@ export default function EngineServiceTable({
             {isPlainProxy(service.protocol) || service.protocol === 'shadowsocks'
               ? '加密方式'
               : isQuicProtocol(service.protocol)
-                ? service.certificate_source === 'panel'
-                  ? '面板证书'
-                  : '本地证书'
+                ? '面板证书'
                 : '目标'}
           </dt>
           <dd className="font-mono">

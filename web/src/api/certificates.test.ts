@@ -51,6 +51,13 @@ describe('certificates api client', () => {
       node_id: 'node-hk-01',
       sni: 'hy2.edge.example.com',
     });
+    await listCertificates({ node_id: 'node-hk-01', status: 'available' });
+    expect(seenUrl?.searchParams.get('status')).toBe('available');
+    expect(seenUrl?.searchParams.get('node_id')).toBe('node-hk-01');
+    expect(seenUrl?.searchParams.has('sni')).toBe(false);
+    await listCertificates({ status: 'preset' });
+    expect(seenUrl?.searchParams.get('status')).toBe('preset');
+    expect(seenUrl?.searchParams.has('node_id')).toBe(false);
   });
 
   it('sends CSRF token across all certificate mutation endpoints', async () => {

@@ -13,12 +13,16 @@ import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Select } from '@/components/arc/select/select';
 import { ClientFingerprintSelect } from '@/components/ClientFingerprintSelect';
+import PanelCertificateField, {
+  type usePanelCertificates,
+} from '@/components/proxy/PanelCertificateField';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import type { PresetDraft, ShortIDField } from '../preset-validation';
 
 export default function PresetFields({
   value,
   editing = false,
+  certificates,
   invalidField,
   invalidMessage,
   csrfToken,
@@ -31,6 +35,7 @@ export default function PresetFields({
   invalidField?: string;
   invalidMessage?: string;
   editing?: boolean;
+  certificates: ReturnType<typeof usePanelCertificates>;
   setValue: (value: PresetDraft) => void;
   shortIDs: ShortIDField[];
   setShortIDs: (value: ShortIDField[]) => void;
@@ -72,7 +77,12 @@ export default function PresetFields({
               hideLabel
               value={value.protocol}
               onValueChange={(protocol) =>
-                patch({ protocol: protocol as PresetConfig['protocol'], server_name: '' })
+                patch({
+                  protocol: protocol as PresetConfig['protocol'],
+                  server_name: '',
+                  certificate_id: undefined,
+                  certificate_domains: undefined,
+                })
               }
               options={[
                 { value: 'vless', label: 'VLESS' },
@@ -113,13 +123,12 @@ export default function PresetFields({
       <div className="min-w-0 space-y-5">
         {identity}
         <section className="rounded-(--radius-surface) border border-border bg-surface p-5">
-          <Input
-            {...fieldProps('server_name')}
-            label="证书域名（SNI）"
-            value={value.server_name}
-            placeholder="node.example.com"
-            description="QUIC / TLS，节点证书须覆盖此域名。"
-            onChange={(event) => patch({ server_name: event.target.value })}
+          <PanelCertificateField
+            mode="preset"
+            candidates={certificates}
+            certificateId={value.certificate_id}
+            originalDomains={value.certificate_domains}
+            onChange={(cert) => patch({ certificate_id: cert?.id })}
           />
         </section>
       </div>

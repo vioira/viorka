@@ -75,7 +75,7 @@ func certificateFilters(r *http.Request) (proxy.ListCertificatesParams, error) {
 			}
 			f.Source = value
 		case "status":
-			if value != "" && value != "issue" && value != "expiring" && value != "unreferenced" {
+			if value != "" && value != "issue" && value != "expiring" && value != "unreferenced" && value != "available" && value != "preset" {
 				return f, auth.ErrInvalid
 			}
 			f.Status = value
@@ -97,6 +97,9 @@ func certificateFilters(r *http.Request) (proxy.ListCertificatesParams, error) {
 		default:
 			return f, auth.ErrInvalid
 		}
+	}
+	if f.Status == "available" && f.NodeID == "" || f.Status == "preset" && f.NodeID != "" {
+		return f, auth.ErrInvalid
 	}
 	return f, nil
 }

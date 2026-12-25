@@ -125,25 +125,41 @@ it('saves only Shadowsocks parameters when switching from a configured VLESS dra
 });
 
 it.each(['hysteria2', 'tuic'] as const)(
-  'saves a %s preset with only QUIC and TLS parameters',
+  'saves optional panel certificate ID only for %s',
   (protocol) => {
-    const draft: PresetDraft = { ...base, protocol, server_name: 'edge.example' };
+    const draft: PresetDraft = {
+      ...base,
+      protocol,
+      server_name: 'old.example',
+      certificate_id: 'cert_edge',
+      certificate_domains: ['*.example'],
+    };
     const saved = presetConfig(draft, [{ id: 1, value: 'ab' }]);
     expect(saved).toMatchObject({
       protocol,
       transport: 'quic',
       security: 'tls',
-      server_name: 'edge.example',
+      server_name: '',
       target: '',
       short_ids: [],
       method: undefined,
       certificate: '',
+      certificate_id: 'cert_edge',
     });
+    expect(saved.certificate_domains).toBeUndefined();
     expect(validatePresetDraft(draft, [])).toBeUndefined();
-    expect(validatePresetDraft({ ...draft, server_name: '192.0.2.10' }, [])?.field).toBe(
-      'server_name',
-    );
     expect(presetConfig(presetDraft(saved), [])).toEqual(saved);
+    const optional = { ...draft, certificate_id: undefined };
+    expect(validatePresetDraft(optional, [])).toBeUndefined();
+    expect(presetConfig(optional, []).certificate_id).toBeUndefined();
+    for (const certificate_id of ['edge', '*.example', 'cert_', 'cert_../edge']) {
+      expect(validatePresetDraft({ ...draft, certificate_id }, [])?.field).toBe('certificate_id');
+    }
+    for (const other of ['vless', 'http', 'shadowsocks'] as const) {
+      const switched = presetConfig({ ...draft, protocol: other }, []);
+      expect(switched.certificate_id).toBeUndefined();
+      expect(switched.certificate_domains).toBeUndefined();
+    }
   },
 );
 

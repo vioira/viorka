@@ -48,6 +48,10 @@ func (c PresetConfig) SearchText() string {
 			subtitle = "本节点站点"
 		case c.CDNHost != "":
 			subtitle = "CDN " + c.CDNHost
+		case c.Transport == "quic" && c.CertificateID == "":
+			subtitle = "在服务中选择证书"
+		case c.Transport == "quic":
+			subtitle = "默认证书 " + strings.Join(c.CertificateDomains, "、")
 		case c.ServerName != "":
 			subtitle = "SNI " + c.ServerName
 		default:

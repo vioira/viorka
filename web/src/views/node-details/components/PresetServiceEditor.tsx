@@ -16,7 +16,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import { serviceNameIssue, suggestedServiceName } from '@/components/proxy/service-names';
-import CertificateSelector, { useCertificateCandidates } from './CertificateSelector';
+import CertificateSelector, { useServiceCertificate } from './CertificateSelector';
 import PortPicker from './PortPicker';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 import { useServiceEditorChanges } from './ServiceEditor';
@@ -85,20 +85,26 @@ export function referenceService(
   const split = preset.config.target.lastIndexOf(':');
   const vless = preset.config.protocol === 'vless';
   const quic = isQuicProtocol(preset.config.protocol);
+  const certificateId = quic ? (preset.config.certificate_id ?? service.certificate_id) : undefined;
+  const keepName =
+    quic &&
+    isQuicProtocol(service.protocol) &&
+    !!certificateId &&
+    certificateId === service.certificate_id;
   return {
     ...service,
     preset_id: preset.id,
     shared_users: sharedPresetSupported(engine, preset.config) ? service.shared_users : undefined,
     protocol: preset.config.protocol === 'vless' ? undefined : preset.config.protocol,
-    certificate_source: quic ? service.certificate_source : undefined,
-    certificate_id: quic ? service.certificate_id : undefined,
+    certificate_source: quic ? 'panel' : undefined,
+    certificate_id: certificateId,
     method: preset.config.method,
     port_override: undefined,
     target_override: undefined,
     sni_override: undefined,
     name: suggestedServiceName(nodeName, preset.config.name, nodeCountryCode),
     listen_port: preset.config.port,
-    server_name: preset.config.server_name,
+    server_name: keepName ? service.server_name : quic ? '' : preset.config.server_name,
     target_host: !vless ? '' : preset.config.target.slice(0, split).replace(/^\[|\]$/g, ''),
     target_port: !vless ? 0 : Number(preset.config.target.slice(split + 1)),
   };
@@ -164,19 +170,20 @@ export default function PresetServiceEditor({
   const quic = isQuicProtocol(preset?.config.protocol);
   const plainProxy = isPlainProxy(preset?.config.protocol);
   const certificateCapable = Boolean(capabilities.certificate_capable);
-  const certSource: 'local' | 'panel' =
-    value.certificate_source ??
-    (!certificateCapable || (editing && value.certificate_id) ? 'local' : 'panel');
   const target = value.target_override ?? preset?.config.target ?? '';
-  const serverName = value.sni_override ?? preset?.config.server_name ?? '';
-  const needsPanelCertificate = quic && certSource === 'panel';
-  const candidates = useCertificateCandidates(
+  const boundId = preset?.config.certificate_id;
+  const certificateId = boundId ?? value.certificate_id;
+  const candidates = useServiceCertificate(
     nodeId,
-    serverName,
-    certificateCapable && needsPanelCertificate,
-    value.certificate_id,
+    quic && certificateCapable,
+    certificateId,
+    value.server_name,
+    preset?.config.certificate_domains,
   );
-  const certificateReady = !needsPanelCertificate || candidates.selected;
+  const serverName = quic
+    ? candidates.serverName
+    : (value.sni_override ?? preset?.config.server_name ?? '');
+  const certificateReady = !quic || candidates.ready;
   const [resetKey, setResetKey] = useState(0);
   const supportsShared = preset !== null && sharedPresetSupported(engine, preset.config);
   const mayCreateShared =
@@ -262,27 +269,7 @@ export default function PresetServiceEditor({
               toast({ id: 'engine-service-validation', type: 'error', title: nameIssue });
               return;
             }
-            if (quic) {
-              if (certSource === 'panel') {
-                if (!certificateReady) {
-                  toast({
-                    id: 'engine-service-validation',
-                    type: 'error',
-                    title: '请选择面板证书',
-                    description: '请选择覆盖当前 SNI 且已授权到此节点的证书。',
-                  });
-                  return;
-                }
-              } else if (!/^[A-Za-z0-9_-]{1,64}$/.test(value.certificate_id ?? '')) {
-                toast({
-                  id: 'engine-service-validation',
-                  type: 'error',
-                  title: '请填写节点证书标识',
-                  description: '标识须为 1 至 64 位字母、数字、下划线或连字符。',
-                });
-                return;
-              }
-            }
+            if (!certificateReady) return;
             if (preset.config.protocol === 'vless' && !serverName) {
               toast({
                 id: 'engine-service-validation',
@@ -311,8 +298,9 @@ export default function PresetServiceEditor({
             onSave({
               ...value,
               shared_users: sharedUsers || undefined,
-              certificate_source: quic ? certSource : undefined,
-              certificate_id: quic ? (value.certificate_id ?? '').trim() : undefined,
+              certificate_source: quic ? 'panel' : undefined,
+              certificate_id: quic ? certificateId : undefined,
+              sni_override: quic ? undefined : value.sni_override,
               name,
               listen_host: value.listen_host.trim(),
               server_name: serverName,
@@ -467,13 +455,11 @@ export default function PresetServiceEditor({
               </div>
             </div>
 
-            {preset && (quic || preset.config.protocol === 'shadowsocks') && (
+            {preset?.config.protocol === 'shadowsocks' && (
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border border-border-subtle bg-background px-3.5 py-2.5 text-(length:--text-xs)">
-                <span className="text-text-secondary">
-                  {preset.config.protocol === 'shadowsocks' ? '加密方式' : '证书域名（SNI）'}
-                </span>
+                <span className="text-text-secondary">加密方式</span>
                 <span className="wrap-anywhere font-mono text-foreground">
-                  {preset.config.method || preset.config.server_name}
+                  {preset.config.method}
                 </span>
               </div>
             )}
@@ -515,13 +501,11 @@ export default function PresetServiceEditor({
             <div className="min-w-0 border-t border-border-subtle pt-4">
               <CertificateSelector
                 candidates={candidates}
-                serverName={serverName}
+                bound={!!boundId}
                 certificateCapable={certificateCapable}
-                source={certSource}
-                certificateId={value.certificate_id ?? ''}
                 disabled={!ready}
-                onChange={({ certificate_source, certificate_id }) =>
-                  setValue((old) => ({ ...old, certificate_source, certificate_id }))
+                onChange={(certificate_id, server_name) =>
+                  setValue((old) => ({ ...old, certificate_id, server_name }))
                 }
               />
             </div>

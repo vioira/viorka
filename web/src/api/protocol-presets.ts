@@ -13,6 +13,8 @@ export interface PresetConfig {
   short_ids: string[];
   fingerprint: string;
   certificate: 'letsencrypt' | 'self_signed' | '';
+  certificate_id?: string;
+  certificate_domains?: string[];
   server_name: string;
   cdn_host: string;
   path: string;

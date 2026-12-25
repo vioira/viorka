@@ -1,27 +1,20 @@
 package v1
 
 import (
-	"bytes"
 	"encoding/json"
 	"strings"
 	"testing"
 	"time"
 )
 
-func TestCertificateReferenceCompatibility(t *testing.T) {
+func TestQUICRequiresPanelCertificate(t *testing.T) {
 	service := EngineService{ID: "quic", Name: "quic", Protocol: "hysteria2", ListenHost: "127.0.0.1", ListenPort: 443, ServerName: "edge.example", Password: "test", CertificateID: "local", ShortIds: []string{}}
 	cmd := EngineCommand{Name: "sing-box", Revision: 1, RunIntent: "running", Version: EngineMinimumVersion("sing-box"), Services: []*EngineService{&service}}
-	raw, err := json.Marshal(service)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, field := range []string{"certificate_source", "certificate_version", "certificate_sha256"} {
-		if bytes.Contains(raw, []byte(field)) {
-			t.Fatal("local service emitted", field)
+	for _, source := range []string{"", "local"} {
+		service.CertificateSource = source
+		if cmd.Validate("engine.apply") == nil {
+			t.Fatal("accepted unversioned local certificate")
 		}
-	}
-	if err := cmd.Validate("engine.apply"); err != nil || cmd.UsesPanelCertificate() {
-		t.Fatal("legacy service", err)
 	}
 	version := uint64(7)
 	service.CertificateID, service.CertificateSource, service.CertificateVersion, service.CertificateSHA256 = "cert_edge", "panel", &version, strings.Repeat("a", 64)

@@ -63,6 +63,91 @@ func TestPresetCombinations(t *testing.T) {
 	}
 }
 
+func TestQUICPresetOptionalCertificate(t *testing.T) {
+	for _, protocol := range []string{"hysteria2", "tuic"} {
+		t.Run(protocol, func(t *testing.T) {
+			p := PresetConfig{Name: protocol, Protocol: protocol, Port: 443, Transport: "quic", Security: "tls"}
+			if !PresetReferenceable(p) || PresetReferenceIssue("sing-box", p) != "" ||
+				(PresetReferenceIssue("xray", p) == "") != (protocol == "hysteria2") {
+				t.Fatal("wrong compatibility without a default certificate")
+			}
+			s := Service{ID: "quic", Name: "QUIC", PresetID: "p", ListenHost: "::", CertificateSource: "panel", CertificateID: "cert_edge", ServerName: "node.example"}
+			valid := func(s Service) bool {
+				return ValidateDraft("sing-box", Draft{Services: []Service{ResolvePreset(s, p)}}) == nil
+			}
+			if !valid(s) {
+				t.Fatal("valid service certificate rejected")
+			}
+			for _, invalid := range []string{"", "*.example", "123.1", "127.0.0.1", "::1", "node.example:443", "https://example.com", " "} {
+				bad := s
+				bad.ServerName = invalid
+				if valid(bad) {
+					t.Fatalf("accepted SNI %q", invalid)
+				}
+			}
+			for _, change := range []func(*Service){
+				func(s *Service) { s.CertificateSource = "local" },
+				func(s *Service) { s.CertificateSource = "" },
+				func(s *Service) { s.CertificateID = "edge" },
+				func(s *Service) { s.SNIOverride = &s.ServerName },
+			} {
+				bad := s
+				change(&bad)
+				if valid(bad) {
+					t.Fatalf("invalid service accepted: %+v", bad)
+				}
+			}
+			for _, change := range []func(*PresetConfig){
+				func(p *PresetConfig) { p.ServerName = s.ServerName },
+				func(p *PresetConfig) { p.CertificateID = "edge" },
+			} {
+				bad := p
+				change(&bad)
+				if ValidatePreset(bad) == nil {
+					t.Fatal("invalid template accepted", bad)
+				}
+			}
+			p.CertificateID = "cert_bound"
+			p.CertificateDomains = []string{"*.example"}
+			if !PresetReferenceable(p) || ValidatePresetCertificate(p, s) != CertPresetBinding {
+				t.Fatal("certificate binding not enforced")
+			}
+			resolved := ResolvePreset(s, p)
+			if resolved.ServerName != s.ServerName || resolved.CertificateID != p.CertificateID || ValidatePresetCertificate(p, resolved) != nil {
+				t.Fatal("lost concrete SNI or binding")
+			}
+			resolved.ServerName = "deep.node.example"
+			if ValidatePresetCertificate(p, resolved) != CertSNIMismatch {
+				t.Fatal("accepted a multi-level prefix")
+			}
+		})
+	}
+}
+
+func TestQUICCertificateDomains(t *testing.T) {
+	allowed := CertificateDNSNames([]string{"EXAMPLE.COM", "*.Example.com", "example.com", "10.0.0.1", "*.*.example.com", "bad_.example.com", "::1", "127.0.1"})
+	if len(allowed) != 2 || allowed[0] != "*.example.com" || allowed[1] != "example.com" {
+		t.Fatal(allowed)
+	}
+	for _, tc := range []struct {
+		names, scope []string
+		ok           bool
+	}{
+		{allowed, allowed, true},
+		{[]string{"edge.example.com", "example.com"}, allowed, true},
+		{[]string{"*.example.com"}, allowed[1:], false},
+		{[]string{"example.com"}, allowed[:1], false},
+		{[]string{"edge.example.com", "elsewhere.org"}, allowed, false},
+		{[]string{"a.b.example.com"}, allowed, false},
+		{[]string{"*.a.example.com"}, allowed, false},
+		{nil, allowed, false},
+	} {
+		if CertificateDomainsWithin(tc.names, tc.scope) != tc.ok {
+			t.Fatalf("wrong containment for %+v", tc)
+		}
+	}
+}
+
 func TestPlainProxyPresetsAndDrafts(t *testing.T) {
 	for _, protocol := range []string{"socks5", "http"} {
 		t.Run(protocol, func(t *testing.T) {

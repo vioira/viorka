@@ -36,14 +36,14 @@ const MaxServices = 32
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
 	SharedUsers       bool    `json:"shared_users,omitempty"`
-	CertificateSource string  `json:"certificate_source,omitempty" enum:"local,panel"`
+	CertificateSource string  `json:"certificate_source,omitempty" enum:"panel"`
 	CertificateID     string  `json:"certificate_id,omitempty"`
 	Protocol          string  `json:"protocol,omitempty"`
 	Method            string  `json:"method,omitempty"`
 	PresetID          string  `json:"preset_id,omitempty"`
 	PortOverride      *int    `json:"port_override,omitempty"`
 	TargetOverride    *string `json:"target_override,omitempty"`
-	SNIOverride       *string `json:"sni_override,omitempty"`
+	SNIOverride       *string `json:"sni_override,omitempty" doc:"VLESS service SNI override. Hysteria2 and TUIC use server_name directly."`
 	ID                string  `json:"id"`
 	Name              string  `json:"name"`
 	Enabled           bool    `json:"enabled"`
@@ -52,7 +52,7 @@ type Service struct {
 	ListenPort        int     `json:"listen_port"`
 	TargetHost        string  `json:"target_host"`
 	TargetPort        int     `json:"target_port"`
-	ServerName        string  `json:"server_name"`
+	ServerName        string  `json:"server_name" doc:"For Hysteria2 and TUIC, a concrete DNS name covered by the selected panel certificate."`
 	PublicHost        string  `json:"public_host"`
 	PublicPort        int     `json:"public_port"`
 }
@@ -236,11 +236,11 @@ func ValidateDraft(engine string, d Draft) error {
 		if err != nil || addr.Zone() != "" || addr.Is4In6() || addr.IsMulticast() || s.ListenPort < 1 || s.ListenPort > 65535 {
 			return ErrInvalid
 		}
-		if s.CertificateSource != "" && s.CertificateSource != "local" && s.CertificateSource != "panel" || !v1.IsQUICInbound(s.Protocol) && (s.CertificateID != "" || s.CertificateSource != "") {
+		if !v1.IsQUICInbound(s.Protocol) && (s.CertificateID != "" || s.CertificateSource != "") {
 			return ErrInvalid
 		}
 		if v1.IsQUICInbound(s.Protocol) {
-			if engine == "realm" || s.Protocol == "tuic" && engine != "sing-box" || !ValidID(s.CertificateID) || !validEndpointHost(s.ServerName) || net.ParseIP(s.ServerName) != nil || s.Method != "" || s.TargetHost != "" || s.TargetPort != 0 {
+			if engine == "realm" || s.Protocol == "tuic" && engine != "sing-box" || s.CertificateSource != "panel" || !v1.ValidCertificateID(s.CertificateID) || s.SNIOverride != nil || !validEndpointHost(s.ServerName) || net.ParseIP(s.ServerName) != nil || s.Method != "" || s.TargetHost != "" || s.TargetPort != 0 {
 				return ErrInvalid
 			}
 		} else if s.Protocol == "shadowsocks" || v1.IsPlainProxyInbound(s.Protocol) {

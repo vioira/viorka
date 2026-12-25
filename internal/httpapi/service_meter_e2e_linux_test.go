@@ -93,6 +93,7 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 	}
 	port := freeSingboxE2EPort(t)
 	service := proxy.Service{ID: "dedicated", Name: "Dedicated", Protocol: "socks5", Enabled: true, ListenHost: "127.0.0.1", ListenPort: port, PublicHost: "127.0.0.1", PublicPort: port}
+	var material proxy.CertificateMaterial
 	protocol := os.Getenv("VIORKA_TEST_QUOTA_PROTOCOL")
 	if os.Getenv("VIORKA_TEST_REALITY") == "1" || protocol == "vless" {
 		target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) }))
@@ -117,8 +118,8 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		case "shadowsocks":
 			service.Protocol, service.Method = "shadowsocks", "aes-128-gcm"
 		case "tuic", "hysteria2":
-			setupQuotaTLS(t)
-			service.Protocol, service.CertificateID, service.CertificateSource, service.ServerName = protocol, "fixture", "local", quotaSNI
+			material = setupQuotaTLS(t)
+			service.Protocol, service.CertificateSource, service.ServerName = protocol, "panel", quotaSNI
 		default:
 			t.Fatal("invalid quota test protocol")
 		}
@@ -160,6 +161,14 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 		return e
 	}
 	if protocol != "" {
+		if v1.IsQUICInbound(protocol) {
+			await("certificate capability", func() bool { return engine().CertificateCapable })
+			cert, err := f.store.CreateCertificate(ctx, "user", "quota", []string{enrollment.ID}, material)
+			if err != nil {
+				t.Fatal(err)
+			}
+			service.CertificateID = cert.Certificate.ID
+		}
 		runQuotaTransport(t, ctx, f, binary, id, enrollment.ID, protocol, service, engine, await)
 		return
 	}

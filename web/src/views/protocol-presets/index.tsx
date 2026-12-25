@@ -7,6 +7,7 @@ import {
   deleteProtocolPreset,
   isPlainProxy,
   listProtocolPresets,
+  type PresetConfig,
   type ProtocolPreset,
   protocolLabel,
   transportLabel,
@@ -32,6 +33,31 @@ import { useUrlPage } from '@/hooks/use-url-page';
 import PresetInspectorDrawer from './components/PresetInspectorDrawer';
 
 type CompatibilityFilter = 'all' | 'referenceable' | 'archived';
+
+function presetSubtitle(
+  config: Pick<
+    PresetConfig,
+    | 'protocol'
+    | 'method'
+    | 'transport'
+    | 'server_name'
+    | 'certificate_domains'
+    | 'security'
+    | 'site'
+    | 'target'
+    | 'cdn_host'
+  >,
+) {
+  if (isPlainProxy(config.protocol)) return '明文代理';
+  if (config.protocol === 'shadowsocks') return `加密方式 ${config.method}`;
+  if (config.transport === 'quic')
+    return config.certificate_domains?.length
+      ? `默认证书 ${config.certificate_domains.join('、')}`
+      : '在服务中选择证书';
+  if (config.security === 'reality')
+    return config.site === 'external' ? `握手目标 ${config.target || '未填写'}` : '本节点站点';
+  return config.cdn_host ? `CDN ${config.cdn_host}` : `SNI ${config.server_name || '跟随节点'}`;
+}
 
 export default function ProtocolPresetsPage() {
   const session = useOutletContext<Session>();
@@ -97,30 +123,19 @@ export default function ProtocolPresetsPage() {
     () =>
       (items ?? []).map((preset, index) => {
         const c = preset.config;
-        const subtitle = isPlainProxy(c.protocol)
-          ? '明文代理'
-          : c.protocol === 'shadowsocks'
-            ? `加密方式 ${c.method}`
-            : c.security === 'reality'
-              ? c.site === 'external'
-                ? `握手目标 ${c.target || '未填写'}`
-                : '本节点站点'
-              : c.cdn_host
-                ? `CDN ${c.cdn_host}`
-                : `SNI ${c.server_name || '跟随节点'}`;
         return {
           id: preset.id,
           detail: current?.items[index],
           preset,
           name: c.name,
-          subtitle,
+          subtitle: presetSubtitle(c),
           port: c.port,
           transport: transportLabel(c),
           security: c.security.toUpperCase(),
           fingerprint: c.fingerprint,
           extraMeta:
             c.transport === 'quic'
-              ? '节点证书'
+              ? '面板证书'
               : c.protocol !== 'vless'
                 ? ''
                 : c.security === 'reality'

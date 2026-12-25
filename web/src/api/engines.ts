@@ -6,7 +6,7 @@ import type { LandingRole } from './relays';
 export interface EngineService {
   shared_users?: boolean;
   protocol?: 'socks5' | 'http' | 'shadowsocks' | 'hysteria2' | 'tuic' | 'udp';
-  certificate_source?: 'local' | 'panel';
+  certificate_source?: 'panel';
   certificate_id?: string;
   method?: string;
   preset_id?: string;

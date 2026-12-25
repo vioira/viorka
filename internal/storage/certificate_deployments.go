@@ -92,11 +92,18 @@ func bindPanelCertificate(ctx context.Context, tx *sql.Tx, e proxy.Engine, svc p
 	if err != nil {
 		return err
 	}
-	wire.CertificateSource = "panel"
+	pinPanelCertificate(wire, svc.CertificateID, version, fingerprint)
+	return reservePanelCertificate(ctx, tx, e.NodeID, wire)
+}
+
+func pinPanelCertificate(wire *v1.EngineService, id string, version int64, fingerprint string) {
 	pinned := uint64(version)
-	wire.CertificateVersion = &pinned
-	wire.CertificateSHA256 = fingerprint
-	_, err = tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at) VALUES(?,?,?,'pending',?) ON CONFLICT(certificate_id,node_id) DO NOTHING`, svc.CertificateID, e.NodeID, version, now())
+	wire.CertificateID, wire.CertificateSource = id, "panel"
+	wire.CertificateVersion, wire.CertificateSHA256 = &pinned, fingerprint
+}
+
+func reservePanelCertificate(ctx context.Context, tx *sql.Tx, node string, wire *v1.EngineService) error {
+	_, err := tx.ExecContext(ctx, `INSERT INTO certificate_deployments(certificate_id,node_id,desired_version,state,updated_at) VALUES(?,?,?,'pending',?) ON CONFLICT(certificate_id,node_id) DO NOTHING`, wire.CertificateID, node, *wire.CertificateVersion, now())
 	return err
 }
 
@@ -164,6 +171,9 @@ func (s *Store) deployCertificateVersion(ctx context.Context, tx *sql.Tx, id str
 	out := proxy.DeployCertificateResponse{CertificateID: id}
 	version, _, leaf, err := certificateVersionFor(ctx, tx, id, version)
 	if err != nil {
+		return out, nil, err
+	}
+	if err = checkPresetCertificateDomains(ctx, tx, id, leaf.DNSNames); err != nil {
 		return out, nil, err
 	}
 	out.TargetVersion = version

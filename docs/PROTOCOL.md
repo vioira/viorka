@@ -98,9 +98,9 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 
 只有 sing-box 和 Xray 的 `engine.apply` 任务可携带 `outbound_ip_mode`，取值为 `ipv4_only` 或 `dual_stack`，缺省为双栈。Panel 仅在协商后下发 `ipv4_only`，双栈命令省略该字段以兼容旧 Agent。草稿保存接口在省略此字段时保留已有模式，显式传 `dual_stack` 可移除 IPv4 限制。完整能力集可能超过旧 Panel 的 40 项上限，须先升级 Panel。
 
-QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v1`。服务携带 `certificate_id`、SNI 和独立密码，TUIC v5 另带 UUID。本地证书按该标识读取节点预置的证书和私钥。
+QUIC 入站分别协商 `engine.inbound.hysteria2.v1` 和 `engine.inbound.tuic.v1`。两种入站都要求 `engine.certificate.v1`。服务携带面板证书的 `certificate_id`、实际 SNI 和独立密码，TUIC v5 另带 UUID。
 
-集中证书协议定义了能力 `engine.certificate.v1`、任务 `certificate.sync` 和 `certificate.inspect`。面板证书引用使用 `certificate_source=panel`、`certificate_version` 和叶子证书 DER 的 `certificate_sha256`。旧本地证书的下发省略这三个字段。Agent 宣告能力且 Panel 在 hello_ack 确认 `certificate_management` 后，才接受版本化证书任务。Panel 只向获授权的节点发送证书材料。同步按节点合并，并逐个校验运行中服务的本地 QUIC 握手。超时和快照恢复首先派发只读核对任务。
+集中证书协议定义了能力 `engine.certificate.v1`、任务 `certificate.sync` 和 `certificate.inspect`。面板证书引用必须携带 `certificate_source=panel`、`certificate_version` 和叶子证书 DER 的 `certificate_sha256`。缺少任一字段或使用其他证书来源的 QUIC 服务均无法通过校验。Agent 宣告能力且 Panel 在 hello_ack 确认 `certificate_management` 后，才接受版本化证书任务。Panel 只向获授权的节点发送证书材料。同步按节点合并，并逐个校验运行中服务的本地 QUIC 握手。超时和快照恢复首先派发只读核对任务。
 
 SOCKS5 与 HTTP 明文代理分别使用 `engine.inbound.socks5.v1` 和 `engine.inbound.http.v1`。sing-box 和 Xray 的服务命令使用 `protocol=socks5` 或 `protocol=http`，携带服务独立的 `username` 和 `password`，监听 TCP 端口。仅向已协商对应能力的 Agent 下发。
 
