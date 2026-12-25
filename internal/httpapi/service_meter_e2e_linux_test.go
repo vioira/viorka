@@ -284,6 +284,7 @@ func TestDedicatedServiceMeterDocker(t *testing.T) {
 	if err != nil || detail.SubscriptionQuota.UsedBytes < 1024 || connect() {
 		t.Fatal("traffic did not enforce quota")
 	}
+	assertMeterHistory(t, db, member.Member.ID, "subscription", false)
 	if _, ok := singboxE2ESubscription(t, f, member.FormatURLs[subscription.Generic]); ok {
 		t.Fatal("exhausted subscription exported")
 	}

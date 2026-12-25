@@ -128,6 +128,9 @@ func (s *Store) DeleteDisabledMember(ctx context.Context, actor, id string, vers
 	if _, err = tx.ExecContext(ctx, `DELETE FROM member_tag_bindings WHERE user_id=?`, id); err != nil {
 		return err
 	}
+	if _, err = tx.ExecContext(ctx, `DELETE FROM member_traffic_hourly WHERE user_id=?`, id); err != nil {
+		return err
+	}
 	if err = s.syncMemberGrants(ctx, tx); err != nil {
 		return err
 	}

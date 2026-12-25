@@ -195,7 +195,8 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 	var delta int64
 	// First observations, assignment changes and intervals straddling a
 	// reset have no attributable baseline. New netfilter epochs start at zero.
-	if chargeable && prevUser == user && prevAssignment == assigned && prevSample >= start && when >= start {
+	billable := chargeable && prevUser == user && prevAssignment == assigned && prevSample >= start && when >= start
+	if billable {
 		if item.CounterEpoch != prevEpoch {
 			delta = total
 		} else if total >= prevTotal {
@@ -205,13 +206,24 @@ func recordQuotaCounter(ctx context.Context, tx *sql.Tx, node string, item *v1.T
 			return false, nil
 		}
 	}
-	if period < start || delta > 0 {
-		if period < start {
-			used = 0
-			period = start
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=CASE WHEN period_start<? THEN 0 ELSE upload_bytes END,used_bytes=?,period_start=? WHERE user_id=? AND kind=?`, start, used+min(delta, math.MaxInt64-used), period, user, kind)
+	reset := period < start
+	if reset {
+		used, period = 0, start
+	}
+	charged := min(delta, math.MaxInt64-used)
+	if reset || delta > 0 {
+		_, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=CASE WHEN period_start<? THEN 0 ELSE upload_bytes END,used_bytes=?,period_start=? WHERE user_id=? AND kind=?`, start, used+charged, period, user, kind)
 		if err != nil {
+			return false, err
+		}
+	}
+	if billable && (delta == 0 || charged > 0) {
+		source := continuousCounter
+		if item.CounterEpoch != prevEpoch {
+			source = newCounterEpoch
+		}
+		charge := trafficBytes{undirected: charged}
+		if err := recordMemberTrafficTx(ctx, tx, user, kind, prevSample, sampled, clock, source, charge); err != nil {
 			return false, err
 		}
 	}
@@ -293,6 +305,7 @@ func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.Tel
 		used = 0
 	}
 	previousUsed := used
+	unchanged := deltaUp == 0 && deltaDown == 0
 	if prevSample >= start {
 		deltaUp = min(deltaUp, math.MaxInt64-used)
 		used += deltaUp
@@ -302,6 +315,16 @@ func recordGrantUsage(ctx context.Context, tx *sql.Tx, node string, item *v1.Tel
 	}
 	if _, err = tx.ExecContext(ctx, `UPDATE user_quotas SET upload_bytes=(CASE WHEN period_start<? THEN 0 ELSE upload_bytes END)+?,used_bytes=?,period_start=? WHERE user_id=? AND kind='subscription'`, start, deltaUp, used, start, user); err != nil {
 		return false, err
+	}
+	if prevSample >= start && (unchanged || used > previousUsed) {
+		source := continuousCounter
+		if item.Generation != prevEpoch {
+			source = newCounterEpoch
+		}
+		charge := trafficBytes{upload: deltaUp, download: used - previousUsed - deltaUp}
+		if err := recordMemberTrafficTx(ctx, tx, user, "subscription", prevSample, sampled, clock, source, charge); err != nil {
+			return false, err
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO shared_grant_quota_cursors(grant_id,user_id,version,generation,uplink,downlink,sampled_at)
 	VALUES(?,?,?,?,?,?,?) ON CONFLICT(grant_id,version,generation) DO UPDATE SET uplink=excluded.uplink,downlink=excluded.downlink,sampled_at=excluded.sampled_at`,

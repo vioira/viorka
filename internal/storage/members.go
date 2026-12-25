@@ -53,21 +53,29 @@ func (s *Store) MemberPortal(ctx context.Context, token string) (auth.MemberPort
 		return out, err
 	}
 	defer tx.Rollback()
-	var id string
-	err = tx.QueryRowContext(ctx, `SELECT u.id,u.username FROM subscriptions s JOIN users u ON u.id=s.user_id
-		WHERE s.token_hash=? AND u.role='member' AND u.disabled=0`, auth.Hash(token)).Scan(&id, &out.Username)
-	if errors.Is(err, sql.ErrNoRows) {
-		return out, subscription.ErrNotFound
-	}
+	id, username, err := portalMemberTx(ctx, tx, token)
 	if err != nil {
 		return out, err
 	}
+	out.Username = username
 	out.ServerTime = time.Now().UTC().Format(time.RFC3339)
 	out.MemberAllocation, err = s.memberAllocationTx(ctx, tx, id, token)
 	if err != nil {
 		return out, err
 	}
 	return out, tx.Commit()
+}
+
+// Resolve a live portal link in the same snapshot as the data it authorizes.
+// Quota exhaustion and expiration affect forwarding, not portal access.
+func portalMemberTx(ctx context.Context, tx *sql.Tx, token string) (string, string, error) {
+	var id, username string
+	err := tx.QueryRowContext(ctx, `SELECT u.id,u.username FROM subscriptions s JOIN users u ON u.id=s.user_id
+		WHERE s.token_hash=? AND u.role='member' AND u.disabled=0 AND u.deleted_at=''`, auth.Hash(token)).Scan(&id, &username)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", subscription.ErrNotFound
+	}
+	return id, username, err
 }
 
 func applyMemberQuotaPeriod(quota *auth.MemberQuota, start string, t time.Time) {

@@ -29,6 +29,7 @@ type subscriptionRepository interface {
 	FetchSubscription(context.Context, string, string, string, ...map[string]string) (subscription.Rendered, error)
 	PortalGrantLink(context.Context, string, string, string, string) (string, error)
 	MemberPortal(context.Context, string) (auth.MemberPortal, error)
+	PortalTraffic(context.Context, string, subscription.MemberTrafficQuery) (subscription.MemberTraffic, error)
 	SubscriptionRecoveries(context.Context, string, int, int) ([]subscription.RestoreStatus, int, error)
 	SubscriptionRecovery(context.Context, string, string) (subscription.RestoreStatus, error)
 	AdoptSubscriptionRecovery(context.Context, string, string, string, bool) error
@@ -416,6 +417,19 @@ func (a *api) registerSubscriptions(routes routeRegistry) {
 			return
 		}
 		writeJSON(w, 200, GrantLinkResponse{URL: link})
+	})
+	routes.handle("GET /api/v1/subscription-links/{token}/portal/traffic", "getPortalTraffic", "", 200, nil, subscription.MemberTraffic{}, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "private, no-store")
+		repo, ok := repository(w)
+		if !ok || !a.allowSubscription(w, r, repo) {
+			return
+		}
+		var out subscription.MemberTraffic
+		q, err := memberTrafficQuery(r)
+		if err == nil {
+			out, err = repo.PortalTraffic(r.Context(), r.PathValue("token"), q)
+		}
+		a.writeMemberTraffic(w, r, out, err)
 	})
 	routes.handle("GET /api/v1/subscription-links/{token}/portal", "getMemberPortal", "", 200, nil, auth.MemberPortal{}, func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "private, no-store")

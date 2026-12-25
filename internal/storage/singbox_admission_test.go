@@ -105,6 +105,7 @@ func TestSingboxAdmissionAccounting(t *testing.T) {
 	if err != nil || detail.SubscriptionQuota.UsedBytes != 261 {
 		t.Fatalf("bad release boundary %d %v", detail.SubscriptionQuota.UsedBytes, err)
 	}
+	assertTrafficBytes(t, s, created.Member.ID, "subscription", trafficBytes{undirected: 261}, 0)
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); err != nil {
 		t.Fatal(err)
 	}
@@ -228,6 +229,7 @@ func TestSingboxAdmissionSharedLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	used(10039)
+	assertTrafficBytes(t, s, "viewer", "subscription", trafficBytes{upload: 6323, download: 3716}, 0)
 }
 
 func TestSingboxAdmissionFreshness(t *testing.T) {

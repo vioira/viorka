@@ -1,6 +1,7 @@
 import { AlertTriangle, RefreshCw } from 'lucide-react';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { useLocation } from 'react-router';
+import { getPortalTraffic, type ReadMemberTraffic } from '@/api/member-traffic';
 import type { MemberPortal } from '@/api/members';
 import { subscriptionFormats } from '@/api/subscriptions';
 import AppearanceSwitch from '@/components/AppearanceSwitch';
@@ -108,7 +109,11 @@ export default function MemberPage() {
 }
 
 function MemberPortalView({ token }: { token?: string }) {
-  const { data, invalidLink, failed, loading, refresh } = useMemberPortal(token);
+  const { data, invalidLink, failed, loading, refresh, invalidate } = useMemberPortal(token);
+  const readTraffic = useCallback<ReadMemberTraffic>(
+    (query, signal) => getPortalTraffic(token ?? '', query, signal),
+    [token],
+  );
   const [storedFormat, setStoredFormat] = useState<PortalFormatKey | null>(() =>
     readStoredMemberFormat(),
   );
@@ -286,7 +291,7 @@ function MemberPortalView({ token }: { token?: string }) {
               recommendedFormat={recommendedFormat}
               onSelectFormat={handleSelectFormat}
             />
-            <QuotaCockpitCard data={data} />
+            <QuotaCockpitCard data={data} readTraffic={readTraffic} onAccessLost={invalidate} />
           </div>
 
           <ServiceDirectoryCard

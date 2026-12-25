@@ -83,6 +83,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0037_public_daily_traffic.up.sql` | 公开页每日流量查询范围，已有发布和新库默认关闭。只允许 0、7、30、90、180、366 | `status_publication.daily_traffic_days` |
 | `0038_subscription_node_cleanup.up.sql` | 清除已删除节点遗留的服务关联，递增受影响的订阅版本并更新修改时间 | `subscriptions`、`subscription_service_links` |
 | `0039_relay_probe_tasks.up.sql` | 记录中转探测来源，建立默认可见任务的分页索引 | `tasks` |
+| `0040_member_traffic_hourly.up.sql` | 订阅用户流量启用时间和按额度划分的小时账本 | `member_traffic_coverage`、`member_traffic_hourly` |
 
 中转探测的 `tasks.relay_probe_source` 由 Panel 在创建任务的事务中写入，值为 `manual` 或 `auto`。升级时按 `relay_probe_tasks` 关联历史记录。请求键符合旧调度器的 64 位小写十六进制格式、请求者为发布人、距发布和上次探测均已满 30 分钟时标为 `legacy_auto`。其余历史探测标为 `legacy`，普通任务留空。历史推断仅影响默认列表展示，完整回执和任务状态保持不变。
 
@@ -99,6 +100,15 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 - Xray 的 `shared_grant_quota_cursors` 按授权、意图版本和计数代次记录上下行累计值、用户及采样时间。游标和账户用量同时提交。`quota_subscription_services` 视图仅包含采用端口计量的独享服务，避免对同一共享流量重复扣量。
 - sing-box 的 `singbox_user_jobs` 保存加密批次及核对游标。`singbox_grant_meters` 保存各凭据的计数代次、累计值、已计费增量及尾量结算状态。代次丢失会记录缺测，尾量和额度在同一事务提交。`singbox_meter_collection` 维护尾量轮询时间。
 - `singbox_admission` 每个引擎保存一份单调递增的加密策略、基准修订和最后确认的序号。`singbox_admission_blocks` 在回执前同时保留请求和已确认的限制，旧回执不得覆盖新任务。`held_at_retirement` 保留共享身份退出时的暂停状态，避免迟到尾量重复收费。快照恢复清除节点能力并要求只读核对。
+
+### 成员小时流量
+
+- `member_traffic_coverage` 只有 `id=1` 一行，保存迁移启用时间 `enabled_at_ms`（Unix 毫秒），随业务快照恢复。首次建基线、重新分配或账期重建基线不会写入历史。跨启用时刻的首笔已确认增量按补记处理。
+- `member_traffic_hourly` 的主键为 `(user_id, kind, hour_start)`。`kind` 只允许 `subscription` 和 `relay`，`hour_start` 为 UTC 整点的 Unix 秒。已知上传、下载、未区分方向为非负整数，三者之和为已记录流量。估算与补记是合计中互斥的部分。`has_estimate` 能保留跨整点分摊舍入到 0 B 的标记。`has_observation` 区分缺报和有效零值，`has_gap` 记录已知缺口。`preceding_gap_hours` 在缺口末端保存向前覆盖的小时数，其他来源迟到时仍能识别部分记录，无需为整段断联逐小时建行。
+- 独享服务与 Realm 入口、Xray 共享授权、sing-box 活动计量及退役尾量在通过原有校验后，按账期归零和整数上限截断后的实际增量写入。额度、小时记录、游标或尾量回执同事务提交。相同小时使用原子 UPSERT 累加，重复空闲读数无需持续改写。限额和新鲜度判断继续读取 `user_quotas` 及原有计量游标。
+- 查询在同一主库只读事务中复核权限、确定成员和日历边界。单类按主键范围读取最多 744 行，按 UTC 或固定 UTC+8 分组，用大整数汇总。读路径始终限定最近 2,160 小时（含当前小时）。保留任务按 `member_traffic_expiry` 时间索引每轮最多清理 1,000 行，时钟回退时跳过清理。
+- 两张表均属于业务数据，排除节点监控历史的备份也保留。永久删除成员和恢复前合并已删除成员清单时显式清理对应记录，迟到的计量结算不会重建已删除成员的历史。凭据和个人链接轮换不改变历史归属。
+- [备份](DEPLOYMENT.md#备份s3-副本与重启恢复)在压缩前检查 256 MiB 的单快照上限。测试库含 200 名成员，成员 ID 为 64 个字符，两类额度均连续记录 2,160 小时。SQLite 和 PostgreSQL 导出的明文快照均因这 864,000 行记录及索引增加约 189 MiB。实际大小取决于有读数的小时数、计数值和索引占用，还需为其他业务数据和监控记录预留空间。
 
 ## 线路探测设置与下发
 

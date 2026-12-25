@@ -169,6 +169,9 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if err := validateSnapshotCleanup(ctx, db); err != nil {
 		return err
 	}
+	if err := validateMemberTrafficSnapshot(ctx, db); err != nil {
+		return err
+	}
 	var validTurnstile bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM turnstile_settings WHERE id=1 AND revision>=1
 		AND enabled IN (0,1) AND login_enabled IN (0,1) AND length(site_key)<=256
@@ -349,6 +352,41 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	}
 	return nil
 }
+
+func validateMemberTrafficSnapshot(ctx context.Context, db *sql.DB) error {
+	var ok bool
+	err := db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM pragma_table_list WHERE name IN ('member_traffic_coverage','member_traffic_hourly') AND type='table' AND strict=1)=2
+		AND (SELECT count(*) FROM member_traffic_coverage)=1
+		AND EXISTS(SELECT 1 FROM member_traffic_coverage WHERE id=1 AND enabled_at_ms>0 AND datetime(enabled_at_ms/1000,'unixepoch') IS NOT NULL)
+		AND EXISTS(SELECT 1 FROM pragma_table_info('member_traffic_coverage') WHERE name='id' AND type='INTEGER' AND pk=1)
+		AND EXISTS(SELECT 1 FROM pragma_table_info('member_traffic_coverage') WHERE name='enabled_at_ms' AND type='INTEGER' AND "notnull"=1)
+		AND (SELECT count(*) FROM pragma_table_info('member_traffic_hourly')
+			WHERE "notnull"=1 AND type=CASE WHEN name IN ('user_id','kind') THEN 'TEXT' ELSE 'INTEGER' END)=13
+		AND (SELECT group_concat(name,',' ORDER BY pk) FROM pragma_table_info('member_traffic_hourly') WHERE pk>0)='user_id,kind,hour_start'
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('member_traffic_hourly')
+			WHERE "from"='user_id' AND "table"='users' AND "to"='id' AND on_delete='CASCADE')
+		AND EXISTS(SELECT 1 FROM pragma_index_list('member_traffic_hourly') WHERE name='member_traffic_expiry' AND partial=0)
+		AND (SELECT group_concat(name) FROM pragma_index_info('member_traffic_expiry'))='hour_start'
+		AND NOT EXISTS(SELECT 1 FROM member_traffic_hourly h LEFT JOIN users u ON u.id=h.user_id
+			WHERE u.id IS NULL OR u.role!='member' OR u.deleted_at!='' OR h.kind NOT IN ('subscription','relay')
+			OR hour_start<0 OR hour_start%3600!=0 OR last_recorded_at<hour_start
+			OR min(upload_bytes,download_bytes,undirected_bytes,estimated_bytes,delayed_bytes)<0
+			OR upload_bytes>9223372036854775807-download_bytes-undirected_bytes
+			OR estimated_bytes>upload_bytes+download_bytes+undirected_bytes-delayed_bytes
+			OR preceding_gap_hours NOT BETWEEN 0 AND hour_start/3600 OR (preceding_gap_hours>0 AND has_gap=0)
+			OR has_observation NOT IN (0,1) OR has_estimate NOT IN (0,1) OR has_gap NOT IN (0,1)
+			OR (has_observation=0 AND (has_gap=0 OR has_estimate=1 OR upload_bytes+download_bytes+undirected_bytes!=0))
+			OR (estimated_bytes>0 AND has_estimate=0) OR (delayed_bytes>0 AND has_gap=0))`).Scan(&ok)
+	if err != nil {
+		return fmt.Errorf("validate member traffic: %w", err)
+	}
+	if !ok {
+		return errors.New("invalid member traffic in snapshot")
+	}
+	return nil
+}
+
 func validateSnapshotCertificates(ctx context.Context, db *sql.DB) error {
 	var invalid bool
 	err := db.QueryRowContext(ctx, `SELECT
@@ -539,6 +577,7 @@ func preserveRetiredUsers(ctx context.Context, tx *sql.Tx) error {
 		DELETE FROM main.passkeys WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
 		DELETE FROM main.engine_node_grants WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
 		DELETE FROM main.member_tag_bindings WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
+		DELETE FROM main.member_traffic_hourly WHERE user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
 		UPDATE main.relay_routes SET quota_drain_user_id=quota_user_id,quota_user_id=NULL
 			WHERE quota_user_id IN (SELECT id FROM main.users WHERE deleted_at!='');
 		UPDATE main.shared_user_grants SET linked=0,desired_present=0,credential_encrypted='',version=version+1,

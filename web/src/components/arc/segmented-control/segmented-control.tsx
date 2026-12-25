@@ -11,12 +11,14 @@ export interface SegmentedControlProps {
   value: string;
   onValueChange: (value: string) => void;
   label?: string;
+  /** A solid accent keeps contrast uniform across dense groups of small labels. */
+  variant?: "brand" | "solid";
   /** Called when the pointer or focus reaches an option, before it is chosen. Use it to start loading what that option shows. */
   onOptionIntent?: (value: string) => void;
   className?: string;
 }
 
-export default function SegmentedControl({ options, value, onValueChange, label, onOptionIntent, className }: SegmentedControlProps) {
+export default function SegmentedControl({ options, value, onValueChange, label, variant = "brand", onOptionIntent, className }: SegmentedControlProps) {
   const id = useId();
   const reduced = useReducedMotion();
   const track = useRef<HTMLDivElement>(null);
@@ -119,10 +121,10 @@ export default function SegmentedControl({ options, value, onValueChange, label,
   return <div className={`${styles.root} ${className ?? ""}`} role="group" aria-label={label}>
     <LayoutGroup id={id}><motion.div ref={track} layoutScroll className={styles.track}>
       {options.map((option, index) => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" data-value={option.value} aria-pressed={value === option.value} tabIndex={index === selectedIndex ? 0 : -1} onClick={() => onValueChange(option.value)} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent ? () => onOptionIntent(option.value) : undefined}>
-        {value === option.value && <motion.span ref={selection} onLayoutAnimationStart={startTracking} onLayoutAnimationComplete={stopTracking} className={styles.selection} layoutId={reduced ? undefined : "selection"} layoutDependency={value} transition={motionTokens.spring.morph} aria-hidden="true" />}
+        {value === option.value && <motion.span ref={selection} onLayoutAnimationStart={startTracking} onLayoutAnimationComplete={stopTracking} className={variant === "solid" ? `${styles.selection} bg-none! bg-(--accent)!` : styles.selection} layoutId={reduced ? undefined : "selection"} layoutDependency={value} transition={motionTokens.spring.morph} aria-hidden="true" />}
         <span className={styles.label}>
           <span className={styles.labelContent}>{option.label}{option.accessory}</span>
-          <span className={`${styles.labelContent} ${styles.coveredLabel}`} data-segment-ink aria-hidden="true" inert>{option.label}{option.accessory}</span>
+          <span className={`${styles.labelContent} ${styles.coveredLabel}${variant === "solid" ? " text-(--accent-foreground)!" : ""}`} data-segment-ink aria-hidden="true" inert>{option.label}{option.accessory}</span>
         </span>
       </button>)}
     </motion.div></LayoutGroup>

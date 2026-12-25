@@ -124,6 +124,7 @@ func TestServiceMeterPreflightAllEdits(t *testing.T) {
 	if err != nil || result.SubscriptionQuota.UsedBytes != 21 {
 		t.Fatalf("unlimited to finite lost last interval: %+v %v", result.SubscriptionQuota, err)
 	}
+	assertTrafficBytes(t, s, id, "subscription", trafficBytes{undirected: 21}, 0)
 }
 
 func TestServiceMeterAssignmentAndProtection(t *testing.T) {
@@ -148,6 +149,7 @@ func TestServiceMeterAssignmentAndProtection(t *testing.T) {
 	if err != nil || created.Member.SubscriptionQuota.UsedBytes != 0 || m.calls != 1 {
 		t.Fatalf("activation: %v", err)
 	}
+	assertNoTraffic(t, s, created.Member.ID)
 	token := strings.TrimPrefix(created.URL, "/api/v1/subscription-links/")
 	if _, err = s.FetchSubscription(ctx, token, "clash-verge", ""); err != nil {
 		t.Fatal(err)
@@ -321,6 +323,7 @@ func TestServiceMeterReassignmentAndConcurrentEdit(t *testing.T) {
 		if err != nil || d.SubscriptionQuota.UsedBytes != want {
 			t.Fatalf("cross-assignment charge: %+v %v", d.SubscriptionQuota, err)
 		}
+		assertTrafficBytes(t, s, id, "subscription", trafficBytes{undirected: want}, 0)
 	}
 	ref.ServiceID = "two"
 	m.onRead = func(context.Context, *monitoring.ServiceMeterReading) error {
