@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { AnimatePresence, animate, motion, useInView, useMotionValue, useReducedMotion, useTransform, type MotionValue, type Variants } from "motion/react";
+import { AnimatePresence, animate, motion, useInView, useMotionValue, useReducedMotion, useTransform, type MotionValue, type UseInViewOptions, type Variants } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./animated-counter.module.css";
 
@@ -9,6 +9,8 @@ export interface AnimatedCounterProps {
   value: number; label?: string; prefix?: string; suffix?: string; decimals?: number;
   /** Roll every digit up from zero the first time the counter scrolls into view. */
   animateOnView?: boolean;
+  /** Exclude fixed controls from the visible area for the first roll. */
+  viewMargin?: UseInViewOptions["margin"];
   /** Formatting locale. Fixed by default so server and client render the same digits. */
   locale?: string;
 }
@@ -64,9 +66,9 @@ function Column({ digit, direction, armed, delay, reduceMotion }: { digit: numbe
   </motion.span>;
 }
 
-export function AnimatedCounter({ value, label, prefix = "", suffix = "", decimals = 0, animateOnView = false, locale = "en-US" }: AnimatedCounterProps) {
+export function AnimatedCounter({ value, label, prefix = "", suffix = "", decimals = 0, animateOnView = false, viewMargin, locale = "en-US" }: AnimatedCounterProps) {
   const ref = useRef<HTMLSpanElement>(null);
-  const inView = useInView(ref, { once: true, amount: .6 });
+  const inView = useInView(ref, { once: true, amount: viewMargin ? "some" : .6, margin: viewMargin });
   const reduceMotion = !!useReducedMotion();
   const [previous, setPrevious] = useState(value);
   const [direction, setDirection] = useState(1);
@@ -77,7 +79,7 @@ export function AnimatedCounter({ value, label, prefix = "", suffix = "", decima
   return <span ref={ref} className={styles.counter}>
     {label && <span className={styles.label}><span className={styles.labelSwap}><AnimatePresence mode="popLayout" initial={false}><motion.span key={label} className={styles.labelText} variants={reduceMotion ? fade : rise} initial="hidden" animate="shown" exit="gone">{label}</motion.span></AnimatePresence></span></span>}
     <span className={styles.srOnly}>{text}</span>
-    <span className={styles.value} aria-hidden="true">
+    <span className={styles.value} aria-hidden="true" style={armed && viewMargin ? { opacity: 0 } : undefined}>
       {prefix && <span className={styles.symbol}>{prefix}</span>}
       <AnimatePresence initial={false}>
         {parts.map(part => "digit" in part

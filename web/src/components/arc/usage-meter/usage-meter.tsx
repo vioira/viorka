@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
-import { AnimatePresence, animate, cancelFrame, frame, motion, motionValue, useInView, useMotionValue, useReducedMotion, useTransform, type AnimationPlaybackControls, type MotionValue, type Variants } from "motion/react";
+import { AnimatePresence, animate, cancelFrame, frame, motion, motionValue, useInView, useMotionValue, useReducedMotion, useTransform, type AnimationPlaybackControls, type MotionValue, type UseInViewOptions, type Variants } from "motion/react";
 import { CircleAlert, TriangleAlert } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./usage-meter.module.css";
@@ -32,6 +32,8 @@ export interface UsageMeterProps {
   warnAt?: number;
   /** Show the total and bar inside a card with its own heading, without the legend. */
   summary?: boolean;
+  /** Exclude fixed controls from the visible area for the first roll. */
+  viewMargin?: UseInViewOptions["margin"];
 }
 
 const { spring, duration, ease, blur } = motionTokens;
@@ -126,12 +128,14 @@ function Column({ digit, direction, reduced }: { digit: number; direction: numbe
 }
 
 /** A number that rolls to each new value. It is decoration over text that screen readers get elsewhere. */
-function Ticker({ value, decimals, reduced }: { value: number; decimals: number; reduced: boolean }) {
-  const [trend, setTrend] = useState({ value, direction: 1 });
-  if (trend.value !== value) setTrend({ value, direction: value > trend.value ? 1 : -1 });
+function Ticker({ value, decimals, reduced, ready = true }: { value: number; decimals: number; reduced: boolean; ready?: boolean }) {
+  // Mount every digit before reveal so leading digits roll even when the ones digit stays zero.
+  const target = ready ? value : 0;
+  const [trend, setTrend] = useState({ value: target, direction: 1 });
+  if (trend.value !== target) setTrend({ value: target, direction: target > trend.value ? 1 : -1 });
   return <span className={styles.ticker} aria-hidden="true"><AnimatePresence initial={false}>
     {partsFor(value, decimals).map(part => "digit" in part
-      ? <Column key={part.key} digit={part.digit} direction={trend.direction} reduced={reduced} />
+      ? <Column key={part.key} digit={ready ? part.digit : 0} direction={trend.direction} reduced={reduced} />
       : <motion.span key={part.key} className={styles.symbol} {...column} transition={reduced ? { duration: 0 } : fit}>{part.text}</motion.span>)}
   </AnimatePresence></span>;
 }
@@ -168,23 +172,23 @@ function StatusBadge({ status, text, reduced }: { status: Status; text: string; 
 
 function Segment({ index, amounts, span, width, highlight }: { index: number; amounts: MotionValue<number>[]; span: MotionValue<number>; width: MotionValue<number>; highlight: "on" | "off" | undefined }) {
   // Each segment starts where the ones before it end, so growth in any of them pushes the rest along in the same frame.
-  const x = useTransform(() => { let start = 0; for (let at = 0; at < index; at++) start += amounts[at]!.get(); return (start / span.get()) * width.get(); });
+  const x = useTransform(() => { let start = 0; for (let at = 0; at < index; at++) start += amounts[at].get(); return (start / span.get()) * width.get(); });
   const scaleX = useTransform(() => {
     const w = width.get();
     if (!w) return 0;
-    const size = (amounts[index]!.get() / span.get()) * w, rest = w - x.get() - size;
+    const size = (amounts[index].get() / span.get()) * w, rest = w - x.get() - size;
     return Math.max(0, size - Math.min(GAP, size, Math.max(0, rest))) / w;
   });
   return <motion.span className={styles.segment} data-index={index} data-highlight={highlight} style={{ x, scaleX, originX: 0 }} />;
 }
 
-export function UsageMeter({ label, segments, limit: allowance, unit = "", decimals = 1, formatAmount, freeLabel = "剩余额度", overLabel = "超出额度", warnAt = .9, summary: summaryOnly = false }: UsageMeterProps) {
+export function UsageMeter({ label, segments, limit: allowance, unit = "", decimals = 1, formatAmount, freeLabel = "剩余额度", overLabel = "超出额度", warnAt = .9, summary: summaryOnly = false, viewMargin }: UsageMeterProps) {
   const unlimited = allowance === undefined;
   const limit = allowance ?? 0;
   const { reduced, hydrated } = useReducedMotionSafe();
   const root = useRef<HTMLDivElement>(null);
   const trackRef = useRef<HTMLDivElement>(null);
-  const inView = useInView(root, { once: true, amount: .4 });
+  const inView = useInView(root, { once: true, amount: viewMargin ? "some" : .4, margin: viewMargin });
   const titleId = useId();
   const hatchId = `hatch${titleId.replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const ready = hydrated && (inView || reduced);
@@ -223,7 +227,7 @@ export function UsageMeter({ label, segments, limit: allowance, unit = "", decim
       else fading = animate(markerOpacity, next ? 1 : 0, { duration: duration.fast, ease: [...ease.standard] });
     };
     const stops = [used.on("change", check), shownLimit.on("change", check)];
-    return () => { stops.forEach(stop => stop()); fading?.stop(); };
+    return () => { for (const stop of stops) stop(); fading?.stop(); };
   }, [markerOpacity, reduced, shownLimit, used, unlimited]);
   const overClip = useTransform(() => `inset(0 0 0 ${limitX.get() + GAP}px)`);
 
@@ -250,7 +254,7 @@ export function UsageMeter({ label, segments, limit: allowance, unit = "", decim
       if (reduced) { amount.jump(segment.value); return null; }
       return soon(() => animate(amount, segment.value, first ? { ...reveal, delay: index * .07 } : settle));
     });
-    return () => stops.forEach(stop => stop?.());
+    return () => { for (const stop of stops) stop?.(); };
     // `values` carries every segment id and value.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [values, ready, reduced, store]);
@@ -295,7 +299,9 @@ export function UsageMeter({ label, segments, limit: allowance, unit = "", decim
   const headline = display(activeItem?.value ?? total);
   const shareBase = unlimited ? total : limit;
   const share = activeItem && shareBase > 0 ? Math.round((activeItem.value / shareBase) * 100) : 0;
-  const caption = !activeItem ? (unlimited ? `${headline.unit} 已使用` : `${headline.unit} / ${limitText}`) : activeItem.id === "free" ? `${headline.unit} ${status === "over" ? overLabel : freeLabel}` : `${headline.unit} ${activeItem.label}，${unlimited ? "占用量" : "占额度"} ${share}%`;
+  // Summary cards already show the allowance below, except when it is replaced by the overage.
+  const totalCaption = summaryOnly && status !== "over" ? headline.unit : unlimited ? `${headline.unit} 已使用` : `${headline.unit} / ${limitText}`;
+  const caption = !activeItem ? totalCaption : activeItem.id === "free" ? `${headline.unit} ${status === "over" ? overLabel : freeLabel}` : `${headline.unit} ${activeItem.label}，${unlimited ? "占用量" : "占额度"} ${share}%`;
   const badge = unlimited ? "无限额度" : status === "over" ? `已超出 ${format(over)}` : status === "near" ? "即将用尽" : `剩余 ${format(free)}`;
   const summary = `${label}：已用 ${format(total)}，${unlimited ? "无限额度" : `额度 ${limitText}`}。${segments.map(segment => `${segment.label} ${format(segment.value)}`).join("，")}。${unlimited ? "" : status === "over" ? `已超出 ${format(over)}。` : `剩余 ${format(free)}${status === "near" ? "，即将用尽" : ""}。`}`;
   // Status changes are announced, and so is a growing overage; routine changes inside a status stay quiet.
@@ -304,16 +310,14 @@ export function UsageMeter({ label, segments, limit: allowance, unit = "", decim
   if (announced.notice !== notice) setAnnounced({ notice, message: unlimited ? "无限额度。" : status === "over" ? `已超出额度 ${format(over)}。` : status === "near" ? `额度即将用尽，剩余 ${format(free)}。` : `剩余额度 ${format(free)}。` });
 
   return <div ref={root} className={styles.meter} role="group" aria-labelledby={titleId} data-status={status} data-summary={summaryOnly || undefined}>
-    {summaryOnly ? <span id={titleId} className={styles.srOnly}>{label}</span> : <>
-    <div className={styles.top}>
+    {summaryOnly ? <span id={titleId} className={styles.srOnly}>{label}</span> : <div className={styles.top}>
       <span id={titleId} className={styles.title}>{label}</span>
       <StatusBadge status={status} text={badge} reduced={reduced} />
-    </div>
-    </>}
+    </div>}
     <div className={summaryOnly ? styles.summaryNumbers : undefined}>
-    <p className={styles.total}>
+    <p className={styles.total} style={!ready && viewMargin ? { opacity: 0 } : undefined}>
       <span className={styles.srOnly}>已用 {format(total)}，{unlimited ? "无限额度" : `额度 ${limitText}`}</span>
-      <span className={styles.amount} aria-hidden="true"><Ticker value={ready ? headline.value : 0} decimals={headline.decimals} reduced={reduced} /></span>
+      <span className={styles.amount} aria-hidden="true"><Ticker value={headline.value} ready={ready} decimals={headline.decimals} reduced={reduced} /></span>
       <span className={styles.caption} aria-hidden="true"><Swap text={caption} reduced={reduced} /></span>
     </p>
     {summaryOnly && <p className={styles.allowance} data-status={status}>

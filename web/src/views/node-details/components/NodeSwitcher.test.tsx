@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { NodeRecord } from '@/api/nodes';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import NodeSwitcher, {
@@ -9,6 +9,10 @@ import NodeSwitcher, {
   nextNodeActiveIndex,
   resolveInitialNodeIndex,
 } from './NodeSwitcher';
+
+vi.mock('@/hooks/session-snapshots-context', () => ({
+  useNodeSnapshots: () => ({ list: () => undefined }),
+}));
 
 function makeNode(overrides: Partial<NodeRecord> = {}): NodeRecord {
   return {
@@ -30,6 +34,27 @@ function makeNode(overrides: Partial<NodeRecord> = {}): NodeRecord {
 }
 
 describe('NodeSwitcher helpers', () => {
+  it('matches public IPs and connection state, including a pasted mixed-case IPv6 address', () => {
+    const inventory = {
+      sampled_at: '',
+      os_id: 'debian',
+      os_name: 'Debian',
+      os_version: '12',
+      public_ipv4: '203.0.113.15',
+      public_ipv6: '2001:db8::abc',
+      errors: [],
+    };
+    const target = makeNode({ id: 'other', state: 'offline', inventory });
+    for (const query of ['203.0.113', ' 2001:DB8::ABC ', '离线']) {
+      expect(filterSwitcherNodes([makeNode(), target], query)).toEqual([target]);
+    }
+    expect(filterSwitcherNodes([target], '在线')).toEqual([]);
+    const prefix = makeNode({
+      inventory: { ...inventory, public_ipv4: '203.0.113.150' },
+    });
+    expect(filterSwitcherNodes([prefix, target], '203.0.113.15')).toEqual([target, prefix]);
+  });
+
   it('filters nodes by name, region, kind, domain, or category', () => {
     const nodes = [
       makeNode({ id: 'n-1', name: 'xn', kind: 'vps', domain: 'syd.example.com' }),
@@ -61,6 +86,41 @@ describe('NodeSwitcher helpers', () => {
 });
 
 describe('NodeSwitcher rendering', () => {
+  it('bounds the first render, exposes the current row and shows matched addresses', () => {
+    const nodes = Array.from({ length: 86 }, (_, i) =>
+      makeNode({ id: `node-${i}`, domain: `node-${i}.example.com` }),
+    );
+    const list = (index: number, query = '') =>
+      renderToStaticMarkup(
+        <NodeSwitcherList
+          listboxId="directory"
+          nodes={nodes}
+          filteredNodes={filterSwitcherNodes(nodes, query)}
+          currentNode={nodes[index]}
+          query={query}
+          loading
+          activeIndex={index}
+          switchingId={null}
+          onActiveIndexChange={vi.fn()}
+          onSelect={vi.fn()}
+          onRetry={vi.fn()}
+          onClearSearch={vi.fn()}
+        />,
+      );
+    const first = list(0);
+    expect(first.match(/role="option"/g)).toHaveLength(30);
+    expect(first.match(/tabindex="0"/g)).toHaveLength(1);
+    expect(first).toContain('aria-setsize="86"');
+    expect(first).toContain('aria-busy="true"');
+    const later = list(72, 'example.com');
+    expect(later).toContain('aria-posinset="73"');
+    expect(later).toContain('aria-current="page"');
+    expect(later).toContain('>node-72.example.com<');
+    const none = list(-1, 'nomatch');
+    expect(none).toContain('正在读取节点');
+    expect(none).not.toContain('没有匹配的节点');
+  });
+
   it('shows the full region in the trigger and matches either region code', () => {
     const node = makeNode({ location: { country_code: 'HK', subdivision: '香港', city: '' } });
     const html = renderToStaticMarkup(
@@ -110,7 +170,7 @@ describe('NodeSwitcher rendering', () => {
     expect(html).toContain('role="listbox"');
     expect(html).toContain('共 2 个节点');
     expect(buttons[0]).toContain('data-active="true"');
-    expect(buttons[0]).toContain('border-(--table-row-selected-border)');
+    expect(buttons[0]).toContain('border-(--accent-strong)');
     expect(buttons[0]).toContain('bg-(--table-row-selected)');
     expect(buttons[0]).toContain('lucide-corner-down-left');
     expect(buttons[1]).toContain('aria-current="page"');
@@ -168,5 +228,18 @@ describe('NodeSwitcher rendering', () => {
     );
     expect(html).toContain('正在读取节点');
     expect(html).toContain('切换节点');
+    expect(html).not.toContain('地区未知');
+  });
+
+  it('keeps the switcher accessible after a failed initial detail read', () => {
+    const html = renderToStaticMarkup(
+      <MemoryRouter>
+        <ToastStackProvider>
+          <NodeSwitcher node={null} missing={false} loading={false} />
+        </ToastStackProvider>
+      </MemoryRouter>,
+    );
+    expect(html).toContain('切换节点，节点尚未读取');
+    expect(html).not.toContain('正在读取节点');
   });
 });

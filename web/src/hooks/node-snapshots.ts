@@ -117,6 +117,13 @@ export class NodeSnapshots {
     return item && basicNode(item);
   }
 
+  // Display only. A list summary must never stand in for a monitoring snapshot
+  // in the settings, health or metrics tabs.
+  overviewMetrics(id: string) {
+    const item = this.inventory.read('all', detailTTL)?.find((node) => node.id === id);
+    return item?.metrics && structuredClone(item.metrics);
+  }
+
   saveList(items: NodeListItem[], version: number) {
     if (version !== this.version) return;
     if (items.length > inventoryLimit) return this.clear();

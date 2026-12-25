@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { describe, expect, it, vi } from 'vitest';
 import type { EngineSummary } from '@/api/engines';
+import type { MetricSummary } from '@/api/metric-summary';
 import type { NodeRecord } from '@/api/nodes';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { useOverviewData } from '../use-overview-data';
@@ -21,6 +22,28 @@ vi.mock('@/views/nodes/components/TCPProbeQuality', () => ({
 }));
 
 const NOW = Date.parse('2026-12-04T08:00:00Z');
+
+const preview: MetricSummary = {
+  received_at: '2026-12-04T07:59:48Z',
+  expires_at: '2026-12-04T08:00:15Z',
+  full_expires_at: '2026-12-04T08:01:00Z',
+  cpu: 0,
+  memory: 37.5,
+  ram_used: '1610612736',
+  ram_total: '4294967296',
+  load_1: 0,
+  load_5: 0.12,
+  load_15: 0.25,
+  disk_used: '350',
+  disk_available: '650',
+  disk_total: '1200',
+  period_rx_bytes: '1073741824',
+  period_tx_bytes: '2147483648',
+  traffic_billing_mode: 'outbound',
+  quota_bytes: '10737418240',
+  // This expiry only concerns the separate daily traffic sample.
+  traffic_expires_at: '2026-12-04T07:50:00Z',
+};
 
 const sampleEngines: EngineSummary[] = [
   {
@@ -181,6 +204,133 @@ function renderOverview(
 }
 
 describe('NodeOverview view', () => {
+  const metadata = { ...sampleNode, monitoring: undefined };
+
+  it('renders measured zeroes and the correct billing direction from a warm list', () => {
+    const html = renderOverview({ node: metadata, initialMetrics: preview, loading: true });
+    expect(html).toContain('列表快照');
+    expect(html).toContain('>0.0%<');
+    expect(html).toContain('0.00 / 0.12 / 0.25');
+    expect(html).toContain('>37.5%<');
+    expect(html).toContain('1.5 GB / 4 GB');
+    expect(html).toContain('>35.0%<');
+    expect(html).toContain('已用 2 GB，额度 10 GB');
+    expect(html).not.toContain('GB / 10 GB');
+    expect(html).not.toContain('接收 1 GB');
+    expect(html).toContain('正在读取网络速率');
+    expect(html).not.toMatch(/正在读取CPU|等待有效采样|未知 \/ 未知/);
+  });
+
+  it('expires fast and full groups independently and retains valid partial information', () => {
+    const props = { node: metadata, initialMetrics: preview, loading: true };
+    const onlyFull = renderOverview({ ...props, now: Date.parse(preview.expires_at) });
+    expect(onlyFull).toContain('正在读取CPU');
+    expect(onlyFull).toContain('正在读取内存');
+    expect(onlyFull).toContain('正在读取当月流量');
+    expect(onlyFull).toContain('0.00 / 0.12 / 0.25');
+    expect(onlyFull).toContain('>35.0%<');
+    expect(onlyFull).not.toContain('已用 2 GB');
+
+    const onlyFast = renderOverview({
+      ...props,
+      initialMetrics: {
+        ...preview,
+        full_expires_at: undefined,
+        quota_bytes: '0',
+        period_tx_bytes: '0',
+      },
+    });
+    expect(onlyFast).toContain('>37.5%<');
+    expect(onlyFast).toContain('正在读取文件系统');
+    expect(onlyFast).not.toContain('0.00 / 0.12');
+    expect(onlyFast).toContain('已用 0 B，无限额度');
+    expect(onlyFast).not.toContain('正在读取当月流量');
+    const expired = renderOverview({ ...props, now: NOW + 60_000 });
+    expect(expired).toContain('正在读取指标');
+    expect(expired).not.toMatch(/列表快照|>0\.0%<|>35\.0%<|>37\.5%<|已用 2 GB/);
+  });
+
+  it('shows a known allowance without counting missing traffic and preserves overage details', () => {
+    const initialMetrics = { ...preview, traffic_billing_mode: 'both' as const };
+    const partial = renderOverview({
+      node: metadata,
+      loading: true,
+      initialMetrics: { ...initialMetrics, period_tx_bytes: undefined },
+    });
+    expect(partial).toContain('正在读取当月流量');
+    expect(partial).toContain('额度 10 GB');
+    expect(partial).not.toContain('当月计费流量');
+    const over = renderOverview({
+      node: metadata,
+      loading: true,
+      initialMetrics: { ...initialMetrics, quota_bytes: '1073741824' },
+    });
+    expect(over).toContain('已用 3 GB，额度 1 GB');
+    expect(over).toContain('已超出 2 GB');
+    expect(over).toContain('GB / 1 GB');
+  });
+
+  it('never backfills a reset, offline node or failed measurement from the list', () => {
+    const empty = { history: [], stale: false, received_at: preview.received_at };
+    for (const node of [
+      { ...metadata, state: 'offline' },
+      { ...metadata, monitoring: empty },
+      { ...metadata, state: 'pending' },
+    ]) {
+      const html = renderOverview({ node, initialMetrics: preview });
+      expect(html).toContain('暂无采样');
+      expect(html).not.toMatch(/列表快照|>0\.0%<|>35\.0%<|>37\.5%<|已用 2 GB|未知 \/ 未知/);
+    }
+    const telemetry = sampleNode.monitoring?.telemetry;
+    if (!telemetry?.fast || !telemetry.full) throw new Error('Expected test samples');
+    const node = {
+      ...metadata,
+      monitoring: {
+        ...empty,
+        telemetry: {
+          ...telemetry,
+          fast: { ...telemetry.fast, errors: ['cpu_unavailable', 'memory_unavailable'] },
+          full: { ...telemetry.full, errors: ['disk_unavailable', 'load_unavailable'] },
+        },
+      },
+    };
+    expect(renderOverview({ node, initialMetrics: preview })).not.toMatch(
+      /列表快照|>24\.5%<|>37\.5%<|>20\.0%<|0.42 \/ 0.35|>0\.0%<|已用 2 GB/,
+    );
+  });
+
+  it('keeps readings in place during refresh and identifies stale measurements', () => {
+    const html = renderOverview({ loading: true, initialMetrics: preview });
+    expect(html).toContain('>24.5%<');
+    expect(html).toContain('>25.0%<');
+    expect(html).toContain('>20.0%<');
+    expect(html).toContain('11.9 MB/s');
+    expect(html).not.toMatch(/正在读取CPU|列表快照|已用 2 GB/);
+    const offline = renderOverview({ node: { ...sampleNode, state: 'offline' } });
+    expect(offline).toContain('采样已过期');
+    expect(offline).toContain('>24.5%<');
+    expect(offline).not.toContain('11.9 MB/s');
+  });
+
+  it('shows a measured bar until the latest run has two adjacent historical minutes', () => {
+    const history = (minutes: number[]) => ({
+      period_seconds: 60,
+      points: minutes.map((minute) => {
+        const at = new Date(NOW + minute * 60_000).toISOString();
+        return { at, last_sample_at: at, stats: { cpu: { count: 1, sum: 12, max: 12 } } };
+      }),
+    });
+    const data = { engines: sampleEngines, loading: false, forbidden: false, refresh: vi.fn() };
+    const gap = renderOverview({}, { ...data, history: history([-5, -4, -2]) });
+    expect(gap).toContain('aria-label="CPU 使用率"');
+    expect(gap).not.toContain('CPU最近 10 分钟');
+    const joined = renderOverview({}, { ...data, history: history([-5, -4, -2, -1]) });
+    expect(joined).toContain('CPU最近 10 分钟，查看采样值');
+    expect(joined).toContain('aria-valuemax="2"');
+    expect(joined).not.toContain('aria-label="CPU 使用率"');
+    expect(joined).toContain('aria-label="内存使用率"');
+  });
+
   it('labels the panel receipt separately from an ahead node clock', () => {
     const monitoring = sampleNode.monitoring;
     const telemetry = monitoring?.telemetry;
@@ -357,6 +507,10 @@ describe('NodeOverview view', () => {
 
     const loadingHtml = renderOverview({ node: null, loading: true });
     expect(loadingHtml).toContain('正在读取节点概览');
+    for (const label of ['CPU', '内存', '文件系统', '当月流量']) {
+      expect(loadingHtml).toContain(`aria-label="正在读取${label}"`);
+    }
+    expect(loadingHtml).not.toMatch(/每日流量|未知|暂无采样|0\.0%|等待采样/);
     expect(loadingHtml).not.toContain('节点详情尚未读取');
 
     const unknownHtml = renderOverview({ node: null, loading: false, missing: false });

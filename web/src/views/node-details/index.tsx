@@ -56,15 +56,13 @@ function NodePage({ id }: { id: string }) {
     '2d',
     '7d',
   ]);
-  const { node, metrics, syncing, syncSnapshot, loading, missing, now, refresh } = useNode(
-    id,
-    (node) => {
+  const { node, initialMetrics, metrics, syncing, syncSnapshot, loading, missing, now, refresh } =
+    useNode(id, (node) => {
       const tab = tabForNode(node);
       if (tab === 'metrics') return metricRange === 'live' ? 'live' : 'history';
       if (tab === 'overview') return 'live';
       return tab === 'settings' || tab === 'health' ? tab : '';
-    },
-  );
+    });
   const tab = node ? tabForNode(node) : 'overview';
   useDocumentTitle(node ? [node.name, '节点'] : ['节点']);
   const [history, setHistory] = useState(() => ({ id, tabs: new Set([tab]) }));
@@ -110,7 +108,7 @@ function NodePage({ id }: { id: string }) {
   return (
     <div ref={content} tabIndex={-1} className="min-w-0">
       <Teleport to="#panel-header">
-        <NodeSwitcher node={node} missing={missing} />
+        <NodeSwitcher node={node} missing={missing} loading={loading} />
       </Teleport>
       <Tabs value={tab} onValueChange={select}>
         <PageTabsList aria-label="节点详情">
@@ -142,6 +140,8 @@ function NodePage({ id }: { id: string }) {
           <NodeOverview
             key={id}
             node={node}
+            initialMetrics={initialMetrics}
+            connecting={metrics.state === 'connecting'}
             loading={loading}
             missing={missing}
             admin={admin}

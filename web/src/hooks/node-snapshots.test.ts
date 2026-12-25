@@ -27,6 +27,32 @@ afterEach(() => {
 });
 
 describe('authenticated inventory snapshots', () => {
+  it('keeps a detached, node-specific overview preview only for the detail lifetime', () => {
+    const cache = new NodeSnapshots();
+    cache.saveList(
+      [
+        { ...node, metrics },
+        { ...node, id: 'n2' },
+      ],
+      cache.version,
+    );
+    expect(cache.overviewMetrics('n2')).toBeUndefined();
+    expect(cache.overviewMetrics('absent')).toBeUndefined();
+    const preview = cache.overviewMetrics(node.id);
+    if (!preview) throw new Error('Missing preview');
+    preview.cpu = 92;
+    expect(cache.overviewMetrics(node.id)?.cpu).toBe(12);
+    vi.advanceTimersByTime(29_999);
+    cache.applyMetrics({ n1: { ...metrics, cpu: 0 } });
+    cache.saveDetail({ ...node, name: 'Changed' }, cache.version);
+    expect(cache.overviewMetrics(node.id)?.cpu).toBe(0);
+    expect(cache.detail(node.id)).not.toHaveProperty('monitoring');
+    vi.advanceTimersByTime(1);
+    expect(cache.detail(node.id)?.name).toBe('Changed');
+    expect(cache.overviewMetrics(node.id)).toBeUndefined();
+    expect(cache.list()?.[0].metrics?.cpu).toBe(0);
+  });
+
   it('expires details separately and never extends the list lifetime on an event', () => {
     const cache = new NodeSnapshots();
     cache.saveList([{ ...node, metrics }], cache.version);
@@ -61,7 +87,7 @@ describe('authenticated inventory snapshots', () => {
     const copy = cache.list()?.[0];
     if (!copy) throw new Error('Expected a warm inventory');
     copy.name = 'changed';
-    const encoded = JSON.stringify([cache.detail('n1'), cache.list()]);
+    const encoded = JSON.stringify([cache.detail('n1'), cache.overviewMetrics('n1'), cache.list()]);
     expect(encoded).not.toMatch(/secret|monitoring|changed/);
     expect(encoded).toContain('realm');
     expect(new NodeSnapshots().list()).toBeUndefined();
@@ -77,15 +103,16 @@ describe('authenticated inventory snapshots', () => {
   ])('fences pending reads after %s', (path) => {
     const cache = new NodeSnapshots();
     const version = cache.version;
-    cache.saveList([node], version);
+    cache.saveList([{ ...node, metrics }], version);
     cache.saveDetail(node, version);
     cache.afterWrite('/notifications/seen');
     expect(cache.list()).toHaveLength(1);
     cache.afterWrite(path);
-    cache.saveList([node], version);
+    cache.saveList([{ ...node, metrics }], version);
     cache.saveDetail(node, version);
     expect(cache.list()).toBeUndefined();
     expect(cache.detail('n1')).toBeUndefined();
+    expect(cache.overviewMetrics('n1')).toBeUndefined();
   });
 
   it('never presents a partial inventory and bounds retained detail entries', () => {

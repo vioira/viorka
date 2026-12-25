@@ -10,13 +10,20 @@ import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
 export function useNode(id: string, viewForNode: (node: NodeRecord | null) => string) {
   const snapshots = useNodeSnapshots();
-  const seed = useMemo(() => snapshots.detail(id) ?? null, [snapshots, id]);
-  const [node, setNode] = useState<NodeRecord | null>(seed);
-  const [loading, setLoading] = useState(!seed);
+  const seed = useMemo(
+    () => ({
+      node: snapshots.detail(id) ?? null,
+      metrics: snapshots.overviewMetrics(id),
+      version: snapshots.version,
+    }),
+    [snapshots, id],
+  );
+  const [node, setNode] = useState<NodeRecord | null>(seed.node);
+  const [loading, setLoading] = useState(true);
   const [nodeId, setNodeId] = useState(id);
   const [missing, setMissing] = useState(false);
   const now = useSharedClock(5000);
-  const view = viewForNode(nodeId === id ? node : seed);
+  const view = viewForNode(nodeId === id ? node : seed.node);
   const metrics = useLiveMetrics(view ? `node=${encodeURIComponent(id)}&view=${view}` : '');
   const connection = useRealtimeConnection();
   const readGeneration = useRef<number | null>(null);
@@ -83,9 +90,9 @@ export function useNode(id: string, viewForNode: (node: NodeRecord | null) => st
   // Reset the resource before rendering children, without remounting the page shell.
   if (nodeId !== id) {
     setNodeId(id);
-    setNode(seed);
+    setNode(seed.node);
     setMissing(false);
-    setLoading(!seed);
+    setLoading(true);
   }
   useEffect(() => {
     void id; // Each node owns its in-flight detail request.
@@ -111,7 +118,6 @@ export function useNode(id: string, viewForNode: (node: NodeRecord | null) => st
         snapshots.saveDetail(update, snapshots.version);
         setNode((previous) => ({ ...update, monitoring: previous?.monitoring }));
         setMissing(false);
-        setLoading(false);
       }
     },
     [
@@ -165,6 +171,8 @@ export function useNode(id: string, viewForNode: (node: NodeRecord | null) => st
   );
   return {
     node: resolvedNode,
+    // Even a snapshot with no samples is authoritative after a reset.
+    initialMetrics: !latest && seed.version === snapshots.version ? seed.metrics : undefined,
     metrics,
     syncing,
     syncSnapshot,

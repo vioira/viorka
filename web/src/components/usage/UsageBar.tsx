@@ -1,4 +1,4 @@
-import { motion, useReducedMotion } from 'motion/react';
+import { motion, type UseInViewOptions, useReducedMotion } from 'motion/react';
 import { memo } from 'react';
 import { AnimatedCounter } from '@/components/arc/animated-counter/animated-counter';
 import { motionTokens } from '@/components/arc/lib/motion-tokens';
@@ -10,11 +10,31 @@ const percentDigits = new Intl.NumberFormat('en-US', {
   maximumFractionDigits: 1,
 });
 
-// Rolling individual digits can briefly show a different measurement between samples.
-export function UsagePercent({ value }: { value?: number }) {
+// The node overview opts into the same entrance on every screen. Other mobile
+// readings stay static so intermediate digits never obscure a live sample.
+export function UsagePercent({
+  value,
+  animateOnView = false,
+  viewMargin,
+}: {
+  value?: number;
+  animateOnView?: boolean;
+  viewMargin?: UseInViewOptions['margin'];
+}) {
   const mobile = useMobileViewport();
+  const reduceMotion = useReducedMotion();
   if (value === undefined || !Number.isFinite(value) || value < 0) return '未知';
-  if (!mobile) return <AnimatedCounter value={value} decimals={1} suffix="%" />;
+  const rollOnView = animateOnView && !reduceMotion;
+  if (!mobile || rollOnView)
+    return (
+      <AnimatedCounter
+        value={value}
+        decimals={1}
+        suffix="%"
+        animateOnView={rollOnView}
+        viewMargin={viewMargin}
+      />
+    );
   return (
     <span className="inline-flex font-title leading-none tracking-(--tracking-display) tabular-nums max-[23rem]:text-(length:--text-xl)">
       {percentDigits.format(value)}%

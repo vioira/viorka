@@ -9,8 +9,11 @@ export function useSwitcherList(currentIndex: number, activeIndex: number) {
     const viewport = options?.parentElement;
     const option = options?.children[currentIndex];
     if (!viewport || !option || !options) return;
-    // The list can get taller when names reflow, or shorter when the keyboard opens.
+    // Adjust for name wrapping or a soft keyboard, but never pull someone
+    // back to the current row as they scroll into another batch of results.
+    let position = viewport.scrollTop;
     const reveal = () => {
+      if (viewport.scrollTop !== position) return;
       const row = option.getBoundingClientRect();
       const bounds = viewport.getBoundingClientRect();
       if (row.top < bounds.top || row.height > bounds.height) {
@@ -18,6 +21,7 @@ export function useSwitcherList(currentIndex: number, activeIndex: number) {
       } else if (row.bottom > bounds.bottom) {
         viewport.scrollTop += row.bottom - bounds.bottom;
       }
+      position = viewport.scrollTop;
     };
     reveal();
     const observer = new ResizeObserver(reveal);

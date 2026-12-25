@@ -1,6 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { useMobileViewport } from '@/hooks/use-mobile-viewport';
+import { AnimatedCounter } from './arc/animated-counter/animated-counter';
 import { FilterSearch, MobileFilters } from './mobile-filters';
 import { ObservationControls } from './observation-controls';
 import { UsagePercent } from './usage/UsageBar';
@@ -8,7 +9,7 @@ import { UsagePercent } from './usage/UsageBar';
 vi.mock('@/hooks/use-mobile-viewport', () => ({ useMobileViewport: vi.fn() }));
 
 describe('responsive controls', () => {
-  it('renders one exact mobile reading, keeping zero and missing samples distinct', () => {
+  it('keeps mobile readings static by default, with zero and missing samples distinct', () => {
     vi.mocked(useMobileViewport).mockReturnValue(true);
     for (const [value, expected] of [
       [0, '0.0%'],
@@ -18,6 +19,29 @@ describe('responsive controls', () => {
     ] as const) {
       const html = renderToStaticMarkup(<UsagePercent value={value} />);
       expect(html.replace(/<[^>]*>/g, '')).toBe(expected);
+    }
+  });
+
+  it('arms the same counter on mobile and desktop for a new node overview', () => {
+    for (const mobile of [true, false]) {
+      vi.mocked(useMobileViewport).mockReturnValue(mobile);
+      const viewMargin = mobile ? '0px 0px -100px' : undefined;
+      const html = renderToStaticMarkup(
+        <UsagePercent value={27.8} animateOnView viewMargin={viewMargin} />,
+      );
+      expect(html).toContain('>27.8%<');
+      expect(html).toBe(
+        renderToStaticMarkup(
+          <AnimatedCounter
+            value={27.8}
+            decimals={1}
+            suffix="%"
+            animateOnView
+            viewMargin={viewMargin}
+          />,
+        ),
+      );
+      expect(renderToStaticMarkup(<UsagePercent animateOnView />)).toBe('未知');
     }
   });
 

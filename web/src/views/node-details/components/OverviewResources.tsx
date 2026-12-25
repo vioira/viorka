@@ -7,8 +7,11 @@ import {
   type LucideIcon,
   MemoryStick,
 } from 'lucide-react';
-import type { ReactNode } from 'react';
-import type { HistoryPoint } from '@/api/metric-history';
+import type { UseInViewOptions } from 'motion/react';
+import { type ReactNode, useLayoutEffect, useState } from 'react';
+import { type HistoryPoint, historyRuns } from '@/api/metric-history';
+import type { MetricSummary } from '@/api/metric-summary';
+import type { NodeRecord } from '@/api/nodes';
 import {
   type CgroupBudget,
   decimalPercent,
@@ -23,6 +26,7 @@ import { Sparkline } from '@/components/arc/sparkline/sparkline';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import DailyTrafficDialog from '@/components/daily-traffic';
+import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
 import { byteAmount, formatBytes } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
@@ -32,11 +36,31 @@ const overviewTimeFormat = new Intl.DateTimeFormat('zh-CN', {
   minute: '2-digit',
 });
 
+// The panel reserves scroll padding for the floating dock and the device safe area.
+// Share one measurement so a row revealed by a swipe starts rolling together.
+function useReadingMargin(enabled: boolean) {
+  const [margin, setMargin] = useState<UseInViewOptions['margin']>();
+  useLayoutEffect(() => {
+    if (!enabled) return;
+    function measure() {
+      const bottom = parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom);
+      setMargin(bottom > 0 ? `0px 0px ${-Math.round(bottom)}px` : undefined);
+    }
+    measure();
+    window.addEventListener('resize', measure);
+    return () => window.removeEventListener('resize', measure);
+  }, [enabled]);
+  return margin;
+}
+
 function Resource({
   label,
   icon: Icon,
   color,
-  value,
+  percent,
+  viewMargin,
+  loading,
+  meter,
   context,
   info,
   action,
@@ -45,16 +69,21 @@ function Resource({
   label: string;
   icon: LucideIcon;
   color: string;
-  value?: ReactNode;
+  percent?: number;
+  viewMargin?: UseInViewOptions['margin'];
+  loading?: boolean;
+  meter?: ReactNode;
   context?: ReactNode;
   info?: ReactNode;
   action?: ReactNode;
-  children: ReactNode;
+  children?: ReactNode;
 }) {
+  const pending = loading && percent === undefined && !meter;
   return (
     <section
       aria-label={label}
-      className="v-card grid grid-rows-[auto_auto_1fr] gap-2 wrap-anywhere max-sm:p-3! sm:gap-4"
+      aria-busy={pending || undefined}
+      className="v-card flex min-w-0 flex-col gap-2 wrap-anywhere max-sm:p-3! sm:gap-4"
     >
       <div className="@container/resource flex h-6 items-center justify-between">
         <div className="flex items-center">
@@ -71,19 +100,40 @@ function Resource({
         </div>
         {action && <div className="-mr-2">{action}</div>}
       </div>
-      {value !== undefined && (
-        <div className="space-y-1">
-          <p className="text-(length:--text-2xl) font-medium tabular-nums">{value}</p>
-          <div className="min-h-4 text-(length:--text-xs) text-text-secondary tabular-nums">
-            {context}
+      {meter ?? (
+        <>
+          <div className="min-h-12 space-y-1 sm:min-h-15">
+            {pending ? (
+              <InitialSkeleton
+                label={`正在读取${label}`}
+                lines={context ? 1 : 2}
+                className={context ? 'min-h-7 max-w-52 sm:min-h-10' : 'max-w-52'}
+              />
+            ) : (
+              <p className="flex min-h-7 items-center text-(length:--text-2xl) font-medium text-foreground tabular-nums sm:min-h-10">
+                {percent !== undefined ? (
+                  <UsagePercent value={percent} animateOnView viewMargin={viewMargin} />
+                ) : (
+                  <>
+                    <span aria-hidden="true" className="text-text-secondary">
+                      --
+                    </span>
+                    <span className="sr-only">暂无采样</span>
+                  </>
+                )}
+              </p>
+            )}
+            {context && (
+              <div className="text-(length:--text-xs) leading-4 text-text-secondary tabular-nums">
+                {context}
+              </div>
+            )}
           </div>
-        </div>
+          {(pending || children) && (
+            <div className="mt-auto flex min-h-9 min-w-0 flex-col justify-end">{children}</div>
+          )}
+        </>
       )}
-      <div
-        className={`flex min-w-0 flex-col justify-end ${value === undefined ? 'row-span-2 sm:min-h-32' : 'sm:min-h-16'}`}
-      >
-        {children}
-      </div>
     </section>
   );
 }
@@ -93,21 +143,11 @@ function ResourceSparkline({
   value,
 }: {
   points: HistoryPoint[];
-  metric: string;
+  metric: 'cpu' | 'memory';
   value?: number;
 }) {
-  // Sparkline accepts a continuous numeric series. Keep only the latest run;
-  // never join missing observations or synthesize zero values.
-  let end = points.length - 1;
-  while (end >= 0 && !points[end].stats[metric]) end--;
-  let start = end;
-  while (
-    start > 0 &&
-    points[start - 1].stats[metric] &&
-    Date.parse(points[start].at) - Date.parse(points[start - 1].at) <= 60_000
-  )
-    start--;
-  const run = end < 0 ? [] : points.slice(start, end + 1);
+  // The sparkline can only represent a single continuous run.
+  const run = historyRuns(points, metric, 60).at(-1) ?? [];
   return (
     <div className="min-w-0">
       {run.length > 1 ? (
@@ -123,7 +163,14 @@ function ResourceSparkline({
           formatValue={(v) => `${v.toFixed(1)}%`}
         />
       ) : (
-        <p className="sm:pt-4 text-(length:--text-xs) text-text-secondary">等待连续采样</p>
+        // Reserve the same caption and plot space before minute history arrives.
+        <div className="flex min-h-14 flex-col justify-end sm:mt-8 sm:aspect-[280/36] sm:min-h-0">
+          {value !== undefined && (
+            <div className="pb-2">
+              <UsageBar value={value} label={metric === 'cpu' ? 'CPU 使用率' : '内存使用率'} />
+            </div>
+          )}
+        </div>
       )}
     </div>
   );
@@ -255,48 +302,63 @@ export function OverviewResourceBudgets({
   );
 }
 
+function capacity(used?: string, total?: string) {
+  if (used !== undefined && total !== undefined)
+    return `${formatBytes(used)} / ${formatBytes(total)}`;
+  if (used !== undefined) return `已用 ${formatBytes(used)}`;
+  if (total !== undefined) return `总计 ${formatBytes(total)}`;
+}
+
 export default function OverviewResources({
-  nodeId,
-  nodeName,
+  node,
   telemetry,
-  cpuPoints,
-  memoryPoints,
+  fastSummary,
+  fullSummary,
+  loading,
+  points = [],
 }: {
-  nodeId: string;
-  nodeName: string;
+  node?: Pick<NodeRecord, 'id' | 'name'>;
   telemetry?: TelemetrySnapshot;
-  cpuPoints: HistoryPoint[];
-  memoryPoints: HistoryPoint[];
-  now?: number;
+  fastSummary?: MetricSummary;
+  fullSummary?: MetricSummary;
+  loading?: boolean;
+  points?: HistoryPoint[];
 }) {
+  const viewMargin = useReadingMargin(!!node);
   const fast = telemetry?.fast;
   const full = telemetry?.full;
-  const cpu = fast?.errors.includes('cpu_unavailable') ? undefined : fast?.cpu_percent;
-  const load = full?.errors.includes('load_unavailable') ? undefined : full;
-  const memory = fast?.errors.includes('memory_unavailable') ? undefined : fast;
-  const ram = decimalPercent(memory?.ram_used, memory?.ram_total) ?? undefined;
-  const disk = full?.errors.includes('disk_unavailable') ? undefined : full;
+  const cpu = fast?.errors.includes('cpu_unavailable')
+    ? undefined
+    : (fast?.cpu_percent ?? fastSummary?.cpu ?? undefined);
+  const load = full?.errors.includes('load_unavailable') ? undefined : (full ?? fullSummary);
+  const loads = [load?.load_1, load?.load_5, load?.load_15];
+  const memory = fast?.errors.includes('memory_unavailable') ? undefined : (fast ?? fastSummary);
+  const ram =
+    decimalPercent(memory?.ram_used, memory?.ram_total) ?? fastSummary?.memory ?? undefined;
+  const disk = full?.errors.includes('disk_unavailable') ? undefined : (full ?? fullSummary);
   const diskPercent = filesystemUsagePercent(disk?.disk_used, disk?.disk_available) ?? undefined;
   const traffic = fast?.errors.includes('traffic_unavailable') ? undefined : fast?.traffic;
   const billing = telemetry?.settings
     ? (telemetry.settings.traffic ?? defaultTrafficSettings)
     : undefined;
-  const used = billing
-    ? billableTraffic(traffic?.rx_bytes, traffic?.tx_bytes, billing.billing_mode)
-    : undefined;
-  const quota = billing ? BigInt(billing.quota_bytes) : undefined;
+  const mode = billing?.billing_mode ?? fastSummary?.traffic_billing_mode;
+  const rx = traffic?.rx_bytes ?? fastSummary?.period_rx_bytes;
+  const tx = traffic?.tx_bytes ?? fastSummary?.period_tx_bytes;
+  const used = mode ? billableTraffic(rx, tx, mode) : undefined;
+  const quotaBytes = billing?.quota_bytes ?? fastSummary?.quota_bytes;
+  const quota = quotaBytes === undefined ? undefined : BigInt(quotaBytes);
   const ratio = used !== undefined && quota ? Number((used * 10000n) / quota) / 100 : undefined;
   const trafficSegments = [
-    ...(billing?.billing_mode !== 'outbound' && traffic?.rx_bytes !== undefined
-      ? [{ id: 'rx', label: '接收', value: Number(traffic.rx_bytes) }]
+    ...(mode !== 'outbound' && rx !== undefined
+      ? [{ id: 'rx', label: '接收', value: Number(rx) }]
       : []),
-    ...(billing?.billing_mode !== 'inbound' && traffic?.tx_bytes !== undefined
-      ? [{ id: 'tx', label: '发送', value: Number(traffic.tx_bytes) }]
+    ...(mode !== 'inbound' && tx !== undefined
+      ? [{ id: 'tx', label: '发送', value: Number(tx) }]
       : []),
   ];
-  const billingLabel = billing
-    ? { both: '双向计费', inbound: '仅入站计费', outbound: '仅出站计费' }[billing.billing_mode]
-    : '计费设置未知';
+  const billingLabel = mode
+    ? { both: '双向计费', inbound: '仅入站计费', outbound: '仅出站计费' }[mode]
+    : '尚未读取计费设置';
   const trafficDetails = [
     billingLabel,
     traffic?.month_start
@@ -313,96 +375,103 @@ export default function OverviewResources({
         label="CPU"
         icon={Cpu}
         color="var(--metric-cpu)"
-        value={<UsagePercent value={cpu} />}
+        loading={loading}
+        percent={cpu}
+        viewMargin={viewMargin}
         context={
-          <span className="sm:whitespace-nowrap">
-            负载 <span className="sr-only">（1 / 5 / 15 分钟）</span>
-            {[load?.load_1, load?.load_5, load?.load_15]
-              .map((value) => (value === undefined ? '未知' : value.toFixed(2)))
-              .join(' / ')}
-          </span>
+          loads.some((value) => value !== undefined) && (
+            <span className="sm:whitespace-nowrap">
+              <span className="max-[23rem]:block">负载 </span>
+              <span className="sr-only">（1 / 5 / 15 分钟）</span>
+              {loads.map((value) => (value === undefined ? '--' : value.toFixed(2))).join(' / ')}
+            </span>
+          )
         }
       >
-        <ResourceSparkline points={cpuPoints} metric="cpu" value={cpu} />
+        {(loading || cpu !== undefined || points.length > 0) && (
+          <ResourceSparkline points={points} metric="cpu" value={cpu} />
+        )}
       </Resource>
       <Resource
         label="内存"
         icon={MemoryStick}
         color="var(--metric-memory)"
-        value={<UsagePercent value={ram} />}
-        context={`${formatBytes(memory?.ram_used)} / ${formatBytes(memory?.ram_total)}`}
+        loading={loading}
+        percent={ram}
+        viewMargin={viewMargin}
+        context={capacity(memory?.ram_used, memory?.ram_total)}
       >
-        <ResourceSparkline points={memoryPoints} metric="memory" value={ram} />
+        {(loading || ram !== undefined || points.length > 0) && (
+          <ResourceSparkline points={points} metric="memory" value={ram} />
+        )}
       </Resource>
       <Resource
         label="文件系统"
         icon={HardDrive}
         color="var(--text-secondary)"
-        value={<UsagePercent value={diskPercent} />}
-        context={`${formatBytes(disk?.disk_used)} / ${formatBytes(disk?.disk_total)}`}
+        loading={loading}
+        percent={diskPercent}
+        viewMargin={viewMargin}
+        context={capacity(disk?.disk_used, disk?.disk_total)}
       >
-        <div className="pb-2">
-          <UsageBar value={diskPercent} label="磁盘使用率" />
-        </div>
+        {diskPercent !== undefined && (
+          <div className="pb-2">
+            <UsageBar value={diskPercent} label="磁盘使用率" />
+          </div>
+        )}
       </Resource>
       <Resource
         label="当月流量"
         action={
-          <DailyTrafficDialog
-            key={nodeId}
-            scope="console"
-            nodeId={nodeId}
-            name={nodeName}
-            live={telemetry?.daily_traffic}
-          />
+          node && (
+            <DailyTrafficDialog
+              key={node.id}
+              scope="console"
+              nodeId={node.id}
+              name={node.name}
+              live={telemetry?.daily_traffic}
+            />
+          )
         }
         icon={ChartNoAxesColumn}
         color={`var(--${usageTone(ratio)})`}
-        value={used === undefined ? '未知' : undefined}
-        context={
-          quota !== undefined && used !== undefined && quota > 0n && used > quota ? (
-            <span className="text-danger">已超出 {formatBytes((used - quota).toString())}</span>
-          ) : quota ? (
-            `额度 ${formatBytes(quota.toString())}`
-          ) : quota === 0n ? (
-            '无限额度'
-          ) : (
-            '额度未知'
+        loading={loading}
+        context={quota ? `额度 ${formatBytes(quota)}` : quota === 0n ? '无限额度' : undefined}
+        info={
+          (!loading || mode) && (
+            <Tooltip openOnClick content={trafficDetails}>
+              <Button
+                variant="ghost"
+                size="sm"
+                className="size-(--control-height-sm) px-0! @max-[11rem]/resource:order-first @max-[11rem]/resource:-ml-2"
+                aria-label={
+                  traffic?.quality.length ? '查看流量采集异常与计费信息' : '查看流量计费信息'
+                }
+              >
+                <TrafficIcon
+                  size={16}
+                  aria-hidden="true"
+                  className={traffic?.quality.length ? 'text-warning' : 'text-text-secondary'}
+                />
+              </Button>
+            </Tooltip>
           )
         }
-        info={
-          <Tooltip openOnClick content={trafficDetails}>
-            <Button
-              variant="ghost"
-              size="sm"
-              className="size-(--control-height-sm) px-0! @max-[11rem]/resource:order-first @max-[11rem]/resource:-ml-2"
-              aria-label={
-                traffic?.quality.length ? '查看流量采集异常与计费信息' : '查看流量计费信息'
-              }
-            >
-              <TrafficIcon
-                size={16}
-                aria-hidden="true"
-                className={traffic?.quality.length ? 'text-warning' : 'text-text-secondary'}
-              />
-            </Button>
-          </Tooltip>
+        meter={
+          used !== undefined && quota !== undefined ? (
+            <UsageMeter
+              summary
+              viewMargin={viewMargin}
+              label="当月计费流量"
+              segments={trafficSegments}
+              limit={quota > 0n ? Number(quota) : undefined}
+              formatAmount={byteAmount}
+              freeLabel="剩余"
+              overLabel="超出"
+            />
+          ) : undefined
         }
-      >
-        {used !== undefined && quota !== undefined ? (
-          <UsageMeter
-            summary
-            label="当月计费流量"
-            segments={trafficSegments}
-            limit={quota > 0n ? Number(quota) : undefined}
-            formatAmount={byteAmount}
-            freeLabel="剩余"
-            overLabel="超出"
-          />
-        ) : (
-          <span className="text-(length:--text-xs) text-text-secondary">等待有效流量数据</span>
-        )}
-      </Resource>
+      />
     </div>
   );
 }

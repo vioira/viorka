@@ -37,11 +37,15 @@ function statusTone(state: string): BadgeTone {
 export default function OverviewIdentity({
   node,
   now,
+  loading,
+  summaryReceivedAt,
   refreshing,
   onRefresh,
 }: {
   node: NodeRecord;
   now: number;
+  loading?: boolean;
+  summaryReceivedAt?: string;
   refreshing: boolean;
   onRefresh: () => void;
 }) {
@@ -60,7 +64,7 @@ export default function OverviewIdentity({
   const fullStale =
     node.state !== 'online' || !telemetry || telemetryStale(telemetry, 'full', now, control);
 
-  const region = nodeRegion(node.location);
+  const region = node.location?.country_code ? nodeRegion(node.location) : '';
   const engineCapability = nodeEngineLabel(node);
   const uptime = nodeUptimeParts(node, now);
   const group = node.categories?.find((c) => c.kind === 'group');
@@ -102,12 +106,19 @@ export default function OverviewIdentity({
     });
   }
 
-  const stale = fastSampledAt ? fastStale : fullStale;
-  const freshnessLabel = receivedAt
-    ? `面板接收 ${timeFormat.format(new Date(receivedAt))}`
-    : fastSampledAt || fullSampledAt
-      ? '接收时间未知'
-      : '等待采样';
+  const stale = (fastSampledAt && fastStale) || (fullSampledAt && fullStale);
+  const current = (fastSampledAt && !fastStale) || (fullSampledAt && !fullStale);
+  let freshnessLabel = node.state === 'online' ? '等待采样' : '暂无采样';
+  if (receivedAt) {
+    const receipt = stale ? (current ? '部分过期，接收' : '采样已过期，接收') : '面板接收';
+    freshnessLabel = `${receipt} ${timeFormat.format(new Date(receivedAt))}`;
+  } else if (fastSampledAt || fullSampledAt) {
+    freshnessLabel = '接收时间未知';
+  } else if (summaryReceivedAt) {
+    freshnessLabel = `列表快照 ${timeFormat.format(new Date(summaryReceivedAt))}`;
+  } else if (loading) {
+    freshnessLabel = '正在读取指标';
+  }
 
   return (
     <section aria-label="节点状态与快捷信息" className="v-card space-y-3">
@@ -126,13 +137,13 @@ export default function OverviewIdentity({
           )}
         </div>
 
-        <div className="flex shrink-0 items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-between">
           <Popover>
             <PopoverTrigger asChild>
               <button
                 type="button"
                 aria-label={`查看采样时间详情，${freshnessLabel}`}
-                className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2.5 text-(length:--text-xs) tabular-nums transition-colors duration-(--duration-fast) hover:bg-surface-muted ${
+                className={`inline-flex min-h-9 cursor-pointer items-center gap-1.5 rounded-(--radius-control) px-2.5 text-(length:--text-xs) tabular-nums transition-colors duration-(--duration-fast) hover:bg-surface-muted max-sm:-ml-2.5 ${
                   receivedAt && stale
                     ? 'text-(--status-warning-text)'
                     : 'text-text-secondary hover:text-foreground'
@@ -152,6 +163,9 @@ export default function OverviewIdentity({
                 {(
                   [
                     ['最后在线', nodeTime(node.last_seen_at)],
+                    ...(summaryReceivedAt
+                      ? ([['列表快照', nodeTime(summaryReceivedAt)]] as const)
+                      : []),
                     ['面板接收快速指标', nodeTime(fastReceivedAt ?? '')],
                     ['节点快速采样', nodeTime(fastSampledAt ?? ''), fastSampledAt && fastStale],
                     ['面板接收完整指标', nodeTime(fullReceivedAt ?? '')],
@@ -160,6 +174,9 @@ export default function OverviewIdentity({
                       '资产上报',
                       node.inventory?.sampled_at ? nodeTime(node.inventory.sampled_at) : '尚未上报',
                     ],
+                    ...(node.inventory && !node.inventory.public_ipv6
+                      ? ([['公网 IPv6', '尚未上报']] as const)
+                      : []),
                   ] as const
                 ).map(([label, value, expired]) => (
                   <div
@@ -201,27 +218,28 @@ export default function OverviewIdentity({
             </span>
           </span>
         )}
-        {uptime.sampleHint ? (
-          <Tooltip content={uptime.sampleHint} openOnClick>
-            <button
-              type="button"
-              className="inline-flex cursor-help items-center gap-1.5 text-(--status-warning-text) tabular-nums"
-              aria-label={`系统运行时长 ${uptime.duration}，${uptime.sampleHint}`}
-            >
+        {node.uptime_seconds !== undefined &&
+          (uptime.sampleHint ? (
+            <Tooltip content={uptime.sampleHint} openOnClick>
+              <button
+                type="button"
+                className="inline-flex cursor-help items-center gap-1.5 text-(--status-warning-text) tabular-nums"
+                aria-label={`系统运行时长 ${uptime.duration}，${uptime.sampleHint}`}
+              >
+                <Timer size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
+                <span>已运行 {uptime.duration}</span>
+              </button>
+            </Tooltip>
+          ) : (
+            <span className="inline-flex items-center gap-1.5 tabular-nums">
               <Timer size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
               <span>已运行 {uptime.duration}</span>
-            </button>
-          </Tooltip>
-        ) : (
-          <span className="inline-flex items-center gap-1.5 tabular-nums">
-            <Timer size={14} strokeWidth={1.75} aria-hidden="true" className="shrink-0" />
-            <span>已运行 {uptime.duration}</span>
-          </span>
-        )}
+            </span>
+          ))}
       </div>
 
-      <div className="space-y-2.5 border-t border-border-subtle pt-3">
-        <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center">
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 border-t border-border-subtle pt-3">
+        <div className="grid w-full min-w-0 grid-cols-1 gap-2 sm:flex sm:w-auto sm:flex-wrap sm:items-center">
           {endpoints.length > 0 ? (
             endpoints.map((item) => {
               const copied = copyState === 'copied' && activeKey === item.key;
@@ -232,7 +250,7 @@ export default function OverviewIdentity({
                   aria-label={`复制${item.copyLabel} ${item.value}`}
                   title={`点击复制 ${item.value}`}
                   onClick={() => void handleCopy(item.key, item.copyLabel, item.value)}
-                  className="flex min-h-11 min-w-0 max-w-full cursor-pointer items-center justify-between gap-2.5 rounded-(--radius-control) border border-border bg-surface-muted/45 px-3 py-1.5 text-left transition-colors duration-(--duration-fast) hover:border-border-strong hover:bg-surface-muted active:bg-surface-muted sm:min-h-9"
+                  className="flex min-h-11 min-w-0 max-w-full cursor-pointer items-center justify-between gap-2.5 rounded-(--radius-control) border border-text-muted bg-surface-muted/45 px-3 py-1.5 text-left transition-colors duration-(--duration-fast) hover:border-(--accent-strong) hover:bg-surface-muted active:bg-surface-muted sm:min-h-9"
                 >
                   <span className="flex min-w-0 flex-1 items-center gap-2">
                     <span className="shrink-0 text-(length:--text-xs) text-text-secondary">
@@ -265,15 +283,12 @@ export default function OverviewIdentity({
               公网出口地址尚未上报
             </span>
           )}
-          {node.inventory && !node.inventory.public_ipv6 && (
-            <span className="px-1 text-(length:--text-xs) text-text-muted">IPv6 未上报</span>
-          )}
         </div>
 
         {(group || tags.length > 0) && (
-          <div className="flex flex-wrap items-center gap-1.5">
+          <div className="flex min-w-0 flex-wrap items-center gap-1.5 sm:ml-auto">
             {group && (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-(length:--text-xs) font-medium text-foreground">
+              <span className="inline-flex min-w-0 items-center gap-1.5 wrap-anywhere rounded-full border border-border bg-surface-raised px-2.5 py-0.5 text-(length:--text-xs) font-medium text-foreground">
                 <Folder
                   size={12}
                   strokeWidth={1.75}
@@ -294,7 +309,7 @@ export default function OverviewIdentity({
             {tags.map((tag) => (
               <span
                 key={tag.id}
-                className="inline-flex items-center gap-1 rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-(length:--text-xs) text-text-secondary"
+                className="inline-flex min-w-0 items-center gap-1 wrap-anywhere rounded-full border border-border bg-surface-muted px-2.5 py-0.5 text-(length:--text-xs) text-text-secondary"
               >
                 <span>{tag.name}</span>
                 {tag.shared && (

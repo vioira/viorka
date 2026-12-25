@@ -1,6 +1,7 @@
 import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, Pause, Play } from 'lucide-react';
 import { useState } from 'react';
 import { Link, useLocation } from 'react-router';
+import type { MetricSummary } from '@/api/metric-summary';
 import type { MetricTrend } from '@/api/metric-trends';
 import { type NodeRecord, nodeTime, originMigrationLabels } from '@/api/nodes';
 import { type TelemetryFast, telemetryStale } from '@/api/telemetry';
@@ -55,6 +56,8 @@ type FrozenNetworkSnapshot = {
 
 export default function NodeOverview({
   node,
+  initialMetrics,
+  connecting = false,
   loading = false,
   missing = false,
   admin = false,
@@ -63,6 +66,8 @@ export default function NodeOverview({
   onSelectTab,
 }: {
   node: NodeRecord | null;
+  initialMetrics?: MetricSummary;
+  connecting?: boolean;
   loading?: boolean;
   missing?: boolean;
   admin?: boolean;
@@ -128,18 +133,17 @@ export default function NodeOverview({
     if (loading) {
       return (
         <div className="node-overview min-w-0 space-y-4">
-          <div className="v-card">
+          <div className="v-card min-h-65 max-[22.5rem]:min-h-73 sm:min-h-43 lg:min-h-42">
             <InitialSkeleton label="正在读取节点概览" lines={3} />
           </div>
-          <div className="grid min-w-0 grid-cols-2 gap-2 sm:gap-4 xl:grid-cols-4">
-            {['cpu', 'memory', 'disk', 'traffic'].map((slot) => (
-              <div
-                key={slot}
-                className="rounded-(--radius-panel) border-[1px] border-border bg-surface p-5"
-              >
-                <InitialSkeleton label="" lines={3} />
-              </div>
-            ))}
+          <OverviewResources loading />
+          <div className="grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
+            <div className="v-card min-h-96">
+              <InitialSkeleton label="正在读取网络趋势" />
+            </div>
+            <div className="v-card min-h-44 self-start">
+              <InitialSkeleton label="正在读取引擎状态" />
+            </div>
           </div>
         </div>
       );
@@ -162,6 +166,11 @@ export default function NodeOverview({
 
   const telemetry = node.monitoring?.telemetry;
   const control = node.monitoring?.telemetry_control;
+  const pending = (loading && !node.monitoring) || (connecting && !telemetry);
+  const summary = !node.monitoring && node.state === 'online' ? initialMetrics : undefined;
+  const fastSummary = summary && now < Date.parse(summary.expires_at) ? summary : undefined;
+  const fullSummary =
+    summary?.full_expires_at && now < Date.parse(summary.full_expires_at) ? summary : undefined;
   const freshFast =
     node.state === 'online' && telemetry && !telemetryStale(telemetry, 'fast', now, control)
       ? telemetry.fast
@@ -178,6 +187,9 @@ export default function NodeOverview({
   const displayedTx = frozenNetwork ? frozenNetwork.tx : liveTx;
   const displayedTcp = frozenNetwork ? frozenNetwork.tcp : liveTcp;
   const displayedUdp = frozenNetwork ? frozenNetwork.udp : liveUdp;
+  const hasNetworkStats = [displayedRx, displayedTx, displayedTcp, displayedUdp].some(
+    (value) => value !== undefined,
+  );
   const lastSeenRelative = node.last_seen_at ? nodeLastSeenCompact(node.last_seen_at, now) : '';
 
   return (
@@ -185,22 +197,27 @@ export default function NodeOverview({
       <OverviewIdentity
         node={node}
         now={now}
-        refreshing={overviewLoading || refreshing}
+        loading={pending}
+        summaryReceivedAt={(fastSummary ?? fullSummary)?.received_at}
+        refreshing={overviewLoading || refreshing || loading}
         onRefresh={() => void handleRefresh()}
       />
 
       <OverviewResources
-        nodeId={node.id}
-        nodeName={node.name}
-        now={now}
+        node={node}
+        loading={pending}
+        fastSummary={fastSummary}
+        fullSummary={fullSummary}
         telemetry={telemetry}
-        cpuPoints={history?.points ?? []}
-        memoryPoints={history?.points ?? []}
+        points={history?.points}
       />
 
       <div className="grid min-w-0 items-start gap-4 lg:grid-cols-[minmax(0,1.65fr)_minmax(0,1fr)] xl:grid-cols-[minmax(0,1.85fr)_minmax(0,1fr)]">
         <div className="min-w-0 space-y-4">
-          <section className="v-card min-w-0 space-y-3" aria-label="网络趋势">
+          <section
+            className={`v-card min-w-0 space-y-3 ${!displayedTrend && (pending || connecting) ? 'min-h-96' : ''}`}
+            aria-label="网络趋势"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="v-card-title">网络趋势</h2>
@@ -242,38 +259,51 @@ export default function NodeOverview({
               </div>
             </div>
 
-            <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-(length:--text-xs) tabular-nums">
-              <span className="inline-flex items-center gap-1 text-text-secondary">
-                <ArrowDown
-                  size={14}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  style={{ color: 'var(--metric-rx)' }}
-                />
-                <span>下行</span>
-                <span className="font-medium text-foreground">{formatByteRate(displayedRx)}</span>
-              </span>
-              <span className="inline-flex items-center gap-1 text-text-secondary">
-                <ArrowUp
-                  size={14}
-                  strokeWidth={1.75}
-                  aria-hidden="true"
-                  style={{ color: 'var(--metric-tx)' }}
-                />
-                <span>上行</span>
-                <span className="font-medium text-foreground">{formatByteRate(displayedTx)}</span>
-              </span>
-              {(displayedTcp !== undefined || displayedUdp !== undefined) && (
-                <span className="text-text-secondary">
-                  连接{' '}
+            {pending ? (
+              <InitialSkeleton label="正在读取网络速率" lines={1} className="max-w-64" />
+            ) : hasNetworkStats ? (
+              <div className="flex min-h-5 flex-wrap items-center gap-x-4 gap-y-1.5 text-(length:--text-xs) tabular-nums">
+                <span className="inline-flex items-center gap-1 text-text-secondary">
+                  <ArrowDown
+                    size={14}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    style={{ color: 'var(--metric-rx)' }}
+                  />
+                  <span>下行</span>
                   <span className="font-medium text-foreground">
-                    TCP {displayedTcp ?? '未知'} / UDP {displayedUdp ?? '未知'}
+                    {formatByteRate(displayedRx, '--')}
                   </span>
                 </span>
-              )}
-            </div>
+                <span className="inline-flex items-center gap-1 text-text-secondary">
+                  <ArrowUp
+                    size={14}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                    style={{ color: 'var(--metric-tx)' }}
+                  />
+                  <span>上行</span>
+                  <span className="font-medium text-foreground">
+                    {formatByteRate(displayedTx, '--')}
+                  </span>
+                </span>
+                {(displayedTcp !== undefined || displayedUdp !== undefined) && (
+                  <span className="text-text-secondary">
+                    连接{' '}
+                    <span className="font-medium text-foreground">
+                      TCP {displayedTcp ?? '--'} / UDP {displayedUdp ?? '--'}
+                    </span>
+                  </span>
+                )}
+              </div>
+            ) : null}
 
-            <MetricPlot chart={networkChart} loading={false} mode="live" data={displayedTrend} />
+            <MetricPlot
+              chart={networkChart}
+              loading={pending || connecting}
+              mode="live"
+              data={displayedTrend}
+            />
           </section>
 
           <TCPProbeQuality

@@ -15,7 +15,10 @@ vi.mock('./components/NodeSettings', () => {
 });
 vi.mock('./components/NodeOverview', () => ({ default: () => 'overview' }));
 vi.mock('./use-node', () => ({
-  useNode: (id: string) => ({ node: { id, name: 'test', kind: 'vps', state: 'online' } }),
+  useNode: (id: string) => ({
+    node: { id, name: 'test', kind: 'vps', state: 'online' },
+    metrics: { state: 'connecting' },
+  }),
 }));
 vi.mock('@/components/node-classification', () => ({ useCategoryCatalog: loads.catalog }));
 
@@ -32,9 +35,7 @@ function render(tab: string) {
 }
 
 it('保留独立的计费说明，离线时仍能从当月流量查看历史', () => {
-  const html = renderToStaticMarkup(
-    <OverviewResources nodeId="n1" nodeName="测试节点" cpuPoints={[]} memoryPoints={[]} />,
-  );
+  const html = renderToStaticMarkup(<OverviewResources node={{ id: 'n1', name: '测试节点' }} />);
   expect(html).toContain('aria-label="查看测试节点的每日流量"');
   expect(html).toContain('>每日流量</span>');
   expect(html).not.toContain('after:inset-0');
