@@ -7,11 +7,11 @@ import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Transition } from "motion/react";
 import { X } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
+import { LayerContext, useDialogLayer } from "../lib/use-dialog-layer";
 import styles from "./dialog.module.css";
 
 /** Mirrors the open state so the content can stay mounted while it animates out, and retarget mid-flight if it is reopened or closed early. */
 const OpenContext = createContext<boolean | null>(null);
-const LayerContext = createContext<{ depth: number; register: () => () => void } | null>(null);
 
 export function Dialog({ open: openProp, defaultOpen = false, onOpenChange, ...props }: ComponentPropsWithoutRef<typeof DialogPrimitive.Root>) {
   const [uncontrolled, setUncontrolled] = useState(defaultOpen);
@@ -49,13 +49,12 @@ function SwapText({ text }: { text: string }) {
 export function DialogContent({ title, description, children, footer, bare = false, placement = "center", className, onPointerDownOutside, ...props }: DialogContentProps) {
   const open = useContext(OpenContext);
   const reduced = useReducedMotion();
-  const parent = useContext(LayerContext);
+  const { parent, depth, overlay, panel } = useDialogLayer();
   const [childCount, setChildCount] = useState(0);
   const register = useCallback(() => {
     setChildCount(count => count + 1);
     return () => setChildCount(count => count - 1);
   }, []);
-  const depth = parent ? parent.depth + 1 : 0;
   const layer = useMemo(() => ({ depth, register }), [depth, register]);
   const covered = childCount > 0;
   useLayoutEffect(() => {
@@ -90,8 +89,8 @@ export function DialogContent({ title, description, children, footer, bare = fal
   // Each panel has its own stacking level; only the front panel accepts interaction.
   return <AnimatePresence>
     {open && <DialogPrimitive.Portal key="dialog" forceMount>
-      <DialogPrimitive.Overlay forceMount asChild><motion.div className={styles.overlay} data-nested={depth > 0 || undefined} style={{ zIndex: 50 + depth * 2 }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? fade : leave }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }} /></DialogPrimitive.Overlay>
-      <DialogPrimitive.Content {...props} onPointerDownOutside={pressOutside} forceMount asChild><motion.div className={classes} data-bare={bare || undefined} data-placement={placement !== "center" ? placement : undefined} data-covered={covered || undefined} inert={covered || undefined} style={{ zIndex: 51 + depth * 2 }} initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 1 }} animate={{ opacity: covered ? "var(--dialog-parent-opacity)" : 1, y: covered && !reduced ? -8 : 0, scale: covered && !reduced ? .96 : 1 }} exit={reduced ? { opacity: 0, transition: fade } : { opacity: 0, y: 8, scale: 1, transition: leave }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }}>{inner}</motion.div></DialogPrimitive.Content>
+      <DialogPrimitive.Overlay forceMount asChild><motion.div className={styles.overlay} data-nested={depth > 0 || undefined} style={{ zIndex: overlay }} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? fade : leave }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }} /></DialogPrimitive.Overlay>
+      <DialogPrimitive.Content {...props} onPointerDownOutside={pressOutside} forceMount asChild><motion.div className={classes} data-bare={bare || undefined} data-placement={placement !== "center" ? placement : undefined} data-covered={covered || undefined} inert={covered || undefined} style={{ zIndex: panel }} initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8, scale: 1 }} animate={{ opacity: covered ? "var(--dialog-parent-opacity)" : 1, y: covered && !reduced ? -8 : 0, scale: covered && !reduced ? .96 : 1 }} exit={reduced ? { opacity: 0, transition: fade } : { opacity: 0, y: 8, scale: 1, transition: leave }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }}>{inner}</motion.div></DialogPrimitive.Content>
     </DialogPrimitive.Portal>}
   </AnimatePresence>;
 }

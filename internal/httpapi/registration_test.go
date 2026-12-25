@@ -4,6 +4,7 @@ import (
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
+	"slices"
 	"strings"
 	"testing"
 
@@ -76,6 +77,48 @@ func TestRegistrationAPI(t *testing.T) {
 	expectStatus(t, f.request("GET", secretPath, nil, true), 503)
 	expectStatus(t, f.request("GET", path, nil, true), 503)
 }
+func TestRegistrationCategoryAPI(t *testing.T) {
+	f := setup(t, "admin")
+	const path = "/api/v1/node-registration-tokens"
+	const register = "/api/v1/agents/register"
+	in := auth.RegistrationOptions{Name: "batch", Kind: "nat", MaxUses: 1, ExpiresInHours: 24,
+		Categories: &auth.EnrollmentCategories{Revision: 1, Items: []auth.EnrollmentCategory{
+			{Kind: "group", Name: "Tokyo"}, {Kind: "tag", Name: "Edge"},
+		}},
+	}
+	expectStatus(t, f.request("POST", path, map[string]any{
+		"name": "batch", "kind": "nat", "max_uses": 1, "expires_in_hours": 24,
+		"categories": map[string]any{"revision": 1, "items": []map[string]any{{"kind": "tag", "name": "Edge", "shared": true}}},
+	}, true), 400)
+	resp := f.request("POST", path, in, true)
+	if resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatal("registration secret can be cached")
+	}
+	token := decodeResponse[auth.RegistrationSecret](t, resp, 201)
+	if len(token.CategoryIDs) != 2 {
+		t.Fatal("missing token defaults")
+	}
+	if problem := decodeResponse[ErrorResponse](t, f.request("POST", path, in, true), 409); problem.Code != "category_conflict" {
+		t.Fatal(problem.Code)
+	}
+	list := decodeResponse[RegistrationTokensResponse](t, f.request("GET", path, nil, true), 200)
+	if list.Total != 1 || len(list.Items) != 1 || !slices.Equal(list.Items[0].CategoryIDs, token.CategoryIDs) {
+		t.Fatal("token list", list)
+	}
+	key, _, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := map[string]any{"token": token.Token, "protocol_version": "1.0", "public_key": base64.StdEncoding.EncodeToString(key), "categories": in.Categories}
+	expectStatus(t, f.request("POST", register, request, false), 400)
+	delete(request, "categories")
+	node := decodeResponse[EnrollResponse](t, f.request("POST", register, request, false), 201)
+	n := decodeResponse[inventory.Node](t, f.request("GET", "/api/v1/nodes/"+node.NodeID, nil, true), 200)
+	if len(n.Categories) != 2 || n.Categories[0].Name != "Tokyo" || n.Categories[1].Name != "Edge" {
+		t.Fatal("initial categories", n.Categories)
+	}
+}
+
 func TestRegistrationAdminOnly(t *testing.T) {
 	for _, role := range []string{"viewer", "operator"} {
 		t.Run(role, func(t *testing.T) {

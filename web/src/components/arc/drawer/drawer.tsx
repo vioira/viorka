@@ -7,6 +7,7 @@ import { AnimatePresence, animate, motion, useMotionValue, useReducedMotion } fr
 import type { PanInfo, Transition } from "motion/react";
 import { X } from "lucide-react";
 import { motionTokens } from "../lib/motion-tokens";
+import { useDialogLayer } from "../lib/use-dialog-layer";
 import styles from "./drawer.module.css";
 
 /**
@@ -94,6 +95,10 @@ export function DrawerContent({
   ...props
 }: DrawerContentProps) {
   const drawer = useContext(DrawerContext);
+  const { depth, overlay, panel } = useDialogLayer();
+  const nested = depth > 0 && !container;
+  const overlayStyle = nested ? { zIndex: overlay } : undefined;
+  const panelStyle = nested ? { zIndex: panel } : undefined;
   const reduced = useReducedMotion();
   const panelRef = useRef<HTMLDivElement>(null);
   const offset = useMotionValue<number | string>(0);
@@ -154,8 +159,8 @@ export function DrawerContent({
   if (drawer === null) {
     return (
       <DialogPrimitive.Portal container={container}>
-        <DialogPrimitive.Overlay className={`${styles.overlay} ${styles.keyframes}`} data-contained={container ? "" : undefined} />
-        <DialogPrimitive.Content {...props} onInteractOutside={onInteractOutside} data-side={side} data-contained={container ? "" : undefined} className={`${classes} ${styles.keyframes}`}>{inner}</DialogPrimitive.Content>
+        <DialogPrimitive.Overlay style={overlayStyle} className={`${styles.overlay} ${styles.keyframes}`} data-contained={container ? "" : undefined} />
+        <DialogPrimitive.Content {...props} style={nested ? { ...props.style, ...panelStyle } : props.style} onInteractOutside={onInteractOutside} data-side={side} data-contained={container ? "" : undefined} className={`${classes} ${styles.keyframes}`}>{inner}</DialogPrimitive.Content>
       </DialogPrimitive.Portal>
     );
   }
@@ -165,11 +170,11 @@ export function DrawerContent({
     <AnimatePresence custom={drawer.flung}>
       {drawer.open && (
         <DialogPrimitive.Portal key="drawer" forceMount container={container}>
-          <DialogPrimitive.Overlay forceMount asChild><motion.div className={styles.overlay} data-contained={container ? "" : undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? fade : { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] } }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }} /></DialogPrimitive.Overlay>
+          <DialogPrimitive.Overlay forceMount asChild><motion.div className={styles.overlay} style={overlayStyle} data-contained={container ? "" : undefined} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0, transition: reduced ? fade : { duration: motionTokens.duration.fast, ease: [...motionTokens.ease.standard] } }} transition={reduced ? fade : { duration: motionTokens.duration.standard, ease: [...motionTokens.ease.enter] }} /></DialogPrimitive.Overlay>
           <DialogPrimitive.Content {...props} forceMount onInteractOutside={event => {
                                 onInteractOutside?.(event);
                                 if (event.detail.originalEvent.timeStamp < drawer.openedAt.current) event.preventDefault();
-                              }} asChild><motion.div ref={panelRef} className={classes} data-side={side} data-contained={container ? "" : undefined} style={{ [axis]: offset }} variants={{ exit: (flung: boolean) => reduced ? { opacity: 0, transition: fade } : { ...offscreen, opacity: [1, 1, 0], transition: flung ? flingOut : leave } }} initial={reduced ? { opacity: 0 } : { ...offscreen, opacity: 1 }} animate={reduced ? { opacity: 1 } : { [axis]: 0, opacity: 1 }} exit="exit" transition={reduced ? fade : motionTokens.spring.smooth}>{inner}</motion.div></DialogPrimitive.Content>
+                              }} asChild><motion.div ref={panelRef} className={classes} data-side={side} data-contained={container ? "" : undefined} style={{ ...panelStyle, [axis]: offset }} variants={{ exit: (flung: boolean) => reduced ? { opacity: 0, transition: fade } : { ...offscreen, opacity: [1, 1, 0], transition: flung ? flingOut : leave } }} initial={reduced ? { opacity: 0 } : { ...offscreen, opacity: 1 }} animate={reduced ? { opacity: 1 } : { [axis]: 0, opacity: 1 }} exit="exit" transition={reduced ? fade : motionTokens.spring.smooth}>{inner}</motion.div></DialogPrimitive.Content>
         </DialogPrimitive.Portal>
       )}
     </AnimatePresence>

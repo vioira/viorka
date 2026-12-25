@@ -109,7 +109,12 @@ func TestRegistrationAgentProcess(t *testing.T) {
 	f := switchPublicOrigin(t, setupConfigured(t, "admin", true))
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	token, err := f.agents.CreateRegistrationToken(ctx, "user", auth.RegistrationOptions{Name: "process", Kind: "nat", MaxUses: 2, ExpiresInHours: 1})
+	token, err := f.agents.CreateRegistrationToken(ctx, "user", auth.RegistrationOptions{
+		Name: "process", Kind: "nat", MaxUses: 2, ExpiresInHours: 1,
+		Categories: &auth.EnrollmentCategories{Revision: 1, Items: []auth.EnrollmentCategory{
+			{Kind: "group", Name: "Batch"}, {Kind: "tag", Name: "Edge"},
+		}},
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,9 +192,11 @@ func TestRegistrationAgentProcess(t *testing.T) {
 						if result == nil {
 							continue
 						}
-						if n.Domain != "edge.example.com" || result.State != "applied" || result.AppliedRevision < 2 {
+						if len(n.Categories) != 0 || n.Domain != "edge.example.com" || result.State != "applied" || result.AppliedRevision < 2 {
 							t.Errorf("initial settings not applied: %q, %+v", n.Domain, result)
 						}
+					} else if len(n.Categories) != 2 || n.Categories[0].Name != "Batch" || n.Categories[1].Name != "Edge" {
+						t.Errorf("%s missing batch categories: %+v", name, n.Categories)
 					}
 					if probeOnly && (n.EngineCapable == nil || *n.EngineCapable) {
 						t.Error("online probe must explicitly lack engine management")

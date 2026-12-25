@@ -500,7 +500,12 @@ export default function NodesPage() {
             nodes={data.nodes}
             categories={categories}
           />
-          <RegistrationTokens open={tokensOpen} onOpenChange={setTokensOpen} session={session} />
+          <RegistrationTokens
+            open={tokensOpen}
+            onOpenChange={setTokensOpen}
+            session={session}
+            catalogState={catalogState}
+          />
         </>
       )}
     </div>

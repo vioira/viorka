@@ -199,8 +199,8 @@ func TestMemberTrafficUpgrade(t *testing.T) {
 	if _, _, err := createTestMember(ctx, s, "admin", "m", "member", auth.AllocationInput{}, nil); err != nil {
 		t.Fatal(err)
 	}
-	const oldSchema = `DROP TABLE member_traffic_hourly; DROP TABLE member_traffic_coverage;
-		DELETE FROM schema_migrations WHERE version='0040_member_traffic_hourly.up.sql';`
+	const oldSchema = `DROP TABLE node_registration_categories; DROP TABLE member_traffic_hourly; DROP TABLE member_traffic_coverage;
+		DELETE FROM schema_migrations WHERE version>='0040_member_traffic_hourly.up.sql';`
 	liveQuotaSQL(t, s, `UPDATE user_quotas SET used_bytes=900,upload_bytes=123 WHERE user_id='m' AND kind='subscription'`)
 	snapshot := filepath.Join(t.TempDir(), "legacy.db")
 	if err := s.Backup(ctx, snapshot); err != nil {

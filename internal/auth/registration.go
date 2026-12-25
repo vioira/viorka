@@ -17,23 +17,25 @@ import (
 var ErrRegistrationLimit = fmt.Errorf("registration limit reached: %w", ErrConflict)
 
 type RegistrationOptions struct {
-	Name           string `json:"name" doc:"1–128 UTF-8 bytes after trimming; control characters forbidden"`
-	Kind           string `json:"kind" enum:"vps,nat"`
-	NamePrefix     string `json:"name_prefix,omitempty" doc:"Optional prefix, at most 32 UTF-8 bytes; control characters forbidden"`
-	ExpiresInHours int    `json:"expires_in_hours" minimum:"1" maximum:"720"`
-	MaxUses        int    `json:"max_uses" minimum:"1" maximum:"10000"`
+	Name           string                `json:"name" doc:"1–128 UTF-8 bytes after trimming; control characters forbidden"`
+	Kind           string                `json:"kind" enum:"vps,nat"`
+	NamePrefix     string                `json:"name_prefix,omitempty" doc:"Optional prefix, at most 32 UTF-8 bytes; control characters forbidden"`
+	ExpiresInHours int                   `json:"expires_in_hours" minimum:"1" maximum:"720"`
+	MaxUses        int                   `json:"max_uses" minimum:"1" maximum:"10000"`
+	Categories     *EnrollmentCategories `json:"categories,omitempty" doc:"Optional group and tags for every new node registered with this token."`
 }
 type RegistrationToken struct {
-	ID         string     `json:"id"`
-	Name       string     `json:"name"`
-	Kind       string     `json:"kind"`
-	NamePrefix string     `json:"name_prefix"`
-	MaxUses    int        `json:"max_uses"`
-	UsedCount  int        `json:"used_count"`
-	CreatedBy  string     `json:"created_by"`
-	CreatedAt  time.Time  `json:"created_at"`
-	ExpiresAt  time.Time  `json:"expires_at"`
-	RevokedAt  *time.Time `json:"revoked_at,omitempty"`
+	ID          string     `json:"id"`
+	Name        string     `json:"name"`
+	Kind        string     `json:"kind"`
+	NamePrefix  string     `json:"name_prefix"`
+	MaxUses     int        `json:"max_uses"`
+	UsedCount   int        `json:"used_count"`
+	CreatedBy   string     `json:"created_by"`
+	CreatedAt   time.Time  `json:"created_at"`
+	ExpiresAt   time.Time  `json:"expires_at"`
+	RevokedAt   *time.Time `json:"revoked_at,omitempty"`
+	CategoryIDs []string   `json:"category_ids,omitempty" maxItems:"256" doc:"Current category IDs for new registrations. Resolve names and kinds from the node category catalog."`
 }
 type RegistrationSecret struct {
 	RegistrationToken
@@ -55,7 +57,7 @@ type RegisterRequest struct {
 	Engines         []*v1.EngineRecovery `json:"engines,omitempty" doc:"Managed engine snapshots for single-node or batch registration; at most 3 entries"`
 }
 type RegistrationRepository interface {
-	CreateRegistrationToken(context.Context, RegistrationToken, string) error
+	CreateRegistrationToken(context.Context, RegistrationToken, string, *EnrollmentCategories) ([]string, error)
 	RegistrationTokenValue(context.Context, string) (string, error)
 	RegistrationTokens(context.Context, int, int) ([]RegistrationToken, int, error)
 	RevokeRegistrationToken(context.Context, string, string) error
@@ -74,7 +76,12 @@ func (a *Agents) CreateRegistrationToken(ctx context.Context, actor string, o Re
 	}
 	now := time.Now().UTC()
 	v := RegistrationSecret{RegistrationToken: RegistrationToken{ID: Random(), Name: o.Name, Kind: o.Kind, NamePrefix: o.NamePrefix, MaxUses: o.MaxUses, CreatedBy: actor, CreatedAt: now, ExpiresAt: now.Add(time.Duration(o.ExpiresInHours) * time.Hour)}, Token: Random()}
-	return v, a.repo.CreateRegistrationToken(ctx, v.RegistrationToken, v.Token)
+	ids, err := a.repo.CreateRegistrationToken(ctx, v.RegistrationToken, v.Token, o.Categories)
+	if err != nil {
+		return RegistrationSecret{}, err
+	}
+	v.CategoryIDs = ids
+	return v, nil
 }
 func (a *Agents) RegistrationTokenValue(ctx context.Context, id string) (string, error) {
 	return a.repo.RegistrationTokenValue(ctx, id)

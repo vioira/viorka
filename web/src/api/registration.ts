@@ -1,5 +1,6 @@
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
+import type { EnrollmentSettings } from './registration-tokens';
 
 export type RegistrationToken = {
   id: string;
@@ -12,11 +13,12 @@ export type RegistrationToken = {
   created_at: string;
   expires_at: string;
   revoked_at?: string;
+  category_ids?: string[];
 };
 export type RegistrationOptions = Pick<
   RegistrationToken,
   'name' | 'kind' | 'name_prefix' | 'max_uses'
-> & { expires_in_hours: number };
+> & { expires_in_hours: number; categories?: EnrollmentSettings['categories'] };
 export type RegistrationSecret = RegistrationToken & { token: string };
 export type RegistrationRecord = {
   id: string;
@@ -46,6 +48,11 @@ function parseToken(value: unknown): RegistrationToken {
     v.used_count > v.max_uses ||
     !Number.isFinite(Date.parse(v.expires_at)) ||
     !Number.isFinite(Date.parse(v.created_at)) ||
+    (v.category_ids !== undefined &&
+      (!Array.isArray(v.category_ids) ||
+        v.category_ids.length > 256 ||
+        v.category_ids.some((id) => typeof id !== 'string' || !/^[a-zA-Z0-9_-]{1,64}$/.test(id)) ||
+        new Set(v.category_ids).size !== v.category_ids.length)) ||
     (v.revoked_at !== undefined &&
       (typeof v.revoked_at !== 'string' || !Number.isFinite(Date.parse(v.revoked_at))))
   )
@@ -62,6 +69,7 @@ function parseToken(value: unknown): RegistrationToken {
     revoked_at: v.revoked_at,
     max_uses: v.max_uses,
     used_count: v.used_count,
+    category_ids: v.category_ids,
   };
 }
 export function registrationStatus(v: RegistrationToken, now: number): string {

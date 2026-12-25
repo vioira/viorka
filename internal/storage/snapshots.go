@@ -350,6 +350,33 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if err := validateSnapshotCertificates(ctx, db); err != nil {
 		return err
 	}
+	return validateRegistrationCategoriesSnapshot(ctx, db)
+}
+
+func validateRegistrationCategoriesSnapshot(ctx context.Context, db *sql.DB) error {
+	var ok bool
+	err := db.QueryRowContext(ctx, `SELECT
+		EXISTS(SELECT 1 FROM pragma_table_list WHERE name='node_registration_categories' AND type='table' AND strict=1)
+		AND (SELECT count(*) FROM pragma_table_info('node_registration_categories')
+			WHERE type='TEXT' AND "notnull"=1 AND ((name='token_id' AND pk=1) OR (name='category_id' AND pk=2) OR (name='kind' AND pk=0)))=3
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('node_registration_categories')
+			WHERE "from"='token_id' AND "table"='node_registration_tokens' AND "to"='id' AND on_delete='CASCADE')
+		AND EXISTS(SELECT 1 FROM pragma_foreign_key_list('node_registration_categories')
+			WHERE "table"='node_categories' AND on_delete='CASCADE'
+			AND (("from"='category_id' AND "to"='id') OR ("from"='kind' AND "to"='kind')) GROUP BY id HAVING count(*)=2)
+		AND EXISTS(SELECT 1 FROM pragma_index_list('node_registration_categories')
+			WHERE name='registration_token_single_group' AND "unique"=1 AND partial=1)
+		AND (SELECT group_concat(name) FROM pragma_index_info('registration_token_single_group'))='token_id'
+		AND EXISTS(SELECT 1 FROM sqlite_schema WHERE name='registration_token_single_group' AND sql LIKE '%WHERE kind=''group''')
+		AND (SELECT group_concat(name) FROM pragma_index_info('registration_category_tokens'))='category_id,kind'
+		AND NOT EXISTS(SELECT 1 FROM node_registration_categories GROUP BY token_id
+			HAVING count(*)>256 OR sum(kind='group')>1 OR sum(kind NOT IN ('group','tag'))>0)`).Scan(&ok)
+	if err != nil {
+		return fmt.Errorf("validate registration categories: %w", err)
+	}
+	if !ok {
+		return errors.New("invalid registration categories in snapshot")
+	}
 	return nil
 }
 

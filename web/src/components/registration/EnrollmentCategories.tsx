@@ -1,6 +1,7 @@
 import { Check, ChevronDown, Plus, RefreshCw } from 'lucide-react';
 import { type KeyboardEvent, useId, useState } from 'react';
-import type { Category } from '@/api/public-status';
+import type { Catalog, Category } from '@/api/public-status';
+import type { EnrollmentSettings } from '@/api/registration-tokens';
 import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, DrawerTrigger } from '@/components/arc/drawer/drawer';
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/arc/popover/popover';
@@ -15,7 +16,7 @@ import { PickerSearch } from '@/components/scroll-picker';
 import { useResponsiveOverlay } from '@/hooks/use-mobile-viewport';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
-export function categoryStillMatches(items: Category[], selected: Category) {
+function categoryStillMatches(items: Category[], selected: Category) {
   return items.some(
     (item) =>
       item.id === selected.id &&
@@ -23,6 +24,33 @@ export function categoryStillMatches(items: Category[], selected: Category) {
       item.name === selected.name &&
       item.shared === selected.shared,
   );
+}
+
+export function enrollmentCategories(
+  selected: Category[],
+  catalog: Catalog | null,
+): EnrollmentSettings['categories'] {
+  if (!selected.length) return undefined;
+  if (!catalog) throw new Error('请重新读取分组与标签。');
+  const items = [...catalog.items];
+  return {
+    revision: catalog.revision,
+    items: selected.map((item) => {
+      const { kind, id, name } = item;
+      if (id) {
+        if (!categoryStillMatches(items, item)) {
+          throw new Error('所选分组或标签已变化，请移除后重新选择。');
+        }
+        return { kind, id };
+      }
+      if (items.length >= MAX_CATEGORY_ITEMS)
+        throw new Error(`分组与标签总数已达 ${MAX_CATEGORY_ITEMS} 项。`);
+      const error = validateCategoryDraftName(items, kind, name);
+      if (error) throw new Error(error);
+      items.push(item);
+      return { kind, name };
+    }),
+  };
 }
 
 type Props = {

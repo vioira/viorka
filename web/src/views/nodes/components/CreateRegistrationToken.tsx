@@ -1,6 +1,8 @@
 import { KeyRound, Plus, RefreshCw } from 'lucide-react';
-import { useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import type { Session } from '@/api/auth';
+import { ApiError } from '@/api/client';
+import type { Catalog, Category } from '@/api/public-status';
 import {
   createRegistrationToken,
   getRegistrationTokenValue,
@@ -11,17 +13,61 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
+import type { useCategoryCatalog } from '@/components/node-classification/use-category-catalog';
+import {
+  EnrollmentCategories,
+  enrollmentCategories,
+} from '@/components/registration/EnrollmentCategories';
 import { InstallInstructions } from '@/components/registration/InstallInstructions';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 
+const inputClass =
+  'min-w-0 border-text-muted! placeholder:text-text-secondary! focus:border-(--accent-strong)!';
+
+export function RegistrationCategorySummary({
+  ids,
+  catalog,
+}: {
+  ids?: string[];
+  catalog: Catalog | null;
+}) {
+  if (!ids?.length) return null;
+  const selected = new Set(ids);
+  const items = catalog?.items.filter((item) => selected.has(item.id));
+  if (!items || items.length !== ids.length) {
+    return <p className="text-text-secondary">分组与标签待刷新</p>;
+  }
+  const group = items.find((item) => item.kind === 'group');
+  const tags = items
+    .filter((item) => item.kind === 'tag')
+    .map((item) => item.name)
+    .join('、');
+  return (
+    <div className="flex min-w-0 flex-wrap gap-x-5 gap-y-1 text-text-secondary">
+      {group && (
+        <span className="min-w-0 truncate" title={group.name}>
+          分组 <span className="text-foreground">{group.name}</span>
+        </span>
+      )}
+      {tags && (
+        <span className="min-w-0 truncate" title={tags}>
+          标签 <span className="text-foreground">{tags}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
 export default function CreateRegistrationToken({
   session,
+  catalogState,
   onCreated,
   existing,
   disabled,
 }: {
   session: Session;
-  onCreated?: () => void;
+  catalogState: ReturnType<typeof useCategoryCatalog>;
+  onCreated?: (hasCategories: boolean) => void;
   existing?: RegistrationToken;
   disabled?: boolean;
 }) {
@@ -29,7 +75,8 @@ export default function CreateRegistrationToken({
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const [prefix, setPrefix] = useState('');
-  const [kind, setKind] = useState('vps');
+  const [kind, setKind] = useState<RegistrationToken['kind']>('vps');
+  const [selected, setSelected] = useState<Category[]>([]);
   const [hours, setHours] = useState('24');
   const [maxUses, setMaxUses] = useState('50');
   const [result, setResult] = useState<RegistrationSecret | null>(null);
@@ -38,6 +85,16 @@ export default function CreateRegistrationToken({
   const busy = useRef(false);
   const [, error] = useToastFeedback('error');
   const [, success] = useToastFeedback('success');
+  const close = useCallback(() => {
+    setOpen(false);
+    setResult(null);
+    setName('');
+    setPrefix('');
+    setKind('vps');
+    setSelected([]);
+    setHours('24');
+    setMaxUses('50');
+  }, []);
   useEffect(() => {
     if (!open || !existing) return;
     void attempt;
@@ -59,27 +116,17 @@ export default function CreateRegistrationToken({
   useEffect(() => {
     if (!result) return;
     const timer = setInterval(() => {
-      if (Date.parse(result.expires_at) <= Date.now()) {
-        setResult(null);
-        setOpen(false);
-      }
+      if (Date.parse(result.expires_at) <= Date.now()) close();
     }, 1000);
     return () => clearInterval(timer);
-  }, [result]);
+  }, [result, close]);
   return (
     <Dialog
       open={open}
       onOpenChange={(value) => {
         if (busy.current) return;
-        setOpen(value);
-        if (!value) {
-          setResult(null);
-          setName('');
-          setPrefix('');
-          setKind('vps');
-          setHours('24');
-          setMaxUses('50');
-        }
+        if (value) setOpen(true);
+        else close();
       }}
     >
       <DialogTrigger asChild>
@@ -100,9 +147,7 @@ export default function CreateRegistrationToken({
       <DialogContent
         title={result || existing ? '批量注册令牌' : '创建批量注册令牌'}
         description={
-          result || existing
-            ? (result?.name ?? existing?.name)
-            : '一个令牌可注册多台节点，注册次数和有效期由你设定。'
+          result || existing ? (result?.name ?? existing?.name) : '新节点会自动应用所选分组和标签。'
         }
         className="[--dialog-width:720px]"
         footer={
@@ -117,7 +162,12 @@ export default function CreateRegistrationToken({
                   取消
                 </Button>
               </DialogClose>
-              <Button type="submit" loading={pending} disabled={pending} form={dialogFormId}>
+              <Button
+                type="submit"
+                loading={pending}
+                disabled={pending || disabled}
+                form={dialogFormId}
+              >
                 <Plus size={16} aria-hidden="true" />
                 创建令牌
               </Button>
@@ -127,9 +177,14 @@ export default function CreateRegistrationToken({
         onPointerDownOutside={(event) => {
           if (result) event.preventDefault();
         }}
+        onEscapeKeyDown={(event) => {
+          const form = document.getElementById(dialogFormId);
+          if (form?.querySelector('[aria-haspopup][aria-expanded="true"]')) event.preventDefault();
+        }}
       >
         {result ? (
           <div className="min-w-0 space-y-5">
+            <RegistrationCategorySummary ids={result.category_ids} catalog={catalogState.catalog} />
             <InstallInstructions registration enrollment={result} />
             <p className="text-(length:--text-xs) text-text-secondary">
               {result.used_count === result.max_uses
@@ -152,10 +207,13 @@ export default function CreateRegistrationToken({
         ) : (
           <form
             id={dialogFormId}
-            className="space-y-6"
             onSubmit={async (event) => {
               event.preventDefault();
               if (busy.current) return;
+              if (disabled || !navigator.onLine) {
+                error('连接已中断，请在恢复连接后重新创建令牌。');
+                return;
+              }
               if (
                 !name.trim() ||
                 new TextEncoder().encode(name.trim()).length > 128 ||
@@ -167,19 +225,27 @@ export default function CreateRegistrationToken({
               busy.current = true;
               setPending(true);
               try {
+                const categories = enrollmentCategories(selected, catalogState.catalog);
                 const created = await createRegistrationToken(session, {
                   name: name.trim(),
-                  kind: kind as 'vps' | 'nat',
+                  kind,
                   name_prefix: prefix,
                   expires_in_hours: Number(hours),
                   max_uses: Number(maxUses),
+                  categories,
                 });
                 setResult(created);
                 success('批量注册令牌已创建。');
-                onCreated?.();
+                onCreated?.(!!categories);
               } catch (cause) {
+                if (cause instanceof ApiError && cause.code === 'category_conflict') {
+                  void catalogState.refresh();
+                }
+                const message = cause instanceof Error ? cause.message : '无法创建批量注册令牌。';
                 error(
-                  `${cause instanceof Error ? cause.message : '创建结果未确认。'} 若连接中断，请刷新列表查看创建结果。`,
+                  cause instanceof ApiError && cause.kind !== 'http'
+                    ? `${message} 创建结果可能未知，请先刷新令牌列表，避免重复提交。`
+                    : message,
                 );
               } finally {
                 busy.current = false;
@@ -187,34 +253,51 @@ export default function CreateRegistrationToken({
               }
             }}
           >
-            <fieldset disabled={pending} className="min-w-0 space-y-5">
-              <Input
-                label="令牌名称"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                maxLength={128}
-                placeholder="例如中国香港节点部署"
-              />
+            <fieldset
+              disabled={pending}
+              className="min-w-0 space-y-3 sm:space-y-4 [&_label]:text-text-secondary! [&_[id$=-description]]:text-text-secondary!"
+            >
+              <div className="grid min-w-0 items-start gap-3 sm:grid-cols-2 sm:gap-4">
+                <Input
+                  label="令牌名称"
+                  className={inputClass}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  required
+                  maxLength={128}
+                  placeholder="例如香港节点部署"
+                />
+                <div className="flex flex-wrap items-center justify-between gap-2 sm:grid sm:justify-items-start">
+                  <span className="font-medium text-text-secondary">节点类型</span>
+                  <SegmentedControl
+                    label="节点类型"
+                    value={kind}
+                    onValueChange={(value) => setKind(value as RegistrationToken['kind'])}
+                    options={[
+                      { value: 'vps', label: '公网 VPS' },
+                      { value: 'nat', label: 'NAT VPS' },
+                    ]}
+                  />
+                </div>
+              </div>
               <Input
                 label="节点名称前缀（可选）"
+                className={inputClass}
+                placeholder="例如 hk-"
                 description="未指定节点名称时，使用前缀加服务器主机名。"
                 value={prefix}
                 onChange={(event) => setPrefix(event.target.value)}
                 maxLength={32}
               />
-              <SegmentedControl
-                label="节点类型"
-                value={kind}
-                onValueChange={setKind}
-                options={[
-                  { value: 'vps', label: '公网 VPS' },
-                  { value: 'nat', label: 'NAT VPS' },
-                ]}
+              <EnrollmentCategories
+                catalogState={catalogState}
+                selected={selected}
+                onChange={setSelected}
               />
-              <div className="grid gap-4 sm:grid-cols-2">
+              <div className="grid min-w-0 grid-cols-2 gap-3 sm:gap-4">
                 <Input
                   label="有效期（小时）"
+                  className={inputClass}
                   type="number"
                   min={1}
                   max={720}
@@ -225,6 +308,7 @@ export default function CreateRegistrationToken({
                 />
                 <Input
                   label="最多注册节点数"
+                  className={inputClass}
                   type="number"
                   min={1}
                   max={10000}

@@ -18,10 +18,11 @@ Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均
 
 `POST /api/v1/agents/register` 同时受理单节点一次性令牌与共享批量令牌：
 
-1. 服务端先尝试按单节点预建令牌执行绑定（支持同令牌同公钥的丢响应幂等恢复）；若返回未授权，再匹配有效期内未撤销且有剩余配额的批量注册令牌。
-2. 批量注册通过后，服务端在单事务内创建节点记录、绑定 Agent 上报的 Ed25519 公钥、扣减令牌使用次数并写入 `node_registrations`。
+1. 服务端先尝试按单节点预建令牌执行绑定。若返回未授权，再匹配有效期内未撤销的批量注册令牌。只有注册新身份时才要求剩余配额。
+2. 批量注册通过后，服务端在单事务内创建节点、应用令牌关联的分组与标签、绑定 Agent 上报的 Ed25519 公钥、扣减令牌使用次数并写入 `node_registrations`。有效令牌与相同公钥重试时，保留节点当前分类且不重复计次。
 3. 请求体必填 `token`、`public_key`、`protocol_version`，可选 `name`、`hostname` 和最多 3 条已核对的托管引擎快照 `engines`（`EngineRecovery`）。OS、架构和 Agent 版本由后续 WSS 握手上报。
 4. 批量令牌管理接口（仅管理员）：`POST/GET /api/v1/node-registration-tokens`、`GET .../{id}/secret`、`DELETE .../{id}`、`GET .../{id}/nodes`。
+5. 创建令牌时可传 `categories`，结构与单节点创建一致。使用当前目录的 `revision` 和 `items` 数组，每项提供 `kind` 及已有分类的 `id` 或新私有分类的 `name`。版本过期返回 `409 category_conflict`。创建和列表响应的 `category_ids` 指向当前分类目录。分类由 Panel 管理，Agent 请求无需传入。
 
 ## Challenge-Response 短期会话与 Origin 迁移
 

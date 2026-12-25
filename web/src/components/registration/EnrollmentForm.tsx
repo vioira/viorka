@@ -10,10 +10,6 @@ import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { TimeField, TimeZoneField } from '@/components/date-time-fields';
 import NodeBillingFields from '@/components/node-billing-fields';
-import {
-  MAX_CATEGORY_ITEMS,
-  validateCategoryDraftName,
-} from '@/components/node-classification/category-mutations';
 import { useCategoryCatalog } from '@/components/node-classification/use-category-catalog';
 import {
   BillingInputError,
@@ -27,7 +23,7 @@ import {
   trafficSettings,
   trafficValues,
 } from '@/utils/traffic-settings';
-import { categoryStillMatches, EnrollmentCategories } from './EnrollmentCategories';
+import { EnrollmentCategories, enrollmentCategories } from './EnrollmentCategories';
 
 const kinds = ['vps', 'nat'].map((value) => ({ value, label: nodeKind(value) }));
 const directions = [
@@ -99,28 +95,8 @@ export function enrollmentSettings(
   const traffic = trafficSettings(flow);
   const keys = Object.keys(defaultTrafficSettings) as (keyof typeof traffic)[];
   if (keys.some((key) => traffic[key] !== defaultTrafficSettings[key])) settings.traffic = traffic;
-  if (selected.length) {
-    if (!catalog) throw new Error('请重新读取分组与标签。');
-    const items = [...catalog.items];
-    settings.categories = {
-      revision: catalog.revision,
-      items: selected.map((item) => {
-        const { kind, id, name } = item;
-        if (id) {
-          if (!categoryStillMatches(items, item)) {
-            throw new Error('所选分组或标签已变化，请移除后重新选择。');
-          }
-          return { kind, id };
-        }
-        if (items.length >= MAX_CATEGORY_ITEMS)
-          throw new Error(`分组与标签总数已达 ${MAX_CATEGORY_ITEMS} 项。`);
-        const error = validateCategoryDraftName(items, kind, name);
-        if (error) throw new Error(error);
-        items.push(item);
-        return { kind, name };
-      }),
-    };
-  }
+  const categories = enrollmentCategories(selected, catalog);
+  if (categories) settings.categories = categories;
   return settings;
 }
 

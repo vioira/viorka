@@ -299,18 +299,24 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 403, 404)
 	case "updatePortAllocation", "createPortAllocation", "deletePortAllocation", "importPortAllocations":
 		errors = append(errors, 400, 403, 404, 409)
-	case "listRegistrationTokens", "listRegistrationRecords":
+	case "listRegistrationTokens":
+		errors = append(errors, 400, 404)
+		op.Description += "Ascending ID order. Optional category_ids reference the current node category catalog. Token secrets are omitted."
+	case "listRegistrationRecords":
 		errors = append(errors, 400, 404)
 		op.Description += "Ascending ID order. Registration records retain deleted-node tombstones."
-	case "createRegistrationToken", "revokeRegistrationToken":
+	case "createRegistrationToken":
+		errors = append(errors, 400, 409)
+		op.Description += "Administrator-only batch registration credential for 1–720 hours and 1–10000 new identities. Optional categories select or create one group and multiple tags in the same transaction. Supplying categories advances the catalog revision once. A stale revision returns 409 category_conflict without creating a token. Renames follow the category ID and deletion removes the default. The secret is encrypted at rest and can be retrieved until expiry or revocation. Request body limit is 128 KiB."
+	case "revokeRegistrationToken":
 		errors = append(errors, 404, 409)
-		op.Description += "Administrator-only batch registration credential; 1–720 hours, 1–10000 new identities. Secret is encrypted at rest and can be retrieved by administrators until expiry or revocation. Revocation does not affect existing identities."
+		op.Description += "Revocation blocks registration and secret retrieval, preserving existing nodes and their categories."
 	case "getRegistrationTokenValue":
 		errors = append(errors, 400, 404, 503)
 		op.Description += "Returns the secret with Cache-Control: no-store. Missing, expired or revoked tokens return 404. Token lists never include secrets."
 	case "registerAgent":
 		errors = append(errors, 401, 409, 429, 503)
-		op.Description += "Accepts single-node and batch registration tokens. Single-node tokens bind the existing node, preserve its name and support managed engine recovery. Batch tokens create an offline node and independent identity atomically; engine recovery is rejected. Same token/key retries are idempotent while valid, even at batch quota. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB."
+		op.Description += "Accepts single-node and batch registration tokens with optional managed engine recovery. Single-node tokens bind the existing node and preserve its name. Batch tokens atomically create an offline node and independent identity with the token's current group and tags. Same token/key retries are idempotent while valid, even at batch quota, and preserve later category edits. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB."
 	case "saveNodeSettings":
 		errors = append(errors, 400, 404, 409, 503)
 		op.Description += "Atomically update the supplied settings. Node type updates compare expected_kind. A domain update compares expected_domain and accepts an empty string to clear the default public hostname. Billing and telemetry use their respective revisions. Omitted groups are preserved. Only telemetry changes notify the Agent. Up to 30 TCP probe targets. Request body limit is 64 KiB."

@@ -14,11 +14,13 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import EmptyStates from '@/components/empty-states';
 import InitialSkeleton from '@/components/initial-skeleton';
+import type { useCategoryCatalog } from '@/components/node-classification/use-category-catalog';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
+import { useRealtimeConnection } from '@/hooks/realtime';
 import { usePageList } from '@/hooks/use-page-list';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
-import CreateRegistrationToken from './CreateRegistrationToken';
+import CreateRegistrationToken, { RegistrationCategorySummary } from './CreateRegistrationToken';
 import RegistrationRecords from './RegistrationRecords';
 
 function tokenStatusTone(row: RegistrationToken, now: number): BadgeTone {
@@ -29,14 +31,17 @@ function tokenStatusTone(row: RegistrationToken, now: number): BadgeTone {
 
 export default function RegistrationTokens({
   session,
+  catalogState,
   open: controlledOpen,
   onOpenChange,
 }: {
   session: Session;
+  catalogState: ReturnType<typeof useCategoryCatalog>;
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
+  const { connected, enabled, initialized } = useRealtimeConnection();
   const controlled = controlledOpen !== undefined;
   const open = controlled ? controlledOpen : uncontrolledOpen;
   const setOpen = (next: boolean) => {
@@ -88,9 +93,20 @@ export default function RegistrationTokens({
               loading={list.loading}
               ref={refreshButton}
               disabled={list.loading}
-              onClick={() => void list.refresh()}
+              onClick={() => {
+                void list.refresh();
+                void catalogState.refresh(true);
+              }}
             />
-            <CreateRegistrationToken session={session} onCreated={() => void list.refresh(true)} />
+            <CreateRegistrationToken
+              session={session}
+              catalogState={catalogState}
+              disabled={initialized && !connected}
+              onCreated={(hasCategories) => {
+                if (hasCategories && (!connected || !enabled)) void catalogState.refresh(true);
+                void list.refresh(true);
+              }}
+            />
           </div>
 
           {!list.loaded && list.loading ? (
@@ -136,6 +152,10 @@ export default function RegistrationTokens({
                       </Badge>
                     </div>
 
+                    <RegistrationCategorySummary
+                      ids={row.category_ids}
+                      catalog={catalogState.catalog}
+                    />
                     <div className="flex flex-wrap items-center justify-between gap-2 text-text-secondary tabular-nums">
                       <span>
                         已注册 {row.used_count} / {row.max_uses}
@@ -146,6 +166,7 @@ export default function RegistrationTokens({
                     <div className="flex flex-wrap items-center gap-2 border-t-[1px] border-border-subtle pt-2.5">
                       <CreateRegistrationToken
                         session={session}
+                        catalogState={catalogState}
                         existing={row}
                         disabled={disabledCommand}
                       />

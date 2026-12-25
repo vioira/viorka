@@ -201,6 +201,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"task_center", TestTaskCenterPaginationMetadataAndSummary},
 		{"offline_window", TestOfflineWindowAndRecovery},
 		{"registration", TestBatchRegistrationAtomicQuotaAndIdentity},
+		{"registration_categories", TestBatchRegistrationCategories},
+		{"registration_snapshot", TestBatchRegistrationSnapshot},
 		{"registration_concurrency", TestBatchConcurrentSameKeyAndRevocation},
 		{"overview", TestOverviewPermissionsAndSync},
 		{"overview_extended", TestOverviewExtendedInsightsAndRBAC},

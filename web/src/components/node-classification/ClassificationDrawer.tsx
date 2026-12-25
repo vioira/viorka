@@ -568,7 +568,8 @@ function CatalogWorkspace({
                     {isDeleting && (
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-(--radius-control) border-[1px] border-danger/40 bg-surface-muted p-3 text-(length:--text-xs)">
                         <span className="text-foreground">
-                          删除“{item.name}”将解除 {count} 台节点的关联，节点本身保留。
+                          删除“{item.name}”会解除 {count}{' '}
+                          台节点的关联，并从批量注册令牌中移除此分类。节点本身保留。
                         </span>
                         <div className="flex items-center gap-2">
                           <Button variant="secondary" size="sm" onClick={() => setDeletingId(null)}>

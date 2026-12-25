@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -26,10 +27,14 @@ type RenameNodeRequest struct {
 func (a *api) registerRegistration(routes routeRegistry) {
 	routes.handle("POST /api/v1/node-registration-tokens", "createRegistrationToken", "admin", 201, auth.RegistrationOptions{}, auth.RegistrationSecret{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		var v auth.RegistrationOptions
-		if !decode(w, r, &v) {
+		if !decodeLimit(w, r, &v, 128<<10) {
 			return
 		}
 		result, err := a.Agents.CreateRegistrationToken(r.Context(), s.User.ID, v)
+		if errors.Is(err, auth.ErrConflict) && v.Categories != nil {
+			fail(w, 409, "category_conflict", "分类目录已变化，请核对分组与标签后重试。")
+			return
+		}
 		if err != nil {
 			problem(w, err)
 			return

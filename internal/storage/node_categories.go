@@ -41,18 +41,18 @@ func readCategoryCatalog(ctx context.Context, tx *sql.Tx) (inventory.CategoryCat
 	return c, rows.Err()
 }
 
-// A new node has no memberships to replace. Advance the catalog once for the
-// whole selection, including any private categories created with the node.
-func assignEnrollmentCategories(ctx context.Context, tx *sql.Tx, actor, node string, selection auth.EnrollmentCategories) error {
+// Lock the catalog revision once per submission. Both entry points resolve
+// existing IDs and create private categories inside their caller's transaction.
+func resolveEnrollmentCategories(ctx context.Context, tx *sql.Tx, actor string, selection auth.EnrollmentCategories) (map[string]string, error) {
 	if selection.Revision < 1 || len(selection.Items) == 0 || len(selection.Items) > 256 {
-		return auth.ErrInvalid
+		return nil, auth.ErrInvalid
 	}
 	if err := advanceCategories(ctx, tx, selection.Revision); err != nil {
-		return err
+		return nil, err
 	}
 	catalog, err := readCategoryCatalog(ctx, tx)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	existing := make(map[string]string, len(catalog.Items))
 	for _, item := range catalog.Items {
@@ -62,11 +62,11 @@ func assignEnrollmentCategories(ctx context.Context, tx *sql.Tx, actor, node str
 	hasGroup := false
 	for _, item := range selection.Items {
 		if (item.ID == "") == (item.Name == "") || (item.Kind != "group" && item.Kind != "tag") {
-			return auth.ErrInvalid
+			return nil, auth.ErrInvalid
 		}
 		if item.Kind == "group" {
 			if hasGroup {
-				return auth.ErrInvalid
+				return nil, auth.ErrInvalid
 			}
 			hasGroup = true
 		}
@@ -74,34 +74,49 @@ func assignEnrollmentCategories(ctx context.Context, tx *sql.Tx, actor, node str
 			item.ID = auth.Random()
 			catalog.Items = append(catalog.Items, inventory.NodeCategory{ID: item.ID, Kind: item.Kind, Name: item.Name})
 		} else if existing[item.ID] != item.Kind || selected[item.ID] != "" {
-			return auth.ErrInvalid
+			return nil, auth.ErrInvalid
 		}
 		selected[item.ID] = item.Kind
 	}
 	if len(catalog.Items) > len(existing) {
 		if err := catalog.Validate(); err != nil {
-			return err
+			return nil, err
 		}
 		for _, item := range catalog.Items[len(existing):] {
 			if _, err := tx.ExecContext(ctx, "INSERT INTO node_categories(id,kind,name,shared) VALUES(?,?,?,0)", item.ID, item.Kind, item.Name); err != nil {
-				return err
+				return nil, err
 			}
 		}
 		if err := audit(ctx, tx, actor, "nodes.categories.save", "settings", "categories"); err != nil {
-			return err
+			return nil, err
 		}
 	}
+	return selected, nil
+}
+
+func assignEnrollmentCategories(ctx context.Context, tx *sql.Tx, actor, node string, selection auth.EnrollmentCategories) error {
+	selected, err := resolveEnrollmentCategories(ctx, tx, actor, selection)
+	if err != nil {
+		return err
+	}
+	hasGroup := false
 	for id, kind := range selected {
 		if _, err := tx.ExecContext(ctx, "INSERT INTO node_category_members(node_id,category_id,kind) VALUES(?,?,?)", node, id, kind); err != nil {
 			return err
 		}
+		hasGroup = hasGroup || kind == "group"
 	}
+	return auditInitialCategories(ctx, tx, actor, node, hasGroup, len(selected))
+}
+
+func auditInitialCategories(ctx context.Context, tx *sql.Tx, actor, node string, hasGroup bool, count int) error {
 	if hasGroup {
 		if err := audit(ctx, tx, actor, "node.categories.group", "node", node); err != nil {
 			return err
 		}
+		count--
 	}
-	if !hasGroup || len(selected) > 1 {
+	if count > 0 {
 		return audit(ctx, tx, actor, "node.categories.add", "node", node)
 	}
 	return nil
@@ -130,7 +145,7 @@ func (s *Store) SaveCategories(ctx context.Context, actor string, c inventory.Ca
 	if err = advanceCategories(ctx, tx, c.Revision); err != nil {
 		return err
 	}
-	// Retain membership on rename. Removing a category cascades its memberships only.
+	// Renames retain both node memberships and token defaults. Deletions cascade to both.
 	ids := make([]any, 0, len(c.Items))
 	for _, v := range c.Items {
 		ids = append(ids, v.ID)

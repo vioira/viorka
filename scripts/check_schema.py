@@ -12,7 +12,7 @@ con = sqlite3.connect(':memory:')
 con.execute('PRAGMA foreign_keys = ON')
 con.executescript(sql)
 tables = {row[0] for row in con.execute("select name from sqlite_master where type='table'")}
-required = {'users','nodes','port_allocations','engines','engine_targets','relay_routes',
+required = {'users','nodes','node_registration_categories','port_allocations','engines','engine_targets','relay_routes',
             'config_revisions','tasks','metrics_history','metrics_history_old','metric_ingest_checkpoints','metric_history_partitions','tcp_probe_history','tcp_probe_history_old','node_daily_traffic','node_system_info','node_public_addresses','audit_logs','agent_credentials','status_publication','status_nodes','node_categories','node_category_members','status_exchange_rates'}
 assert required.issubset(tables), required - tables
 obsolete = {'deployments', 'metric_rollups', 'metrics_filesystems', 'metrics_filesystems_old',

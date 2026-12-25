@@ -6850,6 +6850,9 @@ components:
     RegistrationOptions:
       additionalProperties: false
       properties:
+        categories:
+          $ref: "#/components/schemas/EnrollmentCategories"
+          description: Optional group and tags for every new node registered with this token.
         expires_in_hours:
           format: int64
           maximum: 720
@@ -6916,6 +6919,14 @@ components:
     RegistrationSecret:
       additionalProperties: false
       properties:
+        category_ids:
+          description: Current category IDs for new registrations. Resolve names and kinds from the node category catalog.
+          items:
+            type: string
+          maxItems: 256
+          type:
+            - array
+            - "null"
         created_at:
           format: date-time
           type: string
@@ -6958,6 +6969,14 @@ components:
     RegistrationToken:
       additionalProperties: false
       properties:
+        category_ids:
+          description: Current category IDs for new registrations. Resolve names and kinds from the node category catalog.
+          items:
+            type: string
+          maxItems: 256
+          type:
+            - array
+            - "null"
         created_at:
           format: date-time
           type: string
@@ -11792,7 +11811,7 @@ paths:
       summary: Enroll Agent
   /api/v1/agents/register:
     post:
-      description: "Accepts single-node and batch registration tokens. Single-node tokens bind the existing node, preserve its name and support managed engine recovery. Batch tokens create an offline node and independent identity atomically; engine recovery is rejected. Same token/key retries are idempotent while valid, even at batch quota. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB."
+      description: "Accepts single-node and batch registration tokens with optional managed engine recovery. Single-node tokens bind the existing node and preserve its name. Batch tokens atomically create an offline node and independent identity with the token's current group and tags. Same token/key retries are idempotent while valid, even at batch quota, and preserve later category edits. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB."
       operationId: registerAgent
       requestBody:
         content:
@@ -17569,7 +17588,7 @@ paths:
       summary: List node names and IDs for selection
   /api/v1/node-registration-tokens:
     get:
-      description: "Minimum role: admin. Ascending ID order. Registration records retain deleted-node tombstones. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
+      description: "Minimum role: admin. Ascending ID order. Optional category_ids reference the current node category catalog. Token secrets are omitted. The total counts all accessible records matching the request filters. Pages past the end return an empty items array."
       operationId: listRegistrationTokens
       parameters:
         - in: query
@@ -17625,7 +17644,7 @@ paths:
       security:
         - cookieAuth: []
     post:
-      description: "Minimum role: admin. Administrator-only batch registration credential; 1–720 hours, 1–10000 new identities. Secret is encrypted at rest and can be retrieved by administrators until expiry or revocation. Revocation does not affect existing identities."
+      description: "Minimum role: admin. Administrator-only batch registration credential for 1–720 hours and 1–10000 new identities. Optional categories select or create one group and multiple tags in the same transaction. Supplying categories advances the catalog revision once. A stale revision returns 409 category_conflict without creating a token. Renames follow the category ID and deletion removes the default. The secret is encrypted at rest and can be retrieved until expiry or revocation. Request body limit is 128 KiB."
       operationId: createRegistrationToken
       parameters:
         - in: header
@@ -17670,12 +17689,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Forbidden
-        "404":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Not Found
         "409":
           content:
             application/json:
@@ -17704,7 +17717,7 @@ paths:
         - cookieAuth: []
   /api/v1/node-registration-tokens/{id}:
     delete:
-      description: "Minimum role: admin. Administrator-only batch registration credential; 1–720 hours, 1–10000 new identities. Secret is encrypted at rest and can be retrieved by administrators until expiry or revocation. Revocation does not affect existing identities."
+      description: "Minimum role: admin. Revocation blocks registration and secret retrieval, preserving existing nodes and their categories."
       operationId: revokeRegistrationToken
       parameters:
         - in: path

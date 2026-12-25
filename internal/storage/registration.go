@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"maps"
+	"slices"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -11,24 +13,40 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func (s *Store) CreateRegistrationToken(ctx context.Context, v auth.RegistrationToken, token string) error {
+func (s *Store) CreateRegistrationToken(ctx context.Context, v auth.RegistrationToken, token string, categories *auth.EnrollmentCategories) ([]string, error) {
 	encrypted, err := s.sealEngine("registration:"+v.ID, []byte(token))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer tx.Rollback()
 	_, err = tx.ExecContext(ctx, `INSERT INTO node_registration_tokens(id,token_hash,token_encrypted,name,kind,name_prefix,max_uses,created_by,created_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?,?)`, v.ID, auth.Hash(token), encrypted, v.Name, v.Kind, v.NamePrefix, v.MaxUses, v.CreatedBy, at(v.CreatedAt), at(v.ExpiresAt))
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if err = audit(ctx, tx, v.CreatedBy, "node.registration_token.create", "node_registration_token", v.ID); err != nil {
-		return err
+		return nil, err
 	}
-	return tx.Commit()
+	if categories == nil {
+		return nil, tx.Commit()
+	}
+	selected, err := resolveEnrollmentCategories(ctx, tx, v.CreatedBy, *categories)
+	if err != nil {
+		return nil, err
+	}
+	ids := slices.Sorted(maps.Keys(selected))
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO node_registration_categories(token_id,category_id,kind) VALUES(?,?,?)", v.ID, id, selected[id]); err != nil {
+			return nil, err
+		}
+	}
+	if err := s.commitChanges(tx, realtime.Change{Kind: "nodes"}); err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // RegistrationTokenValue only reveals an unexpired, unrevoked token.
@@ -82,7 +100,29 @@ func (s *Store) RegistrationTokens(ctx context.Context, limit, offset int) ([]au
 		}
 		items = append(items, v)
 	}
-	return items, total, rows.Err()
+	if err := rows.Err(); err != nil || len(items) == 0 {
+		return items, total, err
+	}
+	// Page the tokens first so multiple tags never change the page boundary.
+	ids := make([]any, len(items))
+	byID := make(map[string]*auth.RegistrationToken, len(items))
+	for i := range items {
+		ids[i], byID[items[i].ID] = items[i].ID, &items[i]
+	}
+	links, err := tx.QueryContext(ctx, "SELECT token_id,category_id FROM node_registration_categories WHERE token_id IN ("+placeholders(len(ids))+") ORDER BY token_id,category_id", ids...)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer links.Close()
+	for links.Next() {
+		var token, category string
+		if err := links.Scan(&token, &category); err != nil {
+			return nil, 0, err
+		}
+		item := byID[token]
+		item.CategoryIDs = append(item.CategoryIDs, category)
+	}
+	return items, total, links.Err()
 }
 func (s *Store) RevokeRegistrationToken(ctx context.Context, actor, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -195,6 +235,9 @@ func (s *Store) RegisterAgent(ctx context.Context, hash, key, name, hostname str
 	if _, err = tx.ExecContext(ctx, `INSERT INTO nodes(id,name,kind,state,created_by,created_at) VALUES(?,?,?,'offline',?,?)`, id, name, kind, actor, now()); err != nil {
 		return "", err
 	}
+	if err := inheritRegistrationCategories(ctx, tx, tokenID, id); err != nil {
+		return "", err
+	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO agent_credentials(id,node_id,public_key,status,created_at) VALUES(?,?,?,'active',?)`, auth.Random(), id, key, now()); err != nil {
 		return "", err
 	}
@@ -213,4 +256,34 @@ func (s *Store) RegisterAgent(ctx context.Context, hash, key, name, hostname str
 		changes = append(changes, realtime.Change{Kind: "engines", NodeID: id})
 	}
 	return id, s.commitChanges(tx, changes...)
+}
+
+// Only new identities inherit defaults. A lost-response retry must never
+// overwrite later edits to a node's group or tags.
+func inheritRegistrationCategories(ctx context.Context, tx *sql.Tx, tokenID, node string) error {
+	rows, err := tx.QueryContext(ctx, `INSERT INTO node_category_members(node_id,category_id,kind)
+		SELECT ?,category_id,kind FROM node_registration_categories WHERE token_id=? RETURNING kind`, node, tokenID)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	count, hasGroup := 0, false
+	for rows.Next() {
+		var kind string
+		if err := rows.Scan(&kind); err != nil {
+			return err
+		}
+		count++
+		hasGroup = hasGroup || kind == "group"
+	}
+	if err := rows.Err(); err != nil || count == 0 {
+		return err
+	}
+	// Copy the live references, without pinning future registrations to the
+	// catalog revision at which the token was issued.
+	var revision int64
+	if err := tx.QueryRowContext(ctx, "UPDATE status_publication SET category_revision=category_revision+1 WHERE id=1 RETURNING category_revision").Scan(&revision); err != nil {
+		return err
+	}
+	return auditInitialCategories(ctx, tx, "", node, hasGroup, count)
 }
