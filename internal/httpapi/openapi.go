@@ -469,7 +469,8 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 404, 409)
 		op.Description += "Replaces the unused enrollment token for an existing pending node. The new single-use token expires after 15 minutes; old tokens immediately stop working. Records node.enrollment.renew atomically. Returns 409 for registered or disabled nodes and 404 for missing nodes. Plaintext is returned only in this response."
 	case "createNode":
-		op.Description += "Atomically creates a pending node and its single-use token valid for 15 minutes; the returned id is the node ID and the token is returned only once."
+		errors = append(errors, 409)
+		op.Description += "Atomically creates a pending node, a 15-minute single-use token and optional domain, categories, rental billing and monthly traffic settings. The returned id is the node ID and the token is returned only once. Selecting or creating categories requires the current catalog revision and advances it once. A stale revision returns 409 category_conflict without creating a node. Supply a price or an expiry date or both in billing. Rental expiry has no operational effect. Omit traffic to keep the default settings. Request body limit is 128 KiB."
 	case "enrollAgent":
 		errors = append(errors, 401, 409, 429, 503)
 		op.Description = "Binds the existing node identified by the token to an Ed25519 identity without creating another node. Same token and public key may retry before expiry; a different key cannot reuse it."

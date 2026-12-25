@@ -1,11 +1,14 @@
 package inventory
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
+
+var ErrInvalidNodeDomain = errors.New("invalid node domain")
 
 type KindUpdate struct {
 	Value    string

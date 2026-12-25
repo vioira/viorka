@@ -24,13 +24,10 @@ import { UninstallInstructions } from '@/components/registration/InstallInstruct
 import { type TCPProbeRow, tcpProbeConfig, tcpProbeRows } from '@/components/tcp-probe-fields';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useActiveStrip } from '@/hooks/use-active-strip';
+import { type TrafficValues, trafficSettings, trafficValues } from '@/utils/traffic-settings';
 import NodeDangerZone from '@/views/nodes/components/NodeDangerZone';
 import TrafficCalibration from '@/views/nodes/components/TrafficCalibration';
-import TrafficSettingsFields, {
-  type TrafficValues,
-  trafficSettings,
-  trafficValues,
-} from '@/views/nodes/components/TrafficSettingsFields';
+import TrafficSettingsFields from '@/views/nodes/components/TrafficSettingsFields';
 import { AgentUpdates } from './AgentUpdates';
 import DraftLeaveGuard from './DraftLeaveGuard';
 import NodeBillingSettings from './NodeBillingSettings';

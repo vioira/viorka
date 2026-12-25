@@ -313,6 +313,7 @@ export default function NodesPage() {
           <div className="ml-auto md:ml-0">
             <GenerateEnrollment
               session={session}
+              catalogState={catalogState}
               disabled={!admin}
               triggerLabel="添加节点"
               openRequest={createRequested}

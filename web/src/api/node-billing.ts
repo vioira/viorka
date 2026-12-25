@@ -17,6 +17,11 @@ export type NodeBilling = {
   expires_at?: string;
 };
 
+export type BillingSettings = Omit<NodeBilling, 'revision' | 'expires_at'> & {
+  expires_on?: string;
+  time_zone?: string;
+};
+
 export function isNodeBilling(value: unknown): value is NodeBilling {
   if (!value || typeof value !== 'object') return false;
   const b = value as NodeBilling;

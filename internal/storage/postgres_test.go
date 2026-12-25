@@ -91,6 +91,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"probe_concurrency", TestProbeConcurrency},
 		{"probe_concurrency_snapshot", TestProbeConcurrencySnapshot},
 		{"enrollment", TestAtomicEnrollmentAndExpiry},
+		{"enrollment_settings", TestEnrollmentSettingsTransaction},
 		{"agent_update_delivery", TestAgentUpdateProxyAndFailure},
 		{"agent_rollout", TestAgentRollout},
 		{"agent_rollout_snapshot", TestAgentRolloutSnapshot},

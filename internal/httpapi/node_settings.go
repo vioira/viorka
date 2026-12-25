@@ -48,7 +48,7 @@ func (a *api) saveNodeSettings(w http.ResponseWriter, r *http.Request, user auth
 	if body.Domain != nil {
 		value, valid := inventory.NormalizeNodeDomain(*body.Domain)
 		if !valid || len(*body.Domain) > 254 || len(*body.ExpectedDomain) > 253 {
-			fail(w, 400, "invalid_domain", "请输入有效域名，例如 node.example.com，或留空以使用公网 IP。")
+			problem(w, inventory.ErrInvalidNodeDomain)
 			return
 		}
 		domain = &inventory.DomainUpdate{Value: value, Expected: *body.ExpectedDomain}

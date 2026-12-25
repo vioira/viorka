@@ -4,28 +4,68 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/vioira/viorka/internal/auth"
-	"github.com/vioira/viorka/internal/realtime"
-	v1 "github.com/vioira/viorka/protocol/v1"
 	"hash/maphash"
 	"strings"
 	"sync/atomic"
 	"time"
+
+	"github.com/vioira/viorka/internal/auth"
+	"github.com/vioira/viorka/internal/inventory"
+	"github.com/vioira/viorka/internal/realtime"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-func (s *Store) CreateEnrollment(ctx context.Context, actor, name, kind, hash string, v auth.Enrollment) error {
+func (s *Store) CreateEnrollment(ctx context.Context, actor string, opts auth.EnrollmentOptions, hash string, v auth.Enrollment) error {
+	domain, valid := inventory.NormalizeNodeDomain(opts.Domain)
+	if !valid || len(opts.Domain) > 254 {
+		return inventory.ErrInvalidNodeDomain
+	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
 	}
 	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `INSERT INTO nodes(id,enrollment_token_hash,name,kind,enrollment_expires_at,created_by,created_at) VALUES(?,?,?,?,?,?,?)`, v.ID, hash, name, kind, at(v.ExpiresAt), actor, now()); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO nodes(id,enrollment_token_hash,name,kind,domain,enrollment_expires_at,created_by,created_at) VALUES(?,?,?,?,?,?,?,?)`, v.ID, hash, opts.Name, opts.Kind, domain, at(v.ExpiresAt), actor, now()); err != nil {
 		return err
 	}
 	if err = audit(ctx, tx, actor, "node.create", "node", v.ID); err != nil {
 		return err
 	}
-	return s.commitChanges(tx, realtime.Change{Kind: "nodes", NodeID: v.ID})
+	if opts.Categories != nil {
+		if err = assignEnrollmentCategories(ctx, tx, actor, v.ID, *opts.Categories); err != nil {
+			return err
+		}
+	}
+	if billing := opts.Billing; billing != nil {
+		if billing.Price == nil && billing.ExpiresOn == nil {
+			return auth.ErrInvalidEnrollmentBilling
+		}
+		_, err = saveNodeBillingTx(ctx, tx, actor, v.ID, inventory.BillingUpdate{
+			ExpectedRevision: 1,
+			Price:            billing.Price,
+			Currency:         billing.Currency,
+			PeriodMonths:     billing.PeriodMonths,
+			ExpiresOn:        billing.ExpiresOn,
+			TimeZone:         billing.TimeZone,
+		})
+		if errors.Is(err, auth.ErrInvalid) {
+			return auth.ErrInvalidEnrollmentBilling
+		}
+		if err != nil {
+			return err
+		}
+	}
+	changes := []realtime.Change{{Kind: "nodes", NodeID: v.ID}}
+	if opts.Traffic != nil {
+		settings := v1.DefaultTelemetrySettings()
+		settings.Traffic = opts.Traffic
+		saved, err := saveTelemetrySettingsTx(ctx, tx, actor, v.ID, settings, "")
+		if err != nil {
+			return err
+		}
+		changes = append(changes, realtime.Change{Kind: "telemetry_settings", NodeID: v.ID, Revision: saved.Revision})
+	}
+	return s.commitChanges(tx, changes...)
 }
 func (s *Store) RevokeEnrollment(ctx context.Context, actor, id string) error {
 	tx, err := s.db.BeginTx(ctx, nil)

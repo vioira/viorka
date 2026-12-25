@@ -1,16 +1,5 @@
-import { billingPeriods, type NodeBilling } from '@/api/node-billing';
-import { Input } from '@/components/arc/input/input';
-import { Select } from '@/components/arc/select/select';
-import { DateField } from '@/components/date-time-fields';
+import NodeBillingFields from '@/components/node-billing-fields';
 import type { BillingDraft } from './node-billing-draft';
-
-const currencies = [
-  { value: 'USD', label: 'USD（美元 $）' },
-  { value: 'CNY', label: 'CNY（人民币￥）' },
-  { value: 'EUR', label: 'EUR（欧元€）' },
-  { value: 'JPY', label: 'JPY（日元¥）' },
-] satisfies { value: NonNullable<NodeBilling['currency']>; label: string }[];
-const periods = Object.entries(billingPeriods).map(([value, label]) => ({ value, label }));
 
 export default function NodeBillingSettings({
   form,
@@ -21,11 +10,6 @@ export default function NodeBillingSettings({
   setDraft: (draft: BillingDraft) => void;
   pending: boolean;
 }) {
-  const { fee, expiry } = form;
-  const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
-  const updateFee = (key: keyof BillingDraft['fee'], value: string) =>
-    setDraft({ ...form, fee: { ...fee, [key]: value } });
-
   return (
     <section aria-labelledby="billing-heading" className="space-y-3">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -35,53 +19,11 @@ export default function NodeBillingSettings({
         <span className="text-(length:--text-xs) text-text-secondary">需点击底部保存生效</span>
       </div>
 
-      <div className="divide-y-[1px] divide-border rounded-(--radius-surface) border-[1px] border-border bg-surface">
-        <div className="p-4 sm:px-5">
-          <div className="grid min-w-0 grid-cols-2 gap-4 sm:grid-cols-[2fr_1fr_1fr]">
-            <div className="col-span-2 sm:col-span-1">
-              <Input
-                label="每期总价"
-                inputMode="decimal"
-                value={fee.price}
-                placeholder="未设置"
-                maxLength={22}
-                disabled={pending}
-                onChange={(e) => updateFee('price', e.target.value)}
-              />
-            </div>
-            <Select
-              label="货币"
-              placeholder="未设置"
-              options={currencies}
-              value={fee.price ? fee.currency : ''}
-              disabled={pending || !fee.price}
-              onValueChange={(value) => updateFee('currency', value)}
-            />
-            <Select
-              label="计费周期"
-              placeholder="未设置"
-              options={periods}
-              value={fee.price ? fee.period : ''}
-              disabled={pending || !fee.price}
-              onValueChange={(value) => updateFee('period', value)}
-            />
-          </div>
-        </div>
-
-        <div className="space-y-2 p-4 sm:px-5">
-          <DateField
-            label="到期日期"
-            placeholder="永不过期"
-            className="max-w-md"
-            disabled={pending}
-            value={expiry}
-            onChange={(expiry) => setDraft({ ...form, expiry })}
-          />
-          <p className="text-(length:--text-xs) text-text-secondary">
-            留空即永不过期。指定日期按 {timeZone} 时区于当天 23:59:59 到期。
-          </p>
-        </div>
-      </div>
+      <NodeBillingFields
+        value={form}
+        onChange={(next) => setDraft({ ...form, ...next })}
+        disabled={pending}
+      />
     </section>
   );
 }

@@ -116,10 +116,10 @@ func TestRegistrationAgentProcess(t *testing.T) {
 	for _, name := range []string{"batch-one", "batch-two", "single"} {
 		secret, id := token.Token, ""
 		if name == "single" {
-			enrollment, err := f.agents.CreateEnrollment(ctx, "user", name, "nat")
-			if err != nil {
-				t.Fatal(err)
-			}
+			traffic := v1.DefaultTrafficSettings()
+			traffic.QuotaBytes, traffic.BillingMode, traffic.ResetDay = "107374182400", "outbound", 15
+			input := EnrollmentRequest{Name: name, Kind: "nat", Domain: "edge.example.com", Traffic: &traffic}
+			enrollment := decodeResponse[auth.Enrollment](t, f.request("POST", "/api/v1/nodes", input, true), 201)
 			secret, id = enrollment.Token, enrollment.ID
 		}
 		dir := t.TempDir()
@@ -178,6 +178,19 @@ func TestRegistrationAgentProcess(t *testing.T) {
 					break loop
 				}
 				if n.State == "online" && agentProcessReady(t, f, id, probeOnly) {
+					if name == "single" {
+						result, err := f.store.TelemetrySettingsResult(ctx, id)
+						if err != nil {
+							t.Error(err)
+							break loop
+						}
+						if result == nil {
+							continue
+						}
+						if n.Domain != "edge.example.com" || result.State != "applied" || result.AppliedRevision < 2 {
+							t.Errorf("initial settings not applied: %q, %+v", n.Domain, result)
+						}
+					}
 					if probeOnly && (n.EngineCapable == nil || *n.EngineCapable) {
 						t.Error("online probe must explicitly lack engine management")
 					}

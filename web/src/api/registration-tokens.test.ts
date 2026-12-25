@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { createEnrollment, renewEnrollment, revokeEnrollment } from './registration-tokens';
+import { defaultTrafficSettings } from './traffic';
 
 const session = {
   user: { id: 'test', username: 'test', role: 'admin' as const },
@@ -20,6 +21,35 @@ it('creates a node and token with the expected DTO and CSRF protection', async (
   expect(captured?.url).toBe('http://localhost/api/v1/nodes');
   expect(captured?.headers.get('X-CSRF-Token')).toBe('test-csrf');
   expect(await captured?.json()).toEqual({ name: 'test-node', kind: 'nat' });
+});
+it('submits the entire initial configuration with the enrollment in a single request', async () => {
+  const options = {
+    domain: 'edge.example.com',
+    billing: {
+      price: '900719925474099.17',
+      currency: 'USD' as const,
+      period_months: 12 as const,
+      expires_on: '2028-02-29',
+      time_zone: 'Asia/Tokyo',
+    },
+    categories: {
+      revision: 4,
+      items: [
+        { kind: 'group' as const, id: 'east' },
+        { kind: 'tag' as const, name: 'Fast' },
+      ],
+    },
+    traffic: { ...defaultTrafficSettings, quota_bytes: '9007199254740993' },
+  };
+  const fetcher = vi.fn(async (request: Request) => {
+    expect(request.method).toBe('POST');
+    expect(request.url).toBe('http://localhost/api/v1/nodes');
+    expect(await request.json()).toEqual({ name: 'edge', kind: 'vps', ...options });
+    return Response.json(enrollment, { status: 201 });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await expect(createEnrollment(session, ' edge ', 'vps', options)).resolves.toEqual(enrollment);
+  expect(fetcher).toHaveBeenCalledTimes(1);
 });
 it('does not retry an unknown creation outcome or accept malformed success', async () => {
   const fetcher = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));

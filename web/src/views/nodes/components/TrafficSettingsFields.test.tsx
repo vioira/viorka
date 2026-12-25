@@ -1,7 +1,8 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import { defaultTrafficSettings } from '@/api/traffic';
-import TrafficSettingsFields, { trafficSettings, trafficValues } from './TrafficSettingsFields';
+import { trafficSettings, trafficValues } from '@/utils/traffic-settings';
+import TrafficSettingsFields from './TrafficSettingsFields';
 
 describe('TrafficSettingsFields', () => {
   it('extracts and builds default traffic values', () => {

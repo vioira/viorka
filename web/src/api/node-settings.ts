@@ -1,12 +1,10 @@
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
-import { isNodeBilling, type NodeBilling } from './node-billing';
+import { type BillingSettings, isNodeBilling, type NodeBilling } from './node-billing';
 import { isTelemetrySettings, type TelemetrySettings } from './telemetry';
 
-export type BillingUpdate = Omit<NodeBilling, 'revision' | 'expires_at'> & {
+export type BillingUpdate = BillingSettings & {
   expected_revision: number;
-  expires_on?: string;
-  time_zone?: string;
   keep_expiry?: boolean;
 };
 type Update = {

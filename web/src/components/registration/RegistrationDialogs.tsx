@@ -2,21 +2,22 @@ import { CircleHelp, Eye, KeyRound, Plus } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router';
 import type { Session } from '@/api/auth';
-import { getNode } from '@/api/nodes';
-import { createEnrollment, type Enrollment, type NodeKind } from '@/api/registration-tokens';
+import { getNode, nodeKind } from '@/api/nodes';
+import {
+  createEnrollment,
+  type Enrollment,
+  type EnrollmentSettings,
+  type NodeKind,
+} from '@/api/registration-tokens';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
-import { Input } from '@/components/arc/input/input';
-import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { Tooltip } from '@/components/arc/tooltip/tooltip';
+import type { useCategoryCatalog } from '@/components/node-classification/use-category-catalog';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import EnrollmentForm from './EnrollmentForm';
 import { InstallInstructions } from './InstallInstructions';
 
-const kinds = [
-  { value: 'vps', label: '公网 VPS' },
-  { value: 'nat', label: 'NAT VPS' },
-];
 const steps = [
   ['在面板生成令牌', '填写节点名称与类型，令牌有效期为 15 分钟。'],
   ['执行安装命令', '复制安装命令到目标节点执行，脚本自动识别系统和架构。'],
@@ -65,6 +66,7 @@ export function EnrollmentGuide() {
 
 export function GenerateEnrollment({
   session,
+  catalogState,
   disabled,
   onCreated,
   triggerLabel = '添加节点',
@@ -73,6 +75,7 @@ export function GenerateEnrollment({
   onOpenRequestHandled,
 }: {
   session: Session;
+  catalogState?: ReturnType<typeof useCategoryCatalog>;
   disabled: boolean;
   onCreated?: () => Promise<void>;
   triggerLabel?: string;
@@ -83,12 +86,11 @@ export function GenerateEnrollment({
   const dialogFormId = useId();
   const navigate = useNavigate();
   const [open, setOpen] = useState(false);
-  const [name, setName] = useState('');
-  const [kind, setKind] = useState<NodeKind>('vps');
+  const [nodeLabel, setNodeLabel] = useState('');
   const [result, setResult] = useState<Enrollment | null>(null);
   const [nodeId, setNodeId] = useState('');
   const [online, setOnline] = useState(false);
-  const { generation } = useRealtimeConnection();
+  const { generation, connected, enabled } = useRealtimeConnection();
   const [expired, setExpired] = useState(false);
   const [pending, setPending] = useState(false);
   const busy = useRef(false);
@@ -107,8 +109,7 @@ export function GenerateEnrollment({
     setNodeId('');
     setOnline(false);
     setExpired(false);
-    setName('');
-    setKind('vps');
+    setNodeLabel('');
     setError('');
   }, [setError]);
 
@@ -165,29 +166,23 @@ export function GenerateEnrollment({
     return () => window.clearTimeout(timer);
   }, [result]);
 
-  async function generate() {
+  async function generate(name: string, kind: NodeKind, settings: EnrollmentSettings) {
     if (session.user.role !== 'admin' || busy.current || result || expired) return;
-    if (!name.trim() || new TextEncoder().encode(name.trim()).length > 128) {
-      setError('请输入 1 到 128 字节的节点名称。');
-      return;
-    }
     busy.current = true;
     setPending(true);
     setError('');
     try {
-      const token = await createEnrollment(session, name, kind);
+      const token = await createEnrollment(session, name, kind, settings);
+      setNodeLabel(`${name} / ${nodeKind(kind)}`);
       setResult(token);
       setNodeId(token.id);
+      if (settings.categories && (!connected || !enabled)) void catalogState?.refresh(true);
       setNotice('节点已添加，请在有效期内执行安装命令。');
       try {
         await onCreated?.();
       } catch {
         setError('节点已添加，但列表刷新失败，请稍后刷新节点。');
       }
-    } catch (cause) {
-      setError(
-        `${cause instanceof Error ? cause.message : '无法生成令牌。'} 若请求超时或连接中断，创建结果可能未知；请勿连续重复提交，未使用的令牌将在 15 分钟后过期。`,
-      );
     } finally {
       busy.current = false;
       setPending(false);
@@ -212,11 +207,12 @@ export function GenerateEnrollment({
       <DialogContent
         title={triggerLabel}
         className="[--dialog-width:720px]"
-        description={
-          result || expired
-            ? `${name.trim()} / ${kinds.find((item) => item.value === kind)?.label}`
-            : '生成令牌时创建节点。令牌 15 分钟内有效，用于绑定该节点的 Agent 身份。'
-        }
+        onEscapeKeyDown={(event) => {
+          // The picker may be visible before its own Escape handler is mounted.
+          const form = document.getElementById(dialogFormId);
+          if (form?.querySelector('[aria-haspopup][aria-expanded="true"]')) event.preventDefault();
+        }}
+        description={result || expired ? nodeLabel : '创建节点并生成有效期为 15 分钟的令牌。'}
         onPointerDownOutside={(event) => {
           if (result) event.preventDefault();
         }}
@@ -272,31 +268,13 @@ export function GenerateEnrollment({
             )}
           </div>
         ) : (
-          <form
-            id={dialogFormId}
-            className="space-y-6"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void generate();
-            }}
-          >
-            <fieldset disabled={pending} className="min-w-0 space-y-5">
-              <Input
-                label="节点名称"
-                placeholder="例如 jp-nat-03"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                required
-                maxLength={128}
-              />
-              <SegmentedControl
-                label="节点类型"
-                value={kind}
-                onValueChange={(value) => setKind(value as NodeKind)}
-                options={kinds}
-              />
-            </fieldset>
-          </form>
+          <EnrollmentForm
+            formId={dialogFormId}
+            catalogState={catalogState}
+            pending={pending}
+            onGenerate={generate}
+            reportError={setError}
+          />
         )}
       </DialogContent>
     </Dialog>

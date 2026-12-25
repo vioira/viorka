@@ -4,11 +4,12 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
+	"strings"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/realtime"
-	"strconv"
-	"strings"
 )
 
 func (s *Store) CategoryCatalog(ctx context.Context) (inventory.CategoryCatalog, error) {
@@ -17,8 +18,12 @@ func (s *Store) CategoryCatalog(ctx context.Context) (inventory.CategoryCatalog,
 		return inventory.CategoryCatalog{}, err
 	}
 	defer tx.Rollback()
+	return readCategoryCatalog(ctx, tx)
+}
+
+func readCategoryCatalog(ctx context.Context, tx *sql.Tx) (inventory.CategoryCatalog, error) {
 	c := inventory.CategoryCatalog{Items: []inventory.NodeCategory{}}
-	if err = tx.QueryRowContext(ctx, "SELECT category_revision FROM status_publication WHERE id=1").Scan(&c.Revision); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT category_revision FROM status_publication WHERE id=1").Scan(&c.Revision); err != nil {
 		return c, err
 	}
 	rows, err := tx.QueryContext(ctx, "SELECT id,kind,name,shared FROM node_categories ORDER BY kind,name,id")
@@ -35,6 +40,73 @@ func (s *Store) CategoryCatalog(ctx context.Context) (inventory.CategoryCatalog,
 	}
 	return c, rows.Err()
 }
+
+// A new node has no memberships to replace. Advance the catalog once for the
+// whole selection, including any private categories created with the node.
+func assignEnrollmentCategories(ctx context.Context, tx *sql.Tx, actor, node string, selection auth.EnrollmentCategories) error {
+	if selection.Revision < 1 || len(selection.Items) == 0 || len(selection.Items) > 256 {
+		return auth.ErrInvalid
+	}
+	if err := advanceCategories(ctx, tx, selection.Revision); err != nil {
+		return err
+	}
+	catalog, err := readCategoryCatalog(ctx, tx)
+	if err != nil {
+		return err
+	}
+	existing := make(map[string]string, len(catalog.Items))
+	for _, item := range catalog.Items {
+		existing[item.ID] = item.Kind
+	}
+	selected := make(map[string]string, len(selection.Items))
+	hasGroup := false
+	for _, item := range selection.Items {
+		if (item.ID == "") == (item.Name == "") || (item.Kind != "group" && item.Kind != "tag") {
+			return auth.ErrInvalid
+		}
+		if item.Kind == "group" {
+			if hasGroup {
+				return auth.ErrInvalid
+			}
+			hasGroup = true
+		}
+		if item.ID == "" {
+			item.ID = auth.Random()
+			catalog.Items = append(catalog.Items, inventory.NodeCategory{ID: item.ID, Kind: item.Kind, Name: item.Name})
+		} else if existing[item.ID] != item.Kind || selected[item.ID] != "" {
+			return auth.ErrInvalid
+		}
+		selected[item.ID] = item.Kind
+	}
+	if len(catalog.Items) > len(existing) {
+		if err := catalog.Validate(); err != nil {
+			return err
+		}
+		for _, item := range catalog.Items[len(existing):] {
+			if _, err := tx.ExecContext(ctx, "INSERT INTO node_categories(id,kind,name,shared) VALUES(?,?,?,0)", item.ID, item.Kind, item.Name); err != nil {
+				return err
+			}
+		}
+		if err := audit(ctx, tx, actor, "nodes.categories.save", "settings", "categories"); err != nil {
+			return err
+		}
+	}
+	for id, kind := range selected {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO node_category_members(node_id,category_id,kind) VALUES(?,?,?)", node, id, kind); err != nil {
+			return err
+		}
+	}
+	if hasGroup {
+		if err := audit(ctx, tx, actor, "node.categories.group", "node", node); err != nil {
+			return err
+		}
+	}
+	if !hasGroup || len(selected) > 1 {
+		return audit(ctx, tx, actor, "node.categories.add", "node", node)
+	}
+	return nil
+}
+
 func advanceCategories(ctx context.Context, tx *sql.Tx, revision int64) error {
 	r, err := tx.ExecContext(ctx, "UPDATE status_publication SET category_revision=category_revision+1 WHERE id=1 AND category_revision=?", revision)
 	if err != nil {

@@ -26,6 +26,7 @@ import (
 	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/scheduler"
 	"github.com/vioira/viorka/internal/settings"
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 const Version = "0.8.0"
@@ -404,15 +405,38 @@ func (a *api) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, s)
 }
 func (a *api) enrollment(w http.ResponseWriter, r *http.Request, s auth.Session) {
-	var v EnrollmentRequest
-	if !decode(w, r, &v) {
+	// Validate the original JSON so omitted fields cannot silently become
+	// valid zero values, such as a missing reset hour becoming midnight.
+	var body struct {
+		EnrollmentRequest
+		Traffic json.RawMessage `json:"traffic"`
+	}
+	if !decodeLimit(w, r, &body, 128<<10) {
 		return
 	}
-	e, err := a.Agents.CreateEnrollment(r.Context(), s.User.ID, strings.TrimSpace(v.Name), v.Kind)
+	opts := auth.EnrollmentOptions(body.EnrollmentRequest)
+	if body.Traffic != nil {
+		opts.Traffic = new(v1.TelemetryTrafficSettings)
+		if v1.ValidateTelemetryJSON(body.Traffic, "TelemetryTrafficSettings", true) != nil ||
+			v1.DecodeTelemetry(body.Traffic, opts.Traffic, true) != nil || opts.Traffic.Validate() != nil {
+			fail(w, 400, "invalid_traffic", "请核对统计网卡、计费方式、重置日期、时间、时区与流量额度。")
+			return
+		}
+	}
+	e, err := a.Agents.CreateEnrollmentWithOptions(r.Context(), s.User.ID, opts)
+	if errors.Is(err, auth.ErrInvalidEnrollmentBilling) {
+		fail(w, 400, "invalid_billing", "请核对每期总价、货币、计费周期和到期日期所在时区。")
+		return
+	}
+	if errors.Is(err, auth.ErrConflict) && opts.Categories != nil {
+		fail(w, 409, "category_conflict", "分类目录已变化，请核对分组与标签后重试。")
+		return
+	}
 	if err != nil {
 		problem(w, err)
 		return
 	}
+	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, 201, e)
 }
 func (a *api) enroll(w http.ResponseWriter, r *http.Request) {
@@ -621,6 +645,8 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "registration_limit_reached", "批量注册令牌配额已用尽，请联系管理员生成新令牌")
 	case errors.Is(err, auth.ErrUnauthorized):
 		fail(w, 401, "unauthorized", "凭证无效或会话已过期，请重新登录或检查节点身份")
+	case errors.Is(err, inventory.ErrInvalidNodeDomain):
+		fail(w, 400, "invalid_domain", "请输入有效域名，例如 node.example.com，或留空以使用公网 IP。")
 	case errors.Is(err, auth.ErrInvalid):
 		fail(w, 400, "invalid_request", "参数无效，请检查字段和取值")
 	case errors.Is(err, auth.ErrAccountOwnsSubscriptions):

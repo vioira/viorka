@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -13,10 +14,8 @@ type LoginRequest struct {
 	Username       string `json:"username" doc:"1–64 bytes"`
 	Password       string `json:"password" doc:"1–72 bytes"`
 }
-type EnrollmentRequest struct {
-	Name string `json:"name" doc:"1–128 bytes after trimming whitespace"`
-	Kind string `json:"kind" enum:"vps,nat"`
-}
+type EnrollmentRequest auth.EnrollmentOptions
+
 type EnrollRequest struct {
 	Engines         []*v1.EngineRecovery `json:"engines,omitempty" maxItems:"3" doc:"已核对的本机 Viorka 托管引擎，仅恢复缺失记录；包含敏感配置"`
 	Token           string               `json:"token" doc:"64-byte single-use enrollment token; same key may retry before expiry"`

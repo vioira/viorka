@@ -1,5 +1,8 @@
 import type { Session } from './auth';
 import { ApiError, apiRequest } from './client';
+import type { BillingSettings } from './node-billing';
+import type { Category } from './public-status';
+import type { TrafficSettings } from './traffic';
 
 export interface Enrollment {
   id: string;
@@ -8,15 +11,29 @@ export interface Enrollment {
 }
 export type NodeKind = 'vps' | 'nat';
 
+export interface EnrollmentSettings {
+  domain?: string;
+  billing?: BillingSettings;
+  categories?: {
+    revision: number;
+    items: ({ kind: Category['kind'] } & (
+      | { id: string; name?: never }
+      | { name: string; id?: never }
+    ))[];
+  };
+  traffic?: TrafficSettings;
+}
+
 export async function createEnrollment(
   session: Session,
   name: string,
   kind: NodeKind,
+  settings: EnrollmentSettings = {},
 ): Promise<Enrollment> {
   const value = await apiRequest<Partial<Enrollment> | null>('/nodes', {
     method: 'POST',
     csrfToken: session.csrf_token,
-    json: { name: name.trim(), kind },
+    json: { name: name.trim(), kind, ...settings },
   });
   return parseEnrollment(value);
 }
