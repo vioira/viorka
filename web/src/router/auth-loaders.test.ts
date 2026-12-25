@@ -73,7 +73,7 @@ describe('session routes', () => {
   });
 
   it('redirects an authenticated login visit to the protected page', async () => {
-    respond(200, session);
+    const fetcher = respond(200, session);
     const router = createMemoryRouter(
       [
         { path: '/overview', loader: requireSession },
@@ -83,6 +83,22 @@ describe('session routes', () => {
     );
     try {
       await vi.waitFor(() => expect(router.state.location.pathname).toBe('/overview'));
+      expect(fetcher.requests.some((r) => r.url.endsWith('/auth/login/options'))).toBe(false);
+    } finally {
+      router.dispose();
+    }
+  });
+
+  it.each(['', 'public-site-key'])('登录表单首次显示前已取得验证配置 %s', async (siteKey) => {
+    const fetcher = respond(200, { turnstile_site_key: siteKey });
+    fetcher.mockResolvedValueOnce(new Response(null, { status: 401 }));
+    const router = createMemoryRouter([{ path: '/login', id: 'login', loader: loginLoader }], {
+      initialEntries: ['/login'],
+    });
+    try {
+      await vi.waitFor(() => expect(router.state.initialized).toBe(true));
+      expect(router.state.loaderData.login).toEqual({ siteKey, error: null });
+      expect(fetcher.requests[0].url).toBe('http://localhost/api/v1/auth/login/options');
     } finally {
       router.dispose();
     }
@@ -126,7 +142,16 @@ describe('session routes', () => {
 
       await router.navigate('/overview');
       await vi.waitFor(() => expect(router.state.location.pathname).toBe('/login'));
-      expect(fetcher).toHaveBeenCalledTimes(2);
+      expect(fetcher.requests.map((request) => new URL(request.url).pathname)).toEqual([
+        '/api/v1/auth/session',
+        '/api/v1/auth/session',
+        '/api/v1/auth/login/options',
+      ]);
+      expect(router.state.errors).toBeNull();
+      expect(Object.values(router.state.loaderData)).toContainEqual({
+        siteKey: null,
+        error: expect.any(String),
+      });
     } finally {
       router.dispose();
     }

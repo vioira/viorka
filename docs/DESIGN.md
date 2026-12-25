@@ -328,6 +328,8 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 - **认证类表面**（`/login`、`/accept-invitation`、`/verify-access`）：
   - 统一规范为居中视口（`grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 sm:p-8`）+ 卡片容器 + `AppearanceSwitch`。
   - `/login` 为双栏品牌卡片（`max-w-200`），宽屏左侧为 `--brand-panel` 品牌区，右侧为账密与 Passkey 登录表单。小于 `768px` 时折成单列，品牌区仅保留标志、名称和版本。表单控件在手机上高 `48px`，`sm` 起高 `52px`。
+  - 登录页在表单首次显示前读取验证配置。关闭验证时不占位。启用时，Turnstile 使用 `size="flexible"`，与密码框和登录按钮等宽。加载、验证和重试共用同一行，预留 `65px` 高度。窄屏收紧左右间距以满足组件 `300px` 的最小宽度。
+  - 登录验证和首次访问验证失效、超时或失败时，立即移除旧组件，在原位显示「重新加载验证」。原因由全局 Toast 提示。登录页保留已填内容，重新验证通过前禁用密码和通行密钥登录。
   - `/accept-invitation` 使用居中卡片、`--workspace-wash` 背景和 `AppearanceSwitch`。邀请 token 从 URL hash 读取后立即通过 `history.replaceState` 抹除。
   - `/verify-access`（Turnstile 首次访问验证门禁）使用与 `RouteFeedback` 一致的语义坐标网格画布与居中浮层卡片（`max-w-md`，`--radius-panel`，`--shadow-floating`）；顶栏提供内联 Viorka 标识、版本与 `AppearanceSwitch`，中部随检查/加载/核验态切换 `--usage-fill` 进度轨与 Arc `Badge` 状态胶囊，以 `size="flexible"` 承载 Cloudflare Turnstile 验证组件并预留 `65px` 稳定高度，底部展示 12 小时同浏览器有效期与站点 Cookie 约束；错误细节统一交由全局 `ToastStack` 反馈。
 - **异常与会话加载页**：

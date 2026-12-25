@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { useNavigate } from 'react-router';
+import { useLoaderData, useNavigate } from 'react-router';
 import { login } from '@/api/auth';
 import { loginWithPasskey, passkeyError } from '@/api/login-security';
 import AppearanceSwitch from '@/components/AppearanceSwitch';
@@ -8,9 +8,11 @@ import { Input } from '@/components/arc/input/input';
 import { PasswordField } from '@/components/arc/password-field/password-field';
 import TurnstileChallenge from '@/components/TurnstileChallenge';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
+import type { loginLoader } from '@/router/auth-loaders';
 import { version } from '../../../package.json';
 
 export default function LoginPage() {
+  const loginOptions = useLoaderData<typeof loginLoader>();
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const navigate = useNavigate();
@@ -54,11 +56,12 @@ export default function LoginPage() {
   }
 
   return (
-    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground max-sm:pt-[max(1rem,env(safe-area-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">
-      <div className="grid w-full min-w-0 max-w-200 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-(--surface) md:grid-cols-2">
+    <main className="grid min-h-svh place-items-center bg-background bg-(image:--workspace-wash) p-4 font-ui text-foreground max-[24rem]:px-2 max-[22rem]:px-0 max-sm:pt-[max(1rem,env(safe-area-inset-top))] max-sm:pb-[max(1rem,env(safe-area-inset-bottom))] sm:p-8">
+      {/* 窄屏和刚切换双栏时同步收窄两侧留白，给横版 Turnstile 留出至少 300px。 */}
+      <div className="grid w-full min-w-0 max-w-200 overflow-hidden rounded-(--radius-panel) border-[1px] border-border bg-(--surface) max-[24rem]:*:px-4 max-[22rem]:*:px-2 md:grid-cols-2 md:max-[52rem]:*:px-6">
         <div className="flex flex-col bg-(image:--brand-panel) px-5 py-4 text-(--brand-ink) md:min-h-130 md:p-9">
           <div className="flex items-center gap-3 font-title text-(length:--text-xl) font-medium">
-            <img src="/image/viorka.svg" alt="" width="40" height="40" />
+            <img src="/image/viorka.svg" alt="" width="96" height="80" className="w-10" />
             Viorka
             <span className="font-ui text-(length:--text-xs) font-normal tabular-nums">
               v{version}
@@ -122,7 +125,9 @@ export default function LoginPage() {
                 messages={{ showPassword: '显示密码', hidePassword: '隐藏密码' }}
               />
               <TurnstileChallenge
-                key={challengeAttempt}
+                size="flexible"
+                initialLogin={loginOptions}
+                attempt={challengeAttempt}
                 onReady={setToken}
                 onRetry={resetChallenge}
               />

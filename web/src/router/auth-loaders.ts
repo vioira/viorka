@@ -1,5 +1,5 @@
 import { type LoaderFunctionArgs, redirect, type ShouldRevalidateFunction } from 'react-router';
-import { getSession } from '@/api/auth';
+import { getLoginSiteKey, getSession } from '@/api/auth';
 
 export async function requireSession({ request }: LoaderFunctionArgs) {
   const session = await getSession(request.signal);
@@ -10,7 +10,16 @@ export async function requireSession({ request }: LoaderFunctionArgs) {
 export async function loginLoader({ request }: LoaderFunctionArgs) {
   const session = await getSession(request.signal);
   if (session) throw redirect('/overview');
-  return null;
+  // 判定是否需要验证后再显示表单，避免首屏插入或移除整行。
+  try {
+    return { siteKey: await getLoginSiteKey(request.signal), error: null };
+  } catch (error) {
+    if (request.signal.aborted) throw error;
+    return {
+      siteKey: null,
+      error: error instanceof Error ? error.message : '读取登录验证配置失败，请重试。',
+    };
+  }
 }
 
 const filterKeys: Record<string, readonly string[]> = {
