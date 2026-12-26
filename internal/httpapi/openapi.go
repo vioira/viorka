@@ -590,11 +590,16 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400)
 
 	case "agentWebSocket":
-		op.Description = "WebSocket upgrade authenticated with an Agent bearer token. Browser Origin and all query parameters are rejected. Agent message schemas are maintained separately under api/agent/v1; this document describes only the HTTP handshake."
+		errors = append(errors, 400, 409, 429)
+		op.Description = "WebSocket upgrade requires a single Authorization bearer with a 64-character lowercase hexadecimal session token. Origin, Cookie, query strings and request bodies are rejected. Per-source and global handshake limits return 429 with Retry-After in seconds. Agent message schemas are maintained separately under api/agent/v1; this document describes only the HTTP handshake."
 	case "nodeMetricTrends":
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}}})
 		op.Description += "Display-ready historical charts, each at most 120 points. Panel computes means, peaks, latest values, missing buckets and per-chart periods. Seven days uses 5040-second buckets. No client aggregation or truncation is required. start and end delimit the closed query window; each chart period_seconds describes its buckets."
+	}
+	if method == http.MethodPost && strings.HasPrefix(path, "/api/v1/agents/") {
+		errors = append(errors, 403)
+		op.Description += " Origin, Cookie and query strings are rejected."
 	}
 	defaultSize, maxSize := 50, 0
 	switch id {
@@ -620,6 +625,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		op.Responses[strconv.Itoa(code)] = &huma.Response{Description: http.StatusText(code), Content: map[string]*huma.MediaType{"application/json": {Schema: schema(ErrorResponse{})}}}
 	}
 
+	if id == "agentWebSocket" {
+		op.Responses["429"].Headers = map[string]*huma.Param{"Retry-After": {Description: "Minimum delay in seconds before retrying the handshake.", Schema: &huma.Schema{Type: "integer"}}}
+	}
 	r.doc.AddOperation(op)
 	r.mux.HandleFunc(pattern, handler)
 }

@@ -61,7 +61,7 @@ func TestSubscriptionLimitIsolation(t *testing.T) {
 func TestSubscriptionLimitHighCardinality(t *testing.T) {
 	var limits subscriptionLimits
 	now := time.Now()
-	for i := range maxSubscriptionIdentities {
+	for i := range maxRateIdentities {
 		if !limits.take(limitSource, fmt.Sprint(i), now) {
 			t.Fatal("denied source", i)
 		}

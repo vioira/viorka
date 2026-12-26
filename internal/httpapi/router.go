@@ -82,6 +82,7 @@ type api struct {
 	limitMu            sync.Mutex
 	authLimits         map[string]map[string]authLimit
 	subscriptionLimits subscriptionLimits
+	agentHandshakes    agentHandshakeLimits
 	streams            chan struct{}
 }
 
@@ -203,19 +204,7 @@ func registerRoutes(a *api, m *http.ServeMux, doc *huma.OpenAPI) {
 	routes.handle("POST /api/v1/agents/enroll", "enrollAgent", "", 201, EnrollRequest{}, EnrollResponse{}, a.enroll)
 	routes.handle("POST /api/v1/agents/challenge", "agentChallenge", "", 200, ChallengeRequest{}, auth.Challenge{}, a.challenge)
 	routes.handle("POST /api/v1/agents/session", "agentSession", "", 200, AgentSessionRequest{}, auth.AgentSession{}, a.agentSession)
-	routes.handle("GET /api/v1/agents/ws", "agentWebSocket", "agent", 101, nil, nil, func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.RawQuery != "" || r.Header.Get("Origin") != "" {
-			fail(w, 403, "forbidden", "Agent 接口不接受浏览器或查询参数")
-			return
-		}
-		token := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-		node, expires, err := a.Agents.Authenticate(r.Context(), token)
-		if err != nil {
-			problem(w, err)
-			return
-		}
-		a.Gateway.Serve(w, r, token, node, expires)
-	})
+	routes.handle("GET /api/v1/agents/ws", "agentWebSocket", "agent", 101, nil, nil, a.agentWebSocket)
 	routes.handle("GET /api/v1/nodes", "listNodes", "viewer", 200, nil, NodesResponse{}, a.user("viewer", a.nodes))
 	routes.handle("GET /api/v1/node-options", "listNodeOptions", "viewer", 200, nil, inventory.NodeOptions{}, a.user("viewer", a.nodeOptions))
 	routes.handle("PATCH /api/v1/nodes/{id}/settings", "saveNodeSettings", "admin", 200, NodeSettingsRequest{}, inventory.NodeSettingsResult{}, a.user("admin", a.saveNodeSettings))
@@ -440,7 +429,7 @@ func (a *api) enrollment(w http.ResponseWriter, r *http.Request, s auth.Session)
 	writeJSON(w, 201, e)
 }
 func (a *api) enroll(w http.ResponseWriter, r *http.Request) {
-	if !a.allow(w, r) {
+	if !a.allow(w, r) || !agentRequest(w, r) {
 		return
 	}
 	var v EnrollRequest
@@ -455,7 +444,7 @@ func (a *api) enroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, EnrollResponse{NodeID: id, ProtocolVersion: "1.0"})
 }
 func (a *api) challenge(w http.ResponseWriter, r *http.Request) {
-	if !a.allow(w, r) {
+	if !a.allow(w, r) || !agentRequest(w, r) {
 		return
 	}
 	var v ChallengeRequest
@@ -474,7 +463,7 @@ func (a *api) challenge(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, c)
 }
 func (a *api) agentSession(w http.ResponseWriter, r *http.Request) {
-	if !a.allow(w, r) {
+	if !a.allow(w, r) || !agentRequest(w, r) {
 		return
 	}
 	var v AgentSessionRequest

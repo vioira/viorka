@@ -122,7 +122,10 @@ func (f *fixture) request(method, path string, body any, authenticated bool) *ht
 	b, _ := json.Marshal(body)
 	r, _ := http.NewRequest(method, f.server.URL+path, bytes.NewReader(b))
 	r.Header.Set("Content-Type", "application/json")
-	r.Header.Set("Origin", f.server.URL)
+	// Browser requests carry Origin, including checks of retired routes.
+	if authenticated || !strings.HasPrefix(path, "/api/v1/agents/") {
+		r.Header.Set("Origin", f.server.URL)
+	}
 	if authenticated {
 		r.AddCookie(f.cookie)
 		r.Header.Set("X-CSRF-Token", f.session.CSRF)

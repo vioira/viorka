@@ -79,7 +79,9 @@ ports:
 
 反向代理必须满足：
 
-- 透传 `Host`、`Authorization` 与 WebSocket `Upgrade` / `Connection` 头；
+- 透传 `Host`、`Authorization` 与 WebSocket `Upgrade` / `Connection` 头。不要给 `/api/v1/agents/` 注入 `Origin`、`Cookie` 或查询参数。
+- 多节点共用出口时，按[握手配额](PROTOCOL.md#wss-帧规范限流与生命周期)错开集中重启。正确配置可信代理和来源 IP，透传 HTTP 429 及 `Retry-After`。
+- 使用明文回源时，仅允许可信反向代理访问 Panel 监听端口。跨不可信网络时启用 TLS 回源并验证上游证书。禁止记录 Agent 请求正文、会话响应正文和 WebSocket 载荷。
 - 对 `/api/v1/status/events` 关闭响应缓冲（`proxy_buffering off`）；
 - **禁止记录敏感路径与凭据**：不得将 `/api/v1/subscription-links/` 完整路径、查询参数、`Authorization` 或 `Cookie` 写入访问日志。
 

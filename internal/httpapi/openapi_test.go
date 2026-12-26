@@ -118,6 +118,9 @@ func TestStreamingAndSecurityContracts(t *testing.T) {
 	if _, ok := ws.Security[0]["agentBearer"]; !ok || ws.Responses["101"] == nil {
 		t.Fatal("missing WebSocket handshake contract")
 	}
+	if ws.Responses["429"] == nil || ws.Responses["429"].Headers["Retry-After"] == nil {
+		t.Fatal("missing WebSocket retry contract")
+	}
 	events := doc.Paths["/api/v1/status/events"].Get
 	if events.Responses["200"].Content["text/event-stream"] == nil {
 		t.Fatal("missing SSE media type")

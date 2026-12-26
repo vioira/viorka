@@ -11709,7 +11709,7 @@ paths:
       summary: Schedule a staged Agent rollout
   /api/v1/agents/challenge:
     post:
-      description: Creates a one-minute challenge bound to the node and Panel origin.
+      description: Creates a one-minute challenge bound to the node and Panel origin. Origin, Cookie and query strings are rejected.
       operationId: agentChallenge
       requestBody:
         content:
@@ -11736,6 +11736,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "413":
           content:
             application/json:
@@ -11763,7 +11769,7 @@ paths:
       summary: Create Agent challenge
   /api/v1/agents/enroll:
     post:
-      description: Binds the existing node identified by the token to an Ed25519 identity without creating another node. Same token and public key may retry before expiry; a different key cannot reuse it.
+      description: Binds the existing node identified by the token to an Ed25519 identity without creating another node. Same token and public key may retry before expiry; a different key cannot reuse it. Origin, Cookie and query strings are rejected.
       operationId: enrollAgent
       requestBody:
         content:
@@ -11790,6 +11796,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "409":
           content:
             application/json:
@@ -11823,7 +11835,7 @@ paths:
       summary: Enroll Agent
   /api/v1/agents/register:
     post:
-      description: "Accepts single-node and batch registration tokens with optional managed engine recovery. Single-node tokens bind the existing node and preserve its name. Batch tokens atomically create an offline node and independent identity with the token's current group and tags. Same token/key retries are idempotent while valid, even at batch quota, and preserve later category edits. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB."
+      description: "Accepts single-node and batch registration tokens with optional managed engine recovery. Single-node tokens bind the existing node and preserve its name. Batch tokens atomically create an offline node and independent identity with the token's current group and tags. Same token/key retries are idempotent while valid, even at batch quota, and preserve later category edits. Batch name: explicit name or prefix + hostname, generated fallback if absent. Request body limit: 3 MiB. Origin, Cookie and query strings are rejected."
       operationId: registerAgent
       requestBody:
         content:
@@ -11850,6 +11862,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "409":
           content:
             application/json:
@@ -11882,7 +11900,7 @@ paths:
           description: Service Unavailable
   /api/v1/agents/session:
     post:
-      description: Consumes a challenge once and returns a 15-minute bearer token.
+      description: Consumes a challenge once and returns a 15-minute bearer token. Origin, Cookie and query strings are rejected.
       operationId: agentSession
       requestBody:
         content:
@@ -11909,6 +11927,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Unauthorized
+        "403":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Forbidden
         "413":
           content:
             application/json:
@@ -11936,11 +11960,17 @@ paths:
       summary: Create Agent session
   /api/v1/agents/ws:
     get:
-      description: WebSocket upgrade authenticated with an Agent bearer token. Browser Origin and all query parameters are rejected. Agent message schemas are maintained separately under api/agent/v1; this document describes only the HTTP handshake.
+      description: WebSocket upgrade requires a single Authorization bearer with a 64-character lowercase hexadecimal session token. Origin, Cookie, query strings and request bodies are rejected. Per-source and global handshake limits return 429 with Retry-After in seconds. Agent message schemas are maintained separately under api/agent/v1; this document describes only the HTTP handshake.
       operationId: agentWebSocket
       responses:
         "101":
           description: Switching Protocols
+        "400":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Bad Request
         "401":
           content:
             application/json:
@@ -11953,6 +11983,23 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Forbidden
+        "409":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Conflict
+        "429":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Too Many Requests
+          headers:
+            Retry-After:
+              description: Minimum delay in seconds before retrying the handshake.
+              schema:
+                type: integer
         "503":
           content:
             application/json:

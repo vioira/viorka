@@ -2,9 +2,11 @@ package gateway
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -76,6 +78,21 @@ func TestGatewayReleasesRegistryDuringIdentityIO(t *testing.T) {
 		t.Fatal(w.Code)
 	}
 	if err := g.WithDisconnectedNode("node", func() error { check(); return nil }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestHandshakeStoreFailureIsTransient(t *testing.T) {
+	repo := &countedSessionRepository{err: errors.New("sensitive store failure")}
+	g := New(nil, auth.NewAgents(repo))
+	defer g.Close()
+	w := httptest.NewRecorder()
+	g.Serve(w, httptest.NewRequest(http.MethodGet, "/", nil), auth.Random(), "node", time.Now().Add(time.Minute))
+	var problem map[string]string
+	if w.Code != http.StatusServiceUnavailable || json.Unmarshal(w.Body.Bytes(), &problem) != nil || problem["code"] != "unavailable" || strings.Contains(w.Body.String(), "sensitive store failure") {
+		t.Fatal("transient recheck failure must not disclose details or permanently stop the Agent")
+	}
+	if err := g.WithDisconnectedNode("node", func() error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 }
