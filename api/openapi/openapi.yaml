@@ -2220,6 +2220,8 @@ components:
           type: boolean
         hysteria2_capable:
           type: boolean
+        hysteria2_options_capable:
+          type: boolean
         id:
           type: string
         last_error:
@@ -2329,6 +2331,7 @@ components:
         - ss_inbound_capable
         - ss_outbound_capable
         - outbound_ip_mode_capable
+        - hysteria2_options_capable
         - hopping_capable
         - hysteria2_capable
         - tuic_capable
@@ -2876,9 +2879,21 @@ components:
           format: int64
           minimum: 0
           type: integer
+        masquerade:
+          type: string
+        masquerade_body:
+          type: string
+        masquerade_title:
+          type: string
+        masquerade_url:
+          type: string
         method:
           type: string
         name:
+          type: string
+        obfs:
+          type: string
+        obfs_password:
           type: string
         password:
           type: string
@@ -8608,9 +8623,32 @@ components:
         listen_port:
           format: int64
           type: integer
+        masquerade:
+          description: Optional HTTP/3 response for unauthenticated Hysteria2 requests. Off by default.
+          enum:
+            - static
+            - proxy
+          type: string
+        masquerade_body:
+          description: Optional public page body in plain text.
+          maxLength: 400
+          type: string
+        masquerade_title:
+          description: Optional public page title in plain text.
+          maxLength: 80
+          type: string
+        masquerade_url:
+          description: Required only in proxy mode. Public HTTPS DNS origin on port 443 without user info, path, query or fragment.
+          maxLength: 269
+          type: string
         method:
           type: string
         name:
+          type: string
+        obfs:
+          description: Optional Hysteria2 packet obfuscation. The Panel generates a separate per-service secret.
+          enum:
+            - salamander
           type: string
         pending_delete:
           type: boolean

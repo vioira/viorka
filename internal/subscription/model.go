@@ -211,6 +211,7 @@ type Rendered struct {
 // ClientNode contains only the client-side credential. The REALITY private key
 // remains in encrypted engine storage and must never be added to this type.
 type ClientNode struct {
+	ObfsPassword string `json:"-"`
 	HoppingPorts string
 	HopInterval  int
 	SharedUsers  bool `json:"-"`

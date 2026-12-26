@@ -156,6 +156,12 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 					return ep, nil
 				}
 				ep.node.PublicKey, ep.node.ShortID = key, wire.ShortIds[0]
+			case "hysteria2":
+				if wire.Obfs != selected.Obfs || wire.Obfs != "" && !v1.ValidHysteria2ObfsPassword(wire.ObfsPassword) {
+					v.Reason = "service_config_mismatch"
+					return ep, nil
+				}
+				ep.node.ObfsPassword = wire.ObfsPassword
 			case "shadowsocks":
 				if v1.ShadowsocksKeySize(wire.Method) > 0 {
 					ep.serverKey = wire.Password

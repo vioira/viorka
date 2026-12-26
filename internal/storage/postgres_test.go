@@ -271,6 +271,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"certificate_versions", TestCertificateVersionStorage},
 		{"certificate_baseline", TestCertificateBaselineDefaults},
 		{"quic_inbounds", TestQUICPresetMixedEngineDeployment},
+		{"hysteria2_options", TestHysteria2OptionsLifecycle},
+		{"hysteria2_snapshot", TestHysteria2OptionsSnapshotAndDowngrade},
 		{"hopping_publish", TestHoppingPublishAndInterval},
 		{"hopping_conflicts", TestHoppingReservationConflicts},
 		{"hopping_nat", TestHoppingNATMapping},

@@ -311,6 +311,10 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 			}
 			return nil, proxy.ErrConflict
 		}
+		if wire.Obfs != service.Obfs || wire.ObfsPassword != credential.ObfsPassword {
+			omit("service_config_mismatch")
+			continue
+		}
 		u, err := serviceConnectionURL(service, credential)
 		if err != nil {
 			// URI construction validates the credential fields only. Database
@@ -358,6 +362,13 @@ func serviceConnectionURL(service proxy.Service, credential engineCredential) (u
 		}
 		user := url.User(credential.Password)
 		q := url.Values{"sni": {service.ServerName}}
+		if service.Obfs != "" {
+			if service.Protocol != "hysteria2" || service.Obfs != "salamander" || !v1.ValidHysteria2ObfsPassword(credential.ObfsPassword) {
+				return url.URL{}, proxy.ErrConflict
+			}
+			q.Set("obfs", service.Obfs)
+			q.Set("obfs-password", credential.ObfsPassword)
+		}
 		if service.Protocol == "tuic" {
 			user = url.UserPassword(credential.UUID, credential.Password)
 			q.Set("alpn", "h3")
@@ -395,5 +406,15 @@ func realityPublicKey(privateKey string) (string, error) {
 }
 
 func observedService(service *v1.EngineService) (proxy.Service, engineCredential) {
-	return proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName}, engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
+	return proxy.Service{
+		SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID,
+		Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled,
+		ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName,
+		TargetHost: service.TargetHost, TargetPort: int(service.TargetPort),
+		Masquerade: service.Masquerade, MasqueradeURL: service.MasqueradeUrl,
+		MasqueradeTitle: service.MasqueradeTitle, MasqueradeBody: service.MasqueradeBody, Obfs: service.Obfs,
+	}, engineCredential{
+		Protocol: service.Protocol, Username: service.Username, Password: service.Password, ObfsPassword: service.ObfsPassword,
+		UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...),
+	}
 }

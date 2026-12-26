@@ -403,9 +403,6 @@ function NodeReadings({ node: n, now, snapshotAt, showBilling }: PublicNodeCardP
             <PublicDailyTraffic node={n} remainingStrip />
           </span>
           <span className="tabular-nums">
-            {usage !== null && !!f?.traffic_quality?.length && (
-              <span className="text-(--status-warning-text)">统计不完整 </span>
-            )}
             {bytes(usage)} / {quota === 0n ? '♾️' : bytes(quota)}
           </span>
         </div>

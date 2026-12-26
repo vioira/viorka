@@ -21,25 +21,28 @@ func (e EngineProfileMismatch) Error() string {
 }
 
 var (
-	ErrHoppingUnavailable        = errors.New("Hysteria2 port hopping unavailable")
-	ErrHoppingMapping            = errors.New("invalid Hysteria2 port mapping")
-	ErrHoppingInvalid            = errors.New("invalid Hysteria2 port hopping settings")
-	ErrInvalid                   = errors.New("invalid engine configuration")
-	ErrConflict                  = errors.New("engine revision conflict")
-	ErrEngineDraftChanged        = fmt.Errorf("engine draft changed: %w", ErrConflict)
-	ErrEngineTaskActive          = fmt.Errorf("engine task active: %w", ErrConflict)
-	ErrEngineTargetPending       = fmt.Errorf("engine target not confirmed: %w", ErrConflict)
-	ErrSingboxAdmissionPending   = fmt.Errorf("sing-box admission change not confirmed: %w", ErrConflict)
-	ErrSingboxSyncPending        = fmt.Errorf("sing-box user sync not confirmed: %w", ErrConflict)
-	ErrSingboxServiceInUse       = fmt.Errorf("sing-box shared service assigned: %w", ErrConflict)
-	ErrSingboxWithdrawalPending  = fmt.Errorf("sing-box grant withdrawal or settlement pending: %w", ErrConflict)
-	ErrForbidden                 = errors.New("engine access denied")
-	ErrUnavailable               = errors.New("engine capability unavailable")
-	ErrSingboxUsersUnavailable   = fmt.Errorf("sing-box user management unavailable: %w", ErrUnavailable)
-	ErrQuotaPaused               = errors.New("all published listeners paused by quota")
-	ErrConfigSharedUsers         = errors.New("engine configuration contains personal credentials")
-	ErrOutboundIPModeUnavailable = errors.New("engine outbound IP mode unavailable")
-	ErrOutboundIPv6Server        = errors.New("IPv6 outbound server incompatible with IPv4-only mode")
+	ErrHysteria2OptionsUnavailable = errors.New("Hysteria2 options unavailable")
+	ErrHysteria2OptionsInvalid     = errors.New("invalid Hysteria2 options")
+	ErrHysteria2OptionsTooLarge    = errors.New("Hysteria2 settings exceed recovery reply size")
+	ErrHoppingUnavailable          = errors.New("Hysteria2 port hopping unavailable")
+	ErrHoppingMapping              = errors.New("invalid Hysteria2 port mapping")
+	ErrHoppingInvalid              = errors.New("invalid Hysteria2 port hopping settings")
+	ErrInvalid                     = errors.New("invalid engine configuration")
+	ErrConflict                    = errors.New("engine revision conflict")
+	ErrEngineDraftChanged          = fmt.Errorf("engine draft changed: %w", ErrConflict)
+	ErrEngineTaskActive            = fmt.Errorf("engine task active: %w", ErrConflict)
+	ErrEngineTargetPending         = fmt.Errorf("engine target not confirmed: %w", ErrConflict)
+	ErrSingboxAdmissionPending     = fmt.Errorf("sing-box admission change not confirmed: %w", ErrConflict)
+	ErrSingboxSyncPending          = fmt.Errorf("sing-box user sync not confirmed: %w", ErrConflict)
+	ErrSingboxServiceInUse         = fmt.Errorf("sing-box shared service assigned: %w", ErrConflict)
+	ErrSingboxWithdrawalPending    = fmt.Errorf("sing-box grant withdrawal or settlement pending: %w", ErrConflict)
+	ErrForbidden                   = errors.New("engine access denied")
+	ErrUnavailable                 = errors.New("engine capability unavailable")
+	ErrSingboxUsersUnavailable     = fmt.Errorf("sing-box user management unavailable: %w", ErrUnavailable)
+	ErrQuotaPaused                 = errors.New("all published listeners paused by quota")
+	ErrConfigSharedUsers           = errors.New("engine configuration contains personal credentials")
+	ErrOutboundIPModeUnavailable   = errors.New("engine outbound IP mode unavailable")
+	ErrOutboundIPv6Server          = errors.New("IPv6 outbound server incompatible with IPv4-only mode")
 )
 
 const MaxServices = 32
@@ -47,6 +50,11 @@ const MaxServices = 32
 // Service is the non-secret, structured input. Node and engine are immutable
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
+	Masquerade        string  `json:"masquerade,omitempty" enum:"static,proxy" doc:"Optional HTTP/3 response for unauthenticated Hysteria2 requests. Off by default."`
+	MasqueradeURL     string  `json:"masquerade_url,omitempty" maxLength:"269" doc:"Required only in proxy mode. Public HTTPS DNS origin on port 443 without user info, path, query or fragment."`
+	MasqueradeTitle   string  `json:"masquerade_title,omitempty" maxLength:"80" doc:"Optional public page title in plain text."`
+	MasqueradeBody    string  `json:"masquerade_body,omitempty" maxLength:"400" doc:"Optional public page body in plain text."`
+	Obfs              string  `json:"obfs,omitempty" enum:"salamander" doc:"Optional Hysteria2 packet obfuscation. The Panel generates a separate per-service secret."`
 	HoppingPorts      string  `json:"hopping_ports,omitempty" maxLength:"191" doc:"Hysteria2 public UDP ports. Up to 16 non-overlapping decimal ports or ranges separated by commas."`
 	HopInterval       int     `json:"hop_interval,omitempty" minimum:"5" maximum:"86400" doc:"Client hopping interval in seconds. Required with hopping_ports."`
 	SharedUsers       bool    `json:"shared_users,omitempty"`
@@ -106,6 +114,7 @@ type Engine struct {
 	SSInboundCapable        bool                        `json:"ss_inbound_capable"`
 	SSOutboundCapable       bool                        `json:"ss_outbound_capable"`
 	OutboundIPModeCapable   bool                        `json:"outbound_ip_mode_capable"`
+	Hysteria2OptionsCapable bool                        `json:"hysteria2_options_capable"`
 	HoppingCapable          bool                        `json:"hopping_capable"`
 	Hysteria2Capable        bool                        `json:"hysteria2_capable"`
 	TUICCapable             bool                        `json:"tuic_capable"`
@@ -277,6 +286,9 @@ func ValidateDraft(engine string, d Draft) error {
 			}
 		} else if s.Protocol == "" && (!ValidHost(s.ServerName) || net.ParseIP(s.ServerName) != nil) {
 			return ErrInvalid
+		}
+		if !v1.ValidHysteria2Options(s.Protocol, s.Masquerade, s.MasqueradeTitle, s.MasqueradeBody, s.MasqueradeURL, s.Obfs) {
+			return ErrHysteria2OptionsInvalid
 		}
 		if s.HoppingPorts != "" || s.HopInterval != 0 {
 			if _, ok := v1.ParseHoppingPorts(s.HoppingPorts); !ok || s.Protocol != "hysteria2" || s.PublicHost == "" || addr.IsLoopback() || s.HopInterval < 5 || s.HopInterval > 86400 {

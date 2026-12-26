@@ -3,6 +3,7 @@ package relayprobe
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -28,6 +29,8 @@ type Target struct {
 	Addresses      []netip.Addr
 	AllocatedHost  bool
 	EntryAddresses []netip.Addr
+	ServerName     string `json:"-"`
+	ObfsPassword   string `json:"-"`
 }
 
 type Result struct {
@@ -157,11 +160,24 @@ func (c *Checker) Check(parent context.Context, t Target) Result {
 	switch t.Transport {
 	case "", "tcp":
 	case "udp":
+		// The external probe protocol carries only a pinned endpoint.
+		// Never send the service secret to a third-party probe.
+		if t.ObfsPassword != "" && c.source != "panel" {
+			result.Detail = "obfs_requires_panel"
+			return result
+		}
 		if c.quic == nil {
 			result.Detail = "udp_source_unsupported"
 			return result
 		}
 		connect = c.quic
+		if t.ObfsPassword != "" {
+			connect = func(ctx context.Context, addr string) (string, string) {
+				return checkObfuscatedQUIC(ctx, addr, t.ObfsPassword, &tls.Config{
+					MinVersion: tls.VersionTLS13, ServerName: t.ServerName, NextProtos: []string{"h3"},
+				})
+			}
+		}
 	default:
 		result.Detail = "transport_unsupported"
 		return result

@@ -191,7 +191,9 @@ VIORKA_IPINFO_TOKEN=
 
 ## 中转线路公网探测点
 
-Panel 在托管 Realm 确认运行后按线路传输协议检查公网入口。Hysteria2 和 TUIC 线路要求探测点收到与请求匹配的 QUIC 版本协商响应。独立网络上的 Panel 或 Viorka 外部探测程序支持此检查；现有标准 HTTPS CONNECT 代理可继续验证 TCP。
+Panel 在托管 Realm 确认运行后按线路传输协议检查公网入口。未混淆的 Hysteria2 和 TUIC 线路要求探测点收到与请求匹配的 QUIC 版本协商响应。独立网络上的 Panel 或 Viorka 外部探测程序支持此检查。现有标准 HTTPS CONNECT 代理可继续验证 TCP。
+
+Hysteria2 落地启用 Salamander 时，需要使用独立网络上的 `VIORKA_RELAY_PROBE_SOURCE=panel`。Panel 使用混淆密码与已授权的中转入口完成 QUIC 握手并验证落地证书，外部探测点不会收到密码。
 
 | 部署网络 | 配置方式 |
 | --- | --- |

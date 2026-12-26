@@ -30,6 +30,11 @@ const serviceFields: [keyof EngineService, string][] = [
   ['server_name', '服务器名称'],
   ['public_host', '公网地址'],
   ['public_port', '公网端口'],
+  ['masquerade', '网站伪装'],
+  ['masquerade_title', '页面标题'],
+  ['masquerade_body', '页面正文'],
+  ['masquerade_url', '反向代理地址'],
+  ['obfs', '流量混淆'],
   ['hopping_ports', '跳跃端口范围'],
   ['hop_interval', '跳跃间隔（秒）'],
 ];
@@ -48,7 +53,10 @@ const ruleFields: [keyof RouteRule, string][] = [
   ['outbound', '出口'],
   ['match_all', '匹配全部'],
 ];
-function display(value: unknown): string {
+function display(value: unknown, key: PropertyKey): string {
+  if (key === 'masquerade' && value === 'static') return '静态页面';
+  if (key === 'masquerade' && value === 'proxy') return 'HTTPS 反向代理';
+  if (key === 'obfs' && value === 'salamander') return 'Salamander';
   if (value === undefined || value === null || value === '' || value === 0) return '未设置';
   if (typeof value === 'boolean') return value ? '启用' : '停用';
   if (Array.isArray(value)) return value.length ? value.join('、') : '未设置';
@@ -56,8 +64,8 @@ function display(value: unknown): string {
 }
 function fields<T>(before: T | undefined, after: T | undefined, labels: [keyof T, string][]) {
   return labels.flatMap(([key, label]) => {
-    const oldValue = before ? display(before[key]) : '无';
-    const newValue = after ? display(after[key]) : '无';
+    const oldValue = before ? display(before[key], key) : '无';
+    const newValue = after ? display(after[key], key) : '无';
     return oldValue === newValue
       ? []
       : [{ key: String(key), label, before: oldValue, after: newValue }];

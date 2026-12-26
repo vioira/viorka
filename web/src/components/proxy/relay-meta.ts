@@ -80,8 +80,11 @@ const publicProbeDetailLabels: Record<string, string> = {
   unreachable: '无法连接到公网入口，请核对公网 IP 或域名可达性。',
   dns: '公网入口域名解析失败，请检查 DNS 记录。',
   target_not_authorized: '入口地址或公网端口映射未获授权，请核对节点资产与配置。',
+  obfs_requires_panel:
+    'Hysteria2 已启用混淆，请使用独立网络的 Panel 检测。混淆密码不会发给外部探测点。',
   udp_source_unsupported:
     '当前探测点仅支持 TCP，请配置支持 QUIC 验证的外部探测点或独立网络的 Panel。',
+  quic_handshake: '混淆入口的 QUIC 握手失败，请核对落地证书、SNI 和流量混淆设置。',
   quic_response: '公网入口未返回有效的 QUIC 版本协商响应，请核对 UDP 映射与落地服务。',
   source_missing: 'Panel 尚未配置公网探测点，无法确认外网可达性。',
   source_network: 'Panel 无法确认外网视角，请配置外部探测点。',
@@ -304,7 +307,7 @@ export function relayNextHint(route: RelayRoute): string {
   }
   if (route.reason === 'awaiting_public') {
     return udp
-      ? '入口规则已运行，等待公网入口返回 QUIC 版本协商响应后开放订阅。'
+      ? '入口规则已运行，等待公网入口通过 QUIC 验证后开放订阅。'
       : '入口规则已运行，正在等待公网 TCP 入口验证通过后开放订阅。';
   }
   if (route.reason === 'restore_verification_required') {
@@ -317,7 +320,7 @@ export function relayNextHint(route: RelayRoute): string {
       return '当前继续使用已发布版本分发，草稿修改需审查发布后生效。';
     }
     return isQuicProtocol(route.serving_path?.landing_protocol)
-      ? '公网入口已返回 QUIC 版本协商响应，可供订阅选择。'
+      ? '公网入口已通过 QUIC 验证，可供订阅选择。'
       : '已完成本地监听、拨号转发与公网入口验证，可供订阅选择。';
   }
   return '';
@@ -395,7 +398,7 @@ export function relayVerificationSteps(route: RelaySummary | RelayRoute): RelayC
     dialDetail = `${path.landing_name || '落地服务'} 当前未确认运行`;
   } else if (udp) {
     dialStatus = '随公网检测';
-    dialDetail = '通过公网入口的 QUIC 版本协商响应核对转发链路。';
+    dialDetail = '通过公网入口的 QUIC 验证核对转发链路。';
   } else if (dial) {
     const ok = dial === 'passed';
     dialState = ok ? 'passed' : 'failed';

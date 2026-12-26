@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineService } from '@/api/engines';
 import type { ProtocolPreset } from '@/api/protocol-presets';
+import { hysteria2Issue } from './Hysteria2Fields';
 import { hoppingIssue, parseHoppingPorts } from './hopping';
 import { presetIssue } from './PresetPicker';
 import { referenceService, sharedEntryNotice, sharedPresetSupported } from './PresetServiceEditor';
@@ -309,5 +310,61 @@ describe('Hysteria2 端口跳跃', () => {
     ]) {
       expect(hoppingIssue({ ...hy2, hopping_ports: raw }, true)).toContain('端口');
     }
+  });
+});
+
+describe('Hysteria2 网站伪装与流量混淆', () => {
+  const ref = { ...preset, config: { ...preset.config, protocol: 'hysteria2' as const } };
+  const hy2 = referenceService(service, ref, 'node');
+
+  it('默认关闭，切换为其他协议时删除全部相关参数', () => {
+    expect(hy2.masquerade).toBeUndefined();
+    expect(hy2.obfs).toBeUndefined();
+    expect(hysteria2Issue(hy2)).toBeUndefined();
+    const configured = {
+      ...hy2,
+      masquerade: 'static' as const,
+      masquerade_title: 'Welcome',
+      masquerade_body: 'Hello\nWorld',
+      obfs: 'salamander' as const,
+    };
+    expect(referenceService(configured, ref, 'node')).toMatchObject({
+      masquerade: 'static',
+      masquerade_title: 'Welcome',
+      masquerade_body: 'Hello\nWorld',
+      obfs: 'salamander',
+    });
+    const other = referenceService(configured, preset, 'node');
+    expect(JSON.stringify(other)).not.toMatch(/masquerade|obfs/);
+    expect(hysteria2Issue(configured, false, false)?.description).toContain('Agent');
+    expect(hysteria2Issue(configured, false, true)).toBeUndefined();
+    expect(
+      hysteria2Issue({ ...configured, masquerade_body: 'unsafe\ttext' }, false, true),
+    ).toBeDefined();
+    expect(hysteria2Issue({ ...hy2, obfs: 'salamander' }, false, true)).toBeUndefined();
+  });
+
+  it('反向代理只接受公网 HTTPS 域名和默认端口', () => {
+    const check = (url: string) =>
+      hysteria2Issue({ ...hy2, masquerade: 'proxy', masquerade_url: url }, false, true);
+    expect(check('https://www.example.com')).toBeUndefined();
+    expect(check('https://www.example.com:443/')).toBeUndefined();
+    for (const url of [
+      '',
+      'https://localhost',
+      'https://127.0.0.1',
+      'https://0x7f.1',
+      'https://example.internal',
+      'https://[::1]',
+      'http://www.example.com',
+      'https://user:token@www.example.com',
+      'https://www.example.com/?a=1',
+      'https://www.example.com/#fragment',
+      'https://www.example.com:8443',
+      'https://www.example.com/path',
+      'https://www.example.com/..',
+      'https://bad-.tld',
+    ])
+      expect(check(url)?.title).toContain('反向代理');
   });
 });

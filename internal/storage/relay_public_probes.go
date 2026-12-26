@@ -145,6 +145,20 @@ const eligiblePublicProbe = ` FROM relay_public_probes q JOIN relay_routes r ON 
  AND r.quota_apply_revision<=e.observed_revision AND NOT EXISTS(SELECT 1 FROM quota_service_masks m WHERE m.engine_id=e.id AND m.service_id=r.id)
  AND e.observed_revision>=q.revision AND e.last_absent_revision<q.revision AND e.status='running'`
 
+// Only a running probe needs the listener secret. Do not attach it to the
+// public route, endpoint metadata, or the persisted probe job.
+func (s *Store) probeDestination(ctx context.Context, tx *sql.Tx, actor string, r proxy.RelayRoute) (relayprobe.Target, error) {
+	target, err := publicProbeTarget(ctx, tx, r.ID, r.EntryNode, r.TargetRevision, *r.Published)
+	if err != nil || r.Published.LandingProtocol != "hysteria2" {
+		return target, err
+	}
+	_, node, err := relayLanding(ctx, s, tx, actor, r.Published.RelayEdit)
+	if err == nil && node.ObfsPassword != "" {
+		target.ServerName, target.ObfsPassword = node.ServerName, node.ObfsPassword
+	}
+	return target, err
+}
+
 func (s *Store) nextPublicProbe(ctx context.Context) (time.Time, error) {
 	var due sql.NullString
 	err := s.reader().QueryRowContext(ctx, `SELECT min(q.due_at)`+eligiblePublicProbe).Scan(&due)
@@ -196,7 +210,7 @@ func (s *Store) claimPublicProbe(ctx context.Context) (*publicProbeJob, error) {
 		}
 		return nil, tx.Commit()
 	}
-	j.target, err = publicProbeTarget(ctx, tx, r.ID, r.EntryNode, r.TargetRevision, *r.Published)
+	j.target, err = s.probeDestination(ctx, tx, j.actor, r)
 	if err != nil {
 		return nil, err
 	}
@@ -233,11 +247,12 @@ func (s *Store) finishPublicProbe(ctx context.Context, j publicProbeJob, result 
 	case !r.CanTestPublic():
 		return nil // leave the lease recoverable
 	case result.State == "passed":
-		target, err := publicProbeTarget(ctx, tx, r.ID, r.EntryNode, r.TargetRevision, *r.Published)
+		target, err := s.probeDestination(ctx, tx, j.actor, r)
 		if err != nil {
 			return err
 		}
-		if !target.Allows(result.IP) || target.Endpoint != j.target.Endpoint || target.Transport != j.target.Transport {
+		if !target.Allows(result.IP) || target.Endpoint != j.target.Endpoint || target.Transport != j.target.Transport ||
+			target.ServerName != j.target.ServerName || target.ObfsPassword != j.target.ObfsPassword {
 			result.State, result.Detail = "failed", "target_not_authorized"
 		}
 	}

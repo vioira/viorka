@@ -3,6 +3,7 @@ module github.com/vioira/viorka
 go 1.26.0
 
 require (
+	github.com/apernet/hysteria/extras/v2 v2.14.1
 	github.com/aws/aws-sdk-go-v2 v1.41.2
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.9
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.96.2
@@ -56,3 +57,6 @@ require (
 	modernc.org/mathutil v1.6.0 // indirect
 	modernc.org/memory v1.8.0 // indirect
 )
+
+// extras/obfs does not import core. Ignore the upstream workspace placeholder.
+exclude github.com/apernet/hysteria/core/v2 v2.0.0-00010101000000-000000000000

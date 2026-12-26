@@ -39,15 +39,18 @@ func relayFixture(t *testing.T) (*Store, proxy.RelayRoute, subscription.Edit) {
 	}
 	return s, r, edit
 }
-func passPublicProbe(t *testing.T, s *Store, r proxy.RelayRoute) {
+func passPublicProbe(t *testing.T, s *Store, r proxy.RelayRoute) string {
 	t.Helper()
 	j, err := s.claimPublicProbe(t.Context())
 	ip := netip.MustParseAddr("93.184.216.34")
 	if err != nil || j == nil || j.route != r.ID || j.revision != r.TargetRevision || j.target.Endpoint != r.Published.Public || !j.target.Allows(ip) {
-		t.Fatalf("unexpected public probe %+v: %v", j, err)
+		t.Fatalf("unexpected public probe for %s: %v", r.ID, err)
 	}
 	if j.target.Transport != r.Published.Transport() {
 		t.Fatalf("public probe transport = %q, want %q", j.target.Transport, r.Published.Transport())
+	}
+	if (j.target.ServerName == "") != (j.target.ObfsPassword == "") {
+		t.Fatal("incomplete obfuscated QUIC probe target")
 	}
 	source := "external"
 	if j.target.Transport == "udp" {
@@ -56,6 +59,7 @@ func passPublicProbe(t *testing.T, s *Store, r proxy.RelayRoute) {
 	if err = s.finishPublicProbe(t.Context(), *j, relayprobe.Result{State: "passed", Source: source, IP: ip}); err != nil {
 		t.Fatal(err)
 	}
+	return j.target.ObfsPassword
 }
 func reviewRelay(r proxy.RelayRoute, key string) proxy.RelayPublishRequest {
 	return proxy.RelayPublishRequest{RelayAction: proxy.RelayAction{Version: r.Draft.Version, RequestKey: key}, Review: r.PublishBase}
@@ -1016,11 +1020,12 @@ func TestRelayBindingTransportConstraint(t *testing.T) {
 }
 
 func TestRelayLandingProtocols(t *testing.T) {
-	for _, protocol := range []string{"shadowsocks", "socks5", "http", "hysteria2", "tuic"} {
-		t.Run(protocol, func(t *testing.T) {
+	for _, mode := range []string{"shadowsocks", "socks5", "http", "hysteria2", "hysteria2-salamander", "tuic"} {
+		t.Run(mode, func(t *testing.T) {
+			protocol := strings.TrimSuffix(mode, "-salamander")
 			ctx := t.Context()
 			s, initial, sub := relayFixture(t)
-			caps := []string{v1.EngineCapability, v1.ShadowsocksInboundCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability, v1.Hysteria2Capability, v1.TUICCapability, v1.CertificateCapability}
+			caps := []string{v1.EngineCapability, v1.ShadowsocksInboundCapability, v1.SOCKS5InboundCapability, v1.HTTPInboundCapability, v1.Hysteria2Capability, v1.Hysteria2OptionsCapability, v1.TUICCapability, v1.CertificateCapability}
 			if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
 				t.Fatal(err)
 			}
@@ -1033,6 +1038,9 @@ func TestRelayLandingProtocols(t *testing.T) {
 				svc.Method = "2022-blake3-aes-128-gcm"
 			} else if v1.IsQUICInbound(protocol) {
 				svc.CertificateSource, svc.CertificateID, svc.ServerName = "panel", quicCertificate(t, s, "Landing", []string{"node"}, "cert.example"), "cert.example"
+			}
+			if mode == "hysteria2-salamander" {
+				svc.Obfs = "salamander"
 			}
 			e.Draft.Services = append(e.Draft.Services, svc)
 			d := saveEngine(t, s, e.ID, e.Draft)
@@ -1109,7 +1117,10 @@ func TestRelayLandingProtocols(t *testing.T) {
 			if err != nil || r.Reason != "awaiting_public" {
 				t.Fatal(r.Reason, err)
 			}
-			passPublicProbe(t, s, r)
+			probeKey := passPublicProbe(t, s, r)
+			if (probeKey != "") != (svc.Obfs != "") || rule.ObfsPassword != "" {
+				t.Fatal("wrong public probe options or leaked landing credentials to Realm")
+			}
 			sub.Services = []subscription.ServiceRef{{NodeID: "other", EngineID: "realm", ServiceID: r.ID}}
 			sub.RuleIDs = []string{subscription.Generic}
 			item, token, err := createTestSub(ctx, s, "admin", sub)
@@ -1140,7 +1151,7 @@ func TestRelayLandingProtocols(t *testing.T) {
 				}
 				direct.Host, direct.Port = edit.Public.Host, edit.Public.Port
 				via, err := subscription.ParseClientLink(string(body))
-				if err != nil || via != direct {
+				if err != nil || via != direct || via.ObfsPassword != probeKey {
 					t.Fatal("relay export lost landing credentials or advertised the wrong endpoint", err)
 				}
 				matched = true

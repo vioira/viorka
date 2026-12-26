@@ -25,6 +25,9 @@ func renderProxyList(format string, nodes []ClientNode, names []string) []byte {
 				options = n.Username + ", " + n.Password
 			case "hysteria2":
 				options = "password=" + n.Password + ", sni=" + n.ServerName
+				if n.ObfsPassword != "" {
+					options += ", salamander-password=" + n.ObfsPassword
+				}
 				if n.HoppingPorts != "" {
 					options += ", port-hopping=" + strings.ReplaceAll(n.HoppingPorts, ",", ";") + ", port-hopping-interval=" + strconv.Itoa(n.HopInterval)
 				}

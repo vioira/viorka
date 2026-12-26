@@ -317,6 +317,7 @@ function Capabilities({ node, live }: { node: NodeRecord; live: boolean }) {
       'engine.inbound.socks5.v1': 'SOCKS5',
       'engine.inbound.http.v1': 'HTTP',
       'engine.inbound.hysteria2.v1': 'Hysteria2',
+      'engine.inbound.hysteria2.options.v1': 'Hysteria2 网站伪装与流量混淆',
       'engine.inbound.hysteria2.port_hopping.v1': 'Hysteria2 端口跳跃',
       'engine.inbound.tuic.v1': 'TUIC',
       'engine.relay.udp.v1': 'Realm UDP',

@@ -54,6 +54,22 @@ func recoveryFields(c v1.EngineCommand) map[recoveryField]recoveryValue {
 				put(r, "加密方式", s.Method, false)
 			}
 		}
+		if s.Protocol == "hysteria2" {
+			if s.Masquerade != "" {
+				put(r, "网站伪装", s.Masquerade, false)
+			}
+			if s.Masquerade == "static" {
+				put(r, "页面标题", s.MasqueradeTitle, false)
+				put(r, "页面正文", s.MasqueradeBody, false)
+			}
+			if s.Masquerade == "proxy" {
+				put(r, "反向代理地址", s.MasqueradeUrl, false)
+			}
+			if s.Obfs != "" {
+				put(r, "流量混淆", s.Obfs, false)
+				put(r, "混淆密码", s.ObfsPassword, true)
+			}
+		}
 		put(r, "凭证", []any{s.Uuid, s.PrivateKey, s.ShortIds, s.Username, s.Password}, true)
 	}
 	for _, o := range c.Outbounds {

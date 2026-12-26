@@ -64,7 +64,8 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 ## 沙箱与防 SSRF 边界
 
 - **订阅模板 JavaScript（Goja）**：严格模式执行，无文件系统/网络/进程/宿主对象绑定，强制 100 ms 超时、128 层调用栈上限、16 KiB 脚本上限与 2 MiB 输出上限。
-- **中转公网探测**：仅允许探测经 `relay_public_bindings` 与 `port_allocations`/节点上报公网 IP 授权的目标；拒绝私网、保留段、本地网段及内部域名后缀；外部 HTTPS 探测点仅接收 Panel 核准后的数字 IP 与端口；`cmd/relay-probe` 独立复核凭证、端点白名单与本机网段，执行固定 TCP 握手或 QUIC 版本协商。
+- **中转公网探测**：仅允许探测经 `relay_public_bindings` 与 `port_allocations`/节点上报公网 IP 授权的目标；拒绝私网、保留段、本地网段及内部域名后缀；外部 HTTPS 探测点仅接收 Panel 核准后的数字 IP 与端口；`cmd/relay-probe` 独立复核凭证、端点白名单与本机网段，执行固定 TCP 握手或 QUIC 版本协商。启用 Salamander 时仅允许 Panel 在独立网络执行带证书校验的 QUIC 握手，混淆密码不会发给 Realm 或外部探测点。
+- **Hysteria2 网站伪装**。静态页仅接收公开的纯文本，渲染时转义。反向代理仅允许无凭据的 HTTPS 域名根地址，固定使用 443。Agent 在应用、启动与升级前检查所有解析结果，拒绝非公网和本机地址。引擎运行时独立解析域名，必须选择可信的站点及 DNS，并限制节点访问敏感网络。
 - **外部 HTTP 客户端**：IPinfo、Frankfurter 汇率、GitHub Releases、Telegram/Bark 投递与 S3 上传均配置明确超时与响应体上限，且在关键路径禁用 HTTP 重定向。
 
 

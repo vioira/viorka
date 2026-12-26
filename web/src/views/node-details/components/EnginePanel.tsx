@@ -693,6 +693,7 @@ export default function EnginePanel({
           showPortPool={showPortPool}
           certificateCapable={Boolean(engine.certificate_capable)}
           hoppingCapable={engine.hopping_capable}
+          hysteria2OptionsCapable={engine.hysteria2_options_capable}
           editing={editingService}
           service={selected}
           engine={engine.name}

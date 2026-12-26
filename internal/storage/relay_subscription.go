@@ -97,7 +97,7 @@ func describeRelayService(view *subscription.ServiceView, r proxy.RelayRoute) {
 	}
 	// Never forward raw errors, resolved IPs or probe identifiers to members.
 	switch q.Detail {
-	case "timeout", "refused", "unreachable", "dns", "target_not_authorized", "udp_source_unsupported", "quic_response",
+	case "timeout", "refused", "unreachable", "dns", "target_not_authorized", "udp_source_unsupported", "obfs_requires_panel", "quic_handshake", "quic_response",
 		"source_missing", "source_network", "probe_connection", "probe_rejected", "permission_lost":
 		view.ProbeDetail = q.Detail
 	}

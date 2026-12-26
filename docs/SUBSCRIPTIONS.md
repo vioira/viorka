@@ -48,6 +48,20 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 删除节点后，面板自动从所有个人订阅中移除该节点的服务和中转入口，保留订阅链接、其他服务的相对顺序和计量起点。升级时会自动清理旧版本中已删除节点留下的关联。节点仍在时，单独删除的服务保留失效记录，管理员可移除或重新选择。
 
+### Hysteria2 流量混淆
+
+网站伪装只在服务端生效。启用 Salamander 后，Panel 将混淆密码和认证凭据一起写入已授权的连接链接、二维码和订阅。变更混淆设置后，客户端须重新导入或更新订阅。请使用支持该参数的客户端版本。
+
+| 格式 | 导出字段 |
+| --- | --- |
+| 通用 Base64、Shadowrocket、直连链接 | [Hysteria2 URI](https://v2.hysteria.network/docs/developers/URI-Scheme/) 的 `obfs=salamander` 与 `obfs-password` |
+| [Mihomo](https://wiki.metacubex.one/config/proxies/hysteria2/)、[Stash](https://stash.wiki/en/proxy-protocols/proxy-types) | `obfs: salamander` 与 `obfs-password` |
+| sing-box | `obfs` 对象中的 `type` 和 `password` |
+| [Loon](https://nsloon.app/en/docs/Node/)、[Surge](https://manual.nssurge.com/policies/hysteria2.html) | `salamander-password` |
+| Quantumult X | 跳过 Hysteria2 |
+
+未启用时省略以上字段。跳跃链接保留同一组凭据，Realm 线路保留落地服务的混淆参数并使用中转入口地址。
+
 ### Hysteria2 直连端口跳跃
 
 直连只使用确认生效的公网端口。端口跳跃沿用当前凭据，Realm 中转只导出该线路的固定入口。

@@ -15,6 +15,7 @@ import {
   isNatMapped,
   isRelayAttention,
   isRelayPending,
+  publicProbeDetailText,
   relayStatusLabel,
   relayTone,
   relayVerificationSteps,
@@ -158,13 +159,16 @@ describe('relay-meta status & verification model', () => {
       const [apply, dial, pub] = relayVerificationSteps(route);
       expect(apply.title).toBe('实例应用与运行');
       expect(dial.state).toBe('idle');
-      expect(dial.detail).toContain('QUIC 版本协商');
+      expect(dial.detail).toContain('QUIC 验证');
       expect(pub.state).toBe('passed');
-      expect(classifyRelayOptions([route], 'sb-jp', 'svc-jp-1')[0].caveat).toContain(
-        'QUIC 版本协商',
-      );
+      expect(classifyRelayOptions([route], 'sb-jp', 'svc-jp-1')[0].caveat).toContain('QUIC 验证');
     },
   );
+
+  it('explains the requirements for obfuscated Hysteria2 probes', () => {
+    expect(publicProbeDetailText('obfs_requires_panel')).toContain('独立网络的 Panel');
+    expect(publicProbeDetailText('quic_handshake')).toContain('落地证书');
+  });
 
   it('summarizes multiple relays attached to a proxy service', () => {
     const summary = summarizeServiceRelays([

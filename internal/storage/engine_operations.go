@@ -99,12 +99,13 @@ func guardSingboxListenerChanges(ctx context.Context, tx *sql.Tx, engine string,
 
 type EngineAction = proxy.Action
 type engineCredential struct {
-	Protocol   string   `json:"protocol,omitempty"`
-	Username   string   `json:"username,omitempty"`
-	Password   string   `json:"password,omitempty"`
-	UUID       string   `json:"uuid"`
-	PrivateKey string   `json:"private_key"`
-	ShortIDs   []string `json:"short_ids"`
+	ObfsPassword string   `json:"obfs_password,omitempty"`
+	Protocol     string   `json:"protocol,omitempty"`
+	Username     string   `json:"username,omitempty"`
+	Password     string   `json:"password,omitempty"`
+	UUID         string   `json:"uuid"`
+	PrivateKey   string   `json:"private_key"`
+	ShortIDs     []string `json:"short_ids"`
 }
 
 func shadowsocksCredential(method string, current engineCredential) (engineCredential, error) {
@@ -483,7 +484,15 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 				if v.Protocol == "tuic" && !e.TUICCapable || v.Protocol == "hysteria2" && !e.Hysteria2Capable {
 					return scheduler.Task{}, proxy.ErrQUICUnavailable
 				}
-				cred, err = quicCredential(v.Protocol, cred)
+				if v.SharedUsers {
+					// The listener keeps only the service-wide obfuscation
+					// secret. Member logins are generated separately.
+					if cred.Protocol != v.Protocol {
+						cred = engineCredential{Protocol: v.Protocol}
+					}
+				} else {
+					cred, err = quicCredential(v.Protocol, cred)
+				}
 			} else if v1.IsPlainProxyInbound(v.Protocol) {
 				if !e.SupportsPlainProxyInbound(v.Protocol) {
 					return scheduler.Task{}, proxy.ErrPlainProxyInboundUnavailable
@@ -515,8 +524,21 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 					cred.Password = ""
 				}
 			}
+			// The obfuscation secret belongs to the listener, including when
+			// authentication is per user. Retain it across ordinary edits.
+			if (v.Masquerade != "" || v.Obfs != "") && !e.Hysteria2OptionsCapable {
+				return scheduler.Task{}, proxy.ErrHysteria2OptionsUnavailable
+			}
+			if v.Obfs == "" {
+				cred.ObfsPassword = ""
+			} else if cred.ObfsPassword == "" {
+				cred.ObfsPassword = auth.Random()
+			}
 			credentials[v.ID] = cred
 			service := &v1.EngineService{SharedUsers: v.SharedUsers, CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Username: cred.Username, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
+			service.Masquerade, service.MasqueradeUrl = v.Masquerade, v.MasqueradeURL
+			service.MasqueradeTitle, service.MasqueradeBody = v.MasqueradeTitle, v.MasqueradeBody
+			service.Obfs, service.ObfsPassword = v.Obfs, cred.ObfsPassword
 			if v.HoppingPorts != "" {
 				if !e.HoppingCapable {
 					return scheduler.Task{}, proxy.ErrHoppingUnavailable
@@ -629,6 +651,24 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 	if err := cmd.Validate(a.Operation); err != nil {
 		return "", proxy.ErrInvalid
 	}
+	needsOptions := cmd.UsesHysteria2Options()
+	if a.Operation == "engine.start" || a.Operation == "engine.upgrade" {
+		// Lifecycle commands contain no services but reuse the installed
+		// listener. A pending replacement may differ from the last apply.
+		var capable bool
+		err := tx.QueryRowContext(ctx, `SELECT n.hysteria2_options_capable,
+			EXISTS(SELECT 1 FROM engine_targets WHERE engine_id=? AND requires_hysteria2_options=1)
+			OR coalesce((SELECT o.requires_hysteria2_options FROM engine_operations o JOIN tasks t ON t.id=o.task_id
+				WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded'
+				ORDER BY o.revision DESC LIMIT 1),0)=1
+			FROM nodes n WHERE n.id=?`, id, id, node).Scan(&capable, &needsOptions)
+		if err != nil {
+			return "", err
+		}
+		if needsOptions && !capable {
+			return "", proxy.ErrHysteria2OptionsUnavailable
+		}
+	}
 	requiresSingbox, err := requiresSingboxUserRuntime(ctx, tx, id, cmd)
 	if err != nil {
 		return "", err
@@ -675,7 +715,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 			return "", err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_outbound_ip_mode,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_hopping,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), cmd.OutboundIpMode != "", requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), cmd.UsesHopping(), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_outbound_ip_mode,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_hysteria2_options,requires_hopping,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), cmd.OutboundIpMode != "", requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), needsOptions, cmd.UsesHopping(), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

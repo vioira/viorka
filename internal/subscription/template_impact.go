@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/base64"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 
 	v1 "github.com/vioira/viorka/protocol/v1"
@@ -56,6 +57,9 @@ func MaskTemplateNodes(nodes []ClientNode) []ClientNode {
 		preview.Relay, preview.Country, preview.Region, preview.Group = node.Relay, node.Country, node.Region, node.Group
 		preview.Protocol, preview.Method = node.Protocol, node.Method
 		preview.SharedUsers = node.SharedUsers
+		if node.ObfsPassword != "" {
+			preview.ObfsPassword = strings.Repeat("0", 64)
+		}
 		preview.Username, preview.Password = "example-user", "example-password"
 		if size := v1.ShadowsocksKeySize(node.Method); size > 0 {
 			key := make([]byte, size)

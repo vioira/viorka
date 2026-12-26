@@ -160,6 +160,9 @@ func clashProxies(format string, nodes []ClientNode, names []string) []map[strin
 			p["username"] = n.Username
 		case "hysteria2":
 			p["sni"] = n.ServerName
+			if n.ObfsPassword != "" {
+				p["obfs"], p["obfs-password"] = "salamander", n.ObfsPassword
+			}
 			if n.HoppingPorts != "" {
 				p["ports"], p["hop-interval"] = n.HoppingPorts, n.HopInterval
 			}
@@ -235,6 +238,9 @@ func singBoxProxies(nodes []ClientNode, names []string) []map[string]any {
 			}
 		case "tuic", "hysteria2":
 			p["password"] = n.Password
+			if n.ObfsPassword != "" {
+				p["obfs"] = map[string]any{"type": "salamander", "password": n.ObfsPassword}
+			}
 			p["tls"] = map[string]any{"enabled": true, "server_name": n.ServerName, "alpn": []string{"h3"}}
 			if n.HoppingPorts != "" {
 				delete(p, "server_port")
@@ -281,6 +287,9 @@ func renderLoon(nodes []ClientNode, names []string) []byte {
 			fmt.Fprintf(&b, "%s = %s,%s,%d,%s,%s\n", names[i], n.Protocol, n.Host, n.Port, strconv.Quote(n.Username), strconv.Quote(n.Password))
 		case "hysteria2":
 			fmt.Fprintf(&b, "%s = Hysteria2,%s,%d,%s,sni=%s,alpn=h3", names[i], n.Host, n.Port, strconv.Quote(n.Password), n.ServerName)
+			if n.ObfsPassword != "" {
+				fmt.Fprintf(&b, ",salamander-password=%s", n.ObfsPassword)
+			}
 			if n.HoppingPorts != "" {
 				fmt.Fprintf(&b, ",server-ports=%q,hop-interval=%d", strings.Join(clientRanges(n.HoppingPorts), ","), n.HopInterval)
 			}

@@ -136,6 +136,15 @@ Panel 通过 [engine.service_meter](../api/agent/v1/examples/engine.service_mete
 
 每个会话同时处理一个请求，每分钟最多派发 30 次。Agent 读取超时 2 秒，Panel 单节点最多等待 4 秒，单次编辑最多并发读取 4 个节点，总采样超时 5 秒。采样时间允许相对请求和接收时刻各 2 秒偏差，提交前还须在本账期、距当前不超过 8 秒。即时采样不派发引擎任务，也不重置计数器。
 
+### Hysteria2 网站伪装和流量混淆
+
+`engine.inbound.hysteria2.options.v1` 依赖 Hysteria2 与面板证书能力。Panel 按节点和实际派发会话校验。旧配置省略全部新增字段，无须该能力。只有 `protocol=hysteria2` 的服务可携带这些字段。
+
+- `masquerade=static` 可携带纯文本 `masquerade_title`（80 字符以内）及 `masquerade_body`（400 字符以内）。
+- `masquerade=proxy` 只携带 `masquerade_url`，须为公网 HTTPS 域名的根地址，端口为 443。Agent 在预检中复核解析结果。
+- `obfs=salamander` 和 `obfs_password` 必须成对下发。混淆密码由 Panel 随机生成，使用 64 位小写十六进制字符串。草稿和公开快照只保存 `obfs`。加密目标与已认证的恢复消息保存完整设置。
+- 客户端端口跳跃与上述设置独立。未认证的普通 HTTP/3 客户端无法直接使用开启混淆的服务。
+
 ### Hysteria2 跳跃能力
 
 在 Hysteria2 和面板证书能力之上，`engine.inbound.hysteria2.port_hopping.v1` 允许 `engine.apply` 的 Hysteria2 服务带可选的 `hopping_ports`。这里使用节点本地 UDP 范围。启用、替换或移除范围时均核对节点及当前会话能力，缺少能力时不派发。引擎命令不带客户端跳跃间隔。

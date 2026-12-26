@@ -128,7 +128,7 @@ export function classifyRelayOptions(
           : route.public_stale
             ? '公网验证已超过 24 小时，等待周期复测'
             : isQuicProtocol(route.serving_path.landing_protocol)
-              ? '公网入口已返回 QUIC 版本协商响应'
+              ? '公网入口已通过 QUIC 验证'
               : '已通过入口拨号与公网 TCP 验证';
         return {
           route,

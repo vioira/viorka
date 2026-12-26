@@ -8,8 +8,7 @@ import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import CertificateSelector, { useServiceCertificate } from './CertificateSelector';
-import HoppingFields from './HoppingFields';
-import { hoppingIssue } from './hopping';
+import Hysteria2Fields, { hysteria2Issue } from './Hysteria2Fields';
 import PortPicker from './PortPicker';
 
 type ServiceValidationErrors = Partial<Record<keyof EngineService, string>>;
@@ -79,6 +78,7 @@ export default function ServiceEditor({
   showPortPool,
   certificateCapable = false,
   hoppingCapable,
+  hysteria2OptionsCapable,
   editing,
   returnFocus,
   onDirtyChange,
@@ -91,6 +91,7 @@ export default function ServiceEditor({
   showPortPool: boolean;
   certificateCapable?: boolean;
   hoppingCapable?: boolean;
+  hysteria2OptionsCapable?: boolean;
   editing: boolean;
   returnFocus: () => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -200,13 +201,12 @@ export default function ServiceEditor({
               first?.focus();
               return;
             }
-            const issue = hoppingIssue(value, hoppingCapable);
+            const issue = hysteria2Issue(value, hoppingCapable, hysteria2OptionsCapable);
             if (issue) {
               toast({
                 id: 'engine-service-validation',
                 type: 'error',
-                title: '请检查端口跳跃配置',
-                description: issue,
+                ...issue,
               });
               return;
             }
@@ -294,10 +294,11 @@ export default function ServiceEditor({
             </div>
           )}
           {value.protocol === 'hysteria2' ? (
-            <HoppingFields
+            <Hysteria2Fields
               value={value}
               onChange={setValue}
-              capable={hoppingCapable}
+              hoppingCapable={hoppingCapable}
+              optionsCapable={hysteria2OptionsCapable}
               nat={showPortPool}
             />
           ) : (

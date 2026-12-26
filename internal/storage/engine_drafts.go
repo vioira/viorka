@@ -51,7 +51,7 @@ const latestEngineError = `coalesce((SELECT json_extract(t.result_json,'$.error_
 
 const engineSyncDiagnostic = `coalesce((SELECT json_extract(t.result_json,'$.engine.diagnostic.message') FROM engine_operations eo JOIN tasks t ON t.id=eo.task_id JOIN engine_targets et ON et.engine_id=eo.engine_id WHERE eo.engine_id=e.id AND et.sync_error!='' AND json_extract(t.result_json,'$.error_code')=et.sync_error AND (eo.revision=et.revision OR (eo.revision=et.revision-1 AND eo.operation IN ('engine.start','engine.stop'))) ORDER BY eo.revision DESC,t.created_at DESC,t.id DESC LIMIT 1),'')`
 
-const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT outbound_ip_mode_capable FROM nodes WHERE id=e.node_id),(SELECT ss_outbound_capable FROM nodes WHERE id=e.node_id),(SELECT ss_inbound_capable FROM nodes WHERE id=e.node_id),(SELECT hopping_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
+const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FROM nodes WHERE id=e.node_id),(SELECT singbox_users_capable FROM nodes WHERE id=e.node_id),e.singbox_metering,(SELECT realm_udp_capable FROM nodes WHERE id=e.node_id),(SELECT certificate_capable FROM nodes WHERE id=e.node_id),(SELECT outbound_ip_mode_capable FROM nodes WHERE id=e.node_id),(SELECT ss_outbound_capable FROM nodes WHERE id=e.node_id),(SELECT ss_inbound_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_options_capable FROM nodes WHERE id=e.node_id),(SELECT hopping_capable FROM nodes WHERE id=e.node_id),(SELECT hysteria2_capable FROM nodes WHERE id=e.node_id),(SELECT tuic_capable FROM nodes WHERE id=e.node_id),(SELECT socks5_capable FROM nodes WHERE id=e.node_id),(SELECT http_capable FROM nodes WHERE id=e.node_id),coalesce((SELECT CASE WHEN r.state='mismatch' THEN 'mismatch'
  WHEN n.state='online' AND (n.engine_capable=0 OR (n.engine_profile!='' AND n.engine_profile!=e.name) OR n.os!='linux' OR n.arch NOT IN ('amd64','arm64')) THEN 'unsupported'
  WHEN t.state IN ('failed','cancelled') THEN 'failed' ELSE 'pending' END
  FROM subscription_restore_engines r JOIN nodes n ON n.id=e.node_id LEFT JOIN tasks t ON t.id=r.task_id
@@ -64,7 +64,7 @@ const engineColumns = recoverySlotAvailable + `,(SELECT shared_users_capable FRO
 func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 	var e proxy.Engine
 	var raw, routing, published, checkError string
-	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.OutboundIPModeCapable, &e.SSOutboundCapable, &e.SSInboundCapable, &e.HoppingCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.Draft.OutboundIPMode, &e.SyncErrorMessage, &published, &e.PublishedRevision)
+	err := row.Scan(&e.RecoverySlotFree, &e.SharedUsersCapable, &e.SingboxUsersCapable, &e.SingboxMetering, &e.RealmUDPCapable, &e.CertificateCapable, &e.OutboundIPModeCapable, &e.SSOutboundCapable, &e.SSInboundCapable, &e.Hysteria2OptionsCapable, &e.HoppingCapable, &e.Hysteria2Capable, &e.TUICCapable, &e.SOCKS5Capable, &e.HTTPCapable, &e.ReenrollmentCheck, &checkError, &e.BlockedReason, &e.ActiveTaskState, &e.LastError, &e.SyncState, &e.SyncError, &e.ObservedAt, &e.ID, &e.NodeID, &e.Name, &e.Version, &e.Ownership, &e.Status, &e.RunIntent, &e.DesiredRevision, &e.ObservedRevision, &e.Draft.Version, &raw, &e.Draft.UpdatedBy, &e.Draft.UpdatedAt, &routing, &e.Draft.OutboundIPMode, &e.SyncErrorMessage, &published, &e.PublishedRevision)
 	if errors.Is(err, sql.ErrNoRows) {
 		return e, auth.ErrNotFound
 	}
@@ -290,6 +290,9 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 		}
 		if !svc.PendingDelete && v1.IsPlainProxyInbound(svc.Protocol) && !e.SupportsPlainProxyInbound(svc.Protocol) {
 			return proxy.Draft{}, proxy.ErrPlainProxyInboundUnavailable
+		}
+		if (svc.Masquerade != "" || svc.Obfs != "") && !svc.PendingDelete && !e.Hysteria2OptionsCapable {
+			return proxy.Draft{}, proxy.ErrHysteria2OptionsUnavailable
 		}
 		if svc.HoppingPorts != "" && !svc.PendingDelete && !e.HoppingCapable {
 			return proxy.Draft{}, proxy.ErrHoppingUnavailable

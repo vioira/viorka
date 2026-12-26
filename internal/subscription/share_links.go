@@ -16,6 +16,9 @@ import (
 // ValidConnection validates client parameters and credentials without making
 // a network request or serializing a share link.
 func (n ClientNode) ValidConnection() bool {
+	if n.ObfsPassword != "" && (n.Protocol != "hysteria2" || !v1.ValidHysteria2ObfsPassword(n.ObfsPassword) || n.ObfsPassword == n.Password) {
+		return false
+	}
 	if n.HoppingPorts != "" || n.HopInterval != 0 {
 		if _, ok := v1.ParseHoppingPorts(n.HoppingPorts); !ok || n.Protocol != "hysteria2" || n.Relay || n.HopInterval < 5 || n.HopInterval > 86400 {
 			return false
@@ -86,6 +89,13 @@ func ParseClientLink(raw string) (ClientNode, error) {
 		return ClientNode{}, ErrInvalid
 	}
 	n := ClientNode{Protocol: u.Scheme, Host: u.Hostname(), Port: port}
+	if q.Has("obfs") || q.Has("obfs-password") {
+		if u.Scheme != "hysteria2" || len(q["obfs"]) != 1 || q.Get("obfs") != "salamander" ||
+			len(q["obfs-password"]) != 1 || q.Get("obfs-password") == "" {
+			return ClientNode{}, ErrInvalid
+		}
+		n.ObfsPassword = q.Get("obfs-password")
+	}
 	user := u.User.Username()
 	password, hasPassword := u.User.Password()
 	switch u.Scheme {
@@ -156,6 +166,10 @@ func (n ClientNode) shareLink(name string) string {
 		u.User = url.UserPassword(n.Username, n.Password)
 	case "hysteria2":
 		u.User = url.User(n.Password)
+		if n.ObfsPassword != "" {
+			q.Set("obfs", "salamander")
+			q.Set("obfs-password", n.ObfsPassword)
+		}
 		if n.HoppingPorts != "" {
 			u.Host = net.JoinHostPort(n.Host, n.HoppingPorts)
 		}

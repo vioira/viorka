@@ -155,6 +155,10 @@ func relayLanding(ctx context.Context, s *Store, tx *sql.Tx, actor string, edit 
 			return path, node, proxy.ErrRelayLanding
 		}
 	}
+	// Preserve existing proofs for listeners without obfuscation.
+	if node.ObfsPassword != "" {
+		sharedServerKey = node.ObfsPassword
+	}
 	path = relayPath{
 		RelayPath: proxy.RelayPath{
 			RelayEdit: edit, Dial: proxy.Endpoint{Host: node.Host, Port: node.Port},
@@ -172,7 +176,11 @@ func (s *Store) relayExportProof(n subscription.ClientNode, listen proxy.Endpoin
 	if n.Protocol == "vless" {
 		return digestJSON([]any{n.Host, n.Port, n.UUID, n.ServerName, n.PublicKey, n.ShortID, listen})
 	}
-	return s.relayDigest([]any{"relay-landing", n.ServiceRef, n.Host, n.Port, listen, n.Protocol, n.Method, n.Username, n.Password, n.UUID, n.ServerName})
+	fields := []any{"relay-landing", n.ServiceRef, n.Host, n.Port, listen, n.Protocol, n.Method, n.Username, n.Password, n.UUID, n.ServerName}
+	if n.ObfsPassword != "" {
+		fields = append(fields, n.ObfsPassword)
+	}
+	return s.relayDigest(fields)
 }
 
 func (s *Store) relayDigest(fields []any) string {

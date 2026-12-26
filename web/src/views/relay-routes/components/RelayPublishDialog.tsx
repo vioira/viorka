@@ -158,7 +158,7 @@ function PublishReview({
 
           <p className="text-(length:--text-xs) leading-relaxed text-text-secondary">
             Realm 确认应用并运行后，Panel 将检测公网入口的
-            {isQuicProtocol(path.landing_protocol) ? ' QUIC 版本协商响应' : ' TCP 连通性'}
+            {isQuicProtocol(path.landing_protocol) ? ' QUIC 连通性' : ' TCP 连通性'}
             ，检测通过后可供订阅选择。
             {session.user.role === 'admin' &&
               ' 请确认该公网端口已分配给此入口节点，发布即授权检测该端口。'}

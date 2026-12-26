@@ -62,9 +62,10 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 		d := proxy.Draft{Version: 1, OutboundIPMode: c.OutboundIpMode, Services: []proxy.Service{}, UpdatedBy: actor, UpdatedAt: now()}
 		credentials := map[string]engineCredential{}
 		for _, service := range c.Services {
-			d.Services = append(d.Services, proxy.Service{SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID, Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled, ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), TargetHost: service.TargetHost, TargetPort: int(service.TargetPort), ServerName: service.ServerName})
+			svc, credential := observedService(service)
+			d.Services = append(d.Services, svc)
 			if c.Name != "realm" {
-				credentials[service.ID] = engineCredential{Protocol: service.Protocol, Username: service.Username, Password: service.Password, UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: service.ShortIds}
+				credentials[service.ID] = credential
 			}
 		}
 		if c.Routing != nil {

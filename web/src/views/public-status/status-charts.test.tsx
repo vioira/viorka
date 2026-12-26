@@ -288,6 +288,11 @@ describe('公开节点状态详情与 8 图表复用', () => {
       period_rx: '9305371',
       period_tx: '3939981',
     };
+    const card = renderToStaticMarkup(
+      <NodeCard node={{ ...node, fast }} now={now} snapshotAt={fast.sampled_at} link={false} />,
+    );
+    expect(card).toContain('12.6 MB / ♾️');
+    expect(card).not.toContain('统计不完整');
     const render = (value: StatusNode['fast']) =>
       renderToStaticMarkup(
         <DetailWorkspace node={{ ...node, fast: value }} rates={rates} now={now} />,

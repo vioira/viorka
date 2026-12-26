@@ -24,6 +24,11 @@ export interface EngineService {
   server_name: string;
   public_host: string;
   public_port: number;
+  masquerade?: 'static' | 'proxy';
+  masquerade_url?: string;
+  masquerade_title?: string;
+  masquerade_body?: string;
+  obfs?: 'salamander';
   hopping_ports?: string;
   hop_interval?: number;
 }
@@ -72,6 +77,7 @@ export interface EngineRecord {
   ss_inbound_capable?: boolean;
   ss_outbound_capable?: boolean;
   hysteria2_capable?: boolean;
+  hysteria2_options_capable?: boolean;
   hopping_capable?: boolean;
   tuic_capable?: boolean;
   certificate_capable?: boolean;

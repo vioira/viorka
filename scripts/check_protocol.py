@@ -54,6 +54,14 @@ for proto in ('hysteria2', 'tuic'):
                 short_ids=[], password='fixture', certificate_id='cert_edge', certificate_source='panel',
                 certificate_version=1, certificate_sha256='a' * 64)
     service_schema.validate(quic)
+    obfs = dict(obfs='salamander', obfs_password='a' * 64)
+    page = dict(masquerade='static', masquerade_title='Welcome', masquerade_body='Hello')
+    for options in (obfs, page, {**obfs, **page}, dict(masquerade='proxy', masquerade_url='https://site.example.com')):
+        assert service_schema.is_valid(dict(quic, **options)) == (proto == 'hysteria2')
+    for options in (dict(obfs='salamander'), dict(obfs_password='a' * 64), dict(obfs, obfs='unknown'),
+                    dict(obfs, obfs_password='short'), dict(masquerade='proxy'), dict(masquerade_url='https://site.example.com'),
+                    dict(masquerade_title='unused'), dict(page, masquerade_body='a'*401)):
+        assert not service_schema.is_valid(dict(quic, **options))
     assert service_schema.is_valid(dict(quic, hopping_ports='20000-30000,40000')) == (proto == 'hysteria2')
     for ports in ('', '0', '100:', '100,,101', '1-10;drop', '1-2,' * 16 + '3'):
         assert not service_schema.is_valid(dict(quic, hopping_ports=ports))

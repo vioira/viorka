@@ -12,6 +12,7 @@ import EnginePipeline from './EnginePipeline';
 import EngineRuntime from './EngineRuntime';
 import EngineServiceTable from './EngineServiceTable';
 import { engineDraftChanges } from './engine-draft-diff';
+import Hysteria2Fields from './Hysteria2Fields';
 import { formatReviewFields } from './ReviewDiffDialog';
 import {
   engineUninstallBlock,
@@ -1142,4 +1143,65 @@ describe('发布差异', () => {
       { label: '公网入口', value: '39.182.11.168:8443', mono: true },
     ]);
   });
+});
+
+it('Hysteria2 默认隐藏网站字段，组合模式提示 HTTP/3 限制且不展示密钥', () => {
+  const value = {
+    id: 'hy',
+    name: 'Hysteria2',
+    protocol: 'hysteria2' as const,
+    enabled: true,
+    pending_delete: false,
+    listen_host: '0.0.0.0',
+    listen_port: 443,
+    public_host: 'www.example.com',
+    public_port: 443,
+    server_name: 'www.example.com',
+    target_host: '',
+    target_port: 0,
+  };
+  const render = (service: typeof value, capable = true) =>
+    renderToStaticMarkup(
+      <Hysteria2Fields
+        value={service}
+        onChange={() => {}}
+        nat={false}
+        hoppingCapable
+        optionsCapable={capable}
+      />,
+    );
+  const initial = render(value);
+  expect(initial).toContain('启用网站伪装');
+  expect(initial).toContain('启用流量混淆');
+  expect(initial).not.toMatch(/页面标题|反向代理地址|checked=""/);
+  expect(render(value, false)).toContain('请升级 Agent');
+  const next = {
+    ...value,
+    masquerade: 'static' as const,
+    masquerade_title: '<Demo>',
+    obfs: 'salamander' as const,
+  };
+  const combined = render(next);
+  expect(combined).toContain('页面正文');
+  expect(combined).toContain('&lt;Demo&gt;');
+  expect(combined).toContain('普通浏览器无法通过 HTTP/3');
+  expect(combined).not.toMatch(/obfs_password|反向代理地址/);
+  const proxy = { ...value, masquerade: 'proxy' as const };
+  expect(render(proxy)).toContain('反向代理地址');
+  expect(render(proxy)).not.toContain('页面正文');
+  const changes = engineDraftChanges(
+    baseEngine.id,
+    { ...baseEngine.draft, services: [next] },
+    { ...baseEngine.draft, services: [value] },
+  );
+  expect(changes[0]?.fields.map((field) => field.label)).toEqual([
+    '网站伪装',
+    '页面标题',
+    '流量混淆',
+  ]);
+  expect(changes[0]?.fields.map((field) => field.after)).toEqual([
+    '静态页面',
+    '<Demo>',
+    'Salamander',
+  ]);
 });

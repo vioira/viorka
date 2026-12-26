@@ -17,8 +17,7 @@ import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import { serviceNameIssue, suggestedServiceName } from '@/components/proxy/service-names';
 import CertificateSelector, { useServiceCertificate } from './CertificateSelector';
-import HoppingFields from './HoppingFields';
-import { hoppingIssue } from './hopping';
+import Hysteria2Fields, { hysteria2Issue } from './Hysteria2Fields';
 import PortPicker from './PortPicker';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 import { useServiceEditorChanges } from './ServiceEditor';
@@ -87,6 +86,7 @@ export function referenceService(
   const split = preset.config.target.lastIndexOf(':');
   const vless = preset.config.protocol === 'vless';
   const quic = isQuicProtocol(preset.config.protocol);
+  const hy2 = preset.config.protocol === 'hysteria2';
   const certificateId = quic ? (preset.config.certificate_id ?? service.certificate_id) : undefined;
   const keepName =
     quic &&
@@ -96,8 +96,13 @@ export function referenceService(
   return {
     ...service,
     preset_id: preset.id,
-    hopping_ports: preset.config.protocol === 'hysteria2' ? service.hopping_ports : undefined,
-    hop_interval: preset.config.protocol === 'hysteria2' ? service.hop_interval : undefined,
+    hopping_ports: hy2 ? service.hopping_ports : undefined,
+    hop_interval: hy2 ? service.hop_interval : undefined,
+    masquerade: hy2 ? service.masquerade : undefined,
+    masquerade_url: hy2 ? service.masquerade_url : undefined,
+    masquerade_title: hy2 ? service.masquerade_title : undefined,
+    masquerade_body: hy2 ? service.masquerade_body : undefined,
+    obfs: hy2 ? service.obfs : undefined,
     shared_users: sharedPresetSupported(engine, preset.config) ? service.shared_users : undefined,
     protocol: preset.config.protocol === 'vless' ? undefined : preset.config.protocol,
     certificate_source: quic ? 'panel' : undefined,
@@ -299,13 +304,16 @@ export default function PresetServiceEditor({
               });
               return;
             }
-            const issue = hoppingIssue(value, capabilities.hopping_capable);
+            const issue = hysteria2Issue(
+              value,
+              capabilities.hopping_capable,
+              capabilities.hysteria2_options_capable,
+            );
             if (issue) {
               toast({
                 id: 'engine-service-validation',
                 type: 'error',
-                title: '请检查端口跳跃配置',
-                description: issue,
+                ...issue,
               });
               return;
             }
@@ -585,10 +593,11 @@ export default function PresetServiceEditor({
               </div>
             </div>
             {preset?.config.protocol === 'hysteria2' && (
-              <HoppingFields
+              <Hysteria2Fields
                 value={value}
                 onChange={setValue}
-                capable={capabilities.hopping_capable}
+                hoppingCapable={capabilities.hopping_capable}
+                optionsCapable={capabilities.hysteria2_options_capable}
                 nat={showPortPool}
               />
             )}

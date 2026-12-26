@@ -28,7 +28,7 @@ Realm 单跳线路始终使用固定的 UDP 入口和落地主端口。中转入
 | 落地协议 | Realm 转发 | 公网可达性检查 |
 | --- | --- | --- |
 | VLESS REALITY、Shadowsocks、SOCKS5、HTTP | TCP | TCP 建连 |
-| Hysteria2、TUIC v5 | UDP，入口 Agent 须支持 `engine.relay.udp.v1` | Panel 或外部探测程序从独立网络验证 QUIC 版本协商响应 |
+| Hysteria2、TUIC v5 | UDP，入口 Agent 须支持 `engine.relay.udp.v1` | 在独立网络验证 QUIC 版本协商响应。开启 Salamander 时由 Panel 验证 QUIC 握手 |
 
 - **不支持多跳中转**：落地校验明确拒绝 `realm` 引擎，且禁止入口引擎与落地引擎为同一实例。
 - **规则保护**：托管中转写入 Realm 的转发规则受 `protectRelayRules` 保护，禁止通过普通 Realm 草稿接口直接修改或删除。
@@ -85,6 +85,7 @@ Realm 单跳线路始终使用固定的 UDP 入口和落地主端口。中转入
 - **目标防 SSRF 授权**：公网端点须存在 `relay_public_bindings` 记录，且满足：
   - `port_allocations` 存在与线路传输协议匹配的公私端口映射；或
   - VPS 节点直连同端口，或由管理员在发布时显式授权探测节点上报公网 IP 上的指定端口（既有分配记录优先）。
+- 开启 Salamander 的 Hysteria2 落地需要独立网络上的 Panel 探测。Panel 在本机使用该服务的混淆密码向已授权的中转 IP 发起 QUIC 握手，校验落地服务的 SNI 和证书。检测不发送应用请求或用户凭据，也不将混淆密码传给外部探测点或 Realm。使用外部探测点时此类检查返回 `obfs_requires_panel`，未通过验证的线路不会分发。
 - 部署配置（`VIORKA_RELAY_PROBE_SOURCE`、`VIORKA_RELAY_PROBE_AUTH_FILE`）详见 [中转线路公网探测点](DEPLOYMENT.md#中转线路公网探测点)。
 
 ## 验收与回退

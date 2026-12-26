@@ -316,11 +316,14 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if invalidOutboundMode {
 		return errors.New("invalid engine outbound IP mode in snapshot")
 	}
+	if e = validateSnapshotHysteria2Options(ctx, db); e != nil {
+		return fmt.Errorf("invalid Hysteria2 options in snapshot: %w", e)
+	}
 	if e = validateSnapshotHopping(ctx, db); e != nil {
 		return fmt.Errorf("invalid Hysteria2 hopping state in snapshot: %w", e)
 	}
 	var invalidEngineCapabilities bool
-	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_profile NOT IN ('','sing-box','xray','realm') OR engine_download_proxy_capable NOT IN (0,1) OR engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR singbox_admission_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hopping_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hopping NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hopping NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM nodes WHERE engine_profile NOT IN ('','sing-box','xray','realm') OR engine_download_proxy_capable NOT IN (0,1) OR engine_musl NOT IN (0,1) OR relay_admission_capable NOT IN (0,1) OR shared_users_capable NOT IN (0,1) OR singbox_users_capable NOT IN (0,1) OR singbox_admission_capable NOT IN (0,1) OR realm_udp_capable NOT IN (0,1) OR socks5_capable NOT IN (0,1) OR http_capable NOT IN (0,1) OR certificate_capable NOT IN (0,1) OR hopping_capable NOT IN (0,1) OR hysteria2_options_capable NOT IN (0,1) OR hysteria2_capable NOT IN (0,1) OR tuic_capable NOT IN (0,1) OR ss_inbound_capable NOT IN (0,1) OR ss_outbound_capable NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engines WHERE singbox_metering NOT IN (0,1) OR (name!='sing-box' AND singbox_metering=1)) OR EXISTS(SELECT 1 FROM engine_targets WHERE requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hopping NOT IN (0,1) OR requires_hysteria2_options NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1)) OR EXISTS(SELECT 1 FROM engine_operations WHERE requires_engine_musl NOT IN (0,1) OR requires_relay_admission NOT IN (0,1) OR requires_shared_users NOT IN (0,1) OR requires_singbox_users NOT IN (0,1) OR requires_realm_udp NOT IN (0,1) OR requires_socks5 NOT IN (0,1) OR requires_http NOT IN (0,1) OR requires_certificate NOT IN (0,1) OR requires_hopping NOT IN (0,1) OR requires_hysteria2_options NOT IN (0,1) OR requires_hysteria2 NOT IN (0,1) OR requires_tuic NOT IN (0,1) OR requires_ss_inbound NOT IN (0,1) OR requires_ss_outbound NOT IN (0,1))`).Scan(&invalidEngineCapabilities); e != nil || invalidEngineCapabilities {
 		return fmt.Errorf("invalid engine capability metadata in snapshot")
 	}
 	for _, table := range []string{"engine_hopping_reservations", "member_tags", "member_tag_bindings", "singbox_admission", "singbox_admission_blocks", "singbox_user_jobs", "singbox_grant_meters", "singbox_meter_collection", "shared_recovery_scans", "shared_recovery_jobs", "shared_recovery_orphans", "shared_grant_quota_cursors", "shared_user_jobs", "shared_user_grants", "shared_user_services", "user_quotas", "service_quota_cursors", "quota_service_masks", "certificate_alerts", "certificates", "certificate_versions", "certificate_node_grants", "certificate_deployments", "certificate_scan_settings", "certificate_scan_runs", "certificate_scan_items", "relay_public_probes", "relay_probe_tasks", "relay_public_bindings", "relay_routes", "relay_publications", "agent_release_assets", "status_nodes", "node_categories", "node_category_members", "status_exchange_rates"} {
@@ -432,6 +435,49 @@ func validateMemberTrafficSnapshot(ctx context.Context, db *sql.DB) error {
 		return errors.New("invalid member traffic in snapshot")
 	}
 	return nil
+}
+
+// Validate the public projection without opening the encrypted listener
+// credentials. A valid backup never carries a plaintext obfuscation password.
+func validateSnapshotHysteria2Options(ctx context.Context, db *sql.DB) error {
+	rows, err := db.QueryContext(ctx, `SELECT services_json,-1 FROM engine_drafts
+		UNION ALL SELECT coalesce(json_extract(public_snapshot,'$.services'),'[]'),requires_hysteria2_options FROM engine_targets
+		UNION ALL SELECT coalesce(json_extract(public_snapshot,'$.services'),'[]'),
+			CASE WHEN operation='engine.apply' THEN requires_hysteria2_options ELSE -1 END FROM engine_operations
+		WHERE requires_hysteria2_options=1 OR public_snapshot LIKE '%"masquerade%' OR public_snapshot LIKE '%"obfs%' OR instr(public_snapshot,'\u')`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var raw string
+		var required int
+		if err = rows.Scan(&raw, &required); err != nil {
+			return err
+		}
+		var services []struct {
+			proxy.Service
+			Password json.RawMessage `json:"obfs_password"`
+		}
+		if err = json.Unmarshal([]byte(raw), &services); err != nil {
+			return err
+		}
+		configured, active := false, false
+		for _, svc := range services {
+			if svc.Password != nil || !v1.ValidHysteria2Options(svc.Protocol, svc.Masquerade, svc.MasqueradeTitle, svc.MasqueradeBody, svc.MasqueradeURL, svc.Obfs) {
+				return proxy.ErrHysteria2OptionsInvalid
+			}
+			if !svc.PendingDelete && (svc.Masquerade != "" || svc.Obfs != "") {
+				configured = true
+				// Disabled shared placeholders without metering may be absent from the wire.
+				active = active || svc.Enabled || !svc.SharedUsers
+			}
+		}
+		if required == 1 && !configured || required == 0 && active {
+			return proxy.ErrHysteria2OptionsInvalid
+		}
+	}
+	return rows.Err()
 }
 
 func validateSnapshotCertificates(ctx context.Context, db *sql.DB) error {

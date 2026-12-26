@@ -137,6 +137,18 @@ export default function EngineServiceTable({
                   ? service.certificate_id
                   : endpoint(service.target_host, service.target_port)}
           </dd>
+          {service.masquerade && (
+            <>
+              <dt className="text-text-secondary">网站伪装</dt>
+              <dd>{service.masquerade === 'static' ? '静态页面' : 'HTTPS 反向代理'}</dd>
+            </>
+          )}
+          {service.obfs && (
+            <>
+              <dt className="text-text-secondary">流量混淆</dt>
+              <dd>Salamander</dd>
+            </>
+          )}
           {!realm && service.server_name && service.server_name !== service.target_host && (
             <>
               <dt className="text-text-secondary">SNI</dt>

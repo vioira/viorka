@@ -44,7 +44,7 @@ func landingChanges(before, after proxy.Service, rotate bool) []string {
 			reasons = append(reasons, "handshake")
 		}
 	}
-	if rotate || before.SharedUsers != after.SharedUsers || before.Method != after.Method {
+	if rotate || before.Obfs != after.Obfs || before.SharedUsers != after.SharedUsers || before.Method != after.Method {
 		reasons = append(reasons, "credentials")
 	}
 	return reasons

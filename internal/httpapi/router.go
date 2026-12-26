@@ -650,6 +650,12 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "singbox_withdrawal_pending", "共享授权尚未确认撤销或流量尾量尚未结清。请保持节点在线，等待结算完成后再试。")
 	case errors.Is(err, proxy.ErrConflict):
 		fail(w, 409, "engine_conflict", "草稿、端口或引擎状态冲突，请刷新并检查未完成任务")
+	case errors.Is(err, proxy.ErrHysteria2OptionsUnavailable):
+		fail(w, 409, "hysteria2_options_unavailable", "节点不支持 Hysteria2 网站伪装和流量混淆，请升级 Agent 并重新连接。")
+	case errors.Is(err, proxy.ErrHysteria2OptionsTooLarge):
+		fail(w, 400, "hysteria2_options_too_large", "当前引擎配置超过恢复消息上限，请缩短静态页面内容或减少服务数量。")
+	case errors.Is(err, proxy.ErrHysteria2OptionsInvalid):
+		fail(w, 400, "invalid_hysteria2_options", "请检查 Hysteria2 网站伪装和流量混淆配置。静态页标题最多 80 个字符，正文最多 400 个字符。反向代理请填不带路径和参数的公网 HTTPS 域名，仅支持 443 端口。")
 	case errors.Is(err, proxy.ErrHoppingUnavailable):
 		fail(w, 409, "hopping_unavailable", "请升级 Agent，并检查节点 nftables、连接跟踪和网络管理权限。")
 	case errors.Is(err, proxy.ErrHoppingMapping):

@@ -4,9 +4,13 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/tls"
 	"encoding/binary"
 	"net"
 	"time"
+
+	"github.com/apernet/hysteria/extras/v2/obfs"
+	"golang.org/x/net/quic"
 )
 
 // Hysteria2 and TUIC both speak QUIC. A Version Negotiation response from
@@ -64,5 +68,48 @@ func checkQUIC(ctx context.Context, addr string) (string, string) {
 	if !supportsQUIC {
 		return "failed", "quic_response"
 	}
+	return "passed", ""
+}
+
+// Adapt a connected UDP socket to PacketConn without allowing a peer change.
+type pinnedUDP struct{ net.Conn }
+
+func (p pinnedUDP) WriteTo(b []byte, _ net.Addr) (int, error) { return p.Write(b) }
+func (p pinnedUDP) ReadFrom(b []byte) (int, net.Addr, error) {
+	n, err := p.Read(b)
+	return n, p.RemoteAddr(), err
+}
+
+// sing-box does not consistently answer version negotiation behind Salamander.
+// Verify a real QUIC handshake using the landing SNI and the pinned relay IP.
+// No HTTP request or Hysteria2 user authentication is sent.
+func checkObfuscatedQUIC(ctx context.Context, addr, password string, config *tls.Config) (string, string) {
+	if config.ServerName == "" {
+		return "failed", "quic_handshake"
+	}
+	conn, err := new(net.Dialer).DialContext(ctx, "udp", addr)
+	if err != nil {
+		return "failed", "unreachable"
+	}
+	packet, err := obfs.WrapPacketConnSalamander(pinnedUDP{conn}, []byte(password))
+	if err != nil {
+		conn.Close()
+		return "failed", "quic_handshake"
+	}
+	endpoint, err := quic.NewEndpoint(packet, nil)
+	if err != nil {
+		packet.Close()
+		return "failed", "quic_handshake"
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer func() { cancel(); endpoint.Close(ctx) }()
+	client, err := endpoint.Dial(ctx, "udp", addr, &quic.Config{TLSConfig: config})
+	if err != nil {
+		if ctx.Err() != nil {
+			return "failed", "timeout"
+		}
+		return "failed", "quic_handshake"
+	}
+	client.Abort(nil)
 	return "passed", ""
 }
