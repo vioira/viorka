@@ -29,7 +29,7 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
-const Version = "0.8.1"
+const Version = "0.9.0"
 
 func releaseStage(version string) string {
 	if _, suffix, ok := strings.Cut(version, "-"); ok {
