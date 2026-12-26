@@ -22,6 +22,7 @@ import (
 )
 
 type Store struct {
+	agentUserAgent           agentUserAgentCache
 	serviceMeters            monitoring.ServiceMeterReader
 	overviewDrafts           draftProjectionCache[overviewDraftStats]
 	serviceCounts            serviceCountsCache

@@ -35,6 +35,9 @@ type Notification struct {
 	Read      bool   `json:"read"`
 }
 type Repository interface {
+	AgentUserAgentPolicy(context.Context) (AgentUserAgentPolicy, error)
+	AgentUserAgentStats(context.Context, AgentUserAgentPolicy) (AgentUserAgentStats, error)
+	SaveAgentUserAgent(context.Context, string, AgentUserAgentEdit) error
 	Turnstile(context.Context) (TurnstileConfig, error)
 	SaveTurnstile(context.Context, string, TurnstileConfig, string) (TurnstileConfig, error)
 	RealtimeUpdates(context.Context) (bool, error)

@@ -410,6 +410,15 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "listBackups":
 		errors = append(errors, 400, 404)
 		op.Description += "Newest first by start time and ID descending."
+	case "getAgentUserAgent", "saveAgentUserAgent":
+		op.Description += "Global Agent header policy. Node matches use authenticated WSS handshakes. Separate pre-authentication request counters are scoped to this revision and process. No header values are returned."
+		if id == "saveAgentUserAgent" {
+			op.Description += " Configure starts observation. Prepare both headers before activation. Retire only after checking reconnections. Revision must match."
+			errors = append(errors, 409)
+		}
+	case "getAgentUserAgentSecret":
+		errors = append(errors, 400)
+		op.Description += "Administrator-only no-store response with configured values and the Cloudflare WAF block expression for the active Panel host."
 	case "getTurnstileSettings", "saveTurnstileSettings":
 		op.Description += "The enabled switch protects first visits to all browser pages. The independent login_enabled switch protects password and passkey login. A valid site-wide clearance also satisfies login protection. The secret is write-only. An omitted or empty secret preserves the saved value."
 		if id == "saveTurnstileSettings" {
@@ -596,6 +605,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 400, 404, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"10m", "1h", "6h", "24h", "2d", "7d"}}})
 		op.Description += "Display-ready historical charts, each at most 120 points. Panel computes means, peaks, latest values, missing buckets and per-chart periods. Seven days uses 5040-second buckets. No client aggregation or truncation is required. start and end delimit the closed query window; each chart period_seconds describes its buckets."
+	}
+	if strings.HasPrefix(path, "/api/v1/agents/") {
+		errors = append(errors, 412)
+		op.Description += " With Agent User-Agent enforcement, one exact allowed header is required in addition to normal authentication."
 	}
 	if method == http.MethodPost && strings.HasPrefix(path, "/api/v1/agents/") {
 		errors = append(errors, 403)

@@ -103,6 +103,44 @@ it.each([
   ]);
 });
 
+it.each([
+  ['single', undefined, false, "node/1 $HOME '()*;"],
+  ['re-register', routerNode, false, 'B'.repeat(192)],
+  ['batch', undefined, true, 'UA `echo` & (Node/3)'],
+])('supplies %s UA only as validated, encoded stdin', (_, node, batch, ua) => {
+  for (const proxy of [routerProxy, routerProxy.padEnd(490, 'a'), longProxy]) {
+    const command = buildInstallScript(routerOrigin, token, node, batch, proxy, false, ua);
+    const payload = `${token}.${Buffer.from(ua).toString('hex')}`;
+    expect(command).not.toContain(ua);
+    expect(command.split('\n').every((line) => line.length <= 1022)).toBe(true);
+    const installer = ['set -eu', 'IFS= read -r secret', 'printf "%s\\n" "$@" "$secret"'].join(
+      '\n',
+    );
+    const output = execFileSync('sh', ['-s'], {
+      input: `curl() { cat <<'INSTALLER'\n${installer}\nINSTALLER\n}\n${command}`,
+      encoding: 'utf8',
+    });
+    expect(output.trimEnd().split('\n')).toEqual([
+      'install',
+      `--url=${routerOrigin}`,
+      `--github-proxy=${proxy}`,
+      ...(node ? [`--reenroll-node=${node}`] : []),
+      ...(batch ? ['--registration'] : []),
+      '--token-stdin',
+      payload,
+    ]);
+  }
+});
+
+it.each(['', 'A'.repeat(193), 'a\\b', 'a\n', 'a\rb', 'a\tb', '非', ' a', 'a ', 'a"b'])(
+  'rejects an invalid custom header %j',
+  (ua) => {
+    expect(() =>
+      buildInstallScript(routerOrigin, token, undefined, false, undefined, false, ua),
+    ).toThrow();
+  },
+);
+
 it('allows interactive probe-only installation without a token in the command', () => {
   const command = buildInstallScript(
     'https://panel.example.com',

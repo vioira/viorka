@@ -11,6 +11,7 @@ console.log(JSON.stringify({
     batch: install(panel, token, undefined, true, 'https://proxy.test/gh/'),
     replace: install(panel, token, 'b'.repeat(64), false, 'https://ghfast.top'),
     longProxy: install(panel, token, undefined, false, 'https://proxy.test/' + 'x'.repeat(1200)),
+    header: install(panel, token, undefined, false, 'https://proxy.test/' + 'x'.repeat(420), false, 'A'.repeat(192)),
     interactive: install(panel),
     uninstall: uninstall(),
 }));
@@ -32,7 +33,9 @@ if ($case -eq 'uninstall') {
     if ($GitHubProxy -ne $expectedProxy) { throw 'Wrong proxy' }
     if ($ReenrollNode -ne $expectedNode) { throw 'Wrong node' }
     if ($TokenStdin.IsPresent -ne ($case -ne 'interactive')) { throw 'Wrong input mode' }
-    if ($TokenStdin -and ($input -join '') -cne ('a' * 64)) { throw 'Wrong stdin' }
+    $expectedInput = 'a' * 64
+    if ($case -eq 'header') { $expectedInput += '.' + ('41' * 192) }
+    if ($TokenStdin -and ($input -join '') -cne $expectedInput) { throw 'Wrong stdin' }
 }
 if ($case -eq 'installError') { throw 'Fixture failed' }
 'installed'
@@ -47,11 +50,12 @@ function Test-Download {
     $global:LASTEXITCODE = if ($case -eq 'downloadError') { 22 } else { 0 }
 }
 try {
-    foreach ($case in 'single','batch','replace','longProxy','interactive','uninstall','downloadError','installError') {
+    foreach ($case in 'single','batch','replace','longProxy','header','interactive','uninstall','downloadError','installError') {
         $expectedProxy = switch ($case) {
             'batch' { 'https://proxy.test/gh' }
             'replace' { 'https://ghfast.top' }
             'longProxy' { 'https://proxy.test/' + ('x' * 1200) }
+            'header' { 'https://proxy.test/' + ('x' * 420) }
         }
         $expectedNode = if ($case -eq 'replace') { 'b' * 64 }
         $line = if ($case.EndsWith('Error')) { $commands.single } else { $commands.$case }

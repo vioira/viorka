@@ -172,6 +172,16 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if err := validateMemberTrafficSnapshot(ctx, db); err != nil {
 		return err
 	}
+	var validAgentUA bool
+	if err := db.QueryRowContext(ctx, `SELECT
+		(SELECT count(*) FROM agent_user_agent_settings)=1
+		AND EXISTS(SELECT 1 FROM agent_user_agent_settings WHERE id=1
+			AND mode IN ('off','observe','enforce') AND phase IN ('stable','prepared','rotating')
+			AND ((revision=1 AND mode='off' AND phase='stable' AND values_encrypted='') OR (revision>1 AND values_encrypted!='')))
+		AND NOT EXISTS(SELECT 1 FROM agent_user_agent_nodes WHERE revision<=1 OR length(matched) NOT IN (0,64)
+			OR delivery NOT IN ('pending','applied','failed','stale','unsupported'))`).Scan(&validAgentUA); err != nil || !validAgentUA {
+		return errors.New("invalid Agent User-Agent settings in snapshot")
+	}
 	var validTurnstile bool
 	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM turnstile_settings WHERE id=1 AND revision>=1
 		AND enabled IN (0,1) AND login_enabled IN (0,1) AND length(site_key)<=256
@@ -538,12 +548,24 @@ func PreserveRestoreRevocations(ctx context.Context, snapshot, previous string) 
 	if _, err = tx.ExecContext(ctx, `ATTACH DATABASE ? AS prior`, prior); err != nil {
 		return err
 	}
-	var hasVersions, hasRetirements, hasTurnstile bool
+	var hasVersions, hasRetirements, hasTurnstile, hasAgentUA bool
 	if err = tx.QueryRowContext(ctx, `SELECT
 		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='certificate_versions'),
 		EXISTS(SELECT 1 FROM pragma_table_info('users','prior') WHERE name='deleted_at'),
-		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='turnstile_settings')`).Scan(&hasVersions, &hasRetirements, &hasTurnstile); err != nil {
+		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='turnstile_settings'),
+		EXISTS(SELECT 1 FROM prior.sqlite_master WHERE type='table' AND name='agent_user_agent_settings')`).Scan(&hasVersions, &hasRetirements, &hasTurnstile, &hasAgentUA); err != nil {
 		return err
+	}
+	// Restore cannot resurrect a retired header or old node observations.
+	if _, err = tx.ExecContext(ctx, "DELETE FROM main.agent_user_agent_nodes"); err != nil {
+		return err
+	}
+	if hasAgentUA {
+		if _, err = tx.ExecContext(ctx, `UPDATE main.agent_user_agent_settings AS target SET
+			revision=max(target.revision,live.revision)+1,mode=live.mode,phase=live.phase,values_encrypted=live.values_encrypted
+			FROM prior.agent_user_agent_settings AS live WHERE target.id=live.id AND live.revision>1`); err != nil {
+			return err
+		}
 	}
 	if hasTurnstile {
 		// A restore must not undo a local login policy change or revive a rotated key.
