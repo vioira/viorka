@@ -42,12 +42,12 @@ func (l *agentHandshakeLimits) release() {
 	l.mu.Unlock()
 }
 
-func agentRequest(w http.ResponseWriter, r *http.Request) bool {
+func (a *api) agentRequest(w http.ResponseWriter, r *http.Request) bool {
 	if r.URL.RawQuery != "" || r.URL.ForceQuery || len(r.Header.Values("Origin")) != 0 || len(r.Header.Values("Cookie")) != 0 {
 		fail(w, 403, "forbidden", "Agent 接口不接受浏览器凭据或查询参数")
 		return false
 	}
-	return true
+	return a.checkAgentUserAgent(w, r)
 }
 
 func (a *api) agentWebSocket(w http.ResponseWriter, r *http.Request) {
@@ -67,7 +67,7 @@ func (a *api) agentWebSocket(w http.ResponseWriter, r *http.Request) {
 
 func (a *api) authenticateUpgrade(w http.ResponseWriter, r *http.Request, headers []string) (string, string, time.Time) {
 	defer a.agentHandshakes.release()
-	if !agentRequest(w, r) {
+	if !a.agentRequest(w, r) {
 		return "", "", time.Time{}
 	}
 	var token string

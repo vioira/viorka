@@ -1,4 +1,9 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import {
+  getAgentHeaderPolicy,
+  getAgentHeaderSecret,
+  saveAgentHeaderPolicy,
+} from './agent-user-agent';
 import { changePassword, restoreBackup, saveSettings, saveTurnstileSettings } from './settings';
 import { acceptInvitation, inviteUser } from './users';
 
@@ -18,6 +23,25 @@ const panelSettings = {
   offline_alert_minutes: 5,
   auto_backup: true,
 };
+
+it('keeps custom Agent headers out of URLs and requests secrets explicitly', async () => {
+  const requests: Request[] = [];
+  vi.stubGlobal('fetch', async (r: Request) => {
+    requests.push(r.clone());
+    return Response.json({});
+  });
+  await getAgentHeaderPolicy();
+  await saveAgentHeaderPolicy(session, 3, { action: 'prepare', value: 'node-alpha' });
+  await getAgentHeaderSecret();
+  const base = 'http://localhost/api/v1/settings/agent-user-agent';
+  expect(requests.map((r) => [r.method, r.url])).toEqual([
+    ['GET', base],
+    ['PUT', base],
+    ['GET', `${base}/secret`],
+  ]);
+  expect(requests[1].headers.get('X-CSRF-Token')).toBe('test-csrf');
+  expect(await requests[1].json()).toEqual({ revision: 3, action: 'prepare', value: 'node-alpha' });
+});
 
 it('sends revision, CSRF and existing probe limits and preserves concurrent update failures', async () => {
   let captured: Request | undefined;

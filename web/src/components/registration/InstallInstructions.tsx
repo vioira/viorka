@@ -1,5 +1,6 @@
 import { ChevronDown, ChevronUp, Eye, EyeOff, RefreshCw } from 'lucide-react';
 import { useEffect, useId, useState } from 'react';
+import { getAgentHeaderSecret } from '@/api/agent-user-agent';
 import { engineNames } from '@/api/engines';
 import type { RegistrationSecret } from '@/api/registration';
 import type { Enrollment } from '@/api/registration-tokens';
@@ -20,6 +21,7 @@ type InstallProps =
 export function InstallInstructions(props: InstallProps) {
   const { enrollment, reenrollNode, registration } = props;
   const [origin, setOrigin] = useState('');
+  const [agentHeader, setAgentHeader] = useState<string>();
   const [loading, setLoading] = useState(true);
   const [attempt, setAttempt] = useState(0);
   const [, setError] = useToastFeedback('error');
@@ -29,10 +31,25 @@ export function InstallInstructions(props: InstallProps) {
     setLoading(true);
     setError('');
     setOrigin('');
+    setAgentHeader(undefined);
     getSettings(controller.signal)
-      .then(({ active_origin }) => {
+      .then(async ({ active_origin, agent_user_agent_required }) => {
+        const header = agent_user_agent_required
+          ? (await getAgentHeaderSecret(controller.signal)).current
+          : undefined;
         if (controller.signal.aborted) return;
-        buildInstallScript(active_origin, enrollment.token, reenrollNode, registration);
+        if (agent_user_agent_required && !header)
+          throw new Error('节点 User-Agent 不可用，请重新读取。');
+        buildInstallScript(
+          active_origin,
+          enrollment.token,
+          reenrollNode,
+          registration,
+          undefined,
+          false,
+          header,
+        );
+        setAgentHeader(header);
         setOrigin(active_origin);
       })
       .catch((cause) => {
@@ -51,7 +68,7 @@ export function InstallInstructions(props: InstallProps) {
         expiresAt={enrollment.expires_at}
         batch={props.registration ? props.enrollment : undefined}
       />
-      <CommandControls {...props} origin={origin} />
+      <CommandControls {...props} origin={origin} agentHeader={agentHeader} />
       {loading ? (
         <InitialSkeleton label="正在读取面板地址" lines={1} />
       ) : !origin ? (
@@ -81,7 +98,9 @@ const installModes = [
   ...engineNames.map((value) => ({ value, label: `单引擎（${value}）` })),
 ];
 
-type CommandProps = { uninstall: true } | (InstallProps & { uninstall?: false; origin: string });
+type CommandProps =
+  | { uninstall: true }
+  | (InstallProps & { uninstall?: false; origin: string; agentHeader?: string });
 
 function CommandControls(props: CommandProps) {
   const [revealed, setRevealed] = useState(false);
@@ -113,6 +132,7 @@ function CommandControls(props: CommandProps) {
             props.registration,
             proxy,
             engine ?? mode === 'probe',
+            props.agentHeader,
           );
 
   return (
@@ -133,6 +153,9 @@ function CommandControls(props: CommandProps) {
         />
       </div>
       <div className="space-y-1 text-(length:--text-sm) text-text-secondary">
+        {!props.uninstall && props.agentHeader && (
+          <p>命令含注册令牌和节点 User-Agent，请使用支持自定义 UA 的新版安装器并妥善保管命令。</p>
+        )}
         {engine ? (
           <p>
             仅限全新安装到支持托管引擎的 Linux amd64 或 arm64 节点。请以 root

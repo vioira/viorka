@@ -243,6 +243,7 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	for i := range s.agentSessionGenerations {
 		s.agentSessionGenerations[i].Add(1)
 	}
+	s.agentUserAgent.policy.Store(nil)
 	s.monitoringCache.alerts.Store(nil)
 	s.monitoringCache.publication.Store(nil)
 	s.monitoringCache.realtime.Store(nil)

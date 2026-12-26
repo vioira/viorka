@@ -83,6 +83,7 @@ type api struct {
 	authLimits         map[string]map[string]authLimit
 	subscriptionLimits subscriptionLimits
 	agentHandshakes    agentHandshakeLimits
+	agentHeaderTraffic agentHeaderTraffic
 	streams            chan struct{}
 }
 
@@ -429,7 +430,7 @@ func (a *api) enrollment(w http.ResponseWriter, r *http.Request, s auth.Session)
 	writeJSON(w, 201, e)
 }
 func (a *api) enroll(w http.ResponseWriter, r *http.Request) {
-	if !a.allow(w, r) || !agentRequest(w, r) {
+	if !a.allow(w, r) || !a.agentRequest(w, r) {
 		return
 	}
 	var v EnrollRequest
@@ -444,7 +445,7 @@ func (a *api) enroll(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 201, EnrollResponse{NodeID: id, ProtocolVersion: "1.0"})
 }
 func (a *api) challenge(w http.ResponseWriter, r *http.Request) {
-	if !a.allow(w, r) || !agentRequest(w, r) {
+	if !a.allow(w, r) || !a.agentRequest(w, r) {
 		return
 	}
 	var v ChallengeRequest
@@ -463,7 +464,7 @@ func (a *api) challenge(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, c)
 }
 func (a *api) agentSession(w http.ResponseWriter, r *http.Request) {
-	if !a.allow(w, r) || !agentRequest(w, r) {
+	if !a.allow(w, r) || !a.agentRequest(w, r) {
 		return
 	}
 	var v AgentSessionRequest
