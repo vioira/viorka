@@ -126,6 +126,22 @@ VIORKA_ALLOWED_ORIGINS=https://console.example.com,https://admin.example.com
 - 仅用于 Web API 的 CORS 校验（`Access-Control-Allow-Credentials: true`，允许方法 `GET/HEAD/POST/PUT/PATCH/DELETE`，允许头 `Content-Type`、`X-CSRF-Token`、`Last-Event-ID`），不影响 Agent 签名绑定或 WebAuthn RP ID。
 - Cookie 维持 `HttpOnly`、`SameSite=Strict` 与 HTTPS `Secure`，因此仅适用于同站多子域/多端口；Agent 接口不启用 CORS。
 
+## 节点 User-Agent 与 Cloudflare
+
+管理员进入「系统设置 → 安全 → 节点 User-Agent」。默认关闭。全局 UA 用于过滤无关请求，已授权的节点仍须完成注册、签名挑战与短期会话认证。反向代理必须原样转发单个 `User-Agent` 头，并允许 WebSocket 升级。请避免在访问日志中记录该头。
+
+1. 先升级 Panel，再分批升级 Agent。输入自定义 UA 或随机生成，选择「保存并进入观察模式」。观察模式接受旧版 Agent。在线新版 Agent 经 WSS 保存配置后自动重连，离线节点在下次成功连接时同步。
+2. 刷新节点 UA 状态，核对已注册节点的最近一次认证握手。未验证、旧版、下发失败及不匹配节点都要逐个检查。收到下发回执不能证明代理保留了这个头。确认备用节点也能回连后再启用强制模式。强制模式不为旧版 Agent 放行。
+3. 选择「复制 Cloudflare 规则」，到 Cloudflare WAF 的自定义规则编辑器粘贴表达式，操作选「阻止」。规则只覆盖当前公开域名的 `/api/v1/agents/`，包含 WSS 的 HTTP 握手。修改公开地址后同步更新规则。面板不会操作 Cloudflare 账户。若希望流量只能通过 Cloudflare 到达，另在源站配置访问限制。
+4. 强制模式下新增或重新注册节点，请重新复制安装命令并使用支持此功能的新版安装器和 Agent。命令包括可还原的 UA 和注册令牌，按敏感信息处理，避免留在历史记录或工单中。观察期间的旧安装命令只含原始令牌。
+
+### 平滑轮换与恢复
+
+- 选择「准备轮换」，保存下一个 UA。此时面板允许两个值，节点仍使用当前值。先复制并部署包含双 UA 的 Cloudflare 规则。取消准备后同样要更新边缘规则。
+- 确认双值规则生效，再选择「切换并下发新 UA」。新旧 UA 都能连接，离线节点可用旧值上线并接收新值。出现问题可点「回滚下发」交换两者，继续保留双值规则。
+- 等待节点以当前值重新握手，尤其要核对曾离线的节点。确认后「停用旧 UA」，再将 Cloudflare 规则替换为最新的单值版本。面板不会按固定时间自行停用旧值。
+- 误拦截时，先暂停或修正 Cloudflare 规则，再把面板切回观察模式并等待重连。已因代理返回 403 停止的 Agent 需重新启动。关闭 UA 校验前先移除相关 WAF 规则，支持此功能的节点将在下次可用连接恢复默认请求头。面板保留已配置的值，供再次启用。
+
 ## 备份、S3 副本与重启恢复
 
 备份由 `internal/settings/backups.go` 管理，目录固定为 `<VIORKA_DATABASE>.backups/`（`0700`），文件权限 `0600`：

@@ -14,6 +14,15 @@ Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均
 | `POST /api/v1/agents/session` | Ed25519 签名 | 验签换取 15 分钟 Bearer 会话令牌 |
 | `GET /api/v1/agents/ws` | `Bearer` 会话令牌 | 持久化管理通道 WSS（每 Panel 上限 1024 条并发连接） |
 
+## 全局节点 User-Agent
+
+管理员通过 `GET /api/v1/settings/agent-user-agent` 读取模式、阶段、修订和最近握手统计，`PUT` 需携带当前 `revision`。明文与 WAF 表达式仅经管理员专用的 `GET /api/v1/settings/agent-user-agent/secret` 按需获取。普通设置的 `agent_user_agent_required` 只提示安装器是否需要该请求头。
+
+- `off` 默认不校验。首次配置进入 `observe`，记录成功认证的 WSS 使用情况，允许不匹配的请求继续认证。`enforce` 对上表所有端点要求单一且精确匹配的 UA。值为 1 到 192 个可打印 ASCII 字符，排除首尾空格、双引号与反斜杠。策略不满足时返回 HTTP 412，原有握手限流、签名、会话校验继续生效。
+- `stable` 只允许当前值。`prepare` 进入 `prepared`，新增允许值但继续下发原值。`activate` 进入 `rotating`，交换两个值并下发新值。`rollback` 再次交换，`retire` 删除非当前值。`cancel` 只可取消尚未切换的准备操作。运维顺序见 [部署手册](DEPLOYMENT.md#节点-user-agent-与-cloudflare)。
+- 完成 `system.hello_ack` 后，仅对声明 `panel.user_agent.v1` 的已认证节点发送 `panel.user_agent`，载荷为正整数 `revision` 和 `value`。关闭已启用的策略时下发显式空串，缺失字段不能清空。一个连接只允许一条待确认指令，30 秒未确认断开重试。
+- Agent 先持久化，再以 `panel.user_agent_result` 返回同一修订和 `state`（`applied`、`failed` 或 `stale`），用 `correlation_id` 关联原消息，禁止回显值。值变化时 Agent 自动重连。节点统计以实际 WSS 握手为准，回执只说明本地保存情况。另按当前策略修订汇总通过初步限流和浏览器头检查的 HTTP 请求及 WSS 握手次数和 UA 不匹配次数，包含未认证请求。该计数仅保存在内存中，重启或修改策略后清零。
+
 ## 批量自动注册 REST 契约
 
 `POST /api/v1/agents/register` 同时受理单节点一次性令牌与共享批量令牌：
@@ -99,6 +108,7 @@ Panel 与 Agent 在 `system.hello` 中按精确能力字符串协商功能（未
 | `agent.update.v1` | Linux `amd64`/`arm64` 签名自更新 |
 | `agent.update.delivery.v1` | 监管程序支持节点下载代理与结构化终态。派发时附 `update_delivery.proxy`（空字符串为直连），失败结果可附 `update_diagnostic`（阶段、原因码和可选 HTTP 状态码）。 |
 | `panel.origin.v1` | Panel 公开 Origin 无损迁移 |
+| `panel.user_agent.v1` | 保存 Panel 专用的全局 User-Agent 并在值变化后重连 |
 
 只有 sing-box 和 Xray 的 `engine.apply` 任务可携带 `outbound_ip_mode`，取值为 `ipv4_only` 或 `dual_stack`，缺省为双栈。Panel 仅在协商后下发 `ipv4_only`，双栈命令省略该字段以兼容旧 Agent。草稿保存接口在省略此字段时保留已有模式，显式传 `dual_stack` 可移除 IPv4 限制。完整能力集可能超过旧 Panel 的 40 项上限，须先升级 Panel。
 

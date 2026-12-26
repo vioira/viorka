@@ -24,6 +24,7 @@ export interface PanelSettings {
 export interface SettingsResponse {
   settings: PanelSettings;
   active_origin: string;
+  agent_user_agent_required?: boolean;
 }
 export interface Backup {
   id: string;

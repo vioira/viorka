@@ -1,5 +1,6 @@
 import type { EngineProfile } from '@/api/nodes';
 // The Windows installer test loads this module directly in Node, without Vite aliases.
+import { encodeAgentHeader } from '../../utils/agent-user-agent.ts';
 import { panelOrigin } from '../../utils/panel-origin.ts';
 
 const installerURL = 'https://raw.githubusercontent.com/vioira/viorka-agent/main/install';
@@ -18,6 +19,7 @@ export function buildInstallScript(
   registration = false,
   githubProxy?: string,
   mode: boolean | EngineProfile = false,
+  agentHeader?: string,
 ): string {
   if (
     panelOrigin(origin).origin !== origin ||
@@ -34,6 +36,8 @@ export function buildInstallScript(
 
   if (typeof mode !== 'boolean' && mode !== 'realm' && mode !== 'sing-box' && mode !== 'xray')
     throw new Error('请选择有效的 Agent 运行模式。');
+  if (agentHeader !== undefined && !token) throw new Error('设置节点 User-Agent 需要注册令牌。');
+  const input = agentHeader === undefined ? token : `${token}.${encodeAgentHeader(agentHeader)}`;
   const proxy = checkedProxy(githubProxy);
   const unix = [
     'install',
@@ -57,7 +61,7 @@ export function buildInstallScript(
     proxy,
     unix.filter(Boolean).join(' '),
     typeof mode === 'string' ? '' : windows.filter(Boolean).join(' '),
-    token,
+    input,
   );
 }
 
@@ -90,7 +94,7 @@ function bootstrap(proxy: string, unix: string, windows: string, token?: string)
   const source = proxy ? `${proxy}/${installerURL}` : installerURL;
   // Share the URL stem unless it would crowd the final line with the token.
   // Longer URLs need the separate quoting rules of each shell.
-  const shared = source.length <= 640;
+  const shared = source.length + Math.max(0, (token?.length ?? 0) - 64) <= 640;
   const shURL = shared ? '"$1.sh"' : quoteURL(`${source}.sh`, 'sh');
   const psURL = shared ? '"$($args[0]).ps1"' : quoteURL(`${source}.ps1`, 'powershell');
   const curl = '-q -gfsSL --proto "=https" --proto-redir "=https" --tlsv1.2 -m90 --max-filesize 1M';
@@ -111,7 +115,7 @@ function bootstrap(proxy: string, unix: string, windows: string, token?: string)
     : 'throw "Single-engine mode requires Linux";';
 
   // Subshell / script block scope keeps the helper and cleanup local. Use
-  // echo (shell builtin / Write-Output) only with validated hexadecimal input.
+  // echo (shell builtin / Write-Output) only with validated hex fields separated by an optional dot.
   const pipe = token ? `echo '${token}' | ` : '';
   const parts = [
     String.raw`echo "V\" | Out-Null; <#" >/dev/null; (set +x; viorka_boot() ( ${shell} &&`,
