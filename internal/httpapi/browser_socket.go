@@ -156,7 +156,7 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 			wanted := tcpWanted.Load()
 			return wanted != nil && wanted.Node == c.NodeID
 		}
-		if c.Kind == "alert.delivery" || c.Kind == "agent.rollout" {
+		if c.Kind == "alert.delivery" || c.Kind == "agent.rollout" || c.Kind == "backup.updated" {
 			return admin
 		}
 		if c.Kind == "subscription.access" {
@@ -370,6 +370,8 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 					return
 				}
 				tcpWanted.Store(m.TCPHistory)
+				backupChange := realtime.Change{Kind: "backup.updated"}
+				wasWatchingBackups := updates && matchesBrowserChange(changesWanted, backupChange)
 				changesWanted = m.Changes
 				node = m.Node
 				selectedEngine = m.Engine
@@ -378,6 +380,13 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 				updates = automatic && allowedUpdates()
 				if !send(browserFrame{Type: "event", Event: "updates", Data: updates}) {
 					return
+				}
+				// Close the gap between an initial REST read and installing the
+				// subscription, including after reconnect or re-enabling updates.
+				if updates && !wasWatchingBackups && session.User.Role == "admin" && matchesBrowserChange(changesWanted, backupChange) {
+					if !send(browserFrame{Type: "event", Event: "change", Data: backupChange}) {
+						return
+					}
 				}
 				if updates && !wasUpdates {
 					overview.refresh()
@@ -461,6 +470,9 @@ func (a *api) browserSocket(w http.ResponseWriter, r *http.Request, session auth
 				}
 				if change.Kind == "engines" && !sendRecoveryChange(r, hello.CSRF, commands["getSubscriptionRecovery"], changesWanted, change, session.User.Role, send) {
 					return
+				}
+				if change.Kind == "backup.updated" && session.User.Role != "admin" {
+					continue
 				}
 				if !matchesBrowserChange(changesWanted, change) {
 					continue
@@ -587,7 +599,7 @@ func validBrowserChanges(items []browserChangeSubscription) bool {
 	}
 	for _, item := range items {
 		switch item.Kind {
-		case "alert.delivery", "agent.rollout", "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
+		case "alert.delivery", "agent.rollout", "backup.updated", "agent_update_result", "certificate.alerts.updated", "certificate.updated", "certificate.scan.completed", "certificate.scanner.updated":
 			if !item.All {
 				return false
 			}

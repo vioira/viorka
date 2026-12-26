@@ -11,6 +11,8 @@ import (
 	"hash"
 	"math"
 	"strings"
+
+	"github.com/vioira/viorka/internal/settings"
 )
 
 // V3 is a private interchange format. Never install the packed DB as a live
@@ -109,7 +111,7 @@ func checkArchiveColumns(ctx context.Context, src *sql.Tx) error {
 	return nil
 }
 
-func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
+func packTraffic(ctx context.Context, src, dst *sql.Tx, read *int64) error {
 	if err := checkArchiveColumns(ctx, src); err != nil {
 		return err
 	}
@@ -127,10 +129,11 @@ func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
 		return err
 	}
 	if expected < 0 || expected > packedMaxRows {
-		return fmt.Errorf("traffic archive exceeds %d rows", packedMaxRows)
+		return fmt.Errorf("%w: traffic archive exceeds %d rows", settings.ErrSnapshotTooLarge, packedMaxRows)
 	}
 	var g trafficGroup
 	var total, seq int64
+	defer func() { *read = total }()
 	d := trafficDigest{Hash: sha256.New()}
 	flush := func() error {
 		if g.n == 0 {
@@ -190,7 +193,7 @@ func limitArchivePages(ctx context.Context, tx *sql.Tx, budget int64) error {
 		return err
 	}
 	if pages < 1 || pages > budget/size {
-		return errors.New("archive page limit exceeded")
+		return fmt.Errorf("%w: archive page limit exceeded", settings.ErrSnapshotTooLarge)
 	}
 	return nil
 }
@@ -387,12 +390,15 @@ func walkSnapshotHours(ctx context.Context, src *sql.Tx, visit func(string, stri
 }
 
 // Ordinary logical backups and PostgreSQL recovery copies remain self-contained SQLite.
-func copyStandardHours(ctx context.Context, src, dst *sql.Tx) error {
+func copyStandardHours(ctx context.Context, src, dst *sql.Tx, read *int64) error {
 	if err := checkArchiveColumns(ctx, src); err != nil {
 		return err
 	}
 	add, flush := standardHourWriter(ctx, dst)
-	if err := walkSnapshotHours(ctx, src, add); err != nil {
+	if err := walkSnapshotHours(ctx, src, func(uid, kind string, h packedHour) error {
+		*read++
+		return add(uid, kind, h)
+	}); err != nil {
 		return err
 	}
 	return flush()

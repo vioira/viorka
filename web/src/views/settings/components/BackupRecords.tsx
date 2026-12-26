@@ -5,6 +5,7 @@ import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogClose, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import DataTable from '@/components/data-table';
 import { formatBytes } from '@/utils/byte-units';
+import { localBackupStatus, remoteBackupStatus } from './backup-status';
 
 export default function BackupRecords({
   data,
@@ -49,26 +50,29 @@ export default function BackupRecords({
             key: 'status',
             label: '本地状态',
             sortable: false,
-            mobileRole: 'status',
-            render: (_, row) =>
-              row.status === 'unreadable'
-                ? row.error_detail || '记录无法读取'
-                : { running: '执行中', succeeded: '成功', failed: '失败' }[row.status],
+            mobileRole: 'wide',
+            render: (_, row) => (
+              <span className="block whitespace-normal sm:min-w-28 sm:max-w-52">
+                {row.status === 'failed' ? '失败' : localBackupStatus(row)}
+                {row.status === 'failed' && row.error_detail && (
+                  <span className="block text-text-secondary">{row.error_detail}</span>
+                )}
+                {row.cleanup_warning && (
+                  <span className="block text-text-secondary">{row.cleanup_warning}</span>
+                )}
+              </span>
+            ),
           },
           {
             key: 'remote_status',
             label: 'S3 副本',
             sortable: false,
-            render: (_, row) =>
-              (row.status === 'unreadable' ? '未知' : row.error_detail) ||
-              (row.remote_status &&
-                {
-                  succeeded: '已上传',
-                  failed: '上传失败',
-                  uploading: '上传中',
-                  unknown: '待确认',
-                }[row.remote_status]) ||
-              '—',
+            mobileRole: 'wide',
+            render: (_, row) => (
+              <span className="block whitespace-normal sm:min-w-24 sm:max-w-52">
+                {remoteBackupStatus(row)}
+              </span>
+            ),
           },
           {
             key: 'filename',
@@ -76,7 +80,7 @@ export default function BackupRecords({
             sortable: false,
             mobileRole: 'title',
             render: (_, row) => (
-              <span title={row.filename} className="block max-w-full truncate sm:max-w-64">
+              <span title={row.filename} className="block max-w-full truncate sm:max-w-44">
                 {row.filename}
               </span>
             ),
@@ -87,7 +91,9 @@ export default function BackupRecords({
             numeric: true,
             sortable: false,
             render: (_, row) => (
-              <span className="tabular-nums">{formatBytes(row.size || undefined, '—')}</span>
+              <span className="tabular-nums whitespace-nowrap">
+                {formatBytes(row.size || undefined, '—')}
+              </span>
             ),
           },
           {
@@ -151,6 +157,7 @@ export default function BackupRecords({
                       title="删除备份"
                       disabled={
                         pending ||
+                        !!data?.active_id ||
                         row.status === 'running' ||
                         row.status === 'unreadable' ||
                         row.id === data?.pending_restore
@@ -173,7 +180,7 @@ export default function BackupRecords({
                         <Button
                           variant="danger"
                           loading={pending}
-                          disabled={pending}
+                          disabled={pending || !!data?.active_id}
                           onClick={async () => {
                             if (await onDelete(row.id)) setDeleting(null);
                           }}

@@ -3,7 +3,6 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/coder/websocket"
+	"github.com/vioira/viorka/internal/realtime"
 	"github.com/vioira/viorka/internal/settings"
+	"github.com/vioira/viorka/internal/storage"
 )
 
 func TestBackupPolicyAndFileEndpoints(t *testing.T) {
@@ -30,7 +32,7 @@ func TestBackupPolicyAndFileEndpoints(t *testing.T) {
 	expectStatus(t, f.request("PUT", "/api/v1/backups/policy", p, true), 409)
 	saved.Cron = "@daily"
 	expectStatus(t, f.request("PUT", "/api/v1/backups/policy", saved, true), 400)
-	backup := decodeResponse[settings.Backup](t, f.request("POST", "/api/v1/backups", nil, true), 201)
+	backup := createAndWaitForBackup(t, f)
 	if backup.Status != "succeeded" || backup.Trigger != "manual" || backup.ExpiresAt != nil {
 		t.Fatal(backup)
 	}
@@ -72,7 +74,7 @@ func TestBackupPolicyAndFileEndpoints(t *testing.T) {
 	for _, query := range []string{"?pageSize=0", "?pageSize=101", "?unknown=value", "?pageSize=1&pageSize=2", "?after=missing"} {
 		expectStatus(t, f.request("GET", "/api/v1/backups"+query, nil, true), 400)
 	}
-	second := decodeResponse[settings.Backup](t, f.request("POST", "/api/v1/backups", nil, true), 201)
+	second := createAndWaitForBackup(t, f)
 	page := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups?pageSize=1", nil, true), 200)
 	if len(page.Items) != 1 || page.Items[0].ID != second.ID || page.Total < 2 {
 		t.Fatal(page)
@@ -114,7 +116,7 @@ func TestBackupRequestDeadlines(t *testing.T) {
 		method, path, body string
 		budget             time.Duration
 	}{
-		{"POST", "/api/v1/backups", "", 30 * time.Minute},
+		{"POST", "/api/v1/backups", "", 10 * time.Second},
 		{"POST", "/api/v1/backups/restore", "{}", 30 * time.Minute},
 		{"GET", "/api/v1/backups/id/download", "", 15 * time.Minute},
 		{"DELETE", "/api/v1/backups/restore", "", 3 * time.Minute},
@@ -151,22 +153,36 @@ func TestBackupRequestDeadlines(t *testing.T) {
 	}
 }
 
-func TestBackupConflictAndClientDisconnect(t *testing.T) {
-	f := setup(t, "admin")
-	entered, stopped := make(chan struct{}), make(chan error, 1)
-	enableSettingsWithExpansion(t, f, func(ctx context.Context, _ string) error {
-		close(entered)
-		select {
-		case <-ctx.Done():
-			stopped <- ctx.Err()
-			return ctx.Err()
-		case <-t.Context().Done():
-			return t.Context().Err()
+func createAndWaitForBackup(t *testing.T, f *fixture) settings.Backup {
+	t.Helper()
+	sub := f.store.Events().Subscribe(func(c realtime.Change) bool { return c.Kind == "backup.updated" })
+	defer sub.Close()
+	accepted := decodeResponse[settings.Backup](t, f.request("POST", "/api/v1/backups", nil, true), 202)
+	if accepted.ID == "" || accepted.Status != "running" || accepted.Phase != "exporting" {
+		t.Fatalf("unexpected admission %+v", accepted)
+	}
+	timeout := time.After(15 * time.Second)
+	for {
+		list := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups", nil, true), 200)
+		if list.ActiveID == "" {
+			for _, v := range list.Items {
+				if v.ID == accepted.ID && v.Status == "succeeded" && v.Phase == "completed" {
+					return v
+				}
+			}
+			t.Fatal("missing completed backup", list)
 		}
-	})
-	// Unlike fixture.request, send a genuinely empty POST, as the Web app does.
-	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
-	defer cancel()
+		select {
+		case <-sub.Wake:
+			sub.Drain()
+		case <-timeout:
+			t.Fatal("backup did not finish")
+		}
+	}
+}
+
+func backupRequest(t *testing.T, f *fixture, ctx context.Context, keys ...string) *http.Response {
+	t.Helper()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.server.URL+"/api/v1/backups", nil)
 	if err != nil {
 		t.Fatal(err)
@@ -174,35 +190,122 @@ func TestBackupConflictAndClientDisconnect(t *testing.T) {
 	req.Header.Set("Origin", f.server.URL)
 	req.AddCookie(f.cookie)
 	req.Header.Set("X-CSRF-Token", f.session.CSRF)
-	result := make(chan error, 1)
-	go func() {
-		res, err := f.server.Client().Do(req)
-		if res != nil {
-			res.Body.Close()
+	for _, key := range keys {
+		req.Header.Add("Idempotency-Key", key)
+	}
+	req.Close = true
+	res, err := f.server.Client().Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func subscribeBackups(t *testing.T, f *fixture) *websocket.Conn {
+	t.Helper()
+	conn := browserTestSocket(t, f)
+	browserSend(t, conn, browserMessage{Type: "subscribe", Enabled: true, Changes: []browserChangeSubscription{{Kind: "backup.updated", All: true}}})
+	browserReceive(t, conn, "updates", "")
+	return conn
+}
+
+func readBackupChange(t *testing.T, conn *websocket.Conn) {
+	t.Helper()
+	var data map[string]any
+	decodeBrowserData(t, browserReceiveWithin(t, conn, "change", "", 10*time.Second), &data)
+	if len(data) != 1 || data["kind"] != "backup.updated" {
+		t.Fatalf("unexpected backup change %+v", data)
+	}
+}
+
+func TestBackupConflictAndClientDisconnect(t *testing.T) {
+	f := setup(t, "admin")
+	entered, release := make(chan struct{}), make(chan struct{})
+	enableSettingsWithExpansion(t, f, func(ctx context.Context, path string) error {
+		close(entered)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-release:
+			return storage.ExpandPackedSnapshot(ctx, path)
 		}
-		result <- err
-	}()
+	})
+	conn := subscribeBackups(t, f)
+	readBackupChange(t, conn) // refresh after installing the subscription
+	for _, keys := range [][]string{{""}, {"bad key"}, {"a", "b"}, {strings.Repeat("x", 129)}} {
+		expectStatus(t, backupRequest(t, f, t.Context(), keys...), 400)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	const key = "manual-backup-1"
+	accepted := decodeResponse[settings.Backup](t, backupRequest(t, f, ctx, key), 202)
+	cancel()
+	if accepted.ID == "" || accepted.Status != "running" || accepted.Size != 0 {
+		t.Fatal(accepted)
+	}
 	select {
 	case <-entered:
-	case err := <-result:
-		t.Fatal("creation returned before verification", err)
-	case <-ctx.Done():
-		t.Fatal(ctx.Err())
+	case <-time.After(10 * time.Second):
+		t.Fatal("backup never reached verification after the POST connection closed")
 	}
-	conflict := decodeResponse[ErrorResponse](t, f.request("DELETE", "/api/v1/backups/restore", nil, true), http.StatusConflict)
-	if conflict.Code != "backup_busy" {
-		t.Fatal(conflict)
+	readBackupChange(t, conn)
+	conn.CloseNow()
+	list := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups", nil, true), 200)
+	if len(list.Items) != 1 || list.ActiveID != accepted.ID || list.Items[0].Phase != "verifying" {
+		t.Fatal(list)
 	}
-	cancel()
-	if err := <-result; !errors.Is(err, context.Canceled) {
-		t.Fatal("client did not cancel creation", err)
+	replayed := decodeResponse[settings.Backup](t, backupRequest(t, f, t.Context(), key), 202)
+	if replayed.ID != accepted.ID || replayed.Phase != "verifying" {
+		t.Fatal(replayed)
 	}
-	select {
-	case err := <-stopped:
-		if !errors.Is(err, context.Canceled) {
-			t.Fatal(err)
+	for _, res := range []*http.Response{
+		backupRequest(t, f, t.Context(), "another"),
+		f.request("DELETE", "/api/v1/backups/restore", nil, true),
+	} {
+		if conflict := decodeResponse[ErrorResponse](t, res, 409); conflict.Code != "backup_busy" {
+			t.Fatal(conflict)
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("verification outlived the client connection")
+	}
+	expectStatus(t, f.request("DELETE", "/api/v1/backups/"+accepted.ID, nil, true), 409)
+	expectStatus(t, f.request("GET", "/api/v1/backups/"+accepted.ID+"/download", nil, true), 409)
+	conn = subscribeBackups(t, f)
+	readBackupChange(t, conn)
+	close(release)
+	readBackupChange(t, conn)
+	list = decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups", nil, true), 200)
+	if len(list.Items) != 1 || list.ActiveID != "" || list.Items[0].Status != "succeeded" || list.Items[0].Size == 0 {
+		t.Fatal(list)
+	}
+	replayed = decodeResponse[settings.Backup](t, backupRequest(t, f, t.Context(), key), 202)
+	if replayed.ID != accepted.ID || replayed.Status != "succeeded" {
+		t.Fatal(replayed)
+	}
+}
+
+func TestBackupChangeIsAdministratorOnly(t *testing.T) {
+	if validBrowserChanges([]browserChangeSubscription{{Kind: "backup.updated", NodeID: "x"}}) {
+		t.Fatal("accepted node-scoped backup subscription")
+	}
+	for _, role := range []string{"viewer", "operator"} {
+		t.Run(role, func(t *testing.T) {
+			f := setup(t, role)
+			enableSettings(t, f)
+			conn := subscribeBackups(t, f)
+			f.store.Events().Publish(realtime.Change{Kind: "backup.updated"})
+			ctx, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+			defer cancel()
+			for {
+				_, data, err := conn.Read(ctx)
+				if ctx.Err() == context.DeadlineExceeded {
+					break
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+				if strings.Contains(string(data), "backup.updated") {
+					t.Fatal("backup invalidation leaked to", role)
+				}
+			}
+		})
 	}
 }

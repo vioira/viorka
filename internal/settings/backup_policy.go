@@ -90,6 +90,7 @@ func (b *Backups) SavePolicy(ctx context.Context, actor string, p BackupPolicy) 
 		return p, err
 	}
 	p.Revision++
+	b.notify()
 	return p, nil
 }
 func (p BackupPolicy) Public() BackupPolicy {

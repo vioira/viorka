@@ -39,6 +39,7 @@ type RoleRequest struct {
 }
 type BackupResponse struct {
 	Items          []settings.Backup `json:"items"`
+	ActiveID       string            `json:"active_id"`
 	PendingRestore string            `json:"pending_restore"`
 	RetentionDays  int               `json:"retention_days"`
 	Total          int               `json:"total"`
@@ -306,6 +307,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 			problem(w, err)
 			return
 		}
+		activeID := a.Backups.ActiveID()
 		items, e := a.Backups.ListContext(r.Context())
 		if e != nil {
 			problem(w, e)
@@ -331,19 +333,28 @@ func (a *api) registerSettings(routes routeRegistry) {
 				items[i].ExpiresAt = &expiry
 			}
 		}
-		writeJSON(w, 200, BackupResponse{items, pending, policy.RetentionDays, total})
+		writeJSON(w, 200, BackupResponse{Items: items, ActiveID: activeID, PendingRestore: pending, RetentionDays: policy.RetentionDays, Total: total})
 	}))
-	routes.handle("POST /api/v1/backups", "createBackup", "admin", 201, nil, settings.Backup{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
+	routes.handle("POST /api/v1/backups", "createBackup", "admin", 202, nil, settings.Backup{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if a.Backups == nil {
 			problem(w, auth.ErrNotFound)
 			return
 		}
-		v, e := a.Backups.Create(r.Context(), s.User.ID)
+		keys := r.Header.Values("Idempotency-Key")
+		if len(keys) > 1 || (len(keys) == 1 && keys[0] == "") {
+			problem(w, auth.ErrInvalid)
+			return
+		}
+		v, e := a.Backups.Submit(r.Context(), s.User.ID, r.Header.Get("Idempotency-Key"))
 		if e != nil {
+			if errors.Is(e, auth.ErrConflict) {
+				fail(w, http.StatusConflict, "backup_busy", "其他备份操作正在执行，请稍后重试。")
+				return
+			}
 			problem(w, e)
 			return
 		}
-		writeJSON(w, 201, v)
+		writeJSON(w, http.StatusAccepted, v)
 	}))
 	routes.handle("POST /api/v1/backups/restore", "restoreBackup", "admin", 202, RestoreRequest{}, RestoreResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if !a.allow(w, r) {

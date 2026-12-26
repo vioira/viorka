@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
@@ -81,7 +80,39 @@ func (b *Backups) ListContext(ctx context.Context) ([]Backup, error) {
 	if err != nil && items == nil {
 		return nil, err
 	}
+	for i := range items {
+		v := &items[i]
+		if (v.Status == "running" || v.RemoteStatus == "uploading") && b.ActiveID() != v.ID {
+			// The worker may have finished during the directory scan.
+			current, err := b.currentRecord(v.ID)
+			if err != nil {
+				return nil, err
+			}
+			*v = current
+		}
+	}
 	return items, nil
+}
+
+// A disk failure can leave the last successfully written phase on disk.
+// Never show an abandoned job as running or claim an unconfirmed upload.
+func (b *Backups) currentRecord(id string) (Backup, error) {
+	active := b.ActiveID()
+	v, err := b.readRecord(id)
+	if err != nil || active == id || b.ActiveID() == id {
+		return v, err
+	}
+	switch {
+	case v.Status == "running":
+		v.Status, v.Phase = "unreadable", ""
+	case v.RemoteStatus == "uploading":
+		v.RemoteStatus, v.Phase = "unknown", "completed"
+	default:
+		return v, nil
+	}
+	v.ErrorCode = "record_incomplete"
+	v.ErrorDetail = "备份状态未写入，请检查磁盘空间和目录权限后重启 Panel"
+	return v, nil
 }
 func (b *Backups) listRecords(ctx context.Context) ([]Backup, error) {
 	if err := ctx.Err(); err != nil {
@@ -196,76 +227,6 @@ func (b *Backups) readRecordWithKey(id string, readKey func() (cipher.AEAD, erro
 	}
 	return r.Backup, nil
 }
-func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
-	if !b.mu.TryLock() {
-		return Backup{}, auth.ErrConflict
-	}
-	defer b.mu.Unlock()
-	p, err := b.Policy(ctx)
-	if err != nil {
-		return Backup{}, err
-	}
-	if _, err = b.key(); err != nil {
-		return Backup{}, err
-	}
-	now := time.Now().UTC()
-	v := Backup{ID: now.Format("20060102T150405Z") + "-" + auth.Random(), CreatedAt: now, Status: "running", Trigger: "manual"}
-	v.Filename = v.ID + ".backup"
-	if actor == "" {
-		v.Trigger = "scheduled"
-	}
-	if p.RetentionDays > 0 {
-		expiry := now.Add(time.Duration(p.RetentionDays) * 24 * time.Hour)
-		v.ExpiresAt = &expiry
-	}
-	if p.S3.Enabled {
-		remote := p.S3
-		v.Remote = &remote
-	}
-	if err = b.record(v); err != nil {
-		return v, err
-	}
-	snapshot, err := b.snapshot(ctx, actor, v.ID, p.ExcludeHistory)
-	v.Size = snapshot.Size
-	if err != nil {
-		v.Status = "failed"
-		v.ErrorDetail = "本地快照创建失败"
-		return v, errors.Join(err, b.record(v), b.reportManualFailure(ctx, actor, v.ID))
-	}
-	v.Status = "succeeded"
-	if v.Remote != nil {
-		v.RemoteStatus = "uploading"
-		if err = b.record(v); err != nil {
-			return v, err
-		}
-		if err = b.upload(ctx, v, p.S3); err != nil {
-			v.RemoteStatus = "failed"
-			v.ErrorDetail = "S3 上传未确认，请检查存储配置与网络"
-			if reportErr := b.reportManualFailure(ctx, actor, v.ID); reportErr != nil {
-				return v, errors.Join(err, b.record(v), reportErr)
-			}
-			slog.Warn("backup upload failed", "backup", v.ID, "error", err)
-		} else {
-			v.RemoteStatus = "succeeded"
-		}
-	}
-	if recordErr := b.record(v); recordErr != nil {
-		return v, errors.Join(err, recordErr)
-	}
-	if err = b.prune(ctx, p); err != nil {
-		if actor == "" || ctx.Err() != nil {
-			return v, err
-		}
-		// The archive and its record are durable. Report the cleanup failure
-		// separately without marking this backup's S3 copy as failed.
-		slog.Warn("retention after manual backup failed", "backup", v.ID, "error", err)
-		if v.ErrorDetail != "" {
-			v.ErrorDetail += "。"
-		}
-		v.ErrorDetail += "旧备份清理未完成，请检查存储状态和服务日志。"
-	}
-	return v, nil
-}
 func (b *Backups) reportManualFailure(ctx context.Context, actor, id string) error {
 	if actor == "" {
 		return nil
@@ -283,7 +244,11 @@ func (b *Backups) Delete(ctx context.Context, actor, id string) error {
 	if err != nil {
 		return err
 	}
-	return b.remove(ctx, actor, id, p)
+	if err = b.remove(ctx, actor, id, p); err != nil {
+		return err
+	}
+	b.notify()
+	return nil
 }
 func (b *Backups) remove(ctx context.Context, actor, id string, p BackupPolicy) error {
 	v, err := b.readRecord(id)
@@ -297,7 +262,7 @@ func (b *Backups) remove(ctx context.Context, actor, id string, p BackupPolicy) 
 	if id == pending || v.Status == "running" {
 		return auth.ErrConflict
 	}
-	if v.Remote != nil {
+	if v.Remote != nil && v.RemoteStatus != "" {
 		if err = b.deleteRemote(ctx, v, p.S3); err != nil {
 			return err
 		}
@@ -352,6 +317,14 @@ func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
 		return err
 	}
 	localCopies, remoteCopies := 0, 0
+	removed := false
+	defer func() {
+		// One invalidation per retention pass, including partial progress.
+		// A backup running its own cleanup already publishes on completion.
+		if removed && b.ActiveID() == "" {
+			b.notify()
+		}
+	}()
 	deadline, _ := ctx.Deadline()
 	for _, v := range list {
 		now := time.Now()
@@ -379,6 +352,8 @@ func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
 		if expired || overLimit {
 			if err = b.remove(ctx, "", v.ID, p); err != nil {
 				failures = append(failures, err)
+			} else {
+				removed = true
 			}
 		}
 	}

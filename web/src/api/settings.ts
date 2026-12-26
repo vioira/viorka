@@ -31,14 +31,18 @@ export interface Backup {
   created_at: string;
   size: number;
   status: 'running' | 'succeeded' | 'failed' | 'unreadable';
+  phase?: 'exporting' | 'encrypting' | 'verifying' | 'uploading' | 'completed' | 'failed';
   remote_status?: 'uploading' | 'succeeded' | 'failed' | 'unknown';
+  error_code?: string;
   error_detail?: string;
+  cleanup_warning?: string;
   filename: string;
   trigger: 'manual' | 'scheduled' | '';
   expires_at: string | null;
 }
 export interface BackupList {
   items: Backup[];
+  active_id: string;
   pending_restore: string;
   total: number;
   retention_days: number;
@@ -98,11 +102,11 @@ export const logoutAll = (session: Session) =>
   });
 export const listBackups = (signal?: AbortSignal, pageIndex = 1, pageSize = 50) =>
   apiRequest<BackupList>('/backups', { signal, query: { pageIndex, pageSize } });
-export const createBackup = (session: Session) =>
+export const createBackup = (session: Session, key: string) =>
   apiRequest<Backup>('/backups', {
     method: 'POST',
     csrfToken: session.csrf_token,
-    timeoutMs: 1860000,
+    headers: { 'Idempotency-Key': key },
   });
 export const restoreBackup = (session: Session, id: string, current_password: string) =>
   apiRequest<{ state: 'pending_restart'; id: string }>('/backups/restore', {

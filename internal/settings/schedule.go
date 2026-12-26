@@ -5,23 +5,57 @@ import (
 	"errors"
 	"log/slog"
 	"time"
+
+	"github.com/vioira/viorka/internal/audit"
 )
 
-// RunSchedule belongs to the application's lifecycle. Missed minutes are not replayed.
-func (b *Backups) RunSchedule(ctx context.Context, settings *Service) {
+// Start owns one execution slot for manual and scheduled work. The caller
+// cancels ctx and waits on the returned channel before closing the store.
+func (b *Backups) Start(ctx context.Context) <-chan struct{} {
+	b.admit.Lock()
+	defer b.admit.Unlock()
+	if b.done == nil {
+		b.done = make(chan struct{})
+		b.stopping = ctx.Done()
+		b.jobs = make(chan backupJob, 1)
+		go b.run(ctx, b.jobs)
+	}
+	return b.done
+}
+
+func (b *Backups) run(ctx context.Context, jobs <-chan backupJob) {
+	defer close(b.done)
+	manual := func(job backupJob) {
+		work, cancel := context.WithTimeout(audit.WithSourceIP(ctx, job.sourceIP), backupTimeout)
+		defer cancel()
+		if v, err := b.execute(work, job); err != nil && v.Status != "failed" && ctx.Err() == nil {
+			slog.Error("could not finalize manual backup", "backup", v.ID, "phase", v.Phase, "elapsed_ms", time.Since(v.CreatedAt).Milliseconds())
+		}
+	}
+	defer func() {
+		// Fence admission first. A submission racing shutdown still needs its
+		// durable running record finalized with the canceled lifecycle context.
+		b.admit.Lock()
+		close(b.jobs)
+		b.jobs = nil
+		b.admit.Unlock()
+		for job := range jobs {
+			manual(job)
+		}
+	}()
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	var lastAlert time.Time
-	for {
-		work, cancel := context.WithTimeout(ctx, 30*time.Minute)
-		err := b.scheduled(work, settings, time.Now().UTC())
+	check := func(prune bool) {
+		work, cancel := context.WithTimeout(ctx, backupTimeout)
+		err := b.scheduled(work, time.Now().UTC(), prune)
 		cancel()
 		if err != nil && ctx.Err() == nil {
-			slog.Error("scheduled backup or retention failed", "error", err)
+			slog.Error("scheduled backup or retention failed")
 			if notifier, ok := b.store.(interface{ NotifyBackupFailure(context.Context) error }); ok && time.Since(lastAlert) >= time.Hour {
 				report, stop := context.WithTimeout(ctx, 5*time.Second)
 				if notifyErr := notifier.NotifyBackupFailure(report); notifyErr != nil {
-					slog.Error("record backup failure alert", "error", notifyErr)
+					slog.Error("could not record backup failure alert")
 				} else {
 					lastAlert = time.Now()
 				}
@@ -30,14 +64,22 @@ func (b *Backups) RunSchedule(ctx context.Context, settings *Service) {
 		} else if err == nil {
 			lastAlert = time.Time{}
 		}
+	}
+	// Honor a due cron immediately. Start routine retention on the first
+	// minute tick so an idle startup doesn't race the first manual request.
+	check(false)
+	for {
 		select {
 		case <-ctx.Done():
 			return
+		case job := <-jobs:
+			manual(job)
 		case <-tick.C:
+			check(true)
 		}
 	}
 }
-func (b *Backups) scheduled(ctx context.Context, _ *Service, now time.Time) error {
+func (b *Backups) scheduled(ctx context.Context, now time.Time, prune bool) error {
 	p, err := b.Policy(ctx)
 	if err != nil {
 		return err
@@ -50,7 +92,7 @@ func (b *Backups) scheduled(ctx context.Context, _ *Service, now time.Time) erro
 	if !p.Enabled || !schedule.Next(minute.Add(-time.Minute)).Equal(minute) {
 		// A running backup already prunes on success. Otherwise the next
 		// minute retries retention without queuing behind a long export.
-		if !b.mu.TryLock() {
+		if !prune || !b.mu.TryLock() {
 			return nil
 		}
 		defer b.mu.Unlock()

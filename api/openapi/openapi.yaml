@@ -930,8 +930,12 @@ components:
     Backup:
       additionalProperties: false
       properties:
+        cleanup_warning:
+          type: string
         created_at:
           format: date-time
+          type: string
+        error_code:
           type: string
         error_detail:
           type: string
@@ -943,6 +947,8 @@ components:
         filename:
           type: string
         id:
+          type: string
+        phase:
           type: string
         remote_status:
           type: string
@@ -998,6 +1004,8 @@ components:
     BackupResponse:
       additionalProperties: false
       properties:
+        active_id:
+          type: string
         items:
           items:
             $ref: "#/components/schemas/Backup"
@@ -1014,6 +1022,7 @@ components:
           type: integer
       required:
         - items
+        - active_id
         - pending_restore
         - retention_days
         - total
@@ -13401,7 +13410,7 @@ paths:
         - cookieAuth: []
       summary: List encrypted backups
     post:
-      description: "Minimum role: admin. "
+      description: "Minimum role: admin. Returns 202 after persisting a running record. A replay returns the current record. A competing operation returns 409 backup_busy. Refresh listBackups on the administrator-only backup.updated WebSocket change and on reconnect."
       operationId: createBackup
       parameters:
         - in: header
@@ -13415,13 +13424,19 @@ paths:
           required: true
           schema:
             type: string
+        - description: Reuse for retries by the same administrator while the record exists.
+          in: header
+          name: Idempotency-Key
+          schema:
+            pattern: ^[A-Za-z0-9._-]{1,128}$
+            type: string
       responses:
-        "201":
+        "202":
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Backup"
-          description: Created
+          description: Accepted
         "400":
           content:
             application/json:
@@ -13452,12 +13467,6 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Conflict
-        "429":
-          content:
-            application/json:
-              schema:
-                $ref: "#/components/schemas/ErrorResponse"
-          description: Too Many Requests
         "503":
           content:
             application/json:
@@ -13466,7 +13475,7 @@ paths:
           description: Service Unavailable
       security:
         - cookieAuth: []
-      summary: Create encrypted SQLite snapshot
+      summary: Submit an encrypted backup job
   /api/v1/backups/policy:
     get:
       description: "Minimum role: admin. Backup policy uses a separate revision. Five-field Cron uses UTC. Zero retention days or copies disables that limit. S3 secret is never returned; an empty secret on update preserves the stored value. Downloads contain encrypted bytes only. Pending restore targets cannot be deleted."

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -29,19 +30,27 @@ type SnapshotStore interface {
 	AuditSystem(context.Context, string, string, string) error
 }
 type Backup struct {
-	ID           string     `json:"id"`
-	CreatedAt    time.Time  `json:"created_at"`
-	Size         int64      `json:"size"`
-	Status       string     `json:"status"`
-	Filename     string     `json:"filename"`
-	RemoteStatus string     `json:"remote_status,omitempty"`
-	ErrorDetail  string     `json:"error_detail,omitempty"`
-	Trigger      string     `json:"trigger"`
-	ExpiresAt    *time.Time `json:"expires_at"`
-	Remote       *S3Config  `json:"-"`
+	ID             string     `json:"id"`
+	CreatedAt      time.Time  `json:"created_at"`
+	Size           int64      `json:"size"`
+	Status         string     `json:"status"`
+	Phase          string     `json:"phase,omitempty"`
+	Filename       string     `json:"filename"`
+	RemoteStatus   string     `json:"remote_status,omitempty"`
+	ErrorCode      string     `json:"error_code,omitempty"`
+	ErrorDetail    string     `json:"error_detail,omitempty"`
+	CleanupWarning string     `json:"cleanup_warning,omitempty"`
+	Trigger        string     `json:"trigger"`
+	ExpiresAt      *time.Time `json:"expires_at"`
+	Remote         *S3Config  `json:"-"`
 }
 type Backups struct {
 	mu       sync.Mutex
+	admit    sync.Mutex
+	jobs     chan backupJob
+	stopping <-chan struct{}
+	done     chan struct{}
+	active   atomic.Pointer[string]
 	dir      string
 	store    SnapshotStore
 	validate func(context.Context, string) error
@@ -93,9 +102,12 @@ func NewBackups(path string, store SnapshotStore, validate func(context.Context,
 		switch {
 		case record.RemoteStatus == "uploading":
 			record.RemoteStatus = "unknown"
+			record.Phase = "completed"
+			record.ErrorCode = "service_interrupted"
 			record.ErrorDetail = "上传期间服务重启，请检查 S3 副本"
 		case record.Status == "running":
-			record.Status = "failed"
+			record.Status, record.Phase = "failed", "failed"
+			record.ErrorCode, record.ErrorDetail = backupFailure(context.Canceled, record.Phase)
 		case record.Remote != nil && record.Status == "failed" && record.RemoteStatus == "" && record.Size > 0:
 			// Older records treated an upload failure as a local failure.
 			info, statErr := os.Lstat(filepath.Join(dir, record.ID+".backup"))
@@ -103,7 +115,9 @@ func NewBackups(path string, store SnapshotStore, validate func(context.Context,
 				continue
 			}
 			record.Status = "succeeded"
+			record.Phase = "completed"
 			record.RemoteStatus = "failed"
+			record.ErrorCode = "upload_failed"
 			record.ErrorDetail = "S3 上传未确认"
 		default:
 			continue
@@ -191,11 +205,15 @@ func (b *Backups) readKey() (cipher.AEAD, error) {
 	}
 	return cipher.NewGCM(block)
 }
-func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory bool) (Backup, error) {
+func (b *Backups) snapshot(ctx context.Context, actor string, v *Backup, excludeHistory bool) (int64, error) {
+	id := v.ID
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
 	started := time.Now()
 	dir, e := os.MkdirTemp(b.dir, ".capture-")
 	if e != nil {
-		return Backup{}, e
+		return 0, e
 	}
 	defer os.RemoveAll(dir)
 	raw := filepath.Join(dir, id+".sqlite")
@@ -204,7 +222,7 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 			BackupPacked(context.Context, string, bool) error
 		})
 		if !ok || b.expandV3 == nil {
-			return Backup{}, errors.New("packed snapshot unavailable")
+			return 0, errors.New("packed snapshot unavailable")
 		}
 		e = store.BackupPacked(ctx, raw, excludeHistory)
 	} else if excludeHistory {
@@ -212,18 +230,18 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 			BackupWithoutHistory(context.Context, string) error
 		})
 		if !ok {
-			return Backup{}, fmt.Errorf("snapshot history exclusion unavailable")
+			return 0, fmt.Errorf("snapshot history exclusion unavailable")
 		}
 		e = store.BackupWithoutHistory(ctx, raw)
 	} else {
 		e = b.store.Backup(ctx, raw)
 	}
 	if e != nil {
-		return Backup{}, e
+		return 0, e
 	}
 	info, e := os.Stat(raw)
 	if e != nil {
-		return Backup{}, e
+		return 0, e
 	}
 	limit := int64(maxSnapshot)
 	if b.writeV3 {
@@ -231,19 +249,25 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 	}
 	plainBytes := info.Size()
 	if plainBytes > limit {
-		return Backup{}, fmt.Errorf("snapshot exceeds size limit: %d > %d", plainBytes, limit)
+		return 0, fmt.Errorf("%w: %d > %d", ErrSnapshotTooLarge, plainBytes, limit)
 	}
 	if plainBytes*10 >= limit*8 {
-		slog.Warn("backup nearing plaintext limit", "v3", b.writeV3, "bytes", plainBytes, "limit", limit)
+		slog.Warn("backup nearing plaintext limit", "backup", id, "v3", b.writeV3, "bytes", plainBytes, "limit", limit)
 	}
 	if !b.writeV3 {
-		if e = b.validate(ctx, raw); e != nil {
-			return Backup{}, e
+		if e = b.progress(v, "verifying"); e != nil {
+			return 0, e
 		}
+		if e = b.validate(ctx, raw); e != nil {
+			return 0, e
+		}
+	}
+	if e = b.progress(v, "encrypting"); e != nil {
+		return 0, e
 	}
 	aead, e := b.key()
 	if e != nil {
-		return Backup{}, e
+		return 0, e
 	}
 	path := filepath.Join(b.dir, id+".backup")
 	var verify func(string) error
@@ -251,6 +275,9 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 		// Exercise the real restore reader before the first visible link, record
 		// success or upload. Reuse the private directory, not the live Store.
 		verify = func(tmp string) error {
+			if err := b.progress(v, "verifying"); err != nil {
+				return err
+			}
 			if err := os.Remove(raw); err != nil {
 				return err
 			}
@@ -262,7 +289,7 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 			if err != nil {
 				return err
 			}
-			slog.Info("verified V3 snapshot", "packed_bytes", plainBytes, "expanded_bytes", expanded.Size(),
+			slog.Info("verified V3 snapshot", "backup", id, "packed_bytes", plainBytes, "expanded_bytes", expanded.Size(),
 				"exclude_monitoring", excludeHistory, "elapsed_ms", time.Since(started).Milliseconds())
 			return ctx.Err()
 		}
@@ -279,18 +306,17 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 		return encryptBackup(ctx, w, in, aead, id)
 	}
 	if e = writePrivateChecked(path, write, verify); e != nil {
-		return Backup{}, e
+		return 0, e
 	}
 	info, e = os.Stat(path)
 	if e != nil {
-		return Backup{}, e
+		return 0, e
 	}
 	if e = b.store.AuditSystem(ctx, actor, "backup.create", id); e != nil {
 		os.Remove(path)
-		return Backup{}, e
+		return 0, e
 	}
-	t, _ := time.Parse("20060102T150405Z", id[:16])
-	return Backup{ID: id, CreatedAt: t, Size: info.Size()}, nil
+	return info.Size(), nil
 }
 func writePrivate(path string, data []byte) error {
 	return writePrivateFile(path, func(w io.Writer) error { _, err := w.Write(data); return err })
@@ -430,7 +456,11 @@ func (b *Backups) PrepareRestore(ctx context.Context, actor, id string) error {
 		return e
 	}
 	data, _ := json.Marshal(id)
-	return writePrivate(filepath.Join(b.dir, "restore.json"), data)
+	if err := writePrivate(filepath.Join(b.dir, "restore.json"), data); err != nil {
+		return err
+	}
+	b.notify()
+	return nil
 }
 func (b *Backups) CancelRestore(ctx context.Context, actor string) error {
 	if !b.mu.TryLock() {
@@ -446,6 +476,9 @@ func (b *Backups) CancelRestore(ctx context.Context, actor string) error {
 	e := os.Remove(filepath.Join(b.dir, "restore.json"))
 	if errors.Is(e, os.ErrNotExist) {
 		return nil
+	}
+	if e == nil {
+		b.notify()
 	}
 	return e
 }

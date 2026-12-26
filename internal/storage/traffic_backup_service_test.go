@@ -107,7 +107,7 @@ func TestMemberTrafficBackupService(t *testing.T) {
 		t.Fatal(err)
 	}
 	failed, err := bad.Create(ctx, "admin")
-	if err == nil || failed.Status != "failed" {
+	if err == nil || failed.Status != "failed" || failed.Phase != "failed" || failed.ErrorCode != "verification_failed" {
 		t.Fatal("bad restore verifier accepted", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, failed.ID+".backup")); !errors.Is(err, os.ErrNotExist) {

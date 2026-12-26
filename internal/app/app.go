@@ -115,8 +115,7 @@ func Run(cfg config.Config) error {
 	go func() { defer close(publicDone); store.RunRelayPublicProbes(background, publicChecker) }()
 	deliveryDone := make(chan struct{})
 	go func() { defer close(deliveryDone); store.RunAlertDelivery(background) }()
-	backupDone := make(chan struct{})
-	go func() { defer close(backupDone); backups.RunSchedule(background, settings.New(store)) }()
+	backupDone := backups.Start(background)
 	defer func() {
 		finish()
 		<-certificateDone

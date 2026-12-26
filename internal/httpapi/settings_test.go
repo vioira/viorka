@@ -33,6 +33,8 @@ func enableSettingsWithExpansion(t *testing.T, f *fixture, expand func(context.C
 	if e != nil {
 		t.Fatal(e)
 	}
+	done := backups.Start(t.Context())
+	t.Cleanup(func() { <-done })
 	f.server.Config.Handler = NewRouter(Dependencies{Auth: f.users, Agents: f.agents, Nodes: f.store, History: f.store, Gateway: f.gate, Origin: f.server.URL, Shutdown: context.Background(), Settings: settings.New(f.store), Backups: backups})
 }
 func decodeResponse[T any](t *testing.T, res *http.Response, want int) T {
@@ -234,7 +236,7 @@ func TestInvitationAcceptanceAndAdminProtection(t *testing.T) {
 func TestBackupCreationAndRestorePlanning(t *testing.T) {
 	f := setup(t, "admin")
 	enableSettings(t, f)
-	backup := decodeResponse[settings.Backup](t, f.request("POST", "/api/v1/backups", nil, true), 201)
+	backup := createAndWaitForBackup(t, f)
 	list := decodeResponse[BackupResponse](t, f.request("GET", "/api/v1/backups", nil, true), 200)
 	if len(list.Items) != 1 || list.Items[0].ID != backup.ID {
 		t.Fatal(list)

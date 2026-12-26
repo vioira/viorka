@@ -5,9 +5,12 @@ import {
   saveAgentHeaderPolicy,
 } from './agent-user-agent';
 import { onApiDenied, onApiWrite } from './client';
+import { parseResourceChange } from './realtime';
 import {
   changePassword,
+  createBackup,
   downloadBackup,
+  listBackups,
   restoreBackup,
   saveSettings,
   saveTurnstileSettings,
@@ -102,6 +105,38 @@ it('submits passwords only in the authenticated body and accepts 204', async () 
     new_password: 'new-password',
   });
 });
+it('submits a bodyless backup with a stable retry key and reads status on invalidation', async () => {
+  const requests: Request[] = [];
+  const accepted = { id: 'job', status: 'running', phase: 'exporting' };
+  vi.stubGlobal('fetch', async (r: Request) => {
+    requests.push(r.clone());
+    if (r.method === 'POST') return Response.json(accepted, { status: 202 });
+    return Response.json({ items: [accepted], active_id: 'job', total: 1 });
+  });
+  await expect(createBackup(session, 'retry-1')).resolves.toEqual(accepted);
+  await expect(createBackup(session, 'retry-1')).resolves.toEqual(accepted);
+  for (const r of requests) {
+    expect(r.url).toBe('http://localhost/api/v1/backups');
+    expect(r.headers.get('Idempotency-Key')).toBe('retry-1');
+    expect(r.headers.get('X-CSRF-Token')).toBe(session.csrf_token);
+    expect(r.body).toBeNull();
+  }
+  expect(parseResourceChange({ kind: 'backup.updated' }).kind).toBe('backup.updated');
+  await expect(listBackups()).resolves.toMatchObject({ active_id: 'job', items: [accepted] });
+  expect(requests).toHaveLength(3);
+  expect(requests[2].method).toBe('GET');
+});
+
+it('preserves the distinct backup_busy conflict for concurrent submissions', async () => {
+  vi.stubGlobal('fetch', async () =>
+    Response.json({ code: 'backup_busy', message: '备份进行中' }, { status: 409 }),
+  );
+  await expect(createBackup(session, 'second')).rejects.toMatchObject({
+    status: 409,
+    code: 'backup_busy',
+  });
+});
+
 it('reports a scheduled restore as pending restart', async () => {
   vi.stubGlobal('fetch', async () =>
     Response.json({ state: 'pending_restart', id: 'snapshot' }, { status: 202 }),

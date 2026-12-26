@@ -9,7 +9,6 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -44,7 +43,7 @@ func encryptBackup(ctx context.Context, dst io.Writer, src io.Reader, aead ciphe
 		}
 		total += n
 		if total > maxSnapshot {
-			return fmt.Errorf("snapshot exceeds size limit")
+			return ErrSnapshotTooLarge
 		}
 		compressed.Reset()
 		if n > 0 {

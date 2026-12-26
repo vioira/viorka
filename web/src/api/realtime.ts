@@ -49,6 +49,7 @@ export function parseResourceChange(raw: unknown): ResourceChange {
     ![
       'alert.delivery',
       'agent.rollout',
+      'backup.updated',
       'certificate.updated',
       'certificate.scan.completed',
       'certificate.scanner.updated',

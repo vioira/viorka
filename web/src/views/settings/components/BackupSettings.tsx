@@ -2,6 +2,7 @@ import { Archive, ArchiveRestore, Ban } from 'lucide-react';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
+import { ApiError } from '@/api/client';
 import {
   type BackupList,
   cancelRestore,
@@ -18,11 +19,13 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EmptyStates from '@/components/empty-states';
 import Pagination from '@/components/pagination';
 import { RefreshButton } from '@/components/refresh-button';
+import { useServerEvent } from '@/hooks/realtime';
 import { useLocalPage } from '@/hooks/use-local-page';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import { formatBytes } from '@/utils/byte-units';
 import BackupPolicyForm from './BackupPolicyForm';
 import BackupRecords from './BackupRecords';
+import { backupResult } from './backup-status';
 import SettingsSection from './SettingsSection';
 export default function BackupSettings() {
   const dialogFormId = useId();
@@ -33,6 +36,10 @@ export default function BackupSettings() {
   const [error, setError] = useToastFeedback('error');
   const [, setNotice] = useToastFeedback('success');
   const [pending, setPending] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const requestKey = useRef('');
+  const submittedID = useRef('');
+  const backupBusy = submitting || !!data?.active_id;
   const paging = useLocalPage(50);
   const { page, pageSize } = paging;
   const request = useRef<AbortController | null>(null);
@@ -48,23 +55,76 @@ export default function BackupSettings() {
     setRefreshing(true);
     try {
       const result = await listBackups(controller.signal, page, pageSize);
-      if (!controller.signal.aborted) setData(result);
+      if (controller.signal.aborted) return;
+      setData(result);
+      if (submittedID.current && result.active_id !== submittedID.current) {
+        const item = result.items.find((row) => row.id === submittedID.current);
+        const feedback = item && backupResult(item);
+        if (feedback) {
+          submittedID.current = '';
+          toast({ id: 'backup-create', ...feedback });
+        }
+      }
     } catch (e) {
       if (!controller.signal.aborted)
         setError(e instanceof Error ? e.message : '无法加载备份，请重试。');
     } finally {
       if (!controller.signal.aborted) setRefreshing(false);
     }
-  }, [setError, page, pageSize]);
+  }, [setError, page, pageSize, toast]);
+  useServerEvent(
+    (event) => {
+      if (
+        admin &&
+        (event.type === 'ready' ||
+          (event.type === 'change' && event.change.kind === 'backup.updated'))
+      ) {
+        void reload();
+      }
+    },
+    admin ? [{ kind: 'backup.updated', all: true }] : [],
+  );
   useEffect(() => {
     if (!admin) return;
     void reload();
-    return () => request.current?.abort();
+    return () => {
+      request.current?.abort();
+      request.current = null;
+    };
   }, [admin, reload]);
-  async function run<T>(
-    action: () => Promise<T>,
+
+  async function submit() {
+    if (busy.current || backupBusy || !data) return;
+    busy.current = true;
+    setSubmitting(true);
+    setError('');
+    try {
+      requestKey.current ||= crypto.randomUUID();
+      const record = await createBackup(session, requestKey.current);
+      requestKey.current = '';
+      submittedID.current = record.id;
+      toast({ id: 'backup-create', type: 'info', title: '备份任务已提交' });
+      if (!request.current) return;
+      if (record.status === 'running' || record.remote_status === 'uploading') {
+        setData((previous) => previous && { ...previous, active_id: record.id });
+      }
+      if (page !== 1) paging.onPageChange(1);
+      else void reload();
+    } catch (e) {
+      // A lost response can hide a committed submission. Reuse its key on retry.
+      if (e instanceof ApiError && e.status && e.status < 500) requestKey.current = '';
+      setError(e instanceof Error ? e.message : '无法提交备份，请重试。');
+      if (request.current) void reload();
+    } finally {
+      busy.current = false;
+      setSubmitting(false);
+    }
+  }
+
+  async function run(
+    action: () => Promise<unknown>,
     message: string,
-    options: { warning?: (result: T) => string | undefined; refresh?: boolean } = {},
+    options: { refresh?: boolean } = {},
   ) {
     if (busy.current) return false;
     busy.current = true;
@@ -72,16 +132,8 @@ export default function BackupSettings() {
     setError('');
     setNotice('');
     try {
-      const result = await action();
-      const detail = options.warning?.(result);
-      if (detail)
-        toast({
-          id: 'backup-create-partial',
-          type: 'warning',
-          title: message,
-          description: detail,
-        });
-      else setNotice(message);
+      await action();
+      setNotice(message);
       setPassword('');
       setOpen(false);
       if (options.refresh !== false) await reload();
@@ -98,7 +150,7 @@ export default function BackupSettings() {
 
   return (
     <div className="min-w-0 space-y-4">
-      <BackupPolicyForm />
+      <BackupPolicyForm backupBusy={backupBusy} />
       <SettingsSection
         title="备份与恢复"
         description="保存面板配置与账户信息的加密快照。恢复计划将在下次重启 Panel 时执行。"
@@ -112,16 +164,12 @@ export default function BackupSettings() {
           />
           <Button
             variant="secondary"
-            disabled={!admin || pending}
-            loading={pending}
-            onClick={() =>
-              run(() => createBackup(session), '本地备份已保存', {
-                warning: (snapshot) => snapshot.error_detail,
-              })
-            }
+            disabled={!admin || !data || pending || backupBusy}
+            loading={submitting}
+            onClick={submit}
           >
             <Archive size={16} aria-hidden="true" />
-            立即备份
+            {data?.active_id ? '备份进行中' : '立即备份'}
           </Button>
           <Dialog
             open={open}
@@ -135,7 +183,16 @@ export default function BackupSettings() {
             }}
           >
             <DialogTrigger asChild>
-              <Button variant="secondary" disabled={!admin || pending || !data?.items.length}>
+              <Button
+                variant="secondary"
+                disabled={
+                  !admin ||
+                  pending ||
+                  backupBusy ||
+                  !!data?.pending_restore ||
+                  !data?.items.some((item) => item.status === 'succeeded')
+                }
+              >
                 <ArchiveRestore size={16} aria-hidden="true" />
                 从备份恢复
               </Button>
@@ -153,7 +210,15 @@ export default function BackupSettings() {
                   <Button
                     type="submit"
                     variant="danger"
-                    disabled={!selected || pending}
+                    disabled={
+                      !selected ||
+                      pending ||
+                      backupBusy ||
+                      !!data?.pending_restore ||
+                      !data?.items.some(
+                        (item) => item.id === selected && item.status === 'succeeded',
+                      )
+                    }
                     loading={pending}
                     form={dialogFormId}
                   >
@@ -221,7 +286,7 @@ export default function BackupSettings() {
             <p role="status">有一个恢复计划等待重启。重启前可取消。</p>
             <Button
               variant="secondary"
-              disabled={pending}
+              disabled={pending || backupBusy}
               onClick={() => run(() => cancelRestore(session), '恢复计划已取消。')}
             >
               <Ban size={16} aria-hidden="true" />
@@ -233,7 +298,7 @@ export default function BackupSettings() {
       {admin && (
         <BackupRecords
           data={data}
-          pending={pending}
+          pending={pending || submitting}
           loading={refreshing || (!data && !error)}
           onDownload={async (id) => {
             await run(() => downloadBackup(id), '已请求下载，请在浏览器中查看进度。', {
@@ -248,7 +313,7 @@ export default function BackupSettings() {
           label="备份记录分页"
           {...paging}
           total={data.total}
-          busy={pending || refreshing}
+          busy={pending || submitting || refreshing}
           maxPageSize={100}
         />
       )}

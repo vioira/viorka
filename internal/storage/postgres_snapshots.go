@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -135,15 +136,27 @@ func (s *Store) exportLogical(ctx context.Context, path string, excludeHistory, 
 				continue
 			}
 		}
+		started := time.Now()
+		var rows int64
 		if table == "member_traffic_hourly" {
 			if packed {
-				err = packTraffic(ctx, source, dest)
+				err = packTraffic(ctx, source, dest, &rows)
 			} else {
-				err = copyStandardHours(ctx, source, dest)
+				err = copyStandardHours(ctx, source, dest, &rows)
 			}
 		} else {
-			err = copySnapshotTable(ctx, source, dest, table)
+			err = copySnapshotTable(ctx, source, dest, table, &rows)
 		}
+		// Names come from the built-in snapshot schema. Never log query text,
+		// row contents, connection strings or underlying driver errors.
+		elapsed := time.Since(started)
+		level := slog.LevelDebug
+		if err != nil {
+			level = slog.LevelWarn
+		} else if elapsed >= time.Second {
+			level = slog.LevelInfo
+		}
+		slog.Log(ctx, level, "backup table export", "table", table, "rows_read", rows, "elapsed_ms", elapsed.Milliseconds(), "failed", err != nil)
 		if err != nil {
 			return fmt.Errorf("snapshot table %s: %w", table, err)
 		}
@@ -185,7 +198,7 @@ func snapshotTables(ctx context.Context, tx *sql.Tx) ([]string, error) {
 	return tables, rows.Err()
 }
 
-func copySnapshotTable(ctx context.Context, source, dest *sql.Tx, table string) error {
+func copySnapshotTable(ctx context.Context, source, dest *sql.Tx, table string, read *int64) error {
 	rows, err := source.QueryContext(ctx, `SELECT * FROM `+quoteIdentifier(table))
 	if err != nil {
 		return err
@@ -222,6 +235,7 @@ func copySnapshotTable(ctx context.Context, source, dest *sql.Tx, table string) 
 		if err = rows.Scan(pointers...); err != nil {
 			return err
 		}
+		*read++
 		for _, value := range values {
 			if b, ok := value.([]byte); ok {
 				value = string(b)

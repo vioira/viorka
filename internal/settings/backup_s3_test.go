@@ -192,11 +192,11 @@ func TestBackupPruneBoundsSlowRemoteDeletions(t *testing.T) {
 			t.Fatal("lost local copies after remote timeout", len(copies), err)
 		}
 		v, err := b.Create(t.Context(), "admin")
-		if err != nil || v.Status != "succeeded" || v.RemoteStatus != "succeeded" || !strings.Contains(v.ErrorDetail, "旧备份清理未完成") {
-			t.Fatal("manual result should distinguish successful creation from failed retention", v.Status, v.RemoteStatus, v.ErrorDetail, err)
+		if err != nil || v.Status != "succeeded" || v.RemoteStatus != "succeeded" || !strings.Contains(v.CleanupWarning, "旧备份清理未完成") {
+			t.Fatal("manual result should distinguish successful creation from failed retention", v.Status, v.RemoteStatus, v.CleanupWarning, err)
 		}
-		if saved, err := b.readRecord(v.ID); err != nil || saved.ErrorDetail != "" {
-			t.Fatal("cleanup error leaked into the new backup record", err)
+		if saved, err := b.readRecord(v.ID); err != nil || saved.ErrorDetail != "" || saved.CleanupWarning != v.CleanupWarning {
+			t.Fatal("cleanup warning must be available independently on refresh", err)
 		}
 		if v, err = b.Create(t.Context(), ""); err == nil || v.Status != "succeeded" {
 			t.Fatal("scheduler must still report retention errors", v.Status, err)

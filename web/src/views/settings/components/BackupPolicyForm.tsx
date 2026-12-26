@@ -11,7 +11,7 @@ import { RefreshButton } from '@/components/refresh-button';
 import { useToastFeedback } from '@/hooks/use-toast-feedback';
 import SettingsSection from './SettingsSection';
 
-export default function BackupPolicyForm() {
+export default function BackupPolicyForm({ backupBusy }: { backupBusy: boolean }) {
   const session = useOutletContext<Session>();
   const admin = session.user.role === 'admin';
   const [policy, setPolicy] = useState<BackupPolicy | null>(null);
@@ -42,7 +42,7 @@ export default function BackupPolicyForm() {
     }
   }
   async function save() {
-    if (!policy || busy.current) return;
+    if (!policy || busy.current || backupBusy) return;
     busy.current = true;
     setPending(true);
     try {
@@ -208,7 +208,11 @@ export default function BackupPolicyForm() {
             disabled={!admin || pending}
             onClick={reload}
           />
-          <Button type="submit" disabled={!policy || !admin || pending} loading={pending}>
+          <Button
+            type="submit"
+            disabled={!policy || !admin || pending || backupBusy}
+            loading={pending}
+          >
             <Save size={16} aria-hidden="true" />
             保存备份配置
           </Button>

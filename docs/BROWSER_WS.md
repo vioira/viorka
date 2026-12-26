@@ -83,4 +83,6 @@
 
 管理员可通过 `getAgentRollout`、`startAgentRollout`、`controlAgentRollout` 查询、创建和控制分批升级。订阅 `{"kind":"agent.rollout","all":true}` 后，计划和恢复观测变化触发重新读取，任务阶段由相应的 `tasks` 订阅提供。
 
+管理员在备份页通过 `changes` 订阅 `{"kind":"backup.updated","all":true}`。启用实时更新后，首次安装订阅、重新启用和备份记录变化会触发 `change` 事件，数据仅含 `{"kind":"backup.updated"}`。控制台收到事件或重连 `ready` 后，用 `GET /api/v1/backups` 重新读取当前页，保留未保存的配置。手动备份仍通过 REST 提交，`202` 表示已受理。关闭实时更新后使用手动刷新，不轮询。
+
 订阅 `{"kind":"agent_update_result","all":true}` 后，控制台收到 Agent 更新终态对应的 `tasks` 变更帧，含已提交的任务结果。重连及刷新时可用 `getAgentUpdate` 读取该节点最近一次更新记录。

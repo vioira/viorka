@@ -456,7 +456,11 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "updateMemberAllocation":
 		errors = append(errors, 404, 409)
 		op.Description += "Updates a member’s dual quotas and exclusive relay assignments atomically. Relay and subscription usage have separate byte limits and UTC monthly reset days. A zero limit is unlimited. Expiry dates are inclusive."
-	case "inviteUser", "removeUser", "changeUserRole", "createBackup", "restoreBackup", "cancelRestore":
+	case "createBackup":
+		errors = append(errors, 400, 404, 409, 503)
+		op.Parameters = append(op.Parameters, &huma.Param{Name: "Idempotency-Key", In: "header", Description: "Reuse for retries by the same administrator while the record exists.", Schema: &huma.Schema{Type: "string", Pattern: "^[A-Za-z0-9._-]{1,128}$"}})
+		op.Description += "Returns 202 after persisting a running record. A replay returns the current record. A competing operation returns 409 backup_busy. Refresh listBackups on the administrator-only backup.updated WebSocket change and on reconnect."
+	case "inviteUser", "removeUser", "changeUserRole", "restoreBackup", "cancelRestore":
 		errors = append(errors, 400, 404, 409, 429)
 	case "changePassword":
 		errors = append(errors, 400, 409, 429)
@@ -684,7 +688,7 @@ func operationSummary(id string) string {
 		"getBackupPolicy": "Get backup schedule and storage policy", "saveBackupPolicy": "Save backup schedule and storage policy", "deleteBackup": "Delete managed backup copies", "downloadBackup": "Download encrypted backup",
 		"accessOptions": "Get first-visit verification options", "verifyAccess": "Verify first visit", "getTurnstileSettings": "Get Turnstile settings", "saveTurnstileSettings": "Save Turnstile settings",
 		"getSettings": "Get panel settings", "saveSettings": "Save panel settings and immediately apply the public Origin", "changePassword": "Change own password", "logoutAll": "Revoke all own sessions", "listUsers": "List users and active invitations",
-		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMemberPortal": "Read the member portal by subscription token", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Create encrypted SQLite snapshot", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
+		"updateMemberAllocation": "Update a member’s dual quotas and exclusive relay assignments", "getMemberPortal": "Read the member portal by subscription token", "inviteUser": "Create one-time invitation (24 hours)", "acceptInvitation": "Accept an invitation", "removeUser": "Disable user or revoke invitation", "changeUserRole": "Change user role and revoke sessions", "listBackups": "List encrypted backups", "createBackup": "Submit an encrypted backup job", "restoreBackup": "Validate and schedule restore on restart", "cancelRestore": "Cancel pending restore", "listNotifications": "List latest offline notifications",
 		"getCleanupPolicy": "Read history cleanup policy and execution status", "saveCleanupPolicy": "Save history cleanup policy", "previewCleanupPolicy": "Preview history cleanup without deleting records",
 		"listAuditLogs": "List audit logs (admin only)", "health": "Process liveness", "ready": "SQLite readiness", "version": "Product version",
 		"loginOptions": "Get login options", "login": "Log in", "session": "Get current session", "logout": "Log out",
