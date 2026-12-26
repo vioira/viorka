@@ -22,7 +22,8 @@
     opacity var(--duration-fast) var(--ease-standard),
     box-shadow var(--duration-fast) var(--ease-standard);
 }
-.button:disabled {
+/* A pending action may also be disabled. Keep its progress indicator legible. */
+.button:disabled:not([aria-busy="true"]) {
   cursor: not-allowed;
   opacity: 0.42;
   box-shadow: none;
@@ -83,18 +84,15 @@
   background: var(--surface);
   border-color: var(--border);
 }
-/* A disabled outlined button keeps its shape and fades only its label, so it still reads as a button that is off, not as plain text. */
-.secondary:disabled,
-.danger:disabled {
-  opacity: 0.42;
-  color: var(--foreground);
-  background: var(--button-secondary-background, var(--surface-muted));
-  border-color: var(--border);
+.secondary[aria-busy="true"],
+.danger[aria-busy="true"] {
+  border-color: var(--text-muted);
 }
-.danger:disabled {
+.danger:disabled:not([aria-busy="true"]) {
+  background: var(--button-secondary-background, var(--surface-muted));
   color: color-mix(in oklab, var(--danger) 55%, var(--surface-muted));
 }
-.ghost:disabled {
+.ghost:disabled:not([aria-busy="true"]) {
   opacity: 1;
   color: var(--text-muted);
 }
@@ -142,27 +140,22 @@
 }
 .spinner {
   position: absolute;
-  inset: 0;
-  margin: auto;
-  width: var(--space-4);
-  height: var(--space-4);
-  flex: none;
+  width: min(100%, var(--space-4));
+  aspect-ratio: 1;
   border: 1.5px solid currentColor;
   border-right-color: transparent;
   border-radius: 50%;
+  animation: spin 0.7s linear infinite;
 }
-/* Keep the label in flow and accessible while the centered spinner covers it. */
+/* Keep the label in flow and accessible. Cover the leading icon, or center on text-only buttons. */
 .loadingLabel:not(:has(.labelPhase > svg)) .labelContent {
   opacity: 0;
 }
-.loadingLabel:has(.labelPhase > svg) > .spinner {
-  display: none;
-}
-.loadingLabel .spinner {
-  animation: spin 0.7s linear infinite;
-}
 .loadingLabel .labelPhase > svg:first-of-type {
-  animation: spin 0.7s linear infinite;
+  visibility: hidden;
+}
+.loadingLabel:has(.labelPhase > svg) > .spinner {
+  inset-inline-start: 0;
 }
 @keyframes spin {
   to {
@@ -176,9 +169,7 @@
   .labelSlot {
     transition: opacity var(--duration-instant) linear;
   }
-  .spinner,
-  .loadingLabel .labelPhase > svg:first-of-type {
-    animation-duration: 0.01ms;
-    animation-iteration-count: 1;
+  .spinner {
+    animation: none;
   }
 }

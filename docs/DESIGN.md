@@ -202,7 +202,7 @@ Viorka 保留现有四套调色板的品牌质感，但严格限定适用位置�
 
 **需知晓的 Viorka 本地定制点**（升级或替换 Arc 组件时不可丢失）：
 - `toolbar-icon-button`：统一顶栏 `40×40` 图标按钮（`rounded-[12px]`，`--button-secondary-background`），供 `AppearanceSwitch`、`NotificationCenter`、`ThemeSwitch` 复用。
-- `button`：绑定 `--button-primary-*` 与 `--button-secondary-*`；含图标按钮进入 `loading` 态时直接旋转首个 SVG 图标而非叠加居中 spinner。
+- `button`：绑定 `--button-primary-*` 与 `--button-secondary-*`。进入 `loading` 态时，加载圈在原位替换前置图标，保留文字和按钮宽度。纯文字按钮居中显示加载圈。开启减少动态效果时，加载圈保持静止。
 - `command-palette`：改造为支持受控异步搜索（`query` / `onQueryChange` / `skipFilter` / `loading` / `headerExtra` / `statusBar` / `footer` / `renderEmpty` / `onInputKeyDown` / `resetKey`）、中英文子串匹配高亮、中文输入法组合保护、分类范围 `Tab` 切换与 Viorka 四套调色板语义令牌。
 - `dialog`：扩展 `footer?: ReactNode` 固定底栏槽位（自动负责右对齐、12px 间距与窄屏换行），新增 `bare?: boolean` 无框内容模式与 `placement?: "center" | "top"` 顶部锚定布局（供搜索控制台防高度抖动），遮罩绑定 `--dialog-overlay`。
 - `drawer`：扩展 `titleDetail?: string` 副标题与 `footer`，遮罩绑定 `--dialog-overlay`。
