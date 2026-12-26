@@ -92,6 +92,7 @@ func subscriptionConnection(e subscriptionEngine, c proxy.Connection) (subscript
 	if err != nil {
 		return subscription.ServiceView{}, subscription.ClientNode{}, err
 	}
+	node.HoppingPorts, node.HopInterval = c.HoppingPorts, c.HopInterval
 	node.ServiceRef = subscription.ServiceRef{NodeID: e.NodeID, EngineID: e.ID, ServiceID: c.ServiceID}
 	node.Name, node.Engine, node.EngineVersion = c.Name, e.Name, e.Version
 	view := subscription.ServiceView{EntryType: "direct", ServiceRef: node.ServiceRef, NodeName: e.NodeName, Engine: e.Name, Protocol: node.Protocol, ServiceName: c.Name, Status: "available", PublicHost: node.Host, PublicPort: node.Port}

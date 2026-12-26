@@ -157,6 +157,17 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 				}
 			}
 			ep.node.Name = selected.Name
+			if selected.HoppingPorts != "" {
+				ports, err := localHoppingPorts(ctx, tx, e.NodeID, *selected)
+				if err != nil && !errors.Is(err, proxy.ErrHoppingMapping) {
+					return nil, err
+				}
+				if err != nil || ports != wire.HoppingPorts {
+					v.Reason = "service_config_mismatch"
+					return ep, nil
+				}
+				ep.node.HoppingPorts, ep.node.HopInterval = selected.HoppingPorts, selected.HopInterval
+			}
 			ep.node.Host, ep.node.Port, ep.node.ServerName = v.PublicHost, v.PublicPort, wire.ServerName
 			ep.listen = proxy.Endpoint{Host: wire.ListenHost, Port: int(wire.ListenPort)}
 			ep.revision = engine.ObservedRevision

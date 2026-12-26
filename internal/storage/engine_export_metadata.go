@@ -172,6 +172,9 @@ func (s *Store) updatePublicSnapshot(ctx context.Context, tx *sql.Tx, t engineTa
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE engine_targets SET public_snapshot=?,export_metadata=?,updated_by=? WHERE engine_id=? AND revision=?`, string(raw), metadata, actor, t.ID, t.Revision)
+	if err == nil && t.Command.UsesHopping() {
+		err = refreshEngineReservations(ctx, tx, t.ID, t.Node)
+	}
 	return err
 }
 

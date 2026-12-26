@@ -24,6 +24,8 @@ export interface EngineService {
   server_name: string;
   public_host: string;
   public_port: number;
+  hopping_ports?: string;
+  hop_interval?: number;
 }
 export const outboundIPModeLabels = {
   dual_stack: 'IPv4 + IPv6',
@@ -70,6 +72,7 @@ export interface EngineRecord {
   ss_inbound_capable?: boolean;
   ss_outbound_capable?: boolean;
   hysteria2_capable?: boolean;
+  hopping_capable?: boolean;
   tuic_capable?: boolean;
   certificate_capable?: boolean;
   reenrollment_check?: '' | 'pending' | 'unsupported' | 'failed' | 'mismatch';
@@ -126,6 +129,7 @@ export interface Connection {
   service_id: string;
   name: string;
   url: string;
+  hopping_url?: string;
   revision: number;
   runtime_status: string;
   external_connectivity: string;

@@ -244,6 +244,7 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 				if service.ID == draft.Services[i].ID {
 					draft.Services[i].PublicHost = service.PublicHost
 					draft.Services[i].PublicPort = service.PublicPort
+					draft.Services[i].HoppingPorts, draft.Services[i].HopInterval = service.HoppingPorts, service.HopInterval
 				}
 			}
 		}
@@ -321,7 +322,21 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 			return nil, err
 		}
 		delete(set.omitted, service.ID)
-		connections = append(connections, EngineConnection{Listen: proxy.Endpoint{Host: service.ListenHost, Port: service.ListenPort}, ServiceID: service.ID, Name: service.Name, URL: u.String(), Revision: revision, RuntimeStatus: e.Status, ExternalConnectivity: "unverified"})
+		var hoppingURL string
+		if service.HoppingPorts != "" {
+			ports, err := localHoppingPorts(ctx, tx, e.NodeID, service)
+			if err != nil && !errors.Is(err, proxy.ErrHoppingMapping) {
+				return nil, err
+			}
+			if err != nil || ports != wire.HoppingPorts {
+				omit("service_config_mismatch")
+				continue
+			}
+			link := u
+			link.Host = net.JoinHostPort(service.PublicHost, service.HoppingPorts)
+			hoppingURL = link.String()
+		}
+		connections = append(connections, EngineConnection{HoppingURL: hoppingURL, HoppingPorts: service.HoppingPorts, HopInterval: service.HopInterval, Listen: proxy.Endpoint{Host: service.ListenHost, Port: service.ListenPort}, ServiceID: service.ID, Name: service.Name, URL: u.String(), Revision: revision, RuntimeStatus: e.Status, ExternalConnectivity: "unverified"})
 	}
 	set.connections = connections
 	return finish("", nil)

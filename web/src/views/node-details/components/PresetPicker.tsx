@@ -26,6 +26,7 @@ export type InboundCapabilities = Pick<
   | 'singbox_users_capable'
   | 'singbox_metering'
   | 'hysteria2_capable'
+  | 'hopping_capable'
   | 'tuic_capable'
   | 'ss_inbound_capable'
   | 'certificate_capable'

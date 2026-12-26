@@ -64,6 +64,9 @@ func (s *Store) PortAllocations(ctx context.Context, actor, node string, offset,
 		query += ` AND state!='inactive' AND NOT EXISTS(SELECT 1 FROM port_allocations other WHERE other.node_id!=a.node_id AND other.state!='inactive' AND other.transport=a.transport AND lower(other.public_host)=lower(a.public_host) AND other.public_port=a.public_port)
        AND NOT EXISTS(SELECT 1 FROM engine_port_reservations r WHERE r.node_id=a.node_id AND r.network=a.transport AND r.listen_port=a.private_port
        AND (r.listen_host=a.private_host OR r.listen_host='::' OR (r.listen_host='0.0.0.0' AND a.private_host NOT LIKE '%:%')))
+       AND NOT EXISTS(SELECT 1 FROM engine_hopping_reservations h JOIN engines e ON e.id=h.engine_id WHERE a.transport='udp' AND
+       ((e.node_id=a.node_id AND a.private_port BETWEEN h.local_start AND h.local_end AND (h.listen_host=a.private_host OR h.listen_host='::' OR (h.listen_host='0.0.0.0' AND a.private_host NOT LIKE '%:%')))
+       OR (h.public_host=lower(a.public_host) AND a.public_port BETWEEN h.public_start AND h.public_end)))
        AND NOT EXISTS(SELECT 1 FROM relay_public_bindings b WHERE b.host=lower(a.public_host) AND b.port=a.public_port AND b.transport=a.transport)`
 	}
 	if err := tx.QueryRowContext(ctx, "SELECT count(*)"+query, node).Scan(&page.Total); err != nil {
@@ -183,7 +186,15 @@ func (s *Store) SavePortAllocations(ctx context.Context, actor, node, id string,
 	if duplicate {
 		return nil, proxy.ErrRelayMapping
 	}
+	if changeBinding && id != "" && old.State != "inactive" {
+		if err = protectHoppingAllocation(ctx, tx, node, old.PortMapping, 1); err != nil {
+			return nil, err
+		}
+	}
 	if changeBinding && m.State != "inactive" {
+		if err = protectHoppingAllocation(ctx, tx, node, m, input.Count); err != nil {
+			return nil, err
+		}
 		if err = checkAllocationBindings(ctx, tx, node, m, input.Count); err != nil {
 			return nil, err
 		}
@@ -228,6 +239,11 @@ func (s *Store) DeletePortAllocation(ctx context.Context, actor, node, id string
 	}
 	if err = s.lockPublicEndpoints(ctx, tx, []proxy.Service{{PublicHost: old.PublicHost, PublicPort: old.PublicPort}}); err != nil {
 		return err
+	}
+	if old.State != "inactive" {
+		if err = protectHoppingAllocation(ctx, tx, node, old.PortMapping, 1); err != nil {
+			return err
+		}
 	}
 	if _, err = tx.ExecContext(ctx, `DELETE FROM port_allocations WHERE node_id=? AND id=?`, node, id); err != nil {
 		return err

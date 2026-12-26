@@ -48,6 +48,20 @@ Viorka 订阅系统将用户明确选中的已发布托管服务（及已验证�
 
 删除节点后，面板自动从所有个人订阅中移除该节点的服务和中转入口，保留订阅链接、其他服务的相对顺序和计量起点。升级时会自动清理旧版本中已删除节点留下的关联。节点仍在时，单独删除的服务保留失效记录，管理员可移除或重新选择。
 
+### Hysteria2 直连端口跳跃
+
+直连只使用确认生效的公网端口。端口跳跃沿用当前凭据，Realm 中转只导出该线路的固定入口。
+
+| 客户端或格式 | 导出方式 |
+| --- | --- |
+| Mihomo、Stash | `ports`、`hop-interval`，同时保留主端口 |
+| sing-box | `server_ports` 使用 `起始:结束`，`hop_interval` 带秒单位，省略 `server_port` |
+| Loon | `server-ports`、`hop-interval` |
+| Surge | `port-hopping` 使用分号分隔，`port-hopping-interval` 使用秒数 |
+| 通用 Base64、跳跃链接和二维码 | Hysteria2 多端口 URI，使用客户端默认跳跃间隔 |
+| Shadowrocket | 使用主端口的单端口 URI |
+| Quantumult X | 跳过 Hysteria2 |
+
 ## 令牌、权限与访问记录
 
 - **公开入口**。客户端用 `GET /api/v1/subscription-links/{token}` 拉取配置，可带 `?format=<上表格式标识>`。浏览器打开无查询参数的同一链接时跳转至 `/member#token=…`。门户经 `GET /api/v1/subscription-links/{token}/portal` 读取数据。下载、门户与单链导出按来源 IP 和有效令牌哈希分别限流，有效请求共用每分钟 600 次的全局额度，无须会话 Cookie，响应头为 `Cache-Control: private, no-store`、`Referrer-Policy: no-referrer`、`X-Content-Type-Options: nosniff`。

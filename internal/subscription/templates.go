@@ -136,7 +136,7 @@ func renderTemplateBody(client ExportClient, body string, port int, nodes []Clie
 		}
 		vars["proxies"] = strings.Join(entries, ",\n")
 	case Shadowrocket, Generic:
-		vars["proxies"] = strings.TrimSuffix(string(renderShareLinks(nodes, names)), "\n")
+		vars["proxies"] = strings.TrimSuffix(string(renderShareLinks(format, nodes, names)), "\n")
 	case QuantumultX, Surge:
 		vars["proxies"] = strings.TrimSuffix(string(renderProxyList(format, nodes, names)), "\n")
 	case Loon:

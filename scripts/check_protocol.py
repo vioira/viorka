@@ -54,6 +54,9 @@ for proto in ('hysteria2', 'tuic'):
                 short_ids=[], password='fixture', certificate_id='cert_edge', certificate_source='panel',
                 certificate_version=1, certificate_sha256='a' * 64)
     service_schema.validate(quic)
+    assert service_schema.is_valid(dict(quic, hopping_ports='20000-30000,40000')) == (proto == 'hysteria2')
+    for ports in ('', '0', '100:', '100,,101', '1-10;drop', '1-2,' * 16 + '3'):
+        assert not service_schema.is_valid(dict(quic, hopping_ports=ports))
     for field in ('certificate_id', 'certificate_source', 'certificate_version', 'certificate_sha256'):
         assert not service_schema.is_valid({k: v for k, v in quic.items() if k != field})
     assert not service_schema.is_valid(dict(quic, certificate_source='local'))

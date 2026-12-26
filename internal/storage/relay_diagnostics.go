@@ -310,6 +310,7 @@ func (read *relayReader) resolve(ctx context.Context, d *relayDiagnostic, forExp
 		return r, nil, nil
 	}
 	node.Relay = true
+	node.HoppingPorts, node.HopInterval = "", 0
 	node.ServiceRef = subscription.ServiceRef{NodeID: r.EntryNode, EngineID: pub.EngineID, ServiceID: id}
 	node.Host, node.Port, node.Name = pub.Public.Host, pub.Public.Port, pub.Name
 	return r, &node, nil

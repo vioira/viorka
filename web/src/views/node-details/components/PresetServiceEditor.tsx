@@ -17,6 +17,8 @@ import { Tooltip } from '@/components/arc/tooltip/tooltip';
 import RealityTargetFields from '@/components/proxy/RealityTargetFields';
 import { serviceNameIssue, suggestedServiceName } from '@/components/proxy/service-names';
 import CertificateSelector, { useServiceCertificate } from './CertificateSelector';
+import HoppingFields from './HoppingFields';
+import { hoppingIssue } from './hopping';
 import PortPicker from './PortPicker';
 import PresetPicker, { type InboundCapabilities, presetIssue } from './PresetPicker';
 import { useServiceEditorChanges } from './ServiceEditor';
@@ -94,6 +96,8 @@ export function referenceService(
   return {
     ...service,
     preset_id: preset.id,
+    hopping_ports: preset.config.protocol === 'hysteria2' ? service.hopping_ports : undefined,
+    hop_interval: preset.config.protocol === 'hysteria2' ? service.hop_interval : undefined,
     shared_users: sharedPresetSupported(engine, preset.config) ? service.shared_users : undefined,
     protocol: preset.config.protocol === 'vless' ? undefined : preset.config.protocol,
     certificate_source: quic ? 'panel' : undefined,
@@ -166,7 +170,7 @@ export default function PresetServiceEditor({
       ? listenPort
       : 0
     : value.public_port;
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
   const quic = isQuicProtocol(preset?.config.protocol);
   const plainProxy = isPlainProxy(preset?.config.protocol);
   const certificateCapable = Boolean(capabilities.certificate_capable);
@@ -295,6 +299,17 @@ export default function PresetServiceEditor({
               });
               return;
             }
+            const issue = hoppingIssue(value, capabilities.hopping_capable);
+            if (issue) {
+              toast({
+                id: 'engine-service-validation',
+                type: 'error',
+                title: '请检查端口跳跃配置',
+                description: issue,
+              });
+              return;
+            }
+            dismiss('engine-service-validation');
             onSave({
               ...value,
               shared_users: sharedUsers || undefined,
@@ -569,6 +584,14 @@ export default function PresetServiceEditor({
                 />
               </div>
             </div>
+            {preset?.config.protocol === 'hysteria2' && (
+              <HoppingFields
+                value={value}
+                onChange={setValue}
+                capable={capabilities.hopping_capable}
+                nat={showPortPool}
+              />
+            )}
           </fieldset>
         </form>
       </DialogContent>

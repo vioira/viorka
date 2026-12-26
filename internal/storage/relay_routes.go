@@ -10,7 +10,6 @@ import (
 	"errors"
 	"net/netip"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -261,7 +260,8 @@ func (s *Store) lockPublicEndpoints(ctx context.Context, tx *sql.Tx, services []
 	keys := make([]string, 0, len(services))
 	for _, service := range services {
 		if service.PublicHost != "" && service.PublicPort > 0 {
-			keys = append(keys, canonicalRelayHost(service.PublicHost)+"/"+strconv.Itoa(service.PublicPort))
+			// Serialize by host so overlapping ranges and single ports take the same lock.
+			keys = append(keys, canonicalRelayHost(service.PublicHost))
 		}
 	}
 	slices.Sort(keys)
@@ -328,6 +328,11 @@ func checkUDPPublicEndpoint(ctx context.Context, tx *sql.Tx, engine string, svc 
 }
 
 func relayMapping(ctx context.Context, tx *sql.Tx, id, node string, path relayPath) error {
+	if path.Transport() == "udp" {
+		if err := checkReservedHopping(ctx, tx, node, "", path.rule(id), nil, nil); err != nil {
+			return err
+		}
+	}
 	// A provider mapping names a concrete private interface; a wildcard bind on
 	// that node can serve it. Compare address families as well as ports.
 	rows, err := tx.QueryContext(ctx, `SELECT node_id,private_host,private_port FROM port_allocations

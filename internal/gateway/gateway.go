@@ -775,6 +775,11 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 					return
 				}
 				for _, b := range backups {
+					// Endpoint backups replace a whole engine's previous snapshot.
+					// Do not erase a valid range if a later session lacks support.
+					if !slices.Contains(h.Capabilities, v1.Hysteria2HoppingCapability) && slices.ContainsFunc(b.Endpoints, func(ep *v1.EnginePublicEndpoint) bool { return ep.HoppingPorts != "" }) {
+						continue
+					}
 					if err := send(v1.Message("engine.endpoints", node, auth.Random(), b)); err != nil {
 						return
 					}

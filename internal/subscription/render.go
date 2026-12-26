@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode"
 
+	v1 "github.com/vioira/viorka/protocol/v1"
 	"gopkg.in/yaml.v3"
 )
 
@@ -72,7 +73,7 @@ func renderConfig(client ExportClient, port int, nodes []ClientNode) ([]byte, st
 		b, err := renderSingBox(nodes, names)
 		return b, "application/json; charset=utf-8", err
 	case Shadowrocket, Generic:
-		return renderShareLinks(nodes, names), "text/plain; charset=utf-8", nil
+		return renderShareLinks(format, nodes, names), "text/plain; charset=utf-8", nil
 	case Surge, QuantumultX:
 		return renderProxyList(format, nodes, names), "text/plain; charset=utf-8", nil
 	case Loon:
@@ -159,6 +160,9 @@ func clashProxies(format string, nodes []ClientNode, names []string) []map[strin
 			p["username"] = n.Username
 		case "hysteria2":
 			p["sni"] = n.ServerName
+			if n.HoppingPorts != "" {
+				p["ports"], p["hop-interval"] = n.HoppingPorts, n.HopInterval
+			}
 			if format == Stash {
 				p["auth"] = n.Password
 				delete(p, "password")
@@ -203,6 +207,15 @@ func renderClashYAML(format string, port int, nodes []ClientNode, names []string
 	return []byte(b.String()), nil
 }
 
+func clientRanges(ports string) []string {
+	spans, _ := v1.ParseHoppingPorts(ports)
+	ranges := make([]string, len(spans))
+	for i, r := range spans {
+		ranges[i] = fmt.Sprintf("%d:%d", r.Start, r.End)
+	}
+	return ranges
+}
+
 func singBoxProxies(nodes []ClientNode, names []string) []map[string]any {
 	entries := make([]map[string]any, 0, len(nodes))
 	for i, n := range nodes {
@@ -223,6 +236,10 @@ func singBoxProxies(nodes []ClientNode, names []string) []map[string]any {
 		case "tuic", "hysteria2":
 			p["password"] = n.Password
 			p["tls"] = map[string]any{"enabled": true, "server_name": n.ServerName, "alpn": []string{"h3"}}
+			if n.HoppingPorts != "" {
+				delete(p, "server_port")
+				p["server_ports"], p["hop_interval"] = clientRanges(n.HoppingPorts), strconv.Itoa(n.HopInterval)+"s"
+			}
 			if n.Protocol == "tuic" {
 				p["uuid"] = n.UUID
 			}
@@ -263,7 +280,11 @@ func renderLoon(nodes []ClientNode, names []string) []byte {
 		case "http", "socks5":
 			fmt.Fprintf(&b, "%s = %s,%s,%d,%s,%s\n", names[i], n.Protocol, n.Host, n.Port, strconv.Quote(n.Username), strconv.Quote(n.Password))
 		case "hysteria2":
-			fmt.Fprintf(&b, "%s = Hysteria2,%s,%d,%s,sni=%s,alpn=h3\n", names[i], n.Host, n.Port, strconv.Quote(n.Password), n.ServerName)
+			fmt.Fprintf(&b, "%s = Hysteria2,%s,%d,%s,sni=%s,alpn=h3", names[i], n.Host, n.Port, strconv.Quote(n.Password), n.ServerName)
+			if n.HoppingPorts != "" {
+				fmt.Fprintf(&b, ",server-ports=%q,hop-interval=%d", strings.Join(clientRanges(n.HoppingPorts), ","), n.HopInterval)
+			}
+			b.WriteByte('\n')
 		case "vless":
 			fmt.Fprintf(&b, "%s = VLESS,%s,%d,%s,transport=tcp,flow=xtls-rprx-vision,public-key=%s,short-id=%s,over-tls=true,sni=%s,tls-profile=chrome,udp=false\n", names[i], n.Host, n.Port, strconv.Quote(n.UUID), strconv.Quote(n.PublicKey), n.ShortID, n.ServerName)
 		}

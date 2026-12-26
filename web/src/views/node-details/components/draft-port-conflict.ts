@@ -1,5 +1,6 @@
 import type { EngineService } from '@/api/engines';
 import { isQuicProtocol } from '@/api/protocol-presets';
+import { portSetsOverlap } from './hopping';
 
 function canonicalHost(host: string) {
   if (host.includes(':')) {
@@ -11,7 +12,7 @@ function canonicalHost(host: string) {
   }
   return host.toLowerCase();
 }
-export function draftPortConflict(service: EngineService, items: EngineService[]) {
+export function draftPortConflict(service: EngineService, items: EngineService[], nat = false) {
   const udp = (s: EngineService) => s.protocol === 'udp' || isQuicProtocol(s.protocol);
   const listener = canonicalHost(service.listen_host);
   return items.find((other) => {
@@ -25,11 +26,23 @@ export function draftPortConflict(service: EngineService, items: EngineService[]
         !prior.includes(':') &&
         (listener === '0.0.0.0' || prior === '0.0.0.0'));
     return (
-      (service.listen_port === other.listen_port && conflict) ||
+      // Only the Panel can resolve translated ports from the NAT pool.
+      (conflict &&
+        portSetsOverlap(
+          service.listen_port,
+          nat ? undefined : service.hopping_ports,
+          other.listen_port,
+          nat ? undefined : other.hopping_ports,
+        )) ||
       (udp(service) &&
         !!service.public_host &&
         service.public_port > 0 &&
-        service.public_port === other.public_port &&
+        portSetsOverlap(
+          service.public_port,
+          service.hopping_ports,
+          other.public_port,
+          other.hopping_ports,
+        ) &&
         canonicalHost(service.public_host) === canonicalHost(other.public_host))
     );
   });

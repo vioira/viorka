@@ -30,6 +30,8 @@ const serviceFields: [keyof EngineService, string][] = [
   ['server_name', '服务器名称'],
   ['public_host', '公网地址'],
   ['public_port', '公网端口'],
+  ['hopping_ports', '跳跃端口范围'],
+  ['hop_interval', '跳跃间隔（秒）'],
 ];
 const ruleFields: [keyof RouteRule, string][] = [
   ['name', '名称'],

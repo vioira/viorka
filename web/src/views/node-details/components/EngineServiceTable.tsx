@@ -103,6 +103,11 @@ export default function EngineServiceTable({
           {service.public_host && service.public_port ? (
             <span className="font-mono text-(length:--text-xs) tabular-nums">
               {endpoint(service.public_host, service.public_port)}
+              {service.hopping_ports && (
+                <span className="block text-text-secondary">
+                  跳跃 {service.hopping_ports}，每 {service.hop_interval} 秒
+                </span>
+              )}
             </span>
           ) : (
             <span className="text-(length:--text-xs) text-text-secondary">未登记</span>

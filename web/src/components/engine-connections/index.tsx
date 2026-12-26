@@ -8,6 +8,7 @@ import { Button } from '@/components/arc/button/button';
 import { CopyButton } from '@/components/arc/copy-button/copy-button';
 import { Dialog, DialogContent } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
+import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import EmptyStates from '@/components/empty-states';
 import QRCode from '@/components/lazy-qr-code';
 import {
@@ -42,6 +43,7 @@ function ConnectionDetails({
   actions?: ReactNode;
 }) {
   const [selectedEntry, setSelectedEntry] = useState<'direct' | string>('direct');
+  const [preferHopping, setPreferHopping] = useState(true);
   const [showQr, setShowQr] = useState(defaultShowQr);
   const headingId = useId();
   const qrId = useId();
@@ -50,7 +52,8 @@ function ConnectionDetails({
     () => classifyRelayOptions(relays, engineId, connection.service_id),
     [relays, engineId, connection.service_id],
   );
-  const directEndpoint = useMemo(() => extractConnectionEndpoint(connection.url), [connection.url]);
+  const directUrl = (preferHopping && connection.hopping_url) || connection.url;
+  const directEndpoint = useMemo(() => extractConnectionEndpoint(directUrl), [directUrl]);
 
   const activeRelayOption = useMemo(
     () =>
@@ -60,8 +63,10 @@ function ConnectionDetails({
     [relayOptions, selectedEntry],
   );
 
+  const canHop = !activeRelayOption && Boolean(connection.hopping_url);
+  const hopping = canHop && preferHopping;
   const activeUrl = useMemo(() => {
-    if (!activeRelayOption?.endpoint) return connection.url;
+    if (!activeRelayOption?.endpoint) return directUrl;
     const path =
       activeRelayOption.route.serving_path ??
       activeRelayOption.route.published ??
@@ -71,7 +76,7 @@ function ConnectionDetails({
       activeRelayOption.endpoint,
       relayFragmentName(activeRelayOption.route, path.name),
     );
-  }, [activeRelayOption, connection.url]);
+  }, [activeRelayOption, connection.url, directUrl]);
 
   const activeLabel = activeRelayOption
     ? activeRelayOption.route.draft.name
@@ -225,12 +230,25 @@ function ConnectionDetails({
       )}
 
       <div className="space-y-2">
+        {canHop && (
+          <SegmentedControl
+            label="直连方式"
+            value={hopping ? 'hopping' : 'fixed'}
+            onValueChange={(mode) => setPreferHopping(mode === 'hopping')}
+            options={[
+              { value: 'hopping', label: '端口跳跃' },
+              { value: 'fixed', label: '单端口' },
+            ]}
+          />
+        )}
         <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
           <Input
             label={
               activeRelayOption
                 ? `中转连接链接（${activeRelayOption.route.draft.name}）`
-                : '直连连接链接'
+                : hopping
+                  ? '端口跳跃链接'
+                  : '直连链接'
             }
             value={activeUrl}
             readOnly
@@ -238,10 +256,17 @@ function ConnectionDetails({
             className="font-mono text-(length:--text-xs)"
             onFocus={(event) => event.currentTarget.select()}
           />
-          <CopyButton value={activeUrl} label="复制链接" />
+          <CopyButton
+            value={activeUrl}
+            label={hopping ? '复制跳跃链接' : canHop ? '复制单端口链接' : '复制链接'}
+          />
         </div>
         <p role="status" className="text-(length:--text-xs) text-text-secondary">
-          {activeRelayOption ? activeRelayOption.caveat : '直连使用节点入口，外部连通尚未验证。'}
+          {activeRelayOption
+            ? activeRelayOption.caveat
+            : hopping
+              ? '跳跃链接使用客户端默认间隔。若无法导入，请切换到单端口。'
+              : '直连使用节点入口，外部连通尚未验证。'}
         </p>
       </div>
 
@@ -276,7 +301,9 @@ function ConnectionDetails({
             <figcaption className="text-center text-(length:--text-xs) text-text-secondary wrap-anywhere">
               {activeRelayOption
                 ? `使用客户端扫码导入中转入口（${endpointText(activeRelayOption.endpoint)}）`
-                : `使用客户端扫码导入直连入口${directEndpoint ? `（${directEndpoint}）` : ''}`}
+                : hopping
+                  ? '使用支持端口跳跃的客户端扫码导入'
+                  : `使用客户端扫码导入直连入口${directEndpoint ? `（${directEndpoint}）` : ''}`}
             </figcaption>
           </figure>
         )}

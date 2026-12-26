@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { EngineService } from '@/api/engines';
 import type { ProtocolPreset } from '@/api/protocol-presets';
+import { hoppingIssue, parseHoppingPorts } from './hopping';
 import { presetIssue } from './PresetPicker';
 import { referenceService, sharedEntryNotice, sharedPresetSupported } from './PresetServiceEditor';
 
@@ -260,3 +261,53 @@ it.each(['socks5', 'http'] as const)(
     });
   },
 );
+
+describe('Hysteria2 端口跳跃', () => {
+  const hy2 = {
+    ...service,
+    protocol: 'hysteria2' as const,
+    listen_host: '0.0.0.0',
+    hopping_ports: '20000-30000,40000',
+    hop_interval: 30,
+  };
+
+  it('只在 Hysteria2 配置间保留服务自己的范围和间隔', () => {
+    const ref = { ...preset, config: { ...preset.config, protocol: 'hysteria2' as const } };
+    expect(referenceService(hy2, ref, 'node')).toMatchObject({
+      hopping_ports: hy2.hopping_ports,
+      hop_interval: 30,
+    });
+    expect(referenceService(hy2, preset, 'node')).toMatchObject({
+      hopping_ports: undefined,
+      hop_interval: undefined,
+    });
+    expect(referenceService(service, ref, 'node').hopping_ports).toBeUndefined();
+  });
+
+  it('检查能力、公网地址、区间和间隔的上下限', () => {
+    expect(hoppingIssue(service, false)).toBeUndefined();
+    expect(hoppingIssue(hy2)).toContain('Agent');
+    expect(hoppingIssue({ ...hy2, public_host: '' }, true)).toContain('公网');
+    for (const seconds of [0, 4, 5.5, 86401]) {
+      expect(hoppingIssue({ ...hy2, hop_interval: seconds }, true)).toContain('间隔');
+    }
+    for (const seconds of [5, 30, 86400]) {
+      expect(hoppingIssue({ ...hy2, hop_interval: seconds }, true)).toBeUndefined();
+    }
+    expect(parseHoppingPorts(hy2.hopping_ports)?.count).toBe(10002);
+    expect(parseHoppingPorts('1-65535')?.ranges).toHaveLength(1);
+    for (const raw of [
+      '',
+      '1',
+      '0,1',
+      '01,2',
+      '2-1',
+      '3-4,4',
+      '5,6,',
+      '9-65536',
+      Array.from({ length: 17 }, (_, i) => i + 1).join(','),
+    ]) {
+      expect(hoppingIssue({ ...hy2, hopping_ports: raw }, true)).toContain('端口');
+    }
+  });
+});

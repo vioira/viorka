@@ -22,7 +22,7 @@ type engineSessionCapabilities struct {
 	singboxAdmission                    bool
 	musl, downloadProxy, outboundIPMode bool
 
-	ssOutbound, relayProbe, ssInbound, hysteria2, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
+	ssOutbound, relayProbe, ssInbound, hysteria2, hopping, tuic, socks5, http, certificates, realmUDP, sharedUsers, singboxUsers, relayAdmission bool
 }
 
 func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabilities []string, certificates bool) (*v1.TaskDispatch, error) {
@@ -46,6 +46,7 @@ func (s *Store) ClaimEngineCapabilities(ctx context.Context, node string, capabi
 		realmUDP:         slices.Contains(capabilities, v1.RealmUDPCapability),
 		relayProbe:       slices.Contains(capabilities, v1.RelayProbeCapability),
 		ssInbound:        slices.Contains(capabilities, v1.ShadowsocksInboundCapability),
+		hopping:          slices.Contains(capabilities, v1.Hysteria2HoppingCapability),
 		hysteria2:        slices.Contains(capabilities, v1.Hysteria2Capability),
 		tuic:             slices.Contains(capabilities, v1.TUICCapability),
 		socks5:           slices.Contains(capabilities, v1.SOCKS5InboundCapability),
@@ -190,6 +191,8 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  AND (o.requires_ss_outbound=0 OR (n.ss_outbound_capable=1 AND ?=1))
  AND (o.requires_ss_inbound=0 OR (n.ss_inbound_capable=1 AND ?=1))
  AND (o.requires_hysteria2=0 OR (n.hysteria2_capable=1 AND ?=1))
+ AND ((n.hopping_capable=1 AND ?=1) OR (o.requires_hopping=0 AND (o.operation NOT IN ('engine.start','engine.upgrade','engine.apply','engine.uninstall') OR
+    NOT EXISTS (SELECT 1 FROM engine_hopping_reservations h WHERE h.engine_id=o.engine_id))))
  AND (o.requires_tuic=0 OR (n.tuic_capable=1 AND ?=1))
  AND (o.requires_socks5=0 OR (n.socks5_capable=1 AND ?=1))
  AND (o.requires_realm_udp=0 OR (n.realm_udp_capable=1 AND ?=1))
@@ -198,7 +201,7 @@ func (s *Store) claimEngine(ctx context.Context, node string, caps engineSession
  AND o.active=1 AND NOT EXISTS(SELECT 1 FROM tasks busy WHERE busy.node_id=t.node_id
    AND busy.state IN ('dispatched','accepted','running') AND (busy.lease_until>? OR busy.task_type='agent.update'))
  AND t.state IN ('queued','dispatched','accepted') AND (t.lease_until IS NULL OR t.lease_until<=?)
- AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.outboundIPMode, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted, &nodeProxyCapable, &nodeOutboundIPMode)
+ AND t.deadline_at>? AND t.attempt<t.max_attempts AND (t.created_at,t.id)>(?,?) ORDER BY t.created_at,t.id LIMIT 1`, node, caps.engineProfile, caps.engineProfile, caps.musl, caps.sharedUsers, caps.singboxUsers, caps.relayAdmission, caps.certificates, caps.outboundIPMode, caps.ssOutbound, caps.ssInbound, caps.hysteria2, caps.hopping, caps.tuic, caps.socks5, caps.realmUDP, caps.http, caps.relayProbe, now(), now(), now(), cursorTime, cursorID).Scan(&d.TaskID, &d.Operation, &d.IdempotencyKey, &attempt, &deadline, &created, &d.ResourceID, &encrypted, &nodeProxyCapable, &nodeOutboundIPMode)
 		if err != nil {
 			break
 		}

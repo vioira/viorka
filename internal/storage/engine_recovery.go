@@ -137,6 +137,7 @@ func (s *Store) restoreManagedEngines(ctx context.Context, tx *sql.Tx, node, act
 				for _, ep := range item.EndpointBackup.Endpoints {
 					if ep.ServiceID == service.ID {
 						service.PublicHost, service.PublicPort = ep.Host, int(ep.Port)
+						service.HoppingPorts, service.HopInterval = ep.HoppingPorts, int(ep.HopInterval)
 						break
 					}
 				}

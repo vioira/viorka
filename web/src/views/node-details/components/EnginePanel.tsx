@@ -191,13 +191,13 @@ export default function EnginePanel({
   }
 
   function updateService(service: EngineService) {
-    const conflict = draftPortConflict(service, draft.services);
+    const conflict = draftPortConflict(service, draft.services, showPortPool);
     if (conflict) {
       toast({
         id: 'engine-port-conflict',
         type: 'error',
         title: '端口已被草稿占用',
-        description: `请检查服务「${conflict.name}」的监听与公网端口。`,
+        description: `请检查服务「${conflict.name}」的监听端口、公网端口和跳跃范围。`,
       });
       return;
     }
@@ -673,6 +673,7 @@ export default function EnginePanel({
           nodeId={engine.node_id}
           showPortPool={showPortPool}
           certificateCapable={Boolean(engine.certificate_capable)}
+          hoppingCapable={engine.hopping_capable}
           editing={editingService}
           service={selected}
           engine={engine.name}

@@ -121,6 +121,9 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 		for _, old := range oldTarget.Draft.Services {
 			if old.ID == service.ID {
 				v.PublicHost, v.PublicPort = old.PublicHost, old.PublicPort
+				if service.HoppingPorts != "" {
+					v.HoppingPorts, v.HopInterval = old.HoppingPorts, old.HopInterval
+				}
 				// The recovered command contains the effective listener switch.
 				// Retain the published intent only for a matching masked listener.
 				if savedMasks[service.ID] && !service.Enabled && old.Protocol == v.Protocol && old.ListenHost == v.ListenHost && old.ListenPort == v.ListenPort {
@@ -222,6 +225,9 @@ func (s *Store) adoptRecoveryTx(ctx context.Context, tx *sql.Tx, actor, node, id
 		if _, err = tx.ExecContext(ctx, `INSERT INTO engine_port_reservations(node_id,engine_id,service_id,listen_host,listen_port,network) VALUES(?,?,?,?,?,?) ON CONFLICT DO NOTHING`, node, id, service.ID, service.ListenHost, service.ListenPort, v1.InboundNetwork(service.Protocol)); err != nil {
 			return err
 		}
+	}
+	if err = reserveHopping(ctx, tx, node, id, e.Draft.Services); err != nil {
+		return err
 	}
 	rawCredentials, err := json.Marshal(credentials)
 	if err != nil {
@@ -507,6 +513,15 @@ func (s *Store) ConfirmSubscriptionEndpoint(ctx context.Context, actor, engine, 
 		return subscription.ErrConflict
 	}
 	if changed {
+		if err = s.lockPublicEndpoints(ctx, tx, target.Draft.Services); err != nil {
+			return err
+		}
+		if err = checkTargetPorts(ctx, tx, target); err != nil {
+			return err
+		}
+		if err = protectRelayPublicEndpoints(ctx, tx, target.ID, target.Draft); err != nil {
+			return err
+		}
 		if err = s.updatePublicSnapshot(ctx, tx, target, actor); err != nil {
 			return err
 		}

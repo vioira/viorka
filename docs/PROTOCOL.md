@@ -126,6 +126,12 @@ Panel 通过 [engine.service_meter](../api/agent/v1/examples/engine.service_mete
 
 每个会话同时处理一个请求，每分钟最多派发 30 次。Agent 读取超时 2 秒，Panel 单节点最多等待 4 秒，单次编辑最多并发读取 4 个节点，总采样超时 5 秒。采样时间允许相对请求和接收时刻各 2 秒偏差，提交前还须在本账期、距当前不超过 8 秒。即时采样不派发引擎任务，也不重置计数器。
 
+### Hysteria2 跳跃能力
+
+在 Hysteria2 和面板证书能力之上，`engine.inbound.hysteria2.port_hopping.v1` 允许 `engine.apply` 的 Hysteria2 服务带可选的 `hopping_ports`。这里使用节点本地 UDP 范围。启用、替换或移除范围时均核对节点及当前会话能力，缺少能力时不派发。引擎命令不带客户端跳跃间隔。
+
+`engine.endpoints` 的对应公网端点可同时携带公网 `hopping_ports` 和秒数 `hop_interval`，用于恢复。原有 `port` 仍是公网主端口。恢复时校验命令摘要、公网映射和端口冲突，不能从内网端口推断 NAT 的公网范围。
+
 ## 任务派发与协议同步
 
 - 网关在 WSS 主循环每秒按优先级领取任务：**引擎操作优先**（包含延迟撤除、重注册核对、目标调和与单并发引擎任务，45 秒租约），其次领取节点任务（`node.inspect`、`traffic.calibrate`、`agent.update`、`engine.recover`，30 秒租约）。同一节点任意时刻最多执行 1 项活跃任务。

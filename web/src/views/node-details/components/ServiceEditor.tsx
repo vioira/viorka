@@ -6,7 +6,10 @@ import { Button } from '@/components/arc/button/button';
 import { Checkbox } from '@/components/arc/checkbox/checkbox';
 import { Drawer, DrawerContent } from '@/components/arc/drawer/drawer';
 import { Input } from '@/components/arc/input/input';
+import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import CertificateSelector, { useServiceCertificate } from './CertificateSelector';
+import HoppingFields from './HoppingFields';
+import { hoppingIssue } from './hopping';
 import PortPicker from './PortPicker';
 
 type ServiceValidationErrors = Partial<Record<keyof EngineService, string>>;
@@ -75,6 +78,7 @@ export default function ServiceEditor({
   nodeId,
   showPortPool,
   certificateCapable = false,
+  hoppingCapable,
   editing,
   returnFocus,
   onDirtyChange,
@@ -86,6 +90,7 @@ export default function ServiceEditor({
   nodeId: string;
   showPortPool: boolean;
   certificateCapable?: boolean;
+  hoppingCapable?: boolean;
   editing: boolean;
   returnFocus: () => void;
   onDirtyChange: (dirty: boolean) => void;
@@ -93,6 +98,7 @@ export default function ServiceEditor({
   onSave: (service: EngineService) => void;
 }) {
   const formId = useId();
+  const { toast, dismiss } = useToastStack();
   const [value, setValue] = useState(service);
   const [fieldErrors, setFieldErrors] = useState<ServiceValidationErrors>({});
   useServiceEditorChanges(service, value, onDirtyChange);
@@ -194,6 +200,17 @@ export default function ServiceEditor({
               first?.focus();
               return;
             }
+            const issue = hoppingIssue(value, hoppingCapable);
+            if (issue) {
+              toast({
+                id: 'engine-service-validation',
+                type: 'error',
+                title: '请检查端口跳跃配置',
+                description: issue,
+              });
+              return;
+            }
+            dismiss('engine-service-validation');
             onSave({
               ...value,
               ...(quic
@@ -276,9 +293,18 @@ export default function ServiceEditor({
               />
             </div>
           )}
-          <p className="text-(length:--text-xs) text-text-secondary">
-            NAT 节点使用实际的公网映射。
-          </p>
+          {value.protocol === 'hysteria2' ? (
+            <HoppingFields
+              value={value}
+              onChange={setValue}
+              capable={hoppingCapable}
+              nat={showPortPool}
+            />
+          ) : (
+            <p className="text-(length:--text-xs) text-text-secondary">
+              NAT 节点使用实际的公网映射。
+            </p>
+          )}
           <Checkbox
             label={realm ? '启用转发规则' : '启用服务'}
             checked={value.enabled}

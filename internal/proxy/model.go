@@ -20,6 +20,9 @@ func (e EngineProfileMismatch) Error() string {
 }
 
 var (
+	ErrHoppingUnavailable        = errors.New("Hysteria2 port hopping unavailable")
+	ErrHoppingMapping            = errors.New("invalid Hysteria2 port mapping")
+	ErrHoppingInvalid            = errors.New("invalid Hysteria2 port hopping settings")
 	ErrInvalid                   = errors.New("invalid engine configuration")
 	ErrConflict                  = errors.New("engine revision conflict")
 	ErrForbidden                 = errors.New("engine access denied")
@@ -35,6 +38,8 @@ const MaxServices = 32
 // Service is the non-secret, structured input. Node and engine are immutable
 // parents; credentials never travel in ordinary list or draft responses.
 type Service struct {
+	HoppingPorts      string  `json:"hopping_ports,omitempty" maxLength:"191" doc:"Hysteria2 public UDP ports. Up to 16 non-overlapping decimal ports or ranges separated by commas."`
+	HopInterval       int     `json:"hop_interval,omitempty" minimum:"5" maximum:"86400" doc:"Client hopping interval in seconds. Required with hopping_ports."`
 	SharedUsers       bool    `json:"shared_users,omitempty"`
 	CertificateSource string  `json:"certificate_source,omitempty" enum:"panel"`
 	CertificateID     string  `json:"certificate_id,omitempty"`
@@ -92,6 +97,7 @@ type Engine struct {
 	SSInboundCapable        bool                        `json:"ss_inbound_capable"`
 	SSOutboundCapable       bool                        `json:"ss_outbound_capable"`
 	OutboundIPModeCapable   bool                        `json:"outbound_ip_mode_capable"`
+	HoppingCapable          bool                        `json:"hopping_capable"`
 	Hysteria2Capable        bool                        `json:"hysteria2_capable"`
 	TUICCapable             bool                        `json:"tuic_capable"`
 	SOCKS5Capable           bool                        `json:"socks5_capable"`
@@ -263,11 +269,16 @@ func ValidateDraft(engine string, d Draft) error {
 		} else if s.Protocol == "" && (!ValidHost(s.ServerName) || net.ParseIP(s.ServerName) != nil) {
 			return ErrInvalid
 		}
+		if s.HoppingPorts != "" || s.HopInterval != 0 {
+			if _, ok := v1.ParseHoppingPorts(s.HoppingPorts); !ok || s.Protocol != "hysteria2" || s.PublicHost == "" || addr.IsLoopback() || s.HopInterval < 5 || s.HopInterval > 86400 {
+				return ErrHoppingInvalid
+			}
+		}
 		if (s.PublicHost == "") != (s.PublicPort == 0) || s.PublicHost != "" && (!ValidHost(s.PublicHost) || s.PublicPort < 1 || s.PublicPort > 65535) {
 			return ErrInvalid
 		}
 		for _, other := range d.Services[:i] {
-			if v1.InboundNetwork(s.Protocol) == "udp" && v1.InboundNetwork(other.Protocol) == "udp" && s.PublicPort != 0 && s.PublicPort == other.PublicPort && strings.EqualFold(s.PublicHost, other.PublicHost) {
+			if v1.InboundNetwork(s.Protocol) == "udp" && v1.InboundNetwork(other.Protocol) == "udp" && s.PublicPort != 0 && strings.EqualFold(s.PublicHost, other.PublicHost) && v1.PortSetsOverlap(s.PublicPort, s.HoppingPorts, other.PublicPort, other.HoppingPorts) {
 				return ErrConflict
 			}
 			if v1.InboundNetwork(s.Protocol) == v1.InboundNetwork(other.Protocol) && PortsConflict(s.ListenHost, s.ListenPort, other.ListenHost, other.ListenPort) {
@@ -331,6 +342,9 @@ type Grant struct {
 }
 
 type Connection struct {
+	HoppingURL           string   `json:"hopping_url,omitempty"`
+	HoppingPorts         string   `json:"-"`
+	HopInterval          int      `json:"-"`
 	Listen               Endpoint `json:"-"`
 	ServiceID            string   `json:"service_id"`
 	Name                 string   `json:"name"`

@@ -939,6 +939,20 @@ describe('发布差异', () => {
       before: '443',
       after: '无',
     });
+    const hopping = {
+      ...service,
+      protocol: 'hysteria2' as const,
+      hopping_ports: '20000-30000',
+      hop_interval: 30,
+    };
+    const [change] = engineDraftChanges(
+      'sb-jp',
+      { ...published, services: [{ ...hopping, hop_interval: 45 }] },
+      { ...published, services: [hopping] },
+    );
+    expect(change.fields).toEqual([
+      { key: 'hop_interval', label: '跳跃间隔（秒）', before: '30', after: '45' },
+    ]);
     const edited = engineDraftChanges(
       'sb-jp',
       { ...published, services: [{ ...service, public_port: 8443 }] },

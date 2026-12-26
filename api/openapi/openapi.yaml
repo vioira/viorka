@@ -1779,6 +1779,8 @@ components:
       properties:
         external_connectivity:
           type: string
+        hopping_url:
+          type: string
         name:
           type: string
         revision:
@@ -2045,6 +2047,8 @@ components:
           $ref: "#/components/schemas/Draft"
         external_connectivity:
           type: string
+        hopping_capable:
+          type: boolean
         http_capable:
           type: boolean
         hysteria2_capable:
@@ -2158,6 +2162,7 @@ components:
         - ss_inbound_capable
         - ss_outbound_capable
         - outbound_ip_mode_capable
+        - hopping_capable
         - hysteria2_capable
         - tuic_capable
         - socks5_capable
@@ -2538,6 +2543,13 @@ components:
     EnginePublicEndpoint:
       additionalProperties: false
       properties:
+        hop_interval:
+          format: int64
+          maximum: 86400
+          minimum: 5
+          type: integer
+        hopping_ports:
+          type: string
         host:
           type: string
         port:
@@ -2687,6 +2699,8 @@ components:
           type: integer
         enabled:
           type: boolean
+        hopping_ports:
+          type: string
         id:
           type: string
         listen_host:
@@ -8410,6 +8424,16 @@ components:
           type: string
         enabled:
           type: boolean
+        hop_interval:
+          description: Client hopping interval in seconds. Required with hopping_ports.
+          format: int64
+          maximum: 86400
+          minimum: 5
+          type: integer
+        hopping_ports:
+          description: Hysteria2 public UDP ports. Up to 16 non-overlapping decimal ports or ranges separated by commas.
+          maxLength: 191
+          type: string
         id:
           type: string
         listen_host:

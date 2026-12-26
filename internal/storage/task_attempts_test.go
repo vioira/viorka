@@ -13,8 +13,10 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+const dropHoppingSchema = "DROP TABLE engine_hopping_reservations; ALTER TABLE nodes DROP COLUMN hopping_capable; ALTER TABLE engine_targets DROP COLUMN requires_hopping; ALTER TABLE engine_operations DROP COLUMN requires_hopping; "
+
 func dropTaskAttemptSchema(postgres bool) string {
-	const later = "DROP TABLE node_registration_categories; DROP TABLE member_traffic_hourly; DROP TABLE member_traffic_coverage; " +
+	const later = dropHoppingSchema + "DROP TABLE node_registration_categories; DROP TABLE member_traffic_hourly; DROP TABLE member_traffic_coverage; " +
 		"DROP INDEX tasks_visible_created_id; ALTER TABLE tasks DROP COLUMN relay_probe_source; ALTER TABLE status_publication DROP COLUMN daily_traffic_days; DROP TABLE singbox_admission_blocks; DROP TABLE singbox_admission; ALTER TABLE nodes DROP COLUMN singbox_admission_capable; ALTER TABLE singbox_grant_meters DROP COLUMN held_at_retirement;"
 	if postgres {
 		return later + "DROP TRIGGER task_attempt_transition ON tasks; DROP FUNCTION record_task_attempt_transition(); DROP TABLE task_attempt_events;"

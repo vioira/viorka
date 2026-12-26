@@ -316,6 +316,17 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 	if appliedMode != "" && !e.OutboundIPModeCapable && (a.Operation == "engine.start" || a.Operation == "engine.upgrade") {
 		return scheduler.Task{}, proxy.ErrOutboundIPModeUnavailable
 	}
+	// Replacing or removing a published range still requires a runtime that
+	// understands and can clean up its packet forwarding policy.
+	if !e.HoppingCapable && (a.Operation == "engine.apply" || a.Operation == "engine.start" || a.Operation == "engine.upgrade" || a.Operation == "engine.uninstall") {
+		var reserved bool
+		if err = tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM engine_hopping_reservations WHERE engine_id=?)", id).Scan(&reserved); err != nil {
+			return scheduler.Task{}, err
+		}
+		if reserved {
+			return scheduler.Task{}, proxy.ErrHoppingUnavailable
+		}
+	}
 	version, digest, err := s.resolveEngineCommandVersion(e, a, platform)
 	if err != nil {
 		return scheduler.Task{}, err
@@ -496,6 +507,15 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			}
 			credentials[v.ID] = cred
 			service := &v1.EngineService{SharedUsers: v.SharedUsers, CertificateID: v.CertificateID, Protocol: v.Protocol, Method: v.Method, Username: cred.Username, Password: cred.Password, ID: v.ID, Name: v.Name, Enabled: v.Enabled, ListenHost: v.ListenHost, ListenPort: uint64(v.ListenPort), TargetHost: v.TargetHost, TargetPort: uint64(v.TargetPort), ServerName: v.ServerName, Uuid: cred.UUID, PrivateKey: cred.PrivateKey, ShortIds: append([]string{}, cred.ShortIDs...)}
+			if v.HoppingPorts != "" {
+				if !e.HoppingCapable {
+					return scheduler.Task{}, proxy.ErrHoppingUnavailable
+				}
+				service.HoppingPorts, err = localHoppingPorts(ctx, tx, node, v)
+				if err != nil {
+					return scheduler.Task{}, err
+				}
+			}
 			if v.CertificateSource == "panel" {
 				if err = bindPanelCertificate(ctx, tx, e, v, service); err != nil {
 					return scheduler.Task{}, err
@@ -536,6 +556,9 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		// Public endpoints are Panel metadata, absent from the wire command.
 		// Only skip dispatch when the same target is already confirmed healthy.
 		if !a.RestorePrevious && a.RotateServiceID == "" && readErr == nil && previous.Error == "" && previous.Revision <= e.ObservedRevision && canonicalCommand(previous.Command) == canonicalCommand(cmd) {
+			if err = checkHoppingPorts(ctx, tx, node, id, target.Draft.Services, &cmd); err != nil {
+				return scheduler.Task{}, err
+			}
 			if err = checkUDPPublicEndpoints(ctx, tx, id, target.Draft); err != nil {
 				return scheduler.Task{}, err
 			}
@@ -642,7 +665,7 @@ func (s *Store) queueEngineOperation(ctx context.Context, tx *sql.Tx, actor, nod
 			return "", err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_outbound_ip_mode,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), cmd.OutboundIpMode != "", requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
+	if _, err = tx.ExecContext(ctx, `INSERT INTO engine_operations(export_metadata,task_id,engine_id,draft_version,command_encrypted,public_snapshot,credential_encrypted,operation,revision,request_json,requires_outbound_ip_mode,requires_ss_outbound,requires_ss_inbound,requires_hysteria2,requires_hopping,requires_tuic,requires_socks5,requires_http,requires_realm_udp,requires_certificate,requires_shared_users,requires_relay_admission,requires_singbox_users,active) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`, exportMetadata, taskID, id, draft.Version, sealed, string(snapshot), sealedCreds, a.Operation, cmd.Revision, string(requestJSON), cmd.OutboundIpMode != "", requiresShadowsocks(cmd), requiresSSInbound(cmd), requiresInbound(cmd, "hysteria2"), cmd.UsesHopping(), requiresInbound(cmd, "tuic"), requiresInbound(cmd, "socks5"), requiresInbound(cmd, "http"), requiresInbound(cmd, "udp"), cmd.UsesPanelCertificate(), cmd.Name == "xray" && cmd.UsesSharedUsers(), requiresRelayAdmission(cmd), requiresSingbox, active); err != nil {
 		return "", err
 	}
 	if a.RecoveryCheck {

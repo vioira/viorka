@@ -27,3 +27,28 @@ it('rejects duplicate published UDP endpoints even at different listener ports',
   ).toBe(udp);
   expect(draftPortConflict({ ...saved, id: 'other', listen_port: 8443 }, [saved])).toBeUndefined();
 });
+
+it('checks hopping ranges against disabled services, separate UDP listeners and NAT translations', () => {
+  const hy = { ...saved, protocol: 'hysteria2' as const, hopping_ports: '20000-30000,443' };
+  const other = {
+    ...saved,
+    id: 'other',
+    protocol: 'tuic' as const,
+    listen_port: 20000,
+    public_port: 8443,
+    public_host: 'elsewhere.example',
+  };
+  expect(draftPortConflict(other, [hy])).toBe(hy);
+  expect(draftPortConflict(hy, [other])).toBe(other);
+  expect(draftPortConflict(hy, [other], true)).toBeUndefined();
+  const clash = { ...other, public_host: 'EDGE.example', public_port: 30000 };
+  expect(draftPortConflict(hy, [clash], true)).toBe(clash);
+  expect(
+    draftPortConflict(
+      { ...clash, protocol: 'hysteria2', public_port: 8443, hopping_ports: '29999-30001' },
+      [hy],
+      true,
+    ),
+  ).toBe(hy);
+  expect(draftPortConflict({ ...clash, protocol: 'http' }, [hy])).toBeUndefined();
+});

@@ -44,7 +44,7 @@ func (s *Store) EngineEndpointBackups(ctx context.Context, node string) ([]v1.En
 		b := v1.EngineEndpointBackup{EngineID: id, Name: c.Name, CommandSHA256: v1.EndpointCommandDigest(c), Endpoints: []*v1.EnginePublicEndpoint{}}
 		for _, service := range draft.Services {
 			if service.PublicHost != "" && !service.PendingDelete {
-				b.Endpoints = append(b.Endpoints, &v1.EnginePublicEndpoint{ServiceID: service.ID, Host: service.PublicHost, Port: uint64(service.PublicPort)})
+				b.Endpoints = append(b.Endpoints, &v1.EnginePublicEndpoint{HoppingPorts: service.HoppingPorts, HopInterval: uint64(service.HopInterval), ServiceID: service.ID, Host: service.PublicHost, Port: uint64(service.PublicPort)})
 			}
 		}
 		if !b.Matches(id, c) {

@@ -633,6 +633,12 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "engine_recovery_unsupported", "当前 Agent 支持引擎管理，但未提供恢复能力。请更新至支持托管引擎恢复的 Agent，待其重新连接后重试")
 	case errors.Is(err, proxy.ErrConflict):
 		fail(w, 409, "engine_conflict", "草稿、端口或引擎状态冲突，请刷新并检查未完成任务")
+	case errors.Is(err, proxy.ErrHoppingUnavailable):
+		fail(w, 409, "hopping_unavailable", "请升级 Agent，并检查节点 nftables、连接跟踪和网络管理权限。")
+	case errors.Is(err, proxy.ErrHoppingMapping):
+		fail(w, 409, "hopping_mapping", "请检查公网主端口与跳跃范围的 UDP 映射。NAT 节点须在端口池中登记完整、连续且有效的映射，变更前请先撤销占用。")
+	case errors.Is(err, proxy.ErrHoppingInvalid):
+		fail(w, 400, "invalid_hopping", "请填写 Hysteria2 公网入口、至少两个不重复的 UDP 端口和 5 至 86400 秒的跳跃间隔。")
 	case errors.Is(err, proxy.ErrQUICUnavailable):
 		fail(w, 409, "quic_inbound_unavailable", "节点未声明此 UDP 入站能力，请检查 Agent 版本和 UDP 配置后重新连接。")
 	case errors.Is(err, proxy.ErrPlainProxyInboundUnavailable):

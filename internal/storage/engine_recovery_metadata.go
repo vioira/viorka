@@ -91,6 +91,8 @@ func (s *Store) restoreEngineMetadata(ctx context.Context, tx *sql.Tx, id string
 			if service.ID == d.Services[i].ID {
 				d.Services[i].PublicHost = service.PublicHost
 				d.Services[i].PublicPort = service.PublicPort
+				d.Services[i].HoppingPorts = service.HoppingPorts
+				d.Services[i].HopInterval = service.HopInterval
 				break
 			}
 		}
