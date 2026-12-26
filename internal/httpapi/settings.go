@@ -13,8 +13,9 @@ import (
 
 type SettingsRequest settings.Config
 type SettingsResponse struct {
-	Settings     SettingsRequest `json:"settings"`
-	ActiveOrigin string          `json:"active_origin"`
+	Settings               SettingsRequest `json:"settings"`
+	ActiveOrigin           string          `json:"active_origin"`
+	AgentUserAgentRequired bool            `json:"agent_user_agent_required,omitempty"`
 }
 type PasswordRequest struct {
 	CurrentPassword string `json:"current_password"`
@@ -62,8 +63,18 @@ type NotificationsResponse struct {
 	Items []settings.Notification `json:"items"`
 }
 
+func (a *api) writeSettings(w http.ResponseWriter, r *http.Request, v settings.Config, origin string) {
+	p, err := a.Settings.AgentUserAgentPolicy(r.Context())
+	if err != nil {
+		problem(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, SettingsResponse{Settings: SettingsRequest(v), ActiveOrigin: origin, AgentUserAgentRequired: p.Mode == settings.UserAgentEnforce})
+}
+
 func (a *api) registerSettings(routes routeRegistry) {
 	a.registerTurnstileSettings(routes)
+	a.registerAgentUserAgent(routes)
 	a.registerBackupManagement(routes)
 	a.registerAlertSettings(routes)
 	routes.handle("PUT /api/v1/notifications/read", "markNotificationsRead", "viewer", 204, NotificationsReadRequest{}, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
@@ -115,7 +126,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 			problem(w, e)
 			return
 		}
-		writeJSON(w, 200, SettingsResponse{SettingsRequest(v), origin})
+		a.writeSettings(w, r, v, origin)
 	}))
 	routes.handle("PUT /api/v1/settings", "saveSettings", "admin", 200, SettingsRequest{}, SettingsResponse{}, a.user("admin", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		// Older clients omit both limits. Distinguish omission from an
@@ -181,7 +192,7 @@ func (a *api) registerSettings(routes routeRegistry) {
 		if a.Gateway != nil {
 			a.Gateway.NotifyAllSettings()
 		}
-		writeJSON(w, 200, SettingsResponse{SettingsRequest(result), result.PublicOrigin})
+		a.writeSettings(w, r, result, result.PublicOrigin)
 	}))
 	routes.handle("POST /api/v1/auth/password", "changePassword", "viewer", 204, PasswordRequest{}, nil, a.user("viewer", func(w http.ResponseWriter, r *http.Request, s auth.Session) {
 		if !a.allow(w, r) {

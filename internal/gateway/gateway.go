@@ -449,6 +449,12 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 			return
 		}
 	}
+	uaRepo, _ := g.repo.(agentUserAgentRepository)
+	ua := agentUserAgentSession{repo: uaRepo, node: node, headers: r.Header.Values("User-Agent"),
+		supported: slices.Contains(h.Capabilities, v1.PanelUserAgentCapability), checkedAt: time.Now().UTC().Format(time.RFC3339Nano)}
+	if err = ua.push(ctx, g.auth, token, send); err != nil {
+		return
+	}
 	g.completeSingboxMeteringCheck(node, settingsWake)
 	renewalEnabled := g.auth.SupportsSessionRenewal() && slices.Contains(h.Capabilities, v1.SessionRenewalCapability) &&
 		(!slices.Contains(h.Capabilities, v1.TelemetryCapability) || telemetry != nil)
@@ -515,7 +521,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				}
 			}
 		case <-settingsWake:
-			if refreshOrigin() {
+			if refreshOrigin() || ua.push(ctx, g.auth, token, send) != nil {
 				return
 			}
 			if g.shouldReconnectForSingbox(node, settingsWake, &windowProbes) {
@@ -590,6 +596,10 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				}
 			case "node.metrics.demand_result":
 				if telemetry == nil || telemetry.demandResult(e, time.Now()) != nil {
+					return
+				}
+			case v1.PanelUserAgentResultType:
+				if ua.result(ctx, token, e) != nil || ua.push(ctx, g.auth, token, send) != nil {
 					return
 				}
 			case v1.SessionRenewalProofType:
@@ -693,6 +703,9 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 				if err = telemetry.pushDemand(g.demands.State(node), time.Now(), send); err != nil {
 					return
 				}
+			}
+			if ua.pending != "" && time.Since(ua.sentAt) > 30*time.Second {
+				return
 			}
 			if telemetry != nil && telemetry.pending != "" && time.Since(telemetry.pendingAt) > 30*time.Second {
 				return

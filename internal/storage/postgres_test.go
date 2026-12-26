@@ -188,6 +188,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"expiry", TestExpiredCredentialsAndOfflineTaskExpiry},
 		{"password_cas", TestPasswordCASInvalidatesSessionsAndRejectsStaleLogin},
 		{"turnstile_settings", TestTurnstileSettings},
+		{"agent_user_agent", TestAgentUserAgentSettings},
 		{"turnstile_migration", TestTurnstileMigration},
 		{"turnstile_restore", TestTurnstileRestoreGuards},
 		{"last_admin", TestConcurrentLastAdminProtection},

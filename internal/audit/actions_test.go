@@ -108,6 +108,10 @@ func checkAuditWriters(t *testing.T, fset *token.FileSet, fn *ast.FuncDecl) {
 			// The action is supplied by the caller, whose literal argument is checked above.
 		case "createPreset", "rotateSubscriptionTx", "SetMemberDisabled", "createTypedTask":
 			checkAssignedActions(t, fn, "action", "", check)
+		case "SaveAgentUserAgent":
+			for _, action := range []string{"configure", "off", "observe", "enforce", "prepare", "cancel", "activate", "rollback", "retire"} {
+				check("settings.agent_user_agent." + action)
+			}
 		case "queueAgentUpdate":
 			checkAssignedActions(t, fn, "source", "agent.update.", check)
 		case "queueEngineOperation":

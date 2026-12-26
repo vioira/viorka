@@ -86,6 +86,7 @@ Viorka 持久层集中在 `internal/storage/`，同时支持 **SQLite（默认�
 | `0040_member_traffic_hourly.up.sql` | 订阅用户流量启用时间和按额度划分的小时账本 | `member_traffic_coverage`、`member_traffic_hourly` |
 | `0041_registration_categories.up.sql` | 批量令牌的初始分组与标签，按分类 ID 关联，单个令牌至多一个分组 | `node_registration_categories` |
 | `0042_hysteria2_hopping.up.sql` | Hysteria2 端口跳跃能力、任务要求、公网和节点 UDP 区间预留，随父监听预留级联释放 | `engine_hopping_reservations`，扩展 `nodes`、`engine_targets`、`engine_operations` |
+| `0043_agent_user_agent.up.sql` | 节点 UA 的全局策略及按当前凭据记录的最近一次握手和下发状态 | `agent_user_agent_settings`、`agent_user_agent_nodes` |
 
 中转探测的 `tasks.relay_probe_source` 由 Panel 在创建任务的事务中写入，值为 `manual` 或 `auto`。升级时按 `relay_probe_tasks` 关联历史记录。请求键符合旧调度器的 64 位小写十六进制格式、请求者为发布人、距发布和上次探测均已满 30 分钟时标为 `legacy_auto`。其余历史探测标为 `legacy`，普通任务留空。历史推断仅影响默认列表展示，完整回执和任务状态保持不变。
 
