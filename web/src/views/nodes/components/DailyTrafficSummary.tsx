@@ -33,7 +33,7 @@ export default function DailyTrafficSummary({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h3 className="v-card-title">今日流量</h3>
         <span className="text-(length:--text-xs) text-text-secondary" role="status">
-          {!daily ? '等待今日采样' : expired ? '数据已过期' : '已更新'}
+          {daily ? (expired ? '数据已过期' : '已更新') : null}
         </span>
       </div>
       <dl className="grid grid-cols-1 gap-4 sm:grid-cols-3">

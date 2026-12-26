@@ -21,7 +21,6 @@ export function shiftMonth(month: string, offset: number) {
 export function qualityNotes(quality: number) {
   return [
     quality & 1 ? '采样不完整' : '',
-    quality & 2 ? '跨日边界按时间估算' : '',
     quality & 4 ? '统计网卡已变化' : '',
     quality & 8 ? '历史补报存在缺口' : '',
   ].filter(Boolean);
@@ -99,14 +98,6 @@ export function trafficDays(
     const down = records.reduce((sum, item) => sum + BigInt(item.rx_bytes), 0n);
     const up = records.reduce((sum, item) => sum + BigInt(item.tx_bytes), 0n);
     const notes = qualityNotes(records.reduce((mask, item) => mask | item.quality, 0));
-    if (
-      records.some(
-        (row) =>
-          Date.parse(row.day_end) <= now && Date.parse(row.sampled_at) < Date.parse(row.day_end),
-      )
-    ) {
-      notes.push('未采样至日末');
-    }
     if (
       records.some(
         (row) => Date.parse(row.day_end) > now && now - Date.parse(row.sampled_at) > 300_000,

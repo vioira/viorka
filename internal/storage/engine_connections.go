@@ -407,14 +407,14 @@ func realityPublicKey(privateKey string) (string, error) {
 
 func observedService(service *v1.EngineService) (proxy.Service, engineCredential) {
 	return proxy.Service{
-		SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID,
-		Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled,
-		ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName,
-		TargetHost: service.TargetHost, TargetPort: int(service.TargetPort),
-		Masquerade: service.Masquerade, MasqueradeURL: service.MasqueradeUrl,
-		MasqueradeTitle: service.MasqueradeTitle, MasqueradeBody: service.MasqueradeBody, Obfs: service.Obfs,
-	}, engineCredential{
-		Protocol: service.Protocol, Username: service.Username, Password: service.Password, ObfsPassword: service.ObfsPassword,
-		UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...),
-	}
+			SharedUsers: service.SharedUsers, CertificateSource: service.CertificateSource, CertificateID: service.CertificateID,
+			Protocol: service.Protocol, Method: service.Method, ID: service.ID, Name: service.Name, Enabled: service.Enabled,
+			ListenHost: service.ListenHost, ListenPort: int(service.ListenPort), ServerName: service.ServerName,
+			TargetHost: service.TargetHost, TargetPort: int(service.TargetPort),
+			Masquerade: service.Masquerade, MasqueradeURL: service.MasqueradeUrl,
+			MasqueradeTitle: service.MasqueradeTitle, MasqueradeBody: service.MasqueradeBody, Obfs: service.Obfs,
+		}, engineCredential{
+			Protocol: service.Protocol, Username: service.Username, Password: service.Password, ObfsPassword: service.ObfsPassword,
+			UUID: service.Uuid, PrivateKey: service.PrivateKey, ShortIDs: append([]string{}, service.ShortIds...),
+		}
 }

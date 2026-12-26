@@ -95,18 +95,13 @@ describe('每日流量账本', () => {
     expect(shiftMonth('2026-01', -1)).toBe('2025-12');
     expect(shiftMonth('2024-02', 1)).toBe('2024-03');
   });
-  it('合并质量标记，区分未结束采样和当前过期', () => {
-    expect(qualityNotes(15)).toEqual([
-      '采样不完整',
-      '跨日边界按时间估算',
-      '统计网卡已变化',
-      '历史补报存在缺口',
-    ]);
+  it('合并质量标记，只提示当前数据过期', () => {
+    expect(qualityNotes(15)).toEqual(['采样不完整', '统计网卡已变化', '历史补报存在缺口']);
     const records = [{ ...dst, sampled_at: dst.day_start }, today];
     const result = trafficDays({ ...history, items: records }, null, now + 300_000);
-    expect(result.days[5].notes).toEqual(['未采样至日末']);
+    expect(result.days[5].notes).toEqual([]);
     expect(result.days[6].notes).toEqual(['采样已过期']);
-    expect(result.flagged).toBe(2);
+    expect(result.flagged).toBe(1);
   });
   it('明细区分双向合计与当前计费方式试算，使用节点时间', () => {
     const live = { ...today, rx_bytes: '100', tx_bytes: '5', sampled_at: '2026-03-09T04:02:00Z' };
