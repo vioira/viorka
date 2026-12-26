@@ -23,7 +23,20 @@ func (s *Store) BackupWithoutHistory(ctx context.Context, path string) error {
 	return s.backupLogical(ctx, path, true)
 }
 
-func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory bool) (err error) {
+func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory bool) error {
+	return s.exportLogical(ctx, path, excludeHistory, false)
+}
+
+// BackupPacked writes an intermediate file for the V3 writer only. Publication
+// requires decryption, expansion and validation of the complete staging DB.
+func (s *Store) BackupPacked(ctx context.Context, path string, excludeHistory bool) error {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
+		return err
+	}
+	return s.exportLogical(ctx, path, excludeHistory, true)
+}
+
+func (s *Store) exportLogical(ctx context.Context, path string, excludeHistory, packed bool) (err error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
 	if err != nil {
 		return err
@@ -46,6 +59,11 @@ func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory b
 		return err
 	}
 	defer dest.Rollback()
+	if packed {
+		if err = limitArchivePages(ctx, dest, 1<<30); err != nil {
+			return err
+		}
+	}
 	if _, err = dest.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT NOT NULL PRIMARY KEY,sha256 TEXT NOT NULL)`); err != nil {
 		return err
 	}
@@ -79,17 +97,50 @@ func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory b
 			return err
 		}
 	}
-	source, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	// The primary reader never uses the optional telemetry replica. A separate
+	// mode=ro WAL connection keeps a long V3 export off SQLite's sole writer.
+	pool := s.reader()
+	if packed && !s.postgres && s.archiveDB != "" {
+		ro, e := snapshotDB(s.archiveDB, true)
+		if e != nil {
+			return e
+		}
+		defer ro.Close()
+		if _, e = ro.ExecContext(ctx, "PRAGMA busy_timeout=5000"); e != nil {
+			return e
+		}
+		pool = ro
+	}
+	source, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer source.Rollback()
+	if s.postgres {
+		// Bound the cold count scan and larger non-hourly tables on this
+		// export transaction only. Keep the normal lock and idle deadlines.
+		if _, err = source.ExecContext(ctx, "SET LOCAL statement_timeout = '120s'"); err != nil {
+			return fmt.Errorf("set export statement timeout: %w", err)
+		}
+	}
 	for _, table := range tables {
 		if excludeHistory {
 			switch table {
 			case "metrics_history", "metrics_history_old", "metrics_history_replay", "tcp_probe_history", "tcp_probe_history_old", "metric_ingest_checkpoints":
 				continue
 			}
+		}
+		if packed && table == "member_traffic_hourly" {
+			if err = packTraffic(ctx, source, dest); err != nil {
+				return fmt.Errorf("pack traffic: %w", err)
+			}
+			continue
+		}
+		if s.postgres && table == "member_traffic_hourly" {
+			if err = copyStandardHours(ctx, source, dest); err != nil {
+				return fmt.Errorf("snapshot standard hours: %w", err)
+			}
+			continue
 		}
 		if err = copySnapshotTable(ctx, source, dest, table); err != nil {
 			return fmt.Errorf("snapshot table %s: %w", table, err)
@@ -100,6 +151,9 @@ func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory b
 	}
 	if err = dest.Commit(); err != nil {
 		return err
+	}
+	if packed {
+		return nil
 	}
 	return ValidateSnapshot(ctx, path)
 }

@@ -101,12 +101,13 @@ export const createBackup = (session: Session) =>
   apiRequest<Backup>('/backups', {
     method: 'POST',
     csrfToken: session.csrf_token,
-    timeoutMs: 180000,
+    timeoutMs: 1860000,
   });
 export const restoreBackup = (session: Session, id: string, current_password: string) =>
   apiRequest<{ state: 'pending_restart'; id: string }>('/backups/restore', {
     method: 'POST',
     csrfToken: session.csrf_token,
+    timeoutMs: 1860000,
     json: { id, current_password },
   });
 export const cancelRestore = (session: Session) =>

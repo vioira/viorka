@@ -251,7 +251,7 @@ func Run(cfg config.Config) error {
 }
 
 func openStorage(ctx context.Context, cfg config.Config) (*storage.Store, *settings.Backups, error) {
-	pending, err := settings.NewBackups(cfg.DatabasePath, nil, storage.ValidateBackupSnapshot)
+	pending, err := settings.NewVersionedBackups(cfg.DatabasePath, nil, storage.ValidateBackupSnapshot, storage.ExpandPackedSnapshot, false)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -289,7 +289,7 @@ func openStorage(ctx context.Context, cfg config.Config) (*storage.Store, *setti
 		}
 		return nil, nil, err
 	}
-	backups, err := settings.NewBackups(cfg.DatabasePath, store, storage.ValidateBackupSnapshot)
+	backups, err := settings.NewVersionedBackups(cfg.DatabasePath, store, storage.ValidateBackupSnapshot, storage.ExpandPackedSnapshot, !cfg.BackupV2)
 	if err != nil {
 		store.Close()
 		return nil, nil, err

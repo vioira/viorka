@@ -114,6 +114,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"member_traffic_upgrade", TestMemberTrafficUpgrade},
 		{"member_traffic_query", TestMemberTrafficQuery},
 		{"member_traffic_snapshot", TestMemberTrafficSnapshot},
+		{"member_traffic_archive", TestMemberTrafficArchive},
+		{"member_traffic_backup_service", TestMemberTrafficBackupService},
 		{"member_traffic_concurrency", TestMemberTrafficConcurrency},
 		{"member_traffic_singbox", TestMemberTrafficSingboxCharges},
 		{"singbox_admission_accounting", TestSingboxAdmissionAccounting},

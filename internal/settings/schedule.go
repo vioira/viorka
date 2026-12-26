@@ -13,7 +13,7 @@ func (b *Backups) RunSchedule(ctx context.Context, settings *Service) {
 	defer tick.Stop()
 	var lastAlert time.Time
 	for {
-		work, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		work, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		err := b.scheduled(work, settings, time.Now().UTC())
 		cancel()
 		if err != nil && ctx.Err() == nil {

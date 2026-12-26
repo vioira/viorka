@@ -16,7 +16,7 @@ import (
 )
 
 func s3Client(location, credentialsConfig S3Config) *s3.Client {
-	return s3.New(s3.Options{Region: location.Region, BaseEndpoint: optionalEndpoint(location.Endpoint), UsePathStyle: location.PathStyle, Credentials: credentials.NewStaticCredentialsProvider(credentialsConfig.AccessKey, credentialsConfig.SecretKey, ""), HTTPClient: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, RetryMaxAttempts: 2})
+	return s3.New(s3.Options{Region: location.Region, BaseEndpoint: optionalEndpoint(location.Endpoint), UsePathStyle: location.PathStyle, Credentials: credentials.NewStaticCredentialsProvider(credentialsConfig.AccessKey, credentialsConfig.SecretKey, ""), HTTPClient: &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, RetryMaxAttempts: 2})
 }
 func optionalEndpoint(s string) *string {
 	if s == "" {

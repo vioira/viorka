@@ -239,7 +239,7 @@ export default function BackupSettings() {
           loading={refreshing || (!data && !error)}
           onDownload={async (id) => {
             await run(
-              () => downloadBackup(id, AbortSignal.timeout(180000)),
+              () => downloadBackup(id, AbortSignal.timeout(960000)),
               '备份文件已准备下载。',
             );
           }}

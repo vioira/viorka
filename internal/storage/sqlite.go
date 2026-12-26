@@ -46,7 +46,7 @@ type Store struct {
 	events                *realtime.Hub
 	engineKey             []byte
 	postgres              bool
-	localPath             string
+	localPath, archiveDB  string
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -92,7 +92,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, events: realtime.New(), engineKey: key}
+	s := &Store{db: db, events: realtime.New(), engineKey: key, archiveDB: absolute}
 	if err = s.migrate(ctx, absolute, true); err != nil {
 		db.Close()
 		return nil, err

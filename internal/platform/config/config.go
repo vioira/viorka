@@ -25,6 +25,7 @@ type Config struct {
 	IPInfoToken                                                                         string
 	GeoIPDatabase                                                                       string
 	TelemetryV3                                                                         bool
+	BackupV2                                                                            bool
 	ListenAddr, DatabasePath, Origin, AdminUsername, AdminPasswordFile, TLSCert, TLSKey string
 	AllowedOrigins                                                                      []string
 	TrustedProxies                                                                      []netip.Prefix
@@ -60,6 +61,13 @@ func FromEnv() (Config, error) {
 	c.WebDir = get("VIORKA_WEB_DIR")
 	if c.WebDir == "" {
 		c.WebDir = "web/dist"
+	}
+	switch get("VIORKA_BACKUP_FORMAT") {
+	case "", "v3":
+	case "v2":
+		c.BackupV2 = true
+	default:
+		return c, fmt.Errorf("VIORKA_BACKUP_FORMAT must be v2 or v3")
 	}
 	c.DatabaseDriver = get("VIORKA_DATABASE_DRIVER")
 	c.DatabaseURL = get("VIORKA_DATABASE_URL")

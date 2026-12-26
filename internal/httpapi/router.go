@@ -284,7 +284,11 @@ func secureHandler(m http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Path != "/api/v1/status/events" && r.URL.Path != "/api/v1/ws" && r.URL.Path != "/api/v1/agents/ws" {
 			timeout := 10 * time.Second
-			if r.URL.Path == "/api/v1/backups" && r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && (r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/download")) {
+			if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/backups" || r.URL.Path == "/api/v1/backups/restore") {
+				timeout = 30 * time.Minute
+			} else if strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && strings.HasSuffix(r.URL.Path, "/download") {
+				timeout = 15 * time.Minute
+			} else if strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && r.Method == http.MethodDelete {
 				timeout = 3 * time.Minute
 			}
 			ctx, stop := context.WithTimeout(r.Context(), timeout)
