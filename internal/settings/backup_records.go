@@ -352,9 +352,17 @@ func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
 		return err
 	}
 	localCopies, remoteCopies := 0, 0
+	deadline, _ := ctx.Deadline()
 	for _, v := range list {
-		if err := ctx.Err(); err != nil {
-			return errors.Join(scanErr, errors.Join(failures...), err)
+		now := time.Now()
+		// An S3 delete can time out at the same instant as this pass,
+		// before the prune context's cancellation has been delivered.
+		stopErr := ctx.Err()
+		if stopErr == nil && !now.Before(deadline) {
+			stopErr = context.DeadlineExceeded
+		}
+		if stopErr != nil {
+			return errors.Join(scanErr, errors.Join(failures...), stopErr)
 		}
 		if v.ID == pending || v.Status == "running" || v.Status == "unreadable" {
 			continue
@@ -366,7 +374,7 @@ func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
 		if uploaded {
 			remoteCopies++
 		}
-		expired := p.RetentionDays > 0 && !time.Now().Before(v.CreatedAt.Add(time.Duration(p.RetentionDays)*24*time.Hour))
+		expired := p.RetentionDays > 0 && !now.Before(v.CreatedAt.Add(time.Duration(p.RetentionDays)*24*time.Hour))
 		overLimit := p.MaxCopies > 0 && localCopies > p.MaxCopies && (!uploaded || remoteCopies > p.MaxCopies)
 		if expired || overLimit {
 			if err = b.remove(ctx, "", v.ID, p); err != nil {

@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"path"
@@ -171,13 +172,22 @@ func TestBackupPruneBoundsSlowRemoteDeletions(t *testing.T) {
 			}
 		}
 		store.policy.MaxCopies = 1
-		start := time.Now()
-		if err := b.prune(t.Context(), store.policy); err == nil {
-			t.Fatal("retention reported success after remote timeout")
+		checkPrune := func(ctx context.Context, wantElapsed time.Duration, wantDeletes int) {
+			t.Helper()
+			deletes = 0
+			start := time.Now()
+			if err := b.prune(ctx, store.policy); !errors.Is(err, context.DeadlineExceeded) {
+				t.Fatalf("expected retention deadline, got %v", err)
+			}
+			if elapsed := time.Since(start); elapsed != wantElapsed || deletes != wantDeletes {
+				t.Fatalf("retention took %v and attempted %d deletions, want %v and %d", elapsed, deletes, wantElapsed, wantDeletes)
+			}
 		}
-		if elapsed := time.Since(start); elapsed != 30*time.Second || deletes != 2 {
-			t.Fatalf("retention took %v and attempted %d deletions", elapsed, deletes)
-		}
+		checkPrune(t.Context(), 30*time.Second, 2)
+		// A shorter caller deadline can coincide with the first delete timeout.
+		ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+		defer cancel()
+		checkPrune(ctx, 15*time.Second, 1)
 		if copies, err := b.List(); err != nil || len(copies) != 4 {
 			t.Fatal("lost local copies after remote timeout", len(copies), err)
 		}
