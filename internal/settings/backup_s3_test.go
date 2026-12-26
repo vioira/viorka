@@ -7,6 +7,8 @@ import (
 	"path"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 )
 
 type backupTransport func(*http.Request) (*http.Response, error)
@@ -28,8 +30,15 @@ func TestS3EncryptedUploadFailureAndDeletion(t *testing.T) {
 			t.Error("missing signature")
 		}
 		status := 200
+		deadline, ok := r.Context().Deadline()
+		if !ok {
+			t.Errorf("missing %s timeout", r.Method)
+		}
 		switch r.Method {
 		case "PUT":
+			if time.Until(deadline) < 7*time.Minute {
+				t.Error("large upload used deletion timeout")
+			}
 			puts++
 			data, err := io.ReadAll(r.Body)
 			if err != nil || len(data) == 0 || strings.Contains(string(data), "snapshot") {
@@ -39,6 +48,9 @@ func TestS3EncryptedUploadFailureAndDeletion(t *testing.T) {
 				status = 403
 			}
 		case "DELETE":
+			if time.Until(deadline) > 15*time.Second {
+				t.Error("remote deletion used upload timeout")
+			}
 			deletes++
 		default:
 			t.Errorf("unexpected method %s", r.Method)
@@ -135,4 +147,49 @@ func TestS3RetentionKeepsLastConfirmedUpload(t *testing.T) {
 	if err != nil || len(list) != 1 || list[0].ID != replacement.ID || !objects[replacement.Filename] || len(objects) != 1 {
 		t.Fatal("new confirmed upload did not replace older copies", list, err)
 	}
+}
+
+func TestBackupPruneBoundsSlowRemoteDeletions(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, store := testBackups(t)
+		store.policy.MaxCopies = 0
+		store.policy.S3 = S3Config{Enabled: true, Endpoint: "https://storage.example.com", Region: "us-east-1", Bucket: "panel-backups", AccessKey: "test", SecretKey: "test", PathStyle: true}
+		old := http.DefaultTransport
+		defer func() { http.DefaultTransport = old }()
+		deletes := 0
+		http.DefaultTransport = backupTransport(func(r *http.Request) (*http.Response, error) {
+			if r.Method == http.MethodDelete {
+				deletes++
+				<-r.Context().Done()
+				return nil, r.Context().Err()
+			}
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: r}, nil
+		})
+		for range 4 {
+			if v, err := b.Create(t.Context(), "admin"); err != nil || v.RemoteStatus != "succeeded" {
+				t.Fatal(v.RemoteStatus, err)
+			}
+		}
+		store.policy.MaxCopies = 1
+		start := time.Now()
+		if err := b.prune(t.Context(), store.policy); err == nil {
+			t.Fatal("retention reported success after remote timeout")
+		}
+		if elapsed := time.Since(start); elapsed != 30*time.Second || deletes != 2 {
+			t.Fatalf("retention took %v and attempted %d deletions", elapsed, deletes)
+		}
+		if copies, err := b.List(); err != nil || len(copies) != 4 {
+			t.Fatal("lost local copies after remote timeout", len(copies), err)
+		}
+		v, err := b.Create(t.Context(), "admin")
+		if err != nil || v.Status != "succeeded" || v.RemoteStatus != "succeeded" || !strings.Contains(v.ErrorDetail, "旧备份清理未完成") {
+			t.Fatal("manual result should distinguish successful creation from failed retention", v.Status, v.RemoteStatus, v.ErrorDetail, err)
+		}
+		if saved, err := b.readRecord(v.ID); err != nil || saved.ErrorDetail != "" {
+			t.Fatal("cleanup error leaked into the new backup record", err)
+		}
+		if v, err = b.Create(t.Context(), ""); err == nil || v.Status != "succeeded" {
+			t.Fatal("scheduler must still report retention errors", v.Status, err)
+		}
+	})
 }

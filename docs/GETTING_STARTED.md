@@ -60,6 +60,7 @@ curl -fsS http://127.0.0.1:8080/api/v1/version
 | `VIORKA_TRUSTED_PROXIES` | 空 | 可信代理 CIDR 列表（最多 32 项，禁止 `/0`），用于解析 `X-Forwarded-For` |
 | `VIORKA_DATABASE_DRIVER` | `sqlite` | 数据库驱动：`sqlite` 或 `postgres` |
 | `VIORKA_DATABASE` | `data/viorka.db` | SQLite 路径；PostgreSQL 模式下作为 `.engine-key`、`.backups/` 等本地文件前缀 |
+| `VIORKA_BACKUP_FORMAT` | `v3` | 新备份使用的格式，可选 `v3` 或 `v2`。两种配置均可恢复 V1、V2 和 V3。回退前请核对[容量和版本限制](DEPLOYMENT.md#备份s3-副本与重启恢复) |
 | `VIORKA_DATABASE_URL` | 空 | PostgreSQL 16+ 连接 URL（仅 `postgres` 驱动允许） |
 | `VIORKA_DATABASE_READ_URL` | 空 | 可选 PostgreSQL 历史遥测只读副本 URL，与主库使用同一数据库和 schema |
 | `VIORKA_WEB_DIR` | `web/dist` | Go 托管的静态 Web 目录 |

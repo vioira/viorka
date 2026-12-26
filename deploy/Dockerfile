@@ -25,8 +25,9 @@ COPY --from=build --chown=0:0 /out/data /app/data
 COPY --from=web /src/web/dist /app/web/dist
 ENV VIORKA_LISTEN=0.0.0.0:8080 \
     VIORKA_DATABASE=/app/data/viorka.db \
+    SQLITE_TMPDIR=/app/data \
     VIORKA_WEB_DIR=/app/web/dist
 EXPOSE 8080
 USER 0:0
-HEALTHCHECK --interval=30s --timeout=5s --start-period=45s --retries=3 CMD ["/app/viorka-server", "healthcheck"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=30m --retries=3 CMD ["/app/viorka-server", "healthcheck"]
 ENTRYPOINT ["/app/viorka-server"]

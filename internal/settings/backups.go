@@ -9,15 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vioira/viorka/internal/auth"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
-
 	"sync"
 	"time"
+
+	"github.com/vioira/viorka/internal/auth"
 )
 
 const maxSnapshot = 256 << 20
@@ -75,8 +75,14 @@ func NewBackups(path string, store SnapshotStore, validate func(context.Context,
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return nil, fmt.Errorf("backup directory must be private")
 	}
+	// Only the startup reader runs before the scheduler and HTTP handlers.
+	if store == nil {
+		if err := cleanBackupStaging(path); err != nil {
+			slog.Warn("could not clean all abandoned backup files", "error", err)
+		}
+	}
 	b := &Backups{dir: dir, store: store, validate: validate}
-	records, err := b.listRecords()
+	records, err := b.listRecords(context.Background())
 	if records == nil && err != nil {
 		return nil, err
 	}
@@ -411,8 +417,12 @@ func (b *Backups) PrepareRestore(ctx context.Context, actor, id string) error {
 	} else if pending != "" {
 		return auth.ErrConflict
 	}
-	test := filepath.Join(b.dir, "validate-"+auth.Random()+".sqlite")
-	defer os.Remove(test)
+	dir, err := os.MkdirTemp(b.dir, ".capture-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	test := filepath.Join(dir, "verify.sqlite")
 	if e := b.decrypt(ctx, id, test); e != nil {
 		return e
 	}
@@ -423,8 +433,13 @@ func (b *Backups) PrepareRestore(ctx context.Context, actor, id string) error {
 	return writePrivate(filepath.Join(b.dir, "restore.json"), data)
 }
 func (b *Backups) CancelRestore(ctx context.Context, actor string) error {
-	b.mu.Lock()
+	if !b.mu.TryLock() {
+		return auth.ErrConflict
+	}
 	defer b.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if e := b.store.AuditSystem(ctx, actor, "backup.restore.cancel", ""); e != nil {
 		return e
 	}
@@ -437,21 +452,15 @@ func (b *Backups) CancelRestore(ctx context.Context, actor string) error {
 
 // ApplyPending is only called before opening the live database or accepting connections.
 func (b *Backups) ApplyPending(ctx context.Context, path string, prepare func(context.Context, string) error, checkpoint func(context.Context, string) error) error {
-	id, e := b.Pending()
-	if e != nil || id == "" {
-		return e
-	}
-	target := path + ".restoring-" + auth.Random()
-	defer os.Remove(target)
-	if e = b.decrypt(ctx, id, target); e != nil {
-		return e
-	}
-	if e = prepare(ctx, target); e != nil {
-		return e
-	}
-	if e = checkpoint(ctx, path); e != nil {
-		return e
-	}
+	return b.ApplyPendingDatabase(ctx, path, prepare, func(ctx context.Context, target string) error {
+		if err := checkpoint(ctx, path); err != nil {
+			return err
+		}
+		return installSQLiteSnapshot(path, target)
+	})
+}
+
+func installSQLiteSnapshot(path, target string) error {
 	// Recovery copies include the WAL; no running process may own this database.
 	suffix := ".before-restore-" + time.Now().UTC().Format("20060102T150405.000000000")
 	for _, ext := range []string{"", "-wal", "-shm"} {
@@ -471,24 +480,26 @@ func (b *Backups) ApplyPending(ctx context.Context, path string, prepare func(co
 		}
 	}
 	for _, ext := range []string{"-wal", "-shm"} {
-		if e = os.Remove(path + ext); e != nil && !errors.Is(e, os.ErrNotExist) {
+		if e := os.Remove(path + ext); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
 	}
-	if e = os.Rename(target, path); e != nil {
-		return e
-	}
-	return os.Remove(filepath.Join(b.dir, "restore.json"))
+	return os.Rename(target, path)
 }
 
-// ApplyPendingDatabase restores a logical snapshot through a database transaction.
+// ApplyPendingDatabase stages a private snapshot beside the live database.
+// Clear the plan only after the SQLite rename or PostgreSQL commit succeeds.
 func (b *Backups) ApplyPendingDatabase(ctx context.Context, path string, prepare, restore func(context.Context, string) error) error {
 	id, err := b.Pending()
 	if err != nil || id == "" {
 		return err
 	}
-	target := path + ".restoring-" + auth.Random()
-	defer os.Remove(target)
+	dir, err := os.MkdirTemp(filepath.Dir(path), filepath.Base(path)+".restoring-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	target := filepath.Join(dir, "verify.sqlite")
 	if err = b.decrypt(ctx, id, target); err != nil {
 		return err
 	}

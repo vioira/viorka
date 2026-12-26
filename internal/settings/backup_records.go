@@ -2,6 +2,7 @@ package settings
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
@@ -12,10 +13,13 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
 )
+
+const backupPruneTimeout = 30 * time.Second
 
 type backupRecord struct {
 	Backup
@@ -69,20 +73,33 @@ func (b *Backups) record(v Backup) error {
 	return dir.Sync()
 }
 func (b *Backups) List() ([]Backup, error) {
-	items, err := b.listRecords()
+	return b.ListContext(context.Background())
+}
+
+func (b *Backups) ListContext(ctx context.Context) ([]Backup, error) {
+	items, err := b.listRecords(ctx)
 	if err != nil && items == nil {
 		return nil, err
 	}
 	return items, nil
 }
-func (b *Backups) listRecords() ([]Backup, error) {
+func (b *Backups) listRecords(ctx context.Context) ([]Backup, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var failures []error
 	entries, err := os.ReadDir(b.dir)
 	if err != nil {
 		return nil, err
 	}
+	// Many records use the same key. Load it only when an encrypted record
+	// needs it, and never keep it beyond this directory scan.
+	readKey := sync.OnceValues(b.readKey)
 	out := []Backup{}
 	for _, entry := range entries {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if filepath.Ext(entry.Name()) != ".record" {
 			continue
 		}
@@ -90,7 +107,7 @@ func (b *Backups) listRecords() ([]Backup, error) {
 		if !backupID.MatchString(id) {
 			continue
 		}
-		v, err := b.readRecord(id)
+		v, err := b.readRecordWithKey(id, readKey)
 		if errors.Is(err, auth.ErrNotFound) {
 			continue
 		}
@@ -147,12 +164,16 @@ func (b *Backups) readRecordFile(id string) (backupRecord, error) {
 	return record, nil
 }
 func (b *Backups) readRecord(id string) (Backup, error) {
+	return b.readRecordWithKey(id, b.readKey)
+}
+
+func (b *Backups) readRecordWithKey(id string, readKey func() (cipher.AEAD, error)) (Backup, error) {
 	r, err := b.readRecordFile(id)
 	if err != nil {
 		return Backup{}, err
 	}
 	if r.RemoteConfig != "" {
-		aead, err := b.readKey()
+		aead, err := readKey()
 		if err != nil {
 			return Backup{}, err
 		}
@@ -232,7 +253,16 @@ func (b *Backups) Create(ctx context.Context, actor string) (Backup, error) {
 		return v, errors.Join(err, recordErr)
 	}
 	if err = b.prune(ctx, p); err != nil {
-		return v, err
+		if actor == "" || ctx.Err() != nil {
+			return v, err
+		}
+		// The archive and its record are durable. Report the cleanup failure
+		// separately without marking this backup's S3 copy as failed.
+		slog.Warn("retention after manual backup failed", "backup", v.ID, "error", err)
+		if v.ErrorDetail != "" {
+			v.ErrorDetail += "。"
+		}
+		v.ErrorDetail += "旧备份清理未完成，请检查存储状态和服务日志。"
 	}
 	return v, nil
 }
@@ -299,7 +329,9 @@ func (b *Backups) Download(id string) (*os.File, error) {
 	return os.Open(path)
 }
 func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
-	list, scanErr := b.listRecords()
+	ctx, cancel := context.WithTimeout(ctx, backupPruneTimeout)
+	defer cancel()
+	list, scanErr := b.listRecords(ctx)
 	if scanErr != nil && list == nil {
 		return scanErr
 	}
@@ -321,6 +353,9 @@ func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
 	}
 	localCopies, remoteCopies := 0, 0
 	for _, v := range list {
+		if err := ctx.Err(); err != nil {
+			return errors.Join(scanErr, errors.Join(failures...), err)
+		}
 		if v.ID == pending || v.Status == "running" || v.Status == "unreadable" {
 			continue
 		}
@@ -342,10 +377,12 @@ func (b *Backups) prune(ctx context.Context, p BackupPolicy) error {
 	return errors.Join(failures...)
 }
 func (b *Backups) Prune() error {
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	b.mu.Lock()
+	if !b.mu.TryLock() {
+		return auth.ErrConflict
+	}
 	defer b.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), backupPruneTimeout)
+	defer cancel()
 	p, err := b.Policy(ctx)
 	if err != nil {
 		return err

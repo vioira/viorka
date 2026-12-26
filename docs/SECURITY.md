@@ -39,7 +39,8 @@ Viorka 按实例授予控制台角色，普通用户通过独立的个人页访�
 
 - 全站**安全响应头**包括 `X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`，默认 `Cache-Control: no-store`。HTML 入口、SPA 回退、认证、API、成员页面、订阅下载、凭据、重定向和错误响应均保留禁止存储策略，部分私有响应额外标记 `private`。
 - Go 的**长期缓存例外**仅适用于 `GET` / `HEAD` 请求的 `/assets/<名称>-<8 位哈希>.<扩展名>` 常规文件。只有路径规范且无查询串、列入 Vite 清单的 JS、CSS、字体或图片在返回 200、206 或 304 时才设置 `public, max-age=31536000, immutable`。哈希使用大小写字母、数字、下划线和连字符。未列出的同形文件、源映射、清单本身以及缺失资源均不享受例外。清单是受信构建产物，服务端不重新计算 Vite 哈希，部署时须保护整个静态目录免受非授权写入。
-- **请求时限与体积上限**：普通请求超时 10 秒（备份操作 3 分钟，流式/WS 独立控制）；HTTP 服务器设置 `ReadHeaderTimeout=5s`、`IdleTimeout=60s`、`MaxHeaderBytes=16 KiB`、`TLS MinVersion=1.2`。JSON 解码强制 `application/json`、`DisallowUnknownFields()` 并拒绝尾随内容；请求体默认上限 `16 KiB`（模板 `1 MiB`、Agent 注册 `3 MiB`、引擎草稿 `8 MiB`）。
+- **请求时限**。普通请求限时 10 秒。创建备份与恢复预检各 30 分钟，下载 15 分钟，删除备份和取消恢复 3 分钟。流式接口和 WS 单独控制。仅在请求有正文时设置 10 秒读取时限，JSON 解码读到末尾后解除。客户端断开仍会取消请求。
+- **连接与体积上限**。HTTP 服务器设置 `ReadHeaderTimeout=5s`、`IdleTimeout=60s`、`MaxHeaderBytes=16 KiB`、`TLS MinVersion=1.2`。JSON 解码强制 `application/json`、`DisallowUnknownFields()` 并拒绝尾随内容。请求体默认上限 `16 KiB`（模板 `1 MiB`、Agent 注册 `3 MiB`、引擎草稿 `8 MiB`）。
 - **速率限制**。浏览器认证路由按来源 IP 限流 `60 req/min`，Agent 注册、兼容注册、挑战与会话路由分别按来源 IP 限流 `600 req/min`（单路由跟踪上限 4096 IP）。Agent 指标上传使用独立的并发准入与节点配额，WSS 使用独立的连接数和消息配额。订阅下载、门户与单链导出使用令牌桶。来源 IP 每分钟 120 次，无效令牌的 404 响应每 IP 每分钟 12 次，有效令牌每分钟 60 次。全局每分钟最多准入 1800 次令牌检查和 600 次有效请求。
 - **公开与匿名入口**。健康检查、OpenAPI 文档、登录/邀请/Passkey 登录、Agent 引导、公开状态页（默认关闭）及带 Bearer 令牌的订阅和成员门户接口无须会话 Cookie。其余 `/api/v1/*` 默认拒绝未认证访问。
 

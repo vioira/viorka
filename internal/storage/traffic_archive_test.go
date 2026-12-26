@@ -216,9 +216,21 @@ func archiveRejectDamage(t *testing.T, path, mutation string) {
 	}
 	defer db.Close()
 	if archiveTestInt(t, db, `SELECT count(*) FROM member_traffic_hourly`) != 0 ||
+		archiveTestInt(t, db, `SELECT count(*) FROM sqlite_schema WHERE type='index' AND name='member_traffic_expiry'`) != 1 ||
 		archiveTestInt(t, db, `SELECT count(*) FROM v3_hours`) != before ||
 		archiveTestInt(t, db, `SELECT count(*) FROM v3_meta`) != 1 {
 		t.Fatal("damaged archive left a partial restore")
+	}
+}
+
+func TestTrafficDigestV3Compatibility(t *testing.T) {
+	// Pre-optimization V3 digest for two rows with unequal UTF-8 string
+	// lengths, distinct flags and the largest supported counter.
+	d := trafficDigest{Hash: sha256.New()}
+	d.add("会员", "subscription", packedHour{3600, math.MaxInt64, 12, 0, 10, 5, 1, 1, 0, 3701, 7})
+	d.add("x", "relay", packedHour{7200, 11, 44, 22, 32, 5, 1, 0, 1, 7200, 100})
+	if got := fmt.Sprintf("%x", d.Sum(nil)); got != "494caa1564ce58145603812e73f7fb8df77e65bdad8ae640f44fa95f047176cb" {
+		t.Fatalf("incompatible V3 digest %s", got)
 	}
 }
 
@@ -233,6 +245,24 @@ func TestMemberTrafficArchive(t *testing.T) {
 	// boundary (4096 hours) and the decoder page boundary (128 groups).
 	empty := filepath.Join(t.TempDir(), "empty.db")
 	if err := s.BackupPacked(ctx, empty, true); err != nil {
+		t.Fatal(err)
+	}
+	// Refuse unexpected index definitions instead of silently replacing them.
+	db, err := snapshotDB(empty, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = db.ExecContext(ctx, `DROP INDEX member_traffic_expiry; CREATE INDEX member_traffic_expiry ON member_traffic_hourly(user_id)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = db.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err = ExpandPackedSnapshot(ctx, empty); err == nil {
+		t.Fatal("unexpected expiry index accepted")
+	}
+	empty = filepath.Join(t.TempDir(), "empty.db")
+	if err = s.BackupPacked(ctx, empty, true); err != nil {
 		t.Fatal(err)
 	}
 	archiveCheckExpanded(t, s, empty, 0, 0, 0)

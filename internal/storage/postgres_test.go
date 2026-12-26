@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/vioira/viorka/internal/auth"
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/monitoring"
@@ -577,5 +579,71 @@ func TestPostgresReplicaHistory(t *testing.T) {
 	if err != nil || len(history.Points) != 1 || !history.Points[0].SampledAt.Equal(sampled) ||
 		len(history.Points[0].Targets) != 1 || *history.Points[0].Targets[0] != *point.Targets[0] {
 		t.Fatalf("replicated history with primary pools occupied: %+v, %v", history.Points, err)
+	}
+}
+
+func TestPostgresRestoreCopyBoundaries(t *testing.T) {
+	_, raw := fixtureAdmin(t)
+	ctx := t.Context()
+	conn, err := pgx.Connect(ctx, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(ctx)
+	dest, err := conn.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dest.Rollback(ctx)
+	if _, err = dest.Exec(ctx, `CREATE TEMP TABLE restore_test (id bigint PRIMARY KEY, title text, score double precision)`); err != nil {
+		t.Fatal(err)
+	}
+	db, err := snapshotDB(filepath.Join(t.TempDir(), "copy.db"), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	src, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer src.Rollback()
+	if _, err = src.ExecContext(ctx, `CREATE TABLE restore_test (id INTEGER PRIMARY KEY, title TEXT, score REAL)`); err != nil {
+		t.Fatal(err)
+	}
+	// Empty, exact row boundary, and a final batch after a large text field.
+	for _, size := range []int{0, restoreBatchRows, 2*restoreBatchRows + 1} {
+		if size > 0 {
+			if _, err = src.ExecContext(ctx, `WITH RECURSIVE nums(n) AS (
+				VALUES(1) UNION ALL SELECT n+1 FROM nums WHERE n<?)
+				INSERT INTO restore_test SELECT n,CASE WHEN n%2=0 THEN '会员' END,n+0.5 FROM nums`, size); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if size > restoreBatchRows {
+			if _, err = src.ExecContext(ctx, "UPDATE restore_test SET title=? WHERE id=2", strings.Repeat("a", restoreBatchTextBytes)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err = restoreSnapshotTable(ctx, src, dest, "restore_test"); err != nil {
+			t.Fatal(err)
+		}
+		var got, invalid int
+		if err = dest.QueryRow(ctx, `SELECT count(*), count(*) FILTER (
+			WHERE id NOT BETWEEN 1 AND $1 OR score IS DISTINCT FROM id+0.5 OR
+			CASE WHEN id=2 AND $1>$2 THEN length(title) IS DISTINCT FROM $3
+				WHEN id%2=0 THEN title IS DISTINCT FROM '会员' ELSE title IS NOT NULL END)
+			FROM restore_test`, size, restoreBatchRows, restoreBatchTextBytes).Scan(&got, &invalid); err != nil {
+			t.Fatal(err)
+		}
+		if got != size || invalid != 0 {
+			t.Fatalf("wanted %d rows, got %d with %d invalid", size, got, invalid)
+		}
+		if _, err = dest.Exec(ctx, "TRUNCATE restore_test"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = src.ExecContext(ctx, "DELETE FROM restore_test"); err != nil {
+			t.Fatal(err)
+		}
 	}
 }

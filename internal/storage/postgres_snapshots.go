@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/vioira/viorka/migrations"
 )
 
@@ -37,11 +39,7 @@ func (s *Store) BackupPacked(ctx context.Context, path string, excludeHistory bo
 }
 
 func (s *Store) exportLogical(ctx context.Context, path string, excludeHistory, packed bool) (err error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	if err != nil {
-		return err
-	}
-	if err = f.Close(); err != nil {
+	if err = createSnapshotFile(path); err != nil {
 		return err
 	}
 	defer func() {
@@ -97,10 +95,17 @@ func (s *Store) exportLogical(ctx context.Context, path string, excludeHistory, 
 			return err
 		}
 	}
+	var rebuild func() error
+	if !packed {
+		rebuild, err = deferTrafficExpiry(ctx, dest)
+		if err != nil {
+			return err
+		}
+	}
 	// The primary reader never uses the optional telemetry replica. A separate
-	// mode=ro WAL connection keeps a long V3 export off SQLite's sole writer.
+	// mode=ro WAL connection keeps a logical export off SQLite's sole writer.
 	pool := s.reader()
-	if packed && !s.postgres && s.archiveDB != "" {
+	if !s.postgres && s.archiveDB != "" {
 		ro, e := snapshotDB(s.archiveDB, true)
 		if e != nil {
 			return e
@@ -130,24 +135,27 @@ func (s *Store) exportLogical(ctx context.Context, path string, excludeHistory, 
 				continue
 			}
 		}
-		if packed && table == "member_traffic_hourly" {
-			if err = packTraffic(ctx, source, dest); err != nil {
-				return fmt.Errorf("pack traffic: %w", err)
+		if table == "member_traffic_hourly" {
+			if packed {
+				err = packTraffic(ctx, source, dest)
+			} else {
+				err = copyStandardHours(ctx, source, dest)
 			}
-			continue
+		} else {
+			err = copySnapshotTable(ctx, source, dest, table)
 		}
-		if s.postgres && table == "member_traffic_hourly" {
-			if err = copyStandardHours(ctx, source, dest); err != nil {
-				return fmt.Errorf("snapshot standard hours: %w", err)
-			}
-			continue
-		}
-		if err = copySnapshotTable(ctx, source, dest, table); err != nil {
+		if err != nil {
 			return fmt.Errorf("snapshot table %s: %w", table, err)
 		}
 	}
 	if err = source.Commit(); err != nil {
 		return err
+	}
+	// Release the WAL reader / PostgreSQL transaction before sorting the index.
+	if rebuild != nil {
+		if err = rebuild(); err != nil {
+			return err
+		}
 	}
 	if err = dest.Commit(); err != nil {
 		return err
@@ -271,24 +279,36 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	if err != nil {
 		return err
 	}
-	dest, err := s.db.BeginTx(ctx, nil)
+	// Keep TRUNCATE, every COPY and identity repair on the one primary
+	// writer. Never open a second connection or mix native and sql.Tx work.
+	writer, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer dest.Rollback()
-	quoted := make([]string, len(tables))
-	for i, table := range tables {
-		quoted[i] = quoteIdentifier(table)
-	}
-	if _, err = dest.ExecContext(ctx, `TRUNCATE TABLE `+strings.Join(quoted, ",")+` RESTART IDENTITY`); err != nil {
-		return err
-	}
-	for _, table := range tables {
-		if err = copySnapshotTable(ctx, source, dest, table); err != nil {
-			return fmt.Errorf("restore table %s: %w", table, err)
+	defer writer.Close()
+	err = writer.Raw(func(raw any) error {
+		conn, ok := raw.(*postgresConn)
+		if !ok {
+			return fmt.Errorf("PostgreSQL writer does not support COPY")
 		}
-	}
-	if _, err = dest.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('subscription_accesses','id'),coalesce((SELECT max(id) FROM subscription_accesses),0)+1,false)`); err != nil {
+		return pgx.BeginFunc(ctx, conn.Conn.Conn(), func(tx pgx.Tx) error {
+			quoted := make([]string, len(tables))
+			for i, table := range tables {
+				quoted[i] = quoteIdentifier(table)
+			}
+			if _, err := tx.Exec(ctx, `TRUNCATE TABLE `+strings.Join(quoted, ",")+` RESTART IDENTITY`); err != nil {
+				return err
+			}
+			for _, table := range tables {
+				if err := restoreSnapshotTable(ctx, source, tx, table); err != nil {
+					return fmt.Errorf("restore table %s: %w", table, err)
+				}
+			}
+			_, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('subscription_accesses','id'),coalesce((SELECT max(id) FROM subscription_accesses),0)+1,false)`)
+			return err
+		})
+	})
+	if err != nil {
 		return err
 	}
 	for i := range s.webSessionGenerations {
@@ -301,5 +321,60 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	s.monitoringCache.publication.Store(nil)
 	s.monitoringCache.realtime.Store(nil)
 	s.monitoringCache.probes.forget("")
-	return dest.Commit()
+	return nil
+}
+
+const (
+	restoreBatchRows      = 16384
+	restoreBatchTextBytes = 8 << 20
+)
+
+// Bound each COPY statement independently of the overall transaction. pgx
+// encodes the current row before requesting the next one, so even a full
+// history restore needs only one row of scan destinations plus its buffers.
+func restoreSnapshotTable(ctx context.Context, source *sql.Tx, dest pgx.Tx, table string) error {
+	rows, err := source.QueryContext(ctx, `SELECT * FROM `+quoteIdentifier(table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	values, pointers := make([]any, len(columns)), make([]any, len(columns))
+	for i := range values {
+		pointers[i] = &values[i]
+	}
+	for rows.Next() {
+		var count int64
+		var textBytes int
+		stream := pgx.CopyFromFunc(func() ([]any, error) {
+			if count >= restoreBatchRows || textBytes >= restoreBatchTextBytes {
+				return nil, nil
+			}
+			// The outer loop positioned the cursor on the first row.
+			if count != 0 && !rows.Next() {
+				return nil, rows.Err()
+			}
+			if err := rows.Scan(pointers...); err != nil {
+				return nil, err
+			}
+			for _, v := range values {
+				if text, ok := v.(string); ok {
+					textBytes += len(text)
+				}
+			}
+			count++
+			return values, nil
+		})
+		copied, err := dest.CopyFrom(ctx, pgx.Identifier{table}, columns, stream)
+		if err != nil {
+			return err
+		}
+		if copied != count {
+			return fmt.Errorf("COPY wrote %d of %d rows", copied, count)
+		}
+	}
+	return rows.Err()
 }

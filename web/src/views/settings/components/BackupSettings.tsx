@@ -64,7 +64,7 @@ export default function BackupSettings() {
   async function run<T>(
     action: () => Promise<T>,
     message: string,
-    warning?: (result: T) => string | undefined,
+    options: { warning?: (result: T) => string | undefined; refresh?: boolean } = {},
   ) {
     if (busy.current) return false;
     busy.current = true;
@@ -73,7 +73,7 @@ export default function BackupSettings() {
     setNotice('');
     try {
       const result = await action();
-      const detail = warning?.(result);
+      const detail = options.warning?.(result);
       if (detail)
         toast({
           id: 'backup-create-partial',
@@ -84,7 +84,7 @@ export default function BackupSettings() {
       else setNotice(message);
       setPassword('');
       setOpen(false);
-      await reload();
+      if (options.refresh !== false) await reload();
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : '操作未完成，请重试。');
@@ -115,11 +115,9 @@ export default function BackupSettings() {
             disabled={!admin || pending}
             loading={pending}
             onClick={() =>
-              run(
-                () => createBackup(session),
-                '本地备份已保存',
-                (snapshot) => snapshot.error_detail,
-              )
+              run(() => createBackup(session), '本地备份已保存', {
+                warning: (snapshot) => snapshot.error_detail,
+              })
             }
           >
             <Archive size={16} aria-hidden="true" />
@@ -238,10 +236,9 @@ export default function BackupSettings() {
           pending={pending}
           loading={refreshing || (!data && !error)}
           onDownload={async (id) => {
-            await run(
-              () => downloadBackup(id, AbortSignal.timeout(960000)),
-              '备份文件已准备下载。',
-            );
+            await run(() => downloadBackup(id), '已请求下载，请在浏览器中查看进度。', {
+              refresh: false,
+            });
           }}
           onDelete={(id) => run(() => deleteBackup(session, id), '备份已删除。')}
         />

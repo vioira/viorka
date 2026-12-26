@@ -26,6 +26,7 @@ VIORKA_TLS_DIR=/absolute/path/to/tls
 - `VIORKA_TLS_DIR` 以只读挂载到 `/app/tls`，须包含 `fullchain.pem` 与 `privkey.pem`（建议目录 `0700`、私钥 `0600`）。Panel 每分钟重新读取证书对，也可在续期钩子中向 Panel 发送 SIGHUP。加载失败时继续使用上一次成功加载的证书，已有连接持续服务。
 - 使用 Certbot 为集中证书库导入证书时，在自定义 Compose 配置中将所需的 `live` 和 `archive` 目录分别只读挂载到 `/acme/live` 和 `/acme/archive`，并在 `deploy/.env` 设置 `VIORKA_CERTIFICATES_DIR=/acme/live`。续期钩子可使用 `VIORKA_CERTIFICATE_SCAN_TOKEN` 触发扫描。
 - 容器基于 `gcr.io/distroless/static-debian12:nonroot`，以 `0:0` 运行以读取宿主机 root 持有的证书并写入数据卷，同时移除全部 Linux capabilities（`cap_drop: [ALL]`、`no-new-privileges: true`）、根文件系统只读（`/tmp` 64m tmpfs）、`stop_grace_period: 30s`。
+- 两种镜像均设置 `SQLITE_TMPDIR=/app/data`，让大索引排序可使用数据卷，避免耗尽 64 MiB 的 `/tmp`。卷中还需同时容纳原库、日志、展开中的快照和恢复前副本。非容器部署也可将 `SQLITE_TMPDIR` 指向空间充足、仅 Panel 用户可写的本地目录。
 - 命名卷 `viorka-data` 挂载于 `/app/data`，持久化数据库、`.engine-key`、初始密码与 `.backups/`；`docker compose down` 保留数据卷，`down -v` 会清空数据卷。
 
 启动或拉取镜像：
@@ -98,7 +99,7 @@ VIORKA_TLS_KEY=/etc/viorka/privkey.pem \
 
 - 从非仓库根目录启动时，须通过 `VIORKA_WEB_DIR` 指定 `web/dist` 绝对路径。
 - `deploy/systemd/viorka-server.service.example` 使用系统用户和组 `viorka`、私有状态目录 `/var/lib/viorka` 和静态目录 `/usr/local/share/viorka/web/dist`。将实际配置写入 `/etc/viorka/panel.env`，续期后可运行 `systemctl reload viorka-server`。
-- 两种容器镜像均通过内置 `viorka-server healthcheck` 探测本地 `/readyz`。该接口在存储可用时返回实际驱动与 Panel 版本。原生 HTTPS 模式使用配置的证书链和 `VIORKA_ORIGIN` 主机名校验本地连接。
+- 两种容器镜像均通过内置 `viorka-server healthcheck` 探测本地 `/readyz`。该接口在存储可用时返回实际驱动与 Panel 版本。镜像为启动恢复预留 30 分钟健康检查宽限期，首次探测成功即结束宽限期。超大实例可按实测恢复时间调整 Compose 的 `healthcheck.start_period` 和外部启动探针。原生 HTTPS 模式使用配置的证书链和 `VIORKA_ORIGIN` 主机名校验本地连接。
 
 ## 公开 Origin 切换与多浏览器来源
 
@@ -128,13 +129,15 @@ VIORKA_ALLOWED_ORIGINS=https://console.example.com,https://admin.example.com
 备份由 `internal/settings/backups.go` 管理，目录固定为 `<VIORKA_DATABASE>.backups/`（`0700`），文件权限 `0600`：
 
 - **统一加密格式**。默认 `VIORKA_BACKUP_FORMAT=v3`，读端兼容 V1 单块与 V2 分帧。V3 的单个 `.backup` 使用 `<db>.backups/encryption.key`（32 字节 AES-256-GCM），每个 64 MiB 逻辑段内逐帧 gzip 并加密。每帧至多 256 KiB，鉴别格式、备份 ID、总长、段号、帧号和帧明文长度，末尾有认证空帧。紧凑快照限 1 GiB，恢复展开限 8 GiB 和 2,400 万行成员小时记录。排除监控不会去掉成员历史和按日流量。创建前要留出完整试恢复的临时空间，创建及预检 HTTP 预算均为 30 分钟，反向代理也应覆盖操作时间。
+- **下载**。控制台先用带会话的 `HEAD` 确认备份可读，再交给浏览器下载。代理应允许同一路径的 `HEAD`、`GET` 和 `Range` 请求，下载时限为 15 分钟。请在浏览器中确认保存结果。
+- **临时文件**。备份、预检和启动恢复在私有目录内处理明文。Unix 上启动时会清理遗留的 `.capture-*`、`<db>.restoring-*` 中可确认的临时文件及旧版暂存文件，仅处理本进程用户持有的私有文件。符号链接、未知内容、恢复计划、密钥和 `.before-restore-*` 保护副本会保留。异常退出后请检查启动日志和卷中剩余文件。
 - **兼容与回滚**。旧程序不能读取 V3。升级前将最近验证过的旧备份及元数据保存在自动清理范围之外，密钥另行安全保管。回退写入可配置 `VIORKA_BACKUP_FORMAT=v2` 后重启。仅在完整普通快照不超过 256 MiB 且目标程序支持该迁移序列时，才可用新写出的 V2 进行旧版本恢复。超过限制会失败，不会删减成员历史。
-- **定时与保留策略**：支持 5 段 UTC Cron（默认 `0 3 * * *`）、保留天数（默认 14）与最大份数（默认 0 不限）；后台每分钟执行过期与超额清理（即使关闭自动备份仍继续清理，处于恢复计划中的快照受保护）；停机错过的 Cron 不补跑。到期的计划优先创建新快照，再逐项清理。定时备份或清理失败会记录服务日志、审计并经已配置的告警渠道通知。
+- **定时与保留策略**。支持 5 段 UTC Cron（默认 `0 3 * * *`）、保留天数（默认 14）与最大份数（默认 0 不限）。计划到期时先创建快照，再逐项清理，总时限 30 分钟。停机错过的 Cron 不补跑。关闭自动备份后仍每分钟尝试清理。单轮清理限时 30 秒，遇到其他备份操作占用时跳过本轮，恢复计划中的快照受保护。手动备份已经保存但清理失败时，控制台单独提示清理异常。定时备份或清理失败会记录服务日志、审计并经已配置的告警渠道通知。
 - 单个 `.record` 无法读取时，备份列表标记该条记录，其他记录仍可下载和按策略保留。若现有备份归档或加密的远端元数据缺少对应的 `.backups/encryption.key`，请从安全副本恢复原密钥，然后再创建或清理备份。
 - 最大份数分别适用于本地成功快照和已确认上传的 S3 副本。上传失败或关闭 S3 后，仍保留最近成功上传的记录及其本地文件，直到新的远端副本替代它们或达到保留天数。
-- **可选 S3 远端副本**：支持 AWS S3 或兼容 HTTPS Endpoint（可配 Region、Bucket、前缀与 Path-style），仅上传加密 `.backup`，**不上传任何密钥**。Secret Access Key 使用 `.engine-key` 加密保存，备份记录分别显示本地和远端状态，上传失败后仍可下载、恢复本地文件；迁移主机时必须另行安全备份 `.backups/encryption.key`、`.record` 元数据与 `<db>.engine-key`。
+- **可选 S3 远端副本**。单次上传请求限时 8 分钟，单个远端删除连同重试限时 15 秒。支持 AWS S3 或兼容 HTTPS Endpoint（可配 Region、Bucket、前缀与 Path-style），仅上传加密 `.backup`，**不上传任何密钥**。Secret Access Key 使用 `.engine-key` 加密保存，备份记录分别显示本地和远端状态，上传失败后仍可下载、恢复本地文件。迁移主机时必须另行安全备份 `.backups/encryption.key`、`.record` 元数据与 `<db>.engine-key`。
 - **重启恢复流程**：
-  1. 管理员在「系统设置 → 备份」选择快照并验证当前密码，写入 `.backups/restore.json`（重启前可通过 `DELETE /api/v1/backups/restore` 取消）。
+  1. 管理员在「系统设置 → 备份」选择快照并验证当前密码，写入 `.backups/restore.json`。重启前可通过 `DELETE /api/v1/backups/restore` 取消。若其他备份操作正在执行，接口返回 `409 backup_busy`，计划仍然有效，请在重启前重试并确认取消成功。
   2. 停止并重新启动唯一的 Panel 进程。
   3. 启动时验证快照完整性与迁移校验和。快照含有业务密文且缺少 `.engine-key` 时，Panel 保留恢复计划，补回原密钥后可重新启动。校验通过后先保存 `.before-restore-*` 副本，再替换 SQLite 文件或在 PostgreSQL 单事务内分批导入业务表。
   4. `PrepareRestoredSnapshot` 自动执行安全清理：清空活跃会话/挑战/邀请/告警队列与状态、清除 S3 与外部告警渠道密钥、关闭自动备份与 Agent 自动更新、吊销注册与订阅令牌、将执行中任务标为失败、并将托管引擎标记为待恢复核对（详见 [客户端订阅](SUBSCRIPTIONS.md#从备份恢复)）。

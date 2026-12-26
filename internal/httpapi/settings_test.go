@@ -21,10 +21,15 @@ import (
 
 func enableSettings(t *testing.T, f *fixture) {
 	t.Helper()
+	enableSettingsWithExpansion(t, f, storage.ExpandPackedSnapshot)
+}
+
+func enableSettingsWithExpansion(t *testing.T, f *fixture, expand func(context.Context, string) error) {
+	t.Helper()
 	if e := f.store.InitSettings(context.Background(), f.server.URL); e != nil {
 		t.Fatal(e)
 	}
-	backups, e := settings.NewBackups(filepath.Join(t.TempDir(), "panel.db"), f.store, storage.ValidateSnapshot)
+	backups, e := settings.NewVersionedBackups(filepath.Join(t.TempDir(), "panel.db"), f.store, storage.ValidateBackupSnapshot, expand, true)
 	if e != nil {
 		t.Fatal(e)
 	}

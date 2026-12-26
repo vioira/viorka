@@ -63,19 +63,24 @@ func decodePackedHour(src []byte) (packedHour, []byte, error) {
 	return packedHour{t, x[1], x[2], x[3], x[4], x[5], x[6] & 1, (x[6] >> 1) & 1, x[6] >> 2, t + x[7], x[8]}, src, nil
 }
 
-// Hash the original 13 fields, not the compressed representation. Lengths
-// distinguish e.g. ("a","bc") and ("ab","c"). Never sum int64 counters.
-func hashHour(d hash.Hash, uid, kind string, h packedHour) {
-	var b [88]byte
-	binary.BigEndian.PutUint64(b[:8], uint64(len(uid)))
-	binary.BigEndian.PutUint64(b[8:16], uint64(len(kind)))
-	d.Write(b[:16])
-	d.Write([]byte(uid))
-	d.Write([]byte(kind))
-	for i, v := range h {
-		binary.BigEndian.PutUint64(b[8*i:], uint64(v))
+// Keep a single row buffer for the lifetime of a snapshot. V3 hashes both
+// string lengths, both strings and all eleven big-endian integers in that
+// order, independently of the group boundaries and varint representation.
+type trafficDigest struct {
+	hash.Hash
+	row []byte
+}
+
+func (d *trafficDigest) add(uid, kind string, h packedHour) {
+	b := binary.BigEndian.AppendUint64(d.row[:0], uint64(len(uid)))
+	b = binary.BigEndian.AppendUint64(b, uint64(len(kind)))
+	b = append(b, uid...)
+	b = append(b, kind...)
+	for _, v := range h {
+		b = binary.BigEndian.AppendUint64(b, uint64(v))
 	}
-	d.Write(b[:])
+	d.Write(b)
+	d.row = b
 }
 
 type trafficGroup struct {
@@ -84,7 +89,7 @@ type trafficGroup struct {
 	data      []byte
 }
 
-func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
+func checkArchiveColumns(ctx context.Context, src *sql.Tx) error {
 	// Fail closed if a future migration adds a column the codec cannot preserve.
 	schema, err := src.QueryContext(ctx, "SELECT * FROM member_traffic_hourly LIMIT 0")
 	if err != nil {
@@ -100,6 +105,13 @@ func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
 	}
 	if strings.Join(names, ",") != strings.Join(strings.Fields(archiveColumns), "") {
 		return errors.New("member traffic schema requires a new archive codec")
+	}
+	return nil
+}
+
+func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
+	if err := checkArchiveColumns(ctx, src); err != nil {
+		return err
 	}
 	// snapshotTables must run BEFORE creating these two tables.
 	if _, err := dst.ExecContext(ctx, `CREATE TABLE v3_hours(
@@ -119,7 +131,7 @@ func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
 	}
 	var g trafficGroup
 	var total, seq int64
-	d := sha256.New()
+	d := trafficDigest{Hash: sha256.New()}
 	flush := func() error {
 		if g.n == 0 {
 			return nil
@@ -132,7 +144,7 @@ func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
 		return nil
 	}
 	var buf [90]byte
-	err = walkSnapshotHours(ctx, src, func(uid, kind string, h packedHour) error {
+	err := walkSnapshotHours(ctx, src, func(uid, kind string, h packedHour) error {
 		if len(uid) > packedMaxID || (kind != "subscription" && kind != "relay") || total >= expected {
 			return errPacked
 		}
@@ -147,7 +159,7 @@ func packTraffic(ctx context.Context, src, dst *sql.Tx) error {
 		}
 		g.uid, g.kind, g.n = uid, kind, g.n+1
 		g.data = append(g.data, data...)
-		hashHour(d, uid, kind, h)
+		d.add(uid, kind, h)
 		total++
 		return nil
 	})
@@ -181,6 +193,31 @@ func limitArchivePages(ctx context.Context, tx *sql.Tx, budget int64) error {
 		return errors.New("archive page limit exceeded")
 	}
 	return nil
+}
+
+// Only for the empty hourly table of a private SQLite staging transaction.
+// Input is ordered by member, not by expiry. Build the secondary index once
+// after the load without relaxing primary keys, foreign keys or CHECKs.
+// Fail closed on schema drift and never execute DDL from an archive.
+func deferTrafficExpiry(ctx context.Context, tx *sql.Tx) (func() error, error) {
+	const ddl = "CREATE INDEX member_traffic_expiry ON member_traffic_hourly(hour_start)"
+	var definition string
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema
+		WHERE type='index' AND name='member_traffic_expiry' AND tbl_name='member_traffic_hourly'`).Scan(&definition); err != nil {
+		return nil, fmt.Errorf("read traffic expiry index: %w", err)
+	}
+	if definition != ddl {
+		return nil, errors.New("unexpected member traffic expiry index")
+	}
+	if _, err := tx.ExecContext(ctx, "DROP INDEX member_traffic_expiry"); err != nil {
+		return nil, err
+	}
+	return func() error {
+		if _, err := tx.ExecContext(ctx, ddl); err != nil {
+			return fmt.Errorf("rebuild traffic expiry index: %w", err)
+		}
+		return nil
+	}, nil
 }
 
 // ExpandPackedSnapshot accepts only authenticated private V3 staging files.
@@ -218,8 +255,12 @@ func ExpandPackedSnapshot(ctx context.Context, path string) error {
 	if expected < 0 || expected > packedMaxRows || groups < 0 || groups > expected || expected > groups*groupMaxRows {
 		return errPacked
 	}
-	d := sha256.New()
+	d := trafficDigest{Hash: sha256.New()}
 	var total, seq int64
+	rebuild, err := deferTrafficExpiry(ctx, tx)
+	if err != nil {
+		return err
+	}
 	add, flush := standardHourWriter(ctx, tx)
 	// Close the cursor before writing through the same SQLite connection.
 	for seq < groups {
@@ -239,7 +280,7 @@ func ExpandPackedSnapshot(ctx context.Context, path string) error {
 					return errPacked
 				}
 				last, g.data = h[0], rest
-				hashHour(d, g.uid, g.kind, h)
+				d.add(g.uid, g.kind, h)
 				if err = add(g.uid, g.kind, h); err != nil {
 					return err
 				}
@@ -264,6 +305,9 @@ func ExpandPackedSnapshot(ctx context.Context, path string) error {
 		return errPacked
 	}
 	if _, err = tx.ExecContext(ctx, "DROP TABLE v3_hours; DROP TABLE v3_meta"); err != nil {
+		return err
+	}
+	if err = rebuild(); err != nil {
 		return err
 	}
 	return tx.Commit()
@@ -314,10 +358,13 @@ func walkSnapshotHours(ctx context.Context, src *sql.Tx, visit func(string, stri
 		read := 0
 		err = func() error {
 			defer rows.Close()
+			// Scan into one set of destinations per page. The visitor receives
+			// values, so advancing the cursor cannot mutate earlier groups.
+			var uid, kind string
+			var h packedHour
+			fields := []any{&uid, &kind, &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6], &h[7], &h[8], &h[9], &h[10]}
 			for rows.Next() {
-				var uid, kind string
-				var h packedHour
-				if err := rows.Scan(&uid, &kind, &h[0], &h[1], &h[2], &h[3], &h[4], &h[5], &h[6], &h[7], &h[8], &h[9], &h[10]); err != nil {
+				if err := rows.Scan(fields...); err != nil {
 					return err
 				}
 				if err := visit(uid, kind, h); err != nil {
@@ -339,8 +386,11 @@ func walkSnapshotHours(ctx context.Context, src *sql.Tx, visit func(string, stri
 	return nil
 }
 
-// PostgreSQL pre-restore snapshots remain ordinary, independently usable SQLite.
+// Ordinary logical backups and PostgreSQL recovery copies remain self-contained SQLite.
 func copyStandardHours(ctx context.Context, src, dst *sql.Tx) error {
+	if err := checkArchiveColumns(ctx, src); err != nil {
+		return err
+	}
 	add, flush := standardHourWriter(ctx, dst)
 	if err := walkSnapshotHours(ctx, src, add); err != nil {
 		return err
@@ -350,20 +400,35 @@ func copyStandardHours(ctx context.Context, src, dst *sql.Tx) error {
 
 func standardHourWriter(ctx context.Context, tx *sql.Tx) (func(string, string, packedHour) error, func() error) {
 	const tuple = "(?,?,?,?,?,?,?,?,?,?,?,?,?)"
-	args := make([]any, 0, 64*13)
+	const rowsPerBatch = 64
+	const prefix = `INSERT INTO member_traffic_hourly (` + archiveColumns + `) VALUES `
+	fullBatch := prefix + strings.Repeat(tuple+",", rowsPerBatch-1) + tuple
+	args := make([]any, 0, rowsPerBatch*13)
 	flush := func() error {
 		if len(args) == 0 {
 			return nil
 		}
-		stmt := `INSERT INTO member_traffic_hourly (` + archiveColumns + `) VALUES ` + strings.TrimSuffix(strings.Repeat(tuple+",", len(args)/13), ",")
+		stmt := fullBatch
+		if len(args) != cap(args) {
+			stmt = prefix + strings.Repeat(tuple+",", len(args)/13-1) + tuple
+		}
 		if _, err := tx.ExecContext(ctx, stmt, args...); err != nil {
 			return fmt.Errorf("restore packed traffic: %w", err)
 		}
 		args = args[:0]
 		return nil
 	}
+	// Hours arrive grouped by member and quota. Reuse the two string
+	// arguments instead of allocating new interface values for every hour.
+	var uidArg, kindArg any
 	add := func(uid, kind string, h packedHour) error {
-		args = append(args, uid, kind)
+		if uidArg != uid {
+			uidArg = uid
+		}
+		if kindArg != kind {
+			kindArg = kind
+		}
+		args = append(args, uidArg, kindArg)
 		for _, v := range h {
 			args = append(args, v)
 		}
