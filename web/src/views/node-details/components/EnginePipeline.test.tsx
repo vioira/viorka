@@ -13,6 +13,12 @@ import EngineRuntime from './EngineRuntime';
 import EngineServiceTable from './EngineServiceTable';
 import { engineDraftChanges } from './engine-draft-diff';
 import { formatReviewFields } from './ReviewDiffDialog';
+import {
+  engineUninstallBlock,
+  ServiceGrantLinks,
+  serviceGrantsPath,
+  serviceRemovalBlock,
+} from './ServiceRemoval';
 import SingboxMeteringControl, { singboxMeteringBlock } from './SingboxMeteringControl';
 
 const session: Session = {
@@ -849,35 +855,109 @@ describe('发布差异', () => {
     expect(singboxMeteringBlock(stopped, true, false)).toBe('');
   });
 
-  it('分别展示共享用户已生效、待应用、待计量和待撤销数量', () => {
+  it('无服务且尾量已结清时可直接卸载开启计量的 sing-box', () => {
+    const empty = {
+      ...meteringEngine,
+      status: 'stopped',
+      singbox_metering: true,
+      singbox_metering_drained: true,
+    };
+    expect(engineUninstallBlock(empty)).toBe('');
+    expect(engineUninstallBlock({ ...empty, observed_revision: 4 })).toContain('确认已发布');
+    expect(engineUninstallBlock({ ...empty, singbox_users_capable: false })).toContain('重新检测');
+    expect(engineUninstallBlock({ ...empty, singbox_metering_drained: false })).toContain('尾量');
+    expect(engineUninstallBlock({ ...empty, singbox_metering_drained: undefined })).toContain(
+      '尚未确认',
+    );
+    expect(engineUninstallBlock(baseEngine)).toBe('');
+  });
+
+  it.each([
+    [{ confirmed: 1, pending: 0 }, '客户授权'],
+    [{ confirmed: 0, pending: 1 }, '客户授权'],
+    [{ confirmed: 0, pending: 0, meter_pending: 1 }, '客户授权'],
+    [{ confirmed: 0, pending: 0, withdraw_pending: 1 }, '结算'],
+  ] as const)('仅拦截有未结授权的共享入口及其所在引擎 %o', (grants, reason) => {
+    const shared = { ...service, shared_users: true };
+    const engine = {
+      ...meteringEngine,
+      singbox_metering: true,
+      singbox_metering_drained: false,
+      published_draft: { ...published, services: [shared, { ...shared, id: 'other' }] },
+      shared_grants: { svc: grants, other: { confirmed: 0, pending: 0 } },
+    };
+    expect(engineUninstallBlock(engine)).toContain(reason);
+    expect(serviceRemovalBlock(engine, 'svc')).toContain(reason);
+    expect(serviceRemovalBlock(engine, 'other')).toBe('');
+    expect(serviceRemovalBlock({ ...engine, published_draft: published }, 'svc')).toBe('');
+    expect(serviceRemovalBlock({ ...engine, published_draft: null }, 'svc', 'uninstall')).toContain(
+      reason,
+    );
+    expect(serviceRemovalBlock({ ...engine, name: 'xray' }, 'svc')).toBe('');
+  });
+
+  it('卸载和发布时只向管理员提供仍有个人授权的服务链接', () => {
+    const shared = { ...service, shared_users: true, pending_delete: true };
+    const engine = {
+      ...meteringEngine,
+      id: 'sing',
+      shared_grants: {
+        svc: { confirmed: 1, pending: 2, meter_pending: 1 },
+        draining: { confirmed: 0, pending: 0, withdraw_pending: 1 },
+      },
+    };
+    const render = (admin: boolean) =>
+      renderToStaticMarkup(
+        <MemoryRouter>
+          <ServiceGrantLinks
+            engine={engine}
+            services={[shared, { ...shared, id: 'draining', name: '结算中' }]}
+            admin={admin}
+          />
+        </MemoryRouter>,
+      );
+    const admin = render(true);
+    expect(admin).toContain('已关联 4 人');
+    expect(admin).toContain('待撤销或结算');
+    expect(admin).toContain('href="/proxy/services?service=sing%2Fsvc&amp;tab=grants"');
+    expect(admin).not.toContain('sing%2Fdraining');
+    expect(render(false)).not.toContain('href=');
+  });
+
+  it('待删除的共享入口保留客户授权链接和授权状态', () => {
     const html = renderToStaticMarkup(
-      <ToastStackProvider>
-        <EngineServiceTable
-          services={[{ ...service, shared_users: true }]}
-          meteredShared
-          sharedGrants={{
-            svc: { confirmed: 4, pending: 3, meter_pending: 2, withdraw_pending: 1 },
-          }}
-          managedRelay={() => false}
-          relayOptions={() => ({
-            enabled: false,
-            loaded: true,
-            relays: [],
-            onAdd() {},
-            onInspect() {},
-          })}
-          realm={false}
-          disabled
-          canReveal={false}
-          canRotate={false}
-          onUpdate={() => {}}
-          onEdit={() => {}}
-          onReveal={() => {}}
-          onRotate={() => {}}
-        />
-      </ToastStackProvider>,
+      <MemoryRouter>
+        <ToastStackProvider>
+          <EngineServiceTable
+            services={[{ ...service, shared_users: true, pending_delete: true }]}
+            grantsPath={(id) => serviceGrantsPath('sing', id)}
+            meteredShared
+            sharedGrants={{
+              svc: { confirmed: 4, pending: 3, meter_pending: 2, withdraw_pending: 1 },
+            }}
+            managedRelay={() => false}
+            relayOptions={() => ({
+              enabled: false,
+              loaded: true,
+              relays: [],
+              onAdd() {},
+              onInspect() {},
+            })}
+            realm={false}
+            disabled
+            canReveal={false}
+            canRotate={false}
+            onPatch={() => {}}
+            onEdit={() => {}}
+            onReveal={() => {}}
+            onRotate={() => {}}
+          />
+        </ToastStackProvider>
+      </MemoryRouter>,
     );
     expect(html).toContain('已生效 4 人，待应用 3 人，待计量 2 人，待撤销 1 人');
+    expect(html).toContain('待删除');
+    expect(html).toContain('href="/proxy/services?service=sing%2Fsvc&amp;tab=grants"');
   });
 
   it('发布审查显示真实凭据模式变更', () => {
@@ -911,7 +991,7 @@ describe('发布差异', () => {
           disabled={false}
           canReveal
           canRotate
-          onUpdate={() => {}}
+          onPatch={() => {}}
           onEdit={() => {}}
           onReveal={() => {}}
           onRotate={() => {}}

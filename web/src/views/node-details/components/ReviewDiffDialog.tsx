@@ -12,6 +12,7 @@ import EngineOperation from './EngineOperation';
 import { engineBudget } from './engine-budget';
 import { type DraftChange, engineDraftChanges } from './engine-draft-diff';
 import { RelayImpactReview, useRelayReview } from './RelayImpactReview';
+import { ServiceGrantLinks, serviceRemovalBlock } from './ServiceRemoval';
 
 export interface DisplayReviewField {
   label: string;
@@ -149,6 +150,7 @@ export default function ReviewDiffDialog({
   engine,
   services,
   singleEngine,
+  session,
   online,
   canEdit,
   saving,
@@ -173,6 +175,18 @@ export default function ReviewDiffDialog({
   const addedCount = changes.filter((change) => change.kind === '新增').length;
   const modifiedCount = changes.filter((change) => change.kind === '修改').length;
   const deletionCount = changes.filter((change) => change.kind === '删除').length;
+  const removesService =
+    engine.name !== 'realm' &&
+    changes.some((change) => change.kind === '删除' && change.resource === 'service');
+  const deletionWarning = deletionCount
+    ? `本次将删除 ${deletionCount} 项配置。${removesService ? '删除服务将中断相关连接，订阅中的对应入口也将失效。' : '删除的规则将不再处理流量。'}`
+    : '';
+  const blocked = services.flatMap((service) => {
+    if (!open || (service.enabled && !service.pending_delete)) return [];
+    const reason = serviceRemovalBlock(engine, service.id);
+    return reason ? [{ service, reason }] : [];
+  });
+  const blockReason = [...new Set(blocked.map(({ reason }) => reason))].join('');
   const defaultExpanded = changes.length <= 3;
   const isExpanded = (id: string) => expandedOverrides[id] ?? defaultExpanded;
   const allExpanded = changes.length > 0 && changes.every((change) => isExpanded(change.id));
@@ -191,7 +205,10 @@ export default function ReviewDiffDialog({
       <DialogContent
         title={`审查并发布 ${engine.name}`}
         className="[--dialog-width:600px]"
-        description={`${deletionCount ? `本次将删除 ${deletionCount} 项配置，删除的服务或规则将不再处理流量。` : ''}发布 ${engine.name} 已保存草稿，可能重启引擎并影响全部服务。保持停止的引擎不会自动启动。`}
+        description={
+          blockReason ||
+          `${deletionWarning}发布已保存的草稿可能重启 ${engine.name} 并影响全部服务。保持停止的引擎不会自动启动。`
+        }
         onOpenAutoFocus={() => {
           returnFocus.current =
             document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -218,6 +235,7 @@ export default function ReviewDiffDialog({
                 !online ||
                 !canEdit ||
                 saving ||
+                blocked.length > 0 ||
                 !canOperateEngine(engine) ||
                 changes.length === 0
               }
@@ -238,6 +256,16 @@ export default function ReviewDiffDialog({
         }
       >
         <div className="grid min-w-0 gap-4">
+          {blocked.length > 0 && (
+            <section aria-label="发布前需处理的授权" className="space-y-2 text-(length:--text-sm)">
+              <h3 className="font-medium">发布前需处理的授权</h3>
+              <ServiceGrantLinks
+                engine={engine}
+                services={blocked.map(({ service }) => service)}
+                admin={session.user.role === 'admin'}
+              />
+            </section>
+          )}
           {singleEngine && (
             <section aria-label="单引擎资源预算" className="space-y-2 text-(length:--text-sm)">
               <h3 className="font-medium">单引擎资源预算</h3>

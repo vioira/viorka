@@ -31,12 +31,13 @@ func selectableSubscriptionService(v subscription.ServiceView) bool {
 
 // Callers must check the subscription manager's node export permission first.
 func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscriptionEngine, serviceID string) (*sharedEndpoint, error) {
-	var online bool
+	var online, uninstalling bool
 	var recovery string
 	var review bool
-	err := tx.QueryRowContext(ctx, `SELECT n.state='online',coalesce(r.state,''),coalesce(r.draft_needs_review,0)
+	err := tx.QueryRowContext(ctx, `SELECT n.state='online',coalesce(r.state,''),coalesce(r.draft_needs_review,0),
+		EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.operation='engine.uninstall' AND o.active=1)
 		FROM shared_user_services k JOIN engines e ON e.id=k.engine_id JOIN nodes n ON n.id=e.node_id
-		LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id WHERE k.engine_id=? AND k.service_id=? AND e.node_id=?`, e.ID, serviceID, e.NodeID).Scan(&online, &recovery, &review)
+		LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id WHERE k.engine_id=? AND k.service_id=? AND e.node_id=?`, e.ID, serviceID, e.NodeID).Scan(&online, &recovery, &review, &uninstalling)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
@@ -88,6 +89,10 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 		e.Name == "sing-box" && v1.EngineVersionSupported("sing-box", e.Version) && engine.SingboxUsersCapable && engine.SingboxMetering &&
 			v1.SingboxSharedServiceSupported(selected.Protocol, selected.Method)
 	switch {
+	case uninstalling:
+		// Ordinary pending shared endpoints are selectable, even when stopped.
+		// Do not enroll new users after the uninstall checked its preconditions.
+		v.Status, v.Reason = "unavailable", "engine_uninstalling"
 	case recovery != "" && (recovery != "matched" || review):
 		v.Reason = "restore_verification_required"
 	case e.Name == "sing-box" && !supported:

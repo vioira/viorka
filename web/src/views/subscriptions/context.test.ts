@@ -42,6 +42,7 @@ describe('subscription observations', () => {
     expect(unavailableReasonLabel('relay_exhausted')).toBe('中转额度已用尽');
     expect(unavailableReasonLabel('subscription_exhausted')).toBe('订阅额度已用尽');
     expect(unavailableReasonLabel('public_endpoint_required')).toContain('填写地址和端口');
+    expect(unavailableReasonLabel('engine_uninstalling')).toContain('引擎正在卸载');
   });
 });
 

@@ -4,13 +4,38 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/scheduler"
 	v1 "github.com/vioira/viorka/protocol/v1"
-	"net/http"
-	"strings"
-	"testing"
 )
+
+func TestEngineActionConflictReasons(t *testing.T) {
+	for _, tc := range []struct {
+		err        error
+		code, hint string
+	}{
+		{proxy.ErrEngineTaskActive, "engine_task_active", "任务"},
+		{proxy.ErrEngineDraftChanged, "engine_draft_changed", "最新草稿"},
+		{proxy.ErrEngineTargetPending, "engine_target_pending", "同步状态"},
+		{proxy.ErrSingboxUsersUnavailable, "singbox_users_unavailable", "重新检测"},
+		{proxy.ErrSingboxAdmissionPending, "singbox_admission_pending", "配额保护"},
+		{proxy.ErrSingboxSyncPending, "singbox_user_sync_pending", "授权同步"},
+		{proxy.ErrSingboxServiceInUse, "singbox_service_in_use", "客户授权"},
+		{proxy.ErrSingboxWithdrawalPending, "singbox_withdrawal_pending", "结算"},
+	} {
+		w := httptest.NewRecorder()
+		problem(w, fmt.Errorf("private context: %w", tc.err))
+		got := decodeResponse[ErrorResponse](t, w.Result(), http.StatusConflict)
+		if got.Code != tc.code || !strings.Contains(got.Message, tc.hint) || strings.Contains(got.Message, "private context") {
+			t.Errorf("%s: %+v", tc.code, got)
+		}
+	}
+}
 
 func TestEngineHTTPAuthorizationAndTypedExecution(t *testing.T) {
 	f := setup(t, "admin")

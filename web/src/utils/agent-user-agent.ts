@@ -11,5 +11,5 @@ export function encodeAgentHeader(value: string) {
 
 export function generateAgentHeader() {
   const bytes = crypto.getRandomValues(new Uint8Array(32));
-  return `ViorkaNode/${Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('')}`;
+  return `ViorkaAgent/${Array.from(bytes, (n) => n.toString(16).padStart(2, '0')).join('')}`;
 }

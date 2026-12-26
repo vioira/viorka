@@ -54,6 +54,7 @@ const unavailableReasons: Record<string, string> = {
   service_credentials_incomplete: '已应用的服务凭据不完整，请核对发布记录',
   engine_unmanaged: '引擎未由面板托管',
   engine_not_installed: '引擎尚未安装',
+  engine_uninstalling: '引擎正在卸载，暂时无法分配此服务',
   engine_target_missing: '缺少引擎发布配置，请核对发布记录',
   engine_stopped: '引擎已设置为停止，等待管理员启动',
   engine_not_running: '节点尚未确认引擎运行',

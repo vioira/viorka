@@ -135,6 +135,85 @@ func TestSingboxPublicationAndPersonalCredentialGate(t *testing.T) {
 	}
 }
 
+func TestSingboxSharedServiceRemovalAndUninstall(t *testing.T) {
+	s := engineFixture(t)
+	ctx := t.Context()
+	caps := []string{v1.EngineCapability, v1.EngineSingboxUserCapability}
+	if err := s.Online(ctx, "node", v1.Hello{OS: "linux", Arch: "amd64", Capabilities: caps}); err != nil {
+		t.Fatal(err)
+	}
+	execute := func(action proxy.Action, status string) {
+		t.Helper()
+		task, err := s.reviewedAction(ctx, "admin", "sing", action)
+		if err != nil {
+			t.Fatalf("%s: %v", action.Operation, err)
+		}
+		d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+		if err != nil || d == nil || d.TaskID != task.ID || d.Operation != action.Operation {
+			t.Fatalf("claim %s: %v", action.Operation, err)
+		}
+		replyEngine(t, s, d, status)
+	}
+	on := true
+	execute(proxy.Action{Operation: "engine.apply", IdempotencyKey: "enable-meter", Confirm: true, SingboxMetering: &on}, "stopped")
+	service := sampleService("shared", 8443)
+	service.SharedUsers = true
+	draft := saveEngine(t, s, "sing", proxy.Draft{Services: []proxy.Service{service}})
+	execute(proxy.Action{Operation: "engine.apply", IdempotencyKey: "publish", Confirm: true, DraftVersion: draft.Version}, "running")
+	edit := subscription.Edit{Name: "Alice", Port: 7890, RuleIDs: []string{subscription.Generic}, Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: service.ID}}}
+	if _, _, err := createTestMember(ctx, s, "admin", "alice", "alice", sharedTestAllocation(), &edit); err != nil {
+		t.Fatal(err)
+	}
+	replyBatch := func(d *v1.TaskDispatch, result *v1.EngineSingboxBatchResult) {
+		t.Helper()
+		if err := s.Reply(ctx, "node", "task.result", singboxFixtureReply(d, result)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant := claimSingboxFixture(t, s, "sync")
+	states := singboxFixtureStates(grant.Engine.SingboxUsers.Changes)
+	replyBatch(grant, &v1.EngineSingboxBatchResult{State: "applied", Grants: states})
+
+	draft.Services[0].PendingDelete = true
+	draft = saveEngine(t, s, "sing", draft)
+	remove := proxy.Action{Operation: "engine.apply", IdempotencyKey: "remove", Confirm: true, DraftVersion: draft.Version}
+	uninstall := proxy.Action{Operation: "engine.uninstall", IdempotencyKey: "uninstall", Confirm: true, DraftVersion: draft.Version}
+	blocked := func(want error) {
+		t.Helper()
+		for _, action := range []proxy.Action{remove, uninstall} {
+			if _, err := s.reviewedAction(ctx, "admin", "sing", action); !errors.Is(err, want) {
+				t.Fatalf("%s: got %v, want %v", action.Operation, err, want)
+			}
+		}
+		e := engineAt(t, s, "sing")
+		if e.SingboxMeteringDrained || e.ActiveTaskState != "" || e.DesiredRevision != e.ObservedRevision || len(e.PublishedDraft.Services) != 1 {
+			t.Fatal("rejection changed the published service or queued a task")
+		}
+	}
+	blocked(proxy.ErrSingboxServiceInUse)
+	if _, err := s.RemoveMemberGrant(ctx, "admin", "alice", "sing", service.ID); err != nil {
+		t.Fatal(err)
+	}
+	blocked(proxy.ErrSingboxWithdrawalPending)
+	revoke := claimSingboxFixture(t, s, "sync")
+	blocked(proxy.ErrSingboxSyncPending)
+	replyBatch(revoke, &v1.EngineSingboxBatchResult{State: "applied", Grants: singboxFixtureStates(revoke.Engine.SingboxUsers.Changes)})
+	blocked(proxy.ErrSingboxWithdrawalPending)
+	replyBatch(claimSingboxFixture(t, s, "collect"), &v1.EngineSingboxBatchResult{State: "collected", Counters: []*v1.EngineSingboxCounter{states[0].Meter}})
+	blocked(proxy.ErrSingboxWithdrawalPending)
+	replyBatch(claimSingboxFixture(t, s, "settle"), &v1.EngineSingboxBatchResult{State: "settled"})
+	execute(remove, "stopped")
+	empty := engineAt(t, s, "sing")
+	if !empty.SingboxMetering || !empty.SingboxMeteringDrained || len(empty.Draft.Services) != 0 || empty.SyncState != "synced" {
+		t.Fatal("expected a confirmed empty configuration with metering still enabled")
+	}
+	uninstall.DraftVersion = empty.Draft.Version
+	execute(uninstall, "not_installed")
+	if e := engineAt(t, s, "sing"); e.SingboxMetering || e.Status != "not_installed" || e.PublishedDraft != nil {
+		t.Fatal("confirmed uninstall retained metering or the published target")
+	}
+}
+
 func TestStoppedSingboxSharedServiceAcceptsMultipleMembers(t *testing.T) {
 	s := engineFixture(t)
 	ctx := t.Context()
@@ -180,6 +259,36 @@ func TestStoppedSingboxSharedServiceAcceptsMultipleMembers(t *testing.T) {
 			Subscription: &subscription.MemberOnboardSubscription{Activate: true, RuleIDs: []string{subscription.Generic},
 				Services: []subscription.ServiceRef{{NodeID: "node", EngineID: "sing", ServiceID: serviceID}}},
 		})
+	}
+	// A queued uninstall has already checked the grant ledger. A stopped
+	// listener must not acquire new users between that check and execution.
+	uninstall := proxy.Action{Operation: "engine.uninstall", IdempotencyKey: "uninstall", DraftVersion: draft.Version, Confirm: true, DeleteServices: true}
+	task, err := s.EngineAction(ctx, "admin", "sing", uninstall)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidates, _, err = s.SubscriptionCandidates(ctx, "admin", 0, 20, shared.Name)
+	if err != nil || len(candidates) != 1 || candidates[0].Selectable == nil || *candidates[0].Selectable || candidates[0].Reason != "engine_uninstalling" {
+		t.Fatalf("uninstalling shared service must explain why it cannot be assigned: %+v, %v", candidates, err)
+	}
+	if _, err := onboard("alice", shared.ID); !errors.Is(err, subscription.ErrConflict) {
+		t.Fatalf("assigned a service while uninstall was queued: %v", err)
+	}
+	if d, err := s.ClaimEngineCapabilities(ctx, "node", []string{v1.EngineCapability}, false); err != nil || d != nil {
+		t.Fatal("uninstall dispatched without metering capability", err)
+	}
+	d, err := s.ClaimEngineCapabilities(ctx, "node", caps, false)
+	if err != nil || d == nil || d.TaskID != task.ID || d.Engine.SingboxMetering {
+		t.Fatal("expected a typed uninstall without a metering toggle", err)
+	}
+	if err := s.Reply(ctx, "node", "task.result", v1.TaskReply{
+		TaskID: d.TaskID, Attempt: *d.Attempt, ResourceID: d.ResourceID, State: "failed", ErrorCode: "engine_io_failed",
+		Engine: &v1.EngineResult{Name: d.Engine.Name, Version: d.Engine.Version, Revision: d.Engine.Revision, Status: "stopped", ErrorCode: "engine_io_failed"},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if e := engineAt(t, s, "sing"); !e.SingboxMetering || len(e.Draft.Services) != 2 || e.PublishedDraft == nil {
+		t.Fatal("failed uninstall discarded service or metering state")
 	}
 	var grants []string
 	for _, name := range []string{"alice", "bob"} {

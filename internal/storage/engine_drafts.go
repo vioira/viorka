@@ -72,11 +72,18 @@ func scanEngine(row interface{ Scan(...any) error }) (proxy.Engine, error) {
 		return e, err
 	}
 	err = json.Unmarshal([]byte(raw), &e.Draft.Services)
+	// Legacy empty drafts may store JSON null. The editor expects a list.
+	if err == nil && e.Draft.Services == nil {
+		e.Draft.Services = []proxy.Service{}
+	}
 	if err == nil {
 		err = json.Unmarshal([]byte(routing), &e.Draft.Routing)
 	}
 	if err == nil && published != "" {
 		err = json.Unmarshal([]byte(published), &e.PublishedDraft)
+		if err == nil && e.PublishedDraft != nil && e.PublishedDraft.Services == nil {
+			e.PublishedDraft.Services = []proxy.Service{}
+		}
 	}
 	if e.ReenrollmentCheck != "" {
 		if e.ReenrollmentCheck != "mismatch" {
@@ -413,6 +420,9 @@ func (s *Store) SaveEngineDraft(ctx context.Context, actor, id string, d proxy.D
 	}
 	if err = reserveHopping(ctx, tx, e.NodeID, id, reserved); err != nil {
 		return proxy.Draft{}, err
+	}
+	if d.Services == nil {
+		d.Services = []proxy.Service{}
 	}
 	raw, err := json.Marshal(d.Services)
 	if err != nil {

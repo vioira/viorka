@@ -406,6 +406,22 @@ func TestEngineCipherBindsResourceAndDetectsTampering(t *testing.T) {
 	}
 }
 
+func TestEngineEmptyDraftServiceList(t *testing.T) {
+	s := engineFixture(t)
+	draft := saveEngine(t, s, "sing", proxy.Draft{})
+	if draft.Services == nil || len(draft.Services) != 0 {
+		t.Error("saving an empty draft must return an empty service list")
+	}
+	// An empty draft written by older versions can contain JSON null.
+	if _, err := s.db.ExecContext(t.Context(), `UPDATE engine_drafts SET services_json='null' WHERE engine_id='sing'`); err != nil {
+		t.Fatal(err)
+	}
+	e := engineAt(t, s, "sing")
+	if e.Draft.Services == nil || len(e.Draft.Services) != 0 || e.Draft.Version != draft.Version {
+		t.Fatal("empty draft was not readable as a service list")
+	}
+}
+
 func TestEngineUninstallServiceChoices(t *testing.T) {
 	for _, mode := range []string{"keep", "delete", "failed-delete"} {
 		t.Run(mode, func(t *testing.T) {
@@ -419,7 +435,7 @@ func TestEngineUninstallServiceChoices(t *testing.T) {
 				t.Fatal(err)
 			}
 			a := proxy.Action{Operation: "engine.uninstall", DraftVersion: e.Draft.Version - 1, IdempotencyKey: "uninstall", Confirm: true, DeleteServices: mode != "keep"}
-			if _, err = s.EngineAction(ctx, "admin", "sing", a); !errors.Is(err, proxy.ErrConflict) {
+			if _, err = s.EngineAction(ctx, "admin", "sing", a); !errors.Is(err, proxy.ErrEngineDraftChanged) {
 				t.Fatalf("stale uninstall: %v", err)
 			}
 			a.DraftVersion = e.Draft.Version

@@ -37,7 +37,7 @@ export default function EngineServiceTable({
   realm,
   disabled,
   canReveal,
-  onUpdate,
+  onPatch,
   onEdit,
   onReveal,
   onRotate,
@@ -59,16 +59,13 @@ export default function EngineServiceTable({
   realm: boolean;
   disabled: boolean;
   canReveal: boolean;
-  onUpdate: (services: EngineService[]) => void;
+  onPatch: (service: EngineService, changes: Partial<EngineService>) => void;
   onEdit: (service: EngineService, trigger: HTMLElement | null) => void;
   onReveal: (id: string, trigger: HTMLButtonElement) => void;
   onRotate: (service: EngineService, trigger: HTMLElement | null) => void;
   canRotate: boolean;
 }) {
   const actionId = useId();
-  function patch(service: EngineService, changes: Partial<EngineService>) {
-    onUpdate(services.map((item) => (item.id === service.id ? { ...item, ...changes } : item)));
-  }
 
   const columns: DataColumn<EngineService>[] = [
     {
@@ -157,10 +154,6 @@ export default function EngineServiceTable({
             sortable: false,
             render: (_: unknown, service: EngineService) => {
               const info = relayOptions(service);
-              const grants =
-                service.shared_users && !service.pending_delete
-                  ? grantsPath?.(service.id)
-                  : undefined;
               if (!info.loaded) {
                 return <span className="text-(length:--text-xs) text-text-muted">未读取</span>;
               }
@@ -224,7 +217,7 @@ export default function EngineServiceTable({
             aria-label={`启用 ${service.name}`}
             checked={service.enabled}
             disabled={disabled || managedRelay(service.id)}
-            onCheckedChange={(enabled) => patch(service, { enabled: enabled === true })}
+            onCheckedChange={(enabled) => onPatch(service, { enabled: enabled === true })}
           />
         ),
     },
@@ -249,8 +242,7 @@ export default function EngineServiceTable({
           document.getElementById(group)?.querySelector<HTMLElement>('[aria-haspopup="menu"]') ??
           null;
         const info = relayOptions(service);
-        const grants =
-          service.shared_users && !service.pending_delete ? grantsPath?.(service.id) : undefined;
+        const grants = service.shared_users ? grantsPath?.(service.id) : undefined;
         return (
           <div
             id={group}
@@ -262,7 +254,7 @@ export default function EngineServiceTable({
               <Link
                 to={grants}
                 aria-label={`查看 ${service.name} 的客户授权`}
-                className="inline-flex min-h-(--control-height-sm) items-center text-(length:--text-sm) font-medium text-accent hover:underline"
+                className="inline-flex min-h-(--control-height-sm) items-center text-(length:--text-sm) font-medium text-(--accent-strong) hover:underline"
               >
                 客户授权
               </Link>
@@ -318,7 +310,7 @@ export default function EngineServiceTable({
                   disabled,
                   destructive: !service.pending_delete,
                   separatorBefore: true,
-                  onSelect: () => patch(service, { pending_delete: !service.pending_delete }),
+                  onSelect: () => onPatch(service, { pending_delete: !service.pending_delete }),
                 },
               ]}
             />

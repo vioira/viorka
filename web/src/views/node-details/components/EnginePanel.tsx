@@ -1,6 +1,6 @@
 import { ArrowUpRight, KeyRound, Link2, Plus, Waypoints } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useLocation, useSearchParams } from 'react-router';
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import {
   type Connection,
@@ -21,7 +21,7 @@ import { Button } from '@/components/arc/button/button';
 import { Drawer, DrawerContent, useDrawerItem } from '@/components/arc/drawer/drawer';
 import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import EngineConnectionsDialog from '@/components/engine-connections';
-import { proxyServicePath, summarizeServiceRelays } from '@/components/proxy/relay-meta';
+import { summarizeServiceRelays } from '@/components/proxy/relay-meta';
 import RelayDiagnostics from '@/views/relay-routes/components/RelayDiagnostics';
 import RelayDraftDrawer from '@/views/relay-routes/components/RelayDraftDrawer';
 import RelayPublishDialog from '@/views/relay-routes/components/RelayPublishDialog';
@@ -39,6 +39,7 @@ import PresetServiceEditor from './PresetServiceEditor';
 import RealmRelayTable from './RealmRelayTable';
 import ReviewDiffDialog from './ReviewDiffDialog';
 import ServiceEditor from './ServiceEditor';
+import { serviceGrantsPath, serviceRemovalBlock } from './ServiceRemoval';
 import StickyDraftDock from './StickyDraftDock';
 
 function newService(engine: string, publicHost: string): EngineService {
@@ -97,7 +98,8 @@ export default function EnginePanel({
   onReloadRelays: () => Promise<void>;
   onSaved: (draft: EngineDraft) => void;
 }) {
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
+  const navigate = useNavigate();
   const [baseDraft, setBaseDraft] = useState<EngineDraft>(engine.draft);
   const [contentDirty, setContentDirty] = useState(false);
   const [modeOverride, setModeOverride] = useState<OutboundIPMode>();
@@ -191,6 +193,8 @@ export default function EnginePanel({
   }
 
   function updateService(service: EngineService) {
+    const previous = draft.services.find((item) => item.id === service.id);
+    if (previous && !canChangeService(previous, service)) return;
     const conflict = draftPortConflict(service, draft.services, showPortPool);
     if (conflict) {
       toast({
@@ -202,7 +206,7 @@ export default function EnginePanel({
       return;
     }
     update(
-      draft.services.some((item) => item.id === service.id)
+      previous
         ? draft.services.map((item) => (item.id === service.id ? service : item))
         : [...draft.services, service],
     );
@@ -276,13 +280,38 @@ export default function EnginePanel({
     [realm, relaysLoaded, draft.services, managedRelayIds],
   );
 
-  function updateManualRealmServices(nextManual: EngineService[]) {
-    if (!realm || !relaysLoaded) {
-      update(nextManual);
-      return;
+  function grantsPath(id: string) {
+    if (
+      session.user.role === 'admin' &&
+      engine.draft.services.some((service) => service.id === id && service.shared_users)
+    ) {
+      return serviceGrantsPath(engine.id, id);
     }
-    const preservedManaged = draft.services.filter((s) => managedRelayIds.has(s.id));
-    update([...preservedManaged, ...nextManual]);
+  }
+
+  function canChangeService(service: EngineService, changes: Partial<EngineService>) {
+    const id = `service-removal-${engine.id}-${service.id}`;
+    if (changes.pending_delete || (service.enabled && changes.enabled === false)) {
+      const reason = serviceRemovalBlock(engine, service.id);
+      if (reason) {
+        const path = grantsPath(service.id);
+        toast({
+          id,
+          type: 'warning',
+          title: changes.pending_delete ? '暂不能删除服务' : '暂不能停用服务',
+          description: reason,
+          action: path ? { label: '查看授权', onClick: () => void navigate(path) } : undefined,
+        });
+        return false;
+      }
+    }
+    dismiss(id);
+    return true;
+  }
+
+  function patchService(service: EngineService, changes: Partial<EngineService>) {
+    if (!canChangeService(service, changes)) return;
+    update(draft.services.map((item) => (item.id === service.id ? { ...item, ...changes } : item)));
   }
 
   const editingService =
@@ -531,17 +560,7 @@ export default function EnginePanel({
               </div>
             </div>
             <EngineServiceTable
-              grantsPath={
-                session.user.role === 'admin'
-                  ? (id) =>
-                      engine.draft.services.some(
-                        (service) =>
-                          service.id === id && service.shared_users && !service.pending_delete,
-                      )
-                        ? `${proxyServicePath(engine.id, id)}&tab=grants`
-                        : undefined
-                  : undefined
-              }
+              grantsPath={grantsPath}
               sharedGrants={engine.shared_grants}
               meteredShared={engine.name === 'sing-box'}
               services={realm && relaysLoaded ? manualRealmServices : draft.services}
@@ -575,7 +594,7 @@ export default function EnginePanel({
                 rotationFocus.current = trigger;
                 setRotating(service);
               }}
-              onUpdate={realm && relaysLoaded ? updateManualRealmServices : update}
+              onPatch={patchService}
               onEdit={editService}
               onReveal={(id, trigger) => void reveal(trigger, id)}
             />

@@ -14927,7 +14927,7 @@ paths:
         - cookieAuth: []
   /api/v1/engines/{id}/actions:
     post:
-      description: "Minimum role: operator. Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
+      description: "Minimum role: operator. Metered sing-box uninstall requires all personal grants to be withdrawn and final counters settled. Disabling or removing a published shared listener checks that listener. A 409 distinguishes assigned subscriptions (singbox_service_in_use), withdrawal or settlement (singbox_withdrawal_pending), unresolved grant changes (singbox_user_sync_pending), and quota policy changes (singbox_admission_pending). Engine access is node-scoped; administrator ownership is explicit. Execution requires online engine.manage.v9 Agent. 202 is acceptance only; poll task state. Draft writes are version-conditional and do not deploy."
       operationId: engineAction
       parameters:
         - in: path

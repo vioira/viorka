@@ -28,6 +28,7 @@ import EngineOwnershipHelp from './EngineOwnershipHelp';
 import EnginePresence from './EnginePresence';
 import EngineRecovery from './EngineRecovery';
 import EngineVersionOperation from './EngineVersionOperation';
+import { engineUninstallBlock, ServiceGrantLinks, serviceRemovalBlock } from './ServiceRemoval';
 import SingboxMeteringControl from './SingboxMeteringControl';
 import { singboxMeteringUnavailable } from './SingboxMeteringHelp';
 
@@ -206,11 +207,18 @@ export default function EngineRuntime({
     {
       title: '卸载引擎',
       operation: 'engine.uninstall',
-      description: '停止并移除 Viorka 托管的引擎及系统服务，全部关联服务将中断。',
+      description: `停止并卸载 Viorka 托管的 ${engine.name} 及其系统服务。现有连接将中断，卸载成功后订阅中的对应服务将失效。`,
       disabled: disabled || session.user.role !== 'admin',
     },
   ];
   const action = actions.find((item) => item.title === selected);
+  const uninstall = action?.operation === 'engine.uninstall';
+  const uninstallBlock = uninstall ? engineUninstallBlock(engine) : '';
+  const blockedServices = uninstallBlock
+    ? engine.draft.services.filter((service) =>
+        serviceRemovalBlock(engine, service.id, 'uninstall'),
+      )
+    : [];
 
   function focusMenu() {
     menu.current?.querySelector<HTMLElement>('button')?.focus();
@@ -451,7 +459,9 @@ export default function EngineRuntime({
         <EngineOperation
           key={action.title}
           title={action.title}
-          description={action.description}
+          description={uninstallBlock || action.description}
+          confirmVariant={uninstall ? 'danger' : 'primary'}
+          confirmDisabled={Boolean(uninstallBlock)}
           disabled={action.disabled}
           returnFocus={focusMenu}
           open
@@ -465,36 +475,44 @@ export default function EngineRuntime({
               action.operation,
               key,
               session,
-              action.operation === 'engine.uninstall'
+              uninstall
                 ? { delete_services: serviceChoice === 'delete' }
                 : { ...action.options, impact_snapshot: snapshot },
             )
           }
           onDone={refresh}
         >
-          {action.operation === 'engine.uninstall' && engine.draft.services.length > 0
-            ? (locked) => (
-                <fieldset disabled={locked} className="min-w-0">
-                  <RadioGroup
-                    label={`关联服务（${engine.draft.services.length} 项）`}
-                    value={serviceChoice}
-                    onValueChange={setServiceChoice}
-                    options={[
-                      {
-                        value: 'keep',
-                        label: '保留服务',
-                        description: '保留配置和凭证，重新安装后应用配置即可恢复。',
-                      },
-                      {
-                        value: 'delete',
-                        label: '删除全部关联服务',
-                        description: '卸载成功后删除服务配置和凭证，无法撤销。',
-                      },
-                    ]}
-                  />
-                </fieldset>
+          {blockedServices.length > 0
+            ? () => (
+                <ServiceGrantLinks
+                  engine={engine}
+                  services={blockedServices}
+                  admin={session.user.role === 'admin'}
+                />
               )
-            : undefined}
+            : uninstall && !uninstallBlock && engine.draft.services.length > 0
+              ? (locked) => (
+                  <fieldset disabled={locked} className="min-w-0">
+                    <RadioGroup
+                      label={`关联服务（${engine.draft.services.length} 项）`}
+                      value={serviceChoice}
+                      onValueChange={setServiceChoice}
+                      options={[
+                        {
+                          value: 'keep',
+                          label: '保留服务',
+                          description: '保留服务配置和凭证，重装后需重新发布配置并分配订阅。',
+                        },
+                        {
+                          value: 'delete',
+                          label: '删除全部关联服务',
+                          description: '卸载成功后删除服务配置和凭证，无法撤销。',
+                        },
+                      ]}
+                    />
+                  </fieldset>
+                )
+              : undefined}
         </EngineOperation>
       )}
     </section>

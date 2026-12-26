@@ -45,7 +45,8 @@ export default function EngineOperation({
   run: (key: string, snapshot?: string) => Promise<{ id?: string; local_only?: boolean }>;
   onDone: () => Promise<void>;
 }) {
-  const { toast } = useToastStack();
+  const { toast, dismiss } = useToastStack();
+  const errorId = `engine-${title}`;
   const formId = useId();
   const reasonId = useId();
   const [localOpen, setLocalOpen] = useState(false);
@@ -67,6 +68,7 @@ export default function EngineOperation({
     if (locked.current || disabled || confirmDisabled || unverified) return;
     locked.current = true;
     setBusy(true);
+    dismiss(errorId);
     onBusyChange?.(true);
     key.current ??= crypto.randomUUID();
     try {
@@ -80,19 +82,20 @@ export default function EngineOperation({
       });
       await onDone();
     } catch (error) {
-      if (
+      if (error instanceof Error && error.name === 'AbortError') return;
+      const rejected =
         error instanceof ApiError &&
         error.status !== undefined &&
-        [400, 403, 404, 409, 422].includes(error.status)
-      ) {
+        [400, 403, 404, 409, 422].includes(error.status);
+      if (rejected) {
         key.current = null;
         if (reviewTarget) impacts.retry();
         onRejected?.();
       }
       toast({
-        id: `engine-${title}`,
+        id: errorId,
         type: 'error',
-        title: '引擎任务提交未确认',
+        title: rejected ? `无法${title}` : '引擎任务提交未确认',
         description: error instanceof Error ? error.message : '请重试，同一操作会复用请求标识。',
       });
     } finally {
@@ -186,12 +189,16 @@ export default function EngineOperation({
           </>
         }
       >
-        {reviewTarget && <RelayImpactReview state={impacts} refresh={onDone} />}
-        {children && (
-          <form id={formId} onSubmit={submit}>
-            {children(busy || key.current !== null)}
-          </form>
-        )}
+        {reviewTarget || children ? (
+          <>
+            {reviewTarget && <RelayImpactReview state={impacts} refresh={onDone} />}
+            {children && (
+              <form id={formId} onSubmit={submit}>
+                {children(busy || key.current !== null)}
+              </form>
+            )}
+          </>
+        ) : null}
       </DialogContent>
     </Dialog>
   );

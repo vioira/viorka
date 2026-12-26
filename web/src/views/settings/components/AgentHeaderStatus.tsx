@@ -1,5 +1,4 @@
-import { ChevronDown, ChevronUp } from 'lucide-react';
-import { useId, useState } from 'react';
+import { Users } from 'lucide-react';
 import type { AgentHeaderPolicy } from '@/api/agent-user-agent';
 import { Button } from '@/components/arc/button/button';
 
@@ -12,9 +11,13 @@ const deliveries = {
   unsupported: '需升级 Agent',
 };
 
-export default function AgentHeaderStatus({ policy }: { policy: AgentHeaderPolicy }) {
-  const [expanded, setExpanded] = useState(false);
-  const listId = useId();
+export default function AgentHeaderStatus({
+  policy,
+  onOpenMatches,
+}: {
+  policy: AgentHeaderPolicy;
+  onOpenMatches?: () => void;
+}) {
   const { stats, phase, requests } = policy;
   const counts =
     phase === 'stable'
@@ -27,7 +30,6 @@ export default function AgentHeaderStatus({ policy }: { policy: AgentHeaderPolic
     mismatch: '不匹配',
     unseen: '未验证',
   };
-  const Toggle = expanded ? ChevronUp : ChevronDown;
   return (
     <div className="min-w-0 space-y-3">
       <dl className="grid grid-cols-2 gap-4 sm:grid-cols-4">
@@ -51,39 +53,17 @@ export default function AgentHeaderStatus({ policy }: { policy: AgentHeaderPolic
       )}
       {stats.attention.length > 0 && (
         <>
-          <Button
-            size="sm"
-            variant="secondary"
-            aria-controls={listId}
-            aria-expanded={expanded}
-            onClick={() => setExpanded((open) => !open)}
-          >
-            <Toggle size={16} aria-hidden="true" />
-            {expanded ? '收起节点' : '查看待确认节点'}
+          <Button size="sm" variant="secondary" onClick={onOpenMatches}>
+            <Users size={16} aria-hidden="true" />
+            查看节点匹配
           </Button>
-          <div id={listId} hidden={!expanded}>
-            <ul className="max-h-64 divide-y-[1px] divide-border overflow-y-auto text-(length:--text-sm)">
-              {stats.attention.map((node) => (
-                <li
-                  key={node.id}
-                  className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 py-2"
-                >
-                  <span className="min-w-0 wrap-anywhere">{node.name}</span>
-                  <span className="text-text-secondary">
-                    {matches[node.match]}，{deliveries[node.delivery]}
-                    {node.checked_at && (
-                      <time className="ml-2 tabular-nums" dateTime={node.checked_at}>
-                        {new Date(node.checked_at).toLocaleString()}
-                      </time>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-            {stats.attention.length === 50 && (
-              <p className="text-text-secondary">最多显示 50 个待确认节点。</p>
-            )}
-          </div>
+          <ul className="sr-only" aria-label="待确认节点">
+            {stats.attention.map((node) => (
+              <li key={node.id}>
+                {node.name}，{matches[node.match]}，{deliveries[node.delivery]}
+              </li>
+            ))}
+          </ul>
         </>
       )}
     </div>

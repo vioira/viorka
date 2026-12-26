@@ -381,6 +381,9 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		if id == "saveEngineDraft" {
 			op.Description += "JSON request body limit: 8388608 bytes (8 MiB). "
 		}
+		if id == "engineAction" {
+			op.Description += "Metered sing-box uninstall requires all personal grants to be withdrawn and final counters settled. Disabling or removing a published shared listener checks that listener. A 409 distinguishes assigned subscriptions (singbox_service_in_use), withdrawal or settlement (singbox_withdrawal_pending), unresolved grant changes (singbox_user_sync_pending), and quota policy changes (singbox_admission_pending). "
+		}
 		if id == "listEngines" {
 			op.Description += "Returns summaries only: runtime/sync state, draft_version, desired/observed revisions and service_count. Read /engines/{id} for the selected configuration. Both enforce node engine access."
 		}

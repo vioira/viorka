@@ -24,13 +24,10 @@ func guardSingboxEngineAction(ctx context.Context, tx *sql.Tx, e proxy.Engine, a
 	wantsMetering := a.SingboxMetering != nil && *a.SingboxMetering
 	offProfileStop := a.Operation == "engine.stop" && profile != "" && profile != e.Name
 	if (e.SingboxMetering || wantsMetering) && !e.SingboxUsersCapable && !offProfileStop {
-		return proxy.ErrUnavailable
+		return proxy.ErrSingboxUsersUnavailable
 	}
 	if !e.SingboxMetering || a.Operation == "engine.inspect" {
 		return nil
-	}
-	if a.Operation == "engine.uninstall" {
-		return proxy.ErrConflict
 	}
 	// The engine revision cannot move before an ambiguous mutation has been
 	// reconciled on the same base configuration.
@@ -39,9 +36,11 @@ func guardSingboxEngineAction(ctx context.Context, tx *sql.Tx, e proxy.Engine, a
 		return err
 	}
 	if pending {
-		return proxy.ErrConflict
+		return proxy.ErrSingboxSyncPending
 	}
-	if a.SingboxMetering != nil && !wantsMetering {
+	// Uninstall removes the managed meter on the Agent. Like switching it
+	// off, it must wait for all credentials and final counters to drain.
+	if a.Operation == "engine.uninstall" || a.SingboxMetering != nil && !wantsMetering {
 		return guardSingboxGrantsDrained(ctx, tx, e.ID, "")
 	}
 	return nil
@@ -52,10 +51,18 @@ func guardSingboxGrantsDrained(ctx context.Context, tx *sql.Tx, engine, service 
 	if err != nil {
 		return err
 	}
-	if pending {
-		return proxy.ErrConflict
+	if !pending {
+		return nil
 	}
-	return nil
+	var assigned bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_user_grants
+		WHERE engine_id=? AND (?='' OR service_id=?) AND linked=1 AND desired_present=1)`, engine, service, service).Scan(&assigned); err != nil {
+		return err
+	}
+	if assigned {
+		return proxy.ErrSingboxServiceInUse
+	}
+	return proxy.ErrSingboxWithdrawalPending
 }
 
 func singboxGrantsPending(ctx context.Context, q engineQuery, engine, service string) (bool, error) {
@@ -291,7 +298,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		return scheduler.Task{}, err
 	}
 	if active {
-		return scheduler.Task{}, proxy.ErrConflict
+		return scheduler.Task{}, proxy.ErrEngineTaskActive
 	}
 	if a.Operation != "engine.install" && a.Operation != "engine.inspect" && (e.Status == "not_installed" || e.Status == "unknown" || e.Status == "degraded") {
 		return scheduler.Task{}, proxy.ErrConflict
@@ -300,7 +307,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		return scheduler.Task{}, proxy.ErrConflict
 	}
 	if a.Operation == "engine.uninstall" && a.DraftVersion != e.Draft.Version {
-		return scheduler.Task{}, proxy.ErrConflict
+		return scheduler.Task{}, proxy.ErrEngineDraftChanged
 	}
 	if a.Operation != "engine.apply" && a.Operation != "engine.inspect" && a.Operation != "engine.start" && a.Operation != "engine.stop" {
 		var pending bool
@@ -308,7 +315,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, err
 		}
 		if pending {
-			return scheduler.Task{}, proxy.ErrConflict
+			return scheduler.Task{}, proxy.ErrEngineTargetPending
 		}
 	}
 	// start and upgrade persist the currently applied command, even when the
@@ -344,7 +351,7 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 			return scheduler.Task{}, err
 		}
 		if settling {
-			return scheduler.Task{}, proxy.ErrConflict
+			return scheduler.Task{}, proxy.ErrSingboxAdmissionPending
 		}
 	}
 	if name == "sing-box" && (e.SingboxMetering || a.SingboxMetering != nil) {
@@ -387,7 +394,10 @@ func (s *Store) engineAction(ctx context.Context, actor, node, name, id string, 
 		return scheduler.Task{}, proxy.ErrInvalid
 	}
 	if a.Operation == "engine.apply" {
-		if e.Draft.Version != a.DraftVersion || len(snapshot) != 64 {
+		if e.Draft.Version != a.DraftVersion {
+			return scheduler.Task{}, proxy.ErrEngineDraftChanged
+		}
+		if len(snapshot) != 64 {
 			return scheduler.Task{}, proxy.ErrConflict
 		}
 		review, err := s.relayImpactsTx(ctx, tx, actor, e, a.RotateServiceID, a.RestorePrevious)

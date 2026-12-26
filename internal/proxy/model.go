@@ -3,14 +3,15 @@ package proxy
 import (
 	"context"
 	"errors"
-	v1 "github.com/vioira/viorka/protocol/v1"
-
+	"fmt"
 	"net"
 	"net/netip"
 	"regexp"
 	"strconv"
 	"strings"
 	"unicode"
+
+	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
 type EngineProfileMismatch string
@@ -25,8 +26,16 @@ var (
 	ErrHoppingInvalid            = errors.New("invalid Hysteria2 port hopping settings")
 	ErrInvalid                   = errors.New("invalid engine configuration")
 	ErrConflict                  = errors.New("engine revision conflict")
+	ErrEngineDraftChanged        = fmt.Errorf("engine draft changed: %w", ErrConflict)
+	ErrEngineTaskActive          = fmt.Errorf("engine task active: %w", ErrConflict)
+	ErrEngineTargetPending       = fmt.Errorf("engine target not confirmed: %w", ErrConflict)
+	ErrSingboxAdmissionPending   = fmt.Errorf("sing-box admission change not confirmed: %w", ErrConflict)
+	ErrSingboxSyncPending        = fmt.Errorf("sing-box user sync not confirmed: %w", ErrConflict)
+	ErrSingboxServiceInUse       = fmt.Errorf("sing-box shared service assigned: %w", ErrConflict)
+	ErrSingboxWithdrawalPending  = fmt.Errorf("sing-box grant withdrawal or settlement pending: %w", ErrConflict)
 	ErrForbidden                 = errors.New("engine access denied")
 	ErrUnavailable               = errors.New("engine capability unavailable")
+	ErrSingboxUsersUnavailable   = fmt.Errorf("sing-box user management unavailable: %w", ErrUnavailable)
 	ErrQuotaPaused               = errors.New("all published listeners paused by quota")
 	ErrConfigSharedUsers         = errors.New("engine configuration contains personal credentials")
 	ErrOutboundIPModeUnavailable = errors.New("engine outbound IP mode unavailable")

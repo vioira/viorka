@@ -632,6 +632,22 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 409, "engine_recovery_unsupported", "当前 Agent 未提供引擎管理能力。请检查 Agent 是否在 Linux amd64 或 arm64 上以 root 运行，并能访问 systemd 或 OpenRC")
 	case errors.Is(err, proxy.ErrRecoveryUnsupported):
 		fail(w, 409, "engine_recovery_unsupported", "当前 Agent 支持引擎管理，但未提供恢复能力。请更新至支持托管引擎恢复的 Agent，待其重新连接后重试")
+	case errors.Is(err, proxy.ErrEngineDraftChanged):
+		fail(w, 409, "engine_draft_changed", "引擎草稿已更新。请刷新引擎列表，核对最新草稿后再试。")
+	case errors.Is(err, proxy.ErrEngineTaskActive):
+		fail(w, 409, "engine_task_active", "此引擎还有未完成的任务。请在节点「任务」中查看进度，完成后再试。")
+	case errors.Is(err, proxy.ErrEngineTargetPending):
+		fail(w, 409, "engine_target_pending", "节点尚未确认已发布的配置。请检查同步状态，待节点确认后再试。")
+	case errors.Is(err, proxy.ErrSingboxUsersUnavailable):
+		fail(w, 409, "singbox_users_unavailable", "节点缺少共享开户与计量能力。请在「更多操作」中打开「共享开户与按用户计量」，重新检测环境。")
+	case errors.Is(err, proxy.ErrSingboxAdmissionPending):
+		fail(w, 409, "singbox_admission_pending", "节点正在核对 sing-box 配额保护规则。请等待核对完成后再试。")
+	case errors.Is(err, proxy.ErrSingboxSyncPending):
+		fail(w, 409, "singbox_user_sync_pending", "节点尚未确认 sing-box 授权变更。请保持节点在线，等待授权同步后再试。")
+	case errors.Is(err, proxy.ErrSingboxServiceInUse):
+		fail(w, 409, "singbox_service_in_use", "共享服务仍关联个人订阅。请管理员在「客户授权」中撤销相关授权，等待节点确认并结清尾量后再试。")
+	case errors.Is(err, proxy.ErrSingboxWithdrawalPending):
+		fail(w, 409, "singbox_withdrawal_pending", "共享授权尚未确认撤销或流量尾量尚未结清。请保持节点在线，等待结算完成后再试。")
 	case errors.Is(err, proxy.ErrConflict):
 		fail(w, 409, "engine_conflict", "草稿、端口或引擎状态冲突，请刷新并检查未完成任务")
 	case errors.Is(err, proxy.ErrHoppingUnavailable):
