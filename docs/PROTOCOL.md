@@ -42,7 +42,11 @@ Panel 与 `viorka-agent` 之间采用 HTTPS 引导。管理、遥测和补传均
 
 ## WSS 帧规范、限流与生命周期
 
-实现位于 `protocol/v1/decode.go` 与 `internal/gateway/gateway.go`：
+实现位于 `internal/httpapi/agent_websocket.go`、`protocol/v1/decode.go` 与 `internal/gateway/gateway.go`。
+
+- **请求边界**。Agent 引导与 WSS 请求均不得携带 `Origin`、`Cookie` 或查询串。握手使用无请求体的 GET，且只允许一个 `Authorization: Bearer <token>` 头。令牌为 64 位小写十六进制字符串。Panel 在访问会话存储前检查升级头及令牌格式。
+- **握手准入**。每个 Panel 进程按来源 IP 每秒补充 10 次，最多积累 120 次。全局每秒补充 60 次，最多积累 600 次。单独记录最多 4096 个来源，更多来源共享 128 个散列桶。最多同时执行 64 次初次鉴权，初查与网关复核各有 5 秒超时。长连接不占初查名额。
+- **重试**。握手超限返回 HTTP 429 及 `Retry-After: 1`，会话存储暂不可用时返回 503。两种情况均可退避重试。已建立连接的遥测帧不消耗握手额度。
 
 - **Envelope 版本**：`1.0`，JSON 严格解码（拒绝未知字段、尾随内容与超过 16 层的嵌套）。
 - **帧大小限制**：默认文本帧上限 **64 KiB**；仅当活跃连接存在正在执行的 `engine.recover` 任务且 `correlation_id` 匹配其 `task.result` 时，放宽至 **128 KiB**（`MaxEngineRecoveryReplyBytes`）。

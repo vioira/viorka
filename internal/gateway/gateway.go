@@ -160,6 +160,13 @@ func (g *Gateway) Close() {
 	g.mu.Unlock()
 	g.wg.Wait()
 }
+
+func handshakeProblem(w http.ResponseWriter, status int, code, message string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"code": code, "message": message})
+}
+
 func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node string, expires time.Time) {
 	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
@@ -185,7 +192,7 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	if g.closed || len(g.connections) >= 1024 || g.connections[node] != nil {
 		g.mu.Unlock()
 		gate.Unlock()
-		http.Error(w, "connection unavailable", http.StatusConflict)
+		handshakeProblem(w, http.StatusConflict, "conflict", "节点连接暂不可用")
 		return
 	}
 	g.connections[node] = cancel
@@ -221,8 +228,15 @@ func (g *Gateway) Serve(w http.ResponseWriter, r *http.Request, token, node stri
 	}()
 	// The reserved slot excludes a concurrent identity reset. Revocation can
 	// cancel this context even while the credential read is waiting for storage.
-	if current, _, err := g.auth.Authenticate(ctx, token); err != nil || current != node || ctx.Err() != nil {
-		http.Error(w, "identity unavailable", http.StatusUnauthorized)
+	lookup, stopLookup := context.WithTimeout(ctx, 5*time.Second)
+	current, _, err := g.auth.Authenticate(lookup, token)
+	stopLookup()
+	if err != nil && !errors.Is(err, auth.ErrUnauthorized) {
+		handshakeProblem(w, http.StatusServiceUnavailable, "unavailable", "身份服务暂不可用")
+		return
+	}
+	if err != nil || current != node || ctx.Err() != nil {
+		handshakeProblem(w, http.StatusUnauthorized, "unauthorized", "节点会话无效")
 		return
 	}
 	conn, err := websocket.Accept(w, r, nil)

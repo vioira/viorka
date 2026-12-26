@@ -37,6 +37,10 @@ func TestTelemetryAgentProcessProbeOnly(t *testing.T) {
 func TestTelemetryAgentProcessSingleWebSocket(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{singleWebSocket: true})
 }
+func TestTelemetryAgentProcessHandshakeRetry(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{singleWebSocket: true, rateLimitFirst: true})
+}
+
 func testTelemetryAgentProcess(t *testing.T, outage bool, soak time.Duration) {
 	testTelemetryAgentProcessFault(t, outage, soak, processFault{})
 }
@@ -94,6 +98,7 @@ func TestTelemetryAgentProcessProbePolicy(t *testing.T) {
 }
 
 type processFault struct {
+	rateLimitFirst                                                                                                     bool
 	refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile, probeOnly bool
 	policy                                                                                                             *probePolicyCase
 }
@@ -110,7 +115,7 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	}
 	accepted := make(chan acceptedFrame, 64)
 	var posts atomic.Uint64
-	var sessionsIssued atomic.Uint64
+	var sessionsIssued, handshakes atomic.Uint64
 	var renewals atomic.Uint64
 	var refusing atomic.Bool
 	refusals := make(chan time.Time, 4)
@@ -210,6 +215,13 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 			}
 			if r.URL.Path != "/api/v1/agents/ws" {
 				next.ServeHTTP(w, r)
+				return
+			}
+			if fault.rateLimitFirst && handshakes.Add(1) == 1 {
+				// Simulate a saturated entrypoint before upgrading. The retry must
+				// reuse the same HTTPS session and still renew in place.
+				w.Header().Set("Retry-After", "1")
+				fail(w, http.StatusTooManyRequests, "rate_limited", "握手请求过于频繁，请稍后重试")
 				return
 			}
 			socketMu.Lock()
@@ -705,6 +717,9 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 		t.Fatal("task idempotency changed during telemetry")
 	}
 	if fault.singleWebSocket {
+		if fault.rateLimitFirst && handshakes.Load() != 2 {
+			t.Fatalf("expected one retry after 429, got %d attempts", handshakes.Load())
+		}
 		if posts.Load() != 0 || receiptProxy.connections.Load() != 1 || sessionsIssued.Load() != 1 || renewals.Load() != 1 {
 			t.Fatalf("expected one WSS, one HTTPS bootstrap, one in-place renewal and no HTTP uploads: upgrades=%d bootstrap=%d renewals=%d uploads=%d", receiptProxy.connections.Load(), sessionsIssued.Load(), renewals.Load(), posts.Load())
 		}
