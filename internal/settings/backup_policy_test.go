@@ -297,3 +297,56 @@ func TestBackupKeyCannotBeReplacedOverCiphertext(t *testing.T) {
 		})
 	}
 }
+
+func TestBackupBusyOperationsPreservePendingRestore(t *testing.T) {
+	b, s := testBackups(t)
+	ctx := t.Context()
+	v, err := b.Create(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = b.PrepareRestore(ctx, "admin", v.ID); err != nil {
+		t.Fatal(err)
+	}
+	s.policy.Enabled = false
+	for _, tc := range []struct {
+		name string
+		fn   func() error
+		want error
+	}{
+		{"cancel", func() error { return b.CancelRestore(ctx, "admin") }, auth.ErrConflict},
+		{"prune", b.Prune, auth.ErrConflict},
+		{"schedule", func() error { return b.scheduled(ctx, nil, time.Now()) }, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			b.mu.Lock()
+			done := make(chan error, 1)
+			go func() { done <- tc.fn() }()
+			select {
+			case err := <-done:
+				b.mu.Unlock()
+				if !errors.Is(err, tc.want) {
+					t.Fatalf("got %v, want %v", err, tc.want)
+				}
+			case <-time.After(2 * time.Second):
+				b.mu.Unlock()
+				<-done
+				t.Fatal("operation queued behind active backup")
+			}
+		})
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if records, err := b.ListContext(cancelled); records != nil || !errors.Is(err, context.Canceled) {
+		t.Fatal("cancelled list returned partial results", err)
+	}
+	if err = b.CancelRestore(cancelled, "admin"); !errors.Is(err, context.Canceled) {
+		t.Fatal("expired request cancelled the plan", err)
+	}
+	if id, err := b.Pending(); err != nil || id != v.ID {
+		t.Fatal("lost restore plan", id, err)
+	}
+	if err := b.CancelRestore(ctx, "admin"); err != nil {
+		t.Fatal(err)
+	}
+}

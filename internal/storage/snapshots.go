@@ -79,6 +79,13 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 		return e
 	}
 	defer db.Close()
+	var packed bool
+	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE lower(name) IN ('v3_hours','v3_meta'))`).Scan(&packed); e != nil {
+		return e
+	}
+	if packed {
+		return errors.New("packed traffic must be expanded before validation")
+	}
 	var result string
 	if e = db.QueryRowContext(ctx, `PRAGMA quick_check`).Scan(&result); e != nil {
 		return e

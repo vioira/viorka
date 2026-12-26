@@ -10,6 +10,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/jackc/pgx/v5"
+
 	"github.com/vioira/viorka/migrations"
 )
 
@@ -23,12 +25,21 @@ func (s *Store) BackupWithoutHistory(ctx context.Context, path string) error {
 	return s.backupLogical(ctx, path, true)
 }
 
-func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory bool) (err error) {
-	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
-	if err != nil {
+func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory bool) error {
+	return s.exportLogical(ctx, path, excludeHistory, false)
+}
+
+// BackupPacked writes an intermediate file for the V3 writer only. Publication
+// requires decryption, expansion and validation of the complete staging DB.
+func (s *Store) BackupPacked(ctx context.Context, path string, excludeHistory bool) error {
+	if err := s.flushSubscriptionAccess(ctx); err != nil {
 		return err
 	}
-	if err = f.Close(); err != nil {
+	return s.exportLogical(ctx, path, excludeHistory, true)
+}
+
+func (s *Store) exportLogical(ctx context.Context, path string, excludeHistory, packed bool) (err error) {
+	if err = createSnapshotFile(path); err != nil {
 		return err
 	}
 	defer func() {
@@ -46,6 +57,11 @@ func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory b
 		return err
 	}
 	defer dest.Rollback()
+	if packed {
+		if err = limitArchivePages(ctx, dest, 1<<30); err != nil {
+			return err
+		}
+	}
 	if _, err = dest.ExecContext(ctx, `CREATE TABLE schema_migrations(version TEXT NOT NULL PRIMARY KEY,sha256 TEXT NOT NULL)`); err != nil {
 		return err
 	}
@@ -79,11 +95,39 @@ func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory b
 			return err
 		}
 	}
-	source, err := s.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	var rebuild func() error
+	if !packed {
+		rebuild, err = deferTrafficExpiry(ctx, dest)
+		if err != nil {
+			return err
+		}
+	}
+	// The primary reader never uses the optional telemetry replica. A separate
+	// mode=ro WAL connection keeps a logical export off SQLite's sole writer.
+	pool := s.reader()
+	if !s.postgres && s.archiveDB != "" {
+		ro, e := snapshotDB(s.archiveDB, true)
+		if e != nil {
+			return e
+		}
+		defer ro.Close()
+		if _, e = ro.ExecContext(ctx, "PRAGMA busy_timeout=5000"); e != nil {
+			return e
+		}
+		pool = ro
+	}
+	source, err := pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	if err != nil {
 		return err
 	}
 	defer source.Rollback()
+	if s.postgres {
+		// Bound the cold count scan and larger non-hourly tables on this
+		// export transaction only. Keep the normal lock and idle deadlines.
+		if _, err = source.ExecContext(ctx, "SET LOCAL statement_timeout = '120s'"); err != nil {
+			return fmt.Errorf("set export statement timeout: %w", err)
+		}
+	}
 	for _, table := range tables {
 		if excludeHistory {
 			switch table {
@@ -91,15 +135,33 @@ func (s *Store) backupLogical(ctx context.Context, path string, excludeHistory b
 				continue
 			}
 		}
-		if err = copySnapshotTable(ctx, source, dest, table); err != nil {
+		if table == "member_traffic_hourly" {
+			if packed {
+				err = packTraffic(ctx, source, dest)
+			} else {
+				err = copyStandardHours(ctx, source, dest)
+			}
+		} else {
+			err = copySnapshotTable(ctx, source, dest, table)
+		}
+		if err != nil {
 			return fmt.Errorf("snapshot table %s: %w", table, err)
 		}
 	}
 	if err = source.Commit(); err != nil {
 		return err
 	}
+	// Release the WAL reader / PostgreSQL transaction before sorting the index.
+	if rebuild != nil {
+		if err = rebuild(); err != nil {
+			return err
+		}
+	}
 	if err = dest.Commit(); err != nil {
 		return err
+	}
+	if packed {
+		return nil
 	}
 	return ValidateSnapshot(ctx, path)
 }
@@ -217,24 +279,36 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	if err != nil {
 		return err
 	}
-	dest, err := s.db.BeginTx(ctx, nil)
+	// Keep TRUNCATE, every COPY and identity repair on the one primary
+	// writer. Never open a second connection or mix native and sql.Tx work.
+	writer, err := s.db.Conn(ctx)
 	if err != nil {
 		return err
 	}
-	defer dest.Rollback()
-	quoted := make([]string, len(tables))
-	for i, table := range tables {
-		quoted[i] = quoteIdentifier(table)
-	}
-	if _, err = dest.ExecContext(ctx, `TRUNCATE TABLE `+strings.Join(quoted, ",")+` RESTART IDENTITY`); err != nil {
-		return err
-	}
-	for _, table := range tables {
-		if err = copySnapshotTable(ctx, source, dest, table); err != nil {
-			return fmt.Errorf("restore table %s: %w", table, err)
+	defer writer.Close()
+	err = writer.Raw(func(raw any) error {
+		conn, ok := raw.(*postgresConn)
+		if !ok {
+			return fmt.Errorf("PostgreSQL writer does not support COPY")
 		}
-	}
-	if _, err = dest.ExecContext(ctx, `SELECT setval(pg_get_serial_sequence('subscription_accesses','id'),coalesce((SELECT max(id) FROM subscription_accesses),0)+1,false)`); err != nil {
+		return pgx.BeginFunc(ctx, conn.Conn.Conn(), func(tx pgx.Tx) error {
+			quoted := make([]string, len(tables))
+			for i, table := range tables {
+				quoted[i] = quoteIdentifier(table)
+			}
+			if _, err := tx.Exec(ctx, `TRUNCATE TABLE `+strings.Join(quoted, ",")+` RESTART IDENTITY`); err != nil {
+				return err
+			}
+			for _, table := range tables {
+				if err := restoreSnapshotTable(ctx, source, tx, table); err != nil {
+					return fmt.Errorf("restore table %s: %w", table, err)
+				}
+			}
+			_, err := tx.Exec(ctx, `SELECT setval(pg_get_serial_sequence('subscription_accesses','id'),coalesce((SELECT max(id) FROM subscription_accesses),0)+1,false)`)
+			return err
+		})
+	})
+	if err != nil {
 		return err
 	}
 	for i := range s.webSessionGenerations {
@@ -247,5 +321,60 @@ func (s *Store) RestorePostgresSnapshot(ctx context.Context, path string) error 
 	s.monitoringCache.publication.Store(nil)
 	s.monitoringCache.realtime.Store(nil)
 	s.monitoringCache.probes.forget("")
-	return dest.Commit()
+	return nil
+}
+
+const (
+	restoreBatchRows      = 16384
+	restoreBatchTextBytes = 8 << 20
+)
+
+// Bound each COPY statement independently of the overall transaction. pgx
+// encodes the current row before requesting the next one, so even a full
+// history restore needs only one row of scan destinations plus its buffers.
+func restoreSnapshotTable(ctx context.Context, source *sql.Tx, dest pgx.Tx, table string) error {
+	rows, err := source.QueryContext(ctx, `SELECT * FROM `+quoteIdentifier(table))
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	columns, err := rows.Columns()
+	if err != nil {
+		return err
+	}
+	values, pointers := make([]any, len(columns)), make([]any, len(columns))
+	for i := range values {
+		pointers[i] = &values[i]
+	}
+	for rows.Next() {
+		var count int64
+		var textBytes int
+		stream := pgx.CopyFromFunc(func() ([]any, error) {
+			if count >= restoreBatchRows || textBytes >= restoreBatchTextBytes {
+				return nil, nil
+			}
+			// The outer loop positioned the cursor on the first row.
+			if count != 0 && !rows.Next() {
+				return nil, rows.Err()
+			}
+			if err := rows.Scan(pointers...); err != nil {
+				return nil, err
+			}
+			for _, v := range values {
+				if text, ok := v.(string); ok {
+					textBytes += len(text)
+				}
+			}
+			count++
+			return values, nil
+		})
+		copied, err := dest.CopyFrom(ctx, pgx.Identifier{table}, columns, stream)
+		if err != nil {
+			return err
+		}
+		if copied != count {
+			return fmt.Errorf("COPY wrote %d of %d rows", copied, count)
+		}
+	}
+	return rows.Err()
 }

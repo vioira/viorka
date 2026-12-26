@@ -1,5 +1,12 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { changePassword, restoreBackup, saveSettings, saveTurnstileSettings } from './settings';
+import { onApiDenied, onApiWrite } from './client';
+import {
+  changePassword,
+  downloadBackup,
+  restoreBackup,
+  saveSettings,
+  saveTurnstileSettings,
+} from './settings';
 import { acceptInvitation, inviteUser } from './users';
 
 const session = {
@@ -119,4 +126,68 @@ it('updates Turnstile settings with a revision and submits a secret only when su
   expect(requests[0].headers.get('X-CSRF-Token')).toBe('test-csrf');
   expect(await requests[0].json()).toEqual(fields);
   expect(await requests[1].json()).toEqual({ ...fields, secret_key: 'replacement' });
+});
+
+it('hands downloads to the browser after an authenticated metadata check', async () => {
+  const link = { href: '', download: '', click: vi.fn() };
+  vi.stubGlobal('document', { createElement: vi.fn(() => link) });
+  const response = new Response(null, { headers: { 'Content-Type': 'application/octet-stream' } });
+  const blob = vi.spyOn(response, 'blob');
+  const fetch = vi.fn().mockResolvedValue(response);
+  vi.stubGlobal('fetch', fetch);
+  const write = vi.fn();
+  const unsubscribe = onApiWrite(write);
+  try {
+    await downloadBackup('snapshot');
+  } finally {
+    unsubscribe();
+  }
+  expect(write).not.toHaveBeenCalled();
+  expect(fetch).toHaveBeenCalledTimes(1);
+  expect(fetch.mock.calls[0][0]).toMatchObject({
+    url: 'http://localhost/api/v1/backups/snapshot/download',
+    method: 'HEAD',
+    credentials: 'same-origin',
+    redirect: 'error',
+    cache: 'no-store',
+  });
+  expect(blob).not.toHaveBeenCalled();
+  expect(link.href).toBe('/api/v1/backups/snapshot/download');
+  expect(link.download).toBe('snapshot.backup');
+  expect(link.click).toHaveBeenCalledTimes(1);
+});
+
+it.each([401, 403, 404, 200])(
+  'does not download an error or HTML response (%s)',
+  async (status) => {
+    const createElement = vi.fn();
+    vi.stubGlobal('document', { createElement });
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValue(
+          new Response(null, { status, headers: { 'Content-Type': 'text/html' } }),
+        ),
+    );
+    const denied = vi.fn();
+    const unsubscribe = onApiDenied(denied);
+    try {
+      await expect(downloadBackup('snapshot')).rejects.toMatchObject(
+        status === 200 ? { kind: 'invalid-response' } : { kind: 'http', status },
+      );
+    } finally {
+      unsubscribe();
+    }
+    expect(denied).toHaveBeenCalledTimes(status === 401 || status === 403 ? 1 : 0);
+    expect(createElement).not.toHaveBeenCalled();
+  },
+);
+
+it('does not start a download if the metadata check loses its connection', async () => {
+  const createElement = vi.fn();
+  vi.stubGlobal('document', { createElement });
+  vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('fetch failed')));
+  await expect(downloadBackup('snapshot')).rejects.toThrow('请检查网络后重试');
+  expect(createElement).not.toHaveBeenCalled();
 });

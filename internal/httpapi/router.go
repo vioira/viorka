@@ -273,14 +273,24 @@ func secureHandler(m http.Handler) http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		if r.URL.Path != "/api/v1/status/events" && r.URL.Path != "/api/v1/ws" && r.URL.Path != "/api/v1/agents/ws" {
 			timeout := 10 * time.Second
-			if r.URL.Path == "/api/v1/backups" && r.Method == http.MethodPost || strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && (r.Method == http.MethodDelete || strings.HasSuffix(r.URL.Path, "/download")) {
+			if r.Method == http.MethodPost && (r.URL.Path == "/api/v1/backups" || r.URL.Path == "/api/v1/backups/restore") {
+				timeout = 30 * time.Minute
+			} else if strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && strings.HasSuffix(r.URL.Path, "/download") {
+				timeout = 15 * time.Minute
+			} else if strings.HasPrefix(r.URL.Path, "/api/v1/backups/") && r.Method == http.MethodDelete {
 				timeout = 3 * time.Minute
 			}
 			ctx, stop := context.WithTimeout(r.Context(), timeout)
 			defer stop()
 			r = r.WithContext(ctx)
-			_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(10 * time.Second))
-			_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
+			controller := http.NewResponseController(w)
+			// For bodyless HTTP/1.1 requests net/http is already reading in the
+			// background to detect disconnects. Timing out that read also cancels
+			// the request, even if the handler has a much longer deadline.
+			if r.ContentLength != 0 && r.Body != nil && r.Body != http.NoBody {
+				_ = controller.SetReadDeadline(time.Now().Add(10 * time.Second))
+			}
+			_ = controller.SetWriteDeadline(time.Now().Add(timeout + 5*time.Second))
 		}
 		m.ServeHTTP(w, r)
 	})
@@ -558,6 +568,9 @@ func decodeLimit(w http.ResponseWriter, r *http.Request, v any, limit int64) boo
 		}
 		return false
 	}
+	// The decoder reached EOF. A slow operation such as restore preflight
+	// must no longer be subject to the request-body deadline.
+	_ = http.NewResponseController(w).SetReadDeadline(time.Time{})
 	return true
 }
 func problem(w http.ResponseWriter, err error) {

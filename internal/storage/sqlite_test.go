@@ -51,10 +51,20 @@ func TestSQLiteMigrationBackupRestore(t *testing.T) {
 	if err = s.Backup(ctx, backup); err != nil {
 		t.Fatal(err)
 	}
-	if err = s.Backup(ctx, backup); err == nil {
-		t.Fatal("backup overwritten")
+	if info, err := os.Stat(backup); err != nil || info.Mode().Perm() != 0600 {
+		t.Fatal("backup should be private", info, err)
+	}
+	if err = s.Backup(ctx, backup); !errors.Is(err, os.ErrExist) {
+		t.Fatal("backup overwritten", err)
 	}
 	s.Close()
+	failed := filepath.Join(t.TempDir(), "incomplete.db")
+	if err = s.Backup(ctx, failed); err == nil {
+		t.Fatal("closed source accepted")
+	}
+	if _, err = os.Lstat(failed); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("failed backup retained plaintext", err)
+	}
 	restored, err := Open(ctx, backup)
 	if err != nil {
 		t.Fatal(err)

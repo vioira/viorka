@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"bytes"
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
@@ -8,15 +9,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/vioira/viorka/internal/auth"
 	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"regexp"
-
 	"sync"
 	"time"
+
+	"github.com/vioira/viorka/internal/auth"
 )
 
 const maxSnapshot = 256 << 20
@@ -44,6 +45,22 @@ type Backups struct {
 	dir      string
 	store    SnapshotStore
 	validate func(context.Context, string) error
+	expandV3 func(context.Context, string) error
+	writeV3  bool
+}
+
+// The startup reader has no Store. Wire the same expansion function before
+// startup and during normal operation. The format switch gates writes only.
+func NewVersionedBackups(path string, store SnapshotStore, validate, expand func(context.Context, string) error, writeV3 bool) (*Backups, error) {
+	if validate == nil || expand == nil {
+		return nil, errors.New("backup validation and expansion are required")
+	}
+	b, err := NewBackups(path, store, validate)
+	if err != nil {
+		return nil, err
+	}
+	b.expandV3, b.writeV3 = expand, writeV3
+	return b, nil
 }
 
 func NewBackups(path string, store SnapshotStore, validate func(context.Context, string) error) (*Backups, error) {
@@ -58,8 +75,14 @@ func NewBackups(path string, store SnapshotStore, validate func(context.Context,
 	if !info.IsDir() || info.Mode().Perm()&0077 != 0 {
 		return nil, fmt.Errorf("backup directory must be private")
 	}
+	// Only the startup reader runs before the scheduler and HTTP handlers.
+	if store == nil {
+		if err := cleanBackupStaging(path); err != nil {
+			slog.Warn("could not clean all abandoned backup files", "error", err)
+		}
+	}
 	b := &Backups{dir: dir, store: store, validate: validate}
-	records, err := b.listRecords()
+	records, err := b.listRecords(context.Background())
 	if records == nil && err != nil {
 		return nil, err
 	}
@@ -169,10 +192,22 @@ func (b *Backups) readKey() (cipher.AEAD, error) {
 	return cipher.NewGCM(block)
 }
 func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory bool) (Backup, error) {
-	var e error
-	raw := filepath.Join(b.dir, id+".sqlite")
-	defer os.Remove(raw)
-	if excludeHistory {
+	started := time.Now()
+	dir, e := os.MkdirTemp(b.dir, ".capture-")
+	if e != nil {
+		return Backup{}, e
+	}
+	defer os.RemoveAll(dir)
+	raw := filepath.Join(dir, id+".sqlite")
+	if b.writeV3 {
+		store, ok := b.store.(interface {
+			BackupPacked(context.Context, string, bool) error
+		})
+		if !ok || b.expandV3 == nil {
+			return Backup{}, errors.New("packed snapshot unavailable")
+		}
+		e = store.BackupPacked(ctx, raw, excludeHistory)
+	} else if excludeHistory {
 		store, ok := b.store.(interface {
 			BackupWithoutHistory(context.Context, string) error
 		})
@@ -190,23 +225,60 @@ func (b *Backups) snapshot(ctx context.Context, actor, id string, excludeHistory
 	if e != nil {
 		return Backup{}, e
 	}
-	if info.Size() > maxSnapshot {
-		return Backup{}, fmt.Errorf("snapshot exceeds size limit")
+	limit := int64(maxSnapshot)
+	if b.writeV3 {
+		limit = maxSnapshotV3
 	}
-	if e = b.validate(ctx, raw); e != nil {
-		return Backup{}, e
+	plainBytes := info.Size()
+	if plainBytes > limit {
+		return Backup{}, fmt.Errorf("snapshot exceeds size limit: %d > %d", plainBytes, limit)
 	}
-	in, e := os.Open(raw)
-	if e != nil {
-		return Backup{}, e
+	if plainBytes*10 >= limit*8 {
+		slog.Warn("backup nearing plaintext limit", "v3", b.writeV3, "bytes", plainBytes, "limit", limit)
 	}
-	defer in.Close()
+	if !b.writeV3 {
+		if e = b.validate(ctx, raw); e != nil {
+			return Backup{}, e
+		}
+	}
 	aead, e := b.key()
 	if e != nil {
 		return Backup{}, e
 	}
 	path := filepath.Join(b.dir, id+".backup")
-	if e = writePrivateFile(path, func(w io.Writer) error { return encryptBackup(ctx, w, in, aead, id) }); e != nil {
+	var verify func(string) error
+	if b.writeV3 {
+		// Exercise the real restore reader before the first visible link, record
+		// success or upload. Reuse the private directory, not the live Store.
+		verify = func(tmp string) error {
+			if err := os.Remove(raw); err != nil {
+				return err
+			}
+			check := filepath.Join(dir, "verify.sqlite")
+			if err := b.decryptFile(ctx, id, tmp, check); err != nil {
+				return err
+			}
+			expanded, err := os.Stat(check)
+			if err != nil {
+				return err
+			}
+			slog.Info("verified V3 snapshot", "packed_bytes", plainBytes, "expanded_bytes", expanded.Size(),
+				"exclude_monitoring", excludeHistory, "elapsed_ms", time.Since(started).Milliseconds())
+			return ctx.Err()
+		}
+	}
+	write := func(w io.Writer) error {
+		in, err := os.Open(raw)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		if b.writeV3 {
+			return encryptBackupV3(ctx, w, in, aead, id, plainBytes)
+		}
+		return encryptBackup(ctx, w, in, aead, id)
+	}
+	if e = writePrivateChecked(path, write, verify); e != nil {
 		return Backup{}, e
 	}
 	info, e = os.Stat(path)
@@ -224,6 +296,10 @@ func writePrivate(path string, data []byte) error {
 	return writePrivateFile(path, func(w io.Writer) error { _, err := w.Write(data); return err })
 }
 func writePrivateFile(path string, write func(io.Writer) error) error {
+	return writePrivateChecked(path, write, nil)
+}
+
+func writePrivateChecked(path string, write func(io.Writer) error, verify func(string) error) error {
 	f, e := os.CreateTemp(filepath.Dir(path), ".pending-")
 	if e != nil {
 		return e
@@ -238,6 +314,11 @@ func writePrivateFile(path string, write func(io.Writer) error) error {
 	}
 	if closeErr != nil {
 		return closeErr
+	}
+	if verify != nil {
+		if e = verify(f.Name()); e != nil {
+			return fmt.Errorf("verify staged archive: %w", e)
+		}
 	}
 	// Link atomically publishes the complete file without overwriting an existing target.
 	if e = os.Link(f.Name(), path); e != nil {
@@ -255,7 +336,10 @@ func (b *Backups) decrypt(ctx context.Context, id, target string) error {
 	if !backupID.MatchString(id) {
 		return auth.ErrInvalid
 	}
-	path := filepath.Join(b.dir, id+".backup")
+	return b.decryptFile(ctx, id, filepath.Join(b.dir, id+".backup"), target)
+}
+
+func (b *Backups) decryptFile(ctx context.Context, id, path, target string) error {
 	info, e := os.Lstat(path)
 	if errors.Is(e, os.ErrNotExist) {
 		return auth.ErrNotFound
@@ -263,7 +347,7 @@ func (b *Backups) decrypt(ctx context.Context, id, target string) error {
 	if e != nil {
 		return e
 	}
-	if !info.Mode().IsRegular() || info.Size() > maxArchive {
+	if !info.Mode().IsRegular() || info.Size() > maxArchiveV3 {
 		return auth.ErrInvalid
 	}
 	in, e := os.Open(path)
@@ -271,12 +355,34 @@ func (b *Backups) decrypt(ctx context.Context, id, target string) error {
 		return e
 	}
 	defer in.Close()
+	var header [len(backupMagicV3)]byte
+	if _, e = in.ReadAt(header[:], 0); e != nil {
+		return auth.ErrInvalid
+	}
+	v3 := string(header[:]) == backupMagicV3
+	if v3 {
+		if b.expandV3 == nil {
+			return auth.ErrInvalid
+		}
+	} else if info.Size() > maxArchive || (bytes.HasPrefix(header[:], []byte("VIORKA-BACKUP")) && string(header[:]) != backupMagic) {
+		return auth.ErrInvalid
+	}
 	aead, e := b.readKey()
 	if e != nil {
 		return e
 	}
-	if e = writePrivateFile(target, func(w io.Writer) error { return decryptBackup(ctx, w, in, aead, id) }); e != nil {
+	decode := decryptBackup
+	if v3 {
+		decode = decryptBackupV3
+	}
+	if e = writePrivateFile(target, func(w io.Writer) error { return decode(ctx, w, in, aead, id) }); e != nil {
 		return e
+	}
+	if v3 {
+		if e = b.expandV3(ctx, target); e != nil {
+			os.Remove(target)
+			return fmt.Errorf("expand packed backup: %w", e)
+		}
 	}
 	if e = b.validate(ctx, target); e != nil {
 		os.Remove(target)
@@ -311,8 +417,12 @@ func (b *Backups) PrepareRestore(ctx context.Context, actor, id string) error {
 	} else if pending != "" {
 		return auth.ErrConflict
 	}
-	test := filepath.Join(b.dir, "validate-"+auth.Random()+".sqlite")
-	defer os.Remove(test)
+	dir, err := os.MkdirTemp(b.dir, ".capture-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	test := filepath.Join(dir, "verify.sqlite")
 	if e := b.decrypt(ctx, id, test); e != nil {
 		return e
 	}
@@ -323,8 +433,13 @@ func (b *Backups) PrepareRestore(ctx context.Context, actor, id string) error {
 	return writePrivate(filepath.Join(b.dir, "restore.json"), data)
 }
 func (b *Backups) CancelRestore(ctx context.Context, actor string) error {
-	b.mu.Lock()
+	if !b.mu.TryLock() {
+		return auth.ErrConflict
+	}
 	defer b.mu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if e := b.store.AuditSystem(ctx, actor, "backup.restore.cancel", ""); e != nil {
 		return e
 	}
@@ -337,21 +452,15 @@ func (b *Backups) CancelRestore(ctx context.Context, actor string) error {
 
 // ApplyPending is only called before opening the live database or accepting connections.
 func (b *Backups) ApplyPending(ctx context.Context, path string, prepare func(context.Context, string) error, checkpoint func(context.Context, string) error) error {
-	id, e := b.Pending()
-	if e != nil || id == "" {
-		return e
-	}
-	target := path + ".restoring-" + auth.Random()
-	defer os.Remove(target)
-	if e = b.decrypt(ctx, id, target); e != nil {
-		return e
-	}
-	if e = prepare(ctx, target); e != nil {
-		return e
-	}
-	if e = checkpoint(ctx, path); e != nil {
-		return e
-	}
+	return b.ApplyPendingDatabase(ctx, path, prepare, func(ctx context.Context, target string) error {
+		if err := checkpoint(ctx, path); err != nil {
+			return err
+		}
+		return installSQLiteSnapshot(path, target)
+	})
+}
+
+func installSQLiteSnapshot(path, target string) error {
 	// Recovery copies include the WAL; no running process may own this database.
 	suffix := ".before-restore-" + time.Now().UTC().Format("20060102T150405.000000000")
 	for _, ext := range []string{"", "-wal", "-shm"} {
@@ -371,24 +480,26 @@ func (b *Backups) ApplyPending(ctx context.Context, path string, prepare func(co
 		}
 	}
 	for _, ext := range []string{"-wal", "-shm"} {
-		if e = os.Remove(path + ext); e != nil && !errors.Is(e, os.ErrNotExist) {
+		if e := os.Remove(path + ext); e != nil && !errors.Is(e, os.ErrNotExist) {
 			return e
 		}
 	}
-	if e = os.Rename(target, path); e != nil {
-		return e
-	}
-	return os.Remove(filepath.Join(b.dir, "restore.json"))
+	return os.Rename(target, path)
 }
 
-// ApplyPendingDatabase restores a logical snapshot through a database transaction.
+// ApplyPendingDatabase stages a private snapshot beside the live database.
+// Clear the plan only after the SQLite rename or PostgreSQL commit succeeds.
 func (b *Backups) ApplyPendingDatabase(ctx context.Context, path string, prepare, restore func(context.Context, string) error) error {
 	id, err := b.Pending()
 	if err != nil || id == "" {
 		return err
 	}
-	target := path + ".restoring-" + auth.Random()
-	defer os.Remove(target)
+	dir, err := os.MkdirTemp(filepath.Dir(path), filepath.Base(path)+".restoring-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	target := filepath.Join(dir, "verify.sqlite")
 	if err = b.decrypt(ctx, id, target); err != nil {
 		return err
 	}

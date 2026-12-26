@@ -101,12 +101,13 @@ export const createBackup = (session: Session) =>
   apiRequest<Backup>('/backups', {
     method: 'POST',
     csrfToken: session.csrf_token,
-    timeoutMs: 180000,
+    timeoutMs: 1860000,
   });
 export const restoreBackup = (session: Session, id: string, current_password: string) =>
   apiRequest<{ state: 'pending_restart'; id: string }>('/backups/restore', {
     method: 'POST',
     csrfToken: session.csrf_token,
+    timeoutMs: 1860000,
     json: { id, current_password },
   });
 export const cancelRestore = (session: Session) =>
@@ -168,20 +169,17 @@ export const deleteBackup = (session: Session, id: string) =>
     responseType: 'void',
     timeoutMs: 180000,
   });
-export async function downloadBackup(id: string, signal: AbortSignal) {
-  const response = await fetch(`/api/v1/backups/${encodeURIComponent(id)}/download`, {
-    credentials: 'same-origin',
-    redirect: 'error',
-    signal,
-  });
-  if (!response.ok) throw new Error('下载备份失败，请刷新记录后重试。');
-  const blob = await response.blob();
-  const url = URL.createObjectURL(blob);
+export async function downloadBackup(id: string) {
+  const path = `/backups/${encodeURIComponent(id)}/download`;
+  // Only inspect metadata in the page. Let the browser stream the attachment
+  // to disk and manage progress and any subsequent range requests.
+  const headers = await apiRequest(path, { method: 'HEAD' });
+  if (headers.get('Content-Type') !== 'application/octet-stream')
+    throw new ApiError('备份文件不可用，请刷新记录后重试。', 'invalid-response');
   const link = document.createElement('a');
-  link.href = url;
+  link.href = `/api/v1${path}`;
   link.download = `${id}.backup`;
   link.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 export interface TurnstileSettings {

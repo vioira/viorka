@@ -46,7 +46,7 @@ type Store struct {
 	events                *realtime.Hub
 	engineKey             []byte
 	postgres              bool
-	localPath             string
+	localPath, archiveDB  string
 }
 
 func Open(ctx context.Context, path string) (*Store, error) {
@@ -92,7 +92,7 @@ func Open(ctx context.Context, path string) (*Store, error) {
 		db.Close()
 		return nil, err
 	}
-	s := &Store{db: db, events: realtime.New(), engineKey: key}
+	s := &Store{db: db, events: realtime.New(), engineKey: key, archiveDB: absolute}
 	if err = s.migrate(ctx, absolute, true); err != nil {
 		db.Close()
 		return nil, err
@@ -209,11 +209,26 @@ func (s *Store) Backup(ctx context.Context, path string) error {
 	if s.postgres {
 		return s.backupLogical(ctx, path, false)
 	}
-	if _, err := os.Lstat(path); !os.IsNotExist(err) {
-		return fmt.Errorf("backup target must not exist")
+	if err := createSnapshotFile(path); err != nil {
+		return err
 	}
 	if _, err := s.db.ExecContext(ctx, `VACUUM INTO ?`, path); err != nil {
+		os.Remove(path)
 		return fmt.Errorf("backup: %w", err)
 	}
-	return os.Chmod(path, 0600)
+	return nil
+}
+
+// VACUUM INTO accepts an empty file. Reserve it exclusively with private
+// permissions before SQLite writes any plaintext, even on interrupted exports.
+func createSnapshotFile(path string) error {
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0600)
+	if err != nil {
+		return fmt.Errorf("create private snapshot: %w", err)
+	}
+	if err = f.Close(); err != nil {
+		os.Remove(path)
+		return err
+	}
+	return nil
 }

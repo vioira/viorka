@@ -13,7 +13,7 @@ func (b *Backups) RunSchedule(ctx context.Context, settings *Service) {
 	defer tick.Stop()
 	var lastAlert time.Time
 	for {
-		work, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		work, cancel := context.WithTimeout(ctx, 30*time.Minute)
 		err := b.scheduled(work, settings, time.Now().UTC())
 		cancel()
 		if err != nil && ctx.Err() == nil {
@@ -48,11 +48,15 @@ func (b *Backups) scheduled(ctx context.Context, _ *Service, now time.Time) erro
 	}
 	minute := now.UTC().Truncate(time.Minute)
 	if !p.Enabled || !schedule.Next(minute.Add(-time.Minute)).Equal(minute) {
-		b.mu.Lock()
+		// A running backup already prunes on success. Otherwise the next
+		// minute retries retention without queuing behind a long export.
+		if !b.mu.TryLock() {
+			return nil
+		}
 		defer b.mu.Unlock()
 		return b.prune(ctx, p)
 	}
-	list, scanErr := b.listRecords()
+	list, scanErr := b.listRecords(ctx)
 	if list == nil && scanErr != nil {
 		return scanErr
 	}

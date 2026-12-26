@@ -16,7 +16,7 @@ import (
 )
 
 func s3Client(location, credentialsConfig S3Config) *s3.Client {
-	return s3.New(s3.Options{Region: location.Region, BaseEndpoint: optionalEndpoint(location.Endpoint), UsePathStyle: location.PathStyle, Credentials: credentials.NewStaticCredentialsProvider(credentialsConfig.AccessKey, credentialsConfig.SecretKey, ""), HTTPClient: &http.Client{Timeout: 2 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, RetryMaxAttempts: 2})
+	return s3.New(s3.Options{Region: location.Region, BaseEndpoint: optionalEndpoint(location.Endpoint), UsePathStyle: location.PathStyle, Credentials: credentials.NewStaticCredentialsProvider(credentialsConfig.AccessKey, credentialsConfig.SecretKey, ""), HTTPClient: &http.Client{Timeout: 8 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, RetryMaxAttempts: 2})
 }
 func optionalEndpoint(s string) *string {
 	if s == "" {
@@ -44,6 +44,10 @@ func (b *Backups) upload(ctx context.Context, v Backup, credentialsConfig S3Conf
 	return nil
 }
 func (b *Backups) deleteRemote(ctx context.Context, v Backup, credentialsConfig S3Config) error {
+	// Bound the whole operation, including SDK retries. Only uploads need
+	// the longer transport timeout for streaming large archive bodies.
+	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
 	_, err := s3Client(*v.Remote, deletionCredentials(*v.Remote, credentialsConfig)).DeleteObject(ctx, &s3.DeleteObjectInput{Bucket: aws.String(v.Remote.Bucket), Key: aws.String(objectKey(v))})
 	if err != nil {
 		return s3BackupError("delete", err)

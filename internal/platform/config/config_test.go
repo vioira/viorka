@@ -9,7 +9,7 @@ import (
 
 func TestEnvironmentFile(t *testing.T) {
 	t.Chdir(t.TempDir())
-	for _, key := range []string{"VIORKA_ENV_FILE", "VIORKA_WEB_DIR", "VIORKA_LISTEN", "VIORKA_DATABASE", "VIORKA_ORIGIN", "VIORKA_ALLOWED_ORIGINS", "VIORKA_ADMIN_USERNAME", "VIORKA_ADMIN_PASSWORD_FILE", "VIORKA_TLS_CERT", "VIORKA_TLS_KEY", "VIORKA_TELEMETRY_V3", "VIORKA_GEOIP_DATABASE", "VIORKA_IPINFO_FALLBACK", "VIORKA_IPINFO_TOKEN", "VIORKA_GITHUB_TOKEN", "VIORKA_GITHUB_API_PROXY"} {
+	for _, key := range []string{"VIORKA_ENV_FILE", "VIORKA_WEB_DIR", "VIORKA_LISTEN", "VIORKA_DATABASE", "VIORKA_BACKUP_FORMAT", "VIORKA_ORIGIN", "VIORKA_ALLOWED_ORIGINS", "VIORKA_ADMIN_USERNAME", "VIORKA_ADMIN_PASSWORD_FILE", "VIORKA_TLS_CERT", "VIORKA_TLS_KEY", "VIORKA_TELEMETRY_V3", "VIORKA_GEOIP_DATABASE", "VIORKA_IPINFO_FALLBACK", "VIORKA_IPINFO_TOKEN", "VIORKA_GITHUB_TOKEN", "VIORKA_GITHUB_API_PROXY"} {
 		old, ok := os.LookupEnv(key)
 		os.Unsetenv(key)
 		t.Cleanup(func() {
@@ -229,5 +229,20 @@ func TestProxyTerminatesTLS(t *testing.T) {
 				t.Fatalf("mode=%t err=%v", cfg.ProxyTerminatesTLS, err)
 			}
 		})
+	}
+}
+
+func TestBackupFormat(t *testing.T) {
+	t.Chdir(t.TempDir())
+	for value, legacy := range map[string]bool{"": false, "v3": false, "v2": true} {
+		t.Setenv("VIORKA_BACKUP_FORMAT", value)
+		c, err := FromEnv()
+		if err != nil || c.BackupV2 != legacy {
+			t.Fatalf("format=%q, legacy=%t, err=%v", value, c.BackupV2, err)
+		}
+	}
+	t.Setenv("VIORKA_BACKUP_FORMAT", "v4")
+	if _, err := FromEnv(); err == nil {
+		t.Fatal("accepted unsupported backup writer")
 	}
 }

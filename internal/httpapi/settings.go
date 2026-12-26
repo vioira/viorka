@@ -290,7 +290,12 @@ func (a *api) registerSettings(routes routeRegistry) {
 			problem(w, auth.ErrNotFound)
 			return
 		}
-		items, e := a.Backups.List()
+		limit, offset, err := listPage(r, 50, 100)
+		if err != nil {
+			problem(w, err)
+			return
+		}
+		items, e := a.Backups.ListContext(r.Context())
 		if e != nil {
 			problem(w, e)
 			return
@@ -303,11 +308,6 @@ func (a *api) registerSettings(routes routeRegistry) {
 		policy, e := a.Backups.Policy(r.Context())
 		if e != nil {
 			problem(w, e)
-			return
-		}
-		limit, offset, err := listPage(r, 50, 100)
-		if err != nil {
-			problem(w, err)
 			return
 		}
 		total := len(items)
@@ -362,6 +362,10 @@ func (a *api) registerSettings(routes routeRegistry) {
 			return
 		}
 		if e := a.Backups.CancelRestore(r.Context(), s.User.ID); e != nil {
+			if errors.Is(e, auth.ErrConflict) {
+				fail(w, http.StatusConflict, "backup_busy", "备份任务正在执行，未取消恢复计划。请稍后重试。")
+				return
+			}
 			problem(w, e)
 			return
 		}

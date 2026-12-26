@@ -35,6 +35,8 @@ func TestPendingRestorePreservesMissingEngineKey(t *testing.T) {
 		t.Fatal(err)
 	}
 	store.Close()
+	// Restore uses the archive header even if the rollback writer now emits V2.
+	cfg.BackupV2 = true
 	keyPath := cfg.DatabasePath + ".engine-key"
 	if err = os.Rename(keyPath, keyPath+".saved"); err != nil {
 		t.Fatal(err)

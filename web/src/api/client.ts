@@ -83,6 +83,9 @@ const statusMessages: Record<number, string> = {
   429: '请求过于频繁，请稍后重试。',
 };
 
+type HeadRequest = Omit<RequestOptions, 'method'> & { method: 'HEAD' };
+
+export function apiRequest(path: string, options: HeadRequest): Promise<Headers>;
 export function apiRequest<T>(
   path: string,
   options?: RequestOptions & { responseType?: 'json' },
@@ -93,8 +96,8 @@ export function apiRequest(
 ): Promise<void>;
 export async function apiRequest<T>(
   path: string,
-  options: RequestOptions & { responseType?: 'json' | 'void' } = {},
-): Promise<T | undefined> {
+  options: (RequestOptions | HeadRequest) & { responseType?: 'json' | 'void' } = {},
+): Promise<T | Headers | undefined> {
   // Only canonical API-relative paths. Query values belong in `query`.
   if (!/^\/(?:[A-Za-z0-9_-]+\/?)+$/.test(path)) {
     throw new TypeError('API path must be a canonical path such as /auth/session');
@@ -112,7 +115,7 @@ export async function apiRequest<T>(
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0)
     throw new TypeError('timeoutMs must be positive');
   const headers = new Headers(options.headers);
-  headers.set('Accept', 'application/json');
+  headers.set('Accept', method === 'HEAD' ? '*/*' : 'application/json');
   if (csrfToken) headers.set('X-CSRF-Token', csrfToken);
   const searchParams = new URLSearchParams();
   for (const [key, value] of Object.entries(query ?? {})) {
@@ -135,7 +138,8 @@ export async function apiRequest<T>(
   }
   // A late completion from an old layout cannot invalidate its successor.
   const observers = credentials === 'omit' ? [] : [...denials];
-  const mutations = method === 'GET' || credentials === 'omit' ? [] : [...writes];
+  const mutations =
+    method === 'GET' || method === 'HEAD' || credentials === 'omit' ? [] : [...writes];
   function notifyWrite() {
     for (const listener of mutations) if (writes.has(listener)) listener(path);
   }
@@ -166,9 +170,11 @@ export async function apiRequest<T>(
       signal,
       timeout: timeoutMs,
       totalTimeout: timeoutMs,
+      cache: method === 'HEAD' ? 'no-store' : undefined,
       // Resolve Fetch at call time, including in tests.
       fetch: (request, init) => globalThis.fetch(request, init),
     });
+    if (method === 'HEAD') return (await response).headers;
     if (method !== 'GET' || responseType === 'void') {
       await response;
       notifyWrite();
