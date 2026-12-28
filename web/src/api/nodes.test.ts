@@ -63,12 +63,12 @@ it.each([
   vi.stubGlobal('fetch', async () => Response.json(body));
   await expect(listNodes()).rejects.toMatchObject({ kind: 'invalid-response' });
 });
-it('shows engine management only when the current connection has reported its capability', () => {
+it('only labels online nodes restricted to a specific engine', () => {
   expect(nodeEngineLabel(node)).toBeUndefined();
   expect(nodeEngineLabel({ state: 'offline', engine_capable: false })).toBeUndefined();
   expect(nodeEngineLabel({ state: 'online' })).toBeUndefined();
-  expect(nodeEngineLabel({ state: 'online', engine_capable: false })).toBe('无引擎管理');
-  expect(nodeEngineLabel({ state: 'online', engine_capable: true })).toBe('可管理引擎');
+  expect(nodeEngineLabel({ state: 'online', engine_capable: false })).toBeUndefined();
+  expect(nodeEngineLabel({ state: 'online', engine_capable: true })).toBeUndefined();
   for (const engine_profile of ['sing-box', 'realm', 'xray'] as const) {
     expect(nodeEngineLabel({ state: 'online', engine_capable: true, engine_profile })).toBe(
       `仅 ${engine_profile}`,

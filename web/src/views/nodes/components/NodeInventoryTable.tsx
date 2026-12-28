@@ -28,6 +28,7 @@ type NodeTableRow = {
   memory: number | null;
   disk: number | null;
   agentVersion: string;
+  engineLabel?: string;
   raw: ListedNode;
   summary: SummaryNode;
 };
@@ -98,6 +99,7 @@ export default function NodeInventoryTable({
           memory: summary.memory,
           disk: summary.disk ?? null,
           agentVersion: summary.agentVersion ?? '',
+          engineLabel: nodeEngineLabel(raw),
           raw,
           summary,
         };
@@ -274,9 +276,7 @@ export default function NodeInventoryTable({
           <div className="font-mono text-foreground tabular-nums">
             {row.agentVersion ? formatSoftwareVersion(row.agentVersion) : '待注册'}
           </div>
-          {row.state === 'online' && row.raw.engine_capable !== undefined && (
-            <div className="text-text-secondary">{nodeEngineLabel(row.raw)}</div>
-          )}
+          {row.engineLabel && <div className="text-text-secondary">{row.engineLabel}</div>}
           {row.summary.engineItems && row.summary.engineItems.length > 0 && (
             <div className="flex flex-wrap gap-1">
               {row.summary.engineItems.map((engine) => (

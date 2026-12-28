@@ -1,7 +1,7 @@
 import { AlertTriangle, ArrowDown, ArrowUp, Check, Folder, Globe } from 'lucide-react';
 import { memo, type ReactNode, useCallback, useContext, useId, useRef, useState } from 'react';
 import { Link } from 'react-router';
-import { nodeEngineLabel, nodeTime } from '@/api/nodes';
+import { nodeTime } from '@/api/nodes';
 import type { Category } from '@/api/public-status';
 import type { DailyTrafficRecord, TCPProbe, TCPProbeSummary } from '@/api/telemetry';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
@@ -327,7 +327,6 @@ const NodeCard = memo(function NodeCard({
   ].filter(Boolean);
   const showAddressRow = Boolean(node.publicHost || node.agentVersion);
 
-  const capability = nodeEngineLabel(node);
   const historical = node.state === 'online' && node.engine_capable === false;
   const engineTitle = historical ? '引擎历史' : '引擎';
   const engineItems: SummaryNodeEngine[] | undefined =
@@ -471,7 +470,6 @@ const NodeCard = memo(function NodeCard({
             <span>{node.kind}</span>
             <NodeOSLabel os={node.os} compact />
             {node.arch && <span className="text-text-muted">{node.arch}</span>}
-            {capability && <span>{capability}</span>}
           </div>
 
           {/* Host address & Agent version */}

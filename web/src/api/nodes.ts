@@ -96,9 +96,8 @@ export type NodeRecord = {
 export function nodeEngineLabel(
   node: Pick<NodeRecord, 'state' | 'engine_capable' | 'engine_profile'>,
 ) {
-  if (node.state !== 'online' || node.engine_capable === undefined) return;
-  if (node.engine_capable && node.engine_profile) return `仅 ${node.engine_profile}`;
-  return node.engine_capable ? '可管理引擎' : '无引擎管理';
+  if (node.state !== 'online' || !node.engine_capable || !node.engine_profile) return;
+  return `仅 ${node.engine_profile}`;
 }
 
 export function defaultPublicHost(node: Pick<NodeRecord, 'domain' | 'inventory'>): string {

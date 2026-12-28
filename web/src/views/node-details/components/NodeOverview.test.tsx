@@ -391,7 +391,7 @@ describe('NodeOverview view', () => {
 
     // Identity strip + one-tap copyable endpoints + categories
     expect(html).toContain('管理连接在线');
-    expect(html).toContain('可管理引擎');
+    expect(html).not.toContain('可管理引擎');
     expect(html).toContain('公网 VPS');
     expect(html).toContain('203.0.113.10');
     expect(html).toContain('2001:db8::10');
@@ -478,7 +478,7 @@ describe('NodeOverview view', () => {
 
   it('keeps engine history and live monitoring without claiming running services on probe nodes', () => {
     const html = renderOverview({ node: { ...sampleNode, engine_capable: false } });
-    expect(html).toContain('无引擎管理');
+    expect(html).not.toContain('无引擎管理');
     expect(html).toContain('管理连接在线');
     expect(html).toContain('11.9 MB/s');
     expect(html).toContain('查看 sing-box 历史记录');

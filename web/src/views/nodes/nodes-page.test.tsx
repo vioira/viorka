@@ -127,6 +127,7 @@ describe('nodes refactored views', () => {
                 os: 'Debian 13',
                 arch: 'amd64',
                 agentVersion: '0.4.2',
+                engine_capable: true,
                 publicHost: '203.0.113.10',
                 ipv4: '203.0.113.10',
                 ipv6: '2001:db8::10',
@@ -166,6 +167,8 @@ describe('nodes refactored views', () => {
     expect(html).toContain('203.0.113.10');
     expect(html).toContain('双栈');
     expect(html).toContain('amd64');
+    expect(html).not.toContain('可管理引擎');
+    expect(html).toContain('Realm 2.9.6');
     expect(html).toContain('title="Agent 版本 v0.4.2"');
     expect(html).toContain('>v0.4.2<');
     expect(html).toContain('2 核');
@@ -270,7 +273,10 @@ describe('nodes refactored views', () => {
           <NodeInventoryTable
             loaded
             loading={false}
-            nodes={[base, { ...base, id: 'a', name: 'Alpha' }]}
+            nodes={[
+              base,
+              { ...base, id: 'a', name: 'Alpha', engine_capable: true, engine_profile: 'xray' },
+            ]}
           />
         </MemoryRouter>
       </ToastStackProvider>,
@@ -280,7 +286,8 @@ describe('nodes refactored views', () => {
       'a',
     ]);
     expect(html).toContain('>v0.4.2<');
-    expect(html).toContain('无引擎管理');
+    expect(html).not.toContain('无引擎管理');
+    expect(html).toContain('仅 xray');
     expect(html).not.toContain('data-has-sortable=');
   });
 
@@ -331,7 +338,7 @@ describe('nodes refactored views', () => {
     expect(html).toContain('日本生产');
     expect(html).toContain('公开');
     expect(html).toContain('在线 1 / 1');
-    expect(html).toContain('无引擎管理');
+    expect(html).not.toContain('无引擎管理');
     expect(html).toContain('引擎历史：无记录');
     expect(html).toContain('未分组');
     expect(html).toContain('在线 0 / 1');
