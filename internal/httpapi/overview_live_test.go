@@ -3,6 +3,7 @@ package httpapi
 import (
 	"encoding/json"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -108,7 +109,7 @@ func TestOverviewLiveThroughputUsesFreshCompleteNodes(t *testing.T) {
 }
 
 func TestOverviewTrafficQuotaSettingsFreshnessAndEstimation(t *testing.T) {
-	for _, quality := range [][]string{{"boundary_estimated"}, {"identity_changed", "counter_reset"}} {
+	for _, quality := range [][]string{{"identity_changed"}, {"boundary_estimated"}, {"identity_changed", "counter_reset"}} {
 		t.Run(strings.Join(quality, "+"), func(t *testing.T) {
 			testOverviewEstimatedQuota(t, quality)
 		})
@@ -133,19 +134,20 @@ func testOverviewEstimatedQuota(t *testing.T, quality []string) {
 	}}); err != nil {
 		t.Fatal(err)
 	}
-	check := func(at time.Time, limit, used string, estimated bool) inventory.OverviewTraffic {
+	check := func(at time.Time, limit, used string, wantQuality []string) inventory.OverviewTraffic {
 		t.Helper()
 		data, err := a.readOverviewTraffic(t.Context(), 1, time.UTC, at)
 		if err != nil || len(data.TopNodes) != 1 {
 			t.Fatalf("traffic ranking: %+v, %v", data, err)
 		}
 		got := data.TopNodes[0]
-		if got.QuotaLimitBytes == nil || *got.QuotaLimitBytes != limit || (got.QuotaUsedBytes != nil) != (used != "") || got.QuotaUsedBytes != nil && *got.QuotaUsedBytes != used || got.QuotaEstimated != estimated {
-			t.Errorf("quota at %v: %+v, want limit=%q used=%q estimated=%v", at, got, limit, used, estimated)
+		if got.QuotaLimitBytes == nil || *got.QuotaLimitBytes != limit || (got.QuotaUsedBytes != nil) != (used != "") || got.QuotaUsedBytes != nil && *got.QuotaUsedBytes != used ||
+			!slices.Equal(got.QuotaQuality, wantQuality) || got.QuotaEstimated != (len(wantQuality) != 0) {
+			t.Errorf("quota at %v: %+v, want limit=%q used=%q quality=%v", at, got, limit, used, wantQuality)
 		}
 		return data
 	}
-	check(now, "100", "", false)
+	check(now, "100", "", nil)
 	month, _ := flow.Period(now)
 	rx, tx := uint64(30), uint64(105)
 	expires := now.Add(30 * time.Second)
@@ -156,27 +158,39 @@ func testOverviewEstimatedQuota(t *testing.T, quality []string) {
 		RXBytes: &rx, TXBytes: &tx, Quality: quality,
 	}
 	receiveOverviewFast(t, ingress, node, settings, sample, now)
-	if data := check(now, "100", "105", true); !data.NextChange.Equal(expires) {
+	if data := check(now, "100", "105", quality); !data.NextChange.Equal(expires) {
 		t.Errorf("traffic next change = %v, want %v", data.NextChange, expires)
+	}
+	var browser browserOverview
+	if !browser.set(&browserOverviewSubscription{Generation: 1, TrafficGeneration: 1, Range: "day", Timezone: "UTC"}) {
+		t.Fatal("subscribe")
+	}
+	ranking, err := browser.readTraffic(t.Context(), a, now, true)
+	if err != nil || len(ranking.TopNodes) != 1 || !slices.Equal(ranking.TopNodes[0].QuotaQuality, quality) || !ranking.TopNodes[0].QuotaEstimated {
+		t.Fatalf("browser ranking lost quota quality: %+v, %v", ranking.TopNodes, err)
 	}
 	var live inventory.Overview
 	if err := a.overviewLive(t.Context(), &live, now); err != nil || len(live.Attention) != 0 {
 		t.Fatalf("estimated quota must not trigger attention: %+v, %v", live.Attention, err)
 	}
-	check(expires, "100", "", false)
+	check(expires, "100", "", nil)
+	ranking, err = browser.readTraffic(t.Context(), a, expires, false)
+	if err != nil || len(ranking.TopNodes) != 1 || len(ranking.TopNodes[0].QuotaQuality) != 0 || ranking.TopNodes[0].QuotaEstimated || ranking.TopNodes[0].QuotaUsedBytes != nil {
+		t.Fatalf("browser ranking retained expired use or quality: %+v, %v", ranking.TopNodes, err)
+	}
 	flow.QuotaBytes = "200"
 	settings.Traffic = &flow
 	settings, err = f.store.SaveTelemetrySettings(t.Context(), "user", node, settings)
 	if err != nil {
 		t.Fatal(err)
 	}
-	check(now, "200", "", false)
+	check(now, "200", "", nil)
 	flow.QuotaBytes = "0"
 	settings.Traffic = &flow
 	if _, err = f.store.SaveTelemetrySettings(t.Context(), "user", node, settings); err != nil {
 		t.Fatal(err)
 	}
-	check(now, "0", "", false)
+	check(now, "0", "", nil)
 }
 
 func TestOverviewQuotaAcrossTimezoneChange(t *testing.T) {

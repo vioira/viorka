@@ -812,6 +812,7 @@ export default function NodeSettings({
               <TrafficSettingsFields
                 values={flow}
                 onChange={setFlow}
+                savedQuotaBytes={desired?.traffic?.quota_bytes}
                 traffic={traffic}
                 disabled={formDisabled}
                 calibrationSlot={

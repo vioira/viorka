@@ -43,6 +43,41 @@ export function formatByteRate(bytes: number | null | undefined, fallback = '未
 }
 
 const gibibyte = BigInt(GB);
+
+function quotaHundredths(count: bigint, divisor: bigint) {
+  return (count * 100n + divisor / 2n) / divisor;
+}
+
+export function quotaGbInput(bytes: string) {
+  const count = BigInt(bytes);
+  const hundredths = quotaHundredths(count, gibibyte);
+  // Zero means unlimited. Even the smallest positive quota must stay distinct.
+  if (count > 0n && hundredths === 0n) return '<0.01';
+  return String(Number(hundredths) / 100);
+}
+
+function quotaAmount(bytes: bigint) {
+  const scale = scales.find(({ divisor }) => bytes >= divisor);
+  if (!scale) return byteAmount(Number(bytes));
+  const hundredths = quotaHundredths(bytes, BigInt(scale.divisor));
+  const decimals = hundredths % 100n === 0n ? 0 : hundredths % 10n === 0n ? 1 : 2;
+  return { value: Number(hundredths) / 100, unit: scale.unit, decimals };
+}
+
+export function formatQuotaBytes(bytes: bigint | string | undefined) {
+  if (bytes === undefined) return '未知';
+  const { value, unit } = quotaAmount(BigInt(bytes));
+  return `${value} ${unit}`;
+}
+
+// UsageMeter shares one formatter for the limit and the live readings.
+export function quotaMeterAmount(bytes: bigint | string | undefined) {
+  if (bytes === undefined || BigInt(bytes) === 0n) return byteAmount;
+  const limit = Number(bytes);
+  const amount = quotaAmount(BigInt(bytes));
+  return (value: number) => (value === limit ? amount : byteAmount(value));
+}
+
 // A denominator of 2^30 needs at most 30 decimal places for an exact round trip.
 const gbPrecision = 10n ** 30n;
 

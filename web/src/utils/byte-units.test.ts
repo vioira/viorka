@@ -4,9 +4,11 @@ import {
   bytesToGbInput,
   formatByteRate,
   formatBytes,
+  formatQuotaBytes,
   GB,
   MB,
   parseGbInput,
+  quotaMeterAmount,
   TB,
 } from './byte-units';
 
@@ -31,6 +33,21 @@ it('formats rates and chart values and preserves unknown readings', () => {
   expect(formatByteRate(undefined)).toBe('未知');
   expect(formatBytes('1e3')).toBe('未知');
   expect(formatBytes(null, '—')).toBe('—');
+});
+
+it.each([
+  [1n, '1 B', 0],
+  [1536n, '1.5 KB', 1],
+  [500_000_000_000n, '465.66 GB', 2],
+  [536_870_912_000n, '500 GB', 0],
+  [2_048_000n * BigInt(MB), '1.95 TB', 2],
+] as const)('keeps the quota label and meter consistent for %s bytes', (bytes, label, digits) => {
+  const meter = quotaMeterAmount(bytes);
+  const amount = meter(Number(bytes));
+  expect(formatQuotaBytes(String(bytes))).toBe(label);
+  expect(`${amount.value.toFixed(amount.decimals)} ${amount.unit}`).toBe(label);
+  expect(amount.decimals).toBe(digits);
+  expect(meter(1.234 * GB)).toEqual(byteAmount(1.234 * GB));
 });
 
 it('round-trips existing quotas without changing the stored byte count', () => {

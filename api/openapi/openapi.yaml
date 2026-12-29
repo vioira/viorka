@@ -6201,11 +6201,18 @@ components:
         node_id:
           type: string
         quota_estimated:
-          description: 用量包含账期边界的估算值
+          description: 兼容旧客户端，表示本周期用量存在质量标记，具体原因见 quota_quality
           type: boolean
         quota_limit_bytes:
           description: 已配置的额度，0 表示未配置额度，缺失时配置未知
           type: string
+        quota_quality:
+          description: 本周期用量的采样质量标记，沿用 Agent 的 traffic.quality，仅在已知用量存在质量标记时返回
+          items:
+            type: string
+          type:
+            - array
+            - "null"
         quota_used_bytes:
           description: 本计费周期已采样的用量，缺失时用量未知
           type: string

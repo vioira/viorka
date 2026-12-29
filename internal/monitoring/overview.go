@@ -16,7 +16,7 @@ type OverviewMetric struct {
 	TrafficSettings  *v1.TelemetryTrafficSettings
 	QuotaUsedBytes   *uint64
 	PeriodEnd        time.Time
-	QuotaEstimated   bool
+	QuotaQuality     []string
 }
 
 type overviewFastSample struct {
@@ -113,7 +113,6 @@ func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime b
 	}
 	// Keep measured totals visible in the ranking. A gap still prevents this
 	// reading from driving a quota warning.
-	estimated := len(traffic.Quality) != 0
 	var used uint64
 	if applied.BillingMode != "outbound" {
 		used += *traffic.RXBytes
@@ -121,7 +120,8 @@ func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime b
 	if applied.BillingMode != "inbound" {
 		used += *traffic.TXBytes
 	}
-	out.QuotaUsedBytes, out.PeriodEnd, out.QuotaEstimated = &used, end, estimated
+	out.QuotaUsedBytes, out.PeriodEnd = &used, end
+	out.QuotaQuality = slices.Clone(traffic.Quality)
 	return out
 }
 

@@ -281,6 +281,7 @@ func (o *browserOverview) readTraffic(ctx context.Context, a *api, now time.Time
 	for i, quota := range quotas.TopNodes {
 		data.TopNodes[i].QuotaUsedBytes = quota.QuotaUsedBytes
 		data.TopNodes[i].QuotaLimitBytes = quota.QuotaLimitBytes
+		data.TopNodes[i].QuotaQuality = quota.QuotaQuality
 		data.TopNodes[i].QuotaEstimated = quota.QuotaEstimated
 	}
 	data.ScheduleChange(now, quotas.NextChange)

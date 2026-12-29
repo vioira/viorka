@@ -7,6 +7,7 @@ import type { ProtocolPreset } from '@/api/protocol-presets';
 import type { listProxyServices } from '@/api/proxy-services';
 import type { RelayList, RelayPathSummary } from '@/api/relays';
 import type { TaskPage, TaskSummary } from '@/api/tasks';
+import { isTrafficQualityFlag } from '@/utils/traffic-quality';
 import { pick } from './snapshot-cache';
 
 export function taskStats(stats: TaskSummary) {
@@ -131,8 +132,8 @@ export function trafficStats(data: OverviewTraffic): OverviewTraffic {
     points: data.points.map((p) =>
       pick(p, 'date', 'rx_bytes', 'tx_bytes', 'reporting_nodes', 'partial', 'sampled_at'),
     ),
-    top_nodes: data.top_nodes?.map((n) =>
-      pick(
+    top_nodes: data.top_nodes?.map((n) => ({
+      ...pick(
         n,
         'node_id',
         'name',
@@ -144,7 +145,10 @@ export function trafficStats(data: OverviewTraffic): OverviewTraffic {
         'quota_limit_bytes',
         'quota_estimated',
       ),
-    ),
+      quota_quality: Array.isArray(n.quota_quality)
+        ? n.quota_quality.filter(isTrafficQualityFlag)
+        : undefined,
+    })),
   };
 }
 

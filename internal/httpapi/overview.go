@@ -156,7 +156,8 @@ func (a *api) enrichOverviewTraffic(ctx context.Context, result *inventory.Overv
 		if metric.QuotaUsedBytes != nil && *settings == *metric.TrafficSettings {
 			used := strconv.FormatUint(*metric.QuotaUsedBytes, 10)
 			node.QuotaUsedBytes = &used
-			node.QuotaEstimated = metric.QuotaEstimated
+			node.QuotaQuality = metric.QuotaQuality
+			node.QuotaEstimated = len(metric.QuotaQuality) != 0
 			result.ScheduleChange(now, metric.FastExpiresAt)
 			result.ScheduleChange(now, metric.PeriodEnd)
 		}
@@ -279,7 +280,7 @@ func (a *api) readOverviewLive(ctx context.Context, now time.Time) (inventory.Ov
 					hasTX = true
 				}
 			}
-			if metric.QuotaUsedBytes == nil || metric.QuotaEstimated {
+			if metric.QuotaUsedBytes == nil || len(metric.QuotaQuality) != 0 {
 				continue
 			}
 			quota, err := v1.TrafficBytes(metric.TrafficSettings.QuotaBytes)

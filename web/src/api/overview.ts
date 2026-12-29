@@ -138,6 +138,7 @@ export type OverviewTrafficNode = {
   tx_bytes: string;
   quota_used_bytes?: string;
   quota_limit_bytes?: string;
+  quota_quality?: string[];
   quota_estimated?: boolean;
 };
 

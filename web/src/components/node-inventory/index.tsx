@@ -13,7 +13,7 @@ import { useSharedClock } from '@/hooks/use-clock';
 import { useListItemState } from '@/hooks/use-list-return';
 import type { ListedNode } from '@/hooks/use-nodes';
 import type { PanelContext } from '@/layouts/PanelContext';
-import { formatBytes, GB } from '@/utils/byte-units';
+import { formatBytes, formatQuotaBytes, GB } from '@/utils/byte-units';
 import {
   nodeCost,
   nodeExpiry,
@@ -251,7 +251,7 @@ export function nodeDailyTraffic(node: ListedNode, now: number) {
     trafficQuotaPercent: quotaPercent,
     trafficQuotaSummary:
       quotaPercent !== null && quotaBasis !== undefined && quota > 0n
-        ? `${quotaScopeLabel}计费流量 ${formatBytes(quotaBasis.toString())} / 配额 ${formatBytes(quota.toString())}（${billingModeLabel}）`
+        ? `${quotaScopeLabel}计费流量 ${formatBytes(quotaBasis.toString())} / 配额 ${formatQuotaBytes(quota)}（${billingModeLabel}）`
         : undefined,
     trafficUploadLabel: daily ? formatBytes(daily.tx_bytes) : undefined,
     trafficDownloadLabel: daily ? formatBytes(daily.rx_bytes) : undefined,

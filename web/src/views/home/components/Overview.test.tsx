@@ -1,12 +1,14 @@
 import { renderToStaticMarkup } from 'react-dom/server';
-import { createMemoryRouter, Outlet, RouterProvider } from 'react-router';
+import { createMemoryRouter, MemoryRouter, Outlet, RouterProvider } from 'react-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@/api/auth';
-import type { Overview, OverviewTraffic } from '@/api/overview';
+import type { Overview, OverviewTraffic, OverviewTrafficNode } from '@/api/overview';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
+import { trafficStats } from '@/hooks/snapshot-models';
 import { useOverview } from '../use-overview';
 import OverviewPage from './Overview';
 import { protocolMeta } from './overview-format';
+import { TrafficPanel } from './TrafficPanel';
 
 vi.mock('../use-overview', () => ({ useOverview: vi.fn() }));
 
@@ -185,6 +187,73 @@ function renderOverview(session: Session) {
     </ToastStackProvider>,
   );
 }
+
+describe('TrafficPanel quota ranking', () => {
+  function ranking(changes: Partial<OverviewTrafficNode>) {
+    const [node] = sampleTraffic.top_nodes ?? [];
+    const traffic = trafficStats({ ...sampleTraffic, top_nodes: [{ ...node, ...changes }] });
+    return renderToStaticMarkup(
+      <MemoryRouter initialEntries={['/?traffic=ranking']}>
+        <TrafficPanel
+          title="近 7 天流量"
+          rangeKey="week"
+          traffic={traffic}
+          throughput={sampleOverview.throughput}
+          awaitingTraffic={false}
+        />
+      </MemoryRouter>,
+    );
+  }
+
+  it('shows measured usage and a separate reason button for incomplete readings', () => {
+    const html = ranking({
+      quota_quality: ['identity_changed', 'counter_reset', 'unexpected_flag'],
+      quota_estimated: true,
+    });
+    expect(html).toContain('周期配额');
+    expect(html).not.toContain('估算');
+    expect(html).toContain('role="progressbar"');
+    expect(html).toContain('aria-valuetext="75.0%"');
+    expect(html).toContain('本周期流量统计不完整。节点重启或网卡身份变化，计数器已重置。');
+    expect(html).not.toContain('unexpected_flag');
+    expect(html).toContain('href="/nodes/jp-1"');
+    expect(html).not.toMatch(/<a\b[^>]*>(?:(?!<\/a>)[\s\S])*<button\b/);
+  });
+
+  it('handles both reason-only updates and older panels with only a quality bit', () => {
+    const over = ranking({
+      quota_quality: ['boundary_estimated'],
+      quota_used_bytes: '2500000000000',
+    });
+    expect(over).toContain('周期边界存在未计入流量');
+    expect(over).toContain('aria-valuenow="100"');
+    expect(over).toContain('aria-valuetext="125.0%"');
+    const legacy = ranking({
+      quota_estimated: true,
+      quota_used_bytes: '91594557923',
+      quota_limit_bytes: '500000000000',
+    });
+    expect(legacy).toContain('未上报具体原因');
+    expect(legacy).not.toContain('估算');
+    expect(legacy).toContain('85.3 GB / 465.66 GB');
+    expect(legacy).toContain('aria-valuetext="18.3%"');
+  });
+
+  it('distinguishes zero use from missing counters and unlimited quotas', () => {
+    const zero = ranking({ quota_used_bytes: '0' });
+    expect(zero).toContain('aria-valuetext="0.0%"');
+    expect(zero).not.toContain('统计不完整');
+    const missing = ranking({ quota_used_bytes: undefined });
+    expect(missing).toContain('用量未知');
+    expect(missing).not.toContain('role="progressbar"');
+    const unconfigured = ranking({ quota_limit_bytes: undefined });
+    expect(unconfigured).toContain('配额状态未知');
+    expect(unconfigured).not.toContain('role="progressbar"');
+    const unlimited = ranking({ quota_limit_bytes: '0' });
+    expect(unlimited).toContain('未配置流量配额');
+    expect(unlimited).not.toContain('role="progressbar"');
+  });
+});
 
 describe('OverviewPage redesign', () => {
   beforeEach(() => {

@@ -10,6 +10,10 @@ const trafficQualityLabels: Record<string, string> = {
   unknown: '未知',
 };
 
+export function isTrafficQualityFlag(flag: unknown): flag is string {
+  return typeof flag === 'string' && Object.hasOwn(trafficQualityLabels, flag);
+}
+
 export function trafficQualityText(flags?: string[]) {
   return flags?.map((flag) => trafficQualityLabels[flag] ?? flag).join('，') ?? '';
 }

@@ -175,15 +175,16 @@ type OverviewTrafficPoint struct {
 }
 
 type OverviewTrafficNode struct {
-	NodeID          string  `json:"node_id"`
-	Name            string  `json:"name"`
-	CountryCode     string  `json:"country_code,omitempty"`
-	State           string  `json:"state"`
-	RX              string  `json:"rx_bytes"`
-	TX              string  `json:"tx_bytes"`
-	QuotaUsedBytes  *string `json:"quota_used_bytes,omitempty" doc:"本计费周期已采样的用量，缺失时用量未知"`
-	QuotaLimitBytes *string `json:"quota_limit_bytes,omitempty" doc:"已配置的额度，0 表示未配置额度，缺失时配置未知"`
-	QuotaEstimated  bool    `json:"quota_estimated,omitempty" doc:"用量包含账期边界的估算值"`
+	NodeID          string   `json:"node_id"`
+	Name            string   `json:"name"`
+	CountryCode     string   `json:"country_code,omitempty"`
+	State           string   `json:"state"`
+	RX              string   `json:"rx_bytes"`
+	TX              string   `json:"tx_bytes"`
+	QuotaUsedBytes  *string  `json:"quota_used_bytes,omitempty" doc:"本计费周期已采样的用量，缺失时用量未知"`
+	QuotaLimitBytes *string  `json:"quota_limit_bytes,omitempty" doc:"已配置的额度，0 表示未配置额度，缺失时配置未知"`
+	QuotaQuality    []string `json:"quota_quality,omitempty" doc:"本周期用量的采样质量标记，沿用 Agent 的 traffic.quality，仅在已知用量存在质量标记时返回"`
+	QuotaEstimated  bool     `json:"quota_estimated,omitempty" doc:"兼容旧客户端，表示本周期用量存在质量标记，具体原因见 quota_quality"`
 }
 
 type OverviewTraffic struct {

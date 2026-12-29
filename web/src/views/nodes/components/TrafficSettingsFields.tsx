@@ -1,14 +1,14 @@
 import { Network } from 'lucide-react';
 import { type ReactNode, useId } from 'react';
 import type { TelemetryFast } from '@/api/telemetry';
-import { billableTraffic, gbToBytes } from '@/api/traffic';
+import { billableTraffic } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import { Input } from '@/components/arc/input/input';
 import SegmentedControl from '@/components/arc/segmented-control/segmented-control';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import { TimeField, TimeZoneField } from '@/components/date-time-fields';
-import { byteAmount, formatBytes } from '@/utils/byte-units';
-import type { TrafficValues } from '@/utils/traffic-settings';
+import { formatBytes, formatQuotaBytes, quotaMeterAmount } from '@/utils/byte-units';
+import { type TrafficValues, trafficQuotaBytes } from '@/utils/traffic-settings';
 
 const billingOptions = [
   { value: 'both', label: '双向（RX + TX）' },
@@ -19,12 +19,14 @@ const billingOptions = [
 export default function TrafficSettingsFields({
   values,
   onChange,
+  savedQuotaBytes,
   traffic,
   disabled = false,
   calibrationSlot,
 }: {
   values: TrafficValues;
   onChange: (v: TrafficValues) => void;
+  savedQuotaBytes?: string;
   traffic?: TelemetryFast['traffic'];
   disabled?: boolean;
   calibrationSlot?: ReactNode;
@@ -35,7 +37,7 @@ export default function TrafficSettingsFields({
   const used = billableTraffic(traffic?.rx_bytes, traffic?.tx_bytes, values.billing);
   let quota: string | undefined;
   try {
-    quota = gbToBytes(values.quota);
+    quota = trafficQuotaBytes(values.quota, savedQuotaBytes);
   } catch {
     // A draft can be incomplete while the user types.
   }
@@ -68,7 +70,7 @@ export default function TrafficSettingsFields({
               label="用量预览"
               segments={segments}
               limit={quota === '0' ? undefined : Number(quota)}
-              formatAmount={byteAmount}
+              formatAmount={quotaMeterAmount(quota)}
               freeLabel="剩余额度"
               overLabel="超出额度"
             />
@@ -81,7 +83,7 @@ export default function TrafficSettingsFields({
                 {quota !== undefined
                   ? quota === '0'
                     ? '无限额度'
-                    : formatBytes(quota)
+                    : formatQuotaBytes(quota)
                   : '额度待填写'}
               </p>
               {used === undefined && (

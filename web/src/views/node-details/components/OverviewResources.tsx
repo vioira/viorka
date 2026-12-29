@@ -28,7 +28,7 @@ import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import DailyTrafficDialog from '@/components/daily-traffic';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
-import { byteAmount, formatBytes } from '@/utils/byte-units';
+import { formatBytes, formatQuotaBytes, quotaMeterAmount } from '@/utils/byte-units';
 import { usageTone } from '@/utils/usage-tone';
 
 const overviewTimeFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -436,7 +436,7 @@ export default function OverviewResources({
         icon={ChartNoAxesColumn}
         color={`var(--${usageTone(ratio)})`}
         loading={loading}
-        context={quota ? `额度 ${formatBytes(quota)}` : quota === 0n ? '无限额度' : undefined}
+        context={quota ? `额度 ${formatQuotaBytes(quota)}` : quota === 0n ? '无限额度' : undefined}
         info={
           (!loading || mode) && (
             <Tooltip openOnClick content={trafficDetails}>
@@ -465,7 +465,7 @@ export default function OverviewResources({
               label="当月计费流量"
               segments={trafficSegments}
               limit={quota > 0n ? Number(quota) : undefined}
-              formatAmount={byteAmount}
+              formatAmount={quotaMeterAmount(quota)}
               freeLabel="剩余"
               overLabel="超出"
             />

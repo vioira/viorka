@@ -26,9 +26,6 @@ describe('TrafficSettingsFields', () => {
       quota: '500',
       billing: 'outbound',
     });
-    expect(trafficValues({ ...defaultTrafficSettings, quota_bytes: '1610612736' }).quota).toBe(
-      '1.5',
-    );
     expect(updated).toEqual({
       interfaces: 'eth0,eth1',
       reset_day: 15,
@@ -38,6 +35,49 @@ describe('TrafficSettingsFields', () => {
       billing_mode: 'outbound',
       quota_bytes: '536870912000',
     });
+  });
+
+  it.each([
+    ['500000000000', '465.66'],
+    ['536870912000', '500'],
+    ['1610612736', '1.5'],
+    ['134217728', '0.13'],
+    ['1', '<0.01'],
+    ['0', '0'],
+    ['9223372036854775807', '8589934592'],
+  ])('displays %s bytes as %s GB and preserves the full quota on other edits', (bytes, quota) => {
+    const saved = { ...defaultTrafficSettings, quota_bytes: bytes };
+    const values = trafficValues(saved);
+    expect(values.quota).toBe(quota);
+    expect(trafficSettings({ ...values, day: '15', interfaces: 'eth1' }, saved).quota_bytes).toBe(
+      bytes,
+    );
+  });
+
+  it('converts an edited quota using 1024 MB per GB and accepts an explicit zero', () => {
+    const saved = { ...defaultTrafficSettings, quota_bytes: '500000000000' };
+    const values = trafficValues(saved);
+    expect(trafficSettings({ ...values, quota: '500' }, saved).quota_bytes).toBe('536870912000');
+    expect(trafficSettings({ ...values, quota: '0' }, saved).quota_bytes).toBe('0');
+  });
+
+  it('previews the original byte limit even when it is smaller than the display precision', () => {
+    const saved = { ...defaultTrafficSettings, quota_bytes: '1' };
+    const html = renderToStaticMarkup(
+      <TrafficSettingsFields
+        values={trafficValues(saved)}
+        savedQuotaBytes={saved.quota_bytes}
+        onChange={() => {}}
+        traffic={{
+          month_start: '2026-11-01T00:00:00Z',
+          rx_bytes: '0',
+          tx_bytes: '0',
+          filter_revision: '1',
+          quality: [],
+        }}
+      />,
+    );
+    expect(html).toContain('剩余 1 B');
   });
 
   it('trims custom IANA names without replacing them with a preset or a UTC offset', () => {

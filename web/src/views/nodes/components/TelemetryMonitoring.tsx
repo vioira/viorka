@@ -11,7 +11,12 @@ import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/di
 import { Switch } from '@/components/arc/switch/switch';
 import { UsageMeter } from '@/components/arc/usage-meter/usage-meter';
 import DataTable, { type DataColumn } from '@/components/data-table';
-import { byteAmount, formatByteRate, formatBytes } from '@/utils/byte-units';
+import {
+  formatByteRate,
+  formatBytes,
+  formatQuotaBytes,
+  quotaMeterAmount,
+} from '@/utils/byte-units';
 import { trafficQualityText } from '@/utils/traffic-quality';
 import DailyTrafficSummary from './DailyTrafficSummary';
 
@@ -146,7 +151,7 @@ export default function TelemetryMonitoring({
             label="当前计费用量"
             segments={meterSegments}
             limit={quota > 0n ? Number(quota) : undefined}
-            formatAmount={byteAmount}
+            formatAmount={quotaMeterAmount(quota)}
             freeLabel="剩余额度"
             overLabel="超出额度"
           />
@@ -160,7 +165,7 @@ export default function TelemetryMonitoring({
                   ? '额度未知'
                   : quota === 0n
                     ? '无限额度'
-                    : `/ ${formatBytes(billing.quota_bytes)}`}
+                    : `/ ${formatQuotaBytes(quota)}`}
               </span>
             </div>
             <p className="text-(length:--text-xs) text-text-secondary">等待有效流量数据</p>
