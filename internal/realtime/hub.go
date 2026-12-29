@@ -139,7 +139,7 @@ func (h *Hub) Publish(c Change) {
 	case "access", "nodes", "node", "engines", "certificate.updated", "certificate.scan.completed", "certificate.alerts.updated", "notifications", "settings", "subscription.access", "agent.releases":
 		h.overviewVersion.Add(1)
 	}
-	if c.DailyTraffic || c.Kind == "nodes" || c.Kind == "node" {
+	if c.DailyTraffic || c.Kind == "nodes" || c.Kind == "node" || c.Kind == "telemetry_settings" {
 		h.trafficVersion.Add(1)
 	}
 	switch c.Kind {

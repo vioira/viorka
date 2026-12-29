@@ -662,23 +662,31 @@ func quotaPressure(q auth.MemberQuota) float64 {
 	return 0
 }
 
+type overviewTrafficCoverage struct {
+	firstDate    string
+	collectionMs int64
+}
+
 // Resetting registration replaces enrollment_used_at. Retained daily ledgers
 // preserve earlier registrations, including legacy rows without a generation.
-func overviewTrafficStartDates(ctx context.Context, tx *sql.Tx, loc *time.Location) (map[string]string, error) {
+func overviewTrafficNodes(ctx context.Context, tx *sql.Tx, loc *time.Location) (map[string]overviewTrafficCoverage, error) {
 	rows, err := tx.QueryContext(ctx, `SELECT n.id, COALESCE(
    (SELECT MIN(d.registration_at) FROM node_daily_traffic d WHERE d.node_id=n.id AND d.registration_at>''),
    n.enrollment_used_at,n.created_at),
-   (SELECT MIN(d.day_start) FROM node_daily_traffic d WHERE d.node_id=n.id AND d.registration_at='')
-   FROM nodes n WHERE n.state IN ('online','offline')`)
+   (SELECT MIN(d.day_start) FROM node_daily_traffic d WHERE d.node_id=n.id AND d.registration_at=''),
+   COALESCE(t.collection_seconds,?)
+   FROM nodes n LEFT JOIN node_telemetry_settings t ON t.node_id=n.id
+   WHERE n.state IN ('online','offline')`, v1.DefaultTelemetrySettings().CollectionSeconds)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	dates := make(map[string]string)
+	nodes := make(map[string]overviewTrafficCoverage)
 	for rows.Next() {
 		var id, registered string
 		var legacyStart sql.NullInt64
-		if err := rows.Scan(&id, &registered, &legacyStart); err != nil {
+		var collectionSeconds int64
+		if err := rows.Scan(&id, &registered, &legacyStart, &collectionSeconds); err != nil {
 			return nil, err
 		}
 		first, err := time.Parse(time.RFC3339Nano, registered)
@@ -688,9 +696,12 @@ func overviewTrafficStartDates(ctx context.Context, tx *sql.Tx, loc *time.Locati
 		if legacyStart.Valid && time.UnixMilli(legacyStart.Int64).Before(first) {
 			first = time.UnixMilli(legacyStart.Int64)
 		}
-		dates[id] = first.In(loc).Format(time.DateOnly)
+		nodes[id] = overviewTrafficCoverage{
+			firstDate:    first.In(loc).Format(time.DateOnly),
+			collectionMs: collectionSeconds * time.Second.Milliseconds(),
+		}
 	}
-	return dates, rows.Err()
+	return nodes, rows.Err()
 }
 
 // Daily records remain indivisible: group by their start date in the requested
@@ -712,11 +723,11 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		return out, err
 	}
 	defer snapshot.Rollback()
-	startDates, err := overviewTrafficStartDates(ctx, snapshot, loc)
+	coverage, err := overviewTrafficNodes(ctx, snapshot, loc)
 	if err != nil {
 		return out, err
 	}
-	out.ExpectedNodes = len(startDates)
+	out.ExpectedNodes = len(coverage)
 	type bucket struct {
 		rx, tx      big.Int
 		nodes       map[string]bool
@@ -769,9 +780,14 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		nt.sum.Add(&nt.sum, rxBig)
 		nt.sum.Add(&nt.sum, txBig)
 
-		p.Partial = p.Partial || uint64(quality)&v1.DailyTrafficHistoryGap != 0 || (endAt <= now.UnixMilli() && sampled < endAt) || (endAt > now.UnixMilli() && now.Sub(time.UnixMilli(sampled)) > 5*time.Minute)
-		// Both freshness and the local calendar window can change without a write.
-		if endAt > now.UnixMilli() {
+		p.Partial = p.Partial || uint64(quality)&v1.DailyTrafficHistoryGap != 0
+		if endAt <= now.UnixMilli() {
+			// A sample just after midnight belongs to the next interval. The
+			// ledger has no historical cadence, so allow one configured interval.
+			p.Partial = p.Partial || endAt-sampled > coverage[node].collectionMs
+		} else {
+			p.Partial = p.Partial || now.Sub(time.UnixMilli(sampled)) > 5*time.Minute
+			// Both freshness and the local calendar window can change without a write.
 			for _, deadline := range []time.Time{time.UnixMilli(endAt), time.UnixMilli(sampled).Add(5*time.Minute + time.Millisecond)} {
 				if deadline.After(now) && deadline.Before(out.NextChange) {
 					out.NextChange = deadline
@@ -789,8 +805,8 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		p := &out.Points[i]
 		b := &buckets[i]
 		p.ReportingNodes = len(b.nodes)
-		for node, firstDate := range startDates {
-			if firstDate <= p.Date && !b.nodes[node] {
+		for node, expected := range coverage {
+			if expected.firstDate <= p.Date && !b.nodes[node] {
 				p.Partial = true
 				break
 			}

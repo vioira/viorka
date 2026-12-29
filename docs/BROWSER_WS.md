@@ -58,7 +58,7 @@
 | 业务变更（`node`/`engine`/`changes`） | `event`（`change` / `ready`） | 经 `internal/realtime.Hub` 过滤合并；选中引擎附带配置摘要，恢复核对页按 `changes: [{"kind":"recovery","all":true}]` 增量更新；队列溢出（>256）发送 `ready` 触发全量重同步 |
 | 实时指标（`scope` + `generation`） | `metrics` | 节点列表按视口内的卡片以重复的 `id` 参数订阅摘要，节点详情使用 `node` 和 `view`；列表增量仅包含有变化的节点及移除 ID；`live` 视图 2 秒合批，其余视图 5 秒合批；客户端丢弃旧 `generation` 帧；页面隐藏时暂停 |
 | 线路探测历史（`tcp_history`） | `tcp_history`、`tcp_history_error` | 以 `node`、`range` 和 `generation` 指定当前订阅。首帧、重连和目标变更时发送完整窗口。后续按已提交的分钟数据增量合并，必要时重读受影响的展示桶并发送完整窗口 |
-| 首页总览（`overview`） | `overview`、`overview_traffic` | 业务统计按账号共享，在变更或到期后合并刷新，间隔至少 5 秒，空闲时每分钟校准。实时吞吐和节点配额提醒使用最长 5 秒的共享数据，普通遥测更新不重查业务统计。日流量趋势（`day`/`week`/`month`）按日流量变更和账期刷新，排名里的实时配额独立更新，两者分别最多每 60 秒查询一次。单项失败发 `*_error` |
+| 首页总览（`overview`） | `overview`、`overview_traffic` | 业务统计按账号共享，在变更或到期后合并刷新，间隔至少 5 秒，空闲时每分钟校准。实时吞吐和节点配额提醒使用最长 5 秒的共享数据，普通遥测更新不重查业务统计。日流量趋势（`day`/`week`/`month`）在日流量或节点监控设置变更、采样过期及跨日时刷新，排名里的实时配额独立更新，两者分别最多每 60 秒查询一次。单项失败发 `*_error` |
 | 命名视图（`views`） | 同名事件 / `*_error` | 每连接每类至多 1 项，携带独立 `generation` |
 
 节点详情的 `node=<id>&view=health` 订阅返回带 `agent_health` 的指标快照。管理会话变化、心跳和遥测分别触发刷新，订阅本身不请求实时采样租约。会话重置时即使采样时间回退，也采用新代次的快照。管理员可通过 `getNodeMeterHealth` 分页读取该节点的[用户计量健康](MONITORING.md#用户计量健康)。

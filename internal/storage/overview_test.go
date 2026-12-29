@@ -68,6 +68,63 @@ func TestOverviewDailyTrafficAggregation(t *testing.T) {
 	}
 }
 
+func TestOverviewTrafficDayEndTolerance(t *testing.T) {
+	day := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	end := day.AddDate(0, 0, 1)
+	now := end.Add(time.Minute)
+	for _, tc := range []struct {
+		name        string
+		seconds     uint64
+		lag         time.Duration
+		quality     uint64
+		wantPartial bool
+	}{
+		{"normal rollover", 0, 28425 * time.Millisecond, v1.DailyTrafficBoundaryEstimated, false},
+		{"default boundary", 0, 30 * time.Second, 0, false},
+		{"past default", 0, 30*time.Second + time.Millisecond, 0, true},
+		{"short interval", 5, 5*time.Second + time.Millisecond, 0, true},
+		{"long interval", 60, time.Minute, 0, false},
+		{"history gap", 60, time.Second, v1.DailyTrafficHistoryGap, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := engineFixture(t)
+			ctx := t.Context()
+			if _, err := s.db.ExecContext(ctx, `UPDATE nodes SET enrollment_used_at=?`, at(day)); err != nil {
+				t.Fatal(err)
+			}
+			if tc.seconds != 0 {
+				settings := v1.DefaultTelemetrySettings()
+				settings.CollectionSeconds = tc.seconds
+				if _, err := s.SaveTelemetrySettings(ctx, "admin", "node", settings); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save := func(node string, sampled time.Time, quality uint64) {
+				t.Helper()
+				if _, err := s.SaveDailyTraffic(ctx, node, []*v1.TelemetryDailyTraffic{
+					{DayStart: day, DayEnd: end, SampledAt: sampled, Quality: quality, Revision: 1, RXBytes: "10", TXBytes: "20"},
+					{DayStart: end, DayEnd: end.AddDate(0, 0, 1), SampledAt: now, Revision: 1, RXBytes: "1", TXBytes: "2"},
+				}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			save("node", end.Add(-tc.lag), tc.quality)
+			save("other", end, 0)
+			result, err := s.OverviewTraffic(ctx, 7, time.FixedZone("Asia/Shanghai", 8*60*60), now)
+			if err != nil {
+				t.Fatal(err)
+			}
+			previous, today := result.Points[5], result.Points[6]
+			if previous.ReportingNodes != 2 || previous.Partial != tc.wantPartial || today.Partial || result.Partial != tc.wantPartial {
+				t.Fatalf("want partial=%t, got %+v", tc.wantPartial, result)
+			}
+			if result.RX == nil || *result.RX != "22" || result.TX == nil || *result.TX != "44" {
+				t.Fatalf("unexpected totals: %+v", result)
+			}
+		})
+	}
+}
+
 func TestDailyTrafficOverviewInvalidation(t *testing.T) {
 	s := engineFixture(t)
 	sub := s.Events().Subscribe(func(c realtime.Change) bool { return c.Kind == "history" })

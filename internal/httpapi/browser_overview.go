@@ -90,6 +90,10 @@ func (o *browserOverview) change(c realtime.Change) {
 		o.refresh()
 	case "metrics", "telemetry_settings", "telemetry_settings_result":
 		o.live.dirty = true
+		if c.Kind == "telemetry_settings" {
+			// Every node's collection interval affects daily coverage.
+			o.trafficStats.dirty = true
+		}
 		if rankedOverviewNode(o.trafficBase, c.NodeID) {
 			o.traffic.dirty = true
 		}

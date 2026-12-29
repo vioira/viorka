@@ -86,6 +86,31 @@ func TestOverviewTrafficRankingRefreshesOnRelevantTelemetryAndExpiry(t *testing.
 	}
 }
 
+func TestOverviewTrafficRefreshesOnUnrankedNodeSettings(t *testing.T) {
+	now := time.Now()
+	repo := &countingOverview{top: []inventory.OverviewTrafficNode{{NodeID: "ranked"}}}
+	a := &api{Dependencies: Dependencies{Nodes: repo, Events: realtime.New()}}
+	var o browserOverview
+	if !o.set(&browserOverviewSubscription{Generation: 1, TrafficGeneration: 1, Range: "week", Timezone: "UTC"}) {
+		t.Fatal("subscribe")
+	}
+	if _, err := o.readTraffic(t.Context(), a, now, true); err != nil {
+		t.Fatal(err)
+	}
+	change := realtime.Change{Kind: "telemetry_settings", NodeID: "other"}
+	a.Events.Publish(change)
+	o.change(change)
+	if !o.trafficStats.due(now.Add(time.Minute)) {
+		t.Fatal("sampling settings did not invalidate daily coverage")
+	}
+	// A new subscriber within the shared cache lifetime must see the new interval.
+	var next browserOverview
+	next.set(&o.sub)
+	if _, err := next.readTraffic(t.Context(), a, now.Add(time.Millisecond), true); err != nil || repo.traffic != 2 {
+		t.Fatalf("ledger reads after settings change: %d, %v", repo.traffic, err)
+	}
+}
+
 func TestOverviewTrafficQuotaSharedAcrossSubscribers(t *testing.T) {
 	now := time.Now()
 	repo := &countingOverview{top: []inventory.OverviewTrafficNode{{NodeID: "ranked", RX: "20"}}}
