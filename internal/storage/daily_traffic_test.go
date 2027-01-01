@@ -292,9 +292,10 @@ func TestDailyTrafficRegistrationBoundary(t *testing.T) {
 		node              string
 		overlap           time.Duration
 		wantRX, currentRX string
+		wantCalendar      int
 	}{
-		{"adjacent", 0, "30", "10"},
-		{"overlap", time.Millisecond, "20", "20"},
+		{"adjacent", 0, "30", "10", 1},
+		{"overlap", time.Millisecond, "20", "20", 0},
 	} {
 		metricNode(t, s, tc.node)
 		newEnd := at.Add(tc.overlap)
@@ -317,6 +318,13 @@ func TestDailyTrafficRegistrationBoundary(t *testing.T) {
 		history, err := s.DailyTraffic(ctx, tc.node, at, at.Add(time.Second))
 		if err != nil || len(history) != 1 || history[0].RXBytes != current[tc.node].RXBytes {
 			t.Fatalf("%s history %+v, %v", tc.node, history, err)
+		}
+		// The newer interval starts yesterday. It can hide today's older
+		// interval on overlap, but cannot itself appear in today's calendar.
+		day := at.Truncate(24 * time.Hour)
+		calendar, err := s.DailyTrafficByDate(ctx, tc.node, day, day.AddDate(0, 0, 1), time.UTC)
+		if err != nil || len(calendar) != tc.wantCalendar || (len(calendar) > 0 && !calendar[0].DayStart.Equal(at)) {
+			t.Fatalf("%s calendar %+v, want %d intervals, %v", tc.node, calendar, tc.wantCalendar, err)
 		}
 	}
 }

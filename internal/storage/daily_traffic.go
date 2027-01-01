@@ -194,8 +194,8 @@ func (s *Store) DailyTraffic(ctx context.Context, node string, start, end time.T
 	if end.Nanosecond()%int(time.Millisecond) != 0 {
 		endMS++
 	}
-	return s.dailyTrafficRows(ctx, "d.day_start>? AND d.day_start<? AND d.day_end>?",
-		node, start.Add(-26*time.Hour).UnixMilli(), endMS, start.UnixMilli())
+	return s.dailyTrafficRows(ctx, node, "d.day_start>? AND d.day_start<? AND d.day_end>?",
+		start.Add(-26*time.Hour).UnixMilli(), endMS, start.UnixMilli())
 }
 
 // DailyTrafficByDate takes civil dates [start,end) encoded as UTC midnights.
@@ -206,7 +206,7 @@ func (s *Store) DailyTrafficByDate(ctx context.Context, node string, start, end 
 		return nil, auth.ErrInvalid
 	}
 	var ranges []string
-	args := []any{node}
+	var args []any
 	limit := end.Add(24 * time.Hour)
 	for cursor := start.Add(-24 * time.Hour); cursor.Before(limit); {
 		local := cursor.In(loc)
@@ -230,13 +230,18 @@ func (s *Store) DailyTrafficByDate(ctx context.Context, node string, start, end 
 	if len(ranges) == 0 {
 		return []*v1.TelemetryDailyTraffic{}, nil
 	}
-	return s.dailyTrafficRows(ctx, strings.Join(ranges, " OR "), args...)
+	return s.dailyTrafficRows(ctx, node, strings.Join(ranges, " OR "), args...)
 }
 
-func (s *Store) dailyTrafficRows(ctx context.Context, bounds string, args ...any) ([]*v1.TelemetryDailyTraffic, error) {
+func (s *Store) dailyTrafficRows(ctx context.Context, node, bounds string, boundsArgs ...any) ([]*v1.TelemetryDailyTraffic, error) {
+	// Look up the newest registration once via the primary key. Its rows cannot
+	// be superseded, so dense intervals need no per-row 26-hour overlap scan.
+	args := append([]any{node}, boundsArgs...)
 	rows, err := s.reader().QueryContext(ctx, `SELECT `+dailyTrafficFields+` FROM node_daily_traffic d
-		WHERE d.node_id=? AND (`+bounds+`) AND `+latestDailyTraffic+`
-		ORDER BY d.day_start LIMIT ?`, append(args, maxDailyTrafficIntervals+1)...)
+		WHERE d.node_id=? AND (`+bounds+`) AND (
+			d.registration_at=(SELECT MAX(registration_at) FROM node_daily_traffic WHERE node_id=?)
+			OR `+latestDailyTraffic+`)
+		ORDER BY d.day_start LIMIT ?`, append(args, node, maxDailyTrafficIntervals+1)...)
 	if err != nil {
 		return nil, err
 	}
