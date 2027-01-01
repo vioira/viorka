@@ -240,6 +240,17 @@ func (a *api) statusEvents(w http.ResponseWriter, r *http.Request, repo statusRe
 			}
 			if frame.event != "withdrawn" || frame.revision != 0 {
 				ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+				if scope.node != "" && frame.event == "snapshot" {
+					extended, err := a.statusExtendedHistory(ctx, r)
+					if err != nil {
+						cancel()
+						slog.Warn("Public status session check failed", "error", err)
+						return
+					}
+					page := frame.value.(StatusPage)
+					page.ExtendedHistory = extended
+					frame.value = page
+				}
 				rev, cat, on, err := repo.StatusVersion(ctx)
 				cancel()
 				if err != nil {

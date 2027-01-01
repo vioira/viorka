@@ -198,9 +198,10 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 		errors = append(errors, 404, 409, 429, 503)
 		op.Description += "Anonymous snapshot of explicitly published nodes. The overview includes the first three TCP lines or up to eight selected lines. A node snapshot includes all configured lines. Closed pages return 404. Public fields exclude raw addresses, targets and private categories."
 	case "publicStatusHistory":
-		errors = append(errors, 400, 404, 429, 503)
+		op.Security = []map[string][]string{{}, {"cookieAuth": {}}}
+		errors = append(errors, 400, 401, 404, 429, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "range", In: "query", Schema: &huma.Schema{Type: "string", Default: "1h", Enum: []any{"1h", "6h", "24h", "2d", "7d"}}})
-		op.Description += "Available retained history, including samples preceding publication. Publication is checked for each request."
+		op.Description += "Available retained history, including samples preceding publication. Anonymous access is limited to 1h, 6h and 24h. The 2d and 7d ranges require a valid console session. Publication is checked for each request."
 	case "publicStatusEvents":
 		errors = append(errors, 400, 429, 503)
 		op.Parameters = append(op.Parameters, &huma.Param{Name: "node", In: "query", Description: "Limit snapshots and deltas to this published node. Live chart resets and patches are included in the node's metric_trends field.", Schema: &huma.Schema{Type: "string"}}, &huma.Param{Name: "view", In: "query", Description: "With node, omit live chart data for history views.", Schema: &huma.Schema{Type: "string", Enum: []any{"summary"}}})

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react';
 import { isMetricTrends } from '@/api/metric-trends';
 import {
   applyStatusDelta,
@@ -33,6 +33,12 @@ export function useStatusFeed(nodeId: string | undefined, summary: boolean) {
     error('');
     setGeneration((value) => value + 1);
   }
+
+  const revokeExtendedHistory = useCallback(() => {
+    setPage((current) =>
+      current?.extended_history ? { ...current, extended_history: false } : current,
+    );
+  }, []);
 
   // biome-ignore lint/correctness/useExhaustiveDependencies: The refresh counter restarts the request and cancels its predecessor.
   useEffect(() => {
@@ -153,5 +159,14 @@ export function useStatusFeed(nodeId: string | undefined, summary: boolean) {
     });
   }, [generation, error, nodeId, summary, cache]);
 
-  return { page, cached, absent, loading, now, streamConnected, refreshStatus };
+  return {
+    page,
+    cached,
+    absent,
+    loading,
+    now,
+    streamConnected,
+    refreshStatus,
+    revokeExtendedHistory,
+  };
 }

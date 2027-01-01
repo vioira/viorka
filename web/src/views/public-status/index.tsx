@@ -192,10 +192,16 @@ function StatusView({ nodeId }: { nodeId?: string }) {
   }, [hasOrigin, nodeId]);
   const backTo = !back.state && storedBackSearch ? `/?${storedBackSearch}` : back.to;
   const summary = Boolean(nodeId && statusObservationRange(params.get('range')) !== 'live');
-  const { page, cached, absent, loading, now, streamConnected, refreshStatus } = useStatusFeed(
-    nodeId,
-    summary,
-  );
+  const {
+    page,
+    cached,
+    absent,
+    loading,
+    now,
+    streamConnected,
+    refreshStatus,
+    revokeExtendedHistory,
+  } = useStatusFeed(nodeId, summary);
 
   const selected = nodeId ? page?.nodes.find((n) => n.id === nodeId) : undefined;
   const loadingDetail = nodeId && !page && loading && !absent;
@@ -357,6 +363,8 @@ function StatusView({ nodeId }: { nodeId?: string }) {
                 key={selected.id}
                 node={selected}
                 rates={page.rates}
+                extendedHistory={page.extended_history === true}
+                onHistoryUnauthorized={revokeExtendedHistory}
                 showBilling={page.show_billing !== false}
                 snapshotState={cached ? (loading ? 'syncing' : 'cached') : 'ready'}
                 streamState={

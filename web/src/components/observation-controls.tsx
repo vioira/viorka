@@ -32,6 +32,7 @@ export function ObservationControls({
   windowText?: string;
 }) {
   const mobile = useMobileViewport();
+  const blocked = options.some((option) => option.value === range && option.disabled);
   const control = {
     label: '观测时间范围',
     value: range,
@@ -51,7 +52,7 @@ export function ObservationControls({
         ) : (
           <SegmentedControl {...control} />
         )}
-        {range !== 'live' && (
+        {!blocked && range !== 'live' && (
           <RefreshButton label="刷新历史" loading={loading} onClick={onRefresh} />
         )}
         {windowText && (
@@ -63,13 +64,15 @@ export function ObservationControls({
           </span>
         )}
       </div>
-      <SegmentedControl
-        className="max-sm:w-full max-sm:[&>div]:w-full max-sm:[&_button]:grow!"
-        label="观测指标分组"
-        value={focus}
-        onValueChange={(value) => onFocusChange(value as ObservationFocus)}
-        options={[...focusOptions]}
-      />
+      {!blocked && (
+        <SegmentedControl
+          className="max-sm:w-full max-sm:[&>div]:w-full max-sm:[&_button]:grow!"
+          label="观测指标分组"
+          value={focus}
+          onValueChange={(value) => onFocusChange(value as ObservationFocus)}
+          options={[...focusOptions]}
+        />
+      )}
     </>
   );
 }

@@ -175,6 +175,21 @@ it('预填详情和返回总览时只复用公开概览，等新快照后才应�
   expect(readStatus).not.toHaveBeenCalled();
 });
 
+it('历史查询拒绝会话后，增量不能重新开放长时间范围，下一份详情快照重新确认权限', async () => {
+  await act(async () => navigate('/status/a?range=7d'));
+  const detail = { ...overview, nodes: [node], extended_history: true };
+  await act(async () => streams[1].emit('snapshot', detail));
+  expect(feed.page?.extended_history).toBe(true);
+  await act(async () => feed.revokeExtendedHistory());
+  await act(async () => streams[1].emit('delta', { at, nodes: { a: { uptime: 10 } } }));
+  expect(feed.page?.extended_history).toBe(false);
+  expect(feed.page?.nodes[0].uptime).toBe(10);
+  await act(async () => streams[1].emit('snapshot', detail));
+  expect(feed.page?.extended_history).toBe(true);
+  await act(async () => streams[1].emit('snapshot', { ...overview, nodes: [node] }));
+  expect(feed.page?.extended_history).toBeUndefined();
+});
+
 it('读取不会续期，静态快照停止订阅，离开公开路由后清空内存', async () => {
   const clock = vi.spyOn(Date, 'now').mockReturnValue(1000);
   await act(async () => streams[0].emit('snapshot', { ...overview, live: false }));

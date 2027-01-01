@@ -1,4 +1,4 @@
-import { ArrowUp, Pause, Play } from 'lucide-react';
+import { ArrowUp, LockKeyhole, Pause, Play } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { useLocation, useSearchParams } from 'react-router';
 import type { MetricTrends } from '@/api/metric-trends';
@@ -26,10 +26,16 @@ import LiveTelemetryStrip from './LiveTelemetryStrip';
 import NodeStatusDetailSkeleton from './NodeStatusDetailSkeleton';
 import PublicTCPProbes from './PublicTCPProbes';
 
-const rangeOptions = [
+const requiresSession = (range: string) => range === '2d' || range === '7d';
+const extendedOptions = [
   { value: 'live', label: '实时' },
   ...statusHistoryRanges.map((value) => ({ value, label: statusRangeLabels[value] })),
 ];
+const publicOptions = extendedOptions.map((option) =>
+  requiresSession(option.value)
+    ? { ...option, disabled: true, accessory: <LockKeyhole size={12} aria-hidden="true" /> }
+    : option,
+);
 
 function jumpToSection(id: string) {
   const section = document.getElementById(id);
@@ -40,6 +46,8 @@ function jumpToSection(id: string) {
 export default function NodeStatusDetail({
   node,
   rates,
+  extendedHistory = false,
+  onHistoryUnauthorized,
   showBilling = true,
   snapshotState = 'ready',
   snapshotAt,
@@ -48,6 +56,8 @@ export default function NodeStatusDetail({
 }: {
   node: StatusNode;
   rates: StatusPage['rates'];
+  extendedHistory?: boolean;
+  onHistoryUnauthorized?: () => void;
   showBilling?: boolean;
   snapshotState?: 'syncing' | 'cached' | 'ready';
   snapshotAt: string;
@@ -58,6 +68,7 @@ export default function NodeStatusDetail({
   const overview = useOverviewCache();
   const [params, setParams] = useSearchParams();
   const range = statusObservationRange(params.get('range'));
+  const blocked = !extendedHistory && requiresSession(range);
 
   const live = range === 'live';
   const ready = snapshotState === 'ready';
@@ -79,13 +90,24 @@ export default function NodeStatusDetail({
   const [, error] = useToastFeedback('error', 'status-history');
 
   const cachedHistory =
-    historyCache.nodeId === node.id && range !== 'live'
+    !blocked && historyCache.nodeId === node.id && range !== 'live'
       ? (historyCache.byRange[range] ?? null)
       : null;
 
+  // Returning to a longer range must recheck the session, even on the same node.
+  useEffect(() => {
+    if (blocked || !requiresSession(range)) return;
+    return () => {
+      setHistoryCache((prev) => ({
+        ...prev,
+        byRange: { ...prev.byRange, [range]: undefined },
+      }));
+    };
+  }, [range, blocked]);
+
   // biome-ignore lint/correctness/useExhaustiveDependencies: retry triggers an explicit re-fetch and cancels its predecessor.
   useEffect(() => {
-    if (!ready || range === 'live') return;
+    if (!ready || blocked || range === 'live') return;
     if (retry === 0 && cachedHistory) {
       setLoading(false);
       return;
@@ -106,6 +128,7 @@ export default function NodeStatusDetail({
         if (statusAccessLost(cause)) {
           overview?.clear();
           setHistoryCache({ nodeId: node.id, byRange: {} });
+          if (cause.status === 401) onHistoryUnauthorized?.();
         }
         error(cause instanceof Error ? cause.message : '历史指标读取失败，请重试。');
       })
@@ -113,7 +136,7 @@ export default function NodeStatusDetail({
         if (!controller.signal.aborted) setLoading(false);
       });
     return () => controller.abort();
-  }, [ready, node.id, range, retry, error, overview]);
+  }, [ready, blocked, node.id, range, retry, error, overview, onHistoryUnauthorized]);
 
   const activeHistory = cachedHistory;
   const paused = live ? frozen : null;
@@ -166,11 +189,13 @@ export default function NodeStatusDetail({
     void setParams(next, { replace: true, preventScrollReset: true, state });
   };
 
-  const historyWindowText = activeHistory
-    ? `${nodeTime(activeHistory.start)} 至 ${nodeTime(activeHistory.end)}`
-    : loading
-      ? '正在读取历史指标…'
-      : '历史指标尚未读取';
+  const historyWindowText = blocked
+    ? `登录控制台后可查看近 ${statusRangeLabels[range]}的数据`
+    : activeHistory
+      ? `${nodeTime(activeHistory.start)} 至 ${nodeTime(activeHistory.end)}`
+      : loading
+        ? '正在读取历史指标…'
+        : '历史指标尚未读取';
 
   const liveWindowText = {
     connected: '最近 10 分钟',
@@ -214,7 +239,7 @@ export default function NodeStatusDetail({
         id="status-observation"
         tabIndex={-1}
         aria-label="数据观测"
-        aria-busy={!live && loading}
+        aria-busy={!live && !blocked && loading}
         className="scroll-mt-[calc(3.5rem+env(safe-area-inset-top))] space-y-4"
       >
         <div
@@ -222,7 +247,7 @@ export default function NodeStatusDetail({
         >
           <ObservationControls
             range={range}
-            options={rangeOptions}
+            options={extendedHistory ? extendedOptions : publicOptions}
             onRangeChange={handleRangeChange}
             focus={focus}
             onFocusChange={setFocus}
@@ -232,7 +257,7 @@ export default function NodeStatusDetail({
           />
         </div>
 
-        {focus !== 'system' && (
+        {!blocked && focus !== 'system' && (
           <PublicTCPProbes
             node={node}
             snapshotAt={snapshotAt}
@@ -241,68 +266,70 @@ export default function NodeStatusDetail({
           />
         )}
 
-        <section aria-label="资源趋势" className="space-y-4">
-          <div className="flex flex-wrap items-baseline justify-between gap-2">
-            <h3 className="v-card-title">资源趋势</h3>
-            {live ? (
-              <Button
-                variant="ghost"
-                disabled={!paused && !node.metric_trends}
-                onClick={() => {
-                  if (paused) setFrozen(null);
-                  else if (node.metric_trends)
-                    setFrozen({ charts: currentCharts, trends: node.metric_trends });
-                }}
-              >
-                {paused ? (
-                  <Play size={16} aria-hidden="true" />
-                ) : (
-                  <Pause size={16} aria-hidden="true" />
-                )}
-                {paused ? '恢复实时' : '暂停显示'}
-              </Button>
-            ) : (
-              <p className="text-(length:--text-xs) text-text-secondary">
-                CPU 和内存为均值，网络、磁盘 IO 与连接数为峰值，负载和容量为最新值。
-              </p>
-            )}
-          </div>
+        {!blocked && (
+          <section aria-label="资源趋势" className="space-y-4">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h3 className="v-card-title">资源趋势</h3>
+              {live ? (
+                <Button
+                  variant="ghost"
+                  disabled={!paused && !node.metric_trends}
+                  onClick={() => {
+                    if (paused) setFrozen(null);
+                    else if (node.metric_trends)
+                      setFrozen({ charts: currentCharts, trends: node.metric_trends });
+                  }}
+                >
+                  {paused ? (
+                    <Play size={16} aria-hidden="true" />
+                  ) : (
+                    <Pause size={16} aria-hidden="true" />
+                  )}
+                  {paused ? '恢复实时' : '暂停显示'}
+                </Button>
+              ) : (
+                <p className="text-(length:--text-xs) text-text-secondary">
+                  CPU 和内存为均值，网络、磁盘 IO 与连接数为峰值，负载和容量为最新值。
+                </p>
+              )}
+            </div>
 
-          <div
-            className={`grid min-w-0 grid-cols-1 gap-4 ${focus === 'all' ? 'md:grid-cols-2' : ''}`}
-          >
-            {focus !== 'system' && networkChart && (
-              <MetricTrend
-                chart={networkChart}
-                data={trends?.network}
-                realtime={live}
-                loading={loadingTrends}
-              />
-            )}
-            {focus !== 'network' && cpuChart && (
-              <MetricTrend
-                chart={cpuChart}
-                data={trends?.cpu}
-                realtime={live}
-                loading={loadingTrends}
-              />
-            )}
-          </div>
-
-          {focus !== 'network' && (
-            <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-              {systemCharts.map((chart) => (
+            <div
+              className={`grid min-w-0 grid-cols-1 gap-4 ${focus === 'all' ? 'md:grid-cols-2' : ''}`}
+            >
+              {focus !== 'system' && networkChart && (
                 <MetricTrend
-                  key={chart.key}
-                  chart={chart}
-                  data={trends?.[chart.key]}
+                  chart={networkChart}
+                  data={trends?.network}
                   realtime={live}
                   loading={loadingTrends}
                 />
-              ))}
+              )}
+              {focus !== 'network' && cpuChart && (
+                <MetricTrend
+                  chart={cpuChart}
+                  data={trends?.cpu}
+                  realtime={live}
+                  loading={loadingTrends}
+                />
+              )}
             </div>
-          )}
-        </section>
+
+            {focus !== 'network' && (
+              <div className="grid min-w-0 grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                {systemCharts.map((chart) => (
+                  <MetricTrend
+                    key={chart.key}
+                    chart={chart}
+                    data={trends?.[chart.key]}
+                    realtime={live}
+                    loading={loadingTrends}
+                  />
+                ))}
+              </div>
+            )}
+          </section>
+        )}
       </section>
     </div>
   );

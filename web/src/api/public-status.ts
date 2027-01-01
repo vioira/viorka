@@ -102,6 +102,7 @@ export type StatusDirectoryNode = Pick<
   'id' | 'alias' | 'online' | 'kind' | 'group' | 'country' | 'subdivision' | 'city'
 >;
 export type StatusPage = Partial<StatusVisibility> & {
+  extended_history?: boolean;
   title?: string;
   at: string;
   live: boolean;
@@ -231,7 +232,7 @@ export const readStatus = (signal?: AbortSignal, node?: string) =>
   apiRequest<StatusPage>('/status', { signal, query: { node } });
 export const readStatusDirectory = (signal: AbortSignal) =>
   apiRequest<StatusDirectoryNode[]>('/status/nodes', { signal });
-export const readHistory = async (id: string, range: string, signal: AbortSignal) => {
+export const readHistory = async (id: string, range: StatusHistoryRange, signal: AbortSignal) => {
   const value = await apiRequest<StatusHistory>(`/status/nodes/${encodeURIComponent(id)}/history`, {
     query: { range },
     signal,

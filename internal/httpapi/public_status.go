@@ -3,6 +3,7 @@ package httpapi
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"slices"
 	"sync"
@@ -29,6 +30,7 @@ type statusRepository interface {
 	PublicHistorySettings(context.Context, string, int64) (v1.TelemetrySettings, int, error)
 }
 type StatusPage struct {
+	ExtendedHistory  bool                    `json:"extended_history,omitempty" doc:"True on a node detail snapshot when the caller can request 2d and 7d history."`
 	DailyTrafficDays int                     `json:"daily_traffic_days" enum:"0,7,30,90,180,366"`
 	Title            string                  `json:"title,omitempty"`
 	ShowBilling      bool                    `json:"show_billing"`
@@ -200,6 +202,12 @@ func (a *api) registerPublicStatus(routes routeRegistry) {
 				if n.ID == id {
 					detail := *page
 					detail.Nodes = []StatusNode{n}
+					extended, err := a.statusExtendedHistory(r.Context(), r)
+					if err != nil {
+						problem(w, err)
+						return
+					}
+					detail.ExtendedHistory = extended
 					writeJSON(w, 200, detail)
 					return
 				}
@@ -299,6 +307,22 @@ type StatusHistory struct {
 	Period int                     `json:"probe_period"`
 }
 
+// Only the per-visitor detail snapshot carries the hint. Long history reads
+// check the current session independently, even when the result is cached.
+func (a *api) statusExtendedHistory(ctx context.Context, r *http.Request) (bool, error) {
+	cookie, err := r.Cookie("viorka_session")
+	if err != nil || a.Auth == nil {
+		return false, nil
+	}
+	_, err = a.Auth.Session(ctx, cookie.Value)
+	if errors.Is(err, auth.ErrUnauthorized) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+const publicHistoryLimit = 24 * time.Hour
+
 type statusHistoryReader func(*http.Request, int64, v1.TelemetrySettings, int) ([]byte, error)
 
 func (a *api) statusHistory(repo statusRepository, read statusHistoryReader) http.HandlerFunc {
@@ -367,6 +391,15 @@ func (a *api) statusMetricsHistory(r *http.Request, publication int64, settings 
 	default:
 		return nil, auth.ErrInvalid
 	}
+	if duration > publicHistoryLimit {
+		extended, err := a.statusExtendedHistory(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		if !extended {
+			return nil, auth.ErrUnauthorized
+		}
+	}
 	if a.History == nil || a.TCPHistory == nil {
 		return nil, proxy.ErrUnavailable
 	}
@@ -380,6 +413,10 @@ func (a *api) statusMetricsHistory(r *http.Request, publication int64, settings 
 	if body == nil {
 		end := time.Unix(now.Unix()/int64(period)*int64(period), 0).UTC()
 		start := end.Add(-duration)
+		// Rounding the end down can move the first bucket outside the public window.
+		if duration == publicHistoryLimit && start.Before(now.Add(-publicHistoryLimit)) {
+			start = start.Add(time.Duration(period) * time.Second)
+		}
 		buckets, err := a.History.MetricHistory(ctx, id, start, end, period)
 		if err != nil {
 			return nil, err

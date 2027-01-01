@@ -5,7 +5,7 @@ import { LayoutGroup, motion, useReducedMotion } from "motion/react";
 import { motionTokens } from "../lib/motion-tokens";
 import styles from "./segmented-control.module.css";
 
-export interface Segment { value: string; label: string; /** Optional content after the label, such as a badge. */ accessory?: ReactNode; }
+export interface Segment { value: string; label: string; disabled?: boolean; /** Optional content after the label, such as a badge. */ accessory?: ReactNode; }
 export interface SegmentedControlProps {
   options: Segment[];
   value: string;
@@ -106,22 +106,23 @@ export default function SegmentedControl({ options, value, onValueChange, label,
   }, [value, reduced]);
 
   // Arrow keys, Home and End move the selection like a tab list; only the selected option is a tab stop.
-  const selectedIndex = Math.max(0, options.findIndex(option => option.value === value));
+  const enabled = options.filter(option => !option.disabled);
+  const selectedIndex = Math.max(0, enabled.findIndex(option => option.value === value));
   const onKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    const last = options.length - 1;
+    const last = enabled.length - 1;
     const target = event.key === "ArrowRight" || event.key === "ArrowDown" ? (selectedIndex === last ? 0 : selectedIndex + 1)
       : event.key === "ArrowLeft" || event.key === "ArrowUp" ? (selectedIndex === 0 ? last : selectedIndex - 1)
         : event.key === "Home" ? 0 : event.key === "End" ? last : -1;
-    if (target < 0 || !options[target]) return;
+    if (target < 0 || !enabled[target]) return;
     event.preventDefault();
-    onValueChange(options[target].value);
-    track.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(options[target].value)}"]`)?.focus({ preventScroll: true });
+    onValueChange(enabled[target].value);
+    track.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(enabled[target].value)}"]`)?.focus({ preventScroll: true });
   };
 
   return <div className={`${styles.root} ${className ?? ""}`} role="group" aria-label={label}>
     <LayoutGroup id={id}><motion.div ref={track} layoutScroll className={styles.track}>
-      {options.map((option, index) => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" data-value={option.value} aria-pressed={value === option.value} tabIndex={index === selectedIndex ? 0 : -1} onClick={() => onValueChange(option.value)} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent ? () => onOptionIntent(option.value) : undefined}>
-        {value === option.value && <motion.span ref={selection} onLayoutAnimationStart={startTracking} onLayoutAnimationComplete={stopTracking} className={variant === "solid" ? `${styles.selection} bg-none! bg-(--accent)!` : styles.selection} layoutId={reduced ? undefined : "selection"} layoutDependency={value} transition={motionTokens.spring.morph} aria-hidden="true" />}
+      {options.map(option => <button key={option.value} id={`${id}-${option.value}`} className={styles.button} type="button" data-value={option.value} disabled={option.disabled} aria-pressed={!option.disabled && value === option.value} tabIndex={option === enabled[selectedIndex] ? 0 : -1} onClick={() => onValueChange(option.value)} onKeyDown={onKeyDown} onPointerEnter={onOptionIntent && !option.disabled ? () => onOptionIntent(option.value) : undefined} onFocus={onOptionIntent && !option.disabled ? () => onOptionIntent(option.value) : undefined}>
+        {!option.disabled && value === option.value && <motion.span ref={selection} onLayoutAnimationStart={startTracking} onLayoutAnimationComplete={stopTracking} className={variant === "solid" ? `${styles.selection} bg-none! bg-(--accent)!` : styles.selection} layoutId={reduced ? undefined : "selection"} layoutDependency={value} transition={motionTokens.spring.morph} aria-hidden="true" />}
         <span className={styles.label}>
           <span className={styles.labelContent}>{option.label}{option.accessory}</span>
           <span className={`${styles.labelContent} ${styles.coveredLabel}${variant === "solid" ? " text-(--accent-foreground)!" : ""}`} data-segment-ink aria-hidden="true" inert>{option.label}{option.accessory}</span>

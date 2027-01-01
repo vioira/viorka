@@ -1,7 +1,7 @@
 "use client";
 
 import { forwardRef, useId, useState } from "react";
-import type { ComponentPropsWithoutRef } from "react";
+import type { ComponentPropsWithoutRef, ReactNode } from "react";
 import * as SelectPrimitive from "@radix-ui/react-select";
 import { AnimatePresence, motion, useReducedMotion } from "motion/react";
 import type { Variants } from "motion/react";
@@ -21,7 +21,7 @@ export interface SelectProps extends Omit<ComponentPropsWithoutRef<typeof Select
   onCloseAutoFocus?: ComponentPropsWithoutRef<typeof SelectPrimitive.Content>["onCloseAutoFocus"];
   id?: string;
   className?: string;
-  options: { value: string; label: string; disabled?: boolean }[];
+  options: { value: string; label: string; disabled?: boolean; accessory?: ReactNode }[];
 }
 
 /** The shown value rolls in the direction of the list: a later option rises from below, an earlier one drops from above. */
@@ -81,9 +81,13 @@ export const Select = forwardRef<HTMLButtonElement, SelectProps>(function Select
               {options.map((option) => (
                 <SelectPrimitive.Item key={option.value} value={option.value} disabled={option.disabled} className={styles.item}>
                   <SelectPrimitive.ItemText>{option.label}</SelectPrimitive.ItemText>
-                  <SelectPrimitive.ItemIndicator className={styles.indicator}>
-                    <Check size={16} strokeWidth={1.75} aria-hidden="true" />
-                  </SelectPrimitive.ItemIndicator>
+                  {option.disabled && option.accessory ? (
+                    <span className={styles.indicator}>{option.accessory}</span>
+                  ) : (
+                    <SelectPrimitive.ItemIndicator className={styles.indicator}>
+                      <Check size={16} strokeWidth={1.75} aria-hidden="true" />
+                    </SelectPrimitive.ItemIndicator>
+                  )}
                 </SelectPrimitive.Item>
               ))}
             </SelectPrimitive.Viewport>

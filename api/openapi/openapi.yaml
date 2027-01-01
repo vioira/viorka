@@ -9804,6 +9804,9 @@ components:
             - 366
           format: int64
           type: integer
+        extended_history:
+          description: True on a node detail snapshot when the caller can request 2d and 7d history.
+          type: boolean
         live:
           type: boolean
         nodes:
@@ -24915,7 +24918,7 @@ paths:
           description: Service Unavailable
   /api/v1/status/nodes/{id}/history:
     get:
-      description: Available retained history, including samples preceding publication. Publication is checked for each request.
+      description: Available retained history, including samples preceding publication. Anonymous access is limited to 1h, 6h and 24h. The 2d and 7d ranges require a valid console session. Publication is checked for each request.
       operationId: publicStatusHistory
       parameters:
         - in: path
@@ -24947,6 +24950,12 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Bad Request
+        "401":
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ErrorResponse"
+          description: Unauthorized
         "403":
           content:
             application/json:
@@ -24971,6 +24980,9 @@ paths:
               schema:
                 $ref: "#/components/schemas/ErrorResponse"
           description: Service Unavailable
+      security:
+        - {}
+        - cookieAuth: []
   /api/v1/status/nodes/{id}/traffic/daily:
     get:
       description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. Requires a published node and enabled access. Months are clipped to the configured lookback including today. Data may precede publication.

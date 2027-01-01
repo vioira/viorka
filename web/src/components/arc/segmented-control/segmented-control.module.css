@@ -8,6 +8,7 @@
 .button { position: relative; flex: 0 0 auto; min-height: var(--control-height-sm); border: 0; border-radius: var(--radius-pill); padding: 0 12px; background: transparent; color: var(--text-secondary); font: inherit; font-size: var(--text-sm); font-weight: 500; white-space: nowrap; cursor: pointer; -webkit-tap-highlight-color: transparent; transition: color var(--duration-fast) var(--ease-standard); min-width: 62px; }
 @media (hover: hover) and (pointer: fine) { .button:hover { color: var(--foreground); } }
 .button:active { color: var(--foreground); }
+.button:disabled { color: color-mix(in oklab, var(--text-muted) 80%, var(--text-secondary)); cursor: not-allowed; }
 .selection { position: absolute; z-index: -1; inset: 0; border: 0; border-radius: inherit; background: var(--brand-gradient); }
 .label { position: relative; z-index: 1; display: inline-flex; }
 .labelContent { display: inline-flex; align-items: center; gap: 6px; }

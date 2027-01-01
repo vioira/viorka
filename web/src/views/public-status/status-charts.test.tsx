@@ -211,13 +211,14 @@ describe('公开节点状态详情与 8 图表复用', () => {
     expect(processes(expires)).toBe('未知');
   });
 
-  it('默认展示实时采样和全部系统曲线，历史链接保留所选范围', () => {
-    const render = (streamState: 'connected' | 'disabled', search = '') =>
+  it('默认展示实时采样和全部系统曲线，历史链接按当前会话限制范围', () => {
+    const render = (streamState: 'connected' | 'disabled', search = '', extendedHistory = false) =>
       renderToStaticMarkup(
         <MemoryRouter initialEntries={[`/status/n1${search}`]}>
           <ToastStackProvider>
             <NodeStatusDetail
               node={{ ...node, metric_trends: sampleTrends }}
+              extendedHistory={extendedHistory}
               rates={rates}
               snapshotAt={new Date(now).toISOString()}
               now={now}
@@ -230,7 +231,22 @@ describe('公开节点状态详情与 8 图表复用', () => {
     for (const label of ['CPU', '负载', '连接数', '进程数']) {
       expect(html).toContain(`${label}实时采样`);
     }
-    expect(render('connected', '?range=7d')).toContain('刷新历史');
+    for (const range of ['1h', '6h', '24h']) {
+      expect(html).toContain(`data-value="${range}" aria-pressed="false"`);
+    }
+    for (const range of ['2d', '7d']) {
+      expect(html).toContain(`data-value="${range}" disabled=""`);
+      const guest = render('connected', `?range=${range}`);
+      expect(guest).toContain(`登录控制台后可查看近 ${range[0]} 天的数据`);
+      expect(guest).not.toContain('刷新历史');
+      expect(guest).not.toContain('aria-label="线路质量"');
+      expect(guest).not.toContain('aria-label="资源趋势"');
+      expect(guest).not.toContain('data-value="24h" aria-pressed="true"');
+      expect(guest).not.toContain('暂停显示');
+      const signedIn = render('connected', `?range=${range}`, true);
+      expect(signedIn).toContain(`data-value="${range}" aria-pressed="true"`);
+      expect(signedIn).toContain('刷新历史');
+    }
     expect(html).toContain('网络实时采样');
     expect(html).toContain('24.5%');
     expect(html).toContain('暂停显示');

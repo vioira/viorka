@@ -84,10 +84,12 @@ func TestStatusPublicationVisibility(t *testing.T) {
 		t.Fatal("missing CPU sample recorded before publication")
 	}
 	checkExistingSample()
-	for _, r := range []string{"1h", "6h", "24h", "2d", "7d"} {
-		get("/api/v1/status/nodes/"+id+"/history?range="+r, 200)
+	for _, r := range []string{"1h", "6h", "24h"} {
+		get(historyPath+"?range="+r, 200)
 	}
-	get("/api/v1/status/nodes/"+id+"/history?range=99d", 400)
+	get(historyPath+"?range=99d", 400)
+	get(historyPath+"?range=24h&range=7d", 400)
+	get("/api/v1/status/nodes/"+other+"/history?range=7d", 404)
 	expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 409)
 	// Changes to visibility bypass the shared metrics cache immediately.
 	cat.Revision = 4
@@ -107,6 +109,58 @@ func TestStatusPublicationVisibility(t *testing.T) {
 	p.Enabled = true
 	expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 204)
 	checkExistingSample()
+}
+
+func TestPublicStatusHistorySession(t *testing.T) {
+	f := setup(t, "viewer")
+	id, _ := f.enroll()
+	p := inventory.StatusPublication{Revision: 1, Enabled: true, Nodes: []inventory.PublishedNode{{ID: id, Alias: "Edge"}}}
+	if err := f.store.SaveStatusPublication(t.Context(), "user", p); err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/v1/status/nodes/" + id + "/history?range="
+	for _, r := range []string{"2d", "7d"} {
+		expectStatus(t, f.request("GET", path+r, nil, true), 200)
+		// The same range is now in the shared history cache.
+		expectStatus(t, f.request("GET", path+r, nil, false), 401)
+	}
+	expectStatus(t, f.request("POST", "/api/v1/auth/logout", nil, true), 204)
+	expectStatus(t, f.request("GET", path+"7d", nil, true), 401)
+	history := decodeResponse[StatusHistory](t, f.request("GET", path+"24h", nil, true), 200)
+	if history.End.Sub(history.Start) != 24*time.Hour || len(history.Charts["cpu"].Points) == 0 {
+		t.Fatal("missing 24h history for a signed-out visitor")
+	}
+	for _, chart := range history.Charts {
+		for _, point := range chart.Points {
+			if point.At.Before(history.Start) {
+				t.Fatalf("bucket %s precedes the public cutoff %s", point.At, history.Start)
+			}
+		}
+	}
+}
+
+func TestStatusDetailHistoryAccessIsPerVisitor(t *testing.T) {
+	f := setup(t, "admin")
+	id, _ := f.enroll()
+	p := inventory.StatusPublication{Revision: 1, Enabled: true, Nodes: []inventory.PublishedNode{{ID: id, Alias: "Edge"}}}
+	expectStatus(t, f.request("PUT", "/api/v1/settings/status-page", p, true), 204)
+	for _, signedIn := range []bool{true, false} {
+		page := decodeResponse[StatusPage](t, f.request("GET", "/api/v1/status?node="+id, nil, signedIn), 200)
+		if page.ExtendedHistory != signedIn {
+			t.Fatalf("detail history access for signedIn=%t: %t", signedIn, page.ExtendedHistory)
+		}
+		res := f.request("GET", "/api/v1/status/events?node="+id+"&view=summary", nil, signedIn)
+		defer res.Body.Close()
+		event, data := nextSSE(t, bufio.NewReader(res.Body))
+		var snapshot StatusPage
+		if event != "snapshot" || json.Unmarshal([]byte(data), &snapshot) != nil || snapshot.ExtendedHistory != signedIn {
+			t.Fatalf("stream history access mismatch for signedIn=%t", signedIn)
+		}
+	}
+	overview := decodeResponse[StatusPage](t, f.request("GET", "/api/v1/status", nil, true), 200)
+	if overview.ExtendedHistory {
+		t.Fatal("shared overview included a detail permission")
+	}
 }
 
 func TestPublicStatusTitleFollowsPanelName(t *testing.T) {
