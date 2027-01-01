@@ -74,6 +74,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"audit_filters", TestAuditLogsFiltered},
 		{"task_filters", TestTaskPageFiltered},
 		{"task_attempts", TestTaskAttemptEvents},
+		{"task_deadlines", TestLateTaskReplies},
 		{"task_idempotency", TestTaskIdempotencyAcrossOperations},
 		{"task_reply_payload", TestTaskReplyRejectsMixedPayloads},
 		{"agent_update_idempotency", TestAgentUpdateIdempotencyAndEnrollment},
@@ -167,6 +168,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"relay_public_refresh", TestPeriodicPublicProbeFailureThreshold},
 		{"telemetry_two_partitions", TestTelemetryHistoryTwoPartitionsRangeAndGaps},
 		{"daily_traffic_reconciliation", TestDailyTrafficReconciliation},
+		{"daily_traffic_window", TestDailyTrafficIntervalWindow},
 		{"tcp_history_extrema", TestTCPHistoryPartitionsResolutionAndConstraints},
 		{"relay_public_auth", TestRelayPublicProbeRevokedMappingAndGrants},
 		{"relay_race", TestRelayConcurrentEditsAndLatePublish},
@@ -197,6 +199,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"offline_shutdown", TestOfflineShutdownAndRecovery},
 		{"offline_reconnect", TestOfflineReconnectBeforeNextTick},
 		{"notification_rules", TestAlertIncidentAndOutbox},
+		{"monthly_alert_recovery", TestMonthlyAlertRecoveryNeedsCompleteUsageOrReset},
 		{"notification_delivery", TestAlertDeliveryRetriesAreIndependent},
 		{"notification_queue", TestAlertQueueSummaryAndReviewedCancellations},
 		{"bark_device_change", TestBarkDeviceChangeCancelsQueuedAndRetryDeliveries},
@@ -211,6 +214,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"registration_concurrency", TestBatchConcurrentSameKeyAndRevocation},
 		{"overview", TestOverviewPermissionsAndSync},
 		{"overview_extended", TestOverviewExtendedInsightsAndRBAC},
+		{"overview_member_services", TestOverviewMemberServices},
 		{"overview_relay_grants", TestOverviewRelayGrantScope},
 		{"overview_relay_public_probe", TestOverviewRelayCurrentPublicProbe},
 		{"overview_attention_priority", TestOverviewPrioritizesSevereAttention},
@@ -226,6 +230,8 @@ func TestPostgresRepositories(t *testing.T) {
 		{"overview_traffic_registration_overlap", TestOverviewTrafficRegistrationOverlapBoundary},
 		{"public_status", TestStatusCategoryTransactionAndSnapshot},
 		{"public_traffic", TestLifetimeDeduplicatesOverlappingGenerations},
+		{"daily_registration_boundary", TestDailyTrafficRegistrationBoundary},
+		{"daily_date_boundaries", TestDailyTrafficDateBoundaries},
 		{"metric_list_scope", TestMetricListScopeAndCurrentDays},
 		{"node_assets", TestNodeAssetsPersistAndRestore},
 		{"node_assets_concurrency", TestConcurrentNodeBillingEdits},
@@ -299,6 +305,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"outbound_concurrency", TestOutboundConcurrentUpdateSingleWinner},
 		{"subscriptions", TestSubscriptionTokenRulesAndBoundedAccess},
 		{"subscription_queries", TestSubscriptionCandidateCursor},
+		{"candidate_export_scope", TestSubscriptionCandidateBatchScope},
 		{"subscription_recovery_page", TestSubscriptionRecoveryPageLookahead},
 		{"subscription_template_defaults", TestSubscriptionTemplatesDefaultsAndReferences},
 		{"subscription_template_impact", TestSubscriptionTemplateImpactAndRestore},
@@ -308,6 +315,7 @@ func TestPostgresRepositories(t *testing.T) {
 		{"subscription_rule_swap", TestSubscriptionRuleSwap},
 		{"subscription_stopped", TestSubscriptionRetainsPublishedServicesWhenStopped},
 		{"history_rotation", TestTelemetryWeekRotationForeignKeysAndLateArrival},
+		{"memory_ratios", TestMemoryRatioHistory},
 		{"history_late_uptime", TestLateSlowUptimePreservesCommittedHistory},
 		{"history_clock", TestTelemetryMissedWeeksAndRollback},
 		{"history_constraints", TestTelemetryConstraintsAndWholeNodeBudget},
@@ -516,6 +524,9 @@ func TestPostgresReadPoolDuringWrite(t *testing.T) {
 	}
 	if _, err = writer.ExecContext(ctx, "INSERT INTO users(id,username,role,created_at) VALUES('uncommitted','uncommitted','member','now')"); err != nil {
 		t.Fatal(err)
+	}
+	if totals, err := s.StatusLifetimes(ctx, []string{"absent"}, time.Now()); err != nil || len(totals) != 0 {
+		t.Fatalf("public lifetime read during write: %v, %v", totals, err)
 	}
 	reader, err := s.reader().Conn(ctx)
 	if err != nil {

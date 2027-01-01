@@ -13,12 +13,12 @@ import (
 )
 
 type DailyTrafficResponse struct {
-	Items    []*v1.TelemetryDailyTraffic `json:"items"`
+	Items    []*v1.TelemetryDailyTraffic `json:"items" maxItems:"1024"`
 	Calendar *TrafficCalendar            `json:"calendar,omitempty"`
 }
 
 type StatusDailyTrafficResponse struct {
-	Items    []StatusDailyTraffic `json:"items"`
+	Items    []StatusDailyTraffic `json:"items" maxItems:"1024"`
 	Calendar TrafficCalendar      `json:"calendar"`
 }
 
@@ -40,7 +40,7 @@ func (a *api) registerDailyTraffic(routes routeRegistry) {
 			return
 		}
 		now := time.Now().UTC()
-		start, end := now, now.Add(time.Millisecond)
+		start, end := now, now.Truncate(time.Millisecond).Add(time.Millisecond)
 		q, err := url.ParseQuery(r.URL.RawQuery)
 		invalid := func() {
 			fail(w, 400, "invalid_range", "请选择近 7 天、近 30 天或月份，或提供不超过 366 天的 start、end 时间范围")
@@ -176,20 +176,8 @@ func (a *api) readTrafficWindow(ctx context.Context, node string, w trafficWindo
 	if a.DailyTraffic == nil {
 		return nil, proxy.ErrUnavailable
 	}
-	// Storage uses interval intersection. Read a UTC envelope covering all
-	// offsets, then admit only whole records starting on a requested local date.
-	rows, err := a.DailyTraffic.DailyTraffic(ctx, node, w.start.AddDate(0, 0, -1), w.end.AddDate(0, 0, 2))
-	if err != nil {
-		return nil, err
-	}
-	items := make([]*v1.TelemetryDailyTraffic, 0, len(rows))
-	for _, row := range rows {
-		date := row.DayStart.In(w.location).Format(time.DateOnly)
-		if date >= w.calendar.Start && date <= w.calendar.End {
-			items = append(items, row)
-		}
-	}
-	return items, nil
+	// Calendar requests select by the local start date, not by intersection.
+	return a.DailyTraffic.DailyTrafficByDate(ctx, node, w.start, w.end.AddDate(0, 0, 1), w.location)
 }
 
 func (a *api) statusDailyTraffic(r *http.Request, publication int64, settings v1.TelemetrySettings, days int) ([]byte, error) {

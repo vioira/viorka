@@ -294,3 +294,118 @@ it('renders a snapshot immediately while revalidating and never regresses live m
   expect(render().nodes[0].metrics?.cpu).toBe(20);
   expect(h.report).toHaveBeenCalledWith('offline');
 });
+
+it('keeps an explicit clear through a delayed read and accepts the next fresh sample', async () => {
+  const metrics = {
+    received_at: '2026-11-29T12:01:00Z',
+    expires_at: '2026-11-29T12:02:00Z',
+    cpu: 91,
+    memory: 76,
+  };
+  snapshots.saveList([{ ...node, metrics }], snapshots.version);
+  const empty = {
+    received_at: '0001-01-01T00:00:00Z',
+    expires_at: '0001-01-01T00:00:00Z',
+    cpu: null,
+    memory: null,
+  };
+  let resolve!: (rows: NodeListItem[]) => void;
+  h.list.mockReturnValueOnce(
+    new Promise<NodeListItem[]>((done) => {
+      resolve = done;
+    }),
+  );
+  const pending = render().refresh();
+  h.live.items = { n: empty };
+  const check = (cpu: number | null) => {
+    expect(render().nodes[0].metrics?.cpu).toBe(cpu);
+    expect(snapshots.overviewMetrics('n')?.cpu).toBe(cpu);
+  };
+  check(null);
+  resolve([{ ...node, metrics }]);
+  await pending;
+  check(null);
+  h.live.items = { n: metrics };
+  check(null);
+  const fresh = { ...metrics, received_at: '2026-11-29T12:01:02Z', cpu: 25 };
+  h.live.items = { n: fresh };
+  check(25);
+  h.live.items = { n: { ...metrics, cpu: 80 } };
+  check(25);
+});
+
+it('allows a newer inventory to recover after a clear without replaying unchanged stream entries', async () => {
+  const metrics = {
+    received_at: '2026-11-29T12:01:00Z',
+    expires_at: '2026-11-29T12:02:00Z',
+    cpu: 91,
+    memory: 76,
+  };
+  snapshots.saveList([{ ...node, metrics }], snapshots.version);
+  const empty = {
+    received_at: '0001-01-01T00:00:00Z',
+    expires_at: '0001-01-01T00:00:00Z',
+    cpu: null,
+    memory: null,
+  };
+  h.live.items = { n: empty };
+  expect(render().nodes[0].metrics?.cpu).toBeNull();
+  h.list.mockResolvedValueOnce([
+    { ...node, metrics: { ...metrics, cpu: 5, received_at: '2026-11-29T12:01:03Z' } },
+  ]);
+  await render().refresh();
+  h.live.items = { n: empty, other: metrics };
+  expect(render().nodes[0].metrics?.cpu).toBe(5);
+  expect(snapshots.overviewMetrics('n')?.cpu).toBe(5);
+});
+
+it('retains a clear when returning to a cached inventory before older frames or reads', async () => {
+  const metrics = {
+    received_at: '2026-11-29T12:01:00Z',
+    expires_at: '2026-11-29T12:02:00Z',
+    cpu: 91,
+    memory: null,
+  };
+  snapshots.saveList([{ ...node, metrics }], snapshots.version);
+  h.live.items = {
+    n: {
+      cpu: null,
+      memory: null,
+      received_at: '0001-01-01T00:00:00Z',
+      expires_at: '0001-01-01T00:00:00Z',
+    },
+  };
+  expect(render().nodes[0].metrics?.cpu).toBeNull();
+  for (const slot of h.slots) slot?.cleanup?.();
+  h.slots = [];
+  h.live.items = { n: metrics };
+  expect(render().nodes[0].metrics?.cpu).toBeNull();
+  h.list.mockResolvedValueOnce([{ ...node, metrics }]);
+  await render().refresh();
+  expect(render().nodes[0].metrics?.cpu).toBeNull();
+  h.live.items = { n: { ...metrics, cpu: 27, received_at: '2026-11-29T12:01:02Z' } };
+  expect(render().nodes[0].metrics?.cpu).toBe(27);
+  expect(snapshots.overviewMetrics('n')?.cpu).toBe(27);
+});
+
+it('only replaces the row with changed metrics across visible scopes', () => {
+  const metrics = {
+    received_at: '2026-11-29T12:01:00Z',
+    expires_at: '2026-11-29T12:02:00Z',
+    cpu: 51,
+    memory: null,
+  };
+  const nodes = Array.from({ length: 200 }, (_, i) => ({ ...node, id: String(i), metrics }));
+  snapshots.saveList(nodes, snapshots.version);
+  for (let offset = 0; offset < 200; offset += 10) {
+    h.live.items = Object.fromEntries(
+      nodes.slice(offset, offset + 10).map((row) => [row.id, { ...metrics, cpu: 11 }]),
+    );
+    render();
+  }
+  const before = render().nodes;
+  h.live.items = { '199': { ...metrics, cpu: 44, received_at: '2026-11-29T12:01:01Z' } };
+  const after = render().nodes;
+  expect(after.filter((row, i) => row !== before[i]).map((row) => row.id)).toEqual(['199']);
+  expect(after[199].metrics?.cpu).toBe(44);
+});

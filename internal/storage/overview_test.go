@@ -4,6 +4,7 @@ import (
 	"context"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/realtime"
+	"github.com/vioira/viorka/internal/subscription"
 	v1 "github.com/vioira/viorka/protocol/v1"
 	"testing"
 	"time"
@@ -347,4 +348,48 @@ func TestOverviewTrafficRegistrationOverlapBoundary(t *testing.T) {
 	if result.RX == nil || *result.RX != "10" || len(result.TopNodes) != 1 || result.TopNodes[0].NodeID != "node" {
 		t.Fatalf("adjacent report lost or overlapping registration counted twice: %+v", result)
 	}
+}
+
+func TestOverviewMemberServices(t *testing.T) {
+	ctx := t.Context()
+	s, edit := publishedSubscriptionFixture(t)
+	sub, _, err := createTestSub(ctx, s, "admin", edit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(category string) {
+		t.Helper()
+		home, err := s.Overview(ctx, "admin")
+		if err != nil || home.Members == nil {
+			t.Fatalf("overview: %v", err)
+		}
+		m := home.Members
+		list, err := s.Members(ctx, "admin", subscription.MemberListQuery{Limit: 20})
+		if err != nil || len(list.Items) != 1 {
+			t.Fatalf("members: %v", err)
+		}
+		detail, err := s.MemberDetail(ctx, "admin", sub.UserID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if list.Items[0].Category != category || detail.Category != category || m.Healthy != list.Counts.Healthy || m.Attention != list.Counts.Attention || m.Inactive != list.Counts.Inactive || m.Total != list.Counts.All {
+			t.Fatalf("want %s: overview=%+v list=%+v detail=%s", category, m, list.Counts, detail.Category)
+		}
+	}
+	check("healthy")
+	for _, state := range []string{"disabled", "enabled"} {
+		draft := engineAt(t, s, "sing").Draft
+		draft.Services[0].Enabled = state == "enabled"
+		draft = saveEngine(t, s, "sing", draft)
+		replyEngine(t, s, actionEngine(t, s, "sing", state, "engine.apply", draft.Version), "running")
+		if state == "disabled" {
+			check("attention")
+		} else {
+			check("healthy")
+		}
+	}
+	if _, err := s.RotateMemberSubscription(ctx, "admin", sub.UserID, sub.Version, true); err != nil {
+		t.Fatal(err)
+	}
+	check("inactive")
 }

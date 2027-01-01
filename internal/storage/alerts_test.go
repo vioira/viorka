@@ -616,3 +616,53 @@ func TestBlockedChannelDoesNotDelayOtherChannels(t *testing.T) {
 	default:
 	}
 }
+
+func TestMonthlyAlertRecoveryNeedsCompleteUsageOrReset(t *testing.T) {
+	ctx := t.Context()
+	s := testStore(t)
+	if err := s.InitSettings(ctx, "https://panel.test"); err != nil {
+		t.Fatal(err)
+	}
+	metricNode(t, s, "n")
+	view, err := s.AlertSettings(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	view.Config.Rules = append(view.Config.Rules, alerts.Rule{ID: "usage", Name: "usage", Metric: "monthly", Mode: "gb", Threshold: 1, Enabled: true, Recovery: true, Template: "default", Nodes: []string{"n"}, Channels: []string{}})
+	if err := s.SaveAlertSettings(ctx, "admin", alerts.Edit{Config: view.Config}); err != nil {
+		t.Fatal(err)
+	}
+	cfg := v1.DefaultTelemetrySettings()
+	_, reset := cfg.TrafficSettings().Period(time.Now().UTC().Add(time.Hour))
+	var w alerts.Windows
+	sample := func(at time.Time, rx uint64, quality, reading string, want int, kind string) {
+		t.Helper()
+		start, end := cfg.TrafficSettings().Period(at)
+		tx := uint64(0)
+		tr := &v1.TelemetryTraffic{MonthStart: start, PeriodEnd: end, RXBytes: &rx, TXBytes: &tx}
+		if quality != "" {
+			tr.Quality = []string{quality}
+		}
+		b := v1.TelemetryBatch{NodeID: "n", RunID: at.String(), Fast: []*v1.TelemetryFast{{Sequence: 1, SampledAt: at, Traffic: tr}}}
+		if err := s.EvaluateAlerts(ctx, b, cfg, true, [3]uint64{}, at, &w); err != nil {
+			t.Fatal(err)
+		}
+		if got := w.Readings()["usage"].State; got != reading {
+			t.Fatalf("%s: reading %s, want %s", quality, got, reading)
+		}
+		notes, err := s.Notifications(ctx, "admin")
+		if err != nil || len(notes) != want || notes[0].EventKind != kind {
+			t.Fatalf("%s: notifications %v, %v", quality, notes, err)
+		}
+	}
+	at := reset.Add(-time.Minute)
+	sample(at, 2_000_000_000, "", "high", 1, "trigger")
+	for _, flag := range []string{"counter_reset", "identity_changed", "boundary_estimated", "period_gap", "mixed_filter", "partial", "unknown", "persist_failed"} {
+		at = at.Add(time.Second)
+		sample(at, 10, flag, "insufficient", 1, "trigger")
+	}
+	sample(at.Add(time.Second), 10, "", "normal", 2, "recovery")
+	sample(at.Add(2*time.Second), 2_000_000_000, "counter_reset", "high", 3, "trigger")
+	sample(reset.Add(time.Second), 10, "boundary_estimated", "insufficient", 4, "recovery")
+	sample(reset.Add(2*time.Second), 20, "boundary_estimated", "insufficient", 4, "recovery")
+}

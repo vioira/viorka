@@ -26,16 +26,27 @@ type engineTarget struct {
 
 func (s *Store) readTarget(ctx context.Context, q engineQuery, id string) (engineTarget, error) {
 	cache := cachedExportReads(ctx, q)
+	var candidate *candidateEngine
 	if cache != nil {
+		candidate = cache.candidates[id]
 		if t, ok := cache.targets[id]; ok {
 			return t, nil
 		}
 	}
 	t := engineTarget{ID: id}
 	var command, snapshot, credentials string
-	err := q.QueryRowContext(ctx, `SELECT e.node_id,t.revision,t.command_encrypted,t.public_snapshot,t.credential_encrypted,t.updated_by,t.sync_error FROM engine_targets t JOIN engines e ON e.id=t.engine_id WHERE t.engine_id=?`, id).Scan(&t.Node, &t.Revision, &command, &snapshot, &credentials, &t.Actor, &t.Error)
-	if err != nil {
-		return t, err
+	if candidate != nil {
+		c := candidate
+		if c.engine.PublishedRevision == 0 {
+			return t, sql.ErrNoRows
+		}
+		t.Node, t.Revision, t.Actor, t.Error = c.engine.NodeID, c.engine.PublishedRevision, c.targetActor, c.engine.SyncError
+		command, snapshot, credentials = c.targetCommand, c.targetRaw, c.targetCredentials
+	} else {
+		err := q.QueryRowContext(ctx, `SELECT e.node_id,t.revision,t.command_encrypted,t.public_snapshot,t.credential_encrypted,t.updated_by,t.sync_error FROM engine_targets t JOIN engines e ON e.id=t.engine_id WHERE t.engine_id=?`, id).Scan(&t.Node, &t.Revision, &command, &snapshot, &credentials, &t.Actor, &t.Error)
+		if err != nil {
+			return t, err
+		}
 	}
 	b, err := s.openEngine(id, command)
 	if err != nil {
@@ -51,7 +62,12 @@ func (s *Store) readTarget(ctx context.Context, q engineQuery, id string) (engin
 	if err = json.Unmarshal(b, &t.Credentials); err != nil {
 		return t, err
 	}
-	err = json.Unmarshal([]byte(snapshot), &t.Draft)
+	if candidate != nil && candidate.engine.PublishedDraft != nil {
+		// The read-only candidate batch already decoded this exact snapshot.
+		t.Draft = *candidate.engine.PublishedDraft
+	} else {
+		err = json.Unmarshal([]byte(snapshot), &t.Draft)
+	}
 	if cache != nil && err == nil {
 		cache.targets[id] = t
 	}

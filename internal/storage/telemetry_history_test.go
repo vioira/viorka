@@ -537,3 +537,72 @@ func TestDiskSummaryStoredOnlyInHistory(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestMemoryRatioHistory(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	metricNode(t, s, "n")
+	start := time.Unix(1800000000, 0).UTC()
+	end := start.Add(180 * time.Second)
+	n := monitoring.NodeHistory{Node: "n", Buckets: []monitoring.Bucket{monitoring.NewBucket("n", start), monitoring.NewBucket("n", start.Add(30*time.Second))}}
+	// Two valid samples in one bucket, one in the next. The capacities
+	// change both within and between buckets. Swap is finally disabled.
+	for i, step := range []struct{ seconds, ram, used, swap, swapped uint64 }{{0, 8, 2, 8, 2}, {10, 2, 1, 2, 1}, {30, 4, 3, 0, 0}} {
+		f := v1.TelemetryFast{SampledAt: start.Add(time.Duration(step.seconds) * time.Second), Sequence: uint64(i + 1),
+			RamTotal: &step.ram, RamUsed: &step.used, SwapTotal: &step.swap, SwapUsed: &step.swapped, Errors: []string{"network_unavailable"}}
+		if err := n.Buckets[step.seconds/30].AddFast(&f); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.SaveTelemetryHistory(ctx, []monitoring.NodeHistory{n}, end); err != nil {
+		t.Fatal(err)
+	}
+	point := func(db *Store) monitoring.MetricTrendPoint {
+		t.Helper()
+		h, err := db.MetricHistory(ctx, "n", start, end, 180)
+		if err != nil || len(h.Points) != 1 {
+			t.Fatalf("history points=%d, %v", len(h.Points), err)
+		}
+		_, trends := monitoring.NewMetricTrendWindows(h, start, end)
+		return trends["memory"].Points[0]
+	}
+	check := func(db *Store) {
+		t.Helper()
+		sample := point(db)
+		for name, want := range map[string]float64{"memory": 50, "swap": 37.5} {
+			if v := sample.Values[name]; v == nil || *v != want || sample.Partial {
+				t.Fatalf("%s sample=%v, want %v", name, sample, want)
+			}
+		}
+	}
+	check(s)
+	if _, err := s.db.ExecContext(ctx, "UPDATE metrics_history SET ram_percent_count=0 WHERE node_id='n' AND ram_percent_sum IS NOT NULL"); err == nil {
+		t.Fatal("inconsistent ratio accepted")
+	}
+	if err := s.RotateTelemetryHistory(ctx, end.AddDate(0, 0, 7)); err != nil {
+		t.Fatal(err)
+	}
+	check(s)
+	path := filepath.Join(t.TempDir(), "ratios.db")
+	if err := s.Backup(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidateBackupSnapshot(ctx, path); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Open(ctx, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	check(restored)
+	// A pre-upgrade byte mean may be impossible for the latest capacity.
+	if _, err := s.db.ExecContext(ctx, `UPDATE metrics_history_old SET ram_percent_sum=NULL,ram_percent_count=0,
+   swap_percent_sum=NULL,swap_percent_count=0,ram_used_avg=9,ram_total=2,swap_used_avg=1,swap_total=2 WHERE node_id='n'`); err != nil {
+		t.Fatal(err)
+	}
+	sample := point(s)
+	if !sample.Partial || sample.Values["memory"] != nil || sample.Values["swap"] == nil || *sample.Values["swap"] != 50 {
+		t.Fatalf("legacy percentages %v", sample)
+	}
+}

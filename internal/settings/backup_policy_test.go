@@ -68,10 +68,10 @@ func TestBackupScheduleRetentionAndPendingProtection(t *testing.T) {
 	b, s := testBackups(t)
 	ctx := context.Background()
 	now := time.Now().UTC()
-	if err := b.scheduled(ctx, now, true); err != nil {
+	if err := b.scheduled(ctx, now, true, &backupScheduleCursor{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := b.scheduled(ctx, now, true); err != nil {
+	if err := b.scheduled(ctx, now, true, &backupScheduleCursor{}); err != nil {
 		t.Fatal(err)
 	}
 	if s.calls != 1 {
@@ -106,7 +106,7 @@ func TestBackupScheduleRetentionAndPendingProtection(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.policy.Enabled = false
-	if err = b.scheduled(ctx, now, true); err != nil {
+	if err = b.scheduled(ctx, now, true, &backupScheduleCursor{}); err != nil {
 		t.Fatal(err)
 	}
 	list, _ = b.List()
@@ -316,7 +316,7 @@ func TestBackupBusyOperationsPreservePendingRestore(t *testing.T) {
 	}{
 		{"cancel", func() error { return b.CancelRestore(ctx, "admin") }, auth.ErrConflict},
 		{"prune", b.Prune, auth.ErrConflict},
-		{"schedule", func() error { return b.scheduled(ctx, time.Now(), true) }, nil},
+		{"schedule", func() error { return b.scheduled(ctx, time.Now(), true, &backupScheduleCursor{}) }, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b.mu.Lock()

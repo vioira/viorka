@@ -161,6 +161,9 @@ export class BrowserSocket {
         request.reject(new ApiError('连接中断，请重新读取操作结果。', 'network'));
       }
       this.pending.clear();
+      // A policy close is terminal. Subscribers may synchronously issue a
+      // request while handling "closed", so fence admission before emitting.
+      if (event.code === 1008) this.stopped = true;
       this.emit({ event: event.code === 1008 ? 'closed' : 'disconnected' });
       if (!this.stopped && event.code !== 1008) {
         const delay = Math.min(1000 * 2 ** this.attempt++, 15000) * (0.8 + Math.random() * 0.4);

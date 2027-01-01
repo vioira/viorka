@@ -88,19 +88,31 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 			return connections, nil
 		}
 	}
-	e, err := scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, id))
-	if err != nil {
-		return nil, err
+	var candidate *candidateEngine
+	if cacheable {
+		candidate = cache.candidates[id]
 	}
-	if err = engineAccess(ctx, tx, actor, e.NodeID, false); err != nil {
-		return nil, err
-	}
-	var allowed bool
-	if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='admin' AND disabled=0) OR EXISTS(SELECT 1 FROM engine_node_grants WHERE user_id=? AND node_id=? AND can_export=1)`, actor, actor, e.NodeID).Scan(&allowed); err != nil {
-		return nil, err
-	}
-	if !allowed {
-		return nil, proxy.ErrForbidden
+	var e proxy.Engine
+	var err error
+	if candidate != nil {
+		// The candidate query already checked the actor and node grant
+		// before reading the published data in this transaction.
+		e = candidate.engine
+	} else {
+		e, err = scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, id))
+		if err != nil {
+			return nil, err
+		}
+		if err = engineAccess(ctx, tx, actor, e.NodeID, false); err != nil {
+			return nil, err
+		}
+		var allowed bool
+		if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM users WHERE id=? AND role='admin' AND disabled=0) OR EXISTS(SELECT 1 FROM engine_node_grants WHERE user_id=? AND node_id=? AND can_export=1)`, actor, actor, e.NodeID).Scan(&allowed); err != nil {
+			return nil, err
+		}
+		if !allowed {
+			return nil, proxy.ErrForbidden
+		}
 	}
 	set := &engineConnectionSet{runtimeStatus: e.Status, omitted: make(map[string]omittedService)}
 	// A known export restriction is a valid diagnostic result. Keep it
@@ -137,7 +149,9 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 	var observedSealed, reason string
 	var observedRevision int64
 	if recovery.Valid {
-		if err = tx.QueryRowContext(ctx, `SELECT observed_encrypted,observed_revision,reason FROM subscription_restore_engines WHERE engine_id=?`, id).Scan(&observedSealed, &observedRevision, &reason); err != nil {
+		if candidate != nil {
+			observedSealed, observedRevision, reason = candidate.observedSealed, candidate.observedRevision, candidate.restoreReason
+		} else if err = tx.QueryRowContext(ctx, `SELECT observed_encrypted,observed_revision,reason FROM subscription_restore_engines WHERE engine_id=?`, id).Scan(&observedSealed, &observedRevision, &reason); err != nil {
 			return nil, err
 		}
 		if reason == "reenrollment" && observedSealed == "" {
@@ -150,7 +164,7 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 	if errors.Is(targetErr, sql.ErrNoRows) {
 		// A missing target still blocks export. Keep only public labels from
 		// the current installation, never a pre-uninstall credential or draft.
-		if requirePublishedEndpoint {
+		if requirePublishedEndpoint && candidate == nil {
 			var raw string
 			err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot FROM engine_operations o JOIN tasks t ON t.id=o.task_id
 				WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1`, id).Scan(&raw)
@@ -172,13 +186,27 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 	}
 	var raw, sealed, commandSealed string
 	var revision int64
-	err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot,o.credential_encrypted,o.command_encrypted,o.revision FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1`, id).Scan(&raw, &sealed, &commandSealed, &revision)
+	if candidate != nil {
+		raw, sealed, commandSealed, revision = candidate.appliedRaw, candidate.appliedCredentials, candidate.appliedCommand, candidate.appliedRevision
+		if revision == 0 {
+			err = sql.ErrNoRows
+		}
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT o.public_snapshot,o.credential_encrypted,o.command_encrypted,o.revision FROM engine_operations o JOIN tasks t ON t.id=o.task_id WHERE o.engine_id=? AND o.operation='engine.apply' AND `+currentInstallationOperation+` AND t.state='succeeded' ORDER BY o.revision DESC LIMIT 1`, id).Scan(&raw, &sealed, &commandSealed, &revision)
+	}
 	hasObservation := recovery.Valid && observedSealed != "" && observedRevision > 0
 	if errors.Is(err, sql.ErrNoRows) && hasObservation {
 		err = nil // The post-restore authenticated observation is the source.
 	} else if errors.Is(err, sql.ErrNoRows) {
 		// Enrollment recovery has a confirmed snapshot but no fabricated task.
-		err = tx.QueryRowContext(ctx, `SELECT public_snapshot,credential_encrypted,command_encrypted,revision FROM engine_targets WHERE engine_id=? AND revision<=?`, id, e.ObservedRevision).Scan(&raw, &sealed, &commandSealed, &revision)
+		if candidate != nil {
+			if target.Revision <= e.ObservedRevision {
+				raw, sealed, commandSealed, revision = candidate.targetRaw, candidate.targetCredentials, candidate.targetCommand, target.Revision
+				err = nil
+			}
+		} else {
+			err = tx.QueryRowContext(ctx, `SELECT public_snapshot,credential_encrypted,command_encrypted,revision FROM engine_targets WHERE engine_id=? AND revision<=?`, id, e.ObservedRevision).Scan(&raw, &sealed, &commandSealed, &revision)
+		}
 		if errors.Is(err, sql.ErrNoRows) {
 			if target.Error != "" {
 				return finish("engine_sync_failed", proxy.ErrConflict)
@@ -206,13 +234,11 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 		credentials = map[string]engineCredential{}
 		for _, service := range observed.Command.Services {
 			v, credential := observedService(service)
-			var host string
-			var port int
-			e := tx.QueryRowContext(ctx, `SELECT public_host,public_port FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=?`, id, service.ID).Scan(&host, &port)
-			if e != nil && !errors.Is(e, sql.ErrNoRows) {
-				return nil, e
+			endpoint, err := confirmedExportEndpoint(ctx, tx, id, service.ID)
+			if err != nil {
+				return nil, err
 			}
-			v.PublicHost, v.PublicPort = host, port
+			v.PublicHost, v.PublicPort = endpoint.Host, endpoint.Port
 			draft.Services = append(draft.Services, v)
 			credentials[service.ID] = credential
 		}
@@ -286,11 +312,11 @@ func (s *Store) engineConnectionSetTx(ctx context.Context, tx *sql.Tx, actor, id
 			}
 			service.PublicHost, service.PublicPort = wire.ListenHost, int(wire.ListenPort)
 		} else if recovery.Valid {
-			var confirmed bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=? AND public_host=? AND public_port=?)`, id, service.ID, service.PublicHost, service.PublicPort).Scan(&confirmed); err != nil {
+			endpoint, err := confirmedExportEndpoint(ctx, tx, id, service.ID)
+			if err != nil {
 				return nil, err
 			}
-			if !confirmed {
+			if endpoint.Host != service.PublicHost || endpoint.Port != service.PublicPort {
 				omit("restore_endpoint_confirmation_required")
 				continue
 			}

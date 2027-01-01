@@ -348,8 +348,8 @@ func (s *Store) TelemetryHistory(ctx context.Context, node string, start, end, n
 	}
 	const where = " WHERE node_id=? AND bucket_start>=? AND bucket_start<?"
 	// Replay rows use only the node, chart start and payload. Keep the three
-	// non-nullable scan destinations (start, sample time, write time) populated.
-	replayColumns := "node_id,chart_start,0," + strings.Repeat("NULL,", strings.Count(historyColumns, ",")-3) + "0"
+	// timestamps and both non-nullable ratio counts populated.
+	replayColumns := "node_id,chart_start,0," + strings.Repeat("NULL,", strings.Count(historyValueColumns, ",")-3) + "0,NULL,0,NULL,0"
 	query := "SELECT " + historyColumns + ",'' AS replay FROM metrics_history_old" + where +
 		" UNION ALL SELECT " + historyColumns + ",'' FROM metrics_history" + where +
 		" UNION ALL SELECT " + replayColumns + ",payload FROM metrics_history_replay WHERE node_id=? AND chart_start>=? AND chart_start<? ORDER BY bucket_start,replay"

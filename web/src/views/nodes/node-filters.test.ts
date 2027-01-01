@@ -236,3 +236,46 @@ describe('node filters', () => {
     ]);
   });
 });
+
+it('orders exact daily counters once per row and leaves unavailable intervals last', () => {
+  const start = '2026-11-25T00:00:00Z';
+  let reads = 0;
+  const row = (id: string, rx: string, tx: string, end = '2026-11-26T00:00:00Z'): ListedNode => ({
+    ...nodes[0],
+    id,
+    metrics: {
+      received_at: start,
+      expires_at: end,
+      cpu: null,
+      memory: null,
+      daily_traffic: {
+        day_start: start,
+        day_end: end,
+        sampled_at: start,
+        quality: 0,
+        revision: 1,
+        get rx_bytes() {
+          reads++;
+          return rx;
+        },
+        tx_bytes: tx,
+      },
+    },
+  });
+  const input = [
+    row('expired', '99999999999999999', '0', start),
+    row('a', '9007199254740992', '0'),
+    row('b', '9007199254740992', '1'),
+    row('same', '9007199254740993', '0'),
+    row('zero', '0', '0'),
+  ];
+  expect(sortNodes(input, 'traffic', now).map((n) => n.id)).toEqual([
+    'b',
+    'same',
+    'a',
+    'zero',
+    'expired',
+  ]);
+  expect(reads).toBe(4);
+  expect(input[0].id).toBe('expired');
+});

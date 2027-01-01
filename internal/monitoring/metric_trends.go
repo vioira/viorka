@@ -58,14 +58,6 @@ type MetricTrendWindows struct {
 	InitialCursor Cursor
 }
 
-func meanPercent(mean Mean, total *uint64) *float64 {
-	value := mean.Average()
-	if value == nil || total == nil || *total == 0 {
-		return nil
-	}
-	return ptr(*value / float64(*total) * 100)
-}
-
 func bucketTrendValues(b Bucket) map[string]*float64 {
 	var disk *float64
 	if b.DiskUsed != nil && b.DiskAvailable != nil {
@@ -79,7 +71,7 @@ func bucketTrendValues(b Bucket) map[string]*float64 {
 			disk = ptr(float64(q.Uint64()))
 		}
 	}
-	memory, swap := meanPercent(b.RAMUsed, b.RAMTotal), meanPercent(b.SwapUsed, b.SwapTotal)
+	memory, swap := b.RAMPercent.Average(), b.SwapPercent.Average()
 	if len(b.Recovered) > 0 {
 		var memReplay, swapReplay, diskReplay Mean
 		add := func(target *Mean, stat *v1.TelemetryHistoryStat) {
@@ -118,6 +110,39 @@ func NewLiveMetricTrendWindows(history History, start, end time.Time, samples []
 	return newMetricTrendWindows(history, start, end, true, samples)
 }
 
+// A projection is local to one response. Series with the same resolution
+// share closed bucket aggregates, while each live window owns its own points.
+type trendBucket struct {
+	bucket Bucket
+	id     string
+	at     time.Time
+	values map[string]*float64
+}
+
+func projectTrends(history History, start, end time.Time, period int) []trendBucket {
+	step := int64(period)
+	stop := end.Unix() / step
+	first := max(start.Unix()/step, stop-MetricTrendLimit)
+	if first >= stop {
+		return nil
+	}
+	slots := make([]trendBucket, stop-first)
+	for _, b := range history.Points {
+		index := b.Start/step - first
+		if index >= 0 && index < int64(len(slots)) {
+			slots[index].bucket.Merge(b)
+		}
+	}
+	for i := range slots {
+		slot := &slots[i]
+		at := (first + int64(i)) * step
+		slot.id = "h:" + strconv.FormatInt(at, 10)
+		slot.at = time.Unix(at, 0).UTC()
+		slot.values = bucketTrendValues(slot.bucket)
+	}
+	return slots
+}
+
 func newMetricTrendWindows(history History, start, end time.Time, live bool, samples []TelemetryLivePoint) (*MetricTrendWindows, MetricTrends) {
 	// Closed fast buckets already contain their aggregate. Only the raw tail
 	// at or after the exclusive history end is missing from that baseline.
@@ -127,41 +152,34 @@ func newMetricTrendWindows(history History, start, end time.Time, live bool, sam
 			openFast = append(openFast, p)
 		}
 	}
-	windows := &MetricTrendWindows{}
+	windows := &MetricTrendWindows{windows: make([]metricTrendWindow, 0, len(trendSpecs))}
+	projections := make(map[int][]trendBucket, 2)
 	for _, spec := range trendSpecs {
 		period := history.PeriodSeconds
 		fullLive := live && spec.group == "full"
 		if !live && spec.group == "full" {
 			period = max(period, 180)
 		}
-		buckets := map[int64]Bucket{}
-		for _, b := range history.Points {
-			at := b.Start / int64(period) * int64(period)
-			merged := buckets[at]
-			merged.Start = at
-			merged.Merge(b)
-			buckets[at] = merged
+		slots, ok := projections[period]
+		if !ok {
+			slots = projectTrends(history, start, end, period)
+			projections[period] = slots
 		}
-		w := metricTrendWindow{spec: spec, period: period}
-		stop := time.Unix(end.Unix()/int64(period)*int64(period), 0).UTC()
-		begin := time.Unix(start.Unix()/int64(period)*int64(period), 0).UTC()
-		if stop.Sub(begin) > time.Duration(MetricTrendLimit*period)*time.Second {
-			begin = stop.Add(-time.Duration(MetricTrendLimit*period) * time.Second)
-		}
-		for at := begin; at.Before(stop); at = at.Add(time.Duration(period) * time.Second) {
-			b := buckets[at.Unix()]
+		w := metricTrendWindow{spec: spec, period: period, points: make([]MetricTrendPoint, 0, len(slots))}
+		for i := range slots {
+			slot := &slots[i]
+			b := &slot.bucket
 			// Fast-only buckets between scheduled full observations are not samples.
 			if fullLive && b.FullCount == 0 && b.DiskUsed == nil && b.Load1 == nil &&
 				b.Load5 == nil && b.Load15 == nil && b.ProcessCount.Max == nil &&
 				b.DiskIO.ReadSpeed.Max == nil && b.DiskIO.WriteSpeed.Max == nil {
 				continue
 			}
-			values := bucketTrendValues(b)
-			p := MetricTrendPoint{ID: "h:" + strconv.FormatInt(at.Unix(), 10), At: at, Source: "history", Values: map[string]*float64{}}
+			p := MetricTrendPoint{ID: slot.id, At: slot.at, Source: "history", Values: make(map[string]*float64, len(spec.keys))}
 			for _, key := range spec.keys {
-				p.Values[key] = values[key]
+				p.Values[key] = slot.values[key]
 			}
-			p.Partial = spec.key == "disk_io" && b.DiskIO.Quality != 0 || b.Quality&QualityHistoryReplay != 0 && b.Quality&QualityPartial != 0
+			p.Partial = spec.key == "memory" && b.MemoryEstimated || spec.key == "disk_io" && b.DiskIO.Quality != 0 || b.Quality&QualityHistoryReplay != 0 && b.Quality&QualityPartial != 0
 			w.points = append(w.points, p)
 		}
 		if fullLive {

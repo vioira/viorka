@@ -251,7 +251,7 @@ func (s *Store) claimSingboxAdmission(ctx context.Context, tx *sql.Tx, node stri
 	return d, nil
 }
 
-func (s *Store) replySingboxAdmission(ctx context.Context, tx *sql.Tx, node, kind string, r v1.TaskReply) error {
+func (s *Store) replySingboxAdmission(ctx context.Context, tx *sql.Tx, node, kind string, r v1.TaskReply, fresh bool) error {
 	var engine, taskState, version, phase, hash string
 	var attempt, base, sequence, current, confirmed, observedSequence uint64
 	var unprotected int
@@ -272,6 +272,9 @@ func (s *Store) replySingboxAdmission(ctx context.Context, tx *sql.Tx, node, kin
 	}
 	if taskState != "accepted" && taskState != "dispatched" {
 		return auth.ErrConflict
+	}
+	if !fresh {
+		return s.expireLateReply(ctx, tx, node, r.TaskID)
 	}
 	if kind == "task.ack" {
 		if r.Engine != nil || r.ErrorCode != "" {

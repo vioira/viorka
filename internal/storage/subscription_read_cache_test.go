@@ -106,3 +106,51 @@ func TestSubscriptionDownloadPreflightBeforeCredentials(t *testing.T) {
 		t.Fatal("member listing advertised services blocked by preflight", err)
 	}
 }
+
+func TestSubscriptionCandidateBatchScope(t *testing.T) {
+	ctx := t.Context()
+	s, _ := publishedSubscriptionFixture(t)
+	if _, err := s.db.ExecContext(ctx, "UPDATE nodes SET shared_users_capable=1 WHERE id='node'"); err != nil {
+		t.Fatal(err)
+	}
+	shared := sampleService("shared", 10443)
+	shared.SharedUsers = true
+	saveEngine(t, s, "xray", proxy.Draft{Services: []proxy.Service{shared}})
+	check := func(actor string, want ...string) {
+		t.Helper()
+		views, total, err := s.SubscriptionCandidates(ctx, actor, 0, 20, "")
+		if err != nil || total != len(want) || len(views) != len(want) {
+			t.Fatalf("actor %s, got %d/%d, want %v, err=%v", actor, len(views), total, want, err)
+		}
+		for i, service := range want {
+			if views[i].ServiceID != service || service == "shared" && (!views[i].SharedUsers || views[i].Status != "pending") {
+				t.Fatalf("unexpected service %v", views[i])
+			}
+		}
+	}
+	check("operator")
+	check("admin", "one", "two", "shared")
+	grant := func(allow bool) {
+		t.Helper()
+		if err := s.SetEngineGrant(ctx, "admin", "node", proxy.Grant{UserID: "operator", CanExport: allow}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant(true)
+	check("operator", "one", "two", "shared")
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO subscription_restore_engines(engine_id,restored_at,state) VALUES('sing',?,'pending')`, now()); err != nil {
+		t.Fatal(err)
+	}
+	check("operator", "shared")
+	if _, err := s.db.ExecContext(ctx, `UPDATE subscription_restore_engines SET state='matched' WHERE engine_id='sing'`); err != nil {
+		t.Fatal(err)
+	}
+	check("operator", "shared")
+	if _, err := s.db.ExecContext(ctx, `INSERT INTO subscription_restore_endpoints(engine_id,service_id,public_host,public_port,confirmed_at) VALUES('sing','two','example.net',443,?)`, now()); err != nil {
+		t.Fatal(err)
+	}
+	check("operator", "two", "shared")
+	grant(false)
+	check("operator")
+	check("admin", "two", "shared")
+}

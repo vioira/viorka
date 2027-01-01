@@ -34,19 +34,29 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 	var online, uninstalling bool
 	var recovery string
 	var review bool
-	err := tx.QueryRowContext(ctx, `SELECT n.state='online',coalesce(r.state,''),coalesce(r.draft_needs_review,0),
+	var engine proxy.Engine
+	var err error
+	if cache := cachedExportReads(ctx, tx); cache != nil && cache.candidates[e.ID] != nil {
+		c := cache.candidates[e.ID]
+		if c.engine.NodeID != e.NodeID || !slices.Contains(c.sharedIDs, serviceID) {
+			return nil, nil
+		}
+		engine, online, uninstalling, review, recovery = c.engine, c.online, c.uninstalling, c.review, cache.recovery[e.ID].String
+	} else {
+		err = tx.QueryRowContext(ctx, `SELECT n.state='online',coalesce(r.state,''),coalesce(r.draft_needs_review,0),
 		EXISTS(SELECT 1 FROM engine_operations o WHERE o.engine_id=e.id AND o.operation='engine.uninstall' AND o.active=1)
 		FROM shared_user_services k JOIN engines e ON e.id=k.engine_id JOIN nodes n ON n.id=e.node_id
 		LEFT JOIN subscription_restore_engines r ON r.engine_id=e.id WHERE k.engine_id=? AND k.service_id=? AND e.node_id=?`, e.ID, serviceID, e.NodeID).Scan(&online, &recovery, &review, &uninstalling)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	engine, err := scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, e.ID))
-	if err != nil {
-		return nil, err
+		if errors.Is(err, sql.ErrNoRows) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		engine, err = scanEngine(tx.QueryRowContext(ctx, `SELECT `+engineColumns+` FROM engines e LEFT JOIN engine_drafts d ON d.engine_id=e.id WHERE e.id=?`, e.ID))
+		if err != nil {
+			return nil, err
+		}
 	}
 	ep := &sharedEndpoint{}
 	v := &ep.view
@@ -123,11 +133,11 @@ func (s *Store) sharedEndpointTx(ctx context.Context, tx *sql.Tx, e subscription
 		v.Reason = "public_endpoint_invalid"
 	default:
 		if recovery != "" {
-			var confirmed bool
-			if err = tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM subscription_restore_endpoints WHERE engine_id=? AND service_id=? AND public_host=? AND public_port=?)`, e.ID, serviceID, v.PublicHost, v.PublicPort).Scan(&confirmed); err != nil {
+			endpoint, err := confirmedExportEndpoint(ctx, tx, e.ID, serviceID)
+			if err != nil {
 				return nil, err
 			}
-			if !confirmed {
+			if endpoint.Host != v.PublicHost || endpoint.Port != v.PublicPort {
 				v.Reason = "restore_endpoint_confirmation_required"
 				return ep, nil
 			}

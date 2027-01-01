@@ -113,6 +113,9 @@ func (st alertState) transition(c alerts.Config, d alerts.Decision, now time.Tim
 	}
 	oldStart := start
 	newPeriod := period != 0 && d.Period != period
+	// A new cycle can end the previous incident even if the first sample
+	// straddled the reset. Moving a configured start back is not a reset.
+	reset := newPeriod && d.Rule.Metric == "monthly" && d.Period > last && d.Period <= ms
 	if newPeriod {
 		start = 0
 	}
@@ -126,7 +129,7 @@ func (st alertState) transition(c alerts.Config, d alerts.Decision, now time.Tim
 		state = "trigger"
 	case d.High && d.Rule.RepeatMinutes > 0 && now.UnixMilli()-sent >= int64(d.Rule.RepeatMinutes)*60000:
 		state = "repeat"
-	case d.Normal && (start != 0 || newPeriod):
+	case d.Normal && (start != 0 || newPeriod) || reset:
 		start = 0
 		if oldStart > 0 && d.Rule.Recovery {
 			state = "recovery"

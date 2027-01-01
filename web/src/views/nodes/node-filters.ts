@@ -189,6 +189,12 @@ const STATE_RANK: Record<string, number> = {
 
 export function sortNodes(nodes: ListedNode[], sort: NodeSortKey, now: number): ListedNode[] {
   if (sort === 'default') return nodes;
+  if (sort === 'traffic') {
+    return nodes
+      .map((node) => ({ node, bytes: liveTrafficBytes(node, now) }))
+      .sort((a, b) => (a.bytes === b.bytes ? 0 : a.bytes > b.bytes ? -1 : 1))
+      .map(({ node }) => node);
+  }
   const list = [...nodes];
   if (sort === 'attention') {
     return list.sort((a, b) => {
@@ -204,14 +210,6 @@ export function sortNodes(nodes: ListedNode[], sort: NodeSortKey, now: number): 
     return list.sort(
       (a, b) => (livePercent(b, sort, now) ?? -1) - (livePercent(a, sort, now) ?? -1),
     );
-  }
-  if (sort === 'traffic') {
-    return list.sort((a, b) => {
-      const left = liveTrafficBytes(a, now);
-      const right = liveTrafficBytes(b, now);
-      if (left === right) return 0;
-      return left > right ? -1 : 1;
-    });
   }
   if (sort === 'expiry') {
     return list.sort((a, b) => expiryMs(a) - expiryMs(b));

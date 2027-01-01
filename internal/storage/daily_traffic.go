@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/vioira/viorka/internal/auth"
@@ -125,15 +126,15 @@ func saveDailyRecord(ctx context.Context, tx *sql.Tx, node, registration string,
 	return err == nil, err
 }
 
-// A newly registered Agent owns a separate cumulative ledger. Keep old records,
-// but display only the newest registration for overlapping reporting intervals.
-const newerDailyTraffic = `SELECT 1 FROM node_daily_traffic newer WHERE newer.node_id=d.node_id AND newer.registration_at>d.registration_at AND newer.day_start<d.day_end AND newer.day_end>d.day_start`
-const latestDailyTraffic = `NOT EXISTS (` + newerDailyTraffic + `)`
-
-// Bound SQLite's interval index scan only for the overview. Keep the 26-hour
-// limit in sync with node_daily_traffic's CHECK and TelemetryDailyTraffic.Validate.
-// A newer interval starting exactly 26 hours earlier can only touch this one.
-const latestSQLiteOverviewTraffic = `NOT EXISTS (` + newerDailyTraffic + ` AND newer.day_start > d.day_start - 93600000)`
+// Keep old registration ledgers, but hide rows overlapped by a newer one.
+// Each interval is at most 26 hours (schema CHECK and protocol validation).
+// A row starting exactly 26 hours earlier can only touch this one. A scalar
+// lookup with LIMIT 1 keeps PostgreSQL from joining entire node histories
+// when computing lifetime totals; both databases can use the interval index.
+const latestDailyTraffic = `(SELECT 1 FROM node_daily_traffic newer
+ WHERE newer.node_id=d.node_id AND newer.registration_at>d.registration_at
+ AND newer.day_start>d.day_start-93600000 AND newer.day_start<d.day_end
+ AND newer.day_end>d.day_start LIMIT 1) IS NULL`
 
 const dailyTrafficFields = "d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.revision,d.quality"
 
@@ -161,12 +162,12 @@ func (s *Store) CurrentDailyTraffic(ctx context.Context, nodes []string, at time
 	if len(nodes) == 0 {
 		return out, nil
 	}
-	args := make([]any, 0, len(nodes)+2)
+	args := make([]any, 0, len(nodes)+3)
 	for _, node := range nodes {
 		args = append(args, node)
 	}
-	args = append(args, at.UnixMilli(), at.UnixMilli())
-	rows, err := s.reader().QueryContext(ctx, "SELECT d.node_id,"+dailyTrafficFields+" FROM node_daily_traffic d WHERE d.node_id IN ("+placeholders(len(nodes))+") AND d.day_start<=? AND d.day_end>? AND "+latestDailyTraffic+" ORDER BY d.node_id,d.day_start", args...)
+	args = append(args, at.Add(-26*time.Hour).UnixMilli(), at.UnixMilli(), at.UnixMilli())
+	rows, err := s.reader().QueryContext(ctx, "SELECT d.node_id,"+dailyTrafficFields+" FROM node_daily_traffic d WHERE d.node_id IN ("+placeholders(len(nodes))+") AND d.day_start>? AND d.day_start<=? AND d.day_end>? AND "+latestDailyTraffic+" ORDER BY d.node_id,d.day_start", args...)
 	if err != nil {
 		return nil, err
 	}
@@ -182,15 +183,69 @@ func (s *Store) CurrentDailyTraffic(ctx context.Context, nodes []string, at time
 	return out, rows.Err()
 }
 
+// Timezone changes can split one calendar day into several intervals.
+const maxDailyTrafficIntervals = 1024
+
 // DailyTraffic returns intervals intersecting [start,end), ordered chronologically.
 func (s *Store) DailyTraffic(ctx context.Context, node string, start, end time.Time) ([]*v1.TelemetryDailyTraffic, error) {
-	rows, err := s.reader().QueryContext(ctx, `SELECT `+dailyTrafficFields+` FROM node_daily_traffic d WHERE d.node_id=? AND d.day_start<? AND d.day_end>? AND `+latestDailyTraffic+` ORDER BY d.day_start LIMIT 367`, node, end.UnixMilli(), start.UnixMilli())
+	// Stored boundaries are integral milliseconds. For [start,end), floor
+	// the lower endpoint and ceil the exclusive upper endpoint.
+	endMS := end.UnixMilli()
+	if end.Nanosecond()%int(time.Millisecond) != 0 {
+		endMS++
+	}
+	return s.dailyTrafficRows(ctx, "d.day_start>? AND d.day_start<? AND d.day_end>?",
+		node, start.Add(-26*time.Hour).UnixMilli(), endMS, start.UnixMilli())
+}
+
+// DailyTrafficByDate takes civil dates [start,end) encoded as UTC midnights.
+// Convert each constant-offset segment before applying LIMIT. A clock change
+// can skip midnight or even move a date back across the requested boundary.
+func (s *Store) DailyTrafficByDate(ctx context.Context, node string, start, end time.Time, loc *time.Location) ([]*v1.TelemetryDailyTraffic, error) {
+	if loc == nil || !end.After(start) || end.Sub(start) > 31*24*time.Hour {
+		return nil, auth.ErrInvalid
+	}
+	var ranges []string
+	args := []any{node}
+	limit := end.Add(24 * time.Hour)
+	for cursor := start.Add(-24 * time.Hour); cursor.Before(limit); {
+		local := cursor.In(loc)
+		_, offset := local.Zone()
+		_, next := local.ZoneBounds()
+		if next.IsZero() || next.After(limit) {
+			next = limit
+		} else if !next.After(cursor) {
+			// A synthetic year boundary in an extended zone may not advance.
+			next = cursor.Add(time.Hour)
+		}
+		shift := -time.Duration(offset) * time.Second
+		lo := max(cursor.UnixMilli(), start.Add(shift).UnixMilli())
+		hi := min(next.UnixMilli(), end.Add(shift).UnixMilli())
+		if lo < hi {
+			ranges = append(ranges, "(d.day_start>=? AND d.day_start<?)")
+			args = append(args, lo, hi)
+		}
+		cursor = next
+	}
+	if len(ranges) == 0 {
+		return []*v1.TelemetryDailyTraffic{}, nil
+	}
+	return s.dailyTrafficRows(ctx, strings.Join(ranges, " OR "), args...)
+}
+
+func (s *Store) dailyTrafficRows(ctx context.Context, bounds string, args ...any) ([]*v1.TelemetryDailyTraffic, error) {
+	rows, err := s.reader().QueryContext(ctx, `SELECT `+dailyTrafficFields+` FROM node_daily_traffic d
+		WHERE d.node_id=? AND (`+bounds+`) AND `+latestDailyTraffic+`
+		ORDER BY d.day_start LIMIT ?`, append(args, maxDailyTrafficIntervals+1)...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	out := make([]*v1.TelemetryDailyTraffic, 0)
 	for rows.Next() {
+		if len(out) == maxDailyTrafficIntervals {
+			return nil, monitoring.ErrDailyTrafficRange
+		}
 		record, err := scanDailyTraffic(rows)
 		if err != nil {
 			return nil, err

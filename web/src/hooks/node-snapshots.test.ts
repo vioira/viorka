@@ -72,6 +72,32 @@ describe('authenticated inventory snapshots', () => {
     expect(cache.detail(node.id)).toBeUndefined();
   });
 
+  it('keeps older frames and list reads from reviving cleared previews until expiry', () => {
+    const cache = new NodeSnapshots();
+    const empty = {
+      cpu: null,
+      memory: null,
+      received_at: '0001-01-01T00:00:00Z',
+      expires_at: '0001-01-01T00:00:00Z',
+    };
+    cache.saveList([{ ...node, metrics }], cache.version);
+    cache.applyMetrics({ n1: empty });
+    cache.applyMetrics({ n1: empty });
+    cache.applyMetrics({ n1: metrics });
+    expect(cache.overviewMetrics('n1')?.cpu).toBeNull();
+    cache.saveList([{ ...node, metrics }], cache.version);
+    expect(cache.overviewMetrics('n1')?.cpu).toBeNull();
+    cache.saveList(
+      [{ ...node, metrics: { ...metrics, cpu: 13, received_at: '2026-11-29T12:00:01Z' } }],
+      cache.version,
+    );
+    expect(cache.overviewMetrics('n1')?.cpu).toBe(13);
+    cache.applyMetrics({ n1: empty });
+    vi.advanceTimersByTime(60_000);
+    cache.saveList([{ ...node, metrics }], cache.version);
+    expect(cache.overviewMetrics('n1')?.cpu).toBe(12);
+  });
+
   it('only copies display fields into an isolated instance', () => {
     const cache = new NodeSnapshots();
     const raw = {

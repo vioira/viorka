@@ -1,6 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ApiError } from '@/api/client';
-import type { MetricSummary } from '@/api/metric-summary';
+import {
+  acceptsMetricSummary,
+  clearsMetricSummary,
+  type MetricSummary,
+  recordMetricClear,
+} from '@/api/metric-summary';
 import { listAllNodes, listNodes, type NodeListItem, type NodeRecord } from '@/api/nodes';
 import { useRealtimeConnection, useServerEvent } from '@/hooks/realtime';
 import { useNodeSnapshots } from '@/hooks/session-snapshots-context';
@@ -14,20 +19,31 @@ export type ListedNode = NodeListItem;
 // Fetch the full inventory for global sorting independently of the visible page size.
 const INVENTORY_BATCH_SIZE = 100;
 
-function applySummaries(nodes: NodeListItem[], items: Record<string, MetricSummary>) {
-  let changed = false;
-  const result = nodes.map((node) => {
-    const summary = items[node.id];
-    if (
-      !summary ||
-      summary === node.metrics ||
-      (node.metrics && Date.parse(summary.received_at) < Date.parse(node.metrics.received_at))
-    )
-      return node;
-    changed = true;
-    return { ...node, metrics: summary };
-  });
-  return changed ? result : nodes;
+type Summaries = Record<string, MetricSummary>;
+
+function applySummaries(
+  nodes: NodeListItem[],
+  items: Summaries,
+  projections?: WeakMap<NodeListItem, NodeListItem>,
+  updates?: Summaries,
+) {
+  let result: NodeListItem[] | undefined;
+  for (const [index, node] of nodes.entries()) {
+    const summary = updates?.[node.id] ?? items[node.id];
+    if (!summary || summary === node.metrics) continue;
+    const previous = projections?.get(node);
+    if (previous?.metrics === summary) {
+      result ??= nodes.slice();
+      result[index] = previous;
+      continue;
+    }
+    if (!acceptsMetricSummary(node.metrics, summary)) continue;
+    const projected = { ...node, metrics: summary };
+    projections?.set(node, projected);
+    result ??= nodes.slice();
+    result[index] = projected;
+  }
+  return result ?? nodes;
 }
 
 function summaries(nodes: NodeListItem[]) {
@@ -38,8 +54,8 @@ function summaries(nodes: NodeListItem[]) {
 
 export function useNodes(limit?: number, notificationId?: string) {
   const snapshots = useNodeSnapshots();
-  const seed = useMemo(() => (limit ? undefined : snapshots.list()), [snapshots, limit]);
-  const [nodes, setNodes] = useState<NodeListItem[]>(seed ?? []);
+  const seed = useMemo(() => (limit ? undefined : snapshots.listState()), [snapshots, limit]);
+  const [nodes, setNodes] = useState<NodeListItem[]>(seed?.nodes ?? []);
   const [loaded, setLoaded] = useState(!!seed);
   const [loading, setLoading] = useState(!seed);
   const [error, report] = useToastFeedback('error', notificationId);
@@ -50,21 +66,35 @@ export function useNodes(limit?: number, notificationId?: string) {
   const patches = useRef(new Map<string, NodeRecord>());
   const { scope, observe } = useVisibleNodeScope();
   const live = useListMetrics(scope);
-  const latest = useRef<Record<string, MetricSummary> | null>(null);
+  const latest = useRef<Summaries | null>(null);
   latest.current ??= summaries(nodes);
-  for (const [id, summary] of Object.entries(live.items)) {
-    const prev = latest.current[id];
-    if (!prev || Date.parse(summary.received_at) >= Date.parse(prev.received_at)) {
-      latest.current[id] = summary;
+  const previousFrame = useRef<Summaries>({});
+  const clearedThrough = useRef(seed?.clearedThrough ?? new Map<string, number>());
+  const projections = useMemo(() => new WeakMap<NodeListItem, NodeListItem>(), []);
+  const { mergedNodes, updates } = useMemo(() => {
+    const updates: Summaries = Object.create(null);
+    const items = latest.current ?? {};
+    // The stream retains unchanged entries. Do not replay an old clear
+    // over a newer inventory just because another node has changed.
+    for (const [id, sample] of Object.entries(live.items)) {
+      if (
+        sample !== previousFrame.current[id] &&
+        acceptsMetricSummary(items[id], sample, clearedThrough.current.get(id))
+      )
+        updates[id] = sample;
     }
-  }
-  const mergedNodes = useMemo(() => {
-    void live.items;
-    return latest.current ? applySummaries(nodes, latest.current) : nodes;
-  }, [nodes, live.items]);
+    return { mergedNodes: applySummaries(nodes, items, projections, updates), updates };
+  }, [nodes, live.items, projections]);
   useEffect(() => {
-    if (!limit && Object.keys(live.items).length) snapshots.applyMetrics(live.items);
-  }, [live.items, limit, snapshots]);
+    previousFrame.current = live.items;
+    const items = latest.current;
+    if (!items) return;
+    for (const [id, sample] of Object.entries(updates)) {
+      recordMetricClear(clearedThrough.current, id, items[id], sample);
+      items[id] = sample;
+    }
+    if (!limit && Object.keys(updates).length) snapshots.applyMetrics(updates);
+  }, [updates, live.items, limit, snapshots]);
 
   const load = useCallback(
     (background = false, invalidate = false): Promise<void> => {
@@ -82,6 +112,7 @@ export function useNodes(limit?: number, notificationId?: string) {
             dirty.current = false;
             patches.current.clear();
             const version = snapshots.version;
+            const atStart = { ...latest.current };
             const items = await (limit
               ? listNodes(1, controller.signal, limit).then((page) => page.items)
               : listAllNodes(controller.signal, true, INVENTORY_BATCH_SIZE));
@@ -91,15 +122,35 @@ export function useNodes(limit?: number, notificationId?: string) {
               dirty.current = true;
               continue;
             }
+            // A read started before a clear cannot resurrect the sample.
+            // A subsequent read may re-establish genuinely newer metrics.
+            const current = latest.current ?? {};
+            for (const item of items) {
+              const previous = current[item.id];
+              if (
+                previous &&
+                previous === atStart[item.id] &&
+                clearsMetricSummary(previous) &&
+                item.metrics &&
+                acceptsMetricSummary(previous, item.metrics, clearedThrough.current.get(item.id))
+              ) {
+                delete current[item.id];
+              }
+            }
             const result = applySummaries(
               items.map((node) => {
                 const patch = patches.current.get(node.id);
                 return patch ? { ...patch, metrics: node.metrics } : node;
               }),
-              latest.current ?? {},
+              current,
             );
             latest.current = summaries(result);
-            if (!limit && !dirty.current) snapshots.saveList(result, version);
+            for (const id of clearedThrough.current.keys()) {
+              const item = latest.current[id];
+              if (!item || !clearsMetricSummary(item)) clearedThrough.current.delete(id);
+            }
+            if (!limit && !dirty.current)
+              snapshots.saveList(result, version, clearedThrough.current);
             setNodes(result);
             setLoaded(true);
           } while (dirty.current && !controller.signal.aborted);
@@ -107,7 +158,8 @@ export function useNodes(limit?: number, notificationId?: string) {
           if (controller.signal.aborted) return;
           if (cause instanceof ApiError && (cause.status === 401 || cause.status === 403)) {
             snapshots.clear();
-            latest.current = {};
+            latest.current = Object.create(null);
+            clearedThrough.current.clear();
             setNodes([]);
             setLoaded(false);
           }

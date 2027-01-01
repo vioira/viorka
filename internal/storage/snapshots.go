@@ -140,6 +140,18 @@ func ValidateSnapshot(ctx context.Context, path string) error {
 	if indexes != 5 {
 		return errors.New("missing scheduler index in snapshot")
 	}
+	for _, table := range []string{"metrics_history", "metrics_history_old"} {
+		var invalid bool
+		if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM `+table+`
+			WHERE typeof(ram_percent_count)!='integer' OR typeof(swap_percent_count)!='integer'
+			OR NOT ((ram_percent_count=0 AND ram_percent_sum IS NULL) OR (ram_percent_count>0 AND typeof(ram_percent_sum)='real' AND ram_percent_sum BETWEEN 0 AND 100.0*ram_percent_count))
+			OR NOT ((swap_percent_count=0 AND swap_percent_sum IS NULL) OR (swap_percent_count>0 AND typeof(swap_percent_sum)='real' AND swap_percent_sum BETWEEN 0 AND 100.0*swap_percent_count)))`).Scan(&invalid); err != nil {
+			return fmt.Errorf("validate memory history: %w", err)
+		}
+		if invalid {
+			return errors.New("invalid memory history in snapshot")
+		}
+	}
 	var invalidProbe bool
 	if e = db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM relay_probe_tasks p JOIN tasks t ON t.id=p.task_id
 		WHERE t.task_type!='engine.inspect' OR t.relay_probe_source NOT IN ('auto','manual','legacy','legacy_auto'))`).Scan(&invalidProbe); e != nil {

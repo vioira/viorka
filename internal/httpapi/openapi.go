@@ -543,7 +543,7 @@ func (r routeRegistry) handle(pattern, id, role string, status int, input, outpu
 	case "nodeDailyTraffic", "publicStatusDailyTraffic":
 		errors = append(errors, 400, 404, 503)
 		public := op.OperationID == "publicStatusDailyTraffic"
-		op.Description = "Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted."
+		op.Description = "Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. More than 1024 intervals returns HTTP 400 (daily_traffic_range_too_large)."
 		if public {
 			errors = append(errors, 429)
 			op.Description += " Requires a published node and enabled access. Months are clipped to the configured lookback including today. Data may precede publication."

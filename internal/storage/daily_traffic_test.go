@@ -225,3 +225,144 @@ func TestDailyTrafficReconciliation(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestDailyTrafficIntervalWindow(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	metricNode(t, s, "n")
+	start := time.Date(2025, 12, 31, 0, 0, 0, 0, time.UTC)
+	cursor := start
+	var records []*v1.TelemetryDailyTraffic
+	for i := 0; i <= maxDailyTrafficIntervals; i++ {
+		step := time.Hour
+		if i < 368 {
+			step = 24 * time.Hour
+		}
+		switch i {
+		case 11, 110:
+			step = 16 * time.Hour
+		case 58, 159:
+			step = 8 * time.Hour
+		case 0:
+			step = 26 * time.Hour
+		case 1:
+			step = 22 * time.Hour
+		}
+		end := cursor.Add(step)
+		records = append(records, &v1.TelemetryDailyTraffic{DayStart: cursor, DayEnd: end, SampledAt: end, RXBytes: "100", TXBytes: "200", Revision: 1})
+		cursor = end
+	}
+	for i := 0; i < len(records); i += 16 {
+		if _, err := s.SaveDailyTraffic(ctx, "n", records[i:min(i+16, len(records))]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstEnd := records[0].DayEnd
+	for _, tc := range []struct {
+		end   time.Time
+		count int
+	}{
+		{firstEnd, 1}, {firstEnd.Add(time.Nanosecond), 2}, {start.Add(366 * 24 * time.Hour), 368}, {records[maxDailyTrafficIntervals-1].DayEnd, maxDailyTrafficIntervals},
+	} {
+		got, err := s.DailyTraffic(ctx, "n", start, tc.end)
+		if err != nil || len(got) != tc.count || !got[tc.count-1].DayEnd.Equal(records[tc.count-1].DayEnd) {
+			t.Fatalf("end %v: got %d intervals, want %d, err=%v", tc.end, len(got), tc.count, err)
+		}
+	}
+	if items, err := s.DailyTraffic(ctx, "n", start, cursor); items != nil || !errors.Is(err, monitoring.ErrDailyTrafficRange) {
+		t.Fatalf("over limit returned %d intervals, %v", len(items), err)
+	}
+	for _, at := range []time.Time{firstEnd.Add(-time.Nanosecond), firstEnd} {
+		current, err := s.CurrentDailyTraffic(ctx, []string{"n"}, at)
+		if err != nil || current["n"] == nil || current["n"].DayStart.Equal(start) != at.Before(firstEnd) {
+			t.Fatalf("current at %v: %v, %v", at, current, err)
+		}
+		earlier, err := s.DailyTraffic(ctx, "n", at, firstEnd.Add(time.Second))
+		if err != nil || len(earlier) == 0 || !earlier[0].DayStart.Equal(current["n"].DayStart) {
+			t.Fatalf("history at %v: %v, %v", at, earlier, err)
+		}
+	}
+}
+
+func TestDailyTrafficRegistrationBoundary(t *testing.T) {
+	s := testStore(t)
+	ctx := t.Context()
+	at := time.Date(2026, 12, 29, 16, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		node              string
+		overlap           time.Duration
+		wantRX, currentRX string
+	}{
+		{"adjacent", 0, "30", "10"},
+		{"overlap", time.Millisecond, "20", "20"},
+	} {
+		metricNode(t, s, tc.node)
+		newEnd := at.Add(tc.overlap)
+		_, err := s.db.ExecContext(ctx, `INSERT INTO node_daily_traffic
+			(node_id, registration_at, day_start, day_end, rx_bytes, tx_bytes, sampled_at, revision, quality)
+			VALUES (?, 'a', ?, ?, 10, 0, ?, 1, 0), (?, 'b', ?, ?, 20, 0, ?, 1, 0)`,
+			tc.node, at.UnixMilli(), at.Add(24*time.Hour).UnixMilli(), at.UnixMilli(),
+			tc.node, newEnd.Add(-26*time.Hour).UnixMilli(), newEnd.UnixMilli(), newEnd.UnixMilli())
+		if err != nil {
+			t.Fatal(err)
+		}
+		total, err := s.StatusLifetime(ctx, tc.node, at)
+		if err != nil || total == nil || total.RX != tc.wantRX {
+			t.Fatalf("%s lifetime %+v, %v", tc.node, total, err)
+		}
+		current, err := s.CurrentDailyTraffic(ctx, []string{tc.node}, at)
+		if err != nil || current[tc.node] == nil || current[tc.node].RXBytes != tc.currentRX {
+			t.Fatalf("%s current %+v, %v", tc.node, current, err)
+		}
+		history, err := s.DailyTraffic(ctx, tc.node, at, at.Add(time.Second))
+		if err != nil || len(history) != 1 || history[0].RXBytes != current[tc.node].RXBytes {
+			t.Fatalf("%s history %+v, %v", tc.node, history, err)
+		}
+	}
+}
+
+func TestDailyTrafficDateBoundaries(t *testing.T) {
+	s := testStore(t)
+	for _, tc := range []struct{ zone, date string }{
+		{"Asia/Shanghai", "2026-12-30"},
+		{"America/Asuncion", "2023-10-01"}, // skipped midnight
+		{"America/St_Johns", "2009-11-01"}, // clock moved back to the preceding day
+		{"Pacific/Apia", "2011-12-30"},     // skipped date
+	} {
+		t.Run(tc.zone, func(t *testing.T) {
+			loc, err := time.LoadLocation(tc.zone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			day, err := time.Parse(time.DateOnly, tc.date)
+			if err != nil {
+				t.Fatal(err)
+			}
+			metricNode(t, s, tc.date)
+			var want []time.Time
+			var batch []*v1.TelemetryDailyTraffic
+			for i := -48; i < 96; i++ {
+				at := day.Add(time.Duration(i) * 30 * time.Minute)
+				if at.In(loc).Format(time.DateOnly) == tc.date {
+					want = append(want, at)
+				}
+				batch = append(batch, &v1.TelemetryDailyTraffic{DayStart: at, DayEnd: at.Add(30 * time.Minute), SampledAt: at, RXBytes: "10", TXBytes: "20", Revision: 1})
+				if len(batch) == 16 {
+					if _, err := s.SaveDailyTraffic(t.Context(), tc.date, batch); err != nil {
+						t.Fatal(err)
+					}
+					batch = nil
+				}
+			}
+			got, err := s.DailyTrafficByDate(t.Context(), tc.date, day, day.AddDate(0, 0, 1), loc)
+			if err != nil || got == nil || len(got) != len(want) {
+				t.Fatalf("got %d starts for %s, want %d: %v", len(got), tc.date, len(want), err)
+			}
+			for i, d := range got {
+				if !d.DayStart.Equal(want[i]) {
+					t.Fatalf("start %d is %v, want %v", i, d.DayStart, want[i])
+				}
+			}
+		})
+	}
+}

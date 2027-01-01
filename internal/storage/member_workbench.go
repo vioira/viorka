@@ -398,16 +398,7 @@ func (s *Store) Members(ctx context.Context, actor string, filter subscription.M
 			item := rec.summary
 			candidate := matchesMemberKeyword(item.Username, item.Email, item.Tags, keyword) &&
 				matchesMemberTags(item.Tags, tagIDs, tagMode, filter.Untagged)
-			c := counts[item.SubscriptionID]
-			if memberExportRestriction(item.Disabled, item.SubscriptionRevoked, item.SubscriptionQuota) != "" {
-				c.attention += c.available + c.waitingForMeter
-				c.available = 0
-			} else {
-				c.pending += c.waitingForMeter
-			}
-			item.ServiceAvailable, item.ServicePending, item.ServiceAttention = c.available, c.pending, c.attention
-			item.ServiceTotal = c.available + c.pending + c.attention
-			item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, c.pending, c.attention)
+			counts[item.SubscriptionID].apply(&item)
 			out.Counts.All++
 			switch item.Category {
 			case "healthy":

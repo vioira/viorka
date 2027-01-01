@@ -2055,6 +2055,7 @@ components:
         items:
           items:
             $ref: "#/components/schemas/TelemetryDailyTraffic"
+          maxItems: 1024
           type:
             - array
             - "null"
@@ -9410,6 +9411,7 @@ components:
         items:
           items:
             $ref: "#/components/schemas/StatusDailyTraffic"
+          maxItems: 1024
           type:
             - array
             - "null"
@@ -20679,7 +20681,7 @@ paths:
         - cookieAuth: []
   /api/v1/nodes/{id}/traffic/daily:
     get:
-      description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. Without range, return intervals intersecting [start,end) or the current interval if both are omitted. RFC3339 bounds must be paired and span at most 366 days.
+      description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. More than 1024 intervals returns HTTP 400 (daily_traffic_range_too_large). Without range, return intervals intersecting [start,end) or the current interval if both are omitted. RFC3339 bounds must be paired and span at most 366 days.
       operationId: nodeDailyTraffic
       parameters:
         - in: path
@@ -24985,7 +24987,7 @@ paths:
         - cookieAuth: []
   /api/v1/status/nodes/{id}/traffic/daily:
     get:
-      description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. Requires a published node and enabled access. Months are clipped to the configured lookback including today. Data may precede publication.
+      description: Daily totals by interval start in the current node timezone. Calendar dates are inclusive. Counters are decimal strings and missing days are omitted. More than 1024 intervals returns HTTP 400 (daily_traffic_range_too_large). Requires a published node and enabled access. Months are clipped to the configured lookback including today. Data may precede publication.
       operationId: publicStatusDailyTraffic
       parameters:
         - in: path

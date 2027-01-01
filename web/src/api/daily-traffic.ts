@@ -39,7 +39,7 @@ function validHistory(history: DailyTrafficHistory) {
     isTimeZone(c.timezone) &&
     ['both', 'inbound', 'outbound'].includes(c.billing_mode) &&
     Array.isArray(history.items) &&
-    history.items.length <= 367 &&
+    history.items.length <= 1024 &&
     history.items.every(isDailyTrafficRecord)
   );
 }

@@ -22,6 +22,20 @@ func settleFailedEngineTasks(ctx context.Context, tx *sql.Tx, node string) error
 	return err
 }
 
+// expireLateReply commits the same failure as Expire when the reply wins
+// the race for the writer. Caller has verified node, resource, attempt,
+// in-flight state and deadline. Agent update journal receipts are separate.
+func (s *Store) expireLateReply(ctx context.Context, tx *sql.Tx, node, task string) error {
+	if _, err := tx.ExecContext(ctx, `UPDATE tasks SET state='failed',last_error='deadline_exceeded',updated_at=?
+		WHERE id=? AND node_id=? AND state IN ('dispatched','accepted') AND task_type!='agent.update'`, now(), task, node); err != nil {
+		return err
+	}
+	if err := settleFailedEngineTasks(ctx, tx, node); err != nil {
+		return err
+	}
+	return s.commitChanges(tx, realtime.Change{Kind: "tasks", NodeID: node, TaskID: task}, realtime.Change{Kind: "engines", NodeID: node})
+}
+
 func (s *Store) Expire(ctx context.Context) error {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {

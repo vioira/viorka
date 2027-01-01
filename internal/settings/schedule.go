@@ -46,9 +46,10 @@ func (b *Backups) run(ctx context.Context, jobs <-chan backupJob) {
 	tick := time.NewTicker(time.Minute)
 	defer tick.Stop()
 	var lastAlert time.Time
+	var cursor backupScheduleCursor
 	check := func(prune bool) {
 		work, cancel := context.WithTimeout(ctx, backupTimeout)
-		err := b.scheduled(work, time.Now().UTC(), prune)
+		err := b.scheduled(work, time.Now().UTC(), prune, &cursor)
 		cancel()
 		if err != nil && ctx.Err() == nil {
 			slog.Error("scheduled backup or retention failed")
@@ -79,37 +80,71 @@ func (b *Backups) run(ctx context.Context, jobs <-chan backupJob) {
 		}
 	}
 }
-func (b *Backups) scheduled(ctx context.Context, now time.Time, prune bool) error {
+
+// A cursor belongs to one worker lifetime. Never backfill downtime or
+// reinterpret minutes checked under a previous policy.
+type backupScheduleCursor struct {
+	through  time.Time
+	revision int
+	cron     string
+}
+
+func (b *Backups) scheduled(ctx context.Context, now time.Time, prune bool, cursor *backupScheduleCursor) error {
+	// Take the same slot as policy changes and manual submissions. Even if a
+	// manual job is waiting for this worker, remember the first pending minute.
+	locked := b.mu.TryLock()
+	defer func() {
+		if locked {
+			b.mu.Unlock()
+		}
+	}()
 	p, err := b.Policy(ctx)
 	if err != nil {
 		return err
 	}
-	schedule, err := cronParser.Parse(p.Cron)
-	if err != nil {
-		return err
-	}
 	minute := now.UTC().Truncate(time.Minute)
-	if !p.Enabled || !schedule.Next(minute.Add(-time.Minute)).Equal(minute) {
-		// A running backup already prunes on success. Otherwise the next
-		// minute retries retention without queuing behind a long export.
-		if !prune || !b.mu.TryLock() {
-			return nil
+	if !p.Enabled {
+		*cursor = backupScheduleCursor{}
+	} else {
+		schedule, err := cronParser.Parse(p.Cron)
+		if err != nil {
+			return err
 		}
-		defer b.mu.Unlock()
+		if cursor.through.IsZero() || cursor.revision != p.Revision || cursor.cron != p.Cron || minute.Before(cursor.through) {
+			*cursor = backupScheduleCursor{through: minute.Add(-time.Minute), revision: p.Revision, cron: p.Cron}
+		}
+		due := schedule.Next(cursor.through)
+		if !due.IsZero() && !due.After(minute) {
+			if !locked {
+				return nil
+			}
+			list, scanErr := b.listRecords(ctx)
+			if list == nil && scanErr != nil {
+				return scanErr
+			}
+			for _, v := range list {
+				if v.Trigger == "scheduled" && !v.CreatedAt.Before(due) {
+					cursor.through = minute
+					return scanErr
+				}
+			}
+			job, err := b.prepare(ctx, "", "")
+			if err != nil {
+				return errors.Join(scanErr, err)
+			}
+			// One durable execution covers all missed slots up to this check.
+			cursor.through = minute
+			locked = false // execute takes ownership of mu, including on failure.
+			record, err := b.execute(ctx, job)
+			if record.RemoteStatus == "failed" {
+				err = errors.Join(err, errors.New(record.ErrorDetail))
+			}
+			return errors.Join(scanErr, err)
+		}
+		cursor.through = minute
+	}
+	if prune && locked {
 		return b.prune(ctx, p)
 	}
-	list, scanErr := b.listRecords(ctx)
-	if list == nil && scanErr != nil {
-		return scanErr
-	}
-	for _, v := range list {
-		if v.Trigger == "scheduled" && !v.CreatedAt.Before(minute) {
-			return scanErr
-		}
-	}
-	record, err := b.Create(ctx, "")
-	if record.RemoteStatus == "failed" {
-		err = errors.Join(err, errors.New(record.ErrorDetail))
-	}
-	return errors.Join(scanErr, err)
+	return nil
 }

@@ -211,11 +211,11 @@ func (w *Windows) Evaluate(rules []Rule, b v1.TelemetryBatch, c v1.TelemetrySett
 			}
 			record(r, f.SampledAt, "insufficient")
 			if d, ok := monthly(r, f, &traffic, now); ok {
-				state := "normal"
 				if d.High {
-					state = "high"
+					record(r, f.SampledAt, "high")
+				} else if d.Normal {
+					record(r, f.SampledAt, "normal")
 				}
-				record(r, f.SampledAt, state)
 				out = append(out, d)
 			}
 		}
@@ -323,11 +323,15 @@ func monthly(r Rule, f *v1.TelemetryFast, c *v1.TelemetryTrafficSettings, now ti
 	amount := new(big.Rat).SetFrac(used, denominator)
 	threshold, _ := new(big.Rat).SetString(strconv.FormatFloat(r.Threshold, 'f', -1, 64))
 	high := amount.Cmp(threshold) >= 0
-	// An incomplete ledger can already exceed an allowance. Its smaller
-	// total cannot establish recovery until the Agent reports a usable ledger.
-	if !high && (slices.Contains(t.Quality, "partial") || slices.Contains(t.Quality, "period_gap") || slices.Contains(t.Quality, "mixed_filter")) {
-		return Decision{}, false
-	}
+	// The measured total is a lower bound when any interval was lost.
+	// Still pass the period to storage so a real reset can end an incident.
+	complete := !slices.ContainsFunc(t.Quality, func(flag string) bool {
+		switch flag {
+		case "partial", "period_gap", "mixed_filter", "counter_reset", "identity_changed", "boundary_estimated":
+			return true
+		}
+		return false
+	})
 	v, _ := amount.Float64()
-	return Decision{Rule: r, At: f.SampledAt, Value: v, High: high, Normal: !high, Period: t.MonthStart.UnixMilli()}, true
+	return Decision{Rule: r, At: f.SampledAt, Value: v, High: high, Normal: !high && complete, Period: t.MonthStart.UnixMilli()}, true
 }

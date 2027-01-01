@@ -105,9 +105,15 @@ func (b *Bucket) AddFast(f *v1.TelemetryFast) error {
 	if !slices.Contains(f.Errors, "memory_unavailable") {
 		if f.RamUsed != nil {
 			b.RAMUsed.Add(float64(*f.RamUsed))
+			if f.RamTotal != nil && *f.RamTotal > 0 {
+				b.RAMPercent.Add(float64(*f.RamUsed) / float64(*f.RamTotal) * 100)
+			}
 		}
 		if f.SwapUsed != nil {
 			b.SwapUsed.Add(float64(*f.SwapUsed))
+			if f.SwapTotal != nil && *f.SwapTotal > 0 {
+				b.SwapPercent.Add(float64(*f.SwapUsed) / float64(*f.SwapTotal) * 100)
+			}
 		}
 		if later(&at, b.MemoryAt) && (f.RamTotal != nil || f.SwapTotal != nil) {
 			b.RAMTotal = copyValue(f.RamTotal)
@@ -267,6 +273,15 @@ func (b *Bucket) Merge(other Bucket) {
 	}
 	b.Quality |= other.Quality
 	b.CPU = b.CPU.Merge(other.CPU)
+	// Older compact rows only have a byte mean and the last capacity. Derive
+	// one estimate per base bucket, never across different capacities.
+	if !other.MemoryEstimated {
+		other.restoreMemoryMean(&other.RAMPercent, other.RAMUsed, other.RAMTotal)
+		other.restoreMemoryMean(&other.SwapPercent, other.SwapUsed, other.SwapTotal)
+	}
+	b.MemoryEstimated = b.MemoryEstimated || other.MemoryEstimated
+	b.RAMPercent = b.RAMPercent.Merge(other.RAMPercent)
+	b.SwapPercent = b.SwapPercent.Merge(other.SwapPercent)
 	b.RAMUsed = b.RAMUsed.Merge(other.RAMUsed)
 	b.SwapUsed = b.SwapUsed.Merge(other.SwapUsed)
 	b.NetInSpeed = b.NetInSpeed.Merge(other.NetInSpeed)
@@ -315,6 +330,17 @@ func (b *Bucket) Merge(other Bucket) {
 	b.mergeDisk(other.DiskIO)
 }
 
+func (b *Bucket) restoreMemoryMean(percent *Mean, used Mean, total *uint64) {
+	if percent.Count != 0 || used.Count == 0 || total == nil || *total == 0 {
+		return
+	}
+	// A byte mean above the final capacity has no recoverable ratio.
+	if average := used.Average(); average != nil && *average <= float64(*total) {
+		percent.Add(*average / float64(*total) * 100)
+	}
+	b.MemoryEstimated = b.MemoryEstimated || b.Sealed
+}
+
 func (s Mean) Average() *float64 {
 	if s.Sum == nil || s.Count == 0 {
 		return nil
@@ -323,11 +349,16 @@ func (s Mean) Average() *float64 {
 }
 
 // ValidateStatistics checks in-memory accumulator consistency before conversion
-// to the compact persisted values. Sample counts never enter the database.
+// to compact persisted values. Only memory ratios retain sample counts.
 func (b Bucket) ValidateStatistics() error {
-	for _, m := range []Mean{b.CPU, b.RAMUsed, b.SwapUsed} {
+	for _, m := range []Mean{b.CPU, b.RAMUsed, b.SwapUsed, b.RAMPercent, b.SwapPercent} {
 		if (m.Sum == nil) != (m.Count == 0) || m.Sum != nil && !finite(*m.Sum) {
 			return errors.New("invalid mean accumulator")
+		}
+	}
+	for _, m := range []Mean{b.RAMPercent, b.SwapPercent} {
+		if m.Sum != nil && *m.Sum > 100*float64(m.Count) {
+			return errors.New("invalid memory percentage")
 		}
 	}
 	for _, p := range []Peak{b.NetInSpeed, b.NetOutSpeed, b.TCPCount, b.UDPCount, b.ProcessCount, b.DiskIO.ReadSpeed, b.DiskIO.WriteSpeed, b.DiskIO.ReadIOPS, b.DiskIO.WriteIOPS, b.DiskIO.ReadAwait, b.DiskIO.WriteAwait, b.DiskIO.Await, b.DiskIO.Util} {

@@ -9,6 +9,7 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+var ErrDailyTrafficRange = errors.New("too many daily traffic intervals")
 var ErrDailyTrafficConflict = errors.New("daily traffic revision conflict")
 
 // DailyTrafficConflictError identifies a failed invariant without record values.
@@ -22,6 +23,7 @@ type DailyTrafficRepository interface {
 	SaveDailyTraffic(context.Context, string, []*v1.TelemetryDailyTraffic) ([]*v1.TelemetryDailyTrafficAck, error)
 	ReconcileDailyTraffic(context.Context, string, []*v1.TelemetryDailyTraffic) ([]*v1.TelemetryDailyTrafficAck, error)
 	DailyTraffic(context.Context, string, time.Time, time.Time) ([]*v1.TelemetryDailyTraffic, error)
+	DailyTrafficByDate(context.Context, string, time.Time, time.Time, *time.Location) ([]*v1.TelemetryDailyTraffic, error)
 }
 
 // Called with the node admission lock and only after the daily transaction commits.

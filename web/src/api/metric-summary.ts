@@ -77,6 +77,53 @@ export function isMetricSummary(value: unknown): value is MetricSummary {
   );
 }
 
+// Missing REST fields mean "no observation". An explicit empty summary
+// from the active WS subscription invalidates the previous observation.
+export function clearsMetricSummary(sample: MetricSummary) {
+  return (
+    sample.received_at === '0001-01-01T00:00:00Z' &&
+    sample.expires_at === '0001-01-01T00:00:00Z' &&
+    sample.cpu === null &&
+    sample.memory === null &&
+    !sample.daily_traffic &&
+    !sample.tcp_probes &&
+    !sample.traffic_billing_mode &&
+    !sample.full_expires_at &&
+    !sample.ip_expires_at &&
+    !sample.traffic_expires_at &&
+    sample.quota_bytes === undefined &&
+    sample.period_rx_bytes === undefined &&
+    sample.period_tx_bytes === undefined
+  );
+}
+
+// An empty wire summary has a zero timestamp. Keep the last observed
+// timestamp separately so delayed samples cannot undo that clear.
+export function recordMetricClear(
+  clearedThrough: Map<string, number>,
+  id: string,
+  previous: MetricSummary | undefined,
+  next: MetricSummary,
+) {
+  if (!clearsMetricSummary(next)) {
+    clearedThrough.delete(id);
+  } else if (previous && !clearsMetricSummary(previous)) {
+    clearedThrough.set(id, Date.parse(previous.received_at));
+  }
+}
+
+export function acceptsMetricSummary(
+  previous: MetricSummary | undefined,
+  next: MetricSummary,
+  clearedThrough?: number,
+) {
+  if (!previous || clearsMetricSummary(next)) return true;
+  const received = Date.parse(next.received_at);
+  return clearedThrough === undefined
+    ? received >= Date.parse(previous.received_at)
+    : received > clearedThrough;
+}
+
 export function parseMetricSummaryFrame(raw: unknown): MetricSummaryFrame {
   const frame = (typeof raw === 'string' ? JSON.parse(raw) : raw) as MetricSummaryFrame;
   if (

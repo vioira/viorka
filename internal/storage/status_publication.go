@@ -108,7 +108,7 @@ func (s *Store) StatusLifetimes(ctx context.Context, nodes []string, now time.Ti
 	for i, id := range nodes {
 		ids[i] = id
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT d.node_id,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.quality,d.sampled_at FROM node_daily_traffic d WHERE d.node_id IN (`+placeholders(len(ids))+`) AND `+latestDailyTraffic+` ORDER BY d.node_id,d.day_start`, ids...)
+	rows, err := s.reader().QueryContext(ctx, `SELECT d.node_id,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.quality,d.sampled_at FROM node_daily_traffic d WHERE d.node_id IN (`+placeholders(len(ids))+`) AND `+latestDailyTraffic+` ORDER BY d.node_id,d.day_start`, ids...)
 	if err != nil {
 		return nil, err
 	}

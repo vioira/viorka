@@ -282,3 +282,83 @@ func TestBackupIncompleteRecordDoesNotStayActive(t *testing.T) {
 		}
 	}
 }
+
+func TestScheduledBackupCoalescesMissedMinutes(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		b, s := delayedBackups(t)
+		s.policy.Enabled = true
+		s.policy.Cron = "1,2 0 * * *"
+		ctx, stop := context.WithCancel(t.Context())
+		done := b.Start(ctx)
+		defer func() { stop(); <-done }()
+		synctest.Wait()
+		if _, err := b.Submit(ctx, "admin", "overlap"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(185 * time.Second)
+		close(s.release)
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		list, err := b.List()
+		if err != nil || len(list) != 2 {
+			t.Fatalf("backups = %v, %v", list, err)
+		}
+		var scheduled int
+		for _, v := range list {
+			if v.Trigger == "scheduled" && v.Status == "succeeded" {
+				scheduled++
+			}
+		}
+		if scheduled != 1 {
+			t.Fatalf("scheduled backups = %d", scheduled)
+		}
+	})
+}
+
+func TestScheduleCursorScope(t *testing.T) {
+	for _, change := range []string{"restart", "disabled", "revised", "new_cron", "busy"} {
+		t.Run(change, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				b, s := delayedBackups(t)
+				close(s.release)
+				s.policy.Enabled = change != "disabled"
+				s.policy.Cron = "1 0 * * *"
+				var c backupScheduleCursor
+				check := func() {
+					t.Helper()
+					if err := b.scheduled(t.Context(), time.Now(), false, &c); err != nil {
+						t.Fatal(err)
+					}
+				}
+				check()
+				time.Sleep(time.Minute)
+				switch change {
+				case "busy":
+					b.mu.Lock()
+					check()
+					b.mu.Unlock()
+				case "restart":
+					c = backupScheduleCursor{}
+				case "disabled":
+					s.policy.Enabled = true
+				case "revised":
+					s.policy.Revision++
+				case "new_cron":
+					s.policy.Cron = "1 * * * *"
+				}
+				time.Sleep(time.Minute)
+				check()
+				check()
+				want := 0
+				if change == "busy" {
+					want = 1
+				}
+				if s.calls != want {
+					t.Fatalf("scheduled backups = %d, want %d", s.calls, want)
+				}
+			})
+		})
+	}
+}

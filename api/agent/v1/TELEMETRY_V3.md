@@ -422,7 +422,7 @@ Agent 在 `system.hello` 中同时声明 `node.tcp_probe.settings.v2` 和 `node.
 
 ## 日流量扩展 node.traffic.daily.v1
 
-双方协商 `node.traffic.daily.v1`，Panel 在 `TelemetryReady.daily_traffic` 返回 true 后，Agent 才可在 `TelemetryBatch.daily_traffic` 上报日记录。每批最多 16 条，不计入 fast/full/public_ip 的 accepted_count。记录含 UTC RFC3339 day_start/day_end/sampled_at、十进制字符串 rx_bytes/tx_bytes、持久化递增 revision、整数 quality 位标记（1 兼容旧版不完整标记、4 网卡口径变化、8 历史缺口）。质量位 2 保留用于读取旧 Agent 记录，当前 Agent 不再生成。Agent 在日界线触发一次强制采样，日增量按实际采样所属区间归账。每个节点的日区间不得重叠，长度最多 26 小时；sampled_at 在实际采样所属区间内。补报日结束时刻可回溯 366 天，不受普通 fast 采样新鲜度窗口限制。
+双方协商 `node.traffic.daily.v1`，Panel 在 `TelemetryReady.daily_traffic` 返回 true 后，Agent 才可在 `TelemetryBatch.daily_traffic` 上报日记录。每批最多 16 条，不计入 fast/full/public_ip 的 accepted_count。记录含 UTC RFC3339 day_start/day_end/sampled_at、十进制字符串 rx_bytes/tx_bytes、持久化递增 revision、整数 quality 位标记（1 采样不完整、4 网卡口径变化、8 历史缺口）。质量位 2 保留用于读取旧 Agent 记录，当前 Agent 不再生成。Agent 在日界线触发一次强制采样，日增量按实际采样所属区间归账。每个节点的日区间不得重叠，长度最多 26 小时；sampled_at 在实际采样所属区间内。补报日结束时刻可回溯 366 天，不受普通 fast 采样新鲜度窗口限制。
 
 `TelemetryReceipt.daily_traffic_acks` 为 `{day_start, revision}` 数组，仅在日记录事务提交后返回，并与本批日记录逐项对应；普通指标回执继续仅表示内存接收。Agent 只能用匹配发送记录的确认清理已结束待报日，当前日始终保留。重复/旧版本幂等确认，同一注册代次内，同版本不同内容、新版本计数或采样时间回退及重叠区间返回 invalid_batch；存储失败返回 overloaded，不返回日确认。丢失回执可重报累计快照，禁止将快照相加。协议示例见 `examples/node.metrics.daily.json`。
 
@@ -433,7 +433,7 @@ Panel 按注册代次隔离日账本：重新注册后，新 Agent 的日累计�
 Agent 同时声明两项日流量能力，且 Panel 在 `node.telemetry.ready` 启用 `daily_traffic` 和 `daily_traffic_reconcile` 时，使用逐日对账。未协商时沿用上述 v1 回执。每条结果的 `day_start` 和 `revision` 始终匹配本帧上报的记录。普通采样仍按原有序号去重和计数。
 
 - 同一节点、注册代次及计费区间内，任一方向回退时，Panel 分别取 RX 和 TX 的较大值，保留最新采样时间和已有质量位，在日记录事务提交后用 `daily_traffic_acks[].correction` 返回完整的已存日记录。重传同一快照可再次取得校准结果。
-- 对区间重叠等无法校准的业务冲突，以该项的 `conflict` 返回原因，该日留待重报。其他正常日及普通采样继续接收。数据库事务失败时整组日记录仍可重试，未提交时不发持久回执。
+- 对区间重叠等无法校准的业务冲突，以该项的 `conflict` 返回原因，该日留待重报。确认冲突后，积压的历史日可按顺序轮换，保留最新一日，回执丢失时仍重放原快照。其他正常日及普通采样继续接收。数据库事务失败时整组日记录仍可重试，未提交时不发持久回执。
 - Agent 将最多 16 条待确认的日记录与网卡基线一起写入检查点，丢失回执或重启后重发原快照。收到校准后立即原子保存日账本、网卡基线和下一份待报记录。发送后观测到、且晚于校准基准的增量继续计入对应日。Panel 已覆盖本地采样区间的一部分时，以已知累计下限恢复并标记 `partial`。对已结束且没有新增量的旧日，Agent 把最终累计和待报队列的移除一起落盘。若发送后跨午夜又产生增量，继续上报该日的新版本。
 
 ### Linux resource scope

@@ -193,7 +193,7 @@ func recordRecoveryUserPage(ctx context.Context, tx *sql.Tx, j recoveryUserJob, 
 	return err
 }
 
-func (s *Store) replySharedRecovery(ctx context.Context, tx *sql.Tx, node, kind string, v v1.TaskReply) error {
+func (s *Store) replySharedRecovery(ctx context.Context, tx *sql.Tx, node, kind string, v v1.TaskReply, fresh bool) error {
 	var j recoveryUserJob
 	var active, currentScan, state, engineVersion string
 	var currentBase, attempt uint64
@@ -215,6 +215,9 @@ func (s *Store) replySharedRecovery(ctx context.Context, tx *sql.Tx, node, kind 
 	}
 	if state != "dispatched" && state != "accepted" {
 		return auth.ErrConflict
+	}
+	if !fresh {
+		return s.expireLateReply(ctx, tx, node, v.TaskID)
 	}
 	if kind == "task.ack" {
 		if v.Engine != nil || v.ErrorCode != "" {

@@ -1,4 +1,9 @@
-import type { MetricSummary } from '@/api/metric-summary';
+import {
+  acceptsMetricSummary,
+  clearsMetricSummary,
+  type MetricSummary,
+  recordMetricClear,
+} from '@/api/metric-summary';
 import type { NodeListItem, NodeRecord } from '@/api/nodes';
 import { pick, SnapshotCache } from './snapshot-cache';
 
@@ -98,67 +103,88 @@ function summary(metrics: MetricSummary): MetricSummary {
 }
 
 export class NodeSnapshots {
-  private readonly inventory = new SnapshotCache<NodeListItem[]>(1, 60_000);
+  private readonly inventory = new SnapshotCache<{
+    nodes: NodeListItem[];
+    clearedThrough: Map<string, number>;
+  }>(1, 60_000);
   private readonly details = new SnapshotCache<NodeRecord>(32, detailTTL);
 
   get version() {
     return this.inventory.version;
   }
 
+  listState() {
+    const inventory = this.inventory.read('all');
+    return inventory && structuredClone(inventory);
+  }
+
   list() {
-    const items = this.inventory.read('all');
-    return items && structuredClone(items);
+    return this.listState()?.nodes;
   }
 
   detail(id: string) {
     const detail = this.details.read(id);
     if (detail) return structuredClone(detail);
-    const item = this.inventory.read('all', detailTTL)?.find((node) => node.id === id);
+    const item = this.inventory.read('all', detailTTL)?.nodes.find((node) => node.id === id);
     return item && basicNode(item);
   }
 
   // Display only. A list summary must never stand in for a monitoring snapshot
   // in the settings, health or metrics tabs.
   overviewMetrics(id: string) {
-    const item = this.inventory.read('all', detailTTL)?.find((node) => node.id === id);
+    const item = this.inventory.read('all', detailTTL)?.nodes.find((node) => node.id === id);
     return item?.metrics && structuredClone(item.metrics);
   }
 
-  saveList(items: NodeListItem[], version: number) {
+  saveList(items: NodeListItem[], version: number, liveClears?: ReadonlyMap<string, number>) {
     if (version !== this.version) return;
     if (items.length > inventoryLimit) return this.clear();
     this.details.clear();
-    this.inventory.write(
-      'all',
-      items.map((item) => ({
-        ...basicNode(item),
-        metrics: item.metrics && summary(item.metrics),
-      })),
-      version,
-    );
+    // The node switcher also refreshes this cache, independently of useNodes.
+    const previous = this.inventory.read('all');
+    const oldClears = previous?.clearedThrough.size
+      ? new Map(
+          previous.nodes
+            .filter((n) => previous.clearedThrough.has(n.id))
+            .map((n) => [n.id, n.metrics]),
+        )
+      : undefined;
+    const clearedThrough = new Map<string, number>();
+    const nodes = items.map((item) => {
+      const old = oldClears?.get(item.id);
+      const through = liveClears?.get(item.id) ?? previous?.clearedThrough.get(item.id);
+      let metrics = item.metrics;
+      if (old && (!metrics || !acceptsMetricSummary(old, metrics, through))) metrics = old;
+      if (through !== undefined && metrics && clearsMetricSummary(metrics))
+        clearedThrough.set(item.id, through);
+      return { ...basicNode(item), metrics: metrics && summary(metrics) };
+    });
+    this.inventory.write('all', { nodes, clearedThrough }, version);
   }
 
   saveDetail(node: NodeRecord, version: number) {
     if (version !== this.version) return;
     const basic = basicNode(node);
     this.details.write(node.id, basic, this.details.version);
-    this.inventory.update('all', (items) =>
-      items.map((item) => (item.id === node.id ? { ...basic, metrics: item.metrics } : item)),
-    );
+    this.inventory.update('all', (inventory) => ({
+      ...inventory,
+      nodes: inventory.nodes.map((item) =>
+        item.id === node.id ? { ...basic, metrics: item.metrics } : item,
+      ),
+    }));
   }
 
   applyMetrics(items: Record<string, MetricSummary>) {
-    this.inventory.update('all', (nodes) =>
-      nodes.map((node) => {
+    this.inventory.update('all', ({ nodes, clearedThrough }) => ({
+      clearedThrough,
+      nodes: nodes.map((node) => {
         const next = items[node.id];
-        if (
-          !next ||
-          (node.metrics && Date.parse(next.received_at) < Date.parse(node.metrics.received_at))
-        )
+        if (!next || !acceptsMetricSummary(node.metrics, next, clearedThrough.get(node.id)))
           return node;
+        recordMetricClear(clearedThrough, node.id, node.metrics, next);
         return { ...node, metrics: summary(next) };
       }),
-    );
+    }));
   }
 
   afterWrite = (path: string) => {

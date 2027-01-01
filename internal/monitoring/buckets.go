@@ -52,14 +52,18 @@ type Bucket struct {
 	TrafficFilterRevision string                       `json:"traffic_filter_revision"`
 	UpdatedAt             int64                        `json:"updated_at"`
 	CPU                   Mean                         `json:"cpu"`
-	RAMUsed               Mean                         `json:"ram_used"`
-	SwapUsed              Mean                         `json:"swap_used"`
-	NetInSpeed            Peak                         `json:"net_in_speed"`
-	NetOutSpeed           Peak                         `json:"net_out_speed"`
-	TCPCount              Peak                         `json:"tcp_count"`
-	UDPCount              Peak                         `json:"udp_count"`
-	ProcessCount          Peak                         `json:"process_count"`
-	DiskIO                DiskBucket                   `json:"disk_io"`
+	// Keep the measured ratios independent from byte means and latest capacities.
+	RAMPercent      Mean       `json:"-"`
+	SwapPercent     Mean       `json:"-"`
+	MemoryEstimated bool       `json:"-"`
+	RAMUsed         Mean       `json:"ram_used"`
+	SwapUsed        Mean       `json:"swap_used"`
+	NetInSpeed      Peak       `json:"net_in_speed"`
+	NetOutSpeed     Peak       `json:"net_out_speed"`
+	TCPCount        Peak       `json:"tcp_count"`
+	UDPCount        Peak       `json:"udp_count"`
+	ProcessCount    Peak       `json:"process_count"`
+	DiskIO          DiskBucket `json:"disk_io"`
 }
 
 // UptimeOnly reports whether the bucket was built without fast or full observations.

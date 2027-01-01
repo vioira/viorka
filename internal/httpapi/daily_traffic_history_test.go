@@ -140,8 +140,8 @@ type withdrawingDailyStore struct {
 	withdraw func()
 }
 
-func (s withdrawingDailyStore) DailyTraffic(ctx context.Context, id string, start, end time.Time) ([]*v1.TelemetryDailyTraffic, error) {
-	items, err := s.DailyTrafficRepository.DailyTraffic(ctx, id, start, end)
+func (s withdrawingDailyStore) DailyTrafficByDate(ctx context.Context, id string, start, end time.Time, loc *time.Location) ([]*v1.TelemetryDailyTraffic, error) {
+	items, err := s.DailyTrafficRepository.DailyTrafficByDate(ctx, id, start, end, loc)
 	s.withdraw()
 	return items, err
 }
@@ -166,5 +166,53 @@ func TestPublicDailyTrafficWithdrawalDuringRead(t *testing.T) {
 	handler.ServeHTTP(res, req)
 	if p.Revision != 2 || res.Code != 404 {
 		t.Fatal(res.Code, res.Body.String())
+	}
+}
+
+func TestDailyTrafficCalendarLimit(t *testing.T) {
+	f := setup(t, "admin")
+	id, _ := f.enroll()
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -6)
+	// The first row touches the requested interval but belongs to yesterday.
+	// It must not consume a slot in either calendar response.
+	add := func(from, to int) {
+		t.Helper()
+		var rows []*v1.TelemetryDailyTraffic
+		for i := from; i < to; i++ {
+			start := day.Add(time.Duration(i) * time.Minute)
+			end := start.Add(time.Minute)
+			rows = append(rows, &v1.TelemetryDailyTraffic{DayStart: start, DayEnd: end, SampledAt: end, RXBytes: "10", TXBytes: "0", Revision: 1})
+			if len(rows) == 16 || i+1 == to {
+				if _, err := f.store.SaveDailyTraffic(t.Context(), id, rows); err != nil {
+					t.Fatal(err)
+				}
+				rows = nil
+			}
+		}
+	}
+	p := inventory.StatusPublication{Revision: 1, Enabled: true, DailyTrafficDays: 7, Nodes: []inventory.PublishedNode{{ID: id, Alias: "Public"}}}
+	publish := func() {
+		t.Helper()
+		if err := f.store.SaveStatusPublication(t.Context(), "user", p); err != nil {
+			t.Fatal(err)
+		}
+		p.Revision++
+	}
+	add(-1, 1024)
+	publish()
+	path := "/nodes/" + id + "/traffic/daily?range=7d"
+	private := decodeResponse[DailyTrafficResponse](t, f.request("GET", "/api/v1"+path, nil, true), 200)
+	public := decodeResponse[StatusDailyTrafficResponse](t, f.request("GET", "/api/v1/status"+path, nil, false), 200)
+	if len(private.Items) != 1024 || len(public.Items) != 1024 || !private.Items[0].DayStart.Equal(day) || !public.Items[0].DayStart.Equal(day) {
+		t.Fatalf("expected 1024 records from %s, got %d/%d", day, len(private.Items), len(public.Items))
+	}
+	add(1024, 1025)
+	publish()
+	for _, prefix := range []string{"/api/v1", "/api/v1/status"} {
+		res := f.request("GET", prefix+path, nil, prefix == "/api/v1")
+		body := decodeResponse[map[string]string](t, res, 400)
+		if body["code"] != "daily_traffic_range_too_large" {
+			t.Fatal(body)
+		}
 	}
 }

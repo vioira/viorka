@@ -415,6 +415,15 @@ func (s *Store) Reply(ctx context.Context, node, kind string, v v1.TaskReply) er
 	if !terminal && state != "dispatched" && state != "accepted" {
 		return auth.ErrConflict
 	}
+	if !terminal && !fresh {
+		if err := s.expireLateReply(ctx, tx, node, v.TaskID); err != nil {
+			return err
+		}
+		if kind == "task.result" {
+			return auth.ErrConflict // Same as replay after the expiry worker.
+		}
+		return nil
+	}
 	if kind == "task.ack" {
 		return s.commitTaskAck(ctx, tx, node, v.TaskID, state)
 	}

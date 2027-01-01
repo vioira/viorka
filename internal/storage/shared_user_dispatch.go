@@ -180,7 +180,7 @@ func dispatchSharedTask(ctx context.Context, tx *sql.Tx, d *v1.TaskDispatch, dea
 	return nil
 }
 
-func (s *Store) replySharedUser(ctx context.Context, tx *sql.Tx, node, kind string, v v1.TaskReply) error {
+func (s *Store) replySharedUser(ctx context.Context, tx *sql.Tx, node, kind string, v v1.TaskReply, fresh bool) error {
 	var state, op, engine, service, id, lastError, engineVersion string
 	var attempt, version, base, currentVersion, currentBase uint64
 	var desired, isolated bool
@@ -201,6 +201,9 @@ func (s *Store) replySharedUser(ctx context.Context, tx *sql.Tx, node, kind stri
 	}
 	if state != "dispatched" && state != "accepted" {
 		return auth.ErrConflict
+	}
+	if !fresh {
+		return s.expireLateReply(ctx, tx, node, v.TaskID)
 	}
 	if kind == "task.ack" {
 		if v.Engine != nil || v.ErrorCode != "" {

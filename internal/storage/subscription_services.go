@@ -142,27 +142,14 @@ func (s *Store) serviceCandidates(ctx context.Context, actor string, offset, lim
 		eligible = "e.name IN ('sing-box','xray') AND " + runningRelayLanding
 	}
 	for {
-		rows, err := tx.QueryContext(ctx, `SELECT e.id,e.node_id,e.name,coalesce(e.version,''),n.name,n.state='offline' FROM engines e JOIN nodes n ON n.id=e.node_id WHERE e.id>? AND `+eligible+` AND e.ownership='managed' AND (?=1 OR EXISTS(SELECT 1 FROM engine_node_grants g WHERE g.node_id=e.node_id AND g.user_id=? AND g.can_export=1)) ORDER BY e.id LIMIT 20`, engineCursor, admin, actor)
-		if err != nil {
-			return nil, 0, err
-		}
-		engines := []subscriptionEngine{}
-		for rows.Next() {
-			var e subscriptionEngine
-			if err = rows.Scan(&e.ID, &e.NodeID, &e.Name, &e.Version, &e.NodeName, &e.Offline); err != nil {
-				break
-			}
-			engines = append(engines, e)
-		}
-		if err == nil {
-			err = rows.Err()
-		}
-		rows.Close()
+		// Drop all decoded targets and connection data at the batch boundary.
+		batchCtx := withExportReads(ctx, tx, actor)
+		engines, err := candidateEnginesTx(batchCtx, tx, actor, admin, engineCursor, eligible)
 		if err != nil {
 			return nil, 0, err
 		}
 		for _, e := range engines {
-			views, err := s.subscriptionEngineCandidates(ctx, tx, actor, e, landingsOnly)
+			views, err := s.subscriptionEngineCandidates(batchCtx, tx, actor, e, landingsOnly)
 			if errors.Is(err, proxy.ErrConflict) || errors.Is(err, proxy.ErrInvalid) || errors.Is(err, auth.ErrNotFound) {
 				continue
 			}
@@ -185,7 +172,7 @@ func (s *Store) serviceCandidates(ctx context.Context, actor string, offset, lim
 				}
 			}
 		}
-		if len(engines) < 20 {
+		if len(engines) < candidateEngineBatch {
 			break
 		}
 		engineCursor = engines[len(engines)-1].ID

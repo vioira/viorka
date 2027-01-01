@@ -83,6 +83,7 @@ func (c *subscriptionRenderCache) put(key [32]byte, value subscription.Rendered)
 // transaction. Never attach this context to the Store or a background task.
 type exportReadCacheKey struct{}
 type exportReadCache struct {
+	candidates  map[string]*candidateEngine
 	meters      map[string]map[subscription.ServiceRef]dedicatedMeter
 	tx          *sql.Tx
 	owner       string

@@ -42,6 +42,7 @@ Panel 在创建引擎任务前检查当前握手的引擎范围。相同幂等�
 - **状态流转**：`queued` → `dispatched` → `accepted` → `running` → 终态（`succeeded` / `failed` / `rolled_back` / `cancelled`）。引擎任务收到有效的 `task.ack` 后，事务提交时通知任务订阅者。重复确认不重复通知，配置是否生效仍以执行结果为准。
 - **单节点串行执行**：同一节点任意时刻仅允许 1 个活跃任务在途；引擎任务优先于普通节点任务派发，任意在途 `agent.update` 会阻塞后续引擎派发。
 - **租约与回报校验**：节点任务租约 30 秒，引擎任务租约 45 秒；Agent 回报 `task.result` 必须精确匹配 `node_id`、`resource_id`、`task_id` 与 `attempt`，避免迟到消息回退状态。
+- **截止时间**：普通节点任务与引擎任务在同一写事务内校验回执和截止时刻。达到截止时刻后，即使后台清理尚未运行，匹配的 ACK 或执行结果也只触发过期处理，不能确认任务成功或更新引擎观测结果。已终结任务保留原结果。
 - **后台过期处理（`Store.Expire`，按最近任务截止或证书租约唤醒）**：
   - 超时普通任务标为 `failed`（`deadline_exceeded`），仅已派发且可能修改节点的引擎操作将状态置为 `unknown`；
   - 已派发但失联的 `agent.update` 在截止时间后 24 小时仍无结果时标为 `update_result_unknown`；

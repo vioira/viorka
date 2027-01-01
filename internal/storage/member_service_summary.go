@@ -15,6 +15,18 @@ import (
 
 type memberServiceCounts struct{ available, pending, waitingForMeter, attention int }
 
+func (c memberServiceCounts) apply(item *subscription.MemberSummary) {
+	if memberExportRestriction(item.Disabled, item.SubscriptionRevoked, item.SubscriptionQuota) != "" {
+		c.attention += c.available + c.waitingForMeter
+		c.available = 0
+	} else {
+		c.pending += c.waitingForMeter
+	}
+	item.ServiceAvailable, item.ServicePending, item.ServiceAttention = c.available, c.pending, c.attention
+	item.ServiceTotal = c.available + c.pending + c.attention
+	item.Category = classifyMemberCategory(item.Disabled, item.SubscriptionQuota, item.RelayQuota, item.RelayCount, item.HasSubscription, item.SubscriptionRevoked, c.pending, c.attention)
+}
+
 type memberRelayOwner struct{ owner, id string }
 
 // List cards need only the public service state. Read selected refs and their

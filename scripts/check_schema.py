@@ -31,7 +31,8 @@ for table in ('metrics_history', 'metrics_history_old'):
     assert {'cpu_avg','ram_used_avg','net_in_speed_max','last_sample_at','traffic_period_start','updated_at'} <= columns
     assert 'stats_json' not in columns
 
-    assert len(columns) == 32
+    assert {'ram_percent_sum','ram_percent_count','swap_percent_sum','swap_percent_count'} <= columns
+    assert len(columns) == 36
     assert not any(c.endswith("_sampled_at") or c in {"cpu_count","metric_semantics","quality_flags","filter_revision","traffic_filter_revision"} for c in columns)
 
 for table in ('tcp_probe_history', 'tcp_probe_history_old'):

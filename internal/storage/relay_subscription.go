@@ -103,7 +103,8 @@ func describeRelayService(view *subscription.ServiceView, r proxy.RelayRoute) {
 	}
 }
 
-func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, e subscriptionEngine, landingsOnly bool) ([]subscription.ServiceView, error) {
+func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, owner string, candidate *candidateEngine, landingsOnly bool) ([]subscription.ServiceView, error) {
+	e := candidate.subscriptionEngine
 	views := []subscription.ServiceView{}
 	if e.Name != "realm" {
 		connections, err := s.engineConnectionsTx(ctx, tx, owner, e.ID, true)
@@ -117,14 +118,7 @@ func (s *Store) subscriptionEngineCandidates(ctx context.Context, tx *sql.Tx, ow
 			}
 			views = append(views, view)
 		}
-		ids, err := memberResourceIDs(ctx, tx, `SELECT k.service_id FROM shared_user_services k JOIN engines e ON e.id=k.engine_id
-			LEFT JOIN engine_drafts d ON d.engine_id=e.id LEFT JOIN engine_targets t ON t.engine_id=e.id
-			WHERE k.engine_id=? AND (EXISTS(SELECT 1 FROM json_each(d.services_json) j WHERE json_extract(j.value,'$.id')=k.service_id)
-			OR EXISTS(SELECT 1 FROM json_each(t.public_snapshot,'$.services') j WHERE json_extract(j.value,'$.id')=k.service_id)) ORDER BY k.service_id`, e.ID)
-		if err != nil {
-			return nil, err
-		}
-		for _, id := range ids {
+		for _, id := range candidate.sharedIDs {
 			shared, err := s.sharedEndpointTx(ctx, tx, e, id)
 			if err != nil {
 				return nil, err

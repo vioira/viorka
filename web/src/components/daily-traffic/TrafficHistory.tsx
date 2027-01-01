@@ -268,7 +268,10 @@ export default function TrafficHistory(props: TrafficSource & { onAccessLost: ()
         if (signal.aborted) return;
         if (
           statusAccessLost(cause) ||
-          (scope === 'public' && cause instanceof ApiError && cause.status === 400)
+          (scope === 'public' &&
+            cause instanceof ApiError &&
+            cause.status === 400 &&
+            cause.code !== 'daily_traffic_range_too_large')
         ) {
           setResult(undefined);
           close();

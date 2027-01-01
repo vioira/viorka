@@ -54,3 +54,21 @@ it.each([
     readDailyTraffic('n', 'public', '7d', undefined, new AbortController().signal),
   ).rejects.toMatchObject({ kind: 'invalid-response' });
 });
+
+it.each(['console', 'public'] as const)('按区间数校验 %s 的日流量响应', async (scope) => {
+  const first = Date.parse(record.day_start);
+  const items = Array.from({ length: 1025 }, (_, index) => {
+    const start = first + index * 60_000;
+    return {
+      ...record,
+      day_start: new Date(start).toISOString(),
+      day_end: new Date(start + 60_000).toISOString(),
+      sampled_at: new Date(start + 60_000).toISOString(),
+    };
+  });
+  const read = () => readDailyTraffic('n', scope, '7d', undefined, new AbortController().signal);
+  respond({ calendar, items: items.slice(0, 1024) });
+  expect((await read()).items).toHaveLength(1024);
+  respond({ calendar, items });
+  await expect(read()).rejects.toMatchObject({ kind: 'invalid-response' });
+});

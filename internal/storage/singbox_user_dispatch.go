@@ -319,7 +319,7 @@ func (s *Store) pendingSingboxGrants(ctx context.Context, tx *sql.Tx, base singb
 	return changes, rows.Err()
 }
 
-func (s *Store) replySingboxUsers(ctx context.Context, tx *sql.Tx, node, kind string, reply v1.TaskReply) error {
+func (s *Store) replySingboxUsers(ctx context.Context, tx *sql.Tx, node, kind string, reply v1.TaskReply, fresh bool) error {
 	var engine, taskState, sealed, action, batchID, engineVersion string
 	var attempt, base, currentBase uint64
 	if _, err := tx.ExecContext(ctx, `UPDATE nodes SET state=state WHERE id=?`, node); err != nil {
@@ -342,6 +342,9 @@ func (s *Store) replySingboxUsers(ctx context.Context, tx *sql.Tx, node, kind st
 	}
 	if taskState != "dispatched" && taskState != "accepted" {
 		return auth.ErrConflict
+	}
+	if !fresh {
+		return s.expireLateReply(ctx, tx, node, reply.TaskID)
 	}
 	if kind == "task.ack" {
 		if reply.Engine != nil || reply.ErrorCode != "" {

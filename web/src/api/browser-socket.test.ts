@@ -256,3 +256,35 @@ it('sends a changed subscription before the first read and skips cancelled queue
   socket.frame({ type: 'response', id: 'r1', status: 200, data: { id: 'n1' } });
   await expect(read).resolves.toEqual({ id: 'n1' });
 });
+
+it('fences new requests before notifying subscribers about a terminal close', async () => {
+  const socket = Socket.all[0];
+  socket.ready();
+  const read = () => client.request('getNode', { id: 'n', query: {} }, { timeoutMs: 12000 });
+  const pending = expect(read()).rejects.toMatchObject({ kind: 'network' });
+  let during: Promise<unknown> | undefined;
+  client.subscribe((event) => {
+    if (event.event === 'closed')
+      during = expect(read()).rejects.toMatchObject({ kind: 'network' });
+  });
+  socket.close(1008);
+  expect(during).toBeDefined();
+  await Promise.all([pending, during, expect(read()).rejects.toMatchObject({ kind: 'network' })]);
+  expect(vi.getTimerCount()).toBe(0);
+  expect(socket.sent.filter((m) => m.type === 'request')).toHaveLength(1);
+  const abort = new AbortController();
+  abort.abort();
+  await expect(
+    client.request('getNode', { id: 'n', query: {} }, { signal: abort.signal, timeoutMs: 12000 }),
+  ).rejects.toBe(abort.signal.reason);
+  await vi.advanceTimersByTimeAsync(12000);
+  expect(Socket.all).toHaveLength(1);
+  client.start();
+  const next = Socket.all[1];
+  next.ready();
+  const request = read();
+  const message = next.sent.find((m) => m.type === 'request');
+  expect(message).toBeDefined();
+  next.frame({ type: 'response', id: message?.id, status: 200, data: { id: 'n' } });
+  await expect(request).resolves.toMatchObject({ id: 'n' });
+});

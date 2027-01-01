@@ -327,39 +327,39 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 		return err
 	}
 	defer tx.Rollback()
-	var admission bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM tasks WHERE id=? AND node_id=? AND task_type=?)`, v.TaskID, node, v1.EngineSingboxAdmissionOperation).Scan(&admission); err != nil {
+	// Classify the reply and take one deadline decision in the same write
+	// transaction. Only a matching, still in-flight attempt may be expired.
+	var admission, singboxJob, shared, recoveryJob, fresh bool
+	err = tx.QueryRowContext(ctx, `SELECT t.task_type=?,
+		EXISTS(SELECT 1 FROM singbox_user_jobs j WHERE j.task_id=t.id),
+		EXISTS(SELECT 1 FROM shared_user_jobs j WHERE j.task_id=t.id),
+		EXISTS(SELECT 1 FROM shared_recovery_jobs j WHERE j.task_id=t.id),
+		coalesce(t.deadline_at,'')>?
+		FROM tasks t WHERE t.id=? AND t.node_id=?`, v1.EngineSingboxAdmissionOperation, now(), v.TaskID, node).
+		Scan(&admission, &singboxJob, &shared, &recoveryJob, &fresh)
+	if errors.Is(err, sql.ErrNoRows) {
+		return auth.ErrNotFound
+	}
+	if err != nil {
 		return err
 	}
 	if admission {
-		return s.replySingboxAdmission(ctx, tx, node, kind, v)
+		return s.replySingboxAdmission(ctx, tx, node, kind, v, fresh)
 	}
 	if v.Engine != nil && v.Engine.SingboxAdmission != nil {
 		return auth.ErrInvalid
 	}
-	var singboxJob bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM singbox_user_jobs WHERE task_id=?)`, v.TaskID).Scan(&singboxJob); err != nil {
-		return err
-	}
 	if singboxJob {
-		return s.replySingboxUsers(ctx, tx, node, kind, v)
+		return s.replySingboxUsers(ctx, tx, node, kind, v, fresh)
 	}
 	if v.Engine != nil && v.Engine.SingboxUsers != nil {
 		return auth.ErrInvalid
 	}
-	var shared bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_user_jobs WHERE task_id=?)`, v.TaskID).Scan(&shared); err != nil {
-		return err
-	}
 	if shared {
-		return s.replySharedUser(ctx, tx, node, kind, v)
-	}
-	var recoveryJob bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM shared_recovery_jobs WHERE task_id=?)`, v.TaskID).Scan(&recoveryJob); err != nil {
-		return err
+		return s.replySharedUser(ctx, tx, node, kind, v, fresh)
 	}
 	if recoveryJob {
-		return s.replySharedRecovery(ctx, tx, node, kind, v)
+		return s.replySharedRecovery(ctx, tx, node, kind, v, fresh)
 	}
 	if v.Engine != nil && (v.Engine.UserState != nil || v.Engine.UserPage != nil) {
 		return auth.ErrInvalid
@@ -382,6 +382,9 @@ func (s *Store) ReplyEngine(ctx context.Context, node, kind string, v v1.TaskRep
 	}
 	if state != "dispatched" && state != "accepted" {
 		return auth.ErrConflict
+	}
+	if !fresh {
+		return s.expireLateReply(ctx, tx, node, v.TaskID)
 	}
 	if kind == "task.ack" {
 		if v.Engine != nil || v.ErrorCode != "" {

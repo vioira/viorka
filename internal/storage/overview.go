@@ -19,6 +19,7 @@ import (
 	"github.com/vioira/viorka/internal/inventory"
 	"github.com/vioira/viorka/internal/proxy"
 	"github.com/vioira/viorka/internal/scheduler"
+	"github.com/vioira/viorka/internal/subscription"
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
@@ -510,135 +511,176 @@ func (s *Store) overviewRecentAudit(ctx context.Context, out *inventory.Overview
 	return nil
 }
 
+// Scan members by primary key and close the cursor before reading their
+// service summaries on the same repeatable-read snapshot.
+func overviewMemberBatch(ctx context.Context, tx *sql.Tx, nowTime time.Time, after string, limit int) ([]subscription.MemberSummary, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT u.id, u.username, u.disabled,
+ coalesce(s.id,''), s.token_hash IS NULL,
+ coalesce(sq.limit_bytes,0), coalesce(sq.used_bytes,0), coalesce(sq.reset_day,1), coalesce(sq.expires_at,''), coalesce(sq.period_start,''),
+ coalesce(rq.limit_bytes,0), coalesce(rq.used_bytes,0), coalesce(rq.reset_day,1), coalesce(rq.expires_at,''), coalesce(rq.period_start,''),
+ (SELECT count(*) FROM relay_routes r WHERE r.deleted=0 AND r.quota_user_id=u.id)
+ FROM users u
+ LEFT JOIN subscriptions s ON s.user_id=u.id
+ LEFT JOIN user_quotas sq ON sq.user_id=u.id AND sq.kind='subscription'
+ LEFT JOIN user_quotas rq ON rq.user_id=u.id AND rq.kind='relay'
+ WHERE u.role='member' AND u.deleted_at='' AND u.id>? ORDER BY u.id LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var batch []subscription.MemberSummary
+	for rows.Next() {
+		var item subscription.MemberSummary
+		subQ, relayQ := &item.SubscriptionQuota, &item.RelayQuota
+		var subStart, relayStart string
+		if err := rows.Scan(&item.ID, &item.Username, &item.Disabled, &item.SubscriptionID, &item.SubscriptionRevoked,
+			&subQ.LimitBytes, &subQ.UsedBytes, &subQ.ResetDay, &subQ.ExpiresAt, &subStart,
+			&relayQ.LimitBytes, &relayQ.UsedBytes, &relayQ.ResetDay, &relayQ.ExpiresAt, &relayStart,
+			&item.RelayCount); err != nil {
+			return nil, err
+		}
+		applyMemberQuotaPeriod(subQ, subStart, nowTime)
+		applyMemberQuotaPeriod(relayQ, relayStart, nowTime)
+		item.HasSubscription = item.SubscriptionID != ""
+		item.SubscriptionRevoked = item.HasSubscription && item.SubscriptionRevoked
+		batch = append(batch, item)
+	}
+	return batch, rows.Err()
+}
+
 func (s *Store) overviewMembers(ctx context.Context, nowTime time.Time, out *inventory.Overview) error {
 	summary := &inventory.OverviewMemberSummary{
 		Clients:    []inventory.OverviewClientFormatCount{},
 		TopMembers: []inventory.OverviewMemberQuotaItem{},
 	}
-	rows, err := s.reader().QueryContext(ctx, `SELECT u.id, u.username, u.disabled,
- coalesce(s.id,''), coalesce(s.token_hash,''),
- coalesce(sq.limit_bytes,0), coalesce(sq.used_bytes,0), coalesce(sq.reset_day,1), coalesce(sq.expires_at,''), coalesce(sq.period_start,''),
- coalesce(rq.limit_bytes,0), coalesce(rq.used_bytes,0), coalesce(rq.reset_day,1), coalesce(rq.expires_at,''), coalesce(rq.period_start,''),
- (SELECT count(*) FROM relay_routes r WHERE r.deleted=0 AND r.quota_user_id=u.id),
- (SELECT count(*) FROM shared_user_grants g WHERE g.user_id=u.id AND g.linked=1 AND (g.last_error!='' OR g.restore_pending=1 OR g.observed_version<g.version))
- FROM users u
- LEFT JOIN subscriptions s ON s.user_id=u.id
- LEFT JOIN user_quotas sq ON sq.user_id=u.id AND sq.kind='subscription'
- LEFT JOIN user_quotas rq ON rq.user_id=u.id AND rq.kind='relay'
- WHERE u.role='member' AND u.deleted_at='' ORDER BY u.id`)
+	tx, err := s.reader().BeginTx(ctx, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
 	if err != nil {
 		return err
 	}
+	defer tx.Rollback()
 	type candidate struct {
 		item  inventory.OverviewMemberQuotaItem
 		ratio float64
 	}
 	var candidates []candidate
-	for rows.Next() {
-		var id, username, subID, tokenHash string
-		var disabled bool
-		var subQ, relayQ auth.MemberQuota
-		var subStart, relayStart string
-		var relayCount, pendingCount int
-		if err = rows.Scan(&id, &username, &disabled,
-			&subID, &tokenHash,
-			&subQ.LimitBytes, &subQ.UsedBytes, &subQ.ResetDay, &subQ.ExpiresAt, &subStart,
-			&relayQ.LimitBytes, &relayQ.UsedBytes, &relayQ.ResetDay, &relayQ.ExpiresAt, &relayStart,
-			&relayCount, &pendingCount); err != nil {
-			rows.Close()
+	const limit = 100
+	var after string
+	relayStatuses := make(map[memberRelayOwner]string)
+	for {
+		batch, err := overviewMemberBatch(ctx, tx, nowTime, after, limit)
+		if err != nil {
 			return err
 		}
-		applyMemberQuotaPeriod(&subQ, subStart, nowTime)
-		applyMemberQuotaPeriod(&relayQ, relayStart, nowTime)
-		summary.Total++
-		summary.TotalUsed += subQ.UsedBytes + relayQ.UsedBytes
-
-		hasSub := subID != ""
-		revoked := hasSub && tokenHash == ""
-		cat := classifyMemberCategory(disabled, subQ, relayQ, relayCount, hasSub, revoked, pendingCount, 0)
-		switch cat {
-		case "healthy":
-			summary.Healthy++
-		case "quota":
-			summary.Quota++
-		case "attention":
-			summary.Attention++
-		default:
-			summary.Inactive++
-		}
-
-		// Pick the highest-pressure quota bucket for this active member
-		if !disabled {
-			primary := subQ
-			kind := "subscription"
-			if relayCount > 0 && quotaPressure(relayQ) > quotaPressure(subQ) {
-				primary = relayQ
-				kind = "relay"
-			}
-			ratio := quotaPressure(primary)
-			if primary.UsedBytes > 0 || primary.LimitBytes > 0 || primary.Status != "active" {
-				candidates = append(candidates, candidate{
-					item: inventory.OverviewMemberQuotaItem{
-						ID:         id,
-						Username:   username,
-						UsedBytes:  primary.UsedBytes,
-						LimitBytes: primary.LimitBytes,
-						Status:     primary.Status,
-						Kind:       kind,
-					},
-					ratio: ratio,
-				})
-			}
-			if primary.Status == "exhausted" {
-				out.AddAttention(inventory.OverviewAttention{
-					Title:    "成员 " + username + " 流量已耗尽",
-					Detail:   "当前计费周期已达限额，服务已自动限制",
-					Tone:     "danger",
-					Category: "member",
-					Route:    "/subscriptions",
-				})
-			} else if primary.Status == "expired" {
-				out.AddAttention(inventory.OverviewAttention{
-					Title:    "成员 " + username + " 配额已过期",
-					Detail:   "成员有效期已截止，请确认是否续期",
-					Tone:     "danger",
-					Category: "member",
-					Route:    "/subscriptions",
-				})
-			} else if primary.LimitBytes > 0 && ratio >= 0.9 {
-				out.AddAttention(inventory.OverviewAttention{
-					Title:    fmt.Sprintf("成员 %s 配额使用率 %.0f%%", username, math.Min(ratio*100, 100)),
-					Detail:   "已接近周期限额阈值，建议关注或扩容",
-					Tone:     "warning",
-					Category: "member",
-					Route:    "/subscriptions",
-				})
+		subIDs := make([]string, 0, len(batch))
+		for i := range batch {
+			item := &batch[i]
+			// Inactive and quota states take precedence over service status.
+			(memberServiceCounts{}).apply(item)
+			if item.Category == "healthy" {
+				subIDs = append(subIDs, item.SubscriptionID)
 			}
 		}
+		counts, err := s.memberServiceSummaryTx(ctx, tx, subIDs, nowTime, relayStatuses)
+		if err != nil {
+			return err
+		}
+		for i := range batch {
+			item := &batch[i]
+			if item.Category == "healthy" {
+				counts[item.SubscriptionID].apply(item)
+			}
+			id, username, disabled := item.ID, item.Username, item.Disabled
+			subQ, relayQ, relayCount := item.SubscriptionQuota, item.RelayQuota, item.RelayCount
+			summary.Total++
+			summary.TotalUsed += subQ.UsedBytes + relayQ.UsedBytes
+
+			switch item.Category {
+			case "healthy":
+				summary.Healthy++
+			case "quota":
+				summary.Quota++
+			case "attention":
+				summary.Attention++
+			default:
+				summary.Inactive++
+			}
+
+			// Pick the highest-pressure quota bucket for this active member
+			if !disabled {
+				primary := subQ
+				kind := "subscription"
+				if relayCount > 0 && quotaPressure(relayQ) > quotaPressure(subQ) {
+					primary = relayQ
+					kind = "relay"
+				}
+				ratio := quotaPressure(primary)
+				if primary.UsedBytes > 0 || primary.LimitBytes > 0 || primary.Status != "active" {
+					candidates = append(candidates, candidate{
+						item: inventory.OverviewMemberQuotaItem{
+							ID:         id,
+							Username:   username,
+							UsedBytes:  primary.UsedBytes,
+							LimitBytes: primary.LimitBytes,
+							Status:     primary.Status,
+							Kind:       kind,
+						},
+						ratio: ratio,
+					})
+				}
+				if primary.Status == "exhausted" {
+					out.AddAttention(inventory.OverviewAttention{
+						Title:    "成员 " + username + " 流量已耗尽",
+						Detail:   "当前计费周期已达限额，服务已自动限制",
+						Tone:     "danger",
+						Category: "member",
+						Route:    "/subscriptions",
+					})
+				} else if primary.Status == "expired" {
+					out.AddAttention(inventory.OverviewAttention{
+						Title:    "成员 " + username + " 配额已过期",
+						Detail:   "成员有效期已截止，请确认是否续期",
+						Tone:     "danger",
+						Category: "member",
+						Route:    "/subscriptions",
+					})
+				} else if primary.LimitBytes > 0 && ratio >= 0.9 {
+					out.AddAttention(inventory.OverviewAttention{
+						Title:    fmt.Sprintf("成员 %s 配额使用率 %.0f%%", username, math.Min(ratio*100, 100)),
+						Detail:   "已接近周期限额阈值，建议关注或扩容",
+						Tone:     "warning",
+						Category: "member",
+						Route:    "/subscriptions",
+					})
+				}
+			}
+		}
+		// Keep only the best five across batches.
+		slices.SortFunc(candidates, func(a, b candidate) int {
+			if a.ratio != b.ratio {
+				if a.ratio > b.ratio {
+					return -1
+				}
+				return 1
+			}
+			if a.item.UsedBytes != b.item.UsedBytes {
+				if a.item.UsedBytes > b.item.UsedBytes {
+					return -1
+				}
+				return 1
+			}
+			return strings.Compare(a.item.Username, b.item.Username)
+		})
+		if len(candidates) > 5 {
+			candidates = candidates[:5]
+		}
+
+		if len(batch) < limit {
+			break
+		}
+		after = batch[len(batch)-1].ID
 	}
-	err = rows.Err()
-	rows.Close()
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		return err
-	}
-
-	slices.SortFunc(candidates, func(a, b candidate) int {
-		if a.ratio != b.ratio {
-			if a.ratio > b.ratio {
-				return -1
-			}
-			return 1
-		}
-		if a.item.UsedBytes != b.item.UsedBytes {
-			if a.item.UsedBytes > b.item.UsedBytes {
-				return -1
-			}
-			return 1
-		}
-		return strings.Compare(a.item.Username, b.item.Username)
-	})
-	if len(candidates) > 5 {
-		candidates = candidates[:5]
 	}
 	for _, c := range candidates {
 		summary.TopMembers = append(summary.TopMembers, c.item)
@@ -746,11 +788,7 @@ func (s *Store) OverviewTraffic(ctx context.Context, days int, loc *time.Locatio
 		dates[date] = i
 		buckets[i].nodes = map[string]bool{}
 	}
-	latest := latestDailyTraffic
-	if !s.postgres {
-		latest = latestSQLiteOverviewTraffic
-	}
-	rows, err := snapshot.QueryContext(ctx, `SELECT d.node_id,n.name,n.geo_country_code,n.state,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.quality FROM node_daily_traffic d JOIN nodes n ON n.id=d.node_id WHERE n.state IN ('online','offline') AND d.day_start>=? AND d.day_start<=? AND `+latest+` ORDER BY d.day_start,d.node_id`, start.UnixMilli(), now.UnixMilli())
+	rows, err := snapshot.QueryContext(ctx, `SELECT d.node_id,n.name,n.geo_country_code,n.state,d.day_start,d.day_end,d.rx_bytes,d.tx_bytes,d.sampled_at,d.quality FROM node_daily_traffic d JOIN nodes n ON n.id=d.node_id WHERE n.state IN ('online','offline') AND d.day_start>=? AND d.day_start<=? AND `+latestDailyTraffic+` ORDER BY d.day_start,d.node_id`, start.UnixMilli(), now.UnixMilli())
 	if err != nil {
 		return out, err
 	}

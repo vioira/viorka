@@ -678,6 +678,8 @@ func problem(w http.ResponseWriter, err error) {
 		fail(w, 401, "unauthorized", "凭证无效或会话已过期，请重新登录或检查节点身份")
 	case errors.Is(err, inventory.ErrInvalidNodeDomain):
 		fail(w, 400, "invalid_domain", "请输入有效域名，例如 node.example.com，或留空以使用公网 IP。")
+	case errors.Is(err, monitoring.ErrDailyTrafficRange):
+		fail(w, 400, "daily_traffic_range_too_large", "日流量记录超过 1024 段，请缩短查询时间范围")
 	case errors.Is(err, auth.ErrInvalid):
 		fail(w, 400, "invalid_request", "参数无效，请检查字段和取值")
 	case errors.Is(err, auth.ErrAccountOwnsSubscriptions):
