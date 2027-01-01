@@ -371,6 +371,11 @@ func (entry telemetryLiveEntry) project(now time.Time, cursor Cursor, realtime, 
 	out.TelemetrySnapshot = out.TelemetrySnapshot.freshness(now, entry.settings, realtime)
 	applied := entry.settings
 	out.Settings = &applied
+	// A settings acknowledgement can arrive before the next fast sample.
+	// Never label cached counters with a different cycle or interface set.
+	if out.Fast != nil && out.Fast.Traffic != nil && !sameTrafficBasis(entry.overviewFast.trafficSettings, applied.TrafficSettings()) {
+		out.Fast.Traffic = nil
+	}
 	out.Generation = entry.generation
 	out.Sequence = entry.sequence
 	out.Reset = summary || cursor.Generation != entry.generation || cursor.Sequence == 0 || cursor.Sequence > entry.sequence || cursor.Sequence < entry.discardedThrough || (len(entry.points) > 0 && cursor.Sequence < entry.points[0].Sequence-1)

@@ -2,9 +2,13 @@ import { CircleAlert, Hash, Network, Settings2, SlidersHorizontal } from 'lucide
 import { useState } from 'react';
 import { useSearchParams } from 'react-router';
 import type { MonitoringSnapshot } from '@/api/monitoring';
-import { nodeTime } from '@/api/nodes';
-import type { TelemetryInterface } from '@/api/telemetry';
-import { type TelemetrySnapshot, telemetryStale } from '@/api/telemetry';
+import {
+  currentTraffic,
+  type TelemetryInterface,
+  type TelemetrySnapshot,
+  telemetryStale,
+  trafficPeriodEnd,
+} from '@/api/telemetry';
 import { billableTraffic, defaultTrafficSettings } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
@@ -18,6 +22,7 @@ import {
   quotaMeterAmount,
 } from '@/utils/byte-units';
 import { trafficQualityText } from '@/utils/traffic-quality';
+import { trafficTime } from '@/utils/traffic-settings';
 import DailyTrafficSummary from './DailyTrafficSummary';
 
 function deviceColumns<T extends Record<string, unknown>>(
@@ -48,6 +53,7 @@ export default function TelemetryMonitoring({
   function openSettings(target: string) {
     const next = new URLSearchParams(params);
     next.set('tab', 'settings');
+    next.set('section', 'traffic');
     setParams(next);
     requestAnimationFrame(() =>
       document.getElementById(target)?.scrollIntoView({ block: 'start' }),
@@ -56,7 +62,7 @@ export default function TelemetryMonitoring({
   const control = snapshot.telemetry_control;
   const staleFast = telemetryStale(telemetry, 'fast', now, control);
   const fast = staleFast ? undefined : telemetry.fast;
-  const traffic = fast?.errors.includes('traffic_unavailable') ? undefined : fast?.traffic;
+  const traffic = currentTraffic(fast, now);
   const billing = telemetry.settings?.traffic ?? defaultTrafficSettings;
   const used = telemetry.settings
     ? billableTraffic(traffic?.rx_bytes, traffic?.tx_bytes, billing.billing_mode)
@@ -81,15 +87,20 @@ export default function TelemetryMonitoring({
       : []),
   ];
   const trafficQuality = traffic?.quality.filter((q) => q !== 'partial') ?? [];
-  const qualityColor = trafficQuality.some((q) => ['counter_reset', 'persist_failed'].includes(q))
-    ? 'var(--danger)'
+  const qualityStyle = trafficQuality.some((q) => ['counter_reset', 'persist_failed'].includes(q))
+    ? 'bg-(--danger-muted) text-(--status-negative-text)'
     : trafficQuality.length
-      ? 'var(--warning)'
-      : 'var(--text-secondary)';
+      ? 'bg-(--warning-muted) text-(--status-warning-text)'
+      : 'bg-surface-muted text-text-secondary';
+  const end = trafficPeriodEnd(traffic);
+  const lastEnd = trafficPeriodEnd(fast?.traffic);
+  const awaitingPeriod = lastEnd && now >= Date.parse(lastEnd);
   const remainingDays =
-    traffic?.period_end && now > 0
-      ? Math.ceil((Date.parse(traffic.period_end) - now) / 86400000)
+    telemetry.settings && end && now > 0
+      ? Math.ceil((Date.parse(end) - now) / 86400000)
       : undefined;
+  const boundary = (value?: string) =>
+    value && telemetry.settings ? trafficTime(value, billing.timezone) : '未知';
   const counter = (value: string) =>
     exact ? `${BigInt(value).toLocaleString()} B` : formatBytes(value);
   return (
@@ -110,18 +121,16 @@ export default function TelemetryMonitoring({
             </span>
             <Dialog>
               <DialogTrigger asChild>
-                <Button variant="ghost" style={{ color: qualityColor }}>
+                <Button variant="ghost">
                   <span
-                    className="inline-flex items-center gap-1 rounded border px-2 py-1 text-(length:--text-xs)"
-                    style={{
-                      borderColor: qualityColor,
-                      background: trafficQuality.length
-                        ? 'var(--warning-muted)'
-                        : 'var(--surface-muted)',
-                    }}
+                    className={`inline-flex items-center gap-1 rounded border border-current px-2 py-1 text-(length:--text-xs) ${qualityStyle}`}
                   >
                     <CircleAlert size={14} aria-hidden="true" />
-                    {traffic ? quality(trafficQuality) : '数据未知'}
+                    {!traffic
+                      ? '数据未知'
+                      : trafficQuality.length > 1
+                        ? `${trafficQuality.length} 项采集异常`
+                        : quality(trafficQuality)}
                   </span>
                 </Button>
               </DialogTrigger>
@@ -130,7 +139,9 @@ export default function TelemetryMonitoring({
                 description={traffic ? quality(trafficQuality) : '等待有效快速采样'}
               >
                 <p className="text-text-secondary">
-                  累计值来自配置网卡的有效采样。采集间隔、计数器重置或过滤规则变化会影响统计完整性。
+                  {trafficQuality.includes('boundary_estimated')
+                    ? '重置时刻前后的流量无法准确拆分。请核对服务商账单，必要时校准本周期流量。'
+                    : '累计值来自配置网卡的有效采样。采集间隔、计数器重置或过滤规则变化会影响统计完整性。'}
                 </p>
               </DialogContent>
             </Dialog>
@@ -172,12 +183,13 @@ export default function TelemetryMonitoring({
           </div>
         )}
         <div className="flex flex-wrap gap-x-6 gap-y-2 rounded-(--radius-control) border border-border bg-surface-muted p-3 text-(length:--text-xs) text-text-secondary tabular-nums">
-          <span>周期起点：{traffic ? nodeTime(traffic.month_start) : '未知'}</span>
-          <span>下次重置：{traffic?.period_end ? nodeTime(traffic.period_end) : '未知'}</span>
-          {remainingDays !== undefined && (
-            <span>{remainingDays > 0 ? `剩余 ${remainingDays} 天` : '等待新周期采样'}</span>
-          )}
-          <span>账期时区：{telemetry.settings ? billing.timezone : '未知'}</span>
+          <span>周期起点：{boundary(traffic?.month_start)}</span>
+          <span>下次重置：{boundary(end)}</span>
+          {remainingDays !== undefined && <span>剩余 {remainingDays} 天</span>}
+          {awaitingPeriod && <span>等待新周期采样</span>}
+          <span className="wrap-anywhere">
+            账期时区：{telemetry.settings ? billing.timezone : '未知'}
+          </span>
         </div>
       </section>
       <section className="v-card space-y-4" aria-label="网卡流量">

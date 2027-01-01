@@ -202,8 +202,9 @@ export default function TrafficSettingsFields({
             </div>
 
             <div className="wrap-anywhere border-t-[1px] border-border pt-3 text-(length:--text-xs) text-text-secondary tabular-nums">
-              生效规则：每月 {values.day || '--'} 日 {values.time || '--:--'}（
-              {values.timezone.trim() || '未填时区'}）重置周期流量统计。
+              每月 {values.day || '--'} 日 {values.time || '--:--'}（
+              {values.timezone.trim() || '未填时区'}
+              ）重置周期流量。更改账期后，仅计入能确认属于本期的流量。
             </div>
           </div>
         </section>

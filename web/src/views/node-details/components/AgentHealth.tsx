@@ -13,11 +13,13 @@ import {
 } from '@/api/engines';
 import { type NodeRecord, nodeTime } from '@/api/nodes';
 import { telemetryReceivedAt, telemetryStale } from '@/api/telemetry';
+import { defaultTrafficSettings } from '@/api/traffic';
 import { Badge, type BadgeTone } from '@/components/arc/badge/badge';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { NodeClockSkew } from '@/components/node-clock-skew';
 import { RefreshButton } from '@/components/refresh-button';
 import { formatBytes } from '@/utils/byte-units';
+import { trafficTime } from '@/utils/traffic-settings';
 import { useEngineSummaries } from '../use-overview-data';
 import MeterHealth from './MeterHealth';
 
@@ -184,6 +186,7 @@ function Diagnostics({
   const exceeded = d.estimated_report_bytes > d.report_budget_bytes;
   const telemetry = node.monitoring?.telemetry;
   const traffic = telemetry?.fast?.traffic;
+  const zone = telemetry?.settings?.traffic?.timezone ?? defaultTrafficSettings.timezone;
   const stale =
     telemetry && telemetryStale(telemetry, 'fast', now, node.monitoring?.telemetry_control);
   return (
@@ -269,7 +272,7 @@ function Diagnostics({
               '尚无记录'
             ),
           ],
-          ['账期开始', traffic ? nodeTime(traffic.month_start) : '未知'],
+          ['账期开始', traffic ? `${trafficTime(traffic.month_start, zone)}（${zone}）` : '未知'],
           ['累计上传', formatBytes(traffic?.tx_bytes)],
           ['累计下载', formatBytes(traffic?.rx_bytes)],
         ]}

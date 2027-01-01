@@ -4,7 +4,7 @@ import { Link, useOutletContext } from 'react-router';
 import type { Session } from '@/api/auth';
 import { getTask, parseTask, type TaskRecord } from '@/api/tasks';
 import type { TelemetryFast } from '@/api/telemetry';
-import { calibrateTraffic, gbToBytes } from '@/api/traffic';
+import { calibrateTraffic, defaultTrafficSettings, gbToBytes } from '@/api/traffic';
 import { Button } from '@/components/arc/button/button';
 import { Dialog, DialogContent, DialogTrigger } from '@/components/arc/dialog/dialog';
 import { Input } from '@/components/arc/input/input';
@@ -12,6 +12,7 @@ import { useToastStack } from '@/components/arc/toast-stack/toast-stack';
 import { RefreshButton } from '@/components/refresh-button';
 import { useServerEvent } from '@/hooks/realtime';
 import { bytesToGbInput, formatBytes } from '@/utils/byte-units';
+import { trafficTime } from '@/utils/traffic-settings';
 import { calibrationReceipt, taskFinished, taskNote } from '@/views/tasks/task-display';
 import { CalibrationResult } from './CalibrationResult';
 import {
@@ -23,17 +24,22 @@ import {
 export default function TrafficCalibration({
   id,
   traffic,
+  timeZone = defaultTrafficSettings.timezone,
   enabled,
 }: {
   id: string;
   traffic?: TelemetryFast['traffic'];
+  timeZone?: string;
   enabled: boolean;
 }) {
   const formId = useId();
   const session = useOutletContext<Session>();
   const { toast } = useToastStack();
-  const [rx, setRX] = useState('');
-  const [tx, setTX] = useState('');
+  const period = traffic?.month_start;
+  const [draft, setDraft] = useState({ period, rx: '', tx: '' });
+  // A dialog can stay open across a reset. Never submit the previous targets
+  // against a new period, or discard them during a temporary sampling gap.
+  const { rx, tx } = period && draft.period !== period ? { rx: '', tx: '' } : draft;
   const [busy, setBusy] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
   const [task, setTask] = useState<TaskRecord>();
@@ -241,10 +247,10 @@ export default function TrafficCalibration({
           >
             {(
               [
-                ['接收（RX / 下行）', traffic?.rx_bytes, rx, setRX],
-                ['发送（TX / 上行）', traffic?.tx_bytes, tx, setTX],
+                ['接收（RX / 下行）', traffic?.rx_bytes, rx, 'rx'],
+                ['发送（TX / 上行）', traffic?.tx_bytes, tx, 'tx'],
               ] as const
-            ).map(([label, bytes, value, setValue], index) => {
+            ).map(([label, bytes, value, field], index) => {
               const target = targets[index];
               const delta =
                 bytes !== undefined && target !== undefined ? target - BigInt(bytes) : undefined;
@@ -260,7 +266,7 @@ export default function TrafficCalibration({
                     label={`${label}目标累计值（GB）`}
                     inputMode="decimal"
                     value={value}
-                    onChange={(e) => setValue(e.target.value)}
+                    onChange={(e) => setDraft({ period, rx, tx, [field]: e.target.value })}
                     placeholder="填写目标累计值"
                     description="1 GB = 1024 MB"
                   />
@@ -275,9 +281,9 @@ export default function TrafficCalibration({
             })}
           </fieldset>
           <div className="flex flex-wrap items-center justify-between gap-4 border-t border-border pt-4">
-            <p className="text-(length:--text-xs) text-text-secondary">
+            <p className="wrap-anywhere text-(length:--text-xs) text-text-secondary tabular-nums">
               {traffic
-                ? `当前周期始于 ${new Date(traffic.month_start).toLocaleString('zh-CN')}`
+                ? `当前周期始于 ${trafficTime(traffic.month_start, timeZone)}（${timeZone}）`
                 : '周期未知'}
             </p>
             <div className="flex flex-wrap gap-2">
@@ -287,8 +293,11 @@ export default function TrafficCalibration({
                 disabled={!enabled || !available || busy || active}
                 onClick={() => {
                   if (traffic?.rx_bytes !== undefined && traffic.tx_bytes !== undefined) {
-                    setRX(bytesToGbInput(traffic.rx_bytes));
-                    setTX(bytesToGbInput(traffic.tx_bytes));
+                    setDraft({
+                      period,
+                      rx: bytesToGbInput(traffic.rx_bytes),
+                      tx: bytesToGbInput(traffic.tx_bytes),
+                    });
                   }
                 }}
               >
@@ -328,7 +337,7 @@ export default function TrafficCalibration({
                       )[task.state] ?? task.state)}
                 </p>
                 {(task.state === 'failed' || calibrationReceipt(task)) && (
-                  <CalibrationResult task={task} />
+                  <CalibrationResult task={task} timeZone={timeZone} />
                 )}
                 <p className="wrap-anywhere text-text-secondary">任务 {task.id}</p>
               </div>

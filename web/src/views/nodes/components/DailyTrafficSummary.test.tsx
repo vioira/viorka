@@ -2,6 +2,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MemoryRouter } from 'react-router';
 import { expect, it } from 'vitest';
 import type { DailyTraffic, TelemetrySnapshot } from '@/api/telemetry';
+import { defaultTrafficSettings } from '@/api/traffic';
 import { ToastStackProvider } from '@/components/arc/toast-stack/toast-stack';
 import { nodeDailyTraffic } from '@/components/node-inventory';
 import type { ListedNode } from '@/hooks/use-nodes';
@@ -97,6 +98,72 @@ it('recognizes unlimited traffic with a default or explicitly zero quota, even b
   const node = { metrics: { quota_bytes: '0' } } as ListedNode;
   expect(nodeDailyTraffic(node, now)).toMatchObject({ trafficUnlimited: true, traffic: null });
   expect(nodeDailyTraffic({} as ListedNode, now).trafficUnlimited).toBe(false);
+});
+
+function renderPeriod(zone: string, current: string, sampled = current) {
+  const filter = 'a'.repeat(64);
+  return renderToStaticMarkup(
+    <ToastStackProvider>
+      <MemoryRouter>
+        <TelemetryMonitoring
+          now={Date.parse(current)}
+          snapshot={{ received_at: sampled, stale: false, history: [] }}
+          telemetry={{
+            ...telemetry,
+            settings: {
+              revision: 2,
+              connection_mode: 'auto_http_wss',
+              collection_seconds: 30,
+              http_report_seconds: 60,
+              wss_report_seconds: 2,
+              traffic: { ...defaultTrafficSettings, timezone: zone, reset_day: 30 },
+            },
+            daily_traffic: null,
+            fast_received_at: sampled,
+            fast: {
+              sampled_at: sampled,
+              sequence: '1',
+              errors: [],
+              elapsed_seconds: 1,
+              interfaces: [],
+              filter_revision: filter,
+              traffic: {
+                month_start: '2026-12-29T16:00:00Z',
+                period_end: '2027-01-29T16:00:00Z',
+                rx_bytes: '1048576',
+                tx_bytes: '2097152',
+                filter_revision: filter,
+                quality: ['boundary_estimated'],
+              },
+            },
+          }}
+        />
+      </MemoryRouter>
+    </ToastStackProvider>,
+  );
+}
+
+it('shows the reported ledger boundaries in the billing zone independently of browser time', () => {
+  const current = '2027-01-01T06:00:00Z';
+  const shanghai = renderPeriod('Asia/Shanghai', current);
+  expect(shanghai).toContain('周期起点：2026/12/30 00:00:00');
+  expect(shanghai).toContain('下次重置：2027/1/30 00:00:00');
+  expect(shanghai).toContain('账期时区：Asia/Shanghai');
+  expect(shanghai).toContain('剩余 29 天');
+  expect(shanghai).toContain('已用 3 MB');
+  expect(shanghai).toContain('周期边界存在未计入流量');
+  // Older Agents can still report a transition period. Never rewrite its instants.
+  const utc = renderPeriod('UTC', current);
+  expect(utc).toContain('周期起点：2026/12/29 16:00:00');
+  expect(utc).toContain('下次重置：2027/1/29 16:00:00');
+});
+
+it('stops treating a fresh sample as current at the exact reset instant', () => {
+  const html = renderPeriod('Asia/Shanghai', '2027-01-29T16:00:00Z', '2027-01-29T15:59:59Z');
+  expect(html).toContain('等待新周期采样');
+  expect(html).toContain('周期起点：未知');
+  expect(html).not.toContain('已用 3 MB');
+  expect(html).not.toContain('已用 0 B');
 });
 
 it.each([

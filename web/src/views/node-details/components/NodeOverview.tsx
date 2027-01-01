@@ -205,6 +205,7 @@ export default function NodeOverview({
 
       <OverviewResources
         node={node}
+        now={now}
         loading={pending}
         fastSummary={fastSummary}
         fullSummary={fullSummary}

@@ -3,6 +3,7 @@ import { telemetryCharts } from '@/views/nodes/components/telemetry-chart';
 import { isMonitoringSnapshot, isStale } from './monitoring';
 import { type LiveSnapshot, mergeMetricFrame, parseMetricFrame } from './realtime';
 import {
+  currentTraffic,
   decimalPercent,
   filesystemUsagePercent,
   isTelemetryControl,
@@ -10,10 +11,33 @@ import {
   type TelemetrySnapshot,
   telemetryReceivedAt,
   telemetryStale,
+  trafficPeriodEnd,
 } from './telemetry';
 
 const at = '2026-01-01T00:00:00Z';
 const time = Date.parse(at);
+it('only uses counters inside the reported half-open period and accepts legacy snapshots', () => {
+  const sample = telemetry();
+  const fast = sample.fast;
+  if (!fast?.traffic) throw new Error('missing test traffic');
+  const traffic = fast.traffic;
+  for (const end of [undefined, '0001-01-01T00:00:00Z']) {
+    traffic.period_end = end;
+    expect(isTelemetrySnapshot(sample)).toBe(true);
+    expect(trafficPeriodEnd(traffic)).toBeUndefined();
+    expect(currentTraffic(fast, time)).toBe(traffic);
+  }
+  traffic.period_end = '2026-01-29T16:00:00Z';
+  const end = Date.parse(traffic.period_end);
+  expect(currentTraffic(fast, time - 1)).toBeUndefined();
+  expect(currentTraffic(fast, time)).toBe(traffic);
+  expect(currentTraffic(fast, end - 1)).toBe(traffic);
+  expect(currentTraffic(fast, end)).toBeUndefined();
+  expect(currentTraffic({ ...fast, errors: ['traffic_unavailable'] }, time)).toBeUndefined();
+  traffic.period_end = 'invalid';
+  expect(isTelemetrySnapshot(sample)).toBe(false);
+});
+
 it('keeps receipt time separate from sample time and validates signed clock offsets', () => {
   const sample = telemetry();
   const received = '2026-01-01T00:00:11Z';

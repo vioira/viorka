@@ -14,6 +14,7 @@ import type { MetricSummary } from '@/api/metric-summary';
 import type { NodeRecord } from '@/api/nodes';
 import {
   type CgroupBudget,
+  currentTraffic,
   decimalPercent,
   filesystemUsagePercent,
   type TelemetrySnapshot,
@@ -29,6 +30,7 @@ import DailyTrafficDialog from '@/components/daily-traffic';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { UsageBar, UsagePercent } from '@/components/usage/UsageBar';
 import { formatBytes, formatQuotaBytes, quotaMeterAmount } from '@/utils/byte-units';
+import { trafficTime } from '@/utils/traffic-settings';
 import { usageTone } from '@/utils/usage-tone';
 
 const overviewTimeFormat = new Intl.DateTimeFormat('zh-CN', {
@@ -311,6 +313,7 @@ function capacity(used?: string, total?: string) {
 
 export default function OverviewResources({
   node,
+  now = 0,
   telemetry,
   fastSummary,
   fullSummary,
@@ -318,6 +321,7 @@ export default function OverviewResources({
   points = [],
 }: {
   node?: Pick<NodeRecord, 'id' | 'name'>;
+  now?: number;
   telemetry?: TelemetrySnapshot;
   fastSummary?: MetricSummary;
   fullSummary?: MetricSummary;
@@ -337,7 +341,7 @@ export default function OverviewResources({
     decimalPercent(memory?.ram_used, memory?.ram_total) ?? fastSummary?.memory ?? undefined;
   const disk = full?.errors.includes('disk_unavailable') ? undefined : (full ?? fullSummary);
   const diskPercent = filesystemUsagePercent(disk?.disk_used, disk?.disk_available) ?? undefined;
-  const traffic = fast?.errors.includes('traffic_unavailable') ? undefined : fast?.traffic;
+  const traffic = currentTraffic(fast, now);
   const billing = telemetry?.settings
     ? (telemetry.settings.traffic ?? defaultTrafficSettings)
     : undefined;
@@ -361,8 +365,8 @@ export default function OverviewResources({
     : '尚未读取计费设置';
   const trafficDetails = [
     billingLabel,
-    traffic?.month_start
-      ? `周期始于 ${new Date(traffic.month_start).toLocaleDateString('zh-CN')}`
+    traffic?.month_start && billing
+      ? `周期始于 ${trafficTime(traffic.month_start, billing.timezone)}（${billing.timezone}）`
       : '',
     traffic?.quality.length ? '统计存在采集异常，详见指标页' : '',
   ]

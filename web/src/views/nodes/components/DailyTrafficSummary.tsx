@@ -1,8 +1,8 @@
-import { nodeTime } from '@/api/nodes';
 import type { TelemetrySnapshot } from '@/api/telemetry';
-import { billableTraffic } from '@/api/traffic';
+import { billableTraffic, defaultTrafficSettings } from '@/api/traffic';
 import { qualityNotes } from '@/components/daily-traffic/days';
 import { formatBytes } from '@/utils/byte-units';
+import { trafficTime } from '@/utils/traffic-settings';
 
 export default function DailyTrafficSummary({
   telemetry,
@@ -19,6 +19,7 @@ export default function DailyTrafficSummary({
       ? record
       : undefined;
   const settings = telemetry.settings;
+  const zone = settings?.traffic?.timezone ?? defaultTrafficSettings.timezone;
   const mode = settings?.traffic?.billing_mode ?? 'both';
   const used =
     daily && settings ? billableTraffic(daily.rx_bytes, daily.tx_bytes, mode) : undefined;
@@ -55,9 +56,9 @@ export default function DailyTrafficSummary({
       </dl>
       <div className="min-h-5 space-y-1 text-(length:--text-xs) text-text-secondary">
         {daily && (
-          <p>
-            统计区间：{nodeTime(daily.day_start)} 至 {nodeTime(daily.day_end)}；采样于{' '}
-            {nodeTime(daily.sampled_at)}
+          <p className="wrap-anywhere tabular-nums">
+            统计区间：{trafficTime(daily.day_start, zone)} 至 {trafficTime(daily.day_end, zone)}（
+            {zone}），采样于 {trafficTime(daily.sampled_at, zone)}
           </p>
         )}
         {quality && <p>{quality}</p>}

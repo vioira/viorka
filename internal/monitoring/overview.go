@@ -26,6 +26,13 @@ type overviewFastSample struct {
 	trafficSettings       v1.TelemetryTrafficSettings
 }
 
+// Only the quota and billing direction can change without affecting which
+// bytes the sample represents.
+func sameTrafficBasis(sampled, applied v1.TelemetryTrafficSettings) bool {
+	sampled.QuotaBytes, sampled.BillingMode = applied.QuotaBytes, applied.BillingMode
+	return sampled == applied
+}
+
 func makeOverviewFastSample(sample *v1.TelemetryFast, settings v1.TelemetrySettings, received time.Time) overviewFastSample {
 	out := overviewFastSample{sampledAt: sample.SampledAt, receivedAt: received, trafficSettings: settings.TrafficSettings()}
 	if tr := sample.Traffic; tr != nil && !slices.Contains(sample.Errors, "traffic_unavailable") {
@@ -89,15 +96,11 @@ func (s *TelemetryIngress) OverviewMetric(node string, now time.Time, realtime b
 	if traffic == nil || traffic.RXBytes == nil || traffic.TXBytes == nil || applied.QuotaBytes == "0" {
 		return out
 	}
-	// Billing direction and limit can be changed without changing the ledger.
-	// A sample from an earlier interface set or cycle has a different basis.
-	sampled := fast.trafficSettings
-	sampled.QuotaBytes, sampled.BillingMode = applied.QuotaBytes, applied.BillingMode
-	if sampled != applied {
+	if !sameTrafficBasis(fast.trafficSettings, applied) {
 		return out
 	}
-	// The Agent keeps the active ledger's boundaries when its reset schedule
-	// changes. Infer the end from settings only for samples that omit it.
+	// The Agent reports the boundaries of the measured totals. Older Agents
+	// can report a transition period. Infer the end only when omitted.
 	start, end := traffic.MonthStart, traffic.PeriodEnd
 	if end.IsZero() {
 		var configuredStart time.Time

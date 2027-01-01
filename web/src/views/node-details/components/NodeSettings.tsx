@@ -817,7 +817,12 @@ export default function NodeSettings({
                 disabled={formDisabled}
                 calibrationSlot={
                   admin ? (
-                    <TrafficCalibration id={id} traffic={traffic} enabled={admin && negotiated} />
+                    <TrafficCalibration
+                      id={id}
+                      traffic={traffic}
+                      timeZone={applied?.traffic?.timezone}
+                      enabled={admin && negotiated}
+                    />
                   ) : undefined
                 }
               />

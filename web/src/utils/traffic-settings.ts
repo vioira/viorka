@@ -7,6 +7,10 @@ import {
 import { quotaGbInput } from '@/utils/byte-units';
 import { invalidTimeZoneMessage, isTimeZone } from '@/utils/time-zone';
 
+export function trafficTime(value: string, timeZone = defaultTrafficSettings.timezone) {
+  return new Date(value).toLocaleString('zh-CN', { timeZone, hourCycle: 'h23' });
+}
+
 export type TrafficValues = {
   interfaces: string;
   day: string;

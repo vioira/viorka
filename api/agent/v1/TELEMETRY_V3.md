@@ -345,12 +345,22 @@ uses system defaults), `reset_day` (1–31), `reset_hour` (0–23), `reset_minut
 UTC day 1 at 00:00, both directions and no quota. Explicit names override the
 default selection; missing interfaces reject settings instead of selecting all.
 
-Short months clamp the day to the last calendar day. Schedule changes preserve
-the current period and become effective at its existing end; the transition
-period starts there and ends at the next configured boundary. Network selection
-changes rebaseline counters without clearing accumulated period usage. On an
-unobserved cycle boundary, the spanning delta is excluded and marked
-`boundary_estimated`; there is no fabricated allocation to the new period.
+Short months clamp the day to the last calendar day. Starting with the first
+observation after a schedule change or restart, both boundaries come from the
+applied schedule in its IANA zone. The interval includes its start and excludes
+its end. A previous UTC reset or a shortened transition period cannot override
+either boundary. The Panel uses the actual reported instants, including those
+from older Agents, for display and calibration.
+
+Moving the start earlier retains measured totals. Moving it later excludes an
+old aggregate that may include usage before the new start. The Agent counts
+the latest delta only if both readings are in the period. It marks missing
+boundary coverage with `boundary_estimated` and never interpolates bytes.
+The scheduler requests a fast sample when the schedule changes and at each
+reset, including resets outside local midnight. Until a new sample arrives,
+the Panel withholds cached totals from a different schedule or interface set.
+Changing network selection rebaselines counters without clearing accumulated
+period usage. A change of period start invalidates old calibration targets.
 
 `POST /api/v1/nodes/{id}/traffic-calibrations` requires admin and CSRF, persists a
 node-scoped idempotency key plus `TrafficCalibration`, and returns 202 with a task.

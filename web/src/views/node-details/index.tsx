@@ -2,7 +2,7 @@ import { lazy, Suspense, useRef, useState } from 'react';
 import { useLocation, useOutletContext, useParams, useSearchParams } from 'react-router';
 import type { Session } from '@/api/auth';
 import { defaultPublicHost, type NodeRecord } from '@/api/nodes';
-import { telemetryStale } from '@/api/telemetry';
+import { currentTraffic, telemetryStale } from '@/api/telemetry';
 import { Tabs, TabsContent, TabsTrigger } from '@/components/arc/tabs/tabs';
 import InitialSkeleton from '@/components/initial-skeleton';
 import { useCategoryCatalog } from '@/components/node-classification';
@@ -99,10 +99,8 @@ function NodePage({ id }: { id: string }) {
 
   const telemetry = node?.monitoring?.telemetry;
   const traffic =
-    telemetry &&
-    !telemetryStale(telemetry, 'fast', now, node?.monitoring?.telemetry_control) &&
-    !telemetry.fast?.errors.includes('traffic_unavailable')
-      ? telemetry.fast?.traffic
+    telemetry && !telemetryStale(telemetry, 'fast', now, node?.monitoring?.telemetry_control)
+      ? currentTraffic(telemetry.fast, now)
       : undefined;
 
   return (

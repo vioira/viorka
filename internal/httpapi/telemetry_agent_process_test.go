@@ -34,6 +34,9 @@ func TestTelemetryAgentProcessManagementOutage(t *testing.T) { testTelemetryAgen
 func TestTelemetryAgentProcessProbeOnly(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{probeOnly: true})
 }
+func TestTelemetryAgentProcessTrafficSchedule(t *testing.T) {
+	testTelemetryAgentProcessFault(t, false, 0, processFault{probeOnly: true, trafficSchedule: true})
+}
 func TestTelemetryAgentProcessSingleWebSocket(t *testing.T) {
 	testTelemetryAgentProcessFault(t, false, 0, processFault{singleWebSocket: true})
 }
@@ -98,6 +101,7 @@ func TestTelemetryAgentProcessProbePolicy(t *testing.T) {
 }
 
 type processFault struct {
+	trafficSchedule                                                                                                    bool
 	rateLimitFirst                                                                                                     bool
 	refuseUploads, steadyBatch, loseWSSReceipt, expandedProbes, icmpProbes, singleWebSocket, dailyReconcile, probeOnly bool
 	policy                                                                                                             *probePolicyCase
@@ -674,6 +678,30 @@ func testTelemetryAgentProcessFault(t *testing.T, outage bool, soak time.Duratio
 	})
 	if realtime.Telemetry.RunID != run {
 		t.Fatal("mode switch reset run")
+	}
+	if fault.trafficSchedule {
+		if realtime.Telemetry.Fast == nil || realtime.Telemetry.Fast.Traffic == nil {
+			t.Fatal("missing initial UTC ledger")
+		}
+		flow := v1.DefaultTrafficSettings()
+		flow.Timezone, flow.ResetDay = "Asia/Shanghai", 30
+		settings.Revision = realtime.Telemetry.Settings.Revision
+		settings.Traffic = &flow
+		saved := decodeResponse[v1.TelemetrySettings](t, f.request("PUT", "/api/v1/nodes/"+enrollment.ID+"/telemetry-settings", settings, true), http.StatusOK)
+		deadline := time.Now().Add(15 * time.Second)
+		await("applied traffic schedule and matching observation", func(v monitoring.LiveSnapshot) bool {
+			if time.Now().After(deadline) {
+				t.Fatal("Agent did not switch to the configured Shanghai period")
+			}
+			data := v.Telemetry
+			if data == nil || data.Settings == nil || data.Settings.Revision < saved.Revision || data.Fast == nil || data.Fast.Traffic == nil {
+				return false
+			}
+			start, end := flow.Period(data.Fast.SampledAt)
+			tr := data.Fast.Traffic
+			return data.RunID == run && data.Settings.TrafficSettings() == flow && tr.MonthStart.Equal(start) && tr.PeriodEnd.Equal(end) && tr.RXBytes != nil && tr.TXBytes != nil
+		})
+		return
 	}
 	if runtime.GOOS != "linux" {
 		await("native host and traffic counters", func(v monitoring.LiveSnapshot) bool {

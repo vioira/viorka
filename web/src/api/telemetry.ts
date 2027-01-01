@@ -243,6 +243,7 @@ function fast(v: unknown) {
     if (
       !record(t) ||
       !date(t.month_start) ||
+      !optional(t, ['period_end'], date) ||
       !revision(t.filter_revision) ||
       !strings(t.quality, 9) ||
       !optional(t, ['rx_bytes', 'tx_bytes'], decimalCounter)
@@ -436,6 +437,21 @@ export function isTelemetryControl(v: unknown): v is TelemetryControl {
 export function telemetryReceivedAt(s: TelemetrySnapshot | undefined, group: 'fast' | 'full') {
   const at = s?.[group] && s[`${group}_received_at`];
   return at && Date.parse(at) > 0 ? at : undefined;
+}
+
+export function trafficPeriodEnd(traffic: TelemetryFast['traffic']) {
+  const end = traffic?.period_end;
+  // Older snapshots may omit this field or encode Go's zero time.
+  return end && Date.parse(end) > 0 ? end : undefined;
+}
+
+export function currentTraffic(fast: TelemetryFast | undefined, now: number) {
+  const traffic = fast?.traffic;
+  if (!traffic || fast.errors.includes('traffic_unavailable')) return undefined;
+  const end = trafficPeriodEnd(traffic);
+  if (now > 0 && (now < Date.parse(traffic.month_start) || (end && now >= Date.parse(end))))
+    return undefined;
+  return traffic;
 }
 
 export function telemetryStale(

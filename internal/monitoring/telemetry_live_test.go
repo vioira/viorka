@@ -12,6 +12,52 @@ import (
 	v1 "github.com/vioira/viorka/protocol/v1"
 )
 
+func TestLiveTrafficWaitsForSampleUnderAppliedSchedule(t *testing.T) {
+	batch, now := ingressFixture(t)
+	ingress := NewTelemetryIngress(nil)
+	settings := v1.DefaultTelemetrySettings()
+	fast := batch.Fast[0]
+	fast.Errors = []string{"uptime_unavailable", "sockets_unavailable"}
+	rx, tx := uint64(100), uint64(200)
+	observe := func() {
+		t.Helper()
+		start, end := settings.TrafficSettings().Period(now)
+		fast.Traffic = &v1.TelemetryTraffic{MonthStart: start, PeriodEnd: end, RXBytes: &rx, TXBytes: &tx, FilterRevision: fast.FilterRevision, Quality: []string{}}
+		next, err := ingress.live.prepare(batch, now, settings, [3]uint64{}, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ingress.live.commit(batch.NodeID, next, now)
+	}
+	apply := func(flow v1.TelemetryTrafficSettings, wantTraffic bool) {
+		t.Helper()
+		settings.Revision++
+		settings.Traffic = &flow
+		if err := ingress.Activate(batch.NodeID, strings.Repeat("a", 64), "gen", now.Add(time.Hour), settings, now); err != nil {
+			t.Fatal(err)
+		}
+		view, err := ingress.Live(batch.NodeID, now, Cursor{}, false, false)
+		if err != nil || view.Fast == nil || view.Fast.CPUPercent == nil || (view.Fast.Traffic != nil) != wantTraffic {
+			t.Fatalf("traffic visible = %v expected, got %+v, %v", wantTraffic, view.Fast, err)
+		}
+	}
+	observe()
+	flow := v1.DefaultTrafficSettings()
+	flow.QuotaBytes, flow.BillingMode = "1024", "inbound"
+	apply(flow, true)
+	flow.Timezone, flow.ResetDay = "Asia/Shanghai", 30
+	apply(flow, false)
+	fast.Sequence++
+	fast.SampledAt = now.Add(time.Second)
+	now = fast.SampledAt
+	observe()
+	view, err := ingress.Live(batch.NodeID, now, Cursor{}, false, true)
+	start, end := flow.Period(now)
+	if err != nil || view.Fast == nil || view.Fast.Traffic == nil || !view.Fast.Traffic.MonthStart.Equal(start) || !view.Fast.Traffic.PeriodEnd.Equal(end) {
+		t.Fatalf("missing new billing period: %+v, %v", view.Fast, err)
+	}
+}
+
 func TestTelemetryLiveBoundsCursorsAndOwnership(t *testing.T) {
 	batch, start := ingressFixture(t)
 	settings := v1.DefaultTelemetrySettings()

@@ -29,6 +29,12 @@ it('shows verified billing period and signed byte deltas without losing precisio
   expect(html).toContain('−1 B');
 });
 
+it('displays the same receipt instant in the billing zone during calibration', () => {
+  const html = renderToStaticMarkup(<CalibrationResult task={task} timeZone="Asia/Shanghai" />);
+  expect(html).toContain(period_start);
+  expect(html).toContain('2026/12/1 08:00:00（Asia/Shanghai）');
+});
+
 it('never presents a mismatched response as a calibration', () => {
   const html = renderToStaticMarkup(<CalibrationResult task={{ ...task, attempt: 2 }} />);
   expect(html).toContain('回执待核对');

@@ -1,9 +1,10 @@
 import type { TaskRecord } from '@/api/tasks';
 import { formatBytes } from '@/utils/byte-units';
+import { trafficTime } from '@/utils/traffic-settings';
 import TaskTime from '@/views/tasks/components/TaskTime';
 import { calibrationReceipt, taskNote } from '@/views/tasks/task-display';
 
-export function CalibrationResult({ task }: { task: TaskRecord }) {
+export function CalibrationResult({ task, timeZone }: { task: TaskRecord; timeZone?: string }) {
   const result = calibrationReceipt(task);
   if (!result) {
     return (
@@ -16,7 +17,14 @@ export function CalibrationResult({ task }: { task: TaskRecord }) {
   return (
     <div className="min-w-0 space-y-1 wrap-anywhere tabular-nums">
       <p className="text-text-secondary">
-        计费周期始于 <TaskTime value={before.period_start} />
+        计费周期始于{' '}
+        {timeZone ? (
+          <time dateTime={before.period_start}>
+            {trafficTime(before.period_start, timeZone)}（{timeZone}）
+          </time>
+        ) : (
+          <TaskTime value={before.period_start} />
+        )}
       </p>
       {(
         [
